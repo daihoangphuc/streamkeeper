@@ -1,0 +1,134 @@
+name: streamkeeper
+
+x-app-env: &app-env
+  ENV: production
+  SECRET_KEY: ${SECRET_KEY:-change-me}
+  DATABASE_URL: postgresql+asyncpg://streamkeeper:streamkeeper@postgres:5432/streamkeeper
+  REDIS_URL: redis://redis:6379/0
+  DEFAULT_LANGUAGE: ${DEFAULT_LANGUAGE:-en}
+  S3_ENDPOINT_URL: http://garage:3900
+  S3_REGION: garage
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
+  S3_SECRET_KEY: ${S3_SECRET_KEY:-}
+  S3_BUCKET: recordings
+  STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+  LOCAL_MEDIA_ROOT: /data/media
+  RECORDER_LOCAL_SCRATCH_DIR: /data/tmp
+  RETENTION_DAYS: ${RETENTION_DAYS:-30}
+  TIKTOK_COOKIE_SESSION: ${TIKTOK_COOKIE_SESSION:-}
+  TIKTOK_PROXY_POOL_URL: ${TIKTOK_PROXY_POOL_URL:-}
+  TIKTOK_MANAGED_API_PROVIDER: ${TIKTOK_MANAGED_API_PROVIDER:-}
+  TIKTOK_MANAGED_API_KEY: ${TIKTOK_MANAGED_API_KEY:-}
+  DEFAULT_WEBHOOK_SECRET: ${DEFAULT_WEBHOOK_SECRET:-}
+
+x-build: &app-build
+  build:
+    context: ..
+    dockerfile: docker/Dockerfile
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: streamkeeper
+      POSTGRES_PASSWORD: streamkeeper
+      POSTGRES_DB: streamkeeper
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U streamkeeper"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # garage:
+  #   image: dxflrs/garage:v1.0.1
+  #   volumes:
+  #     - ./garage.toml:/etc/garage.toml:ro
+  #     - garage_meta:/var/lib/garage/meta
+  #     - garage_data:/var/lib/garage/data
+
+  migrate:
+    <<: *app-build
+    command: ["alembic", "upgrade", "head"]
+    environment: *app-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *app-build
+    command: ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment: *app-env
+    volumes:
+      - ./media:/data/media
+    expose:
+      - "8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  poller:
+    <<: *app-build
+    command: ["python", "-m", "apps.poller.main"]
+    environment: *app-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  recorder-worker:
+    <<: *app-build
+    command: ["python", "-m", "apps.recorder_worker.main"]
+    environment: *app-env
+    volumes:
+      - scratch:/data/tmp
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    deploy:
+      replicas: 2
+
+  postprocess-worker:
+    <<: *app-build
+    command: ["arq", "apps.postprocess_worker.main.WorkerSettings"]
+    environment: *app-env
+    volumes:
+      - scratch:/data/tmp
+      - ./media:/data/media
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2
+    ports:
+      - "9000:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+
+volumes:
+  pgdata:
+  garage_meta:
+  garage_data:
+  scratch:
+  caddy_data:
+  caddy_config:

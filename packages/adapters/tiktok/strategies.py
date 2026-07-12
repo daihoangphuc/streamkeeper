@@ -1,0 +1,285 @@
+"""Resolution/live-check strategies + a per-target circuit breaker.
+
+Fallback chain (spec section 6.5), tried in order, first success wins:
+  1. own scraper (web variant, primary, free)
+  2. an alternate resolution strategy (mobile-API variant)
+  3. an optional managed provider (e.g. Euler Stream) -- paid, config-driven,
+     wired in as just another internal strategy so switching is a config change.
+
+Real TikTok detection is a two-step dance, both isolated here:
+  1. resolve the numeric ``room_id`` for a ``@username`` (the app-live JSON
+     endpoint first, then a regex over the public ``/live`` page HTML), and
+  2. query the webcast ``room/info`` endpoint by ``room_id`` -- ``status == 2``
+     means the account is currently live -- and read the FLV/HLS pull URLs.
+
+All strategies share the same TikTokClient and return the same typed models, so
+nothing platform-specific leaks outside this package.
+"""
+from __future__ import annotations
+
+import json
+import re
+import time
+from dataclasses import dataclass, field
+
+from packages.adapters.base import (
+    LiveStatus,
+    ResolvedTarget,
+    StreamRendition,
+    TargetNotFoundError,
+)
+from packages.adapters.tiktok.client import TikTokClient
+from packages.core.logging import get_logger
+
+log = get_logger("tiktok.strategies")
+
+_WEBCAST_ROOM_INFO = "https://webcast.tiktok.com/webcast/room/info/"
+_API_LIVE_ROOM = "https://www.tiktok.com/api-live/user/room/"
+_LIVE_PAGE = "https://www.tiktok.com/@{username}/live"
+
+# room id appears in a few shapes across the live page HTML / embedded JSON.
+_ROOM_ID_PATTERNS = (
+    re.compile(r'"roomId"\s*:\s*"(\d{6,})"'),
+    re.compile(r'"room_id"\s*:\s*"(\d{6,})"'),
+    re.compile(r'"room_id"\s*:\s*(\d{6,})'),
+    re.compile(r'room_id=(\d{6,})'),
+)
+
+_QUALITY_MAP = {
+    "FULL_HD1": "source",
+    "ORIGIN": "source",
+    "HD1": "fhd",
+    "SD2": "hd",
+    "SD1": "sd",
+    "AUDIO": "audio_only",
+}
+_SDK_QUALITY_MAP = {
+    "origin": "source",
+    "uhd": "source",
+    "hd": "fhd",
+    "sd": "hd",
+    "ld": "sd",
+    "ao": "audio_only",
+}
+
+
+@dataclass
+class CircuitBreaker:
+    """Per-target breaker: after N consecutive failures, pause for a cooldown
+    instead of hammering a blocked target."""
+
+    threshold: int = 5
+    cooldown_seconds: float = 120.0
+    _failures: dict[str, int] = field(default_factory=dict)
+    _open_until: dict[str, float] = field(default_factory=dict)
+
+    def is_open(self, key: str) -> bool:
+        return time.monotonic() < self._open_until.get(key, 0.0)
+
+    def record_success(self, key: str) -> None:
+        self._failures.pop(key, None)
+        self._open_until.pop(key, None)
+
+    def record_failure(self, key: str) -> None:
+        n = self._failures.get(key, 0) + 1
+        self._failures[key] = n
+        if n >= self.threshold:
+            self._open_until[key] = time.monotonic() + self.cooldown_seconds
+            log.warning("circuit.open", key=key, failures=n)
+
+
+class BaseStrategy:
+    name = "base"
+
+    def __init__(self, client: TikTokClient) -> None:
+        self.client = client
+
+    async def resolve(self, username: str) -> ResolvedTarget:
+        raise NotImplementedError
+
+    async def live_status(self, target: ResolvedTarget) -> LiveStatus:
+        raise NotImplementedError
+
+    async def renditions(self, target: ResolvedTarget) -> list[StreamRendition]:
+        raise NotImplementedError
+
+
+def _extract_room_id(html: str) -> str | None:
+    for pat in _ROOM_ID_PATTERNS:
+        m = pat.search(html)
+        if m and m.group(1) not in ("0", ""):
+            return m.group(1)
+    return None
+
+
+def _parse_live_status(payload: dict, fallback_room_id: str | None = None) -> LiveStatus:
+    data = (payload.get("data") or {}) if isinstance(payload, dict) else {}
+    # TikTok webcast: status == 2 means live, 4 means the room has ended.
+    status_code = data.get("status")
+    is_live = status_code == 2
+    owner = data.get("owner", {}) or {}
+    room_id = str(data.get("id")) if data.get("id") else fallback_room_id
+    return LiveStatus(
+        is_live=is_live,
+        room_id=room_id,
+        title=data.get("title") or None,
+        viewer_count=data.get("user_count") or owner.get("follow_info", {}).get("follower_count"),
+    )
+
+
+def _add(renditions: list[StreamRendition], quality: str, protocol: str, url: object) -> None:
+    if isinstance(url, str) and url:
+        renditions.append(StreamRendition(quality=quality, protocol=protocol, url=url))
+
+
+def _parse_renditions(payload: dict) -> list[StreamRendition]:
+    """The room-info response embeds per-quality FLV/HLS URLs with short-lived
+    signed query params (both a flat ``flv_pull_url`` map and a nested
+    ``live_core_sdk_data`` blob). Never cache these beyond a short TTL.
+    """
+    data = (payload.get("data") or {}) if isinstance(payload, dict) else {}
+    stream = data.get("stream_url", {}) or {}
+    renditions: list[StreamRendition] = []
+
+    # 1) Flat FLV map: {"FULL_HD1": "http...", "HD1": "...", ...}
+    for key, url in (stream.get("flv_pull_url", {}) or {}).items():
+        _add(renditions, _QUALITY_MAP.get(key, "sd"), "flv", url)
+
+    # 2) Flat top-level HLS.
+    _add(renditions, "source", "hls", stream.get("hls_pull_url"))
+
+    # 3) Nested SDK pull data (JSON-encoded string) with per-quality main.flv/hls.
+    sdk = (stream.get("live_core_sdk_data", {}) or {}).get("pull_data", {}) or {}
+    raw = sdk.get("stream_data")
+    if isinstance(raw, str) and raw.strip():
+        try:
+            blob = json.loads(raw).get("data", {}) or {}
+        except (ValueError, TypeError):
+            blob = {}
+        for qkey, entry in blob.items():
+            main = (entry or {}).get("main", {}) or {}
+            quality = _SDK_QUALITY_MAP.get(qkey.lower(), "sd")
+            _add(renditions, quality, "flv", main.get("flv"))
+            _add(renditions, quality, "hls", main.get("hls"))
+
+    # De-dupe by (quality, protocol), keeping first (highest-priority) seen.
+    seen: set[tuple[str, str]] = set()
+    unique: list[StreamRendition] = []
+    for r in renditions:
+        sig = (r.quality, r.protocol)
+        if sig not in seen:
+            seen.add(sig)
+            unique.append(r)
+    return unique
+
+
+class WebScraperStrategy(BaseStrategy):
+    """Primary, free path: the public web / app-live endpoints."""
+
+    name = "web_scraper"
+
+    async def _resolve_room_id(self, username: str) -> tuple[str | None, str | None]:
+        """Return (room_id, external_user_id). Tries the JSON app-live endpoint
+        first, then falls back to scraping the public /live page HTML."""
+        u = username.lstrip("@")
+        # Attempt 1: app-live user/room JSON endpoint.
+        try:
+            payload = await self.client.get_json(
+                _API_LIVE_ROOM,
+                params={"aid": "1988", "sourceType": "54", "uniqueId": u},
+            )
+            data = (payload.get("data") or {}) if isinstance(payload, dict) else {}
+            user = data.get("user") or {}
+            room_id = user.get("roomId") or (data.get("liveRoom", {}) or {}).get("roomId")
+            user_id = user.get("id") or user.get("uid")
+            if room_id and str(room_id) not in ("0", ""):
+                return str(room_id), (str(user_id) if user_id else None)
+        except Exception as exc:  # noqa: BLE001
+            log.info("resolve.api_live_miss", username=u, err=str(exc))
+        # Attempt 2: scrape the live page HTML.
+        html = await self.client.get_text(_LIVE_PAGE.format(username=u))
+        room_id = _extract_room_id(html)
+        return room_id, None
+
+    async def resolve(self, username: str) -> ResolvedTarget:
+        u = username.lstrip("@")
+        room_id, user_id = await self._resolve_room_id(u)
+        if room_id is None:
+            # Not resolvable right now usually just means "not currently live";
+            # keep the target so the poller can retry, but signal upstream.
+            raise TargetNotFoundError(f"could not resolve room id for @{u}")
+        return ResolvedTarget(
+            platform_code="tiktok",
+            external_username=u,
+            external_user_id=user_id,
+            room_id=room_id,
+        )
+
+    async def _room_id_for(self, target: ResolvedTarget) -> str | None:
+        if target.room_id:
+            return target.room_id
+        room_id, _ = await self._resolve_room_id(target.external_username)
+        return room_id
+
+    async def live_status(self, target: ResolvedTarget) -> LiveStatus:
+        room_id = await self._room_id_for(target)
+        if not room_id:
+            # No room id at all -> the account is not live.
+            return LiveStatus(is_live=False)
+        payload = await self.client.get_json(
+            _WEBCAST_ROOM_INFO, params={"aid": "1988", "room_id": room_id}
+        )
+        return _parse_live_status(payload, fallback_room_id=room_id)
+
+    async def renditions(self, target: ResolvedTarget) -> list[StreamRendition]:
+        room_id = await self._room_id_for(target)
+        if not room_id:
+            return []
+        payload = await self.client.get_json(
+            _WEBCAST_ROOM_INFO, params={"aid": "1988", "room_id": room_id}
+        )
+        renditions = _parse_renditions(payload)
+        if not renditions:
+            # room/info returned 200 but with no playable FLV/HLS URLs. Log the
+            # shape so we can tell "TikTok stripped the stream URLs" (IP/cookie
+            # gating) apart from "our parser missed a new field".
+            data = (payload.get("data") or {}) if isinstance(payload, dict) else {}
+            stream = data.get("stream_url", {}) or {}
+            log.warning(
+                "renditions.empty",
+                room_id=room_id,
+                status=data.get("status"),
+                data_keys=sorted(data.keys())[:25],
+                stream_keys=sorted(stream.keys())[:25],
+                has_cookie=bool(self.client.settings.tiktok_cookie_session),
+                has_proxy=bool(self.client.settings.tiktok_proxy_pool_url),
+            )
+        stream_headers = self.client.stream_headers()
+        for rendition in renditions:
+            rendition.headers = stream_headers
+        return renditions
+
+
+class MobileApiStrategy(WebScraperStrategy):
+    """Alternate resolution strategy (mobile-API variant). Shares parsing; a real
+    implementation would target the app API host/params."""
+
+    name = "mobile_api"
+
+
+class ManagedProviderStrategy(BaseStrategy):
+    """Optional paid fallback (e.g. Euler Stream): signature solving, CAPTCHA
+    handling, bulk live-check. Enabled only when TIKTOK_MANAGED_API_PROVIDER is
+    set -- switching to it is a config change, not a rewrite."""
+
+    name = "managed_provider"
+
+    async def resolve(self, username: str) -> ResolvedTarget:
+        return ResolvedTarget(platform_code="tiktok", external_username=username.lstrip("@"))
+
+    async def live_status(self, target: ResolvedTarget) -> LiveStatus:
+        # Placeholder: call the managed provider's REST API with the API key.
+        raise NotImplementedError("Configure a managed provider integration")
+
+    async def renditions(self, target: ResolvedTarget) -> list[StreamRendition]:
+        raise NotImplementedError("Configure a managed provider integration")

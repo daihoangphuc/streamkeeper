@@ -1,0 +1,26 @@
+# Minimal single-node Garage config (S3-compatible object storage).
+# Replace rpc_secret with `openssl rand -hex 32` for anything beyond local dev,
+# and create access keys with `garage key create` after the node is up.
+metadata_dir = "/var/lib/garage/meta"
+data_dir = "/var/lib/garage/data"
+db_engine = "sqlite"
+
+replication_factor = 1
+
+rpc_bind_addr = "[::]:3901"
+rpc_public_addr = "127.0.0.1:3901"
+rpc_secret = "ab82a2556c25d916703532c16765c2887738c9471a4f06449c7ca24e27e68039"
+
+[s3_api]
+s3_region = "garage"
+api_bind_addr = "[::]:3900"
+root_domain = ".s3.garage"
+
+[s3_web]
+bind_addr = "[::]:3902"
+root_domain = ".web.garage"
+index = "index.html"
+
+[admin]
+api_bind_addr = "[::]:3903"
+admin_token = "admin-token-change-me"

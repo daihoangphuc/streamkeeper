@@ -1,0 +1,5 @@
+# Local/single-node reverse proxy. For a real domain, replace :80 with your
+# hostname and Caddy will provision TLS automatically.
+:80 {
+	reverse_proxy api:8000
+}

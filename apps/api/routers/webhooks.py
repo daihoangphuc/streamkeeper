@@ -1,0 +1,69 @@
+"""Webhooks CRUD (spec FR10)."""
+from __future__ import annotations
+
+import secrets
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from apps.api.auth import get_current_user
+from apps.api.schemas import WebhookCreate, WebhookOut
+from packages.core.i18n import t
+from packages.core.settings import get_settings
+from packages.db.models import User, Webhook
+from packages.db.session import get_session
+
+router = APIRouter(prefix="/api/v1/webhooks", tags=["webhooks"])
+
+
+@router.post("", response_model=WebhookOut, status_code=201)
+async def create_webhook(
+    body: WebhookCreate,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    secret = body.secret or get_settings().default_webhook_secret or secrets.token_urlsafe(24)
+    webhook = Webhook(
+        user_id=user.id,
+        target_id=body.target_id,
+        url=str(body.url),
+        event_types=[e.value for e in body.event_types],
+        secret=secret,
+    )
+    session.add(webhook)
+    await session.commit()
+    await session.refresh(webhook)
+    return WebhookOut.from_model(webhook)
+
+
+@router.get("", response_model=list[WebhookOut])
+async def list_webhooks(
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    rows = (
+        await session.execute(select(Webhook).where(Webhook.user_id == user.id))
+    ).scalars().all()
+    return [WebhookOut.from_model(w) for w in rows]
+
+
+@router.delete("/{webhook_id}")
+async def delete_webhook(
+    webhook_id: UUID,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    webhook = (
+        await session.execute(
+            select(Webhook).where(Webhook.id == webhook_id, Webhook.user_id == user.id)
+        )
+    ).scalar_one_or_none()
+    if webhook is None:
+        raise HTTPException(status_code=404, detail=t("error.webhook_not_found", request.state.lang))
+    await session.delete(webhook)
+    await session.commit()
+    return {"detail": "deleted"}

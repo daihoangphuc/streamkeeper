@@ -1,0 +1,132 @@
+"""Live poller: walks enabled targets with bounded concurrency, calls each
+adapter's check_live, and on an offline->live transition inserts a pending
+recording_sessions row. Per-target failure counting drives a circuit breaker.
+"""
+from __future__ import annotations
+
+import asyncio
+import random
+from datetime import datetime, timezone
+
+from sqlalchemy import select, update
+
+from packages.adapters.base import AdapterError, ResolvedTarget
+from packages.adapters.registry import AdapterRegistry
+from packages.core.logging import configure_logging, get_logger
+from packages.core.metrics import live_checks_total
+from packages.core.settings import get_settings
+from packages.db.models import Platform, RecordingSession, Target
+from packages.db.session import session_scope
+
+log = get_logger("poller")
+
+_ACTIVE_SESSION_STATES = ["pending", "claimed", "recording", "finalizing"]
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+async def build_registry() -> AdapterRegistry:
+    async with session_scope() as session:
+        rows = (
+            await session.execute(
+                select(Platform.code, Platform.adapter_class).where(Platform.is_enabled.is_(True))
+            )
+        ).all()
+    return AdapterRegistry.from_rows([(r[0], r[1]) for r in rows])
+
+
+async def _record_check(target_id, is_live: bool) -> None:
+    async with session_scope() as session:
+        values = {"last_checked_at": _now(), "consecutive_failures": 0}
+        if is_live:
+            values["last_live_at"] = _now()
+        await session.execute(update(Target).where(Target.id == target_id).values(**values))
+
+
+async def _record_failure(target_id, message: str, threshold: int) -> None:
+    async with session_scope() as session:
+        target = await session.get(Target, target_id)
+        if target is None:
+            return
+        target.consecutive_failures += 1
+        target.last_checked_at = _now()
+        if target.consecutive_failures >= threshold:
+            target.status = "error"
+            target.metadata_json = {**(target.metadata_json or {}), "last_error": message}
+
+
+async def _open_session(target_id, room_id: str | None) -> None:
+    async with session_scope() as session:
+        session.add(
+            RecordingSession(target_id=target_id, status="pending", room_external_id=room_id)
+        )
+    log.info("session.opened", target_id=str(target_id))
+
+
+async def poll_cycle(registry: AdapterRegistry, settings) -> None:
+    async with session_scope() as session:
+        targets = (
+            await session.execute(select(Target).where(Target.status == "active"))
+        ).scalars().all()
+        active_ids = set(
+            (
+                await session.execute(
+                    select(RecordingSession.target_id).where(
+                        RecordingSession.status.in_(_ACTIVE_SESSION_STATES)
+                    )
+                )
+            ).scalars().all()
+        )
+
+    sem = asyncio.Semaphore(settings.poller_max_concurrency)
+
+    async def handle(target: Target) -> None:
+        async with sem:
+            await asyncio.sleep(random.uniform(0, 0.5))  # jitter to avoid thundering herd
+            platform_code = target.platform.code
+            adapter = registry.get(platform_code)
+            if adapter is None:
+                return
+            resolved = ResolvedTarget(
+                platform_code=platform_code,
+                external_username=target.external_username,
+                external_user_id=target.external_user_id,
+                room_id=(target.metadata_json or {}).get("room_id"),
+            )
+            try:
+                status = await adapter.check_live(resolved)
+            except AdapterError as exc:
+                live_checks_total.labels(platform=platform_code, result="error").inc()
+                await _record_failure(target.id, str(exc), settings.poller_circuit_breaker_threshold)
+                return
+            except Exception as exc:  # noqa: BLE001
+                live_checks_total.labels(platform=platform_code, result="error").inc()
+                await _record_failure(target.id, str(exc), settings.poller_circuit_breaker_threshold)
+                return
+            live_checks_total.labels(
+                platform=platform_code, result="live" if status.is_live else "offline"
+            ).inc()
+            await _record_check(target.id, status.is_live)
+            if status.is_live and target.id not in active_ids:
+                await _open_session(target.id, status.room_id)
+
+    await asyncio.gather(*(handle(t) for t in targets))
+
+
+async def run() -> None:
+    configure_logging()
+    settings = get_settings()
+    registry = await build_registry()
+    log.info("poller.start", platforms=registry.codes())
+    while True:
+        try:
+            await poll_cycle(registry, settings)
+        except Exception as exc:  # noqa: BLE001
+            log.error("poller.cycle_error", err=str(exc))
+        await asyncio.sleep(settings.poller_default_interval_seconds)
+
+
+if __name__ == "__main__":
+    asyncio.run(run())

@@ -1,0 +1,93 @@
+"""Local filesystem storage backend.
+
+Saves finalized recordings to a mounted directory instead of S3/Garage, so the
+whole record -> finalize -> store -> download pipeline works with zero external
+dependencies (spec: \"trước mắt lưu lại ở local trước\").
+
+To keep the same contract as the S3 backend, ``presign_download`` returns a
+short-lived, HMAC-signed, same-origin URL (``/media/<key>?exp=..&sig=..``). The
+API's ``/media`` route validates the signature and streams the file, so plain
+``<a href>`` / ``<img src>`` navigation works exactly like an S3 presigned URL
+(no Authorization header needed).
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import os
+import shutil
+import time
+from dataclasses import dataclass
+from urllib.parse import quote
+
+from packages.core.logging import get_logger
+from packages.core.settings import Settings, get_settings
+
+log = get_logger("storage.local")
+
+
+@dataclass
+class UploadResult:
+    key: str
+    size_bytes: int
+
+
+class LocalStorage:
+    def __init__(self, settings: Settings | None = None) -> None:
+        self.settings = settings or get_settings()
+        self.root = os.path.abspath(self.settings.local_media_root)
+        self._secret = (self.settings.secret_key or "change-me").encode("utf-8")
+        self._expiry = self.settings.s3_presign_expiry_seconds
+
+    def _abs(self, key: str) -> str:
+        """Resolve a storage key to an absolute path, refusing path traversal."""
+        path = os.path.abspath(os.path.join(self.root, key))
+        if path != self.root and not path.startswith(self.root + os.sep):
+            raise ValueError("invalid storage key")
+        return path
+
+    async def ensure_bucket(self) -> None:
+        await asyncio.to_thread(os.makedirs, self.root, exist_ok=True)
+
+    def _copy(self, src: str, dest: str) -> None:
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        shutil.copyfile(src, dest)
+
+    async def upload_file(self, path: str, key: str, content_type: str) -> UploadResult:
+        dest = self._abs(key)
+        await asyncio.to_thread(self._copy, path, dest)
+        return UploadResult(key=key, size_bytes=os.path.getsize(dest))
+
+    def _sign(self, key: str, exp: int, download: bool) -> str:
+        msg = f"{key}:{exp}:{1 if download else 0}".encode("utf-8")
+        return hmac.new(self._secret, msg, hashlib.sha256).hexdigest()
+
+    async def presign_download(self, key: str, download: bool = False) -> str:
+        exp = int(time.time()) + self._expiry
+        sig = self._sign(key, exp, download)
+        query = f"exp={exp}&sig={sig}"
+        if download:
+            query += "&dl=1"
+        return f"/media/{quote(key)}?{query}"
+
+    def verify(self, key: str, exp: str, sig: str, download: bool) -> bool:
+        try:
+            exp_i = int(exp)
+        except (TypeError, ValueError):
+            return False
+        if exp_i < int(time.time()):
+            return False
+        expected = self._sign(key, exp_i, download)
+        return hmac.compare_digest(expected, sig or "")
+
+    async def delete(self, *keys: str) -> None:
+        for key in keys:
+            if not key:
+                continue
+            try:
+                path = self._abs(key)
+            except ValueError:
+                continue
+            if os.path.exists(path):
+                await asyncio.to_thread(os.remove, path)
