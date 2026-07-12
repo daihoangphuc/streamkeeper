@@ -1,0 +1,413 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "StreamKeeper API",
+    "version": "1.0.0",
+    "description": "Multi-platform live-stream auto-recorder (TikTok-first). EN/VI.\n\nNOTE: This spec is derived directly from the FastAPI source in apps/api (the same code that generates the live /openapi.json). operationIds are named explicitly so Orval emits predictable hook names. If you have a running backend, regenerate from <BACKEND_URL>/openapi.json instead and reconcile any drift."
+  },
+  "servers": [{ "url": "/" }],
+  "paths": {
+    "/api/v1/platforms": {
+      "get": {
+        "tags": ["platforms"],
+        "summary": "List platforms",
+        "operationId": "listPlatforms",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/PlatformOut" } } } }
+          }
+        }
+      }
+    },
+    "/api/v1/targets": {
+      "get": {
+        "tags": ["targets"],
+        "summary": "List targets",
+        "operationId": "listTargets",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/TargetOut" } } } }
+          }
+        }
+      },
+      "post": {
+        "tags": ["targets"],
+        "summary": "Create target",
+        "operationId": "createTarget",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TargetCreate" } } }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TargetOut" } } }
+          },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    },
+    "/api/v1/targets/{target_id}": {
+      "get": {
+        "tags": ["targets"],
+        "summary": "Get target",
+        "operationId": "getTarget",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "target_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "200": { "description": "Successful Response", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TargetOut" } } } },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      },
+      "patch": {
+        "tags": ["targets"],
+        "summary": "Update target",
+        "operationId": "updateTarget",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "target_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TargetUpdate" } } }
+        },
+        "responses": {
+          "200": { "description": "Successful Response", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TargetOut" } } } },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      },
+      "delete": {
+        "tags": ["targets"],
+        "summary": "Delete target",
+        "operationId": "deleteTarget",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "target_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "200": { "description": "Successful Response", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DetailResponse" } } } },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    },
+    "/api/v1/targets/{target_id}/sessions": {
+      "get": {
+        "tags": ["targets"],
+        "summary": "List target sessions",
+        "operationId": "listTargetSessions",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "target_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "200": { "description": "Successful Response", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/SessionOut" } } } } },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    },
+    "/api/v1/targets/{target_id}/stop": {
+      "post": {
+        "tags": ["targets"],
+        "summary": "Stop target recording",
+        "operationId": "stopTarget",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "target_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "200": { "description": "Successful Response", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StopResponse" } } } },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    },
+    "/api/v1/sessions/{session_id}": {
+      "get": {
+        "tags": ["sessions"],
+        "summary": "Get session",
+        "operationId": "getSession",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "session_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "200": { "description": "Successful Response", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SessionOut" } } } },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    },
+    "/api/v1/recordings": {
+      "get": {
+        "tags": ["recordings"],
+        "summary": "List recordings",
+        "operationId": "listRecordings",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "target_id", "in": "query", "required": false, "schema": { "type": "string", "format": "uuid", "nullable": true } },
+          { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer", "default": 50, "minimum": 1, "maximum": 200 } },
+          { "name": "offset", "in": "query", "required": false, "schema": { "type": "integer", "default": 0, "minimum": 0 } }
+        ],
+        "responses": {
+          "200": { "description": "Successful Response", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/RecordingOut" } } } } },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    },
+    "/api/v1/recordings/{recording_id}": {
+      "get": {
+        "tags": ["recordings"],
+        "summary": "Get recording",
+        "operationId": "getRecording",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "recording_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "200": { "description": "Successful Response", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RecordingOut" } } } },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      },
+      "delete": {
+        "tags": ["recordings"],
+        "summary": "Delete recording",
+        "operationId": "deleteRecording",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "recording_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "200": { "description": "Successful Response", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DetailResponse" } } } },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    },
+    "/api/v1/recordings/{recording_id}/download": {
+      "get": {
+        "tags": ["recordings"],
+        "summary": "Download recording (presigned URL)",
+        "operationId": "downloadRecording",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "recording_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "redirect", "in": "query", "required": false, "schema": { "type": "boolean", "default": true } }
+        ],
+        "responses": {
+          "200": { "description": "Presigned URL (when redirect=false)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PresignedUrl" } } } },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    },
+    "/api/v1/recordings/{recording_id}/thumbnail": {
+      "get": {
+        "tags": ["recordings"],
+        "summary": "Recording thumbnail (presigned URL)",
+        "operationId": "thumbnailRecording",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "recording_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "redirect", "in": "query", "required": false, "schema": { "type": "boolean", "default": true } }
+        ],
+        "responses": {
+          "200": { "description": "Presigned URL (when redirect=false)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PresignedUrl" } } } },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    },
+    "/api/v1/webhooks": {
+      "get": {
+        "tags": ["webhooks"],
+        "summary": "List webhooks",
+        "operationId": "listWebhooks",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Successful Response", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/WebhookOut" } } } } }
+        }
+      },
+      "post": {
+        "tags": ["webhooks"],
+        "summary": "Create webhook",
+        "operationId": "createWebhook",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WebhookCreate" } } }
+        },
+        "responses": {
+          "201": { "description": "Successful Response", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WebhookOut" } } } },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    },
+    "/api/v1/webhooks/{webhook_id}": {
+      "delete": {
+        "tags": ["webhooks"],
+        "summary": "Delete webhook",
+        "operationId": "deleteWebhook",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "webhook_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "200": { "description": "Successful Response", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DetailResponse" } } } },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    },
+    "/api/v1/events/stream": {
+      "get": {
+        "tags": ["events"],
+        "summary": "Live event stream (SSE)",
+        "description": "Server-Sent Events. Authenticate with ?token=<api_key> because EventSource cannot set an Authorization header.",
+        "operationId": "streamEvents",
+        "parameters": [{ "name": "token", "in": "query", "required": false, "schema": { "type": "string", "nullable": true } }],
+        "responses": {
+          "200": { "description": "text/event-stream", "content": { "text/event-stream": { "schema": { "type": "string" } } } }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": { "type": "http", "scheme": "bearer" }
+    },
+    "responses": {
+      "ValidationError": {
+        "description": "Validation Error",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/HTTPValidationError" } } }
+      }
+    },
+    "schemas": {
+      "QualityPref": { "type": "string", "enum": ["source", "fhd", "hd", "sd"], "title": "QualityPref" },
+      "EventType": { "type": "string", "enum": ["recording.started", "recording.finished", "recording.failed", "target.error"], "title": "EventType" },
+      "PlatformOut": {
+        "type": "object",
+        "title": "PlatformOut",
+        "required": ["code", "display_name", "is_enabled"],
+        "properties": {
+          "code": { "type": "string" },
+          "display_name": { "type": "string" },
+          "is_enabled": { "type": "boolean" }
+        }
+      },
+      "TargetCreate": {
+        "type": "object",
+        "title": "TargetCreate",
+        "required": ["username"],
+        "properties": {
+          "platform": { "type": "string", "default": "tiktok" },
+          "username": { "type": "string" }
+        }
+      },
+      "TargetUpdate": {
+        "type": "object",
+        "title": "TargetUpdate",
+        "properties": {
+          "enabled": { "type": "boolean", "nullable": true },
+          "quality_pref": { "allOf": [{ "$ref": "#/components/schemas/QualityPref" }], "nullable": true },
+          "check_interval_seconds": { "type": "integer", "minimum": 5, "maximum": 3600, "nullable": true }
+        }
+      },
+      "TargetOut": {
+        "type": "object",
+        "title": "TargetOut",
+        "required": ["id", "platform", "username", "status", "quality_pref", "check_interval_seconds", "is_live"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "platform": { "type": "string" },
+          "username": { "type": "string" },
+          "status": { "type": "string" },
+          "quality_pref": { "type": "string" },
+          "check_interval_seconds": { "type": "integer" },
+          "last_checked_at": { "type": "string", "format": "date-time", "nullable": true },
+          "last_live_at": { "type": "string", "format": "date-time", "nullable": true },
+          "is_live": { "type": "boolean", "default": false }
+        }
+      },
+      "SessionOut": {
+        "type": "object",
+        "title": "SessionOut",
+        "required": ["id", "target_id", "status", "created_at"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "target_id": { "type": "string", "format": "uuid" },
+          "status": { "type": "string" },
+          "room_external_id": { "type": "string", "nullable": true },
+          "worker_id": { "type": "string", "nullable": true },
+          "started_at": { "type": "string", "format": "date-time", "nullable": true },
+          "ended_at": { "type": "string", "format": "date-time", "nullable": true },
+          "heartbeat_at": { "type": "string", "format": "date-time", "nullable": true },
+          "quality": { "type": "string", "nullable": true },
+          "error_message": { "type": "string", "nullable": true },
+          "created_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "RecordingOut": {
+        "type": "object",
+        "title": "RecordingOut",
+        "required": ["id", "session_id", "storage_key", "format", "created_at"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "session_id": { "type": "string", "format": "uuid" },
+          "storage_key": { "type": "string" },
+          "thumbnail_key": { "type": "string", "nullable": true },
+          "file_size_bytes": { "type": "integer", "nullable": true },
+          "duration_seconds": { "type": "integer", "nullable": true },
+          "resolution": { "type": "string", "nullable": true },
+          "video_codec": { "type": "string", "nullable": true },
+          "audio_codec": { "type": "string", "nullable": true },
+          "format": { "type": "string" },
+          "created_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "WebhookCreate": {
+        "type": "object",
+        "title": "WebhookCreate",
+        "required": ["url", "event_types"],
+        "properties": {
+          "url": { "type": "string", "format": "uri" },
+          "event_types": { "type": "array", "items": { "$ref": "#/components/schemas/EventType" } },
+          "target_id": { "type": "string", "format": "uuid", "nullable": true },
+          "secret": { "type": "string", "nullable": true }
+        }
+      },
+      "WebhookOut": {
+        "type": "object",
+        "title": "WebhookOut",
+        "required": ["id", "url", "event_types", "is_enabled"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "url": { "type": "string" },
+          "event_types": { "type": "array", "items": { "type": "string" } },
+          "target_id": { "type": "string", "format": "uuid", "nullable": true },
+          "is_enabled": { "type": "boolean" }
+        }
+      },
+      "DetailResponse": {
+        "type": "object",
+        "title": "DetailResponse",
+        "required": ["detail"],
+        "properties": { "detail": { "type": "string" } }
+      },
+      "StopResponse": {
+        "type": "object",
+        "title": "StopResponse",
+        "required": ["detail", "stopped_sessions"],
+        "properties": {
+          "detail": { "type": "string" },
+          "stopped_sessions": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "PresignedUrl": {
+        "type": "object",
+        "title": "PresignedUrl",
+        "required": ["url"],
+        "properties": { "url": { "type": "string" } }
+      },
+      "ValidationError": {
+        "type": "object",
+        "title": "ValidationError",
+        "required": ["loc", "msg", "type"],
+        "properties": {
+          "loc": { "type": "array", "items": { "anyOf": [{ "type": "string" }, { "type": "integer" }] } },
+          "msg": { "type": "string" },
+          "type": { "type": "string" }
+        }
+      },
+      "HTTPValidationError": {
+        "type": "object",
+        "title": "HTTPValidationError",
+        "properties": {
+          "detail": { "type": "array", "items": { "$ref": "#/components/schemas/ValidationError" } }
+        }
+      }
+    }
+  }
+}

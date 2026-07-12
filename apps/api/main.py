@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 
 from apps.api.middleware import ContextMiddleware
 from apps.api.routers import (
+    events,
     health,
     media,
     platforms,
@@ -42,6 +43,7 @@ app.include_router(sessions.router)
 app.include_router(recordings.router)
 app.include_router(webhooks.router)
 app.include_router(media.router)
+app.include_router(events.router)
 
 _FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 _ASSETS_DIR = _FRONTEND_DIR / "assets"

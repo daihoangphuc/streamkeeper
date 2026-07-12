@@ -1,0 +1,97 @@
+import { useMemo, useState } from "react"
+import { Link } from "@tanstack/react-router"
+import {
+  flexRender, getCoreRowModel, getSortedRowModel, useReactTable,
+  type ColumnDef, type SortingState,
+} from "@tanstack/react-table"
+import { ArrowUpDown } from "lucide-react"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { Button } from "@/components/ui/button"
+import { Badge } from "@/components/ui/badge"
+import { TargetStatusBadge } from "@/components/shared/StatusBadge"
+import { formatRelative } from "@/lib/format"
+import { TargetRowActions } from "./TargetRowActions"
+import type { TargetOut } from "@/features/targets/hooks"
+
+export function TargetsTable({ targets }: { targets: TargetOut[] }) {
+  const [sorting, setSorting] = useState<SortingState>([])
+
+  const columns = useMemo<ColumnDef<TargetOut>[]>(
+    () => [
+      {
+        accessorKey: "username",
+        header: ({ column }) => (
+          <Button variant="ghost" size="sm" className="-ml-3" onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}>
+            Username <ArrowUpDown className="size-3" />
+          </Button>
+        ),
+        cell: ({ row }) => (
+          <Link to="/targets/$targetId" params={ { targetId: row.original.id } } className="font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded">
+            @{row.original.username}
+          </Link>
+        ),
+      },
+      {
+        accessorKey: "platform",
+        header: "Platform",
+        cell: ({ row }) => <Badge variant="secondary">{row.original.platform}</Badge>,
+      },
+      {
+        id: "status",
+        header: "Status",
+        cell: ({ row }) => <TargetStatusBadge status={row.original.status} isLive={row.original.is_live} />,
+      },
+      {
+        accessorKey: "last_live_at",
+        header: ({ column }) => (
+          <Button variant="ghost" size="sm" className="-ml-3" onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}>
+            Last live <ArrowUpDown className="size-3" />
+          </Button>
+        ),
+        cell: ({ row }) => <span className="text-muted-foreground">{formatRelative(row.original.last_live_at)}</span>,
+      },
+      {
+        id: "actions",
+        header: () => <span className="sr-only">Actions</span>,
+        cell: ({ row }) => <div className="text-right"><TargetRowActions target={row.original} /></div>,
+      },
+    ],
+    [],
+  )
+
+  const table = useReactTable({
+    data: targets,
+    columns,
+    state: { sorting },
+    onSortingChange: setSorting,
+    getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+  })
+
+  return (
+    <div className="rounded-xl border border-border">
+      <Table>
+        <TableHeader>
+          {table.getHeaderGroups().map((hg) => (
+            <TableRow key={hg.id}>
+              {hg.headers.map((header) => (
+                <TableHead key={header.id}>
+                  {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
+                </TableHead>
+              ))}
+            </TableRow>
+          ))}
+        </TableHeader>
+        <TableBody>
+          {table.getRowModel().rows.map((row) => (
+            <TableRow key={row.id}>
+              {row.getVisibleCells().map((cell) => (
+                <TableCell key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</TableCell>
+              ))}
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  )
+}

@@ -1,0 +1,115 @@
+import { useEffect } from "react"
+import { useQueryClient, type Query } from "@tanstack/react-query"
+import { getApiKey } from "@/store/auth"
+import { useConnectionStore } from "./connection"
+import { useActivityStore } from "./activity"
+
+/*
+ * Real-time integration, implemented per the spec's \u00a76 pattern, with two
+ * deliberate, documented adaptations that the real environment forces:
+ *
+ * 1. AUTH: EventSource cannot set an Authorization header, so the bearer key is
+ *    passed as ?token= (the additive SSE route authenticates on it). We are not
+ *    using cookies, so withCredentials is unnecessary.
+ *
+ * 2. CACHE KEYS: the \u00a76 snippet invalidates literal keys like ["targets"], but
+ *    Orval's generated query keys are the request PATHS (e.g. ["/api/v1/targets"]).
+ *    Invalidating ["targets"] would therefore match nothing. We instead invalidate
+ *    by a path-substring predicate, which is robust to Orval's key format and
+ *    slightly over-invalidates (acceptable). session.progress still patches a
+ *    single session entry directly to avoid a refetch storm, exactly as \u00a76
+ *    intends.
+ *
+ * 3. TRANSPORT: the backend has no Redis pub/sub channel today (live events only
+ *    leave via HTTP webhooks), so the additive /api/v1/events/stream route derives
+ *    these events by polling + diffing the DB. The event SHAPES below match \u00a76
+ *    exactly, so this hook is unchanged if a pub/sub channel is added later.
+ */
+
+type StreamEvent =
+  | { type: "hello" }
+  | { type: "target.went_live"; target_id: string }
+  | { type: "target.went_offline"; target_id: string }
+  | { type: "session.started"; target_id: string; session_id: string }
+  | { type: "session.progress"; session_id: string; duration_seconds: number }
+  | { type: "session.completed"; session_id: string; target_id: string }
+  | { type: "session.failed"; session_id: string; target_id: string; error: string }
+
+function keyIncludes(query: Query, needle: string): boolean {
+  return query.queryKey.some((part) => typeof part === "string" && part.includes(needle))
+}
+
+export function useEventStream() {
+  const queryClient = useQueryClient()
+
+  useEffect(() => {
+    const apiKey = getApiKey()
+    if (!apiKey) return
+
+    const { setStatus, markEvent } = useConnectionStore.getState()
+    const pushActivity = useActivityStore.getState().push
+    const invalidatePath = (needle: string) =>
+      queryClient.invalidateQueries({ predicate: (q) => keyIncludes(q, needle) })
+
+    const url = `/api/v1/events/stream?token=${encodeURIComponent(apiKey)}`
+    const source = new EventSource(url)
+
+    setStatus("connecting")
+    source.onopen = () => setStatus("open")
+    source.onerror = () => {
+      setStatus(source.readyState === EventSource.CLOSED ? "closed" : "reconnecting")
+    }
+
+    source.onmessage = (event) => {
+      markEvent()
+      let payload: StreamEvent
+      try {
+        payload = JSON.parse(event.data)
+      } catch {
+        return
+      }
+
+      switch (payload.type) {
+        case "target.went_live":
+          invalidatePath("/targets")
+          pushActivity({ kind: "live", targetId: payload.target_id, message: "A target went live" })
+          break
+        case "target.went_offline":
+          invalidatePath("/targets")
+          pushActivity({ kind: "offline", targetId: payload.target_id, message: "A target went offline" })
+          break
+        case "session.started":
+          invalidatePath("/targets")
+          invalidatePath("/recordings")
+          pushActivity({ kind: "started", targetId: payload.target_id, sessionId: payload.session_id, message: "Recording started" })
+          break
+        case "session.completed":
+          invalidatePath("/targets")
+          invalidatePath("/recordings")
+          pushActivity({ kind: "completed", targetId: payload.target_id, sessionId: payload.session_id, message: "Recording finished" })
+          break
+        case "session.failed":
+          invalidatePath("/targets")
+          invalidatePath("/recordings")
+          pushActivity({ kind: "failed", targetId: payload.target_id, sessionId: payload.session_id, message: "Recording failed" })
+          break
+        case "session.progress":
+          queryClient.setQueriesData(
+            { predicate: (q) => keyIncludes(q, `/sessions/${payload.session_id}`) },
+            (old: unknown) =>
+              old && typeof old === "object"
+                ? { ...(old as Record<string, unknown>), duration_seconds: payload.duration_seconds }
+                : old,
+          )
+          break
+        default:
+          break
+      }
+    }
+
+    return () => {
+      source.close()
+      setStatus("closed")
+    }
+  }, [queryClient])
+}
