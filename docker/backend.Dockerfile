@@ -11,12 +11,12 @@ RUN apt-get update \
 WORKDIR /app
 
 # Install dependencies first for better layer caching.
-COPY pyproject.toml ./
-COPY packages ./packages
-COPY apps ./apps
-COPY locales ./locales
+COPY backend/pyproject.toml ./
+COPY backend/packages ./packages
+COPY backend/apps ./apps
+COPY backend/locales ./locales
 COPY frontend ./frontend
-COPY alembic.ini ./
+COPY backend/alembic.ini ./
 
 RUN pip install .
 

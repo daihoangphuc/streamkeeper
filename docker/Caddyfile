@@ -1,5 +1,22 @@
-# Local/single-node reverse proxy. For a real domain, replace :80 with your
-# hostname and Caddy will provision TLS automatically.
+# Single-node reverse proxy + static host for the StreamKeeper SPA.
+# For a real domain, replace :80 with your hostname and Caddy auto-provisions TLS.
 :80 {
-	reverse_proxy api:8000
+	encode gzip
+
+	# Backend: REST API, media files, OpenAPI spec, and the SSE stream
+	# (/api/v1/events/stream is matched by /api/*). flush_interval -1 keeps SSE live.
+	@backend path /api/* /media/* /openapi.json
+	handle @backend {
+		reverse_proxy api:8000 {
+			flush_interval -1
+		}
+	}
+
+	# Everything else is the built SPA. Unknown paths fall back to index.html so
+	# client-side routing (TanStack Router) survives a hard refresh.
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
 }
