@@ -50,7 +50,12 @@ export function AddTargetDialog() {
           <Plus /> Add target
         </Button>
       </DialogTrigger>
-      <DialogContent>
+      <DialogContent
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          form.setFocus("username")
+        }}
+      >
         <DialogHeader>
           <DialogTitle>Add a target</DialogTitle>
           <DialogDescription>Watch a creator's live status and auto-record their streams.</DialogDescription>
@@ -90,7 +95,7 @@ export function AddTargetDialog() {
                 <FormItem>
                   <FormLabel>Username</FormLabel>
                   <FormControl>
-                    <Input placeholder="e.g. charlidamelio" autoComplete="off" {...field} />
+                    <Input placeholder="e.g. charlidamelio" autoComplete="off" autoFocus {...field} />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
