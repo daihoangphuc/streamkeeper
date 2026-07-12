@@ -41,8 +41,17 @@ services:
       timeout: 5s
       retries: 10
 
+  sysctl-init:
+    image: alpine:3.20
+    command: ["sh", "-c", "sysctl -w vm.overcommit_memory=1 || true"]
+    privileged: true
+    restart: "no"
+
   redis:
     image: redis:7-alpine
+    depends_on:
+      sysctl-init:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s

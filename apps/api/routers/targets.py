@@ -196,7 +196,7 @@ async def stop_target_recording(
         for sid in active_ids:
             await redis.set(f"sk:stop:{sid}", "1", ex=21600)
     finally:
-        await redis.close()
+        await redis.aclose()
     return {
         "detail": t("target.stop_requested", lang),
         "stopped_sessions": [str(s) for s in active_ids],

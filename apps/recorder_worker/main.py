@@ -116,7 +116,7 @@ async def _enqueue_finalize(settings, session_id) -> None:
     try:
         await redis.enqueue_job("finalize_session", str(session_id))
     finally:
-        await redis.close()
+        await redis.aclose()
 
 
 async def _supervise_segment(proc, adapter, resolved, stop_check=None) -> tuple[bool, bool]:
@@ -279,7 +279,7 @@ async def run_session(registry, settings, session_id) -> None:
                 pass
             try:
                 await redis.delete(stop_key)
-                await redis.close()
+                await redis.aclose()
             except Exception:  # noqa: BLE001
                 pass
         if stopped:
