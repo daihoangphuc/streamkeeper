@@ -51,7 +51,7 @@ docker compose up -d --build    # postgres, redis, garage, migrate, api, poller,
                                 # 2x recorder-worker, postprocess-worker, caddy
 
 # Or dont use cache
-docker compose build --no-cache && docker compose up -d                                
+docker compose build --no-cache && docker compose up -d                    
 
 # create a user + API key (printed once) -- stack phải đang chạy (sau `up -d`)
 docker compose exec api python -m apps.bootstrap create-user you@example.com
