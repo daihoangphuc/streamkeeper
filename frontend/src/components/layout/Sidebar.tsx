@@ -1,18 +1,9 @@
 import { Link } from "@tanstack/react-router"
-import { LayoutDashboard, Users, Video, Webhook, Settings, Radio, PanelLeftClose, PanelLeft } from "lucide-react"
+import { Radio, PanelLeftClose, PanelLeft } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { useUiStore } from "@/store/ui"
-
-const NAV = [
-  { to: "/overview", label: "Overview", icon: LayoutDashboard },
-  { to: "/targets", label: "Targets", icon: Users },
-  { to: "/recordings", label: "Recordings", icon: Video },
-  { to: "/webhooks", label: "Webhooks", icon: Webhook },
-  { to: "/settings", label: "Settings", icon: Settings },
-] as const
-
-const activeProps = { className: "bg-accent text-accent-foreground" }
+import { NAV, activeProps } from "./Navigation"
 
 export function Sidebar() {
   const collapsed = useUiStore((s) => s.sidebarCollapsed)
@@ -24,9 +15,22 @@ export function Sidebar() {
         collapsed ? "w-16" : "w-60",
       )}
     >
-      <div className={cn("flex h-14 items-center gap-2 border-b border-border px-4", collapsed && "justify-center px-0")}>
-        <Radio className="size-5 text-status-live" />
-        {!collapsed && <span className="font-semibold tracking-tight">StreamKeeper</span>}
+      <div className={cn("flex h-14 items-center border-b border-border px-4", collapsed ? "justify-center px-0" : "justify-between") }>
+        {!collapsed && (
+          <div className="flex min-w-0 items-center gap-2">
+            <Radio className="size-5 text-status-live" />
+            <span className="truncate font-semibold tracking-tight">StreamKeeper</span>
+          </div>
+        )}
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={toggle}
+          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          className={cn("shrink-0", collapsed && "ml-0")}
+        >
+          {collapsed ? <PanelLeft /> : <PanelLeftClose />}
+        </Button>
       </div>
       <nav className="flex-1 space-y-1 p-2" aria-label="Primary">
         {NAV.map(({ to, label, icon: Icon }) => (
@@ -45,11 +49,6 @@ export function Sidebar() {
           </Link>
         ))}
       </nav>
-      <div className="border-t border-border p-2">
-        <Button variant="ghost" size="icon" onClick={toggle} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} className="w-full">
-          {collapsed ? <PanelLeft /> : <PanelLeftClose />}
-        </Button>
-      </div>
     </aside>
   )
 }

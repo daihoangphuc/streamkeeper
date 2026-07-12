@@ -97,7 +97,7 @@ function RecordingDetailPage() {
                 <MetaRow label="Format" value={recording.data.format?.toUpperCase() ?? "\u2014"} />
               </CardContent>
             </Card>
-            <div className="flex gap-2">
+            <div className="flex flex-col gap-2 sm:flex-row">
               <Button onClick={onDownload} className="flex-1"><Download /> Download</Button>
               <Button variant="destructive" onClick={() => setConfirmOpen(true)}><Trash2 /> Delete</Button>
             </div>

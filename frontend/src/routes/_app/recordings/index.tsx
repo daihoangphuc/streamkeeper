@@ -75,7 +75,7 @@ function RecordingsPage() {
       ) : search.view === "table" ? (
         <RecordingTable recordings={filtered} selected={selected} onToggleSelect={toggleSelect} onToggleAll={toggleAll} />
       ) : (
-        <RecordingGrid recordings={filtered} selected={selected} onToggleSelect={toggleSelect} />
+        <RecordingGrid recordings={filtered} selected={selected} onToggleSelect={toggleSelect} onToggleAll={toggleAll} />
       )}
 
       <BulkActionsBar selectedIds={[...selected]} onClear={clearSelection} />

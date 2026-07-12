@@ -31,7 +31,7 @@ function TargetDetailPage() {
       ) : target.data ? (
         <>
           <Card>
-            <CardHeader className="flex-row items-center justify-between gap-4 space-y-0">
+            <CardHeader className="gap-4 space-y-0 sm:flex-row sm:items-center sm:justify-between">
               <div className="space-y-1">
                 <CardTitle className="text-xl">@{target.data.username}</CardTitle>
                 <div className="flex items-center gap-2">

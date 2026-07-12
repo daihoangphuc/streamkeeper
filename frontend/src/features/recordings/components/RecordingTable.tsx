@@ -18,7 +18,7 @@ export function RecordingTable({
   const allSelected = recordings.length > 0 && recordings.every((r) => selected.has(r.id))
   return (
     <div className="rounded-xl border border-border">
-      <Table>
+      <Table className="min-w-[640px]">
         <TableHeader>
           <TableRow>
             <TableHead className="w-10">

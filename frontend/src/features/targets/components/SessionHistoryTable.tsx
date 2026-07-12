@@ -17,7 +17,7 @@ export function SessionHistoryTable({ sessions }: { sessions: SessionOut[] }) {
   }
   return (
     <div className="rounded-xl border border-border">
-      <Table>
+      <Table className="min-w-[620px]">
         <TableHeader>
           <TableRow>
             <TableHead>Started</TableHead>

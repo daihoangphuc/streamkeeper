@@ -30,7 +30,7 @@ export function BulkActionsBar({ selectedIds, onClear }: { selectedIds: string[]
   }
 
   return (
-    <div className="sticky bottom-4 z-10 flex items-center gap-3 rounded-xl border border-border bg-card p-3 shadow-lg">
+    <div className="sticky bottom-4 z-10 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card p-3 shadow-lg">
       <span className="text-sm font-medium">{selectedIds.length} selected</span>
       <div className="ml-auto flex gap-2">
         <Button variant="ghost" size="sm" onClick={onClear}><X /> Clear</Button>
