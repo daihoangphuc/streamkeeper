@@ -16,3 +16,4 @@ tmp/
 *.mp4
 *.log
 .DS_Store
+/docker/media/*
