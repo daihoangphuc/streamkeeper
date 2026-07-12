@@ -6,7 +6,9 @@ import { getApiKey, useAuthStore } from "@/store/auth"
  * and normalizes errors into an ApiError. Never hand-write fetch calls elsewhere.
  */
 
-export const API_BASE = import.meta.env.VITE_API_BASE ?? ""
+// Keep requests relative so the Vite dev proxy and production same-origin proxy
+// both work without relying on Vite-only env access in this file.
+export const API_BASE = ""
 
 export interface RequestConfig {
   url: string
