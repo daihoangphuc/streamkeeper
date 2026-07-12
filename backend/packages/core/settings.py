@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -56,6 +57,15 @@ class Settings(BaseSettings):
     # Retention & notifications
     retention_days: int = 30
     default_webhook_secret: str = ""
+
+    @model_validator(mode="after")
+    def _require_strong_secret(self) -> "Settings":
+        if self.env == "production" and self.secret_key in ("", "change-me"):
+            raise ValueError(
+                "SECRET_KEY must be set to a strong random value in production. "
+                "Generate one with: python -c \"import secrets; print(secrets.token_hex(32))\""
+            )
+        return self
 
 
 @lru_cache

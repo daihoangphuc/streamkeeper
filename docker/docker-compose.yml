@@ -2,8 +2,8 @@ name: streamkeeper
 
 x-app-env: &app-env
   ENV: production
-  SECRET_KEY: ${SECRET_KEY:-change-me}
-  DATABASE_URL: postgresql+asyncpg://streamkeeper:streamkeeper@postgres:5432/streamkeeper
+  SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required - set it in docker/.env}
+  DATABASE_URL: postgresql+asyncpg://streamkeeper:${POSTGRES_PASSWORD:-streamkeeper}@postgres:5432/streamkeeper
   REDIS_URL: redis://redis:6379/0
   DEFAULT_LANGUAGE: ${DEFAULT_LANGUAGE:-en}
   S3_ENDPOINT_URL: http://garage:3900
@@ -31,7 +31,7 @@ services:
     image: postgres:18
     environment:
       POSTGRES_USER: streamkeeper
-      POSTGRES_PASSWORD: streamkeeper
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-streamkeeper}
       POSTGRES_DB: streamkeeper
     volumes:
       - pgdata:/var/lib/postgresql

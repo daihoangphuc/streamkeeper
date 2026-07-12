@@ -7,7 +7,10 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import json
+import socket
+from urllib.parse import urlparse
 
 import httpx
 from sqlalchemy import or_, select
@@ -17,6 +20,32 @@ from packages.db.models import Webhook
 from packages.db.session import session_scope
 
 log = get_logger("notify")
+
+
+def _is_safe_url(url: str) -> bool:
+    """Block SSRF: refuse non-HTTP(S) schemes and private/loopback/link-local hosts."""
+    try:
+        parsed = urlparse(url)
+    except Exception:  # noqa: BLE001
+        return False
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
+    try:
+        infos = socket.getaddrinfo(parsed.hostname, None)
+    except Exception:  # noqa: BLE001
+        return False
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_reserved
+            or ip.is_multicast
+            or ip.is_unspecified
+        ):
+            return False
+    return True
 
 
 def _sign(secret: str, body: bytes) -> str:
@@ -42,6 +71,9 @@ async def dispatch_event(event_type: str, target_id, payload: dict) -> None:
     async with httpx.AsyncClient(timeout=10.0) as client:
         for hook in hooks:
             if event_type not in (hook.event_types or []):
+                continue
+            if not _is_safe_url(hook.url):
+                log.warning("notify.blocked_unsafe_url", url=hook.url)
                 continue
             headers = {
                 "Content-Type": "application/json",
