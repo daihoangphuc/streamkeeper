@@ -65,7 +65,7 @@ export function ErrorState({
 export function TableSkeleton({ rows = 6, cols = 5 }: { rows?: number; cols?: number }) {
   return (
     <div className="space-y-2" aria-busy="true" aria-live="polite">
-      <span className="sr-only">Loading\u2026</span>
+      <span className="sr-only">Loading…</span>
       {Array.from({ length: rows }).map((_, r) => (
         <div key={r} className="flex gap-3">
           {Array.from({ length: cols }).map((__, c) => (
