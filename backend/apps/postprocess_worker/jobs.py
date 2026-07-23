@@ -143,7 +143,6 @@ async def finalize_session(ctx, session_id: str) -> None:
                 .values(status="completed")
             )
 
-        shutil.rmtree(sdir, ignore_errors=True)
         recordings_finished_total.labels(platform=platform_code, result="completed").inc()
         await dispatch_event(
             EventType.RECORDING_FINISHED.value,
@@ -161,6 +160,7 @@ async def finalize_session(ctx, session_id: str) -> None:
             {"session_id": str(session_id), "error": str(exc)},
         )
     finally:
+        shutil.rmtree(sdir, ignore_errors=True)
         postprocess_duration_seconds.observe(time.monotonic() - started)
 
 
@@ -185,6 +185,7 @@ async def _on_startup(ctx) -> None:
 class WorkerSettings:
     """Run with: arq apps.postprocess_worker.main.WorkerSettings"""
 
+    max_jobs = 2
     functions = [finalize_session]
     cron_jobs = [cron(retention_cleanup, minute=0)]  # hourly
     redis_settings = RedisSettings.from_dsn(get_settings().redis_url)

@@ -3,9 +3,9 @@
 :80 {
 	encode gzip
 
-	# Backend: REST API, media files, OpenAPI spec, and the SSE stream
+	# Backend: REST API, media files, and the SSE stream
 	# (/api/v1/events/stream is matched by /api/*). flush_interval -1 keeps SSE live.
-	@backend path /api/* /media/* /openapi.json
+	@backend path /api/* /media/*
 	handle @backend {
 		reverse_proxy {$API_UPSTREAM:api:8000} {
 			flush_interval -1

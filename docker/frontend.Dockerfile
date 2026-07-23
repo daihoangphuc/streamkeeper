@@ -6,6 +6,7 @@ WORKDIR /app
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
+ENV NODE_OPTIONS=--max-old-space-size=512
 RUN npm run generate:api && npm run build
 
 FROM caddy:2

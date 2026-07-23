@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     env: str = "production"
     secret_key: str = "change-me"
     database_url: str = "postgresql+asyncpg://streamkeeper:streamkeeper@postgres:5432/streamkeeper"
+    db_pool_size: int = 2
+    db_max_overflow: int = 3
     redis_url: str = "redis://redis:6379/0"
     default_language: str = "en"
 

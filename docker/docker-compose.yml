@@ -6,15 +6,22 @@ x-app-env: &app-env
   DATABASE_URL: postgresql+asyncpg://streamkeeper:${POSTGRES_PASSWORD:-streamkeeper}@postgres:5432/streamkeeper
   REDIS_URL: redis://redis:6379/0
   DEFAULT_LANGUAGE: ${DEFAULT_LANGUAGE:-en}
-  S3_ENDPOINT_URL: http://garage:3900
-  S3_REGION: garage
+  MALLOC_ARENA_MAX: "2"
+  PYTHONMALLOC: "malloc"
+  DB_POOL_SIZE: ${DB_POOL_SIZE:-2}
+  DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-3}
+  S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://garage:3900}
+  S3_REGION: ${S3_REGION:-garage}
   S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
   S3_SECRET_KEY: ${S3_SECRET_KEY:-}
   S3_BUCKET: recordings
   STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
   LOCAL_MEDIA_ROOT: /data/media
   RECORDER_LOCAL_SCRATCH_DIR: /data/tmp
-  RETENTION_DAYS: ${RETENTION_DAYS:-30}
+  RETENTION_DAYS: ${RETENTION_DAYS:-7}
+  RECORDER_MAX_CONCURRENT_SESSIONS: ${RECORDER_MAX_CONCURRENT_SESSIONS:-2}
+  POLLER_MAX_CONCURRENCY: ${POLLER_MAX_CONCURRENCY:-5}
+  RECORDER_MIN_FREE_DISK_GB: ${RECORDER_MIN_FREE_DISK_GB:-3}
   TIKTOK_COOKIE_SESSION: ${TIKTOK_COOKIE_SESSION:-}
   TIKTOK_PROXY_POOL_URL: ${TIKTOK_PROXY_POOL_URL:-}
   TIKTOK_MANAGED_API_PROVIDER: ${TIKTOK_MANAGED_API_PROVIDER:-}
@@ -29,6 +36,9 @@ x-build: &app-build
 services:
   postgres:
     image: postgres:18
+    restart: unless-stopped
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=30", "-c", "effective_cache_size=256MB", "-c", "work_mem=4MB", "-c", "maintenance_work_mem=32MB"]
+    mem_limit: 320m
     environment:
       POSTGRES_USER: streamkeeper
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-streamkeeper}
@@ -40,15 +50,28 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   sysctl-init:
     image: alpine:3.20
     command: ["sh", "-c", "sysctl -w vm.overcommit_memory=1 || true"]
     privileged: true
     restart: "no"
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   redis:
     image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru", "--save", ""]
+    mem_limit: 160m
     depends_on:
       sysctl-init:
         condition: service_completed_successfully
@@ -57,6 +80,11 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   # garage:
   #   image: dxflrs/garage:v1.0.1
@@ -72,9 +100,15 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   api:
     <<: *app-build
+    restart: unless-stopped
     command: ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment: *app-env
     volumes:
@@ -86,17 +120,29 @@ services:
         condition: service_completed_successfully
       redis:
         condition: service_healthy
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   poller:
     <<: *app-build
+    restart: unless-stopped
     command: ["python", "-m", "apps.poller.main"]
     environment: *app-env
     depends_on:
       migrate:
         condition: service_completed_successfully
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   recorder-worker:
     <<: *app-build
+    restart: unless-stopped
     command: ["python", "-m", "apps.recorder_worker.main"]
     environment: *app-env
     volumes:
@@ -107,10 +153,16 @@ services:
       redis:
         condition: service_healthy
     deploy:
-      replicas: 2
+      replicas: 1
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   postprocess-worker:
     <<: *app-build
+    restart: unless-stopped
     command: ["arq", "apps.postprocess_worker.main.WorkerSettings"]
     environment: *app-env
     volumes:
@@ -121,18 +173,29 @@ services:
         condition: service_completed_successfully
       redis:
         condition: service_healthy
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   caddy:
     build:
       context: ..
       dockerfile: docker/frontend.Dockerfile
+    restart: unless-stopped
     ports:
-      - "9000:80"
+      - "127.0.0.1:8080:80"
     volumes:
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
       - api
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 volumes:
   pgdata:

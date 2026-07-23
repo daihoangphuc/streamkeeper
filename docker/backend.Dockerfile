@@ -15,7 +15,6 @@ COPY backend/pyproject.toml ./
 COPY backend/packages ./packages
 COPY backend/apps ./apps
 COPY backend/locales ./locales
-COPY frontend ./frontend
 COPY backend/alembic.ini ./
 
 RUN pip install .
