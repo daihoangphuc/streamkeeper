@@ -15,7 +15,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 
-// Vidstack is only pulled in on this route (lazy) so its bundle never loads elsewhere.
+// Lazy-load VideoPlayer to prevent including @vidstack bundle in main entry
 const VideoPlayer = lazy(() => import("@/components/shared/VideoPlayer"))
 
 export const Route = createFileRoute("/_app/recordings/$recordingId")({ component: RecordingDetailPage })

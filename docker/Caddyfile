@@ -1,7 +1,11 @@
 # Single-node reverse proxy + static host for the StreamKeeper SPA.
 # For a real domain, replace :80 with your hostname and Caddy auto-provisions TLS.
 :80 {
-	encode gzip
+	encode zstd gzip
+
+	# Cache immutable assets for 1 year
+	@assets path /assets/*
+	header @assets Cache-Control "public, max-age=31536000, immutable"
 
 	# Backend: REST API, media files, and the SSE stream
 	# (/api/v1/events/stream is matched by /api/*). flush_interval -1 keeps SSE live.

@@ -32,6 +32,31 @@ export default defineConfig(({ mode }) => {
     build: {
       outDir: "dist",
       sourcemap: mode !== "production",
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            const normalizedId = id.replace(/\\/g, "/")
+            if (normalizedId.includes("/node_modules/")) {
+              if (
+                normalizedId.includes("/node_modules/react/") ||
+                normalizedId.includes("/node_modules/react-dom/") ||
+                normalizedId.includes("/node_modules/scheduler/")
+              ) {
+                return "react-core"
+              }
+              if (normalizedId.includes("/node_modules/@tanstack/")) {
+                return "tanstack"
+              }
+              if (normalizedId.includes("/node_modules/recharts/")) {
+                return "charts"
+              }
+              if (normalizedId.includes("/node_modules/@vidstack/")) {
+                return "player"
+              }
+            }
+          },
+        },
+      },
     },
     test: {
       globals: true,
