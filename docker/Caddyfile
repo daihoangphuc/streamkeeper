@@ -7,7 +7,7 @@
 	# (/api/v1/events/stream is matched by /api/*). flush_interval -1 keeps SSE live.
 	@backend path /api/* /media/* /openapi.json
 	handle @backend {
-		reverse_proxy api:8000 {
+		reverse_proxy {$API_UPSTREAM:api:8000} {
 			flush_interval -1
 		}
 	}
