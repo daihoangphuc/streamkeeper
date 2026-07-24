@@ -112,7 +112,7 @@ jobs:
             echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
             COMPOSE="docker compose -f docker/docker-compose.yml -f docker/docker-compose.prod.yml"
             echo "Pulling images..."; $COMPOSE pull
-            echo "Starting (no build)..."; $COMPOSE up -d --no-build
+            echo "Starting (no build)..."; $COMPOSE up -d --no-build --remove-orphans
             HEALTHY=0
             for i in $(seq 1 15); do
               if $COMPOSE exec -T api curl -fsS http://localhost:8000/healthz >/dev/null 2>&1; then
@@ -129,6 +129,6 @@ jobs:
               echo "A container is restarting!"; $COMPOSE logs --tail=120; exit 1
             fi
             docker logout ghcr.io || true
-            docker image prune -f
+            docker image prune -af
             echo "Deploy completed successfully."
 
