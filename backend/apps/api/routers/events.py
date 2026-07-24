@@ -86,6 +86,18 @@ class SSEBroadcaster:
         if closed is not None:
             closed.set()
 
+    async def shutdown(self) -> None:
+        """Hủy background task một cách êm khi app tắt (tránh 'Task was destroyed')."""
+        task = self._task
+        self._task = None
+        self._subscribers.clear()
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
     def close_event(self, q: asyncio.Queue) -> asyncio.Event:
         return self._closed[q]
 

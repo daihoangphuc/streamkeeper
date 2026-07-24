@@ -1,5 +1,12 @@
 # Single-node reverse proxy + static host for the StreamKeeper SPA.
-# For a real domain, replace :80 with your hostname and Caddy auto-provisions TLS.
+# Đứng sau Cloudflare Tunnel (HTTP thuần); Cloudflare lo TLS.
+{
+	auto_https off
+	log {
+		level ERROR
+	}
+}
+
 :80 {
 	encode zstd gzip
 

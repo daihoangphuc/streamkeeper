@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# StreamKeeper — one-shot health check
+# Chạy trong ~/streamkeeper
+
+set -uo pipefail
+
+COMPOSE="docker compose -f docker/docker-compose.yml -f docker/docker-compose.prod.yml"
+
+PASS=0
+FAIL=0
+ok()   { echo -e "  [ OK ]  $1"; PASS=$((PASS+1)); }
+bad()  { echo -e "  [FAIL]  $1"; FAIL=$((FAIL+1)); }
+info() { echo -e "\n=== $1 ==="; }
+
+info "1. Container status"
+services="postgres api worker caddy"
+for s in $services; do
+  status=$($COMPOSE ps --format '{{.Service}} {{.Status}}' 2>/dev/null | grep -w "$s" || true)
+  if echo "$status" | grep -qi "up"; then
+    if echo "$status" | grep -qi "restarting"; then
+      bad "$s đang restart loop -> $status"
+    else
+      ok "$s: $status"
+    fi
+  else
+    bad "$s KHÔNG chạy -> ${status:-not found}"
+  fi
+done
+
+info "2. Cùng một image tag (backend & caddy)"
+tags=$(docker ps --format '{{.Image}}' | grep streamkeeper | sed 's/.*://' | sort -u)
+tagcount=$(echo "$tags" | grep -c . )
+if [ "$tagcount" -eq 1 ]; then
+  ok "Tất cả image cùng tag: $tags"
+else
+  bad "Image tag không đồng bộ:\n$tags"
+fi
+
+info "3. Migration ở HEAD (0006)"
+cur=$($COMPOSE exec -T api alembic current 2>/dev/null | grep -oE '[0-9]{4} \(head\)' || true)
+if [ -n "$cur" ]; then
+  ok "Alembic: $cur"
+else
+  bad "Alembic KHÔNG ở head. Kết quả: $($COMPOSE exec -T api alembic current 2>&1 | tail -1)"
+fi
+
+info "4. API healthz (nội bộ container)"
+api_health=$($COMPOSE exec -T api curl -fsS http://localhost:8000/healthz 2>/dev/null || true)
+if echo "$api_health" | grep -qi '"status":"ok"'; then
+  ok "API: $api_health"
+else
+  bad "API healthz lỗi: ${api_health:-no response}"
+fi
+
+info "5. Caddy phục vụ frontend (127.0.0.1:8080)"
+caddy_resp=$(curl -fsS -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/ 2>/dev/null || true)
+if [ "$caddy_resp" = "200" ]; then
+  ok "Caddy trả HTTP 200 tại 127.0.0.1:8080"
+else
+  bad "Caddy không trả 200 (mã: ${caddy_resp:-none})"
+fi
+
+info "6. Caddy proxy /api vào backend"
+api_code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/healthz 2>/dev/null || true)
+if [ "$api_code" != "200" ] && [ -n "$api_code" ]; then
+  ok "Caddy proxy /api vào backend (mã $api_code, không phải SPA fallback)"
+else
+  bad "Cảnh báo: /api/* có thể không được proxy (mã: ${api_code:-none})"
+fi
+
+info "7. PostgreSQL sẵn sàng"
+pg=$($COMPOSE exec -T postgres sh -c 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"' 2>/dev/null || true)
+if echo "$pg" | grep -qi "accepting connections"; then
+  ok "Postgres: $pg"
+else
+  bad "Postgres chưa sẵn sàng: ${pg:-no response}"
+fi
+
+info "8. Quét log lỗi nghiêm trọng (200 dòng gần nhất)"
+logs=$($COMPOSE logs --tail=200 api worker 2>/dev/null || true)
+errpat="Traceback|database is locked|connection refused|permission denied|no such table|FATAL|CRITICAL"
+hits=$(echo "$logs" | grep -Ei "$errpat" || true)
+if [ -z "$hits" ]; then
+  ok "Không có lỗi nghiêm trọng trong log"
+else
+  bad "Phát hiện dòng nghi vấn trong log:"
+  echo "$hits" | tail -10 | sed 's/^/        /'
+fi
+
+info "9. RAM theo container (giới hạn thấp)"
+docker stats --no-stream --format '  {{.Name}}: {{.MemUsage}} ({{.MemPerc}})' \
+  | grep streamkeeper || echo "  (không lấy được stats)"
+
+info "10. RAM & disk hệ thống"
+free -h | sed 's/^/  /'
+echo ""
+df -h / | sed 's/^/  /'
+
+echo ""
+echo "============================================"
+echo "  KẾT QUẢ: $PASS OK / $FAIL FAIL"
+if [ "$FAIL" -eq 0 ]; then
+  echo "  ✅ HỆ THỐNG OK 100% — DONE"
+  echo "============================================"
+  exit 0
+else
+  echo "  ❌ CÓ $FAIL MỤC CẦN XEM LẠI (xem [FAIL] ở trên)"
+  echo "============================================"
+  exit 1
+fi

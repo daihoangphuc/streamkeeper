@@ -1,6 +1,8 @@
 """FastAPI application: stateless CRUD + auth, no platform-specific logic."""
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
 from apps.api.middleware import ContextMiddleware
@@ -22,6 +24,14 @@ settings = get_settings()
 
 is_prod = settings.env == "production"
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    yield
+    # Tắt êm: hủy background task SSE broadcaster khi app shutdown
+    await events.broadcaster.shutdown()
+
+
 app = FastAPI(
     title="StreamKeeper API",
     version="1.0.0",
@@ -29,6 +39,7 @@ app = FastAPI(
     docs_url=None if is_prod else "/docs",
     redoc_url=None if is_prod else "/redoc",
     openapi_url=None if is_prod else "/openapi.json",
+    lifespan=lifespan,
 )
 app.add_middleware(ContextMiddleware)
 app.include_router(health.router)
