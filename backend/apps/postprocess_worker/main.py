@@ -1,6 +1,13 @@
-"""ARQ entrypoint. Run with: arq apps.postprocess_worker.main.WorkerSettings"""
+"""Legacy postprocess entrypoint pointer.
+
+Use the unified worker entrypoint instead:
+    python -m apps.worker.main
+"""
 from __future__ import annotations
 
-from apps.postprocess_worker.jobs import WorkerSettings
+import asyncio
+from apps.postprocess_worker.jobs import postprocess_loop
 
-__all__ = ["WorkerSettings"]
+
+if __name__ == "__main__":
+    asyncio.run(postprocess_loop())

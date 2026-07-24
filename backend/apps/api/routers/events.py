@@ -1,33 +1,14 @@
 """GET /api/v1/events/stream -- Server-Sent Events (ADDITIVE, self-contained).
 
-This is the ONE narrow backend addition allowed by the task spec (§0.5 / §6).
-It does NOT touch any existing recording, poller, or adapter logic. It is a
-brand-new, isolated route file wired into the app only at the routing layer.
-
-Why DB-derived instead of Redis pub/sub:
-    §6 assumes the backend already publishes live events to a Redis pub/sub
-    channel. This backend does not -- the only Redis usage is the ARQ job queue
-    and ``sk:stop:{id}`` keys, and live events are delivered exclusively via
-    outbound HTTP webhooks. Rather than modifying the poller/recorder to publish
-    (which §0.5 forbids), this endpoint self-sources events by observing the
-    committed database state (``recording_sessions`` + ``targets``) on a short
-    interval and forwarding the diff as SSE. The emitted event shapes match §6
-    exactly, so the frontend's ``useEventStream`` works unchanged.
-
-    If the backend ever starts publishing to a Redis channel, this file can be
-    extended to prefer that source without any change elsewhere.
-
-Authentication:
-    The browser ``EventSource`` API cannot set an ``Authorization`` header, so
-    this endpoint accepts the API key as a ``?token=`` query parameter and
-    validates it with the same SHA-256 hash lookup the rest of the API uses.
-    This is standard for SSE; the key travels same-origin only.
+Tối ưu SSE Fan-Out: Một background task duy nhất poll DB định kỳ với adaptive
+interval (~2s khi active, ~5s khi idle) và broadcast events tới các client queues.
 """
 from __future__ import annotations
 
 import asyncio
 import json
 from datetime import datetime, timezone
+from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -35,13 +16,14 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 
 from apps.api.auth import hash_api_key
+from packages.core.logging import get_logger
 from packages.db.models import RecordingSession, Target, User, UserTarget
 from packages.db.session import session_scope
 
+log = get_logger("api.events")
 router = APIRouter(prefix="/api/v1/events", tags=["events"])
 
 _ACTIVE_STATES = ("pending", "claimed", "recording", "finalizing")
-_POLL_SECONDS = 2.0
 _RECENT_SESSION_LIMIT = 300
 
 
@@ -83,6 +65,124 @@ async def _snapshot(user_id: UUID):
         return (await session.execute(stmt)).all()
 
 
+class SSEBroadcaster:
+    def __init__(self) -> None:
+        self._subscribers: dict[asyncio.Queue, UUID] = {}
+        self._user_state: dict[UUID, dict[str, Any]] = {}
+        self._task: asyncio.Task | None = None
+
+    def subscribe(self, user_id: UUID) -> asyncio.Queue:
+        q: asyncio.Queue = asyncio.Queue()
+        self._subscribers[q] = user_id
+        if self._task is None or self._task.done():
+            self._task = asyncio.create_task(self._poll_loop())
+        return q
+
+    def unsubscribe(self, q: asyncio.Queue) -> None:
+        self._subscribers.pop(q, None)
+
+    async def _poll_loop(self) -> None:
+        log.info("sse.broadcaster.started")
+        try:
+            while self._subscribers:
+                active_any = False
+                active_users = set(self._subscribers.values())
+
+                for user_id in active_users:
+                    try:
+                        rows = await _snapshot(user_id)
+                    except Exception as exc:  # noqa: BLE001
+                        log.warning("sse.snapshot_failed", user_id=str(user_id), err=str(exc))
+                        continue
+
+                    state = self._user_state.setdefault(
+                        user_id,
+                        {"seeded": False, "live_targets": set(), "session_status": {}},
+                    )
+
+                    new_live: set[UUID] = set()
+                    new_status: dict[UUID, str] = {}
+                    transitions: list[dict] = []
+                    progress: list[dict] = []
+
+                    for sid, status, tid, started_at, err in rows:
+                        new_status[sid] = status
+                        if status in _ACTIVE_STATES:
+                            new_live.add(tid)
+                            active_any = True
+                        if status == "recording" and started_at is not None:
+                            duration = int((_utcnow() - started_at).total_seconds())
+                            progress.append(
+                                {
+                                    "type": "session.progress",
+                                    "session_id": str(sid),
+                                    "duration_seconds": max(duration, 0),
+                                }
+                            )
+                        if state["seeded"]:
+                            prev = state["session_status"].get(sid)
+                            if prev != status:
+                                if status in _ACTIVE_STATES and (
+                                    prev is None or prev not in _ACTIVE_STATES
+                                ):
+                                    transitions.append(
+                                        {
+                                            "type": "session.started",
+                                            "target_id": str(tid),
+                                            "session_id": str(sid),
+                                        }
+                                    )
+                                elif status == "completed":
+                                    transitions.append(
+                                        {
+                                            "type": "session.completed",
+                                            "session_id": str(sid),
+                                            "target_id": str(tid),
+                                        }
+                                    )
+                                elif status == "failed":
+                                    transitions.append(
+                                        {
+                                            "type": "session.failed",
+                                            "session_id": str(sid),
+                                            "target_id": str(tid),
+                                            "error": err or "",
+                                        }
+                                    )
+
+                    if state["seeded"]:
+                        for tid in new_live - state["live_targets"]:
+                            transitions.append({"type": "target.went_live", "target_id": str(tid)})
+                        for tid in state["live_targets"] - new_live:
+                            transitions.append({"type": "target.went_offline", "target_id": str(tid)})
+
+                    state["live_targets"] = new_live
+                    state["session_status"] = new_status
+                    state["seeded"] = True
+
+                    events_to_send = [_sse(e) for e in (transitions + progress)]
+                    if events_to_send:
+                        for q, uid in list(self._subscribers.items()):
+                            if uid == user_id:
+                                for ev in events_to_send:
+                                    q.put_nowait(ev)
+
+                # Send keep-alive to all connected subscribers
+                keep_alive = ": keep-alive\n\n"
+                for q in list(self._subscribers.keys()):
+                    q.put_nowait(keep_alive)
+
+                # Adaptive interval: ~2s when active, ~5s when idle
+                interval = 2.0 if active_any else 5.0
+                await asyncio.sleep(interval)
+        finally:
+            log.info("sse.broadcaster.stopped")
+            self._user_state.clear()
+
+
+broadcaster = SSEBroadcaster()
+
+
 @router.get("/stream")
 async def stream(request: Request, token: str | None = Query(default=None)):
     """Forward DB-derived live events to the browser as Server-Sent Events."""
@@ -90,87 +190,21 @@ async def stream(request: Request, token: str | None = Query(default=None)):
     if user is None:
         raise HTTPException(status_code=401, detail="unauthorized")
 
+    q = broadcaster.subscribe(user.id)
+
     async def event_gen():
         yield _sse({"type": "hello"})
-
-        live_targets: set[UUID] = set()
-        session_status: dict[UUID, str] = {}
-        seeded = False
-
-        while True:
-            if await request.is_disconnected():
-                break
-            try:
-                rows = await _snapshot(user.id)
-            except Exception:  # noqa: BLE001 -- never kill the stream on a transient DB hiccup
-                await asyncio.sleep(_POLL_SECONDS)
-                continue
-
-            new_live: set[UUID] = set()
-            new_status: dict[UUID, str] = {}
-            transitions: list[dict] = []
-            progress: list[dict] = []
-
-            for sid, status, tid, started_at, err in rows:
-                new_status[sid] = status
-                if status in _ACTIVE_STATES:
-                    new_live.add(tid)
-                if status == "recording" and started_at is not None:
-                    duration = int((_utcnow() - started_at).total_seconds())
-                    progress.append(
-                        {
-                            "type": "session.progress",
-                            "session_id": str(sid),
-                            "duration_seconds": max(duration, 0),
-                        }
-                    )
-                if seeded:
-                    prev = session_status.get(sid)
-                    if prev != status:
-                        if status in _ACTIVE_STATES and (prev is None or prev not in _ACTIVE_STATES):
-                            transitions.append(
-                                {
-                                    "type": "session.started",
-                                    "target_id": str(tid),
-                                    "session_id": str(sid),
-                                }
-                            )
-                        elif status == "completed":
-                            transitions.append(
-                                {
-                                    "type": "session.completed",
-                                    "session_id": str(sid),
-                                    "target_id": str(tid),
-                                }
-                            )
-                        elif status == "failed":
-                            transitions.append(
-                                {
-                                    "type": "session.failed",
-                                    "session_id": str(sid),
-                                    "target_id": str(tid),
-                                    "error": err or "",
-                                }
-                            )
-
-            if seeded:
-                for tid in new_live - live_targets:
-                    transitions.append({"type": "target.went_live", "target_id": str(tid)})
-                for tid in live_targets - new_live:
-                    transitions.append({"type": "target.went_offline", "target_id": str(tid)})
-
-            live_targets = new_live
-            session_status = new_status
-            seeded = True
-
-            for event in transitions:
-                yield _sse(event)
-            for event in progress:
-                yield _sse(event)
-
-            # Comment line keeps proxies from closing an idle connection.
-            yield ": keep-alive\n\n"
-            await asyncio.sleep(_POLL_SECONDS)
+        try:
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    event = await asyncio.wait_for(q.get(), timeout=15.0)
+                    yield event
+                except asyncio.TimeoutError:
+                    yield ": keep-alive\n\n"
+        finally:
+            broadcaster.unsubscribe(q)
 
     headers = {
         "Cache-Control": "no-cache",

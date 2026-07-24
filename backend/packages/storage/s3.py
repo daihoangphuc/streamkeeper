@@ -10,9 +10,6 @@ import asyncio
 import os
 from dataclasses import dataclass
 
-import boto3
-from botocore.config import Config
-
 from packages.core.logging import get_logger
 from packages.core.settings import Settings, get_settings
 
@@ -27,6 +24,14 @@ class UploadResult:
 
 class ObjectStorage:
     def __init__(self, settings: Settings | None = None) -> None:
+        try:
+            import boto3
+            from botocore.config import Config
+        except ImportError as exc:
+            raise RuntimeError(
+                "boto3 is required for S3 storage backend. Install with `pip install .[s3]`"
+            ) from exc
+
         self.settings = settings or get_settings()
         self.bucket = self.settings.s3_bucket
         self._client = boto3.client(

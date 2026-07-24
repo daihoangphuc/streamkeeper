@@ -3,10 +3,8 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from arq import create_pool
-from arq.connections import RedisSettings
 from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import get_current_user
@@ -189,14 +187,13 @@ async def stop_target_recording(
     ).scalars().all()
     # Pause monitoring so a still-live stream is not re-claimed seconds later.
     target.status = "paused"
+    if active_ids:
+        await session.execute(
+            update(RecordingSession)
+            .where(RecordingSession.id.in_(active_ids))
+            .values(stop_requested=True)
+        )
     await session.commit()
-    # Signal the recorder worker (a long-running loop, not an ARQ job) via Redis.
-    redis = await create_pool(RedisSettings.from_dsn(get_settings().redis_url))
-    try:
-        for sid in active_ids:
-            await redis.set(f"sk:stop:{sid}", "1", ex=21600)
-    finally:
-        await redis.aclose()
     return {
         "detail": t("target.stop_requested", lang),
         "stopped_sessions": [str(s) for s in active_ids],

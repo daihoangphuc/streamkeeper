@@ -28,8 +28,8 @@ Requires Docker Desktop.
 docker compose -f docker/docker-compose.yml up --build -d
 ```
 
-This builds the backend + frontend images and starts Postgres, Redis, the API, poller,
-recorder workers, the post-process worker, and Caddy. Database migrations run automatically.
+This builds the backend + frontend images and starts Postgres, the API, the unified worker,
+and Caddy. Database migrations run automatically.
 
 Open the dashboard at **http://localhost:9000**.
 

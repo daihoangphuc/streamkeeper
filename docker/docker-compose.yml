@@ -4,7 +4,6 @@ x-app-env: &app-env
   ENV: production
   SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required - set it in docker/.env}
   DATABASE_URL: postgresql+asyncpg://streamkeeper:${POSTGRES_PASSWORD:-streamkeeper}@postgres:5432/streamkeeper
-  REDIS_URL: redis://redis:6379/0
   DEFAULT_LANGUAGE: ${DEFAULT_LANGUAGE:-en}
   MALLOC_ARENA_MAX: "2"
   PYTHONMALLOC: "malloc"
@@ -56,43 +55,6 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  sysctl-init:
-    image: alpine:3.20
-    command: ["sh", "-c", "sysctl -w vm.overcommit_memory=1 || true"]
-    privileged: true
-    restart: "no"
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "10m"
-        max-file: "3"
-
-  redis:
-    image: redis:7-alpine
-    restart: unless-stopped
-    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru", "--save", ""]
-    mem_limit: 160m
-    depends_on:
-      sysctl-init:
-        condition: service_completed_successfully
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "10m"
-        max-file: "3"
-
-  # garage:
-  #   image: dxflrs/garage:v1.0.1
-  #   volumes:
-  #     - ./garage.toml:/etc/garage.toml:ro
-  #     - garage_meta:/var/lib/garage/meta
-  #     - garage_data:/var/lib/garage/data
-
   migrate:
     <<: *app-build
     command: ["alembic", "upgrade", "head"]
@@ -118,52 +80,16 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-      redis:
-        condition: service_healthy
     logging:
       driver: "json-file"
       options:
         max-size: "10m"
         max-file: "3"
 
-  poller:
+  worker:
     <<: *app-build
     restart: unless-stopped
-    command: ["python", "-m", "apps.poller.main"]
-    environment: *app-env
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "10m"
-        max-file: "3"
-
-  recorder-worker:
-    <<: *app-build
-    restart: unless-stopped
-    command: ["python", "-m", "apps.recorder_worker.main"]
-    environment: *app-env
-    volumes:
-      - scratch:/data/tmp
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
-      redis:
-        condition: service_healthy
-    deploy:
-      replicas: 1
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "10m"
-        max-file: "3"
-
-  postprocess-worker:
-    <<: *app-build
-    restart: unless-stopped
-    command: ["arq", "apps.postprocess_worker.main.WorkerSettings"]
+    command: ["python", "-m", "apps.worker.main"]
     environment: *app-env
     volumes:
       - scratch:/data/tmp
@@ -171,8 +97,6 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-      redis:
-        condition: service_healthy
     logging:
       driver: "json-file"
       options:

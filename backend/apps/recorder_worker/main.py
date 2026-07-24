@@ -7,12 +7,11 @@ from __future__ import annotations
 import asyncio
 import os
 import random
+import time
 import uuid
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
-from arq import create_pool
-from arq.connections import RedisSettings
 from sqlalchemy import select, text, update
 
 from apps.recorder_worker import supervisor
@@ -112,11 +111,8 @@ async def _heartbeat_loop(session_id, interval: int) -> None:
 
 
 async def _enqueue_finalize(settings, session_id) -> None:
-    redis = await create_pool(RedisSettings.from_dsn(settings.redis_url))
-    try:
-        await redis.enqueue_job("finalize_session", str(session_id))
-    finally:
-        await redis.aclose()
+    from apps.worker.queue import finalize_queue
+    await finalize_queue.put(str(session_id))
 
 
 async def _supervise_segment(proc, adapter, resolved, stop_check=None) -> tuple[bool, bool]:
@@ -180,14 +176,22 @@ async def run_session(registry, settings, session_id) -> None:
         log.info("session.dir_ready", session_id=str(session_id))
         await _set_status(session_id, "recording")
         log.info("session.recording", session_id=str(session_id))
-        stop_key = f"sk:stop:{session_id}"
-        redis = await create_pool(RedisSettings.from_dsn(settings.redis_url))
+        last_stop_check = 0.0
+        cached_stop = False
 
         async def stop_check() -> bool:
+            nonlocal last_stop_check, cached_stop
+            now = time.monotonic()
+            if now - last_stop_check < 3.0:
+                return cached_stop
+            last_stop_check = now
             try:
-                return bool(await redis.exists(stop_key))
+                async with session_scope() as session:
+                    rec = await session.get(RecordingSession, session_id)
+                    cached_stop = bool(rec and rec.stop_requested)
+                    return cached_stop
             except Exception:  # noqa: BLE001
-                return False
+                return cached_stop
 
         heartbeat = asyncio.create_task(
             _heartbeat_loop(session_id, settings.recorder_heartbeat_interval_seconds)
@@ -277,11 +281,6 @@ async def run_session(registry, settings, session_id) -> None:
                 await heartbeat
             except asyncio.CancelledError:
                 pass
-            try:
-                await redis.delete(stop_key)
-                await redis.aclose()
-            except Exception:  # noqa: BLE001
-                pass
         if stopped:
             log.info("session.stopped", session_id=str(session_id), parts=written)
         if written == 0:
@@ -345,22 +344,26 @@ async def run() -> None:
     await recover_orphans(settings)
     log.info("recorder.start", worker_id=WORKER_ID, platforms=registry.codes())
     running: set[asyncio.Task] = set()
-    while True:
-        running = {task for task in running if not task.done()}
-        low_disk = (
-            supervisor.free_disk_gb(settings.recorder_local_scratch_dir)
-            < settings.recorder_min_free_disk_gb
-        )
-        if len(running) >= settings.recorder_max_concurrent_sessions or low_disk:
-            await asyncio.sleep(2)
-            continue
-        async with session_scope() as session:
-            session_id = await claim_session(session)
-        if session_id is None:
-            await asyncio.sleep(2)
-            continue
-        running.add(asyncio.create_task(run_session(registry, settings, session_id)))
+    try:
+        while True:
+            running = {task for task in running if not task.done()}
+            low_disk = (
+                supervisor.free_disk_gb(settings.recorder_local_scratch_dir)
+                < settings.recorder_min_free_disk_gb
+            )
+            if len(running) >= settings.recorder_max_concurrent_sessions or low_disk:
+                await asyncio.sleep(2)
+                continue
+            async with session_scope() as session:
+                session_id = await claim_session(session)
+            if session_id is None:
+                await asyncio.sleep(2)
+                continue
+            running.add(asyncio.create_task(run_session(registry, settings, session_id)))
+    finally:
+        await registry.close()
 
 
 if __name__ == "__main__":
     asyncio.run(run())
+

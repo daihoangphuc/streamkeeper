@@ -120,12 +120,15 @@ async def run() -> None:
     settings = get_settings()
     registry = await build_registry()
     log.info("poller.start", platforms=registry.codes())
-    while True:
-        try:
-            await poll_cycle(registry, settings)
-        except Exception as exc:  # noqa: BLE001
-            log.error("poller.cycle_error", err=str(exc))
-        await asyncio.sleep(settings.poller_default_interval_seconds)
+    try:
+        while True:
+            try:
+                await poll_cycle(registry, settings)
+            except Exception as exc:  # noqa: BLE001
+                log.error("poller.cycle_error", err=str(exc))
+            await asyncio.sleep(settings.poller_default_interval_seconds)
+    finally:
+        await registry.close()
 
 
 if __name__ == "__main__":

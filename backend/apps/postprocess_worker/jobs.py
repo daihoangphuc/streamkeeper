@@ -1,6 +1,5 @@
-"""ARQ post-processing jobs: finalize (concat/remux/thumbnail/probe/upload/notify)
-and a scheduled retention cleanup. These are short, bounded, retryable units of
-work -- unlike the long-running recording itself.
+"""In-process post-processing jobs: finalize (concat/remux/thumbnail/probe/upload/notify)
+and a scheduled retention cleanup. These are short, bounded, retryable units of work.
 """
 from __future__ import annotations
 
@@ -11,13 +10,11 @@ import shutil
 import time
 from datetime import datetime, timedelta, timezone
 
-from arq import cron
-from arq.connections import RedisSettings
 from sqlalchemy import select, update
 
 from apps.postprocess_worker.notify import dispatch_event
 from packages.core.domain import EventType
-from packages.core.logging import configure_logging, get_logger
+from packages.core.logging import get_logger
 from packages.core.metrics import postprocess_duration_seconds, recordings_finished_total
 from packages.core.settings import get_settings
 from packages.db.models import RecordingFile, RecordingSession, Target
@@ -67,7 +64,7 @@ async def _fail(session_id, message: str) -> None:
         )
 
 
-async def finalize_session(ctx, session_id: str) -> None:
+async def finalize_session(session_id: str) -> None:
     settings = get_settings()
     started = time.monotonic()
     sdir = os.path.join(settings.recorder_local_scratch_dir, str(session_id))
@@ -93,16 +90,16 @@ async def finalize_session(ctx, session_id: str) -> None:
             recordings_finished_total.labels(platform=platform_code, result="failed").inc()
             return
 
-        concat_path = os.path.join(sdir, "parts.txt")
-        with open(concat_path, "w", encoding="utf-8") as fh:
-            for name in parts:
-                fh.write(f"file '{os.path.join(sdir, name)}'\n")
-
-        merged = os.path.join(sdir, "part_all.mkv")
-        await _run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_path, "-c", "copy", merged])
-
         final_mp4 = os.path.join(sdir, "final.mp4")
-        await _run(["ffmpeg", "-y", "-i", merged, "-c", "copy", "-movflags", "+faststart", final_mp4])
+        if len(parts) == 1:
+            part_file = os.path.join(sdir, parts[0])
+            await _run(["ffmpeg", "-y", "-i", part_file, "-c", "copy", "-movflags", "+faststart", final_mp4])
+        else:
+            concat_path = os.path.join(sdir, "parts.txt")
+            with open(concat_path, "w", encoding="utf-8") as fh:
+                for name in parts:
+                    fh.write(f"file '{os.path.join(sdir, name)}'\n")
+            await _run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_path, "-c", "copy", "-movflags", "+faststart", final_mp4])
 
         probe = await _ffprobe(final_mp4)
         duration = int(probe["duration"])
@@ -150,6 +147,9 @@ async def finalize_session(ctx, session_id: str) -> None:
             {"session_id": str(session_id), "storage_key": video_key, "duration_seconds": duration},
         )
         log.info("finalize.completed", session_id=str(session_id), duration=duration)
+
+        # Only clean up scratch directory after successful upload & DB commit
+        shutil.rmtree(sdir, ignore_errors=True)
     except Exception as exc:  # noqa: BLE001
         log.error("finalize.error", session_id=str(session_id), err=str(exc))
         await _fail(session_id, str(exc))
@@ -160,11 +160,10 @@ async def finalize_session(ctx, session_id: str) -> None:
             {"session_id": str(session_id), "error": str(exc)},
         )
     finally:
-        shutil.rmtree(sdir, ignore_errors=True)
         postprocess_duration_seconds.observe(time.monotonic() - started)
 
 
-async def retention_cleanup(ctx) -> None:
+async def retention_cleanup() -> None:
     settings = get_settings()
     cutoff = datetime.now(timezone.utc) - timedelta(days=settings.retention_days)
     storage = get_storage(settings)
@@ -178,15 +177,33 @@ async def retention_cleanup(ctx) -> None:
     log.info("retention.cleanup", removed=len(rows), retention_days=settings.retention_days)
 
 
-async def _on_startup(ctx) -> None:
-    configure_logging()
+async def postprocess_loop(queue: asyncio.Queue[str] | None = None) -> None:
+    if queue is None:
+        from apps.worker.queue import finalize_queue
+        queue = finalize_queue
+    sem = asyncio.Semaphore(2)
+    running_tasks: set[asyncio.Task] = set()
+
+    async def worker(session_id: str) -> None:
+        async with sem:
+            try:
+                await finalize_session(session_id)
+            except Exception as exc:  # noqa: BLE001
+                log.error("postprocess.worker_error", session_id=str(session_id), err=str(exc))
+
+    log.info("postprocess.loop_start")
+    while True:
+        session_id = await queue.get()
+        task = asyncio.create_task(worker(session_id))
+        running_tasks.add(task)
+        task.add_done_callback(running_tasks.discard)
 
 
-class WorkerSettings:
-    """Run with: arq apps.postprocess_worker.main.WorkerSettings"""
-
-    max_jobs = 2
-    functions = [finalize_session]
-    cron_jobs = [cron(retention_cleanup, minute=0)]  # hourly
-    redis_settings = RedisSettings.from_dsn(get_settings().redis_url)
-    on_startup = _on_startup
+async def retention_loop() -> None:
+    log.info("retention.loop_start")
+    while True:
+        try:
+            await retention_cleanup()
+        except Exception as exc:  # noqa: BLE001
+            log.error("retention.error", err=str(exc))
+        await asyncio.sleep(3600)

@@ -31,6 +31,7 @@ export default defineConfig(({ mode }) => {
     },
     build: {
       outDir: "dist",
+      target: "es2022",
       sourcemap: mode !== "production",
       rollupOptions: {
         output: {
@@ -49,9 +50,6 @@ export default defineConfig(({ mode }) => {
               }
               if (normalizedId.includes("/node_modules/recharts/")) {
                 return "charts"
-              }
-              if (normalizedId.includes("/node_modules/@vidstack/")) {
-                return "player"
               }
             }
           },

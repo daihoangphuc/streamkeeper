@@ -46,6 +46,7 @@ class TikTokClient:
             for p in (self.settings.tiktok_proxy_pool_url or "").split(",")
             if p.strip()
         ]
+        self._clients: dict[str | None, httpx.AsyncClient] = {}
 
     def _proxy(self) -> str | None:
         return random.choice(self._proxies) if self._proxies else None
@@ -55,6 +56,31 @@ class TikTokClient:
         if self.settings.tiktok_cookie_session:
             headers["Cookie"] = f"sessionid={self.settings.tiktok_cookie_session}"
         return headers
+
+    def _get_client(self, proxy: str | None) -> httpx.AsyncClient:
+        client = self._clients.get(proxy)
+        if client is None or client.is_closed:
+            client = httpx.AsyncClient(
+                headers=self._headers(),
+                timeout=15.0,
+                proxy=proxy,
+                follow_redirects=True,
+                limits=httpx.Limits(max_keepalive_connections=20, max_connections=50),
+            )
+            self._clients[proxy] = client
+        return client
+
+    async def close(self) -> None:
+        for client in list(self._clients.values()):
+            if not client.is_closed:
+                await client.aclose()
+        self._clients.clear()
+
+    async def __aenter__(self) -> TikTokClient:
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+        await self.close()
 
     def stream_headers(self) -> dict[str, str]:
         """Headers that ffmpeg/ffprobe must send to open the signed CDN stream
@@ -76,15 +102,13 @@ class TikTokClient:
     )
     async def get_json(self, url: str, params: dict | None = None) -> dict:
         proxy = self._proxy()
-        async with httpx.AsyncClient(
-            headers=self._headers(), timeout=15.0, proxy=proxy, follow_redirects=True
-        ) as client:
-            resp = await client.get(url, params=params)
-            if resp.status_code in (403, 429):
-                log.warning("tiktok.blocked", status=resp.status_code, proxied=bool(proxy))
-                raise RateLimited(f"status={resp.status_code}")
-            resp.raise_for_status()
-            return resp.json()
+        client = self._get_client(proxy)
+        resp = await client.get(url, params=params)
+        if resp.status_code in (403, 429):
+            log.warning("tiktok.blocked", status=resp.status_code, proxied=bool(proxy))
+            raise RateLimited(f"status={resp.status_code}")
+        resp.raise_for_status()
+        return resp.json()
 
     @retry(
         retry=retry_if_exception_type(RateLimited),
@@ -96,12 +120,10 @@ class TikTokClient:
         """Fetch a page as text (used to scrape the room id out of the live page
         HTML when the JSON room endpoint is unavailable)."""
         proxy = self._proxy()
-        async with httpx.AsyncClient(
-            headers=self._headers(), timeout=15.0, proxy=proxy, follow_redirects=True
-        ) as client:
-            resp = await client.get(url, params=params)
-            if resp.status_code in (403, 429):
-                log.warning("tiktok.blocked", status=resp.status_code, proxied=bool(proxy))
-                raise RateLimited(f"status={resp.status_code}")
-            resp.raise_for_status()
-            return resp.text
+        client = self._get_client(proxy)
+        resp = await client.get(url, params=params)
+        if resp.status_code in (403, 429):
+            log.warning("tiktok.blocked", status=resp.status_code, proxied=bool(proxy))
+            raise RateLimited(f"status={resp.status_code}")
+        resp.raise_for_status()
+        return resp.text

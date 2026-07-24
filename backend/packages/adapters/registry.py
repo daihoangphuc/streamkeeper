@@ -35,3 +35,9 @@ class AdapterRegistry:
             adapter_cls = getattr(module, class_name)
             registry.register(code, adapter_cls())
         return registry
+
+    async def close(self) -> None:
+        for adapter in list(self._adapters.values()):
+            if hasattr(adapter, "close"):
+                await adapter.close()
+        self._adapters.clear()

@@ -92,6 +92,9 @@ class TikTokAdapter(BaseAdapter):
             raise AdapterError(f"no renditions for {target.external_username}: {last_error}")
         return []
 
+    async def close(self) -> None:
+        await self.client.close()
+
     # A real deployment would override bulk_check_live to use the managed
     # provider's bulk endpoint (up to 50 accounts/call) when configured;
     # otherwise BaseAdapter's bounded-concurrency gather is used.

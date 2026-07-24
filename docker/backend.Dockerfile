@@ -14,6 +14,8 @@ COPY backend/pyproject.toml ./
 RUN mkdir -p apps packages locales && \
     touch apps/__init__.py packages/__init__.py
 
+# By default, installs without S3 support (local-only, minimal image).
+# To enable S3 backend (boto3), replace `pip install .` with `pip install .[s3]`
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install .
 

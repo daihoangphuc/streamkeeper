@@ -14,33 +14,25 @@ header, or the `DEFAULT_LANGUAGE` env var.
 
 ```mermaid
 flowchart LR
-  Client["API consumer / Swagger UI"] -->|REST + API key| API["API (FastAPI)"]
+  Client["API consumer / Dashboard"] -->|REST + API key + SSE| API["API (FastAPI)"]
   API --> DB[(PostgreSQL)]
   Poller["Live poller"] -->|check_live via adapters| Platform["Platform webcast API"]
   Poller --> DB
-  DB -->|"SELECT ... FOR UPDATE SKIP LOCKED"| RW["Recorder workers"]
+  DB -->|"SELECT ... FOR UPDATE SKIP LOCKED"| RW["Recorder worker"]
   RW -->|spawn + supervise| FF["FFmpeg"]
   FF -->|pull FLV / HLS| Platform
   RW -->|.mkv segments| Scratch[(scratch disk)]
-  RW -->|ARQ enqueue| Redis[(Redis)]
-  Redis --> PP["Post-process workers (ARQ)"]
+  RW -->|in-process Queue| PP["Post-process worker"]
   Scratch --> PP
-  PP -->|concat + remux + thumb + probe + upload| S3[(S3: Garage / R2 / B2)]
+  PP -->|concat/remux + thumb + probe + upload| S3[(S3 / Local Media)]
   PP --> DB
   PP -->|webhook| Notify["Webhook / Telegram / Discord"]
 ```
 
-Five independently-deployable components (all in `docker/docker-compose.yml`):
+Two main python services (in `docker/docker-compose.yml`):
 
-1. **API** (`apps/api`) - stateless CRUD + API-key auth, no platform logic.
-2. **Poller** (`apps/poller`) - bounded-concurrency live checks; opens a pending
-   session on an offline->live transition.
-3. **Recorder workers** (`apps/recorder_worker`) - claim sessions with
-   `SKIP LOCKED`, supervise FFmpeg, heartbeat, continue segments on URL expiry,
-   recover orphans on boot. Deliberately **not** a queue job.
-4. **Post-process workers** (`apps/postprocess_worker`) - ARQ jobs: concat /
-   remux (`+faststart`) / thumbnail / ffprobe / upload / notify / retention.
-5. **Adapters** (`packages/adapters`) - all platform-specific knowledge.
+1. **API** (`apps/api`) - stateless CRUD, SSE event fan-out + API-key auth.
+2. **Unified Worker** (`apps/worker/main.py`) - runs poller, recorder worker, postprocess worker, and retention loops concurrently in a single event loop.
 
 ## Quick start
 
