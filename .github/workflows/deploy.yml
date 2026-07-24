@@ -35,7 +35,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:
-      group: build-${{ github.workflow }}-${{ github.ref }}
+      group: build-${{ github.workflow }}-${{ github.ref }}-${{ matrix.component }}
       cancel-in-progress: true
     outputs:
       image_repo: ${{ steps.prep.outputs.image_repo }}
