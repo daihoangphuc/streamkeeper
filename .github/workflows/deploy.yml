@@ -1,0 +1,134 @@
+name: Build & Deploy to VPS
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      image_repo: ${{ steps.prep.outputs.image_repo }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Prepare image repository name
+        id: prep
+        run: |
+          REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          echo "image_repo=ghcr.io/${REPO_LOWER}" >> $GITHUB_OUTPUT
+
+      - name: Build and push Backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/backend.Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ steps.prep.outputs.image_repo }}/streamkeeper-backend:latest
+            ${{ steps.prep.outputs.image_repo }}/streamkeeper-backend:${{ github.sha }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+
+      - name: Build and push Caddy / Frontend image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/frontend.Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ steps.prep.outputs.image_repo }}/streamkeeper-caddy:latest
+            ${{ steps.prep.outputs.image_repo }}/streamkeeper-caddy:${{ github.sha }}
+          cache-from: type=gha,scope=caddy
+          cache-to: type=gha,mode=max,scope=caddy
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Copy compose files to VPS
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_KEY }}
+          source: "docker/docker-compose.yml,docker/docker-compose.prod.yml"
+          target: "streamkeeper"
+          overwrite: true
+
+      - name: Deploy to VPS via SSH
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          GHCR_ACTOR: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE_REPO: ${{ needs.build.outputs.image_repo }}
+          IMAGE_TAG: ${{ github.sha }}
+          ENV_DOCKER: ${{ secrets.ENV_DOCKER }}
+          ENV_BACKEND: ${{ secrets.ENV_BACKEND }}
+          ENV_FRONTEND: ${{ secrets.ENV_FRONTEND }}
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_KEY }}
+          envs: GHCR_ACTOR,GHCR_TOKEN,IMAGE_REPO,IMAGE_TAG,ENV_DOCKER,ENV_BACKEND,ENV_FRONTEND
+          script: |
+            set -e
+            APP_DIR="$HOME/streamkeeper"
+            cd "$APP_DIR"
+            mkdir -p docker backend frontend docker/media
+            printf '%s\n' "$ENV_DOCKER"   > docker/.env
+            printf '%s\n' "$ENV_BACKEND"  > backend/.env
+            printf '%s\n' "$ENV_FRONTEND" > frontend/.env
+            chmod 600 docker/.env backend/.env frontend/.env
+            sed -i '/^IMAGE_REPO=/d;/^IMAGE_TAG=/d' docker/.env
+            echo "IMAGE_REPO=${IMAGE_REPO}" >> docker/.env
+            echo "IMAGE_TAG=${IMAGE_TAG}"   >> docker/.env
+            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
+            COMPOSE="docker compose -f docker/docker-compose.yml -f docker/docker-compose.prod.yml"
+            echo "Pulling images..."; $COMPOSE pull
+            echo "Starting (no build)..."; $COMPOSE up -d --no-build
+            HEALTHY=0
+            for i in $(seq 1 15); do
+              if $COMPOSE exec -T api curl -fsS http://localhost:8000/healthz >/dev/null 2>&1; then
+                HEALTHY=1; echo "API healthy"; break
+              fi
+              echo "waiting api ($i/15)..."; sleep 4
+            done
+            if [ "$HEALTHY" -ne 1 ]; then
+              echo "Healthcheck FAILED"; $COMPOSE logs --tail=120 api worker caddy migrate; exit 1
+            fi
+            STAT="$($COMPOSE ps --format '{{.Service}} {{.Status}}')"
+            echo "$STAT"
+            if echo "$STAT" | grep -qi "restarting"; then
+              echo "A container is restarting!"; $COMPOSE logs --tail=120; exit 1
+            fi
+            docker logout ghcr.io || true
+            docker image prune -f
+            echo "Deploy completed successfully."
+

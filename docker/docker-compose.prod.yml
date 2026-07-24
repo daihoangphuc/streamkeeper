@@ -1,0 +1,24 @@
+name: streamkeeper
+
+services:
+  migrate:
+    build: !reset null
+    image: ${IMAGE_REPO}/streamkeeper-backend:${IMAGE_TAG:-latest}
+
+  api:
+    build: !reset null
+    image: ${IMAGE_REPO}/streamkeeper-backend:${IMAGE_TAG:-latest}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8000/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  worker:
+    build: !reset null
+    image: ${IMAGE_REPO}/streamkeeper-backend:${IMAGE_TAG:-latest}
+
+  caddy:
+    build: !reset null
+    image: ${IMAGE_REPO}/streamkeeper-caddy:${IMAGE_TAG:-latest}
