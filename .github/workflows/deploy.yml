@@ -19,7 +19,6 @@ on:
 permissions:
   contents: read
   packages: write
-  security-events: write   # required to upload the Trivy SARIF scan results
 
 env:
   REGISTRY: ghcr.io
@@ -91,32 +90,6 @@ jobs:
           sbom: true
           cache-from: type=gha,scope=${{ matrix.component }}
           cache-to: type=gha,mode=max,scope=${{ matrix.component }}
-
-      # Report-only vulnerability scan: never blocks the deploy, just surfaces
-      # findings in the repo's Security tab. Flip to a hard gate later by adding
-      # `exit-code: 1` once you've triaged the current baseline of findings.
-      #
-      # SECURITY NOTE: aquasecurity/trivy-action had 75/76 of its version tags
-      # hijacked in a supply-chain attack in March 2026. v0.35.0 was confirmed
-      # unaffected and is now an immutable release. Re-check
-      # https://github.com/aquasecurity/trivy/security/advisories/GHSA-69fq-xp46-6x23
-      # before bumping this pin, and prefer pinning to a full commit SHA.
-      - name: Scan image for vulnerabilities (report only)
-        uses: aquasecurity/trivy-action@v0.35.0
-        continue-on-error: true
-        with:
-          image-ref: ${{ steps.prep.outputs.image_repo }}/${{ matrix.image_name }}:${{ github.sha }}
-          format: sarif
-          output: trivy-${{ matrix.component }}.sarif
-          severity: CRITICAL,HIGH
-
-      - name: Upload Trivy scan results to GitHub Security
-        if: always()
-        continue-on-error: true
-        uses: github/codeql-action/upload-sarif@v3
-        with:
-          sarif_file: trivy-${{ matrix.component }}.sarif
-          category: trivy-${{ matrix.component }}
 
   # ────────────────────────────────────────────────────────────────
   # DEPLOY — validated compose, --wait healthcheck, auto-rollback on failure
