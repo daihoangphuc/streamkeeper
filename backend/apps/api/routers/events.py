@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -28,7 +28,7 @@ _RECENT_SESSION_LIMIT = 300
 
 
 def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _sse(payload: dict) -> str:
@@ -68,18 +68,47 @@ async def _snapshot(user_id: UUID):
 class SSEBroadcaster:
     def __init__(self) -> None:
         self._subscribers: dict[asyncio.Queue, UUID] = {}
+        self._closed: dict[asyncio.Queue, asyncio.Event] = {}
         self._user_state: dict[UUID, dict[str, Any]] = {}
         self._task: asyncio.Task | None = None
 
     def subscribe(self, user_id: UUID) -> asyncio.Queue:
-        q: asyncio.Queue = asyncio.Queue()
+        q: asyncio.Queue = asyncio.Queue(maxsize=32)
         self._subscribers[q] = user_id
+        self._closed[q] = asyncio.Event()
         if self._task is None or self._task.done():
             self._task = asyncio.create_task(self._poll_loop())
         return q
 
     def unsubscribe(self, q: asyncio.Queue) -> None:
         self._subscribers.pop(q, None)
+        closed = self._closed.pop(q, None)
+        if closed is not None:
+            closed.set()
+
+    def close_event(self, q: asyncio.Queue) -> asyncio.Event:
+        return self._closed[q]
+
+    def _disconnect_slow_subscriber(self, q: asyncio.Queue, user_id: UUID) -> None:
+        self._subscribers.pop(q, None)
+        closed = self._closed.get(q)
+        if closed is not None:
+            closed.set()
+        log.warning("sse.slow_subscriber", user_id=str(user_id))
+
+    @staticmethod
+    def _is_progress(event: str) -> bool:
+        return '"type": "session.progress"' in event
+
+    def _enqueue(self, q: asyncio.Queue, event: str, user_id: UUID) -> None:
+        """Enqueue event if queue has room. Drop progress or disconnect subscriber if full."""
+        try:
+            q.put_nowait(event)
+            return
+        except asyncio.QueueFull:
+            if self._is_progress(event):
+                return
+            self._disconnect_slow_subscriber(q, user_id)
 
     async def _poll_loop(self) -> None:
         log.info("sse.broadcaster.started")
@@ -165,12 +194,13 @@ class SSEBroadcaster:
                         for q, uid in list(self._subscribers.items()):
                             if uid == user_id:
                                 for ev in events_to_send:
-                                    q.put_nowait(ev)
+                                    self._enqueue(q, ev, user_id)
 
                 # Send keep-alive to all connected subscribers
                 keep_alive = ": keep-alive\n\n"
                 for q in list(self._subscribers.keys()):
-                    q.put_nowait(keep_alive)
+                    if not q.full():
+                        q.put_nowait(keep_alive)
 
                 # Adaptive interval: ~2s when active, ~5s when idle
                 interval = 2.0 if active_any else 5.0
@@ -191,6 +221,7 @@ async def stream(request: Request, token: str | None = Query(default=None)):
         raise HTTPException(status_code=401, detail="unauthorized")
 
     q = broadcaster.subscribe(user.id)
+    closed = broadcaster.close_event(q)
 
     async def event_gen():
         yield _sse({"type": "hello"})
@@ -198,10 +229,20 @@ async def stream(request: Request, token: str | None = Query(default=None)):
             while True:
                 if await request.is_disconnected():
                     break
-                try:
-                    event = await asyncio.wait_for(q.get(), timeout=15.0)
-                    yield event
-                except asyncio.TimeoutError:
+                get_event = asyncio.create_task(q.get())
+                get_closed = asyncio.create_task(closed.wait())
+                done, pending = await asyncio.wait(
+                    (get_event, get_closed), timeout=15.0, return_when=asyncio.FIRST_COMPLETED
+                )
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
+                if get_closed in done:
+                    break
+                if get_event in done:
+                    yield get_event.result()
+                else:
                     yield ": keep-alive\n\n"
         finally:
             broadcaster.unsubscribe(q)

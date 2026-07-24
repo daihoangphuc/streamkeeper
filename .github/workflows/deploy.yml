@@ -5,23 +5,54 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      rollback_tag:
+        description: "(Optional) Git SHA / image tag to redeploy WITHOUT rebuilding. Leave empty to build & deploy the latest commit on main."
+        required: false
+        default: ""
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+# NOTE: no top-level `concurrency:` block anymore — it lived at the workflow
+# level in the old file, which meant a new push could cancel a deploy that
+# was *already in progress* on the VPS (dangerous: half-applied deploy).
+# Concurrency is now scoped per-job instead — see each job below.
 
 permissions:
   contents: read
   packages: write
+  security-events: write   # required to upload the Trivy SARIF scan results
+
+env:
+  REGISTRY: ghcr.io
 
 jobs:
+  # ────────────────────────────────────────────────────────────────
+  # BUILD — parallelized via a matrix, adds SBOM/provenance + Trivy scan
+  # ────────────────────────────────────────────────────────────────
   build:
+    name: Build & push (${{ matrix.component }})
+    # Skipped entirely when this run is a pure rollback (rollback_tag set)
+    if: github.event_name == 'push' || github.event.inputs.rollback_tag == ''
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: build-${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: true
     outputs:
       image_repo: ${{ steps.prep.outputs.image_repo }}
+      image_tag: ${{ steps.prep.outputs.image_tag }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - component: backend
+            dockerfile: docker/backend.Dockerfile
+            image_name: streamkeeper-backend
+          - component: caddy
+            dockerfile: docker/frontend.Dockerfile
+            image_name: streamkeeper-caddy
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -29,7 +60,7 @@ jobs:
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
         with:
-          registry: ghcr.io
+          registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
@@ -37,43 +68,90 @@ jobs:
         id: prep
         run: |
           REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
-          echo "image_repo=ghcr.io/${REPO_LOWER}" >> $GITHUB_OUTPUT
+          echo "image_repo=${{ env.REGISTRY }}/${REPO_LOWER}" >> "$GITHUB_OUTPUT"
+          echo "image_tag=${{ github.sha }}" >> "$GITHUB_OUTPUT"
 
-      - name: Build and push Backend image
+      - name: Build and push ${{ matrix.component }} image
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: docker/backend.Dockerfile
+          file: ${{ matrix.dockerfile }}
           platforms: linux/amd64
           push: true
           tags: |
-            ${{ steps.prep.outputs.image_repo }}/streamkeeper-backend:latest
-            ${{ steps.prep.outputs.image_repo }}/streamkeeper-backend:${{ github.sha }}
-          cache-from: type=gha,scope=backend
-          cache-to: type=gha,mode=max,scope=backend
+            ${{ steps.prep.outputs.image_repo }}/${{ matrix.image_name }}:latest
+            ${{ steps.prep.outputs.image_repo }}/${{ matrix.image_name }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          # SBOM + full (max) provenance attestations attached to the image.
+          # Private repos default to "min" provenance, so this is set explicitly.
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha,scope=${{ matrix.component }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.component }}
 
-      - name: Build and push Caddy / Frontend image
-        uses: docker/build-push-action@v6
+      # Report-only vulnerability scan: never blocks the deploy, just surfaces
+      # findings in the repo's Security tab. Flip to a hard gate later by adding
+      # `exit-code: 1` once you've triaged the current baseline of findings.
+      #
+      # SECURITY NOTE: aquasecurity/trivy-action had 75/76 of its version tags
+      # hijacked in a supply-chain attack in March 2026. v0.35.0 was confirmed
+      # unaffected and is now an immutable release. Re-check
+      # https://github.com/aquasecurity/trivy/security/advisories/GHSA-69fq-xp46-6x23
+      # before bumping this pin, and prefer pinning to a full commit SHA.
+      - name: Scan image for vulnerabilities (report only)
+        uses: aquasecurity/trivy-action@v0.35.0
+        continue-on-error: true
         with:
-          context: .
-          file: docker/frontend.Dockerfile
-          platforms: linux/amd64
-          push: true
-          tags: |
-            ${{ steps.prep.outputs.image_repo }}/streamkeeper-caddy:latest
-            ${{ steps.prep.outputs.image_repo }}/streamkeeper-caddy:${{ github.sha }}
-          cache-from: type=gha,scope=caddy
-          cache-to: type=gha,mode=max,scope=caddy
+          image-ref: ${{ steps.prep.outputs.image_repo }}/${{ matrix.image_name }}:${{ github.sha }}
+          format: sarif
+          output: trivy-${{ matrix.component }}.sarif
+          severity: CRITICAL,HIGH
 
+      - name: Upload Trivy scan results to GitHub Security
+        if: always()
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-${{ matrix.component }}.sarif
+          category: trivy-${{ matrix.component }}
+
+  # ────────────────────────────────────────────────────────────────
+  # DEPLOY — validated compose, --wait healthcheck, auto-rollback on failure
+  # ────────────────────────────────────────────────────────────────
   deploy:
+    name: Deploy to VPS
     needs: build
+    # Runs after a successful build OR when build was intentionally skipped
+    # (rollback-only run). Never runs if the build actually failed.
+    if: always() && (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: deploy-production
+      # Never cancel a deploy that's already running — queue the next one
+      # instead, so we never leave the VPS in a half-applied state.
+      cancel-in-progress: false
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
+
+      - name: Resolve image tag to deploy
+        id: resolve
+        run: |
+          REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          echo "image_repo=${{ env.REGISTRY }}/${REPO_LOWER}" >> "$GITHUB_OUTPUT"
+          if [ -n "${{ github.event.inputs.rollback_tag }}" ]; then
+            echo "image_tag=${{ github.event.inputs.rollback_tag }}" >> "$GITHUB_OUTPUT"
+            echo "Manual rollback requested -> ${{ github.event.inputs.rollback_tag }}" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "image_tag=${{ needs.build.outputs.image_tag }}" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Copy compose files to VPS
-        uses: appleboy/scp-action@v0.1.7
+        uses: appleboy/scp-action@v1
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
@@ -83,12 +161,12 @@ jobs:
           overwrite: true
 
       - name: Deploy to VPS via SSH
-        uses: appleboy/ssh-action@v1.2.0
+        uses: appleboy/ssh-action@v1
         env:
           GHCR_ACTOR: ${{ github.actor }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGE_REPO: ${{ needs.build.outputs.image_repo }}
-          IMAGE_TAG: ${{ github.sha }}
+          IMAGE_REPO: ${{ steps.resolve.outputs.image_repo }}
+          IMAGE_TAG: ${{ steps.resolve.outputs.image_tag }}
           ENV_DOCKER: ${{ secrets.ENV_DOCKER }}
           ENV_BACKEND: ${{ secrets.ENV_BACKEND }}
           ENV_FRONTEND: ${{ secrets.ENV_FRONTEND }}
@@ -96,39 +174,95 @@ jobs:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_KEY }}
+          command_timeout: 15m
           envs: GHCR_ACTOR,GHCR_TOKEN,IMAGE_REPO,IMAGE_TAG,ENV_DOCKER,ENV_BACKEND,ENV_FRONTEND
           script: |
-            set -e
+            set -euo pipefail
             APP_DIR="$HOME/streamkeeper"
             cd "$APP_DIR"
             mkdir -p docker backend frontend docker/media
+
             printf '%s\n' "$ENV_DOCKER"   > docker/.env
             printf '%s\n' "$ENV_BACKEND"  > backend/.env
             printf '%s\n' "$ENV_FRONTEND" > frontend/.env
             chmod 600 docker/.env backend/.env frontend/.env
+
+            # Tag that was healthy the last time we deployed successfully —
+            # used as the automatic rollback target if this deploy fails.
+            PREV_TAG=""
+            [ -f docker/.last_good_tag ] && PREV_TAG="$(cat docker/.last_good_tag)"
+
             sed -i '/^IMAGE_REPO=/d;/^IMAGE_TAG=/d' docker/.env
             echo "IMAGE_REPO=${IMAGE_REPO}" >> docker/.env
             echo "IMAGE_TAG=${IMAGE_TAG}"   >> docker/.env
-            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
-            COMPOSE="docker compose -f docker/docker-compose.yml -f docker/docker-compose.prod.yml"
-            echo "Pulling images..."; $COMPOSE pull
-            echo "Starting (no build)..."; $COMPOSE up -d --no-build --remove-orphans
-            HEALTHY=0
-            for i in $(seq 1 15); do
-              if $COMPOSE exec -T api curl -fsS http://localhost:8000/healthz >/dev/null 2>&1; then
-                HEALTHY=1; echo "API healthy"; break
-              fi
-              echo "waiting api ($i/15)..."; sleep 4
-            done
-            if [ "$HEALTHY" -ne 1 ]; then
-              echo "Healthcheck FAILED"; $COMPOSE logs --tail=120 api worker caddy migrate; exit 1
-            fi
-            STAT="$($COMPOSE ps --format '{{.Service}} {{.Status}}')"
-            echo "$STAT"
-            if echo "$STAT" | grep -qi "restarting"; then
-              echo "A container is restarting!"; $COMPOSE logs --tail=120; exit 1
-            fi
-            docker logout ghcr.io || true
-            docker image prune -af
-            echo "Deploy completed successfully."
 
+            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
+
+            COMPOSE="docker compose -f docker/docker-compose.yml -f docker/docker-compose.prod.yml"
+
+            # Fail fast on a malformed compose file instead of mid-deploy
+            $COMPOSE config -q
+
+            echo "Pulling images (tag: ${IMAGE_TAG})..."
+            $COMPOSE pull
+
+            deploy_and_check () {
+              # Native Compose wait: blocks until every service with a
+              # HEALTHCHECK reports healthy (or the timeout is hit).
+              # Services without a healthcheck are ignored by --wait.
+              $COMPOSE up -d --no-build --remove-orphans --wait --wait-timeout 90
+
+              # Extra application-level check on top of the container
+              # healthcheck, since "container healthy" isn't always the
+              # same as "API is actually serving traffic correctly".
+              for i in $(seq 1 15); do
+                if $COMPOSE exec -T api curl -fsS http://localhost:8000/healthz >/dev/null 2>&1; then
+                  echo "API healthy"; return 0
+                fi
+                echo "waiting api ($i/15)..."; sleep 4
+              done
+              return 1
+            }
+
+            if deploy_and_check; then
+              echo "$IMAGE_TAG" > docker/.last_good_tag
+
+              STAT="$($COMPOSE ps --format '{{.Service}} {{.Status}}')"
+              echo "$STAT"
+              if echo "$STAT" | grep -qi "restarting"; then
+                echo "A container is restarting after deploy!"
+                $COMPOSE logs --tail=120
+                exit 1
+              fi
+
+              docker logout ghcr.io || true
+              # Safe to prune aggressively: GHCR still holds every :sha tag,
+              # so a future rollback just re-pulls it — nothing is lost.
+              docker image prune -f --filter "until=72h"
+              echo "Deploy completed successfully (tag: ${IMAGE_TAG})."
+            else
+              echo "Healthcheck FAILED for tag ${IMAGE_TAG}"
+              $COMPOSE logs --tail=150 api worker caddy migrate || true
+
+              if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$IMAGE_TAG" ]; then
+                echo "Rolling back automatically to last known-good tag: ${PREV_TAG}"
+                sed -i '/^IMAGE_TAG=/d' docker/.env
+                echo "IMAGE_TAG=${PREV_TAG}" >> docker/.env
+                $COMPOSE pull
+                $COMPOSE up -d --no-build --remove-orphans --wait --wait-timeout 90 || true
+              else
+                echo "No previous known-good tag available — nothing to roll back to."
+              fi
+
+              docker logout ghcr.io || true
+              exit 1
+            fi
+
+      - name: Deploy summary
+        if: always()
+        run: |
+          {
+            echo "### Deploy result"
+            echo "- Requested tag: \`${{ steps.resolve.outputs.image_tag }}\`"
+            echo "- Status: ${{ job.status }}"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -9,10 +9,10 @@ import os
 import random
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
-from sqlalchemy import select, text, update
+from sqlalchemy import exists, or_, select, text, update
 
 from apps.recorder_worker import supervisor
 from packages.adapters.base import ResolvedTarget
@@ -24,7 +24,7 @@ from packages.core.metrics import (
     recordings_started_total,
 )
 from packages.core.settings import get_settings
-from packages.db.models import Platform, RecordingSession, Target
+from packages.db.models import Platform, RecordingFile, RecordingSession, Target
 from packages.db.session import session_scope
 
 WORKER_ID = os.environ.get("WORKER_ID") or f"recorder-{uuid.uuid4().hex[:8]}"
@@ -32,7 +32,7 @@ log = get_logger("recorder")
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _pick_proxy(settings) -> str | None:
@@ -59,6 +59,18 @@ async def build_registry() -> AdapterRegistry:
 
 
 async def claim_session(session) -> uuid.UUID | None:
+    if get_settings().database_url and get_settings().database_url.startswith("sqlite+"):
+        row = (await session.execute(
+            select(RecordingSession.id).where(RecordingSession.status == "pending")
+            .order_by(RecordingSession.created_at).limit(1)
+        )).first()
+        if row is None:
+            return None
+        result = await session.execute(update(RecordingSession).where(
+            RecordingSession.id == row[0], RecordingSession.status == "pending"
+        ).values(status="claimed", worker_id=WORKER_ID, heartbeat_at=_now(),
+                 started_at=_now()))
+        return row[0] if result.rowcount == 1 else None
     row = (
         await session.execute(
             text(
@@ -112,7 +124,7 @@ async def _heartbeat_loop(session_id, interval: int) -> None:
 
 async def _enqueue_finalize(settings, session_id) -> None:
     from apps.worker.queue import finalize_queue
-    await finalize_queue.put(str(session_id))
+    await finalize_queue.put_unique(str(session_id))
 
 
 async def _supervise_segment(proc, adapter, resolved, stop_check=None) -> tuple[bool, bool]:
@@ -126,7 +138,7 @@ async def _supervise_segment(proc, adapter, resolved, stop_check=None) -> tuple[
         try:
             await asyncio.wait_for(proc.wait(), timeout=5)
             break
-        except asyncio.TimeoutError:
+        except TimeoutError:
             if stop_check is not None and await stop_check():
                 log.info("session.stop_requested")
                 await supervisor.terminate(proc)
@@ -144,6 +156,8 @@ async def _supervise_segment(proc, adapter, resolved, stop_check=None) -> tuple[
 async def run_session(registry, settings, session_id) -> None:
     bind_session(str(session_id))
     active_recordings.inc()
+    written = 0
+    proc = None
     platform_code = "unknown"
     try:
         async with session_scope() as session:
@@ -197,7 +211,6 @@ async def run_session(registry, settings, session_id) -> None:
             _heartbeat_loop(session_id, settings.recorder_heartbeat_interval_seconds)
         )
         part = 0
-        written = 0
         stopped = False
         try:
             while True:
@@ -209,7 +222,7 @@ async def run_session(registry, settings, session_id) -> None:
                     renditions = await asyncio.wait_for(
                         adapter.get_stream_renditions(resolved), timeout=45
                     )
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     log.error("renditions.fetch_timeout", room_id=resolved.room_id)
                     break
                 log.info(
@@ -251,9 +264,13 @@ async def run_session(registry, settings, session_id) -> None:
                     rendition.url, out_path, rendition.headers, proxy=proxy
                 )
                 log.info("ffmpeg.spawn", out_path=out_path, pid=getattr(proc, "pid", None))
-                still_live, stopped = await _supervise_segment(
-                    proc, adapter, resolved, stop_check
-                )
+                try:
+                    still_live, stopped = await _supervise_segment(
+                        proc, adapter, resolved, stop_check
+                    )
+                finally:
+                    await supervisor.terminate(proc)
+                    proc = None
                 seg_bytes = os.path.getsize(out_path) if os.path.exists(out_path) else 0
                 if seg_bytes > 0:
                     written += 1
@@ -302,6 +319,22 @@ async def run_session(registry, settings, session_id) -> None:
             return
         await _set_status(session_id, "finalizing", ended=True)
         await _enqueue_finalize(settings, session_id)
+    except asyncio.CancelledError:
+        log.info("session.cancelled", session_id=str(session_id), parts=written)
+        if written > 0:
+            try:
+                await asyncio.shield(_set_status(session_id, "finalizing", ended=True))
+            except Exception as exc:  # noqa: BLE001
+                log.error("session.cancel_status_failed", session_id=str(session_id), err=str(exc))
+            try:
+                await asyncio.wait_for(_enqueue_finalize(settings, session_id), timeout=2.0)
+            except (TimeoutError, asyncio.TimeoutError, asyncio.CancelledError, Exception) as exc:
+                log.warning(
+                    "session.finalize_enqueue_deferred",
+                    session_id=str(session_id),
+                    reason=str(exc) or "timeout/full",
+                )
+        raise
     except Exception as exc:  # noqa: BLE001
         log.error("recorder.session_error", err=str(exc))
         await _fail_session(session_id, str(exc))
@@ -310,20 +343,45 @@ async def run_session(registry, settings, session_id) -> None:
         clear_context()
 
 
-async def recover_orphans(settings) -> None:
+async def recover_orphans(settings, running_session_ids: set[uuid.UUID] | None = None) -> None:
+    """Recover abandoned work for the single unified worker sharing this scratch volume.
+
+    Deployments with multiple independent scratch volumes must not share this
+    recovery loop; run one unified worker per volume or provide distributed
+    ownership/segment storage before enabling cross-host recovery.
+    """
+    running_session_ids = running_session_ids or set()
+    cutoff = _now() - timedelta(seconds=settings.recorder_orphan_stale_seconds)
+    has_recording_file = exists(
+        select(RecordingFile.id).where(RecordingFile.session_id == RecordingSession.id)
+    )
     async with session_scope() as session:
-        rows = (
-            await session.execute(
-                text(
-                    "SELECT id FROM recording_sessions WHERE status IN "
-                    "('claimed','recording','finalizing') AND heartbeat_at IS NOT NULL "
-                    "AND heartbeat_at < now() - make_interval(secs => :stale)"
-                ),
-                {"stale": settings.recorder_orphan_stale_seconds},
+        rows = (await session.execute(
+            select(RecordingSession).where(
+                RecordingSession.status.in_(("claimed", "recording", "finalizing")),
+                or_(RecordingSession.worker_id.is_(None), RecordingSession.worker_id != WORKER_ID,
+                    RecordingSession.heartbeat_at.is_(None), RecordingSession.heartbeat_at < cutoff),
+                ~has_recording_file,
             )
-        ).all()
-        ids = [r[0] for r in rows]
+        )).scalars().all()
+        ids = [row.id for row in rows if row.id not in running_session_ids]
     for session_id in ids:
+        async with session_scope() as session:
+            # Conditional ownership prevents two sweeps from finalizing the
+            # same row. A fresh heartbeat makes it invisible to later sweeps.
+            claimed = await session.execute(
+                update(RecordingSession)
+                .where(
+                    RecordingSession.id == session_id,
+                    RecordingSession.status.in_(("claimed", "recording", "finalizing")),
+                    or_(RecordingSession.worker_id.is_(None), RecordingSession.worker_id != WORKER_ID,
+                        RecordingSession.heartbeat_at.is_(None), RecordingSession.heartbeat_at < cutoff),
+                    ~has_recording_file,
+                )
+                .values(worker_id=WORKER_ID, heartbeat_at=_now())
+            )
+            if claimed.rowcount != 1:
+                continue
         sdir = os.path.join(settings.recorder_local_scratch_dir, str(session_id))
         has_parts = os.path.isdir(sdir) and any(f.endswith(".mkv") for f in os.listdir(sdir))
         if has_parts:
@@ -343,10 +401,18 @@ async def run() -> None:
     registry = await build_registry()
     await recover_orphans(settings)
     log.info("recorder.start", worker_id=WORKER_ID, platforms=registry.codes())
-    running: set[asyncio.Task] = set()
+    running: dict[asyncio.Task, uuid.UUID] = {}
+    async def orphan_sweeper() -> None:
+        while True:
+            await asyncio.sleep(45)
+            try:
+                await recover_orphans(settings, set(running.values()))
+            except Exception as exc:  # noqa: BLE001
+                log.error("orphan.sweep_error", err=str(exc))
+    sweep = asyncio.create_task(orphan_sweeper())
     try:
         while True:
-            running = {task for task in running if not task.done()}
+            running = {task: session_id for task, session_id in running.items() if not task.done()}
             low_disk = (
                 supervisor.free_disk_gb(settings.recorder_local_scratch_dir)
                 < settings.recorder_min_free_disk_gb
@@ -359,8 +425,16 @@ async def run() -> None:
             if session_id is None:
                 await asyncio.sleep(2)
                 continue
-            running.add(asyncio.create_task(run_session(registry, settings, session_id)))
+            task = asyncio.create_task(run_session(registry, settings, session_id))
+            running[task] = session_id
     finally:
+        sweep.cancel()
+        tasks = list(running.keys())
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        await asyncio.gather(sweep, return_exceptions=True)
         await registry.close()
 
 

@@ -3,12 +3,12 @@ name: streamkeeper
 x-app-env: &app-env
   ENV: production
   SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required - set it in docker/.env}
-  DATABASE_URL: postgresql+asyncpg://streamkeeper:${POSTGRES_PASSWORD:-streamkeeper}@postgres:5432/streamkeeper
+  DATABASE_URL: postgresql+asyncpg://streamkeeper:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/streamkeeper
   DEFAULT_LANGUAGE: ${DEFAULT_LANGUAGE:-en}
   MALLOC_ARENA_MAX: "2"
   PYTHONMALLOC: "malloc"
-  DB_POOL_SIZE: ${DB_POOL_SIZE:-2}
-  DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-3}
+  DB_POOL_SIZE: ${DB_POOL_SIZE:-1}
+  DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-1}
   S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://garage:3900}
   S3_REGION: ${S3_REGION:-garage}
   S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
@@ -18,13 +18,15 @@ x-app-env: &app-env
   LOCAL_MEDIA_ROOT: /data/media
   RECORDER_LOCAL_SCRATCH_DIR: /data/tmp
   RETENTION_DAYS: ${RETENTION_DAYS:-7}
-  RECORDER_MAX_CONCURRENT_SESSIONS: ${RECORDER_MAX_CONCURRENT_SESSIONS:-2}
-  POLLER_MAX_CONCURRENCY: ${POLLER_MAX_CONCURRENCY:-5}
+  RECORDER_MAX_CONCURRENT_SESSIONS: ${RECORDER_MAX_CONCURRENT_SESSIONS:-1}
+  POLLER_MAX_CONCURRENCY: ${POLLER_MAX_CONCURRENCY:-3}
   RECORDER_MIN_FREE_DISK_GB: ${RECORDER_MIN_FREE_DISK_GB:-3}
   TIKTOK_COOKIE_SESSION: ${TIKTOK_COOKIE_SESSION:-}
   TIKTOK_PROXY_POOL_URL: ${TIKTOK_PROXY_POOL_URL:-}
   TIKTOK_MANAGED_API_PROVIDER: ${TIKTOK_MANAGED_API_PROVIDER:-}
   TIKTOK_MANAGED_API_KEY: ${TIKTOK_MANAGED_API_KEY:-}
+  POSTPROCESS_CONCURRENCY: ${POSTPROCESS_CONCURRENCY:-1}
+  FINALIZE_QUEUE_MAXSIZE: ${FINALIZE_QUEUE_MAXSIZE:-32}
   DEFAULT_WEBHOOK_SECRET: ${DEFAULT_WEBHOOK_SECRET:-}
 
 x-build: &app-build
@@ -36,11 +38,12 @@ services:
   postgres:
     image: postgres:18
     restart: unless-stopped
-    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=30", "-c", "effective_cache_size=256MB", "-c", "work_mem=4MB", "-c", "maintenance_work_mem=32MB"]
-    mem_limit: 320m
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=15", "-c", "effective_cache_size=128MB", "-c", "work_mem=2MB", "-c", "maintenance_work_mem=16MB"]
+    mem_reservation: ${POSTGRES_MEM_RESERVATION:-96m}
+    mem_limit: ${POSTGRES_MEM_LIMIT:-256m}
     environment:
       POSTGRES_USER: streamkeeper
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-streamkeeper}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
       POSTGRES_DB: streamkeeper
     volumes:
       - pgdata:/var/lib/postgresql
@@ -77,6 +80,8 @@ services:
       - ./media:/data/media
     expose:
       - "8000"
+    mem_reservation: ${API_MEM_RESERVATION:-128m}
+    mem_limit: ${API_MEM_LIMIT:-256m}
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -97,6 +102,9 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+    mem_reservation: ${WORKER_MEM_RESERVATION:-192m}
+    mem_limit: ${WORKER_MEM_LIMIT:-512m}
+    pids_limit: ${WORKER_PIDS_LIMIT:-128}
     logging:
       driver: "json-file"
       options:
@@ -115,6 +123,8 @@ services:
       - caddy_config:/config
     depends_on:
       - api
+    mem_reservation: ${CADDY_MEM_RESERVATION:-32m}
+    mem_limit: ${CADDY_MEM_LIMIT:-96m}
     logging:
       driver: "json-file"
       options:

@@ -1,5 +1,6 @@
 """Test unified worker entrypoint & in-process finalize queue."""
 import asyncio
+
 import pytest
 
 from apps.worker.queue import finalize_queue

@@ -12,17 +12,35 @@ from sqlalchemy.ext.asyncio import (
 
 from packages.core.settings import get_settings
 
-_settings = get_settings()
 
-engine = create_async_engine(
-    _settings.database_url,
-    pool_size=_settings.db_pool_size,
-    max_overflow=_settings.db_max_overflow,
-    pool_pre_ping=True,
-    pool_recycle=1800,
-    pool_timeout=30,
-    future=True,
-)
+def _database_url_or_error(database_url: str | None) -> str:
+    if not isinstance(database_url, str) or not database_url.strip():
+        raise ValueError("DATABASE_URL must be set before creating the database engine")
+    return database_url
+
+
+_settings = get_settings()
+_database_url = _database_url_or_error(_settings.database_url)
+_is_sqlite = _database_url.startswith("sqlite+")
+_engine_options = {"future": True}
+if _is_sqlite:
+    _engine_options["connect_args"] = {"timeout": 5}
+else:
+    _engine_options.update(pool_size=_settings.db_pool_size, max_overflow=_settings.db_max_overflow,
+                           pool_pre_ping=True, pool_recycle=1800, pool_timeout=30)
+engine = create_async_engine(_database_url, **_engine_options)
+
+if _is_sqlite:
+    from sqlalchemy import event
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def _sqlite_pragmas(dbapi_connection, _connection_record):
+        cursor = dbapi_connection.cursor()
+        for pragma in ("PRAGMA journal_mode=WAL", "PRAGMA synchronous=NORMAL",
+                       "PRAGMA busy_timeout=5000", "PRAGMA foreign_keys=ON",
+                       "PRAGMA temp_store=MEMORY", "PRAGMA cache_size=-8192"):
+            cursor.execute(pragma)
+        cursor.close()
 SessionFactory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
 
 

@@ -10,7 +10,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from apps.api.auth import get_current_user
 from apps.api.schemas import SessionOut, TargetCreate, TargetOut, TargetUpdate
 from packages.core.i18n import t
-from packages.core.settings import get_settings
 from packages.db.models import Platform, RecordingSession, Target, User, UserTarget
 from packages.db.session import get_session
 

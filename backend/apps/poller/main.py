@@ -6,9 +6,10 @@ from __future__ import annotations
 
 import asyncio
 import random
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 
 from packages.adapters.base import AdapterError, ResolvedTarget
 from packages.adapters.registry import AdapterRegistry
@@ -24,7 +25,20 @@ _ACTIVE_SESSION_STATES = ["pending", "claimed", "recording", "finalizing"]
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
+
+
+def _as_utc(value: datetime) -> datetime:
+    """Normalize SQLite's naive values and PostgreSQL TIMESTAMPTZ to UTC."""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def _is_due(target: Target, now: datetime) -> bool:
+    return target.last_checked_at is None or (
+        now - _as_utc(target.last_checked_at)
+    ).total_seconds() >= max(1, target.check_interval_seconds)
 
 
 async def build_registry() -> AdapterRegistry:
@@ -57,15 +71,34 @@ async def _record_failure(target_id, message: str, threshold: int) -> None:
             target.metadata_json = {**(target.metadata_json or {}), "last_error": message}
 
 
-async def _open_session(target_id, room_id: str | None) -> None:
-    async with session_scope() as session:
-        session.add(
-            RecordingSession(target_id=target_id, status="pending", room_external_id=room_id)
-        )
+async def _open_session(target_id, room_id: str | None) -> bool:
+    """Atomically create a pending session; the partial unique index deduplicates pollers."""
+    try:
+        async with session_scope() as session:
+            session.add(
+                RecordingSession(target_id=target_id, status="pending", room_external_id=room_id)
+            )
+            await session.flush()
+    except IntegrityError as exc:
+        async with session_scope() as session:
+            existing = (
+                await session.execute(
+                    select(RecordingSession.id).where(
+                        RecordingSession.target_id == target_id,
+                        RecordingSession.status.in_(_ACTIVE_SESSION_STATES),
+                    )
+                )
+            ).scalar_one_or_none()
+        if existing is not None:
+            log.info("session.already_active", target_id=str(target_id))
+            return False
+        raise exc
     log.info("session.opened", target_id=str(target_id))
+    return True
 
 
 async def poll_cycle(registry: AdapterRegistry, settings) -> None:
+    now = _now()
     async with session_scope() as session:
         targets = (
             await session.execute(select(Target).where(Target.status == "active"))
@@ -112,7 +145,8 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
             if status.is_live and target.id not in active_ids:
                 await _open_session(target.id, status.room_id)
 
-    await asyncio.gather(*(handle(t) for t in targets))
+    due = [t for t in targets if _is_due(t, now)]
+    await asyncio.gather(*(handle(t) for t in due))
 
 
 async def run() -> None:

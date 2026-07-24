@@ -18,9 +18,9 @@ class Settings(BaseSettings):
     # Core
     env: str = "production"
     secret_key: str = "change-me"
-    database_url: str = "postgresql+asyncpg://streamkeeper:streamkeeper@postgres:5432/streamkeeper"
-    db_pool_size: int = 2
-    db_max_overflow: int = 3
+    database_url: str | None = None
+    db_pool_size: int = 1
+    db_max_overflow: int = 1
     default_language: str = "en"
 
     # Object storage (S3-compatible)
@@ -44,28 +44,32 @@ class Settings(BaseSettings):
     tiktok_managed_api_key: str = ""
 
     # Recorder worker
-    recorder_max_concurrent_sessions: int = 20
+    recorder_max_concurrent_sessions: int = 1
     recorder_local_scratch_dir: str = "/data/tmp"
-    recorder_min_free_disk_gb: float = 10
+    recorder_min_free_disk_gb: float = 3
     recorder_heartbeat_interval_seconds: int = 12
     recorder_orphan_stale_seconds: int = 90
 
     # Poller
-    poller_max_concurrency: int = 40
+    poller_max_concurrency: int = 3
     poller_default_interval_seconds: int = 60
     poller_circuit_breaker_threshold: int = 5
 
     # Retention & notifications
-    retention_days: int = 30
+    retention_days: int = 7
+    postprocess_concurrency: int = 1
+    finalize_queue_maxsize: int = 32
     default_webhook_secret: str = ""
 
     @model_validator(mode="after")
-    def _require_strong_secret(self) -> "Settings":
+    def _require_strong_secret(self) -> Settings:
         if self.env == "production" and self.secret_key in ("", "change-me"):
             raise ValueError(
                 "SECRET_KEY must be set to a strong random value in production. "
                 "Generate one with: python -c \"import secrets; print(secrets.token_hex(32))\""
             )
+        if self.env == "production" and not self.database_url:
+            raise ValueError("DATABASE_URL must be set in production")
         return self
 
 

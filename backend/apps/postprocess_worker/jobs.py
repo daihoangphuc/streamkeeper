@@ -8,7 +8,7 @@ import json
 import os
 import shutil
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select, update
 
@@ -22,6 +22,11 @@ from packages.db.session import session_scope
 from packages.storage import get_storage
 
 log = get_logger("postprocess")
+
+
+def _write_concat_file(path: str, parts: list[str], session_dir: str) -> None:
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.writelines(f"file '{os.path.join(session_dir, name)}'\n" for name in parts)
 
 
 async def _run(cmd: list[str]) -> None:
@@ -75,6 +80,12 @@ async def finalize_session(session_id: str) -> None:
             rec = await session.get(RecordingSession, session_id)
             if rec is None:
                 return
+            existing = (await session.execute(
+                select(RecordingFile).where(RecordingFile.session_id == session_id).limit(1)
+            )).scalar_one_or_none()
+            if rec.status == "completed" or existing is not None:
+                log.info("finalize.already_completed", session_id=str(session_id))
+                return
             target = await session.get(Target, rec.target_id)
             platform_code = target.platform.code
             username = target.external_username
@@ -96,9 +107,7 @@ async def finalize_session(session_id: str) -> None:
             await _run(["ffmpeg", "-y", "-i", part_file, "-c", "copy", "-movflags", "+faststart", final_mp4])
         else:
             concat_path = os.path.join(sdir, "parts.txt")
-            with open(concat_path, "w", encoding="utf-8") as fh:
-                for name in parts:
-                    fh.write(f"file '{os.path.join(sdir, name)}'\n")
+            await asyncio.to_thread(_write_concat_file, concat_path, parts, sdir)
             await _run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_path, "-c", "copy", "-movflags", "+faststart", final_mp4])
 
         probe = await _ffprobe(final_mp4)
@@ -165,7 +174,7 @@ async def finalize_session(session_id: str) -> None:
 
 async def retention_cleanup() -> None:
     settings = get_settings()
-    cutoff = datetime.now(timezone.utc) - timedelta(days=settings.retention_days)
+    cutoff = datetime.now(UTC) - timedelta(days=settings.retention_days)
     storage = get_storage(settings)
     async with session_scope() as session:
         rows = (
@@ -181,22 +190,21 @@ async def postprocess_loop(queue: asyncio.Queue[str] | None = None) -> None:
     if queue is None:
         from apps.worker.queue import finalize_queue
         queue = finalize_queue
-    sem = asyncio.Semaphore(2)
-    running_tasks: set[asyncio.Task] = set()
-
-    async def worker(session_id: str) -> None:
-        async with sem:
+    settings = get_settings()
+    async def worker() -> None:
+        while True:
+            session_id = await queue.get()
             try:
                 await finalize_session(session_id)
             except Exception as exc:  # noqa: BLE001
                 log.error("postprocess.worker_error", session_id=str(session_id), err=str(exc))
+            finally:
+                if hasattr(queue, "ack"):
+                    queue.ack(session_id)
+                queue.task_done()
 
     log.info("postprocess.loop_start")
-    while True:
-        session_id = await queue.get()
-        task = asyncio.create_task(worker(session_id))
-        running_tasks.add(task)
-        task.add_done_callback(running_tasks.discard)
+    await asyncio.gather(*(worker() for _ in range(max(1, settings.postprocess_concurrency))))
 
 
 async def retention_loop() -> None:

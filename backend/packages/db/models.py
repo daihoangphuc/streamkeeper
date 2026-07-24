@@ -9,18 +9,20 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
     DateTime,
-    Enum,
     ForeignKey,
+    Index,
     Integer,
-    String,
     Text,
     UniqueConstraint,
+    Uuid,
     func,
+    text,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -38,13 +40,13 @@ class Platform(Base):
     is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
-    targets: Mapped[list["Target"]] = relationship(back_populates="platform")
+    targets: Mapped[list[Target]] = relationship(back_populates="platform")
 
 
 class Target(Base):
     __tablename__ = "targets"
 
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     platform_id: Mapped[int] = mapped_column(ForeignKey("platforms.id"), nullable=False)
     external_username: Mapped[str] = mapped_column(Text, nullable=False)
     external_user_id: Mapped[str | None] = mapped_column(Text)
@@ -61,10 +63,10 @@ class Target(Base):
     last_live_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     consecutive_failures: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     # Mapped to the DB column "metadata" (which is reserved on the SQLAlchemy class).
-    metadata_json: Mapped[dict] = mapped_column("metadata", JSONB, nullable=False, default=dict)
+    metadata_json: Mapped[dict] = mapped_column("metadata", JSON().with_variant(JSONB, "postgresql"), nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
-    platform: Mapped["Platform"] = relationship(back_populates="targets", lazy="selectin")
+    platform: Mapped[Platform] = relationship(back_populates="targets", lazy="selectin")
 
     __table_args__ = (
         UniqueConstraint("platform_id", "external_username", name="uq_target_platform_username"),
@@ -74,7 +76,7 @@ class Target(Base):
 class User(Base):
     __tablename__ = "users"
 
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     email: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
     api_key_hash: Mapped[str] = mapped_column(Text, nullable=False)
     role: Mapped[str] = mapped_column(Text, nullable=False, default="owner")
@@ -92,7 +94,7 @@ class UserTarget(Base):
 class RecordingSession(Base):
     __tablename__ = "recording_sessions"
 
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     target_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("targets.id"), nullable=False)
     status: Mapped[str] = mapped_column(Text, nullable=False, default="pending", server_default="pending")
     room_external_id: Mapped[str | None] = mapped_column(Text)
@@ -106,11 +108,24 @@ class RecordingSession(Base):
     stop_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
+    # One target can have only one non-terminal recording.  A partial index is
+    # supported by both PostgreSQL and SQLite, so concurrent pollers receive a
+    # database-level answer instead of relying on an in-memory snapshot.
+    __table_args__ = (
+        Index(
+            "uq_recording_sessions_active_target",
+            "target_id",
+            unique=True,
+            postgresql_where=text("status IN ('pending', 'claimed', 'recording', 'finalizing')"),
+            sqlite_where=text("status IN ('pending', 'claimed', 'recording', 'finalizing')"),
+        ),
+    )
+
 
 class RecordingFile(Base):
     __tablename__ = "recording_files"
 
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("recording_sessions.id"), nullable=False)
     storage_key: Mapped[str] = mapped_column(Text, nullable=False)
     thumbnail_key: Mapped[str | None] = mapped_column(Text)
@@ -123,15 +138,19 @@ class RecordingFile(Base):
     checksum: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
+    __table_args__ = (
+        UniqueConstraint("session_id", name="uq_recording_files_session_id"),
+    )
+
 
 class Webhook(Base):
     __tablename__ = "webhooks"
 
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
     target_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("targets.id"))
     url: Mapped[str] = mapped_column(Text, nullable=False)
-    event_types: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False)
+    event_types: Mapped[list[str]] = mapped_column(JSON().with_variant(ARRAY(Text), "postgresql"), nullable=False)
     secret: Mapped[str] = mapped_column(Text, nullable=False)
     is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

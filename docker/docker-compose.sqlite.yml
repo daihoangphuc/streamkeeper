@@ -1,0 +1,61 @@
+name: streamkeeper-sqlite
+
+services:
+  sqlite-bootstrap:
+    build:
+      context: ..
+      dockerfile: docker/backend.Dockerfile
+    command: ["python", "-m", "apps.bootstrap", "init-sqlite"]
+    environment:
+      ENV: production
+      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
+      DATABASE_URL: sqlite+aiosqlite:////data/streamkeeper/streamkeeper.db
+    volumes:
+      - sqlite_data:/data/streamkeeper
+  api:
+    build:
+      context: ..
+      dockerfile: docker/backend.Dockerfile
+    command: ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-server-header"]
+    environment:
+      ENV: production
+      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
+      DATABASE_URL: sqlite+aiosqlite:////data/streamkeeper/streamkeeper.db
+      STORAGE_BACKEND: local
+      LOCAL_MEDIA_ROOT: /data/media
+    volumes:
+      - sqlite_data:/data/streamkeeper
+      - ./media:/data/media
+    mem_reservation: ${API_MEM_RESERVATION:-128m}
+    mem_limit: ${API_MEM_LIMIT:-256m}
+    depends_on:
+      sqlite-bootstrap:
+        condition: service_completed_successfully
+  worker:
+    extends:
+      service: api
+    command: ["python", "-m", "apps.worker.main"]
+    depends_on:
+      sqlite-bootstrap:
+        condition: service_completed_successfully
+    volumes:
+      - sqlite_data:/data/streamkeeper
+      - scratch:/data/tmp
+      - ./media:/data/media
+    mem_reservation: ${WORKER_MEM_RESERVATION:-192m}
+    mem_limit: ${WORKER_MEM_LIMIT:-512m}
+    pids_limit: ${WORKER_PIDS_LIMIT:-128}
+  caddy:
+    build:
+      context: ..
+      dockerfile: docker/frontend.Dockerfile
+    ports:
+      - "127.0.0.1:8080:80"
+    mem_reservation: ${CADDY_MEM_RESERVATION:-32m}
+    mem_limit: ${CADDY_MEM_LIMIT:-96m}
+    depends_on:
+      - api
+
+volumes:
+  sqlite_data:
+  scratch:

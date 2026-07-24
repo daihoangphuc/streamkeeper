@@ -11,5 +11,8 @@ docker/media
 **/*.mp4
 **/*.mkv
 **/*.log
+**/.env
+**/.env.*
+!**/.env.example
 frontend/test-results
 frontend/playwright-report

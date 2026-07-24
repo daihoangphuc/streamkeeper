@@ -13,6 +13,7 @@ API's ``/media`` route validates the signature and streams the file, so plain
 from __future__ import annotations
 
 import asyncio
+import errno
 import hashlib
 import hmac
 import os
@@ -52,7 +53,40 @@ class LocalStorage:
 
     def _copy(self, src: str, dest: str) -> None:
         os.makedirs(os.path.dirname(dest), exist_ok=True)
-        shutil.copyfile(src, dest)
+        source_size = os.path.getsize(src)
+        if os.path.exists(dest) and os.path.getsize(dest) == source_size:
+            # A previous successful attempt already made this upload durable.
+            return
+        partial = dest + ".partial"
+        try:
+            # Try same-filesystem atomic move directly without intermediate partial file.
+            os.replace(src, dest)
+            return
+        except OSError as exc:
+            if exc.errno != errno.EXDEV:
+                raise
+        # Cross-filesystem (EXDEV): copy src to partial, flush, fsync, verify size, atomic replace, then unlink src.
+        try:
+            with open(src, "rb") as source, open(partial, "wb") as target:
+                shutil.copyfileobj(source, target)
+                target.flush()
+                os.fsync(target.fileno())
+            if os.path.getsize(partial) != source_size:
+                raise OSError("partial upload size does not match source")
+            os.replace(partial, dest)
+        except Exception:
+            # Clean partial ONLY if src still exists to avoid losing the last valid copy.
+            if os.path.exists(src) and os.path.exists(partial):
+                try:
+                    os.remove(partial)
+                except FileNotFoundError:
+                    pass
+            raise
+        if os.path.exists(src):
+            try:
+                os.remove(src)
+            except FileNotFoundError:
+                pass
 
     async def upload_file(self, path: str, key: str, content_type: str) -> UploadResult:
         dest = self._abs(key)
@@ -60,7 +94,7 @@ class LocalStorage:
         return UploadResult(key=key, size_bytes=os.path.getsize(dest))
 
     def _sign(self, key: str, exp: int, download: bool) -> str:
-        msg = f"{key}:{exp}:{1 if download else 0}".encode("utf-8")
+        msg = f"{key}:{exp}:{1 if download else 0}".encode()
         return hmac.new(self._secret, msg, hashlib.sha256).hexdigest()
 
     async def presign_download(self, key: str, download: bool = False) -> str:

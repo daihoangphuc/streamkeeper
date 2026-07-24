@@ -6,8 +6,8 @@ Use the unified worker entrypoint instead:
 from __future__ import annotations
 
 import asyncio
-from apps.postprocess_worker.jobs import postprocess_loop
 
+from apps.postprocess_worker.jobs import postprocess_loop
 
 if __name__ == "__main__":
     asyncio.run(postprocess_loop())
