@@ -162,6 +162,11 @@ class LocalStorage:
         return hmac.compare_digest(expected, sig or "")
 
     async def delete(self, *keys: str) -> None:
+        # Collect parent directories of individually-removed files so we can
+        # attempt to rmdir them after all deletions. rmdir is a no-op if the
+        # directory still has children, so this is always safe.
+        dirs_to_prune: set[str] = set()
+
         for key in keys:
             if not key:
                 continue
@@ -179,3 +184,16 @@ class LocalStorage:
                     continue
             if os.path.exists(path):
                 await asyncio.to_thread(os.remove, path)
+            parent = os.path.dirname(path)
+            if parent and parent != self.root and parent.startswith(self.root + os.sep):
+                dirs_to_prune.add(parent)
+
+        # Remove session directories that are now empty (e.g. after deleting
+        # final.mp4 + thumb.jpg for a MKV recording). os.rmdir raises OSError
+        # if the directory is not empty, so we swallow that silently.
+        for directory in dirs_to_prune:
+            if os.path.isdir(directory):
+                try:
+                    await asyncio.to_thread(os.rmdir, directory)
+                except OSError:
+                    pass  # not empty — leave it alone
