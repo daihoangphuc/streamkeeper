@@ -2,7 +2,7 @@
 
 Multi-platform live-stream auto-recorder (TikTok-first) with a real-time React dashboard.
 Detects when a target goes live, records the stream, post-processes the file, and stores it
-to local disk or S3-compatible storage. English/Vietnamese UI.
+to a Telegram bot (chunked, deduplicated) or local disk. English/Vietnamese UI.
 
 ## Architecture
 
@@ -10,7 +10,7 @@ to local disk or S3-compatible storage. English/Vietnamese UI.
 streamkeeper/
 ├── backend/     # FastAPI API + poller + recorder/postprocess workers (Python 3.13)
 ├── frontend/    # React 19 + Vite SPA dashboard (TanStack Router/Query)
-└── docker/      # docker-compose, Dockerfiles, Caddy reverse proxy
+└── docker/      # docker-compose (postgres + sqlite variants), Dockerfiles, Caddy
 ```
 
 - **backend/** — stateless REST API, live poller, recorder workers, and background
@@ -21,6 +21,9 @@ streamkeeper/
   `/openapi.json`, and the SSE stream to the API.
 
 ## Run the whole stack (one command)
+
+> **Máy local (Docker Desktop) — không dùng cho VPS.**
+> Lệnh trên VPS phải truyền cả hai file compose, xem mục "Vận hành trên VPS" bên dưới.
 
 Requires Docker Desktop.
 
@@ -45,14 +48,16 @@ Open the dashboard at **http://localhost:8080**.
 Create your first user + API key (one time):
 
 ```bash
-docker compose -f docker/docker-compose.sqlite.yml exec api python -m apps.bootstrap create-user you@example.com
+docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.prod.yml exec api python -m apps.bootstrap create-user you@example.com
 ```
 
 Useful commands:
 
 ```bash
-docker compose -f docker/docker-compose.sqlite.yml logs -f   # tail logs
-docker compose -f docker/docker-compose.sqlite.yml down      # stop everything
+docker compose -f docker/docker-compose.sqlite.yml logs -f            # tail logs
+docker compose -f docker/docker-compose.sqlite.yml logs -f worker     # worker only
+docker compose -f docker/docker-compose.sqlite.yml down               # stop everything
+docker compose -f docker/docker-compose.sqlite.yml up -d --build api  # rebuild API only
 ```
 
 ## Local development (without Docker)
@@ -96,7 +101,7 @@ Cấu hình các Secrets sau tại **Settings > Secrets and variables > Actions*
 | `VPS_HOST` | Địa chỉ IP hoặc Domain của VPS |
 | `VPS_USER` | Username đăng nhập SSH (ví dụ: `root` hoặc `ubuntu`) |
 | `VPS_KEY` | SSH Private Key dùng để truy cập VPS |
-| `ENV_DOCKER` | Nội dung file `docker/.env`. **Bắt buộc chứa**: `SECRET_KEY`, `POSTGRES_PASSWORD`, `STORAGE_BACKEND` (và các thông số S3 creds: `S3_ENDPOINT_URL`, `S3_REGION`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET` nếu dùng S3 backend), `RETENTION_DAYS`,... |
+| `ENV_DOCKER` | Nội dung file `docker/.env`. **Bắt buộc chứa**: `SECRET_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`. Tùy chọn: `RETENTION_DAYS`, `IMAGE_REPO`, `IMAGE_TAG`. Bộ SQLite đã ghi cứng `STORAGE_BACKEND=telegram` nên không cần khai báo lại. |
 | `ENV_BACKEND` | Nội dung file `backend/.env` (nếu có) |
 | `ENV_FRONTEND` | Nội dung file `frontend/.env` (nếu có) |
 
@@ -127,13 +132,37 @@ Mỗi bản build trên GHCR được gắn tag cố định theo Commit SHA (`:
 Mặc định, Caddy publish cổng ở `127.0.0.1:8080:80` để dùng chung với Nginx/Cloudflare Tunnel hoặc reverse proxy sẵn có trên VPS.
 
 Nếu muốn công khai Caddy trực tiếp ra ngoài Internet trên cổng 80/443:
-- Sửa hoặc override phần `ports` của `caddy` trong `docker/docker-compose.prod.yml`:
+- Sửa hoặc override phần `ports` của `caddy` trong `docker/docker-compose.sqlite.prod.yml`:
   ```yaml
   ports:
     - "80:80"
     - "443:443"
   ```
 - Hoặc cấu hình thêm Domain name trong `docker/Caddyfile` để Caddy tự động cấp chứng chỉ SSL (Let's Encrypt).
+
+### Vận hành trên VPS
+
+Mọi lệnh trên VPS phải truyền CẢ HAI file compose, vì file prod ghi đè
+tên project thành `streamkeeper`. Nếu chỉ truyền một file, Docker Compose
+sẽ tìm project `streamkeeper-sqlite` và báo `service "api" is not running`.
+
+```bash
+cd ~/streamkeeper
+COMPOSE="docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.prod.yml"
+$COMPOSE ps                                              # trạng thái container
+$COMPOSE logs -f worker | grep -E "finalize|upload_progress|locked"
+$COMPOSE exec api python -m apps.bootstrap create-user you@example.com
+$COMPOSE restart api worker                              # khởi động lại
+```
+
+Biến `COMPOSE` chỉ tồn tại trong phiên SSH hiện tại; mở phiên mới phải
+khai báo lại.
+
+Kiểm tra dung lượng đã đẩy lên Telegram:
+
+```bash
+$COMPOSE exec -T api python - < docker/check_tg.py
+```
 
 ## Documentation
 
