@@ -3,8 +3,17 @@ from __future__ import annotations
 
 from uuid import UUID
 
+import asyncio
+import hashlib
+import hmac
+import os
+import time
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, StreamingResponse
+
+from packages.core.logging import get_logger
+from packages.core.settings import get_settings
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,6 +25,77 @@ from packages.db.session import get_session
 from packages.storage import get_storage
 
 router = APIRouter(prefix="/api/v1/recordings", tags=["recordings"])
+log = get_logger("api.recordings")
+
+# Remuxing HLS -> MP4 spawns an ffmpeg per request. On a 956 MB box, two
+# concurrent exports plus the recorder is how you get OOM-killed, so exports are
+# strictly serialized and the second caller is told to come back later.
+_export_slot = asyncio.Semaphore(1)
+
+# A download must work as a plain browser navigation (window.location), and a
+# navigation cannot carry an Authorization header. So /export authenticates with
+# a short-lived HMAC in the query string -- exactly the pattern /media already
+# uses -- and /export-url is the Bearer-authenticated endpoint that mints one.
+# Short TTL because the link is used immediately, within one click.
+_EXPORT_TTL_SECONDS = 300
+
+
+def _export_sign(recording_id: str, exp: int) -> str:
+    secret = (get_settings().secret_key or "change-me").encode("utf-8")
+    msg = f"export:{recording_id}:{exp}".encode()
+    return hmac.new(secret, msg, hashlib.sha256).hexdigest()
+
+
+def _export_verify(recording_id: str, exp: str, sig: str) -> bool:
+    try:
+        exp_i = int(exp)
+    except (TypeError, ValueError):
+        return False
+    if exp_i < int(time.time()):
+        return False
+    return hmac.compare_digest(_export_sign(recording_id, exp_i), sig or "")
+
+
+def _export_ffmpeg_args(playlist: str) -> list[str]:
+    """Build the ffmpeg argv that remuxes an HLS playlist into MP4 on stdout.
+
+    Two constraints fight each other here and the combination below is the only
+    one that satisfies both.
+
+    1. The output is a pipe, which is not seekable, so the mp4 muxer needs
+       +empty_moov: write the moov atom up front instead of at the end.
+       +faststart is impossible for the same reason -- it rewrites the file.
+
+    2. MPEG-TS segments carry AAC wrapped in ADTS. MP4 needs raw AAC plus an
+       esds atom holding the AudioSpecificConfig. Normally ffmpeg auto-inserts
+       the aac_adtstoasc bitstream filter, but that filter can only derive the
+       config from the first audio packet -- which arrives *after* +empty_moov
+       has already written the header. The result is either a hard mux failure
+       ("Malformed AAC bitstream detected") or, with the filter forced on, a
+       file whose esds is empty: video plays, audio is silent in any player
+       that follows the spec, e.g. Windows Media Player.
+
+    Re-encoding the audio sidesteps this entirely: the AAC encoder produces its
+    extradata at init time, so esds is correct before the first packet exists.
+    Video is still copied, so the expensive H.264 data is untouched and CPU cost
+    stays negligible on a 956 MB VPS.
+
+    Do NOT "optimise" this back to -c copy. It produces a 47 KB broken file.
+    """
+    return [
+        "ffmpeg",
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel", "error",
+        "-allowed_extensions", "ALL",
+        "-i", playlist,
+        "-c:v", "copy",
+        "-c:a", "aac",
+        "-b:a", "128k",
+        "-movflags", "+frag_keyframe+empty_moov+default_base_moof",
+        "-f", "mp4",
+        "pipe:1",
+    ]
 
 
 def _owned_stmt(user: User):
@@ -65,6 +145,36 @@ async def get_recording(
     return RecordingOut.from_model(row)
 
 
+@router.get("/{recording_id}/playback")
+async def playback_recording(
+    recording_id: UUID,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    """URL the player should load, plus the media kind so the SPA knows whether
+    to hand it to hls.js or straight to <video src>.
+
+    HLS needs a prefix-scoped signature: one grant that also covers the hundreds
+    of .ts segments sitting next to the manifest.
+    """
+    row = await _owned_recording(session, user, recording_id, request.state.lang)
+    storage = get_storage()
+    if row.format == "hls":
+        if not hasattr(storage, "presign_prefix"):
+            # Falling through to presign_download would hand back a manifest whose
+            # every segment 403s: a player that looks fine and plays nothing.
+            # Fail loudly instead of shipping that silently.
+            raise HTTPException(
+                status_code=501,
+                detail="HLS playback requires the local storage backend",
+            )
+        url = await storage.presign_prefix(row.storage_key)
+    else:
+        url = await storage.presign_download(row.storage_key)
+    return {"url": url, "format": row.format}
+
+
 @router.get("/{recording_id}/download")
 async def download_recording(
     recording_id: UUID,
@@ -74,12 +184,144 @@ async def download_recording(
     user: User = Depends(get_current_user),
 ):
     row = await _owned_recording(session, user, recording_id, request.state.lang)
+    if row.format == "hls":
+        # There is no single file to hand out -- the caller must use /export,
+        # which remuxes the segments into one MP4 on the fly.
+        raise HTTPException(
+            status_code=409,
+            detail="This recording is segmented (HLS); use /export to download an MP4.",
+        )
     url = await get_storage().presign_download(row.storage_key, download=True)
     if not redirect:
         # Browser fetch() can send the Bearer header but cannot read a cross-origin
         # 302 Location, so the SPA asks for the presigned URL as JSON instead.
         return {"url": url}
     return RedirectResponse(url, status_code=302)
+
+
+@router.get("/{recording_id}/export-url")
+async def export_url_recording(
+    recording_id: UUID,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    """Mint a short-lived signed link to /export.
+
+    Ownership is checked HERE, with a real Bearer token. The signature handed
+    back is what /export trusts, because the browser navigation that follows
+    cannot send a header.
+    """
+    await _owned_recording(session, user, recording_id, request.state.lang)
+    exp = int(time.time()) + _EXPORT_TTL_SECONDS
+    sig = _export_sign(str(recording_id), exp)
+    return {"url": f"/api/v1/recordings/{recording_id}/export?exp={exp}&sig={sig}"}
+
+
+@router.get("/{recording_id}/export")
+async def export_recording(
+    recording_id: UUID,
+    request: Request,
+    exp: str = Query(...),
+    sig: str = Query(...),
+    session: AsyncSession = Depends(get_session),
+):
+    """Stream an HLS recording back as a single MP4, remuxed on the fly.
+
+    Nothing is buffered: ffmpeg writes to a pipe and we forward 64 KB at a time.
+    Never read the output into memory (BytesIO / .read()) -- a multi-GB
+    recording would OOM-kill the API container instantly.
+
+    Audio is re-encoded rather than copied. See _export_ffmpeg_args for why
+    copying produces a file with no playable audio track.
+    """
+    if not _export_verify(str(recording_id), exp, sig):
+        raise HTTPException(status_code=403, detail="invalid or expired export link")
+    # The signature is only ever minted by /export-url, which did the ownership
+    # check against a real Bearer token. Holding it is the authorization proof.
+    row = (
+        await session.execute(
+            select(RecordingFile).where(RecordingFile.id == recording_id)
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(
+            status_code=404, detail=t("error.recording_not_found", request.state.lang)
+        )
+    if row.format != "hls":
+        url = await get_storage().presign_download(row.storage_key, download=True)
+        return RedirectResponse(url, status_code=302)
+
+    storage = get_storage()
+    if not hasattr(storage, "resolve"):
+        raise HTTPException(status_code=501, detail="export requires the local storage backend")
+    playlist = storage.resolve(row.storage_key)
+    if not os.path.isfile(playlist):
+        raise HTTPException(status_code=404, detail="manifest not found")
+
+    # Acquire BEFORE returning the response. Checking .locked() and acquiring
+    # later inside the generator is a race that two quick clicks slip through,
+    # putting two ffmpeg remuxes on a 956 MB box at once.
+    try:
+        await asyncio.wait_for(_export_slot.acquire(), timeout=0.05)
+    except asyncio.TimeoutError:
+        raise HTTPException(
+            status_code=429, detail="another export is running, try again shortly"
+        )
+
+    async def stream():
+        proc = None
+        stderr_task = None
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *_export_ffmpeg_args(playlist),
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                # Never DEVNULL this. When ffmpeg dies on the first packet the
+                # response is still a 200 with a truncated body, and without
+                # stderr there is nothing anywhere saying why.
+                stderr=asyncio.subprocess.PIPE,
+            )
+            # Drain stderr concurrently. Letting it fill the 64 KB pipe buffer
+            # while we block on stdout is a deadlock.
+            stderr_task = asyncio.create_task(proc.stderr.read())
+            while True:
+                chunk = await proc.stdout.read(65536)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            # The client can disconnect mid-download; without this the ffmpeg
+            # process leaks and keeps burning CPU on the VPS. The slot must be
+            # released on every path or exports deadlock after one failure.
+            if proc is not None:
+                if proc.returncode is None:
+                    try:
+                        proc.kill()
+                    except ProcessLookupError:
+                        pass
+                    await proc.wait()
+                if stderr_task is not None:
+                    try:
+                        err = await asyncio.wait_for(stderr_task, timeout=2)
+                    except (asyncio.TimeoutError, asyncio.CancelledError):
+                        stderr_task.cancel()
+                        err = b""
+                    if proc.returncode not in (0, None) and err:
+                        log.error(
+                            "export.ffmpeg_failed",
+                            recording_id=str(recording_id),
+                            returncode=proc.returncode,
+                            stderr=err.decode("utf-8", "replace")[-2000:],
+                        )
+            _export_slot.release()
+
+    filename = f"recording-{recording_id}.mp4"
+    return StreamingResponse(
+        stream(),
+        media_type="video/mp4",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get("/{recording_id}/thumbnail")

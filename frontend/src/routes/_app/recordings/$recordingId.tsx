@@ -2,7 +2,7 @@ import { lazy, Suspense, useState } from "react"
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router"
 import { ArrowLeft, Download, Trash2 } from "lucide-react"
 import { useQueryClient } from "@tanstack/react-query"
-import { useGetRecording, useDeleteRecording, useDownloadRecording, downloadRecording } from "@/features/recordings/hooks"
+import { useGetRecording, useDeleteRecording, usePlaybackRecording, downloadRecording, exportUrlRecording } from "@/features/recordings/hooks"
 import { pathPredicate } from "@/lib/query"
 import { toast } from "@/components/ui/sonner"
 import { ErrorState } from "@/components/shared/states"
@@ -38,9 +38,11 @@ function RecordingDetailPage() {
   const [confirmOpen, setConfirmOpen] = useState(false)
 
   const recording = useGetRecording(recordingId)
-  // Presigned playback URL (redirect=false -> { url }) used as the player source.
-  const media = useDownloadRecording(recordingId, noRedirect)
-  const mediaUrl = (media.data as { url?: string } | undefined)?.url
+  // /playback returns the signed URL plus the media kind. For HLS that URL is a
+  // prefix-signed manifest, which also authorizes its segments.
+  const media = usePlaybackRecording(recordingId)
+  const mediaUrl = media.data?.url
+  const mediaKind = media.data?.format === "hls" ? "hls" : "mp4"
 
   const remove = useDeleteRecording({
     mutation: {
@@ -54,6 +56,17 @@ function RecordingDetailPage() {
   })
 
   const onDownload = async () => {
+    // Segmented recordings have no single file: /export remuxes them into one
+    // MP4 while streaming, so it is a plain navigation, not a fetch.
+    if (mediaKind === "hls") {
+      try {
+        const { url } = await exportUrlRecording(recordingId)
+        window.location.href = url
+      } catch (e) {
+        toast.error((e as Error)?.message ?? "Could not start export")
+      }
+      return
+    }
     try {
       const res = await downloadRecording(recordingId, noRedirect)
       const url = (res as { url?: string })?.url
@@ -78,7 +91,7 @@ function RecordingDetailPage() {
           <div className="lg:col-span-2">
             {mediaUrl ? (
               <Suspense fallback={<Skeleton className="aspect-video w-full rounded-xl" />}>
-                <VideoPlayer src={mediaUrl} title={`Recording ${recording.data.id}`} />
+                <VideoPlayer src={mediaUrl} mediaKind={mediaKind} title={`Recording ${recording.data.id}`} />
               </Suspense>
             ) : (
               <Skeleton className="aspect-video w-full rounded-xl" />

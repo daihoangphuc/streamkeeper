@@ -69,6 +69,57 @@ async def _fail(session_id, message: str) -> None:
         )
 
 
+# --- HLS finalize helpers (Phase A) ----------------------------------------
+
+def _hls_segments(sdir: str) -> list[str]:
+    """Finished segment filenames, sorted. `.tmp` files (ffmpeg still writing)
+    are excluded by the strict name match.
+    """
+    import re
+
+    pattern = re.compile(r"^seg_(\d{5})\.ts$")
+    try:
+        entries = os.listdir(sdir)
+    except OSError:
+        return []
+    return sorted(n for n in entries if pattern.match(n))
+
+
+def _close_playlist(playlist: str) -> float:
+    """Turn the still-open live playlist into a finished VOD one and return its
+    total duration (sum of #EXTINF), which is exact and free -- no ffprobe pass
+    over the whole recording.
+
+    Written to a temp file then os.replace'd so a crash mid-write can never
+    leave a truncated playlist behind.
+    """
+    with open(playlist, "r", encoding="utf-8") as fh:
+        lines = fh.read().splitlines()
+
+    total = 0.0
+    for line in lines:
+        if line.startswith("#EXTINF:"):
+            try:
+                total += float(line[len("#EXTINF:"):].split(",", 1)[0])
+            except ValueError:
+                continue
+
+    body = [ln for ln in lines if ln.strip() != "#EXT-X-ENDLIST"]
+    if not any(ln.startswith("#EXT-X-PLAYLIST-TYPE") for ln in body):
+        # Insert right after the #EXTM3U header so the tag is spec-legal.
+        insert_at = 1 if body and body[0].startswith("#EXTM3U") else 0
+        body.insert(insert_at, "#EXT-X-PLAYLIST-TYPE:VOD")
+    body.append("#EXT-X-ENDLIST")
+
+    tmp = playlist + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(body) + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, playlist)
+    return total
+
+
 async def finalize_session(session_id: str) -> None:
     settings = get_settings()
     started = time.monotonic()
@@ -91,43 +142,110 @@ async def finalize_session(session_id: str) -> None:
             username = target.external_username
             target_id = rec.target_id
 
+        segments = _hls_segments(sdir) if os.path.isdir(sdir) else []
         parts = (
             sorted(f for f in os.listdir(sdir) if f.endswith(".mkv") and f.startswith("part_"))
             if os.path.isdir(sdir)
             else []
         )
-        if not parts:
+        playlist = os.path.join(sdir, "index.m3u8")
+        is_hls = bool(segments) and os.path.isfile(playlist)
+
+        if not is_hls and not parts:
             await _fail(session_id, "no segments to finalize")
             recordings_finished_total.labels(platform=platform_code, result="failed").inc()
             return
 
-        final_mp4 = os.path.join(sdir, "final.mp4")
-        if len(parts) == 1:
-            part_file = os.path.join(sdir, parts[0])
-            await _run(["ffmpeg", "-y", "-i", part_file, "-c", "copy", "-movflags", "+faststart", final_mp4])
-        else:
-            concat_path = os.path.join(sdir, "parts.txt")
-            await asyncio.to_thread(_write_concat_file, concat_path, parts, sdir)
-            await _run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_path, "-c", "copy", "-movflags", "+faststart", final_mp4])
-
-        probe = await _ffprobe(final_mp4)
-        duration = int(probe["duration"])
-        thumb = os.path.join(sdir, "thumb.jpg")
-        seek = max(int(duration * 0.1), 0)
-        try:
-            await _run(["ffmpeg", "-y", "-ss", str(seek), "-i", final_mp4, "-frames:v", "1", thumb])
-        except Exception as exc:  # noqa: BLE001
-            log.warning("thumbnail.failed", err=str(exc))
-        thumb_ok = os.path.exists(thumb)
-
         storage = get_storage(settings)
         await storage.ensure_bucket()
         base = f"{platform_code}/{username}/{session_id}"
-        video_key = f"{base}/final.mp4"
+        thumb = os.path.join(sdir, "thumb.jpg")
         thumb_key = f"{base}/thumb.jpg"
-        upload = await storage.upload_file(final_mp4, video_key, "video/mp4")
-        if thumb_ok:
-            await storage.upload_file(thumb, thumb_key, "image/jpeg")
+
+        if is_hls:
+            # ---- HLS path: no concat, no remux, no second copy of the video ----
+            empty = [n for n in segments if os.path.getsize(os.path.join(sdir, n)) == 0]
+            if empty:
+                log.warning("finalize.empty_segments", count=len(empty), session_id=str(session_id))
+                segments = [n for n in segments if n not in set(empty)]
+                for name in empty:
+                    try:
+                        os.remove(os.path.join(sdir, name))
+                    except OSError:
+                        pass
+            if not segments:
+                await _fail(session_id, "no playable segments to finalize")
+                recordings_finished_total.labels(platform=platform_code, result="failed").inc()
+                return
+
+            duration = int(await asyncio.to_thread(_close_playlist, playlist))
+            total_bytes = sum(os.path.getsize(os.path.join(sdir, n)) for n in segments)
+            biggest = max(os.path.getsize(os.path.join(sdir, n)) for n in segments)
+            limit = settings.hls_max_segment_mb * 1024 * 1024
+            if biggest > limit:
+                # Not fatal now, but phase B's archive tier has a hard per-object
+                # ceiling, so record it loudly while it is cheap to notice.
+                log.warning(
+                    "finalize.segment_too_large",
+                    biggest_bytes=biggest,
+                    limit_bytes=limit,
+                    session_id=str(session_id),
+                )
+
+            # Thumbnail from the segment nearest 10% in -- decoding one 6s segment
+            # costs nothing, versus seeking into a multi-GB file.
+            probe_target = os.path.join(sdir, segments[min(len(segments) - 1, int(len(segments) * 0.1))])
+            try:
+                await _run(["ffmpeg", "-y", "-i", probe_target, "-frames:v", "1", "-q:v", "4", thumb])
+            except Exception as exc:  # noqa: BLE001
+                log.warning("thumbnail.failed", err=str(exc))
+            thumb_ok = os.path.exists(thumb)
+
+            probe = await _ffprobe(probe_target)
+            if duration <= 0:
+                # Playlist had no usable #EXTINF -- fall back to probing.
+                duration = int(probe["duration"] * len(segments))
+
+            video_key = f"{base}/index.m3u8"
+            # Move file by file. Never read a recording into memory: on a 956 MB
+            # box a single buffered GB-scale file is an instant OOM kill.
+            for name in segments:
+                await storage.upload_file(os.path.join(sdir, name), f"{base}/{name}", "video/mp2t")
+            await storage.upload_file(playlist, video_key, "application/vnd.apple.mpegurl")
+            if thumb_ok:
+                await storage.upload_file(thumb, thumb_key, "image/jpeg")
+
+            media_format = "hls"
+            segment_count = len(segments)
+            size_bytes = total_bytes
+        else:
+            # ---- Legacy mkv path: unchanged behaviour ----
+            final_mp4 = os.path.join(sdir, "final.mp4")
+            if len(parts) == 1:
+                part_file = os.path.join(sdir, parts[0])
+                await _run(["ffmpeg", "-y", "-i", part_file, "-c", "copy", "-movflags", "+faststart", final_mp4])
+            else:
+                concat_path = os.path.join(sdir, "parts.txt")
+                await asyncio.to_thread(_write_concat_file, concat_path, parts, sdir)
+                await _run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_path, "-c", "copy", "-movflags", "+faststart", final_mp4])
+
+            probe = await _ffprobe(final_mp4)
+            duration = int(probe["duration"])
+            seek = max(int(duration * 0.1), 0)
+            try:
+                await _run(["ffmpeg", "-y", "-ss", str(seek), "-i", final_mp4, "-frames:v", "1", thumb])
+            except Exception as exc:  # noqa: BLE001
+                log.warning("thumbnail.failed", err=str(exc))
+            thumb_ok = os.path.exists(thumb)
+
+            video_key = f"{base}/final.mp4"
+            upload = await storage.upload_file(final_mp4, video_key, "video/mp4")
+            if thumb_ok:
+                await storage.upload_file(thumb, thumb_key, "image/jpeg")
+
+            media_format = "mp4"
+            segment_count = 0
+            size_bytes = upload.size_bytes
 
         async with session_scope() as session:
             session.add(
@@ -135,12 +253,13 @@ async def finalize_session(session_id: str) -> None:
                     session_id=session_id,
                     storage_key=video_key,
                     thumbnail_key=thumb_key if thumb_ok else None,
-                    file_size_bytes=upload.size_bytes,
+                    file_size_bytes=size_bytes,
                     duration_seconds=duration,
                     resolution=probe["resolution"],
                     video_codec=probe["video_codec"],
                     audio_codec=probe["audio_codec"],
-                    format="mp4",
+                    format=media_format,
+                    segment_count=segment_count,
                 )
             )
             await session.execute(
@@ -155,7 +274,13 @@ async def finalize_session(session_id: str) -> None:
             target_id,
             {"session_id": str(session_id), "storage_key": video_key, "duration_seconds": duration},
         )
-        log.info("finalize.completed", session_id=str(session_id), duration=duration)
+        log.info(
+            "finalize.completed",
+            session_id=str(session_id),
+            duration=duration,
+            format=media_format,
+            segments=segment_count,
+        )
 
         # Only clean up scratch directory after successful upload & DB commit
         shutil.rmtree(sdir, ignore_errors=True)

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import shutil
 from urllib.parse import urlsplit
 
@@ -78,6 +79,107 @@ def tail_file(path: str, limit: int = 800) -> str | None:
     except OSError:
         return None
     return data[-limit:] if data else None
+
+
+# --- HLS helpers (Phase A) -------------------------------------------------
+# Segments are named seg_00000.ts .. seg_99999.ts inside the session scratch
+# dir, alongside a single index.m3u8 that every ffmpeg respawn appends to.
+
+PLAYLIST_NAME = "index.m3u8"
+_SEGMENT_RE = re.compile(r"^seg_(\d{5})\.ts$")
+
+
+def playlist_path(out_dir: str) -> str:
+    return os.path.join(out_dir, PLAYLIST_NAME)
+
+
+def segment_names(out_dir: str) -> list[str]:
+    """Sorted list of finished segment filenames. Ignores ffmpeg's in-flight
+    `.tmp` files, so a caller never sees a half-written segment.
+    """
+    try:
+        entries = os.listdir(out_dir)
+    except OSError:
+        return []
+    return sorted(n for n in entries if _SEGMENT_RE.match(n))
+
+
+def count_segments(out_dir: str) -> int:
+    return len(segment_names(out_dir))
+
+
+def next_segment_index(out_dir: str) -> int:
+    """Segment number ffmpeg should start from on (re)spawn.
+
+    Without this, a respawn restarts at seg_00000.ts and silently overwrites the
+    footage already captured before the stream URL expired.
+    """
+    names = segment_names(out_dir)
+    if not names:
+        return 0
+    return int(_SEGMENT_RE.match(names[-1]).group(1)) + 1
+
+
+async def start_ffmpeg_hls(
+    url: str,
+    out_dir: str,
+    start_number: int,
+    discontinuity: bool,
+    segment_seconds: int,
+    headers: dict[str, str] | None = None,
+    proxy: str | None = None,
+) -> asyncio.subprocess.Process:
+    """Spawn ffmpeg writing MPEG-TS segments + an appended HLS playlist.
+
+    Flag rationale (do not change without measuring):
+      hls_list_size 0        keep every segment in the playlist (this is a VOD
+                             archive, not a sliding live window)
+      append_list            a respawn appends to index.m3u8 instead of
+                             truncating everything recorded so far
+      omit_endlist           no #EXT-X-ENDLIST while recording, so the browser
+                             can watch the session live and keep polling
+      independent_segments   every segment starts on a keyframe -> the player
+                             can seek to any segment without decoding backwards
+      temp_file              ffmpeg writes seg_x.ts.tmp then renames; readers
+                             never open a half-written segment
+      discont_start          emits #EXT-X-DISCONTINUITY at this spawn's first
+                             segment. Required after a reconnect, otherwise the
+                             player's timeline breaks at the join.
+    """
+    os.makedirs(out_dir, exist_ok=True)
+    flags = "append_list+omit_endlist+independent_segments+temp_file"
+    if discontinuity:
+        flags += "+discont_start"
+    cmd = [
+        "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "warning",
+        *_ffmpeg_header_args(headers),
+        "-rw_timeout", "20000000",
+        "-reconnect", "1", "-reconnect_streamed", "1",
+        "-reconnect_delay_max", "10", "-reconnect_at_eof", "1",
+        "-i", url,
+        "-c", "copy",
+        "-f", "hls",
+        "-hls_time", str(segment_seconds),
+        "-hls_list_size", "0",
+        "-hls_segment_type", "mpegts",
+        "-hls_flags", flags,
+        "-hls_start_number_source", "generic",
+        "-start_number", str(start_number),
+        "-hls_segment_filename", os.path.join(out_dir, "seg_%05d.ts"),
+        playlist_path(out_dir),
+    ]
+    # Same reasoning as start_ffmpeg: stderr must never be an unread PIPE or a
+    # long recording deadlocks. Append (not truncate) so every respawn's errors
+    # accumulate in one diagnosable log.
+    err = open(os.path.join(out_dir, "ffmpeg.log"), "ab")  # noqa: SIM115
+    try:
+        return await asyncio.create_subprocess_exec(
+            *cmd, stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.DEVNULL, stderr=err,
+            env=_proxy_env(proxy),
+        )
+    finally:
+        err.close()
 
 
 def _ffmpeg_header_args(headers: dict[str, str] | None) -> list[str]:
@@ -193,8 +295,11 @@ async def start_ffmpeg(
 async def terminate(proc, timeout: float = 10.0) -> None:
     """Stop a running ffmpeg process on demand (manual "stop recording now").
 
-    SIGTERM lets ffmpeg flush the Matroska trailer so the partial .mkv stays
-    playable/concat-able; if it does not exit within ``timeout`` we hard-kill it.
+    SIGTERM lets ffmpeg finish the segment in flight and flush the playlist (or
+    the Matroska trailer on the legacy mkv path), so what is on disk stays
+    playable; if it does not exit within ``timeout`` we hard-kill it. With HLS a
+    hard kill only costs the single unfinished .ts segment -- every earlier
+    segment is already complete and independently playable.
     Safe to call if the process already exited.
     """
     if proc.returncode is not None:

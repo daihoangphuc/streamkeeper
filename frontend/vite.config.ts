@@ -51,6 +51,11 @@ export default defineConfig(({ mode }) => {
               if (normalizedId.includes("/node_modules/recharts/")) {
                 return "charts"
               }
+              // hls.js only matters on the recording detail page. Its own chunk
+              // keeps it out of the initial bundle for every other route.
+              if (normalizedId.includes("/node_modules/hls.js/")) {
+                return "hls"
+              }
             }
           },
         },

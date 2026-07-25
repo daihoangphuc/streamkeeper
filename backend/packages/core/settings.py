@@ -49,6 +49,18 @@ class Settings(BaseSettings):
     recorder_min_free_disk_gb: float = 3
     recorder_heartbeat_interval_seconds: int = 12
     recorder_orphan_stale_seconds: int = 90
+    # Recording output format:
+    #   "hls" (default) -- ffmpeg writes MPEG-TS segments + index.m3u8 straight to
+    #     the scratch dir. Seekable, crash-tolerant (a killed ffmpeg only loses the
+    #     segment in flight), and needs no concat/remux pass at finalize time.
+    #   "mkv" -- legacy single-Matroska-per-part path, kept purely as an instant
+    #     rollback lever (flip the env var, redeploy, done).
+    recording_format: str = "hls"
+    hls_segment_seconds: int = 6
+    # A segment larger than this is a red flag (a keyframe-starved source). We do
+    # not fail on it, only warn -- but the ceiling matters for phase B, where the
+    # archive tier has a hard per-object size limit.
+    hls_max_segment_mb: int = 19
 
     # Poller
     poller_max_concurrency: int = 3
@@ -70,6 +82,14 @@ class Settings(BaseSettings):
             )
         if self.env == "production" and not self.database_url:
             raise ValueError("DATABASE_URL must be set in production")
+        fmt = (self.recording_format or "").strip().lower()
+        if fmt not in ("hls", "mkv"):
+            raise ValueError(
+                f"RECORDING_FORMAT must be 'hls' or 'mkv', got {self.recording_format!r}"
+            )
+        self.recording_format = fmt
+        if not 2 <= self.hls_segment_seconds <= 30:
+            raise ValueError("HLS_SEGMENT_SECONDS must be between 2 and 30")
         return self
 
 

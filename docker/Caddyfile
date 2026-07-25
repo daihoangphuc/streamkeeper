@@ -8,7 +8,12 @@
 }
 
 :80 {
-	encode zstd gzip
+	# Video segments are already compressed; gzipping them burns CPU on a 1 GB
+	# VPS for zero gain, so exclude them from the encoder.
+	@compressible {
+		not path *.ts *.m3u8 *.mp4 *.jpg
+	}
+	encode @compressible zstd gzip
 
 	# Cache immutable assets for 1 year
 	@assets path /assets/*

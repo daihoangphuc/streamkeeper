@@ -134,7 +134,10 @@ class RecordingFile(Base):
     resolution: Mapped[str | None] = mapped_column(Text)
     video_codec: Mapped[str | None] = mapped_column(Text)
     audio_codec: Mapped[str | None] = mapped_column(Text)
+    # "mp4" (single progressive file) or "hls" (storage_key points at index.m3u8
+    # and segment_count .ts files sit next to it in the same prefix).
     format: Mapped[str] = mapped_column(Text, nullable=False, default="mp4")
+    segment_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     checksum: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

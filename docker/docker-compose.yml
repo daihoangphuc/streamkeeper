@@ -21,6 +21,9 @@ x-app-env: &app-env
   RECORDER_MAX_CONCURRENT_SESSIONS: ${RECORDER_MAX_CONCURRENT_SESSIONS:-1}
   POLLER_MAX_CONCURRENCY: ${POLLER_MAX_CONCURRENCY:-3}
   RECORDER_MIN_FREE_DISK_GB: ${RECORDER_MIN_FREE_DISK_GB:-3}
+  RECORDING_FORMAT: ${RECORDING_FORMAT:-hls}
+  HLS_SEGMENT_SECONDS: ${HLS_SEGMENT_SECONDS:-6}
+  HLS_MAX_SEGMENT_MB: ${HLS_MAX_SEGMENT_MB:-19}
   TIKTOK_COOKIE_SESSION: ${TIKTOK_COOKIE_SESSION:-}
   TIKTOK_PROXY_POOL_URL: ${TIKTOK_PROXY_POOL_URL:-}
   TIKTOK_MANAGED_API_PROVIDER: ${TIKTOK_MANAGED_API_PROVIDER:-}
@@ -105,6 +108,10 @@ services:
     mem_reservation: ${WORKER_MEM_RESERVATION:-192m}
     mem_limit: ${WORKER_MEM_LIMIT:-512m}
     pids_limit: ${WORKER_PIDS_LIMIT:-128}
+    # Default 10s is not enough: on SIGTERM the worker still has to stop ffmpeg
+    # cleanly and let finalize close the playlist. Getting SIGKILLed mid-write
+    # is what leaves a session stuck in "finalizing".
+    stop_grace_period: 60s
     logging:
       driver: "json-file"
       options:

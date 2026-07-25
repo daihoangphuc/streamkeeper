@@ -212,6 +212,9 @@ async def run_session(registry, settings, session_id) -> None:
         )
         part = 0
         stopped = False
+        # "hls" writes seg_NNNNN.ts + index.m3u8 straight into sdir; "mkv" keeps
+        # the legacy one-file-per-part behaviour as a rollback path.
+        use_hls = settings.recording_format == "hls"
         try:
             while True:
                 if await stop_check():
@@ -259,11 +262,31 @@ async def run_session(registry, settings, session_id) -> None:
                     await asyncio.sleep(2)
                     continue
                 log.info("verify.ok", host=urlsplit(rendition.url).netloc or None)
-                out_path = os.path.join(sdir, f"part_{part:03d}.mkv")
-                proc = await supervisor.start_ffmpeg(
-                    rendition.url, out_path, rendition.headers, proxy=proxy
-                )
-                log.info("ffmpeg.spawn", out_path=out_path, pid=getattr(proc, "pid", None))
+                if use_hls:
+                    # Continue numbering where the previous spawn stopped, and mark
+                    # a discontinuity on every respawn so the player's timeline
+                    # does not break at the join.
+                    start_number = supervisor.next_segment_index(sdir)
+                    segments_before = start_number
+                    log_path = os.path.join(sdir, "ffmpeg.log")
+                    out_desc = supervisor.playlist_path(sdir)
+                    proc = await supervisor.start_ffmpeg_hls(
+                        rendition.url,
+                        sdir,
+                        start_number=start_number,
+                        discontinuity=part > 0,
+                        segment_seconds=settings.hls_segment_seconds,
+                        headers=rendition.headers,
+                        proxy=proxy,
+                    )
+                else:
+                    out_path = os.path.join(sdir, f"part_{part:03d}.mkv")
+                    log_path = f"{out_path}.log"
+                    out_desc = out_path
+                    proc = await supervisor.start_ffmpeg(
+                        rendition.url, out_path, rendition.headers, proxy=proxy
+                    )
+                log.info("ffmpeg.spawn", out_path=out_desc, pid=getattr(proc, "pid", None))
                 try:
                     still_live, stopped = await _supervise_segment(
                         proc, adapter, resolved, stop_check
@@ -271,22 +294,31 @@ async def run_session(registry, settings, session_id) -> None:
                 finally:
                     await supervisor.terminate(proc)
                     proc = None
-                seg_bytes = os.path.getsize(out_path) if os.path.exists(out_path) else 0
-                if seg_bytes > 0:
+                if use_hls:
+                    # Progress is measured in finished .ts segments, not file size:
+                    # index.m3u8 is non-empty even when zero video was captured.
+                    produced = supervisor.count_segments(sdir) - segments_before
+                    captured = produced > 0
+                    extra = {"segments": produced}
+                else:
+                    seg_bytes = os.path.getsize(out_path) if os.path.exists(out_path) else 0
+                    captured = seg_bytes > 0
+                    extra = {"bytes": seg_bytes}
+                if captured:
                     written += 1
                     log.info(
                         "segment.captured",
                         part=part,
-                        bytes=seg_bytes,
                         session_id=str(session_id),
+                        **extra,
                     )
                 else:
-                    # ffmpeg produced a 0-byte file -- surface *why* by tailing the
-                    # per-segment stderr log (e.g. TikTok CDN "End of file" on .ts).
+                    # ffmpeg captured nothing -- surface *why* by tailing the
+                    # stderr log (e.g. TikTok CDN "End of file" on .ts).
                     log.warning(
                         "segment.empty",
                         part=part,
-                        ffmpeg_log=supervisor.tail_file(f"{out_path}.log"),
+                        ffmpeg_log=supervisor.tail_file(log_path),
                         session_id=str(session_id),
                     )
                 part += 1
@@ -383,7 +415,12 @@ async def recover_orphans(settings, running_session_ids: set[uuid.UUID] | None =
             if claimed.rowcount != 1:
                 continue
         sdir = os.path.join(settings.recorder_local_scratch_dir, str(session_id))
-        has_parts = os.path.isdir(sdir) and any(f.endswith(".mkv") for f in os.listdir(sdir))
+        # Recoverable footage is either legacy .mkv parts or HLS .ts segments.
+        # Missing the .ts case here would fail every crashed HLS session even
+        # though its segments are sitting on disk, fully playable.
+        has_parts = os.path.isdir(sdir) and any(
+            f.endswith(".mkv") or f.endswith(".ts") for f in os.listdir(sdir)
+        )
         if has_parts:
             await _set_status(session_id, "finalizing", ended=True)
             await _enqueue_finalize(settings, session_id)
