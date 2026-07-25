@@ -24,26 +24,35 @@ streamkeeper/
 
 Requires Docker Desktop.
 
+Create `docker/.env` first — the SQLite stack refuses to start without these:
+```
+SECRET_KEY=<random-string>
+TELEGRAM_BOT_TOKEN=<from @BotFather>
+TELEGRAM_CHAT_ID=<your chat or channel id>
+```
+Recordings are uploaded to Telegram, not stored on local disk. The SQLite
+stack hardcodes `STORAGE_BACKEND=telegram`.
+
 ```bash
-docker compose -f docker/docker-compose.yml up --build -d
+docker compose -f docker/docker-compose.sqlite.yml up --build -d
 ```
 
-This builds the backend + frontend images and starts Postgres, the API, the unified worker,
-and Caddy. Database migrations run automatically.
+This builds the backend + frontend images and starts the API, the unified worker,
+and Caddy. The SQLite database file is created automatically by the `sqlite-bootstrap` service.
 
-Open the dashboard at **http://localhost:9000**.
+Open the dashboard at **http://localhost:8080**.
 
 Create your first user + API key (one time):
 
 ```bash
-docker compose -f docker/docker-compose.yml exec api python -m apps.bootstrap create-user you@example.com
+docker compose -f docker/docker-compose.sqlite.yml exec api python -m apps.bootstrap create-user you@example.com
 ```
 
 Useful commands:
 
 ```bash
-docker compose -f docker/docker-compose.yml logs -f   # tail logs
-docker compose -f docker/docker-compose.yml down      # stop everything
+docker compose -f docker/docker-compose.sqlite.yml logs -f   # tail logs
+docker compose -f docker/docker-compose.sqlite.yml down      # stop everything
 ```
 
 ## Local development (without Docker)
@@ -71,12 +80,12 @@ StreamKeeper sử dụng GitHub Actions kết hợp GitHub Container Registry (G
 ### Kiến trúc & Nguyên lý hoạt động
 
 1. **Build ở CI (GitHub Actions)**: Mỗi khi push lên nhánh `main` (hoặc trigger thủ công qua `workflow_dispatch`), GitHub Actions tự động build 2 image Docker:
-   - `streamkeeper-backend` (dùng chung cho `api`, `worker`, `migrate`)
+   - `streamkeeper-backend` (dùng chung cho `api`, `worker`, `sqlite-bootstrap`)
    - `streamkeeper-caddy` (gồm frontend static SPA đã build + Caddy reverse proxy)
    Image được gắn tag `:latest` và `:<sha>`, sau đó push lên GHCR.
-2. **Deploy ở VPS (SCP + SSH)**: Workflow tự động copy 2 file compose (`docker/docker-compose.yml` và `docker/docker-compose.prod.yml`) lên VPS bằng `appleboy/scp-action` (không cần `git clone` toàn bộ repo trên VPS). Sau đó VPS kéo (pull) image pre-built từ GHCR và khởi chạy bằng Docker Compose overlay.
+2. **Deploy ở VPS (SCP + SSH)**: Workflow tự động copy 2 file compose (`docker/docker-compose.sqlite.yml` và `docker/docker-compose.sqlite.prod.yml`) lên VPS bằng `appleboy/scp-action` (không cần `git clone` toàn bộ repo trên VPS). Sau đó VPS kéo (pull) image pre-built từ GHCR và khởi chạy bằng Docker Compose overlay.
 3. **Không tốn tài nguyên VPS**: VPS **KHÔNG** cần repository code, **KHÔNG** chạy bất kỳ câu lệnh `docker build` hay biên dịch mã nguồn nào, giúp tiết kiệm 100% CPU và RAM khi deploy.
-4. **An toàn dữ liệu**: Các volume dữ liệu (`pgdata`, `./media`, `scratch`, `caddy_data`) tuyệt đối không bị đụng tới hay xóa trong quá trình redeploy.
+4. **An toàn dữ liệu**: Các volume dữ liệu (`sqlite_data`, `tg_cache`, `./media`, `scratch`, `caddy_data`) tuyệt đối không bị đụng tới hay xóa trong quá trình redeploy.
 
 ### Danh sách GitHub Secrets cần thiết
 
@@ -99,7 +108,7 @@ Sau khi deploy thành công lần đầu tiên, SSH vào VPS và chạy lệnh s
 
 ```bash
 cd ~/streamkeeper
-docker compose -f docker/docker-compose.yml -f docker/docker-compose.prod.yml exec api python -m apps.bootstrap create-user admin@example.com
+docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.prod.yml exec api python -m apps.bootstrap create-user admin@example.com
 ```
 
 Lệnh này sẽ in ra API Key dùng để đăng nhập trên Dashboard web.
