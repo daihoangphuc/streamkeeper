@@ -152,6 +152,11 @@ class SSEBroadcaster:
                             new_live.add(tid)
                             active_any = True
                         if status == "recording" and started_at is not None:
+                            # SQLite tra ve datetime khong co tzinfo; Postgres thi co.
+                            # Khong chuan hoa se loi: can't subtract offset-naive
+                            # and offset-aware datetimes.
+                            if started_at.tzinfo is None:
+                                started_at = started_at.replace(tzinfo=UTC)
                             duration = int((_utcnow() - started_at).total_seconds())
                             progress.append(
                                 {

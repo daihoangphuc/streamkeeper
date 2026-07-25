@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import time
+import uuid
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select, update, func
@@ -120,7 +121,13 @@ def _close_playlist(playlist: str) -> float:
     return total
 
 
-async def finalize_session(session_id: str) -> None:
+async def finalize_session(session_id: str | uuid.UUID) -> None:
+    # Queue day sang dang chuoi (queue.py ep str()), nhung cot khoa chinh la
+    # Uuid(as_uuid=True). SQLite khong co kieu UUID gon nen SQLAlchemy phai goi
+    # value.hex de dong goi -> chuoi khong co .hex -> AttributeError.
+    # Postgres/asyncpg chap nhan ca chuoi nen loi nay chi xuat hien tren SQLite.
+    if isinstance(session_id, str):
+        session_id = uuid.UUID(session_id)
     settings = get_settings()
     started = time.monotonic()
     sdir = os.path.join(settings.recorder_local_scratch_dir, str(session_id))
