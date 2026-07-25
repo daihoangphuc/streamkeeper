@@ -7,10 +7,13 @@ import asyncio
 import hashlib
 import hmac
 import os
+import shutil
+import tempfile
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
+from starlette.background import BackgroundTask
 
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
@@ -56,7 +59,7 @@ def _export_verify(recording_id: str, exp: str, sig: str) -> bool:
     return hmac.compare_digest(_export_sign(recording_id, exp_i), sig or "")
 
 
-def _export_ffmpeg_args(playlist: str) -> list[str]:
+def _export_ffmpeg_args(playlist: str, out_path: str) -> list[str]:
     """Build the ffmpeg argv that remuxes an HLS playlist into MP4 on stdout.
 
     Two constraints fight each other here and the combination below is the only
@@ -97,9 +100,12 @@ def _export_ffmpeg_args(playlist: str) -> list[str]:
         "-c:v", "copy",
         "-c:a", "aac",
         "-b:a", "128k",
-        "-movflags", "+frag_keyframe+empty_moov+default_base_moof",
+        # Ghi ra FILE chu khong phai pipe, nen dich den seek duoc va ffmpeg co
+        # the doi moov len dau file. Day chinh la dieu kien de trinh duyet tua
+        # duoc. Doi lai phai cho remux xong moi bat dau tra ve.
+        "-movflags", "+faststart",
         "-f", "mp4",
-        "pipe:1",
+        out_path,
     ]
 
 
@@ -284,58 +290,73 @@ async def export_recording(
             status_code=429, detail="another export is running, try again shortly"
         )
 
-    async def stream():
-        proc = None
-        stderr_task = None
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                *_export_ffmpeg_args(playlist),
-                stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE,
-                # Never DEVNULL this. When ffmpeg dies on the first packet the
-                # response is still a 200 with a truncated body, and without
-                # stderr there is nothing anywhere saying why.
-                stderr=asyncio.subprocess.PIPE,
-            )
-            # Drain stderr concurrently. Letting it fill the 64 KB pipe buffer
-            # while we block on stdout is a deadlock.
-            stderr_task = asyncio.create_task(proc.stderr.read())
-            while True:
-                chunk = await proc.stdout.read(65536)
-                if not chunk:
-                    break
-                yield chunk
-        finally:
-            # The client can disconnect mid-download; without this the ffmpeg
-            # process leaks and keeps burning CPU on the VPS. The slot must be
-            # released on every path or exports deadlock after one failure.
-            if proc is not None:
-                if proc.returncode is None:
-                    try:
-                        proc.kill()
-                    except ProcessLookupError:
-                        pass
-                    await proc.wait()
-                if stderr_task is not None:
-                    try:
-                        err = await asyncio.wait_for(stderr_task, timeout=2)
-                    except (asyncio.TimeoutError, asyncio.CancelledError):
-                        stderr_task.cancel()
-                        err = b""
-                    if proc.returncode not in (0, None) and err:
-                        log.error(
-                            "export.ffmpeg_failed",
-                            recording_id=str(recording_id),
-                            returncode=proc.returncode,
-                            stderr=err.decode("utf-8", "replace")[-2000:],
-                        )
-            _export_slot.release()
+    # Uoc luong cho de khong lam day o VPS. row.file_size_bytes la tong cac segment;
+    # MP4 sau remux xap xi bang, nhan he so an toan 1.5 roi doi hoi con du 512 MB.
+    tmp_root = tempfile.gettempdir()
+    try:
+        free_bytes = shutil.disk_usage(tmp_root).free
+    except OSError:
+        free_bytes = 0
+    needed = int((row.file_size_bytes or 0) * 1.5) + 512 * 1024 * 1024
+    if free_bytes and free_bytes < needed:
+        _export_slot.release()
+        raise HTTPException(
+            status_code=507,
+            detail="not enough disk space to build the export file",
+        )
 
-    filename = f"recording-{recording_id}.mp4"
-    return StreamingResponse(
-        stream(),
+    tmp_dir = tempfile.mkdtemp(prefix="sk-export-", dir=tmp_root)
+    out_path = os.path.join(tmp_dir, f"recording-{recording_id}.mp4")
+
+    def _cleanup() -> None:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    proc = None
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *_export_ffmpeg_args(playlist, out_path),
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.DEVNULL,
+            # Van phai giu PIPE: khi ffmpeg chet o packet dau tien thi day la
+            # noi duy nhat noi ly do.
+            stderr=asyncio.subprocess.PIPE,
+        )
+        _, err = await proc.communicate()
+        if proc.returncode != 0 or not os.path.isfile(out_path):
+            log.error(
+                "export.ffmpeg_failed",
+                recording_id=str(recording_id),
+                returncode=proc.returncode,
+                stderr=err.decode("utf-8", "replace")[-2000:],
+            )
+            _cleanup()
+            raise HTTPException(status_code=500, detail="export failed")
+    except HTTPException:
+        raise
+    except BaseException:
+        # BaseException chu khong phai Exception: client ngat ket noi giua chung
+        # se nem CancelledError, va CancelledError khong phai Exception tu 3.8.
+        # Bo sot no la ffmpeg mo coi tiep tuc dot CPU tren VPS.
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+        _cleanup()
+        raise
+    finally:
+        # ffmpeg da xong, nha slot ngay. Giai doan gui file khong ton CPU nen
+        # khong can giu cho, neu khong mot ban ghi 3 tieng se chan moi nguoi
+        # suot ca luc tai ve.
+        _export_slot.release()
+
+    # FileResponse tu xu ly header Range -> day chinh la thu cho phep tua.
+    return FileResponse(
+        out_path,
         media_type="video/mp4",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        filename=f"recording-{recording_id}.mp4",
+        background=BackgroundTask(_cleanup),
     )
 
 
