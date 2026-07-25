@@ -129,7 +129,7 @@ jobs:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_KEY }}
-          source: "docker/docker-compose.yml,docker/docker-compose.prod.yml"
+          source: "docker/docker-compose.sqlite.yml,docker/docker-compose.sqlite.prod.yml"
           target: "streamkeeper"
           overwrite: true
 
@@ -171,7 +171,7 @@ jobs:
 
             echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
 
-            COMPOSE="docker compose -f docker/docker-compose.yml -f docker/docker-compose.prod.yml"
+            COMPOSE="docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.prod.yml"
 
             # Fail fast on a malformed compose file instead of mid-deploy
             $COMPOSE config -q
@@ -215,7 +215,7 @@ jobs:
               echo "Deploy completed successfully (tag: ${IMAGE_TAG})."
             else
               echo "Healthcheck FAILED for tag ${IMAGE_TAG}"
-              $COMPOSE logs --tail=150 api worker caddy migrate || true
+              $COMPOSE logs --tail=150 api worker caddy sqlite-bootstrap || true
 
               if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$IMAGE_TAG" ]; then
                 echo "Rolling back automatically to last known-good tag: ${PREV_TAG}"
