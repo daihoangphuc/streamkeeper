@@ -64,7 +64,7 @@ class Settings(BaseSettings):
 
     # Poller
     poller_max_concurrency: int = 3
-    poller_default_interval_seconds: int = 60
+    poller_default_interval_seconds: int = 10
     poller_circuit_breaker_threshold: int = 5
 
     # Retention & notifications
