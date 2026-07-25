@@ -99,7 +99,15 @@ async def _evict_cache_if_needed(cache_dir: str, max_gb: float):
 
 async def get_or_refresh_file_path(obj: TelegramObject, client: TelegramClient, settings: Settings) -> str:
     now = _utc_now()
-    if obj.file_path_cache and obj.file_path_expires_at and obj.file_path_expires_at > now:
+    # SQLite tra ve datetime KHONG co tzinfo, Postgres thi CO. So sanh truc tiep
+    # se nem TypeError: can't compare offset-naive and offset-aware datetimes,
+    # bi khoi except o duoi bien thanh HTTP 500. Lan dau moi segment khong dinh
+    # vi file_path_cache con None, nhung prefetch da ghi san gia tri cho cac
+    # segment ke tiep -> seg_00001 tro di deu 500.
+    cached_exp = obj.file_path_expires_at
+    if cached_exp is not None and cached_exp.tzinfo is None:
+        cached_exp = cached_exp.replace(tzinfo=timezone.utc)
+    if obj.file_path_cache and cached_exp and cached_exp > now:
         return obj.file_path_cache
 
     file_path = await client.get_file_path(obj.file_id)
