@@ -54,6 +54,13 @@ export default function VideoPlayer({
           backBufferLength: 30,
           enableWorker: true,
           lowLatencyMode: false,
+          // A cold segment coming from the Telegram archive tier has to be
+          // fetched by the server before a single byte reaches us, so the
+          // default 20s timeout produces spurious fatal errors on first play.
+          fragLoadingTimeOut: 60000,
+          fragLoadingMaxRetry: 4,
+          fragLoadingRetryDelay: 1000,
+          manifestLoadingTimeOut: 30000,
         })
         hls = instance
         instance.on(Hls.Events.ERROR, (_evt: unknown, data: any) => {

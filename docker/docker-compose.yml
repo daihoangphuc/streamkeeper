@@ -16,6 +16,16 @@ x-app-env: &app-env
   S3_BUCKET: recordings
   STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
   LOCAL_MEDIA_ROOT: /data/media
+  TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+  TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+  TELEGRAM_API_BASE: ${TELEGRAM_API_BASE:-https://api.telegram.org}
+  TELEGRAM_CACHE_DIR: /data/tg-cache
+  TELEGRAM_CACHE_MAX_GB: ${TELEGRAM_CACHE_MAX_GB:-2.0}
+  TELEGRAM_MIN_UPLOAD_INTERVAL: ${TELEGRAM_MIN_UPLOAD_INTERVAL:-1.2}
+  TELEGRAM_MAX_RETRIES: ${TELEGRAM_MAX_RETRIES:-5}
+  TELEGRAM_REQUEST_TIMEOUT: ${TELEGRAM_REQUEST_TIMEOUT:-120}
+  TELEGRAM_FILE_PATH_TTL_SECONDS: ${TELEGRAM_FILE_PATH_TTL_SECONDS:-2400}
+  TELEGRAM_PREFETCH_SEGMENTS: ${TELEGRAM_PREFETCH_SEGMENTS:-3}
   RECORDER_LOCAL_SCRATCH_DIR: /data/tmp
   RETENTION_DAYS: ${RETENTION_DAYS:-7}
   RECORDER_MAX_CONCURRENT_SESSIONS: ${RECORDER_MAX_CONCURRENT_SESSIONS:-1}
@@ -23,7 +33,7 @@ x-app-env: &app-env
   RECORDER_MIN_FREE_DISK_GB: ${RECORDER_MIN_FREE_DISK_GB:-3}
   RECORDING_FORMAT: ${RECORDING_FORMAT:-hls}
   HLS_SEGMENT_SECONDS: ${HLS_SEGMENT_SECONDS:-6}
-  HLS_MAX_SEGMENT_MB: ${HLS_MAX_SEGMENT_MB:-19}
+  HLS_MAX_SEGMENT_MB: ${HLS_MAX_SEGMENT_MB:-18}
   TIKTOK_COOKIE_SESSION: ${TIKTOK_COOKIE_SESSION:-}
   TIKTOK_PROXY_POOL_URL: ${TIKTOK_PROXY_POOL_URL:-}
   TIKTOK_MANAGED_API_PROVIDER: ${TIKTOK_MANAGED_API_PROVIDER:-}
@@ -81,6 +91,7 @@ services:
     environment: *app-env
     volumes:
       - ./media:/data/media
+      - tg_cache:/data/tg-cache
     expose:
       - "8000"
     mem_reservation: ${API_MEM_RESERVATION:-128m}
@@ -102,6 +113,7 @@ services:
     volumes:
       - scratch:/data/tmp
       - ./media:/data/media
+      - tg_cache:/data/tg-cache
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -145,3 +157,4 @@ volumes:
   scratch:
   caddy_data:
   caddy_config:
+  tg_cache:

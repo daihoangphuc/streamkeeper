@@ -17,6 +17,7 @@ class Settings(BaseSettings):
 
     # Core
     env: str = "production"
+    api_internal_port: int = 8000
     secret_key: str = "change-me"
     database_url: str | None = None
     db_pool_size: int = 1
@@ -32,10 +33,34 @@ class Settings(BaseSettings):
     s3_presign_expiry_seconds: int = 3600
 
     # Storage backend: "local" (default -- save to a mounted folder, no external
-    # deps) or "s3" (Garage / R2 / B2). Local URLs are HMAC-signed + expiring,
-    # served same-origin by the API, so they work with plain <a>/<img> like S3.
+    # deps), "s3" (Garage / R2 / B2), or "telegram" (private channel as the cold
+    # archive tier -- see README section "Telegram storage").
     storage_backend: str = "local"
     local_media_root: str = "/data/media"
+
+    # --- Telegram Bot storage backend -------------------------------------
+    # A recording is stored as one Telegram document per HLS segment. This is
+    # only viable because the public Bot API caps *downloads* (getFile) at
+    # 20 MB -- uploads allow 50 MB, but a 45 MB object would be write-only.
+    # HLS_MAX_SEGMENT_MB is therefore enforced (not just warned about) when
+    # this backend is active. See _require_strong_secret below.
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""          # private channel id, e.g. "-1001234567890"
+    telegram_api_base: str = "https://api.telegram.org"
+    # Seconds between two sendDocument calls. Telegram allows ~1 msg/s per chat;
+    # 1.2 leaves headroom so a burst of 400 segments does not trip 429 storms.
+    telegram_min_upload_interval: float = 1.2
+    telegram_max_retries: int = 5
+    telegram_request_timeout: float = 120.0
+    # getFile's file_path expires in roughly 1 hour. Cache it well under that.
+    telegram_file_path_ttl_seconds: int = 2400
+    # Hot cache for segments pulled back from Telegram. Hard ceiling: the VPS
+    # disk is small, and an unbounded cache is just a slower disk-full outage.
+    telegram_cache_dir: str = "/data/tg-cache"
+    telegram_cache_max_gb: float = 2.0
+    # How many segments after the one being served to warm in the background.
+    # Keep low: each prefetch is an outbound HTTPS transfer on a 1-core box.
+    telegram_prefetch_segments: int = 3
 
     # TikTok adapter
     tiktok_cookie_session: str = ""
@@ -90,6 +115,34 @@ class Settings(BaseSettings):
         self.recording_format = fmt
         if not 2 <= self.hls_segment_seconds <= 30:
             raise ValueError("HLS_SEGMENT_SECONDS must be between 2 and 30")
+        backend = (self.storage_backend or "local").strip().lower()
+        self.storage_backend = backend
+        if backend == "telegram":
+            if not self.telegram_bot_token:
+                raise ValueError("TELEGRAM_BOT_TOKEN is required when STORAGE_BACKEND=telegram")
+            if not self.telegram_chat_id:
+                raise ValueError("TELEGRAM_CHAT_ID is required when STORAGE_BACKEND=telegram")
+            if self.recording_format != "hls":
+                # A single multi-GB .mp4 cannot be fetched back through the Bot
+                # API at all (20 MB getFile ceiling). Refuse at boot rather than
+                # produce an archive nobody can ever play.
+                raise ValueError(
+                    "STORAGE_BACKEND=telegram requires RECORDING_FORMAT=hls: the Bot API"
+                    " cannot serve a single large file back (getFile caps at 20 MB)"
+                )
+            if self.hls_max_segment_mb > 18:
+                # Clamp rather than refuse: unlike the token/chat id this is a
+                # value we can safely pick ourselves, and a hard failure here
+                # just blocks boot on a default nobody set on purpose.
+                import warnings
+
+                warnings.warn(
+                    f"HLS_MAX_SEGMENT_MB={self.hls_max_segment_mb} is above the 18 MB"
+                    " ceiling required by STORAGE_BACKEND=telegram (Bot API getFile"
+                    " hard-fails above 20 MB); clamping to 18.",
+                    stacklevel=2,
+                )
+                self.hls_max_segment_mb = 18
         return self
 
 

@@ -10,14 +10,14 @@ import shutil
 import time
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import select, update, func
 
 from apps.postprocess_worker.notify import dispatch_event
 from packages.core.domain import EventType
 from packages.core.logging import get_logger
 from packages.core.metrics import postprocess_duration_seconds, recordings_finished_total
 from packages.core.settings import get_settings
-from packages.db.models import RecordingFile, RecordingSession, Target
+from packages.db.models import RecordingFile, RecordingSession, Target, TelegramObject
 from packages.db.session import session_scope
 from packages.storage import get_storage
 
@@ -209,8 +209,26 @@ async def finalize_session(session_id: str) -> None:
             video_key = f"{base}/index.m3u8"
             # Move file by file. Never read a recording into memory: on a 956 MB
             # box a single buffered GB-scale file is an instant OOM kill.
-            for name in segments:
+            #
+            # With the Telegram backend this loop is also rate-limited to roughly
+            # one object per second, so a 3-hour recording is ~1800 segments and
+            # ~30 minutes of uploading. That is fine -- it runs in the background
+            # worker and the recording is already safe on disk -- but it must be
+            # crash-resumable and it must log progress, otherwise an operator
+            # watching the logs concludes the worker has hung.
+            total = len(segments)
+            for index, name in enumerate(segments, start=1):
                 await storage.upload_file(os.path.join(sdir, name), f"{base}/{name}", "video/mp2t")
+                if index % 25 == 0 or index == total:
+                    log.info(
+                        "finalize.upload_progress",
+                        session_id=str(session_id),
+                        uploaded=index,
+                        total=total,
+                    )
+            # The playlist goes LAST on purpose: its presence is what makes the
+            # recording discoverable, so publishing it before every segment is
+            # stored would expose a manifest with 404-ing segments.
             await storage.upload_file(playlist, video_key, "application/vnd.apple.mpegurl")
             if thumb_ok:
                 await storage.upload_file(thumb, thumb_key, "image/jpeg")
@@ -282,8 +300,14 @@ async def finalize_session(session_id: str) -> None:
             segments=segment_count,
         )
 
-        # Only clean up scratch directory after successful upload & DB commit
-        shutil.rmtree(sdir, ignore_errors=True)
+        # Only clean up scratch directory after successful upload & DB commit.
+        # With a slow archive tier (Telegram) this line is the last safety net:
+        # if any object is still not in state 'uploaded', keep the scratch copy
+        # so a retry can finish the job instead of losing the footage.
+        if await storage_upload_complete(storage, base):
+            shutil.rmtree(sdir, ignore_errors=True)
+        else:
+            log.warning("finalize.scratch_retained", session_id=str(session_id), reason="archive_incomplete")
     except Exception as exc:  # noqa: BLE001
         log.error("finalize.error", session_id=str(session_id), err=str(exc))
         await _fail(session_id, str(exc))
@@ -340,3 +364,70 @@ async def retention_loop() -> None:
         except Exception as exc:  # noqa: BLE001
             log.error("retention.error", err=str(exc))
         await asyncio.sleep(3600)
+
+
+async def storage_upload_complete(storage: object, base: str) -> bool:
+    if not getattr(storage, "supports_local_path", True) and hasattr(storage, "client"):
+        async with session_scope() as session:
+            stmt = select(func.count(TelegramObject.id)).where(
+                TelegramObject.storage_key.like(f"{base}/%"),
+                TelegramObject.state != "uploaded",
+                TelegramObject.state != "deleted",
+            )
+            res = await session.execute(stmt)
+            count = res.scalar() or 0
+            return count == 0
+    return True
+
+
+async def telegram_reconcile_loop() -> None:
+    settings = get_settings()
+    if settings.storage_backend != "telegram":
+        # Must not return: _supervised_loop restarts a cleanly-returning task
+        # immediately and with no delay, which turns "nothing to do" into a
+        # 100%-CPU spin on a one-core box. Park the task instead.
+        log.info("telegram.reconcile.disabled", backend=settings.storage_backend)
+        while True:
+            await asyncio.sleep(3600)
+
+    while True:
+        try:
+            storage = get_storage(settings)
+            
+            async with session_scope() as session:
+                stmt = select(TelegramObject).where(
+                    TelegramObject.state.in_(["pending", "uploading", "failed"]),
+                    TelegramObject.attempts < 10,
+                )
+                res = await session.execute(stmt)
+                failed_objects = res.scalars().all()
+                
+            for obj in failed_objects:
+                key_parts = obj.storage_key.split("/")
+                if len(key_parts) < 4:
+                    continue
+                session_id = key_parts[2]
+                filename = key_parts[3]
+                scratch_dir = os.path.join(settings.recorder_local_scratch_dir, session_id)
+                scratch_path = os.path.join(scratch_dir, filename)
+                
+                if os.path.isfile(scratch_path):
+                    log.info("telegram.reconcile.retry_upload", key=obj.storage_key, path=scratch_path)
+                    try:
+                        await storage.upload_file(scratch_path, obj.storage_key, obj.content_type)
+                    except Exception as e:
+                        log.error("telegram.reconcile.upload_failed", key=obj.storage_key, error=str(e))
+                else:
+                    log.warning("telegram.reconcile.scratch_lost", key=obj.storage_key)
+                    async with session_scope() as session:
+                        stmt_update = select(TelegramObject).where(TelegramObject.id == obj.id)
+                        res_update = await session.execute(stmt_update)
+                        db_obj = res_update.scalar_one_or_none()
+                        if db_obj:
+                            db_obj.state = "failed"
+                            db_obj.last_error = "Scratch file lost"
+                            session.add(db_obj)
+        except Exception as exc:
+            log.error("telegram.reconcile.error", err=str(exc))
+            
+        await asyncio.sleep(15 * 60)

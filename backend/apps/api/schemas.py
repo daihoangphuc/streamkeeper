@@ -87,10 +87,12 @@ class RecordingOut(BaseModel):
     video_codec: str | None = None
     audio_codec: str | None = None
     format: str
+    storage_tier: str
     created_at: datetime
 
     @classmethod
     def from_model(cls, f) -> "RecordingOut":
+        from packages.core.settings import get_settings
         return cls(
             id=f.id,
             session_id=f.session_id,
@@ -102,6 +104,7 @@ class RecordingOut(BaseModel):
             video_codec=f.video_codec,
             audio_codec=f.audio_codec,
             format=f.format,
+            storage_tier=get_settings().storage_backend,
             created_at=f.created_at,
         )
 

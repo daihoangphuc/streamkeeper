@@ -16,11 +16,11 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 
 from packages.core.settings import get_settings
-from packages.storage.local import LocalStorage
+from packages.storage import get_storage
 
 router = APIRouter(prefix="/media", tags=["media"])
 
-_MIME = {
+MIME = {
     ".m3u8": "application/vnd.apple.mpegurl",
     ".ts": "video/mp2t",
     ".mp4": "video/mp4",
@@ -55,13 +55,25 @@ async def serve_media(
     dl: int = Query(0),
     p: int = Query(0),
 ):
-    store = LocalStorage(get_settings())
+    settings = get_settings()
+    store = get_storage(settings)
     # p=1 -> prefix grant (HLS). Otherwise the classic per-file signature.
+    # Both backends sign with the exact same HMAC message (see
+    # packages/storage/signing.py), so a link minted before a backend switch
+    # still verifies.
     authorized = (
         store.verify_prefix(key, exp, sig) if p else store.verify(key, exp, sig, bool(dl))
     )
     if not authorized:
         raise HTTPException(status_code=403, detail="invalid or expired link")
+
+    if not getattr(store, "supports_local_path", True):
+        # Telegram backend: nothing is on this disk. The manifest is rebuilt from
+        # the database and each segment is streamed through from Telegram, with a
+        # bounded LRU disk cache in front of it.
+        from apps.api.routers._telegram_media import serve_media_telegram
+        return await serve_media_telegram(store, key, exp, sig, dl, p)
+
     try:
         path = store.resolve(key)
     except ValueError:
@@ -70,7 +82,7 @@ async def serve_media(
         raise HTTPException(status_code=404, detail="not found")
 
     ext = os.path.splitext(key)[1].lower()
-    media_type = _MIME.get(ext)
+    media_type = MIME.get(ext)
 
     if ext == ".m3u8":
         # Playlists are tiny (a few KB) and must be rewritten per request, so

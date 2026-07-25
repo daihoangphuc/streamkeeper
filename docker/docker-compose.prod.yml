@@ -8,6 +8,8 @@ services:
   api:
     build: !reset null
     image: ${IMAGE_REPO}/streamkeeper-backend:${IMAGE_TAG:-latest}
+    volumes:
+      - tg_cache:/data/tg-cache
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:8000/healthz || exit 1"]
       interval: 10s
@@ -18,7 +20,12 @@ services:
   worker:
     build: !reset null
     image: ${IMAGE_REPO}/streamkeeper-backend:${IMAGE_TAG:-latest}
+    volumes:
+      - tg_cache:/data/tg-cache
 
   caddy:
     build: !reset null
     image: ${IMAGE_REPO}/streamkeeper-caddy:${IMAGE_TAG:-latest}
+
+volumes:
+  tg_cache:

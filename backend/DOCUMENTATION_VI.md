@@ -202,6 +202,22 @@ Ví dụ trên máy bạn: `D:\Tools\streamkeeper\docker\media\tiktok\<username>
 
 Đặt các biến `S3_*` trỏ tới Garage/Cloudflare R2/Backblaze B2. Không cần đổi code. (Không dùng MinIO — đã archived 2026.)
 
+### `STORAGE_BACKEND=telegram`
+
+Hệ thống hỗ trợ lưu trữ lạnh (cold archive) thông qua Bot Telegram. Bản ghi HLS được upload dưới dạng các segment MPEG-TS (.ts) lên Telegram chat (khuyến nghị dùng **Channel riêng tư** vì group bị rate-limit tin nhắn rất chặt).
+
+Khi phát lại, hệ thống sử dụng một lớp cache cục bộ (LRU) trên đĩa để lưu trữ tạm thời các file tải về từ Telegram, giúp play mượt mà và tránh tải lại nhiều lần.
+
+Cấu hình bắt buộc trong `docker/.env`:
+- `STORAGE_BACKEND=telegram`
+- `RECORDING_FORMAT=hls`
+- `HLS_MAX_SEGMENT_MB=18` (Bot API getFile giới hạn cứng tải file tối đa 20 MB; đặt 18 MB để chừa biên an toàn cho MPEG-TS muxer overhead khi split).
+- `TELEGRAM_BOT_TOKEN=123456:ABC-DEF...`
+- `TELEGRAM_CHAT_ID=-1001234567890`
+- `TELEGRAM_CACHE_DIR=/data/tg-cache`
+- `TELEGRAM_CACHE_MAX_GB=2.0`
+- `TELEGRAM_PREFETCH_SEGMENTS=3` (Số lượng segment tự động prefetch trước về cache khi người dùng đang xem).
+
 ---
 
 ## 7. Đổi port truy cập

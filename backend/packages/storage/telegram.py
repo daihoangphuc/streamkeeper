@@ -1,0 +1,357 @@
+"""Telegram Bot storage backend."""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import os
+from dataclasses import dataclass
+
+from sqlalchemy import func, select
+
+from packages.core.logging import get_logger
+from packages.core.settings import Settings
+from packages.db.models import TelegramObject
+from packages.db.session import session_scope
+from packages.storage.signing import SignedUrlMixin
+from packages.storage.telegram_client import TelegramClient
+
+log = get_logger(__name__)
+
+
+@dataclass
+class UploadResult:
+    key: str
+    size_bytes: int
+
+
+async def _get_duration(path: str) -> float:
+    cmd = [
+        "ffprobe", "-v", "error", "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1", path
+    ]
+    proc = await asyncio.create_subprocess_exec(
+        *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+    )
+    out, _ = await proc.communicate()
+    try:
+        return float(out.decode().strip())
+    except Exception:
+        return 0.0
+
+
+def _rewrite_manifest_on_split(manifest_path: str, orig_name: str, parts: list[tuple[str, float]]):
+    if not os.path.exists(manifest_path):
+        return
+    with open(manifest_path, "r", encoding="utf-8") as f:
+        content = f.read()
+
+    lines = content.splitlines()
+    new_lines = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if line.strip() == orig_name:
+            if new_lines and new_lines[-1].startswith("#EXTINF:"):
+                new_lines.pop()
+                for part_name, part_dur in parts:
+                    new_lines.append(f"#EXTINF:{part_dur:.6f},")
+                    new_lines.append(part_name)
+            else:
+                new_lines.append(line)
+        else:
+            new_lines.append(line)
+        i += 1
+
+    with open(manifest_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(new_lines) + "\n")
+
+
+# Helper function to calculate SHA-256 synchronously: _calc_sha256_sync
+def _calc_sha256_sync(file_path: str) -> str:
+    sha = hashlib.sha256()
+    with open(file_path, "rb") as f:
+        while True:
+            chunk = f.read(1024 * 1024)
+            if not chunk:
+                break
+            sha.update(chunk)
+    return sha.hexdigest()
+
+
+class TelegramStorage(SignedUrlMixin):
+    supports_local_path: bool = False
+
+    # Bot API getFile refuses anything above 20 MB. 18 leaves margin for the
+    # mpegts muxer overhead that ffmpeg adds when re-segmenting.
+    MAX_OBJECT_BYTES: int = 18 * 1024 * 1024
+
+    def __init__(self, settings: Settings):
+        self.settings = settings
+        self._secret = (self.settings.secret_key or "change-me").encode("utf-8")
+        self._expiry = self.settings.s3_presign_expiry_seconds
+        self.client = TelegramClient(self.settings)
+        self.cache_dir = self.settings.telegram_cache_dir
+
+    def _get_cache_path(self, key: str) -> str:
+        h = hashlib.sha256(key.encode()).hexdigest()
+        return os.path.join(self.cache_dir, h[:2], h)
+
+    async def ensure_bucket(self) -> None:
+        await asyncio.to_thread(os.makedirs, self.cache_dir, exist_ok=True)
+
+    async def _upload_single(
+        self,
+        path: str,
+        key: str,
+        content_type: str,
+        size: int | None = None,
+        sha: str | None = None,
+    ) -> UploadResult:
+        # size/sha do caller truyền xuống khi đã tính rồi: băm lại một file
+        # segment lần thứ hai là gấp đôi CPU trên VPS 1 nhân đang vừa ghi hình
+        # vừa upload.
+        if size is None:
+            size = await asyncio.to_thread(os.path.getsize, path)
+        if sha is None:
+            sha = await asyncio.to_thread(_calc_sha256_sync, path)
+
+        async with session_scope() as session:
+            stmt = select(TelegramObject).where(TelegramObject.storage_key == key)
+            res = await session.execute(stmt)
+            obj = res.scalar_one_or_none()
+            if not obj:
+                obj = TelegramObject(storage_key=key)
+            obj.size_bytes = size
+            obj.sha256 = sha
+            obj.content_type = content_type
+            obj.state = "uploading"
+            session.add(obj)
+
+        filename = key.rsplit("/", 1)[-1]
+        try:
+            res_dict = await self.client.send_document(path, filename, content_type)
+
+            async with session_scope() as session:
+                stmt = select(TelegramObject).where(TelegramObject.storage_key == key)
+                res = await session.execute(stmt)
+                obj = res.scalar_one_or_none()
+                if obj:
+                    obj.file_id = res_dict["file_id"]
+                    obj.message_id = res_dict["message_id"]
+                    obj.chat_id = res_dict["chat_id"]
+                    obj.state = "uploaded"
+                    session.add(obj)
+
+            return UploadResult(key=key, size_bytes=size)
+        except Exception as e:
+            async with session_scope() as session:
+                stmt = select(TelegramObject).where(TelegramObject.storage_key == key)
+                res = await session.execute(stmt)
+                obj = res.scalar_one_or_none()
+                if obj:
+                    obj.state = "failed"
+                    obj.attempts += 1
+                    obj.last_error = str(e)
+                    session.add(obj)
+            raise e
+
+    async def upload_file(self, path: str, key: str, content_type: str) -> UploadResult:
+        size = await asyncio.to_thread(os.path.getsize, path)
+        sha = await asyncio.to_thread(_calc_sha256_sync, path)
+
+        # Check for deduplication
+        async with session_scope() as session:
+            stmt = select(TelegramObject).where(
+                TelegramObject.sha256 == sha,
+                TelegramObject.size_bytes == size,
+                TelegramObject.state == "uploaded",
+                TelegramObject.file_id.isnot(None),
+            ).limit(1)
+            res = await session.execute(stmt)
+            existing = res.scalar_one_or_none()
+            if existing:
+                # Upsert key record
+                stmt2 = select(TelegramObject).where(TelegramObject.storage_key == key)
+                res2 = await session.execute(stmt2)
+                obj = res2.scalar_one_or_none()
+                if not obj:
+                    obj = TelegramObject(storage_key=key)
+
+                obj.file_id = existing.file_id
+                obj.message_id = existing.message_id
+                obj.chat_id = existing.chat_id
+                obj.size_bytes = size
+                obj.sha256 = sha
+                obj.content_type = content_type
+                obj.state = "uploaded"
+                session.add(obj)
+
+                log.info("telegram.deduplicated", key=key, sha256=sha)
+                return UploadResult(key=key, size_bytes=size)
+
+        # Check if oversized segment split is needed.
+        # _split_oversized_segment must never call back into upload_file: ffmpeg
+        # can only cut at keyframes, so a segment with a single keyframe comes
+        # back as one part of the same size and the recursion never terminates.
+        if size > self.MAX_OBJECT_BYTES and key.endswith(".ts"):
+            async with session_scope() as session:
+                stmt = select(TelegramObject).where(TelegramObject.storage_key == key)
+                res = await session.execute(stmt)
+                obj = res.scalar_one_or_none()
+                if not obj:
+                    obj = TelegramObject(storage_key=key)
+                obj.size_bytes = size
+                obj.sha256 = sha
+                obj.content_type = content_type
+                obj.state = "uploading"
+                session.add(obj)
+
+            return await self._split_oversized_segment(path, key, content_type, sha)
+
+        return await self._upload_single(path, key, content_type, size=size, sha=sha)
+
+    async def _split_oversized_segment(self, path: str, key: str, content_type: str, sha_orig: str) -> UploadResult:
+        size = await asyncio.to_thread(os.path.getsize, path)
+        duration = await _get_duration(path)
+
+        import math
+        t = math.floor(duration * 18.0 * 1024 * 1024 / size)
+        if t < 1.0:
+            t = 1.0
+
+        dir_name = os.path.dirname(path)
+        base_name = os.path.basename(path)
+        part_prefix = base_name.rsplit(".", 1)[0]
+        split_template = os.path.join(dir_name, f"{part_prefix}_p%02d.ts")
+
+        cmd = [
+            "ffmpeg", "-y", "-i", path, "-c", "copy",
+            "-f", "segment", "-segment_time", str(t),
+            "-segment_format", "mpegts", split_template
+        ]
+
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+        )
+        stdout, stderr = await proc.communicate()
+        if proc.returncode != 0:
+            raise RuntimeError(f"ffmpeg split failed ({proc.returncode}): {stderr.decode()[:400]}")
+
+        import glob
+        part_pattern = os.path.join(dir_name, f"{part_prefix}_p*.ts")
+        part_paths = sorted(glob.glob(part_pattern))
+        if not part_paths:
+            raise RuntimeError(f"ffmpeg split succeeded but no parts were found for pattern {part_pattern}")
+
+        parts = []
+        for p_path in part_paths:
+            p_name = os.path.basename(p_path)
+            p_dur = await _get_duration(p_path)
+            parts.append((p_name, p_dur))
+
+        # Rewrite manifest
+        manifest_path = os.path.join(dir_name, "index.m3u8")
+        await asyncio.to_thread(_rewrite_manifest_on_split, manifest_path, base_name, parts)
+
+        log.warning(
+            "telegram.segment_split",
+            key=key,
+            parts=len(parts),
+            original_mb=size / (1024 * 1024),
+        )
+
+        # Upload parts. Never recurse through upload_file here.
+        total_size = 0
+        key_dir = key.rsplit("/", 1)[0] if "/" in key else ""
+        for p_name, _ in parts:
+            part_key = f"{key_dir}/{p_name}" if key_dir else p_name
+            p_path = os.path.join(dir_name, p_name)
+            p_size = await asyncio.to_thread(os.path.getsize, p_path)
+            if p_size > self.MAX_OBJECT_BYTES:
+                # ffmpeg could not cut any finer (single keyframe in the GOP).
+                # Refuse instead of looping: an unplayable archive is worse than
+                # a failed finalize, because the scratch copy is still on disk.
+                raise RuntimeError(
+                    f"cannot split {key} below the {self.MAX_OBJECT_BYTES} byte Telegram"
+                    f" limit: part {p_name} is still {p_size} bytes. Lower"
+                    f" HLS_SEGMENT_SECONDS or force a shorter keyframe interval."
+                )
+            res = await self._upload_single(p_path, part_key, content_type)
+            total_size += res.size_bytes
+
+        # Mark parent key as uploaded in DB
+        async with session_scope() as session:
+            stmt = select(TelegramObject).where(TelegramObject.storage_key == key)
+            res = await session.execute(stmt)
+            obj = res.scalar_one_or_none()
+            if obj:
+                obj.state = "uploaded"
+                obj.size_bytes = size
+                obj.sha256 = sha_orig
+                session.add(obj)
+
+        return UploadResult(key=key, size_bytes=total_size)
+
+    async def _delete_remote_if_orphaned(self, session, obj) -> None:
+        """Delete the Telegram message only when no other live key points at it.
+
+        Deduplication makes several storage_keys share one file_id, so a
+        per-key refcount is the wrong unit: decrementing the *key* row to zero
+        would delete a message another recording is still playing from.
+        """
+        if not (obj.file_id and obj.message_id and obj.chat_id):
+            return
+        stmt = select(func.count(TelegramObject.id)).where(
+            TelegramObject.file_id == obj.file_id,
+            TelegramObject.id != obj.id,
+            TelegramObject.state != "deleted",
+        )
+        others = (await session.execute(stmt)).scalar() or 0
+        if others == 0:
+            await self.client.delete_message(obj.chat_id, obj.message_id)
+
+    async def delete(self, *keys: str) -> None:
+        for key in keys:
+            if not key:
+                continue
+
+            cache_path = self._get_cache_path(key)
+            if os.path.exists(cache_path):
+                try:
+                    await asyncio.to_thread(os.remove, cache_path)
+                except Exception:
+                    pass
+
+            if key.endswith(".m3u8"):
+                prefix = self.prefix_of(key)
+                async with session_scope() as session:
+                    stmt = select(TelegramObject).where(
+                        TelegramObject.storage_key.like(f"{prefix}/%"),
+                        TelegramObject.state != "deleted",
+                    )
+                    res = await session.execute(stmt)
+                    objects = res.scalars().all()
+
+                    for obj in objects:
+                        c_path = self._get_cache_path(obj.storage_key)
+                        if os.path.exists(c_path):
+                            try:
+                                await asyncio.to_thread(os.remove, c_path)
+                            except Exception:
+                                pass
+
+                        await self._delete_remote_if_orphaned(session, obj)
+                        obj.state = "deleted"
+                        session.add(obj)
+            else:
+                async with session_scope() as session:
+                    stmt = select(TelegramObject).where(
+                        TelegramObject.storage_key == key,
+                        TelegramObject.state != "deleted",
+                    )
+                    res = await session.execute(stmt)
+                    obj = res.scalar_one_or_none()
+                    if obj:
+                        await self._delete_remote_if_orphaned(session, obj)
+                        obj.state = "deleted"
+                        session.add(obj)

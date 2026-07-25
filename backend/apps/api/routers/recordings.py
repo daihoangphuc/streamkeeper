@@ -88,6 +88,11 @@ def _export_ffmpeg_args(playlist: str) -> list[str]:
         "-hide_banner",
         "-loglevel", "error",
         "-allowed_extensions", "ALL",
+        # The telegram backend feeds a loopback HTTP manifest instead of a file
+        # path, so the HLS demuxer must be allowed to follow http/tcp children.
+        # Explicitly whitelisted (not disabled) so a hostile manifest still
+        # cannot make ffmpeg read arbitrary local files.
+        "-protocol_whitelist", "file,http,https,tcp,tls,crypto",
         "-i", playlist,
         "-c:v", "copy",
         "-c:a", "aac",
@@ -164,10 +169,11 @@ async def playback_recording(
         if not hasattr(storage, "presign_prefix"):
             # Falling through to presign_download would hand back a manifest whose
             # every segment 403s: a player that looks fine and plays nothing.
-            # Fail loudly instead of shipping that silently.
+            # Fail loudly instead of shipping that silently. (The S3 backend is
+            # the only one without prefix signing; local and telegram both have it.)
             raise HTTPException(
                 status_code=501,
-                detail="HLS playback requires the local storage backend",
+                detail="HLS playback requires the local or telegram storage backend",
             )
         url = await storage.presign_prefix(row.storage_key)
     else:
@@ -253,11 +259,20 @@ async def export_recording(
         return RedirectResponse(url, status_code=302)
 
     storage = get_storage()
-    if not hasattr(storage, "resolve"):
-        raise HTTPException(status_code=501, detail="export requires the local storage backend")
-    playlist = storage.resolve(row.storage_key)
-    if not os.path.isfile(playlist):
-        raise HTTPException(status_code=404, detail="manifest not found")
+    if getattr(storage, "supports_local_path", False) or hasattr(storage, "resolve"):
+        playlist = storage.resolve(row.storage_key)
+        if not os.path.isfile(playlist):
+            raise HTTPException(status_code=404, detail="manifest not found")
+    else:
+        # Telegram backend: there is no manifest on this disk. Instead of
+        # downloading the whole recording first (a multi-GB temp file on a small
+        # VPS), point ffmpeg at our own /media route over loopback. ffmpeg then
+        # pulls one segment at a time through the same cache + prefetch path the
+        # browser uses, and memory stays flat.
+        if not hasattr(storage, "presign_prefix"):
+            raise HTTPException(status_code=501, detail="export is not supported by this storage backend")
+        signed = await storage.presign_prefix(row.storage_key)
+        playlist = f"http://127.0.0.1:{get_settings().api_internal_port}{signed}"
 
     # Acquire BEFORE returning the response. Checking .locked() and acquiring
     # later inside the generator is a race that two quick clicks slip through,

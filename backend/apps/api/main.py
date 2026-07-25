@@ -16,10 +16,11 @@ from apps.api.routers import (
     targets,
     webhooks,
 )
-from packages.core.logging import configure_logging
+from packages.core.logging import configure_logging, get_logger
 from packages.core.settings import get_settings
 
 configure_logging()
+log = get_logger(__name__)
 settings = get_settings()
 
 is_prod = settings.env == "production"
@@ -30,6 +31,19 @@ async def lifespan(_app: FastAPI):
     yield
     # Tắt êm: hủy background task SSE broadcaster khi app shutdown
     await events.broadcaster.shutdown()
+
+    # Đóng pool httpx của Telegram nếu backend đang bật, tránh rò socket khi
+    # container restart.
+    try:
+        from packages.core.settings import get_settings as _gs
+        if (_gs().storage_backend or "").strip().lower() == "telegram":
+            from packages.storage import get_storage as _get_storage
+            _store = _get_storage()
+            close = getattr(getattr(_store, "client", None), "close", None)
+            if close is not None:
+                await close()
+    except Exception as exc:  # pragma: no cover - best effort khi tắt máy
+        log.warning("telegram.client_close_failed", error=str(exc))
 
 
 app = FastAPI(

@@ -21,11 +21,21 @@ services:
       ENV: production
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
       DATABASE_URL: sqlite+aiosqlite:////data/streamkeeper/streamkeeper.db
-      STORAGE_BACKEND: local
+      STORAGE_BACKEND: telegram
       LOCAL_MEDIA_ROOT: /data/media
+      RECORDING_FORMAT: hls
+      HLS_SEGMENT_SECONDS: 6
+      HLS_MAX_SEGMENT_MB: 18
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?TELEGRAM_BOT_TOKEN is required}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:?TELEGRAM_CHAT_ID is required}
+      TELEGRAM_CACHE_DIR: /data/tg-cache
+      TELEGRAM_CACHE_MAX_GB: 2.0
+      TELEGRAM_MIN_UPLOAD_INTERVAL: 1.2
+      TELEGRAM_PREFETCH_SEGMENTS: 3
     volumes:
       - sqlite_data:/data/streamkeeper
       - ./media:/data/media
+      - tg_cache:/data/tg-cache
     mem_reservation: ${API_MEM_RESERVATION:-128m}
     mem_limit: ${API_MEM_LIMIT:-256m}
     depends_on:
@@ -42,6 +52,7 @@ services:
       - sqlite_data:/data/streamkeeper
       - scratch:/data/tmp
       - ./media:/data/media
+      - tg_cache:/data/tg-cache
     mem_reservation: ${WORKER_MEM_RESERVATION:-192m}
     mem_limit: ${WORKER_MEM_LIMIT:-512m}
     pids_limit: ${WORKER_PIDS_LIMIT:-128}
@@ -59,3 +70,4 @@ services:
 volumes:
   sqlite_data:
   scratch:
+  tg_cache:

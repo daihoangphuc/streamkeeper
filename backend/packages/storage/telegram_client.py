@@ -1,0 +1,257 @@
+"""Telegram Bot API HTTP client wrapper."""
+from __future__ import annotations
+
+import asyncio
+import os
+from typing import AsyncIterator
+
+import httpx
+from packages.core.logging import get_logger
+from packages.core.settings import Settings
+
+log = get_logger(__name__)
+
+
+class TelegramFileTooBigError(Exception):
+    """Raised when Telegram Bot API getFile returns a 'file is too big' error."""
+    pass
+
+
+class TelegramClient:
+    def __init__(self, settings: Settings):
+        self._token = settings.telegram_bot_token
+        self._chat_id = settings.telegram_chat_id
+        self._api_base = settings.telegram_api_base.rstrip("/")
+        self._min_upload_interval = settings.telegram_min_upload_interval
+        self._max_retries = settings.telegram_max_retries
+        self._request_timeout = settings.telegram_request_timeout
+
+        # VPS-friendly connection limits
+        limits = httpx.Limits(max_connections=4, max_keepalive_connections=2)
+        self._client = httpx.AsyncClient(timeout=self._request_timeout, limits=limits)
+
+        # Rate limiter for sendDocument (roughly 1 msg/s)
+        self._rate_limiter = asyncio.Lock()
+        self._last_upload_time = 0.0
+
+    def _mask(self, val: str) -> str:
+        if not val:
+            return ""
+        return val[:6] + "***" if len(val) >= 6 else "***"
+
+    async def close(self):
+        await self._client.aclose()
+
+    async def _wait_for_rate_limit(self):
+        async with self._rate_limiter:
+            now = asyncio.get_event_loop().time()
+            elapsed = now - self._last_upload_time
+            wait_time = self._min_upload_interval - elapsed
+            if wait_time > 0:
+                await asyncio.sleep(wait_time)
+            self._last_upload_time = asyncio.get_event_loop().time()
+
+    async def _request_with_retry(self, method: str, url_path: str, **kwargs) -> httpx.Response:
+        url = f"{self._api_base}{url_path}"
+        backoff = [1, 2, 5, 10, 30]
+        attempts = 0
+        max_attempts = self._max_retries
+
+        while True:
+            attempts += 1
+            masked_url = url.replace(self._token, self._mask(self._token))
+            try:
+                response = await self._client.request(method, url, **kwargs)
+
+                if response.status_code == 429:
+                    retry_after = 1.0
+                    try:
+                        resp_json = response.json()
+                        retry_after = float(resp_json.get("parameters", {}).get("retry_after", 1.0))
+                    except Exception:
+                        pass
+
+                    log.warning(
+                        "telegram.rate_limit",
+                        url=masked_url,
+                        retry_after=retry_after,
+                        attempt=attempts,
+                    )
+                    await asyncio.sleep(min(retry_after, 60.0))
+                    if attempts < max_attempts:
+                        continue
+                    response.raise_for_status()
+
+                elif response.status_code == 413:
+                    log.error("telegram.payload_too_large", url=masked_url, status_code=413)
+                    response.raise_for_status()
+
+                elif response.status_code >= 500:
+                    log.warning(
+                        "telegram.server_error",
+                        url=masked_url,
+                        status_code=response.status_code,
+                        attempt=attempts,
+                    )
+                    if attempts < max_attempts:
+                        sleep_time = backoff[min(attempts - 1, len(backoff) - 1)]
+                        await asyncio.sleep(sleep_time)
+                        continue
+                    response.raise_for_status()
+
+                else:
+                    if response.status_code == 400:
+                        try:
+                            resp_json = response.json()
+                            if not resp_json.get("ok"):
+                                description = resp_json.get("description", "")
+                                if "file is too big" in description.lower() or "too big" in description.lower():
+                                    raise TelegramFileTooBigError(f"Telegram file too big: {description}")
+                        except ValueError:
+                            pass
+
+                    response.raise_for_status()
+                    return response
+
+            except httpx.TransportError as e:
+                log.warning(
+                    "telegram.transport_error",
+                    url=masked_url,
+                    error=str(e),
+                    attempt=attempts,
+                )
+                if attempts < max_attempts:
+                    sleep_time = backoff[min(attempts - 1, len(backoff) - 1)]
+                    await asyncio.sleep(sleep_time)
+                    continue
+                raise e
+
+    async def send_document(self, file_path: str, filename: str, content_type: str = "video/mp2t") -> dict:
+        """Upload one file as a Telegram document.
+
+        The file handle is re-opened on every attempt. Reusing a single handle
+        across retries silently uploads an empty body the second time around,
+        because the first attempt already consumed it to EOF -- and Telegram
+        happily accepts a 0-byte document and hands back a valid file_id, so the
+        corruption is invisible until playback.
+        """
+        url = f"{self._api_base}/bot{self._token}/sendDocument"
+        masked_url = url.replace(self._token, self._mask(self._token))
+        backoff = [1, 2, 5, 10, 30]
+        expected_size = await asyncio.to_thread(os.path.getsize, file_path)
+
+        last_exc: Exception | None = None
+        for attempt in range(1, self._max_retries + 1):
+            await self._wait_for_rate_limit()
+            try:
+                with open(file_path, "rb") as fh:
+                    response = await self._client.post(
+                        url,
+                        files={"document": (filename, fh, content_type)},
+                        data={"chat_id": self._chat_id, "disable_notification": "true"},
+                    )
+
+                if response.status_code == 429:
+                    retry_after = 1.0
+                    try:
+                        retry_after = float(
+                            response.json().get("parameters", {}).get("retry_after", 1.0)
+                        )
+                    except Exception:
+                        pass
+                    log.warning(
+                        "telegram.rate_limit",
+                        url=masked_url,
+                        retry_after=retry_after,
+                        attempt=attempt,
+                    )
+                    await asyncio.sleep(min(retry_after, 60.0))
+                    last_exc = RuntimeError(f"429 rate limited (retry_after={retry_after})")
+                    continue
+
+                if response.status_code >= 500:
+                    log.warning(
+                        "telegram.server_error",
+                        url=masked_url,
+                        status_code=response.status_code,
+                        attempt=attempt,
+                    )
+                    await asyncio.sleep(backoff[min(attempt - 1, len(backoff) - 1)])
+                    last_exc = RuntimeError(f"telegram {response.status_code}")
+                    continue
+
+                response.raise_for_status()
+                result = response.json()
+                if not result.get("ok"):
+                    raise ValueError(f"Telegram upload failed: {result.get('description')}")
+
+                doc = result["result"].get("document")
+                if not doc:
+                    raise ValueError(
+                        "Telegram response has no 'document': the file was probably"
+                        " re-encoded as video/photo. Send .ts/.m3u8 as documents only."
+                    )
+
+                # Trust nothing: a truncated upload still returns ok=true.
+                actual = int(doc.get("file_size") or 0)
+                if actual != expected_size:
+                    raise ValueError(
+                        f"Telegram stored {actual} bytes but the local file is"
+                        f" {expected_size} bytes ({filename}); treating as a failed upload"
+                    )
+
+                return {
+                    "file_id": doc["file_id"],
+                    "message_id": result["result"]["message_id"],
+                    "chat_id": str(self._chat_id),
+                    "file_size": actual,
+                }
+
+            except httpx.TransportError as exc:
+                log.warning(
+                    "telegram.transport_error", url=masked_url, error=str(exc), attempt=attempt
+                )
+                last_exc = exc
+                await asyncio.sleep(backoff[min(attempt - 1, len(backoff) - 1)])
+
+        raise last_exc or RuntimeError(f"sendDocument exhausted retries for {filename}")
+
+    async def get_file_path(self, file_id: str) -> str:
+        response = await self._request_with_retry(
+            "POST",
+            f"/bot{self._token}/getFile",
+            json={"file_id": file_id},
+        )
+        result = response.json()
+        if not result.get("ok"):
+            raise ValueError(f"Telegram getFile failed: {result.get('description')}")
+        return result["result"]["file_path"]
+
+    async def stream_file(self, file_path: str, chunk_size: int = 262144) -> AsyncIterator[bytes]:
+        url = f"{self._api_base}/file/bot{self._token}/{file_path}"
+        masked_url = url.replace(self._token, self._mask(self._token))
+
+        try:
+            async with self._client.stream("GET", url) as r:
+                r.raise_for_status()
+                async for chunk in r.aiter_bytes(chunk_size):
+                    yield chunk
+        except httpx.HTTPStatusError as e:
+            log.error("telegram.download_failed", url=masked_url, status_code=e.response.status_code)
+            raise e
+        except httpx.TransportError as e:
+            log.error("telegram.download_transport_error", url=masked_url, error=str(e))
+            raise e
+
+    async def delete_message(self, chat_id: str, message_id: int) -> bool:
+        try:
+            response = await self._request_with_retry(
+                "POST",
+                f"/bot{self._token}/deleteMessage",
+                json={"chat_id": chat_id, "message_id": message_id},
+            )
+            result = response.json()
+            return bool(result.get("ok"))
+        except Exception as e:
+            log.warning("telegram.delete_message_failed", chat_id=chat_id, message_id=message_id, error=str(e))
+            return False

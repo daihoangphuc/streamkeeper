@@ -23,6 +23,8 @@ class UploadResult:
 
 
 class ObjectStorage:
+    supports_local_path: bool = False
+
     def __init__(self, settings: Settings | None = None) -> None:
         try:
             import boto3

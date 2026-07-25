@@ -160,6 +160,11 @@ async def start_ffmpeg_hls(
         "-c", "copy",
         "-f", "hls",
         "-hls_time", str(segment_seconds),
+        # KHÔNG dùng -hls_segment_size: cờ đó ép muxer sang chế độ single-file
+        # + EXT-X-BYTERANGE (đã kiểm chứng bằng ffmpeg thật), tức là cả bản ghi
+        # dồn vào một file .ts khổng lồ -- không thể đưa lên Telegram và không
+        # thể tải về. Giới hạn kích thước được thực thi ở tầng upload
+        # (TelegramStorage._split_oversized_segment) chứ không phải ở muxer.
         "-hls_list_size", "0",
         "-hls_segment_type", "mpegts",
         "-hls_flags", flags,

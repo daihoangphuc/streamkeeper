@@ -1,0 +1,330 @@
+"""Telegram media streaming, caching, and prefetch logic."""
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone, timedelta
+import hashlib
+import os
+import re
+
+from fastapi import HTTPException
+from fastapi.responses import FileResponse, Response, StreamingResponse
+from sqlalchemy import select
+
+from packages.core.logging import get_logger
+from packages.core.settings import Settings
+from packages.db.models import TelegramObject
+from packages.db.session import session_scope
+from packages.storage.telegram import TelegramStorage
+from packages.storage.telegram_client import TelegramClient
+from apps.api.routers.media import MIME
+
+log = get_logger(__name__)
+
+_prefetch_semaphore = asyncio.Semaphore(2)
+_evict_counter = 0
+_evict_lock = asyncio.Lock()
+_PREFETCH_TASKS: set[asyncio.Task] = set()
+_PREFETCH_RE = re.compile(r"^seg_(\d{5})(?:_p(\d{2}))?\.ts$")
+
+
+def _parse_segment_index(key: str) -> tuple[int, int] | None:
+    filename = key.rsplit("/", 1)[-1]
+    m = _PREFETCH_RE.match(filename)
+    if not m:
+        return None
+    # returns (segment_index, part_index)
+    seg_idx = int(m.group(1))
+    part_idx = int(m.group(2)) if m.group(2) is not None else -1
+    return (seg_idx, part_idx)
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _rewrite_manifest(text: str, exp: str, sig: str) -> str:
+    query = f"?exp={exp}&sig={sig}&p=1"
+    out = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#") and "?" not in stripped:
+            out.append(stripped + query)
+        else:
+            out.append(line)
+    return "\n".join(out) + "\n"
+
+
+def _evict_cache_sync(cache_dir: str, max_gb: float):
+    files = []
+    total_size = 0
+    for root, _, filenames in os.walk(cache_dir):
+        for name in filenames:
+            if name.endswith(".partial"):
+                continue
+            path = os.path.join(root, name)
+            try:
+                stat = os.stat(path)
+                files.append((path, stat.st_atime, stat.st_size))
+                total_size += stat.st_size
+            except OSError:
+                pass
+
+    limit_bytes = max_gb * 1024 * 1024 * 1024
+    if total_size <= limit_bytes:
+        return
+
+    files.sort(key=lambda x: x[1])  # sort by atime (oldest first)
+    target_size = limit_bytes * 0.8
+
+    for path, atime, size in files:
+        if total_size <= target_size:
+            break
+        try:
+            os.remove(path)
+            total_size -= size
+            log.info("telegram.cache_eviction", path=path, size=size)
+        except OSError:
+            pass
+
+
+async def _evict_cache_if_needed(cache_dir: str, max_gb: float):
+    global _evict_counter
+    async with _evict_lock:
+        _evict_counter += 1
+        if _evict_counter % 50 != 0 and _evict_counter != 1:
+            return
+        await asyncio.to_thread(_evict_cache_sync, cache_dir, max_gb)
+
+
+async def get_or_refresh_file_path(obj: TelegramObject, client: TelegramClient, settings: Settings) -> str:
+    now = _utc_now()
+    if obj.file_path_cache and obj.file_path_expires_at and obj.file_path_expires_at > now:
+        return obj.file_path_cache
+
+    file_path = await client.get_file_path(obj.file_id)
+    expires_at = now + timedelta(seconds=settings.telegram_file_path_ttl_seconds)
+
+    async with session_scope() as session:
+        stmt = select(TelegramObject).where(TelegramObject.id == obj.id)
+        res = await session.execute(stmt)
+        db_obj = res.scalar_one_or_none()
+        if db_obj:
+            db_obj.file_path_cache = file_path
+            db_obj.file_path_expires_at = expires_at
+            session.add(db_obj)
+
+    return file_path
+
+
+async def _prefetch_next(key: str, n: int, store: TelegramStorage, settings: Settings):
+    current_idx = _parse_segment_index(key)
+    if current_idx is None:
+        return
+
+    prefix = store.prefix_of(key)
+    async with session_scope() as session:
+        stmt = select(TelegramObject).where(
+            TelegramObject.storage_key.like(f"{prefix}/%"),
+            TelegramObject.state == "uploaded",
+        )
+        res = await session.execute(stmt)
+        objects = res.scalars().all()
+
+    candidates = []
+    for obj in objects:
+        idx = _parse_segment_index(obj.storage_key)
+        if idx is not None and idx > current_idx:
+            candidates.append((idx, obj.storage_key))
+
+    candidates.sort(key=lambda x: x[0])
+    next_keys = [k for _, k in candidates[:n]]
+
+    for k in next_keys:
+        c_path = store._get_cache_path(k)
+        if await asyncio.to_thread(os.path.exists, c_path):
+            continue
+
+        async def do_prefetch(target_key: str):
+            async with _prefetch_semaphore:
+                target_c_path = store._get_cache_path(target_key)
+                if await asyncio.to_thread(os.path.exists, target_c_path):
+                    return
+                try:
+                    async with session_scope() as session:
+                        stmt2 = select(TelegramObject).where(TelegramObject.storage_key == target_key)
+                        res2 = await session.execute(stmt2)
+                        obj = res2.scalar_one_or_none()
+                        if not obj or not obj.file_id:
+                            return
+
+                    file_path = await get_or_refresh_file_path(obj, store.client, settings)
+                    await asyncio.to_thread(os.makedirs, os.path.dirname(target_c_path), exist_ok=True)
+                    partial_path = target_c_path + ".partial"
+
+                    f = await asyncio.to_thread(open, partial_path, "wb")
+                    try:
+                        async for chunk in store.client.stream_file(file_path):
+                            f.write(chunk)
+                    finally:
+                        await asyncio.to_thread(f.close)
+
+                    await asyncio.to_thread(os.replace, partial_path, target_c_path)
+                    await _evict_cache_if_needed(store.cache_dir, settings.telegram_cache_max_gb)
+                except Exception as ex:
+                    log.warning("telegram.prefetch_failed", key=target_key, error=str(ex))
+                    if 'partial_path' in locals() and await asyncio.to_thread(os.path.exists, partial_path):
+                        try:
+                            await asyncio.to_thread(os.remove, partial_path)
+                        except Exception:
+                            pass
+
+        task = asyncio.create_task(do_prefetch(k))
+        _PREFETCH_TASKS.add(task)
+        task.add_done_callback(_PREFETCH_TASKS.discard)
+
+
+async def serve_media_telegram(store: TelegramStorage, key: str, exp: str, sig: str, dl: int, p: int) -> Response:
+    settings = store.settings
+    cache_dir = store.cache_dir
+    ext = os.path.splitext(key)[1].lower()
+    media_type = MIME.get(ext)
+
+    if ext == ".m3u8":
+        cache_path = store._get_cache_path(key)
+        if await asyncio.to_thread(os.path.exists, cache_path):
+            def read_manifest_sync(path):
+                with open(path, "r", encoding="utf-8") as fh:
+                    return fh.read()
+            body = await asyncio.to_thread(read_manifest_sync, cache_path)
+        else:
+            async with session_scope() as session:
+                stmt = select(TelegramObject).where(TelegramObject.storage_key == key)
+                res = await session.execute(stmt)
+                obj = res.scalar_one_or_none()
+                if not obj or not obj.file_id:
+                    raise HTTPException(status_code=404, detail="Manifest not found in DB")
+
+            file_path = await get_or_refresh_file_path(obj, store.client, settings)
+            await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
+            chunks = []
+            partial_path = cache_path + ".partial"
+            try:
+                f = await asyncio.to_thread(open, partial_path, "wb")
+                with f:
+                    async for chunk in store.client.stream_file(file_path):
+                        # Synchronous write is accepted here because chunk size is small (256 KB max)
+                        f.write(chunk)
+                        chunks.append(chunk)
+                await asyncio.to_thread(os.replace, partial_path, cache_path)
+                body = b"".join(chunks).decode("utf-8")
+            except Exception as e:
+                if await asyncio.to_thread(os.path.exists, partial_path):
+                    try:
+                        await asyncio.to_thread(os.remove, partial_path)
+                    except Exception:
+                        pass
+                raise HTTPException(status_code=500, detail=f"Failed to fetch manifest from Telegram: {e}")
+
+        rewritten = _rewrite_manifest(body, exp, sig)
+        return Response(
+            content=rewritten,
+            media_type=media_type,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    cache_path = store._get_cache_path(key)
+
+    if await asyncio.to_thread(os.path.exists, cache_path):
+        try:
+            await asyncio.to_thread(os.utime, cache_path, None)
+        except OSError:
+            pass
+
+        headers = {"Accept-Ranges": "bytes", "Cache-Control": "private, max-age=86400, immutable"}
+        if dl:
+            headers["Content-Disposition"] = f'attachment; filename="{os.path.basename(key)}"'
+
+        if ext == ".ts":
+            task = asyncio.create_task(_prefetch_next(key, settings.telegram_prefetch_segments, store, settings))
+            _PREFETCH_TASKS.add(task)
+            task.add_done_callback(_PREFETCH_TASKS.discard)
+
+        return FileResponse(cache_path, headers=headers, media_type=media_type)
+
+    async with session_scope() as session:
+        stmt = select(TelegramObject).where(TelegramObject.storage_key == key)
+        res = await session.execute(stmt)
+        obj = res.scalar_one_or_none()
+        if not obj or not obj.file_id:
+            raise HTTPException(status_code=404, detail="File not found")
+
+    try:
+        file_path = await get_or_refresh_file_path(obj, store.client, settings)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to resolve Telegram file path: {e}")
+
+    async def response_generator():
+        await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
+        partial_path = cache_path + ".partial"
+
+        f = None
+        write_failed = False
+        try:
+            # Open file in a separate thread to prevent blocking event loop on disk I/O
+            f = await asyncio.to_thread(open, partial_path, "wb")
+        except OSError as err:
+            log.warning("telegram.cache_write_failed_init", path=partial_path, error=str(err))
+            write_failed = True
+
+        try:
+            async for chunk in store.client.stream_file(file_path):
+                yield chunk
+                if not write_failed and f:
+                    try:
+                        # Synchronous write is acceptable because chunk size is small (256 KB max)
+                        f.write(chunk)
+                    except OSError as err:
+                        log.warning("telegram.cache_write_failed", path=partial_path, error=str(err))
+                        write_failed = True
+                        try:
+                            await asyncio.to_thread(f.close)
+                        except Exception:
+                            pass
+                        f = None
+
+            if f:
+                await asyncio.to_thread(f.close)
+                if not write_failed:
+                    await asyncio.to_thread(os.replace, partial_path, cache_path)
+                    await _evict_cache_if_needed(cache_dir, settings.telegram_cache_max_gb)
+        except Exception as e:
+            log.error("telegram.streaming_response_failed", key=key, error=str(e))
+            if f:
+                try:
+                    await asyncio.to_thread(f.close)
+                except Exception:
+                    pass
+            if await asyncio.to_thread(os.path.exists, partial_path):
+                try:
+                    await asyncio.to_thread(os.remove, partial_path)
+                except Exception:
+                    pass
+            raise e
+
+    # Do not advertise Accept-Ranges for StreamingResponse (which ignores range headers),
+    # but provide Content-Length for proper protocol compliance.
+    headers = {}
+    if obj.size_bytes > 0:
+        headers["Content-Length"] = str(obj.size_bytes)
+
+    if ext == ".ts":
+        headers["Cache-Control"] = "private, max-age=86400, immutable"
+        task = asyncio.create_task(_prefetch_next(key, settings.telegram_prefetch_segments, store, settings))
+        _PREFETCH_TASKS.add(task)
+        task.add_done_callback(_PREFETCH_TASKS.discard)
+
+    if dl:
+        headers["Content-Disposition"] = f'attachment; filename="{os.path.basename(key)}"'
+
+    return StreamingResponse(response_generator(), headers=headers, media_type=media_type)
