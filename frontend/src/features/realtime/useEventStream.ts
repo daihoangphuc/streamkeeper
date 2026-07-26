@@ -37,6 +37,7 @@ type StreamEvent =
   | {
       type: "session.upload_progress"
       session_id: string
+      target_id?: string
       phase: string
       done: number
       total: number
@@ -97,7 +98,11 @@ export function useEventStream() {
           pushActivity({ kind: "started", targetId: payload.target_id, sessionId: payload.session_id, message: "Recording started" })
           break
         case "session.upload_progress":
-          useUploadProgressStore.getState().setProgress(payload)
+          if (payload.phase === "done" || payload.phase === "failed") {
+            useUploadProgressStore.getState().removeProgress(payload.session_id)
+          } else {
+            useUploadProgressStore.getState().setProgress(payload)
+          }
           break
         case "session.completed":
           useUploadProgressStore.getState().removeProgress(payload.session_id)

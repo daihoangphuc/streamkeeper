@@ -38,6 +38,7 @@ export function TargetRowActions({ target }: { target: TargetOut }) {
         toast.info("Đang dừng...")
       },
       onSuccess: () => {
+        setIsStopping(false)
         invalidate()
         toast.success("Đã gửi yêu cầu dừng")
       },
