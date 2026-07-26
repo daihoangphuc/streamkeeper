@@ -4,12 +4,15 @@ import { cn } from "@/lib/utils"
 export interface UploadProgressBarProps {
   percent: number
   phase: string
-  etaSeconds: number | null
+  etaSeconds?: number | null
+  customLabel?: string
   className?: string
 }
 
 function getPhaseLabel(phase: string): string {
   switch (phase) {
+    case "deleting":
+      return "Đang xóa..."
     case "closing":
       return "Đang đóng file..."
     case "uploading":
@@ -21,8 +24,8 @@ function getPhaseLabel(phase: string): string {
   }
 }
 
-function formatEta(etaSeconds: number | null): string | null {
-  if (etaSeconds === null || etaSeconds <= 0) return null
+function formatEta(etaSeconds: number | null | undefined): string | null {
+  if (!etaSeconds || etaSeconds <= 0) return null
   if (etaSeconds < 60) {
     return `còn ~${etaSeconds}s`
   }
@@ -34,13 +37,14 @@ export function UploadProgressBar({
   percent,
   phase,
   etaSeconds,
+  customLabel,
   className,
 }: UploadProgressBarProps) {
   const safePercent = useMemo(
     () => Math.min(Math.max(Number.isFinite(percent) ? percent : 0, 0), 100),
     [percent],
   )
-  const phaseLabel = getPhaseLabel(phase)
+  const phaseLabel = customLabel || getPhaseLabel(phase)
   const etaText = formatEta(etaSeconds)
 
   return (

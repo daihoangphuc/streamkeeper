@@ -6,6 +6,8 @@ import { useConnectionStore } from "./connection"
 import { useActivityStore } from "./activity"
 import { useUploadProgressStore } from "./uploadProgress"
 
+import { useDeleteProgressStore } from "./deleteProgress"
+
 /*
  * Real-time integration, implemented per the spec's §6 pattern, with two
  * deliberate, documented adaptations that the real environment forces:
@@ -48,6 +50,15 @@ type StreamEvent =
     }
   | { type: "session.completed"; session_id: string; target_id: string }
   | { type: "session.failed"; session_id: string; target_id: string; error: string }
+  | {
+      type: "recording.delete_progress"
+      recording_id: string
+      done: number
+      total: number
+      percent: number
+      state: string
+      error?: string
+    }
 
 function keyIncludes(query: Query, needle: string): boolean {
   return query.queryKey.some((part) => typeof part === "string" && part.includes(needle))
@@ -102,6 +113,19 @@ export function useEventStream() {
             useUploadProgressStore.getState().removeProgress(payload.session_id)
           } else {
             useUploadProgressStore.getState().setProgress(payload)
+          }
+          break
+        case "recording.delete_progress":
+          if (payload.state === "deleted") {
+            useDeleteProgressStore.getState().removeDeleteProgress(payload.recording_id)
+            invalidatePath("/recordings")
+            toast.success("Bản ghi đã được xóa")
+          } else if (payload.state === "active") {
+            useDeleteProgressStore.getState().removeDeleteProgress(payload.recording_id)
+            invalidatePath("/recordings")
+            toast.error(payload.error || "Xóa bản ghi thất bại")
+          } else {
+            useDeleteProgressStore.getState().setDeleteProgress(payload)
           }
           break
         case "session.completed":

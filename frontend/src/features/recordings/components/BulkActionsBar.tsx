@@ -2,6 +2,7 @@ import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { Trash2, X } from "lucide-react"
 import { useDeleteRecording } from "@/features/recordings/hooks"
+import { useDeleteProgressStore } from "@/features/realtime/deleteProgress"
 import { pathPredicate } from "@/lib/query"
 import { toast } from "@/components/ui/sonner"
 import { Button } from "@/components/ui/button"
@@ -19,13 +20,33 @@ export function BulkActionsBar({ selectedIds, onClear }: { selectedIds: string[]
 
   const doDelete = async () => {
     setOpen(false)
+    const { setDeleteProgress, removeDeleteProgress } = useDeleteProgressStore.getState()
+
+    // Optimistic UI response
+    selectedIds.forEach((recordingId) => {
+      setDeleteProgress({
+        recording_id: recordingId,
+        done: 0,
+        total: 1,
+        percent: 0,
+        state: "deleting",
+      })
+    })
+
     const results = await Promise.allSettled(
       selectedIds.map((recordingId) => remove.mutateAsync({ recordingId })),
     )
+
+    results.forEach((res, idx) => {
+      if (res.status === "rejected") {
+        removeDeleteProgress(selectedIds[idx])
+      }
+    })
+
     const failed = results.filter((r) => r.status === "rejected").length
     queryClient.invalidateQueries({ predicate: pathPredicate("/recordings") })
-    if (failed === 0) toast.success(`Deleted ${selectedIds.length} recording(s)`)
-    else toast.error(`${failed} of ${selectedIds.length} deletions failed`)
+    if (failed === 0) toast.info(`Đã tiếp nhận yêu cầu xóa ${selectedIds.length} bản ghi`)
+    else toast.error(`${failed}/${selectedIds.length} bản ghi gửi yêu cầu xóa thất bại`)
     onClear()
   }
 
