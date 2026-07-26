@@ -108,7 +108,11 @@ class SSEBroadcaster:
         self._closed: dict[asyncio.Queue, asyncio.Event] = {}
         self._user_state: dict[UUID, dict[str, Any]] = {}
         self._upload_start_times: dict[UUID, tuple[float, int, int]] = {}
+        self._deleting_users: set[UUID] = set()
         self._task: asyncio.Task | None = None
+
+    def notify_delete_started(self, user_id: UUID) -> None:
+        self._deleting_users.add(user_id)
 
     def subscribe(self, user_id: UUID) -> asyncio.Queue:
         q: asyncio.Queue = asyncio.Queue(maxsize=32)
@@ -321,14 +325,16 @@ class SSEBroadcaster:
                         for tid in state["live_targets"] - new_live:
                             transitions.append({"type": "target.went_offline", "target_id": str(tid)})
 
-                    # Track recordings being deleted
-                    try:
-                        deleting_rows = await _deleting_snapshot(user_id)
-                    except Exception as exc:  # noqa: BLE001
-                        log.warning("sse.deleting_snapshot_failed", user_id=str(user_id), err=str(exc))
-                        deleting_rows = []
-
                     last_del = state.setdefault("last_delete_progress", {})
+                    should_check_deleting = (user_id in self._deleting_users) or bool(last_del)
+                    deleting_rows = []
+                    if should_check_deleting:
+                        try:
+                            deleting_rows = await _deleting_snapshot(user_id)
+                        except Exception as exc:  # noqa: BLE001
+                            log.warning("sse.deleting_snapshot_failed", user_id=str(user_id), err=str(exc))
+                            deleting_rows = []
+
                     curr_deleting_ids: set[UUID] = set()
 
                     for rec_id, done, total, st, err in deleting_rows:
@@ -378,6 +384,9 @@ class SSEBroadcaster:
                                 "error": err_msg,
                             }
                         )
+
+                    if not curr_deleting_ids and not finished_deleting and not last_del:
+                        self._deleting_users.discard(user_id)
 
                     state["live_targets"] = new_live
                     state["session_status"] = new_status
