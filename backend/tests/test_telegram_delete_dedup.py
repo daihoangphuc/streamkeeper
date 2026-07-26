@@ -102,7 +102,7 @@ async def test_telegram_delete_bulk_chunks():
             )
             session.add(obj)
 
-    storage.client.delete_messages = AsyncMock(return_value={})
+    storage.client.delete_messages = AsyncMock(side_effect=lambda chat_id, msg_ids: {m: True for m in msg_ids})
 
     await storage.delete("session_bulk/index.m3u8")
 
@@ -191,7 +191,7 @@ async def test_telegram_delete_multiple_chats():
             )
             session.add(obj)
 
-    storage.client.delete_messages = AsyncMock(return_value={})
+    storage.client.delete_messages = AsyncMock(side_effect=lambda chat_id, msg_ids: {m: True for m in msg_ids})
 
     await storage.delete("session_multichat/index.m3u8")
 
@@ -203,3 +203,160 @@ async def test_telegram_delete_multiple_chats():
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_telegram_delete_messages_partial_failure():
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    settings = Settings(
+        telegram_bot_token="123456:ABC-DEF",
+        telegram_chat_id="-1001234567890",
+        telegram_api_base="https://api.telegram.org",
+    )
+    storage = TelegramStorage(settings)
+
+    async with session_scope() as session:
+        obj_1 = TelegramObject(
+            storage_key="session_partial/seg_0.ts",
+            file_id="file_id_0",
+            message_id=4001,
+            chat_id="-1001234567890",
+            size_bytes=100,
+            sha256="sha_0",
+            content_type="video/mp2t",
+            state="uploaded",
+            attempts=0,
+        )
+        obj_2 = TelegramObject(
+            storage_key="session_partial/seg_1.ts",
+            file_id="file_id_1",
+            message_id=4002,
+            chat_id="-1001234567890",
+            size_bytes=100,
+            sha256="sha_1",
+            content_type="video/mp2t",
+            state="uploaded",
+            attempts=0,
+        )
+        session.add(obj_1)
+        session.add(obj_2)
+
+    storage.client.delete_messages = AsyncMock(return_value={4001: True, 4002: False})
+
+    await storage.delete("session_partial/index.m3u8")
+
+    async with session_scope() as session:
+        from sqlalchemy import select
+        res1 = await session.execute(select(TelegramObject).where(TelegramObject.storage_key == "session_partial/seg_0.ts"))
+        o1 = res1.scalar_one()
+        assert o1.state == "deleted"
+
+        res2 = await session.execute(select(TelegramObject).where(TelegramObject.storage_key == "session_partial/seg_1.ts"))
+        o2 = res2.scalar_one()
+        assert o2.state == "uploaded"
+        assert o2.attempts == 1
+        assert o2.last_error is not None
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_telegram_delete_messages_duplicate_msg_ids():
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    settings = Settings(
+        telegram_bot_token="123456:ABC-DEF",
+        telegram_chat_id="-1001234567890",
+        telegram_api_base="https://api.telegram.org",
+    )
+    storage = TelegramStorage(settings)
+
+    async with session_scope() as session:
+        obj_1 = TelegramObject(
+            storage_key="session_dup/seg_0.ts",
+            file_id="shared_file_id",
+            message_id=5001,
+            chat_id="-1001234567890",
+            size_bytes=100,
+            sha256="same_sha",
+            content_type="video/mp2t",
+            state="uploaded",
+        )
+        obj_2 = TelegramObject(
+            storage_key="session_dup/seg_1.ts",
+            file_id="shared_file_id",
+            message_id=5001,
+            chat_id="-1001234567890",
+            size_bytes=100,
+            sha256="same_sha",
+            content_type="video/mp2t",
+            state="uploaded",
+        )
+        session.add(obj_1)
+        session.add(obj_2)
+
+    storage.client.delete_messages = AsyncMock(side_effect=lambda chat_id, msg_ids: {m: True for m in msg_ids})
+
+    await storage.delete("session_dup/index.m3u8")
+
+    assert storage.client.delete_messages.call_count == 1
+    call_msg_ids = storage.client.delete_messages.call_args[0][1]
+    assert call_msg_ids == [5001]
+
+    async with session_scope() as session:
+        from sqlalchemy import select
+        res = await session.execute(select(TelegramObject).where(TelegramObject.storage_key.like("session_dup/%")))
+        rows = res.scalars().all()
+        assert len(rows) == 2
+        for r in rows:
+            assert r.state == "deleted"
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_telegram_delete_real_session_detached_instance():
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    settings = Settings(
+        telegram_bot_token="123456:ABC-DEF",
+        telegram_chat_id="-1001234567890",
+        telegram_api_base="https://api.telegram.org",
+    )
+    storage = TelegramStorage(settings)
+
+    async with session_scope() as session:
+        for i in range(3):
+            obj = TelegramObject(
+                storage_key=f"session_real/seg_{i}.ts",
+                file_id=f"file_id_{i}",
+                message_id=6000 + i,
+                chat_id="-1001234567890",
+                size_bytes=100,
+                sha256=f"sha_{i}",
+                content_type="video/mp2t",
+                state="uploaded",
+            )
+            session.add(obj)
+
+    storage.client.delete_messages = AsyncMock(side_effect=lambda chat_id, msg_ids: {m: True for m in msg_ids})
+
+    await storage.delete("session_real/index.m3u8")
+
+    async with session_scope() as session:
+        from sqlalchemy import select
+        res = await session.execute(select(TelegramObject).where(TelegramObject.storage_key.like("session_real/%")))
+        rows = res.scalars().all()
+        assert len(rows) == 3
+        for r in rows:
+            assert r.state == "deleted"
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+

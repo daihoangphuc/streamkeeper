@@ -5,6 +5,7 @@ import asyncio
 import hashlib
 import os
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from sqlalchemy import func, select
 
@@ -76,6 +77,14 @@ def _calc_sha256_sync(file_path: str) -> str:
                 break
             sha.update(chunk)
     return sha.hexdigest()
+
+
+class _PendingDelete(NamedTuple):
+    row_id: int
+    storage_key: str
+    file_id: str | None
+    chat_id: int | str | None
+    message_id: int | None
 
 
 class TelegramStorage(SignedUrlMixin):
@@ -332,7 +341,18 @@ class TelegramStorage(SignedUrlMixin):
                     res = await session.execute(stmt)
                     objects_to_delete = res.scalars().all()
 
-                    file_ids = {o.file_id for o in objects_to_delete if o.file_id}
+                    pending_objects = [
+                        _PendingDelete(
+                            row_id=o.id,
+                            storage_key=o.storage_key,
+                            file_id=o.file_id,
+                            chat_id=o.chat_id,
+                            message_id=o.message_id,
+                        )
+                        for o in objects_to_delete
+                    ]
+
+                    file_ids = {o.file_id for o in pending_objects if o.file_id}
                     total_ref_counts = {}
                     if file_ids:
                         stmt_counts = select(TelegramObject.file_id, func.count(TelegramObject.id)).where(
@@ -342,8 +362,8 @@ class TelegramStorage(SignedUrlMixin):
                         res_counts = await session.execute(stmt_counts)
                         total_ref_counts = dict(res_counts.all())
 
-                for obj in objects_to_delete:
-                    c_path = self._get_cache_path(obj.storage_key)
+                for item in pending_objects:
+                    c_path = self._get_cache_path(item.storage_key)
                     if os.path.exists(c_path):
                         try:
                             await asyncio.to_thread(os.remove, c_path)
@@ -351,22 +371,22 @@ class TelegramStorage(SignedUrlMixin):
                             pass
 
                 local_counts = {}
-                for o in objects_to_delete:
-                    if o.file_id:
-                        local_counts[o.file_id] = local_counts.get(o.file_id, 0) + 1
+                for item in pending_objects:
+                    if item.file_id:
+                        local_counts[item.file_id] = local_counts.get(item.file_id, 0) + 1
 
-                orphans_by_chat = {}
+                orphans_by_chat: dict[int | str, list[_PendingDelete]] = {}
                 non_orphan_ids = []
 
-                for o in objects_to_delete:
-                    if o.file_id:
-                        db_ref = total_ref_counts.get(o.file_id, 0)
-                        loc_ref = local_counts.get(o.file_id, 0)
+                for item in pending_objects:
+                    if item.file_id:
+                        db_ref = total_ref_counts.get(item.file_id, 0)
+                        loc_ref = local_counts.get(item.file_id, 0)
                         if db_ref - loc_ref == 0:
-                            if o.chat_id and o.message_id:
-                                orphans_by_chat.setdefault(o.chat_id, []).append(o)
+                            if item.chat_id and item.message_id:
+                                orphans_by_chat.setdefault(item.chat_id, []).append(item)
                                 continue
-                    non_orphan_ids.append(o.id)
+                    non_orphan_ids.append(item.row_id)
 
                 if non_orphan_ids:
                     async with session_scope() as session:
@@ -377,18 +397,51 @@ class TelegramStorage(SignedUrlMixin):
                             session.add(o)
 
                 for chat_id, orphan_list in orphans_by_chat.items():
-                    chunks = [orphan_list[i:i + 100] for i in range(0, len(orphan_list), 100)]
-                    for chunk in chunks:
-                        msg_ids = [o.message_id for o in chunk]
-                        await self.client.delete_messages(chat_id, msg_ids)
+                    msg_to_items: dict[int, list[_PendingDelete]] = {}
+                    for item in orphan_list:
+                        if item.message_id is not None:
+                            msg_to_items.setdefault(item.message_id, []).append(item)
 
-                        chunk_ids = [o.id for o in chunk]
-                        async with session_scope() as session:
-                            stmt_update = select(TelegramObject).where(TelegramObject.id.in_(chunk_ids))
-                            res_update = await session.execute(stmt_update)
-                            for o in res_update.scalars().all():
-                                o.state = "deleted"
-                                session.add(o)
+                    unique_msg_ids = list(msg_to_items.keys())
+                    chunks = [unique_msg_ids[i:i + 100] for i in range(0, len(unique_msg_ids), 100)]
+                    for chunk in chunks:
+                        delete_results = await self.client.delete_messages(chat_id, chunk)
+
+                        success_row_ids = []
+                        failed_items = []
+
+                        for msg_id in chunk:
+                            is_deleted = delete_results.get(msg_id, False)
+                            associated_items = msg_to_items.get(msg_id, [])
+                            if is_deleted:
+                                for item in associated_items:
+                                    success_row_ids.append(item.row_id)
+                            else:
+                                for item in associated_items:
+                                    failed_items.append(item)
+                                    log.warning(
+                                        "telegram.delete_failed",
+                                        storage_key=item.storage_key,
+                                        message_id=item.message_id,
+                                    )
+
+                        if success_row_ids:
+                            async with session_scope() as session:
+                                stmt_update = select(TelegramObject).where(TelegramObject.id.in_(success_row_ids))
+                                res_update = await session.execute(stmt_update)
+                                for o in res_update.scalars().all():
+                                    o.state = "deleted"
+                                    session.add(o)
+
+                        if failed_items:
+                            failed_row_ids = [it.row_id for it in failed_items]
+                            async with session_scope() as session:
+                                stmt_update = select(TelegramObject).where(TelegramObject.id.in_(failed_row_ids))
+                                res_update = await session.execute(stmt_update)
+                                for o in res_update.scalars().all():
+                                    o.attempts += 1
+                                    o.last_error = "delete_messages returned False"
+                                    session.add(o)
             else:
                 async with session_scope() as session:
                     stmt = select(TelegramObject).where(
