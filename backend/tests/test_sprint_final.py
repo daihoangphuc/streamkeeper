@@ -560,6 +560,7 @@ def test_fail_stalled_ignores_fresh_job() -> None:
 
 def test_cleanup_orphan_export_dirs(monkeypatch, tmp_path) -> None:
     import os
+    import time
 
     from apps.api.export_jobs import ExportJob, cleanup_orphan_export_dirs, export_jobs
 
@@ -579,6 +580,12 @@ def test_cleanup_orphan_export_dirs(monkeypatch, tmp_path) -> None:
     (dir_a / "export.mp4").write_text("dummy")
     (dir_b / "export.mp4").write_text("dummy")
     (dir_other / "data.txt").write_text("dummy")
+
+    # Set mtime lùi về quá khứ để guard tuổi thư mục hoạt động đúng
+    t = time.time() - 1000
+    os.utime(str(dir_a), (t, t))
+    os.utime(str(dir_b), (t, t))
+    os.utime(str(dir_other), (t, t))
 
     # Thêm 1 job đang running tương ứng với dir_a
     job_id = "job123"
@@ -611,6 +618,33 @@ def test_cleanup_orphan_export_dirs(monkeypatch, tmp_path) -> None:
         assert dir_other.exists()
     finally:
         export_jobs.jobs = old_jobs
+
+
+def test_cleanup_orphan_export_dirs_skips_fresh_dir(monkeypatch, tmp_path) -> None:
+    import shutil
+
+    from apps.api.export_jobs import cleanup_orphan_export_dirs, export_jobs
+
+    # Mock tempdir
+    monkeypatch.setattr("tempfile.gettempdir", lambda: str(tmp_path))
+
+    # Tạo thư mục sk-export-fresh123
+    fresh_dir = tmp_path / "sk-export-fresh123"
+    fresh_dir.mkdir()
+    (fresh_dir / "export.mp4").write_text("fresh dummy")
+
+    # Không có job nào đang chạy
+    old_jobs = export_jobs.jobs
+    export_jobs.jobs = {}
+
+    try:
+        deleted = cleanup_orphan_export_dirs()
+        assert deleted == 0
+        assert fresh_dir.exists()
+    finally:
+        export_jobs.jobs = old_jobs
+        if fresh_dir.exists():
+            shutil.rmtree(fresh_dir)
 
 
 @pytest.mark.asyncio

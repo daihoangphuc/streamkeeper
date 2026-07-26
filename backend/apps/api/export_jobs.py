@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import tempfile
 import time
 from dataclasses import dataclass
 from uuid import UUID, uuid4
@@ -178,7 +179,6 @@ export_jobs = ExportJobRegistry()
 
 def cleanup_orphan_export_dirs() -> int:
     """Xóa mọi thư mục sk-export-* trong tempdir không thuộc job nào đang sống. Trả về số thư mục đã xóa."""
-    import tempfile
     temp_dir = tempfile.gettempdir()
 
     # Lấy danh sách các thư mục cha của các job đang sống (những job có file_path)
@@ -194,6 +194,13 @@ def cleanup_orphan_export_dirs() -> int:
             if name.startswith("sk-export-"):
                 full_path = os.path.abspath(os.path.join(temp_dir, name))
                 if os.path.isdir(full_path):
+                    try:
+                        age = time.time() - os.path.getmtime(full_path)
+                    except OSError:
+                        continue
+                    if age < EXPORT_CACHE_TTL_SECONDS:
+                        continue
+
                     if full_path not in active_export_dirs:
                         try:
                             shutil.rmtree(full_path)
