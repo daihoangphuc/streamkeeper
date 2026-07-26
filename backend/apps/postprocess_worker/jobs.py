@@ -19,7 +19,7 @@ from packages.core.domain import EventType
 from packages.core.logging import get_logger
 from packages.core.metrics import postprocess_duration_seconds, recordings_finished_total
 from packages.core.settings import get_settings
-from packages.db.models import RecordingFile, RecordingSession, Target, TelegramObject
+from packages.db.models import Platform, RecordingFile, RecordingSession, Target, TelegramObject
 from packages.db.session import session_scope
 from packages.storage import get_storage
 
@@ -756,6 +756,14 @@ async def sqlite_backup_loop() -> None:
 async def storage_upload_complete(storage: object, base: str) -> bool:
     if not getattr(storage, "supports_local_path", True) and hasattr(storage, "client"):
         async with session_scope() as session:
+            stmt_total = select(func.count(TelegramObject.id)).where(
+                TelegramObject.storage_key.like(f"{base}/%")
+            )
+            res_total = await session.execute(stmt_total)
+            total_count = res_total.scalar() or 0
+            if total_count == 0:
+                return False
+
             stmt = select(func.count(TelegramObject.id)).where(
                 TelegramObject.storage_key.like(f"{base}/%"),
                 TelegramObject.state != "uploaded",
@@ -780,22 +788,40 @@ async def telegram_reconcile_loop() -> None:
     while True:
         try:
             # Reconcile finalize_session
+            cutoff = datetime.now(UTC) - timedelta(seconds=settings.recorder_orphan_stale_seconds)
             async with session_scope() as session:
+                from sqlalchemy import or_, and_
                 stmt_ses = (
-                    select(RecordingSession.id)
+                    select(
+                        RecordingSession.id,
+                        Platform.code,
+                        Target.external_username
+                    )
+                    .join(Target, Target.id == RecordingSession.target_id)
+                    .join(Platform, Platform.id == Target.platform_id)
                     .outerjoin(RecordingFile, RecordingFile.session_id == RecordingSession.id)
                     .where(
-                        RecordingSession.status.in_(["pending", "claimed", "recording", "finalizing"]),
-                        RecordingFile.id.is_(None)
+                        RecordingFile.id.is_(None),
+                        or_(
+                            RecordingSession.status == "finalizing",
+                            and_(
+                                RecordingSession.status.in_(["claimed", "recording"]),
+                                or_(
+                                    RecordingSession.heartbeat_at.is_(None),
+                                    RecordingSession.heartbeat_at < cutoff
+                                )
+                            )
+                        )
                     )
                 )
                 res_ses = await session.execute(stmt_ses)
-                candidate_ids = [row[0] for row in res_ses.all()]
+                candidate_sessions = [(row[0], row[1], row[2]) for row in res_ses.all()]
 
             requeue_ids = []
             storage = get_storage(settings)
-            for sid in candidate_ids:
-                if await storage_upload_complete(storage, str(sid)):
+            for sid, platform_code, username in candidate_sessions:
+                base = f"{platform_code}/{username}/{sid}"
+                if await storage_upload_complete(storage, base):
                     requeue_ids.append(sid)
 
             if requeue_ids:

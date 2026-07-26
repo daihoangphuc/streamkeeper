@@ -43,6 +43,8 @@ async def test_reconcile_requeues_finalize_when_upload_complete(monkeypatch) -> 
 
     settings = get_settings()
     monkeypatch.setattr(settings, "storage_backend", "telegram")
+    monkeypatch.setattr(settings, "telegram_bot_token", "123456:ABC-DEF")
+    monkeypatch.setattr(settings, "telegram_chat_id", "-1001234567890")
 
     async with session_scope() as session:
         platform = Platform(code=f"p_{uuid4().hex[:6]}", display_name="Platform", adapter_class="dummy")
@@ -59,12 +61,20 @@ async def test_reconcile_requeues_finalize_when_upload_complete(monkeypatch) -> 
 
         session_id = rec_session.id
 
-    # Mock storage_upload_complete trả về True
-    async def mock_upload_complete(storage, base):
-        return True
-    monkeypatch.setattr("apps.postprocess_worker.jobs.storage_upload_complete", mock_upload_complete)
+        obj = TelegramObject(
+            storage_key=f"{platform.code}/{target.external_username}/{session_id}/index.m3u8",
+            size_bytes=100,
+            sha256="some_sha",
+            content_type="application/x-mpegURL",
+            state="uploaded",
+            file_id="file_123",
+            message_id=456,
+            chat_id="-1001234567890"
+        )
+        session.add(obj)
+        await session.commit()
 
-    # Mock loop của telegram_reconcile_loop để nó chỉ chạy đúng 1 lần (raise CancelledError ở cuối hoặc return)
+    # Mock loop của telegram_reconcile_loop để nó chỉ chạy đúng 1 lần
     original_sleep = asyncio.sleep
     async def mock_sleep(delay):
         if delay == 15 * 60:
@@ -86,6 +96,8 @@ async def test_reconcile_does_not_requeue_when_recording_file_exists(monkeypatch
 
     settings = get_settings()
     monkeypatch.setattr(settings, "storage_backend", "telegram")
+    monkeypatch.setattr(settings, "telegram_bot_token", "123456:ABC-DEF")
+    monkeypatch.setattr(settings, "telegram_chat_id", "-1001234567890")
 
     async with session_scope() as session:
         platform = Platform(code=f"p_{uuid4().hex[:6]}", display_name="Platform", adapter_class="dummy")
@@ -100,6 +112,8 @@ async def test_reconcile_does_not_requeue_when_recording_file_exists(monkeypatch
         session.add(rec_session)
         await session.flush()
 
+        session_id = rec_session.id
+
         # Có RecordingFile tương ứng
         rec_file = RecordingFile(
             session_id=rec_session.id,
@@ -108,13 +122,118 @@ async def test_reconcile_does_not_requeue_when_recording_file_exists(monkeypatch
             state="active",
         )
         session.add(rec_file)
+
+        # Tạo TelegramObject thật
+        obj = TelegramObject(
+            storage_key=f"{platform.code}/{target.external_username}/{session_id}/index.m3u8",
+            size_bytes=100,
+            sha256="some_sha",
+            content_type="application/x-mpegURL",
+            state="uploaded",
+            file_id="file_123",
+            message_id=456,
+            chat_id="-1001234567890"
+        )
+        session.add(obj)
         await session.commit()
+
+    original_sleep = asyncio.sleep
+    async def mock_sleep(delay):
+        if delay == 15 * 60:
+            raise asyncio.CancelledError()
+        await original_sleep(delay)
+    monkeypatch.setattr("asyncio.sleep", mock_sleep)
+
+    try:
+        await telegram_reconcile_loop()
+    except asyncio.CancelledError:
+        pass
+
+    assert ("finalize", str(session_id)) not in finalize_queue._queued
+
+
+@pytest.mark.asyncio
+async def test_reconcile_skips_live_recording_session(monkeypatch) -> None:
+    await _setup_db()
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "storage_backend", "telegram")
+    monkeypatch.setattr(settings, "telegram_bot_token", "123456:ABC-DEF")
+    monkeypatch.setattr(settings, "telegram_chat_id", "-1001234567890")
+
+    async with session_scope() as session:
+        platform = Platform(code=f"p_{uuid4().hex[:6]}", display_name="Platform", adapter_class="dummy")
+        session.add(platform)
+        await session.flush()
+
+        target = Target(platform_id=platform.id, external_username=f"chan_{uuid4().hex[:6]}")
+        session.add(target)
+        await session.flush()
+
+        # status="recording", heartbeat MỚI (chưa quá 90s)
+        rec_session = RecordingSession(
+            target_id=target.id,
+            status="recording",
+            heartbeat_at=datetime.now(UTC) - timedelta(seconds=10)
+        )
+        session.add(rec_session)
+        await session.flush()
 
         session_id = rec_session.id
 
-    async def mock_upload_complete(storage, base):
-        return True
-    monkeypatch.setattr("apps.postprocess_worker.jobs.storage_upload_complete", mock_upload_complete)
+        # Tạo TelegramObject thật
+        obj = TelegramObject(
+            storage_key=f"{platform.code}/{target.external_username}/{session_id}/index.m3u8",
+            size_bytes=100,
+            sha256="some_sha",
+            content_type="application/x-mpegURL",
+            state="uploaded",
+            file_id="file_123",
+            message_id=456,
+            chat_id="-1001234567890"
+        )
+        session.add(obj)
+        await session.commit()
+
+    original_sleep = asyncio.sleep
+    async def mock_sleep(delay):
+        if delay == 15 * 60:
+            raise asyncio.CancelledError()
+        await original_sleep(delay)
+    monkeypatch.setattr("asyncio.sleep", mock_sleep)
+
+    try:
+        await telegram_reconcile_loop()
+    except asyncio.CancelledError:
+        pass
+
+    assert ("finalize", str(session_id)) not in finalize_queue._queued
+
+
+@pytest.mark.asyncio
+async def test_reconcile_skips_session_with_no_objects(monkeypatch) -> None:
+    await _setup_db()
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "storage_backend", "telegram")
+    monkeypatch.setattr(settings, "telegram_bot_token", "123456:ABC-DEF")
+    monkeypatch.setattr(settings, "telegram_chat_id", "-1001234567890")
+
+    async with session_scope() as session:
+        platform = Platform(code=f"p_{uuid4().hex[:6]}", display_name="Platform", adapter_class="dummy")
+        session.add(platform)
+        await session.flush()
+
+        target = Target(platform_id=platform.id, external_username=f"chan_{uuid4().hex[:6]}")
+        session.add(target)
+        await session.flush()
+
+        # status="finalizing", nhưng không có object nào thuộc prefix này trong TelegramObject
+        rec_session = RecordingSession(target_id=target.id, status="finalizing")
+        session.add(rec_session)
+        await session.commit()
+
+        session_id = rec_session.id
 
     original_sleep = asyncio.sleep
     async def mock_sleep(delay):
