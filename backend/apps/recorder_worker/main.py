@@ -107,7 +107,7 @@ async def _fail_session(session_id, message: str) -> None:
         await session.execute(
             update(RecordingSession)
             .where(RecordingSession.id == session_id)
-            .values(status="failed", error_message=message[:500], ended_at=_now())
+            .values(status="failed", phase="failed", error_message=message[:500], ended_at=_now())
         )
 
 
@@ -349,6 +349,15 @@ async def run_session(registry, settings, session_id) -> None:
                 "TIKTOK_COOKIE_SESSION and/or TIKTOK_PROXY_POOL_URL)",
             )
             return
+        try:
+            async with session_scope() as session:
+                await session.execute(
+                    update(RecordingSession)
+                    .where(RecordingSession.id == session_id)
+                    .values(phase="closing")
+                )
+        except Exception as exc:  # noqa: BLE001
+            log.warning("recorder.set_phase_closing_failed", session_id=str(session_id), err=str(exc))
         await _set_status(session_id, "finalizing", ended=True)
         await _enqueue_finalize(settings, session_id)
     except asyncio.CancelledError:

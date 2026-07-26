@@ -66,7 +66,7 @@ async def _fail(session_id, message: str) -> None:
         await session.execute(
             update(RecordingSession)
             .where(RecordingSession.id == session_id)
-            .values(status="failed", error_message=message[:500])
+            .values(status="failed", phase="failed", error_message=message[:500])
         )
 
 
