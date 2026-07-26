@@ -180,6 +180,8 @@ jobs:
             $COMPOSE pull
 
             deploy_and_check () {
+              $COMPOSE run --rm api alembic upgrade head
+
               # Native Compose wait: blocks until every service with a
               # HEALTHCHECK reports healthy (or the timeout is hit).
               # Services without a healthcheck are ignored by --wait.
