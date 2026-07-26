@@ -10,8 +10,9 @@ import shutil
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
-from sqlalchemy import func, select, update, or_
+from sqlalchemy import func, or_, select, update
 
 from apps.postprocess_worker.notify import dispatch_event
 from packages.core.domain import EventType
@@ -464,7 +465,6 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
         done_count = 0
         failed_count = 0
         last_written_done = 0
-        last_written_time = time.monotonic()
         first_error: str | None = None
 
         if rec_format == "hls":
@@ -517,7 +517,7 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
                 if conds:
                     stmt_objs = select(TelegramObject).where(or_(*conds))
                     res_objs = (await session.execute(stmt_objs)).scalars().all()
-                    
+
                     failed_count = 0
                     done_count = 0
                     for o in res_objs:
@@ -541,7 +541,7 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
                 async with session_scope() as session:
                     stmt_objs = select(TelegramObject).where(TelegramObject.storage_key.in_(keys_to_delete))
                     res_objs = (await session.execute(stmt_objs)).scalars().all()
-                    
+
                     failed_count = 0
                     done_count = 0
                     for o in res_objs:
@@ -551,7 +551,7 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
                                 first_error = o.last_error
                         else:
                             done_count += 1
-                    
+
                     found_keys = {o.storage_key for o in res_objs}
                     for k in keys_to_delete:
                         if k not in found_keys:

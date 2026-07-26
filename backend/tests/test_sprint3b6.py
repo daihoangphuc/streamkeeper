@@ -1,12 +1,19 @@
-import asyncio
 from uuid import uuid4
+
 import pytest
-from unittest.mock import MagicMock
 from sqlalchemy import select
 
 from apps.postprocess_worker.jobs import delete_recording_objects
-from packages.db.models import Base, Platform, RecordingFile, RecordingSession, Target, TelegramObject
+from packages.db.models import (
+    Base,
+    Platform,
+    RecordingFile,
+    RecordingSession,
+    Target,
+    TelegramObject,
+)
 from packages.db.session import engine, session_scope
+
 
 async def _setup_db():
     async with engine.begin() as conn:

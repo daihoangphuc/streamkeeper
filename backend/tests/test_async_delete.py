@@ -1,13 +1,23 @@
 import asyncio
-from uuid import uuid4
-import pytest
 from unittest.mock import MagicMock
+from uuid import uuid4
+
+import pytest
 from sqlalchemy import select
 
 from apps.api.routers.recordings import delete_recording
 from apps.postprocess_worker.jobs import delete_recording_objects
 from apps.worker.queue import FinalizeQueue, finalize_queue
-from packages.db.models import Base, Platform, RecordingFile, RecordingSession, Target, TelegramObject, User, UserTarget
+from packages.db.models import (
+    Base,
+    Platform,
+    RecordingFile,
+    RecordingSession,
+    Target,
+    TelegramObject,
+    User,
+    UserTarget,
+)
 from packages.db.session import engine, session_scope
 
 
@@ -205,7 +215,7 @@ async def test_delete_job_throttles_progress_writes(monkeypatch) -> None:
                 items = [str(x) for x in k]
             else:
                 items = [str(k)]
-            
+
             for item in items:
                 if item.endswith(".m3u8"):
                     prefix = item.rsplit("/", 1)[0] if "/" in item else item

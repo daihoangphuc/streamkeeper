@@ -1,13 +1,23 @@
 import asyncio
-from uuid import uuid4
-import pytest
 from unittest.mock import MagicMock
+from uuid import uuid4
+
+import pytest
 from sqlalchemy import select
 
 from apps.api.routers.recordings import delete_recording
 from apps.postprocess_worker.jobs import delete_recording_objects, retention_cleanup
 from apps.worker.queue import FinalizeQueue, finalize_queue
-from packages.db.models import Base, Platform, RecordingFile, RecordingSession, Target, TelegramObject, User, UserTarget
+from packages.db.models import (
+    Base,
+    Platform,
+    RecordingFile,
+    RecordingSession,
+    Target,
+    TelegramObject,
+    User,
+    UserTarget,
+)
 from packages.db.session import engine, session_scope
 
 
@@ -157,6 +167,7 @@ async def test_delete_endpoint_returns_503_and_restores_active_when_queue_full(m
 async def test_retention_cleanup_does_not_hold_session_while_enqueuing(monkeypatch) -> None:
     await _setup_db()
     from datetime import UTC, datetime, timedelta
+
     from packages.core.settings import get_settings
     settings = get_settings()
 
@@ -187,7 +198,6 @@ async def test_retention_cleanup_does_not_hold_session_while_enqueuing(monkeypat
         rec_id = rec_file.id
 
     session_open_during_enqueue = False
-    from packages.db.session import session_scope as real_scope
 
     orig_put_unique = finalize_queue.put_unique
 
@@ -247,11 +257,6 @@ async def test_progress_not_counted_for_failed_chunk(monkeypatch) -> None:
         await session.commit()
 
         rec_id = rec_file.id
-        failed_tg_id = tg_objs[0].id
-
-    # First 20 items: chunk throws network error
-    # Second 20 items: succeeds
-    chunk_call_count = 0
 
     class FailingStorage:
         async def delete(self, *keys):
@@ -261,7 +266,7 @@ async def test_progress_not_counted_for_failed_chunk(monkeypatch) -> None:
                 stmt = select(TelegramObject).where(TelegramObject.storage_key.like(f"{prefix}/%"))
                 res = await session.execute(stmt)
                 objs = res.scalars().all()
-            
+
             # Chia làm 2 chunk mỗi chunk 20
             chunks = [objs[i:i+20] for i in range(0, len(objs), 20)]
             for idx, chunk in enumerate(chunks):
