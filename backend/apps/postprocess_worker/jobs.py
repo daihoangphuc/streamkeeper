@@ -70,6 +70,36 @@ async def _fail(session_id, message: str) -> None:
         )
 
 
+_PROGRESS_SEGMENT_STRIDE = 5
+_PROGRESS_MIN_INTERVAL_SECONDS = 2.0
+
+
+async def _update_progress(
+    session_id: uuid.UUID,
+    phase: str,
+    done: int,
+    total: int,
+    bytes_done: int,
+    bytes_total: int,
+) -> None:
+    try:
+        async with session_scope() as session:
+            await session.execute(
+                update(RecordingSession)
+                .where(RecordingSession.id == session_id)
+                .values(
+                    phase=phase,
+                    progress_done=done,
+                    progress_total=total,
+                    progress_bytes_done=bytes_done,
+                    progress_bytes_total=bytes_total,
+                    progress_updated_at=datetime.now(UTC),
+                )
+            )
+    except Exception as exc:  # noqa: BLE001
+        log.warning("finalize.update_progress_failed", session_id=str(session_id), err=str(exc))
+
+
 # --- HLS finalize helpers (Phase A) ----------------------------------------
 
 def _hls_segments(sdir: str) -> list[str]:
@@ -224,8 +254,37 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             # crash-resumable and it must log progress, otherwise an operator
             # watching the logs concludes the worker has hung.
             total = len(segments)
+            bytes_done = 0
+            last_written_done = 0
+            last_written_time = time.monotonic()
+
+            await _update_progress(
+                session_id, "uploading", 0, total, 0, total_bytes
+            )
+
             for index, name in enumerate(segments, start=1):
-                await storage.upload_file(os.path.join(sdir, name), f"{base}/{name}", "video/mp2t")
+                seg_path = os.path.join(sdir, name)
+                seg_size = os.path.getsize(seg_path) if os.path.exists(seg_path) else 0
+                await storage.upload_file(seg_path, f"{base}/{name}", "video/mp2t")
+                bytes_done += seg_size
+                now = time.monotonic()
+
+                if (
+                    (index - last_written_done >= _PROGRESS_SEGMENT_STRIDE)
+                    or (now - last_written_time >= _PROGRESS_MIN_INTERVAL_SECONDS)
+                    or (index == total)
+                ):
+                    await _update_progress(
+                        session_id,
+                        "uploading",
+                        index,
+                        total,
+                        bytes_done,
+                        total_bytes,
+                    )
+                    last_written_done = index
+                    last_written_time = now
+
                 if index % 25 == 0 or index == total:
                     log.info(
                         "finalize.upload_progress",
@@ -236,6 +295,9 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             # The playlist goes LAST on purpose: its presence is what makes the
             # recording discoverable, so publishing it before every segment is
             # stored would expose a manifest with 404-ing segments.
+            await _update_progress(
+                session_id, "finalizing", total, total, total_bytes, total_bytes
+            )
             await storage.upload_file(playlist, video_key, "application/vnd.apple.mpegurl")
             if thumb_ok:
                 await storage.upload_file(thumb, thumb_key, "image/jpeg")
@@ -264,6 +326,7 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             thumb_ok = os.path.exists(thumb)
 
             video_key = f"{base}/final.mp4"
+            await _update_progress(session_id, "finalizing", 0, 1, 0, os.path.getsize(final_mp4) if os.path.exists(final_mp4) else 0)
             upload = await storage.upload_file(final_mp4, video_key, "video/mp4")
             if thumb_ok:
                 await storage.upload_file(thumb, thumb_key, "image/jpeg")
@@ -271,6 +334,7 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             media_format = "mp4"
             segment_count = 0
             size_bytes = upload.size_bytes
+            await _update_progress(session_id, "finalizing", 1, 1, size_bytes, size_bytes)
 
         async with session_scope() as session:
             session.add(
@@ -290,7 +354,15 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             await session.execute(
                 update(RecordingSession)
                 .where(RecordingSession.id == session_id)
-                .values(status="completed")
+                .values(
+                    status="completed",
+                    phase="done",
+                    progress_done=segment_count if media_format == "hls" else 1,
+                    progress_total=segment_count if media_format == "hls" else 1,
+                    progress_bytes_done=size_bytes,
+                    progress_bytes_total=size_bytes,
+                    progress_updated_at=datetime.now(UTC),
+                )
             )
 
         recordings_finished_total.labels(platform=platform_code, result="completed").inc()
