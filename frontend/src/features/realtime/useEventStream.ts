@@ -7,6 +7,7 @@ import { useActivityStore } from "./activity"
 import { useUploadProgressStore } from "./uploadProgress"
 
 import { useDeleteProgressStore } from "./deleteProgress"
+import { useExportProgressStore } from "./exportProgress"
 
 /*
  * Real-time integration, implemented per the spec's §6 pattern, with two
@@ -59,6 +60,15 @@ type StreamEvent =
       state: string
       error?: string
     }
+  | {
+      type: "recording.export_progress"
+      job_id: string
+      recording_id: string
+      state: string
+      percent: number
+      queue_position: number
+      error?: string | null
+    }
 
 function keyIncludes(query: Query, needle: string): boolean {
   return query.queryKey.some((part) => typeof part === "string" && part.includes(needle))
@@ -88,6 +98,7 @@ export function useEventStream() {
     source.onmessage = (event) => {
       markEvent()
       useDeleteProgressStore.getState().touchAll()
+      useExportProgressStore.getState().touchAll()
       let payload: StreamEvent
       try {
         payload = JSON.parse(event.data)
@@ -129,6 +140,33 @@ export function useEventStream() {
             useDeleteProgressStore.getState().setDeleteProgress(payload)
           }
           break
+        case "recording.export_progress":
+          if (payload.state === "queued" || payload.state === "running") {
+            useExportProgressStore.getState().setExportProgress({
+              jobId: payload.job_id,
+              recordingId: payload.recording_id,
+              state: payload.state,
+              percent: payload.percent,
+              queuePosition: payload.queue_position,
+              error: payload.error,
+            })
+          } else if (payload.state === "done") {
+            useExportProgressStore.getState().setExportProgress({
+              jobId: payload.job_id,
+              recordingId: payload.recording_id,
+              state: payload.state,
+              percent: 100,
+              queuePosition: 0,
+              error: null,
+            })
+            invalidatePath("/recordings")
+          } else if (payload.state === "failed") {
+            useExportProgressStore.getState().removeExportProgress(payload.recording_id)
+            toast.error(payload.error || "Export thất bại")
+          } else if (payload.state === "expired") {
+            useExportProgressStore.getState().removeExportProgress(payload.recording_id)
+          }
+          break
         case "session.completed":
           useUploadProgressStore.getState().removeProgress(payload.session_id)
           invalidatePath("/targets")
@@ -161,6 +199,10 @@ export function useEventStream() {
       if (expired.length > 0) {
         invalidatePath("/recordings")
         toast.warning("Mất tín hiệu tiến trình xóa. Đang làm mới danh sách...")
+      }
+      const expiredExp = useExportProgressStore.getState().purgeExpired()
+      if (expiredExp.length > 0) {
+        toast.warning("Mất tín hiệu tiến trình export. Đang làm mới danh sách...")
       }
     }, 5000)
 

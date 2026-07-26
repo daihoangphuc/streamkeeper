@@ -5,6 +5,7 @@ import { ThumbnailImage } from "./ThumbnailImage"
 import { UploadProgressBar } from "@/components/shared/UploadProgressBar"
 import { useUploadProgressStore } from "@/features/realtime/uploadProgress"
 import { useDeleteProgressStore } from "@/features/realtime/deleteProgress"
+import { useExportProgressStore } from "@/features/realtime/exportProgress"
 import { formatDateTime, formatDuration, formatBytes } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import type { RecordingOut } from "@/features/recordings/hooks"
@@ -20,11 +21,13 @@ export function RecordingCard({
 }) {
   const progressMap = useUploadProgressStore((s) => s.progressBySession)
   const deleteProgressMap = useDeleteProgressStore((s) => s.progressByRecording)
+  const exportProgressMap = useExportProgressStore((s) => s.progressByRecording)
 
   const activeProgress = recording.session_id
     ? progressMap[recording.session_id]
     : undefined
   const activeDeleteProgress = deleteProgressMap[recording.id]
+  const activeExportProgress = exportProgressMap[recording.id]
   const isDeleting = recording.state === "deleting" || Boolean(activeDeleteProgress)
 
   const deletePercent = activeDeleteProgress
@@ -64,6 +67,8 @@ export function RecordingCard({
             <span className="truncate text-sm font-medium">{formatDateTime(recording.created_at)}</span>
             {isDeleting ? (
               <Badge variant="error">Đang xóa</Badge>
+            ) : activeExportProgress ? (
+              <Badge variant="secondary">Đang export</Badge>
             ) : (
               <Badge variant="secondary">{recording.format?.toUpperCase()}</Badge>
             )}
@@ -80,6 +85,18 @@ export function RecordingCard({
                 percent={deletePercent}
                 phase="deleting"
                 customLabel="Đang xóa bản ghi..."
+              />
+            </div>
+          ) : activeExportProgress ? (
+            <div className="pt-2" onClick={(e) => e.stopPropagation()}>
+              <UploadProgressBar
+                percent={activeExportProgress.percent}
+                phase="exporting"
+                customLabel={
+                  activeExportProgress.queuePosition > 0
+                    ? `Đang chờ export (vị trí #${activeExportProgress.queuePosition})`
+                    : undefined
+                }
               />
             </div>
           ) : showProgress ? (

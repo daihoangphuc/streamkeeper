@@ -2,8 +2,9 @@ import { lazy, Suspense, useState } from "react"
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router"
 import { ArrowLeft, Download, Trash2 } from "lucide-react"
 import { useQueryClient } from "@tanstack/react-query"
-import { useGetRecording, useDeleteRecording, usePlaybackRecording, downloadRecording, exportUrlRecording } from "@/features/recordings/hooks"
+import { useGetRecording, useDeleteRecording, usePlaybackRecording, downloadRecording, createExportJob, getExportJob } from "@/features/recordings/hooks"
 import { useDeleteProgressStore } from "@/features/realtime/deleteProgress"
+import { useExportProgressStore } from "@/features/realtime/exportProgress"
 import { UploadProgressBar } from "@/components/shared/UploadProgressBar"
 import { pathPredicate } from "@/lib/query"
 import { toast } from "@/components/ui/sonner"
@@ -42,6 +43,9 @@ function RecordingDetailPage() {
 
   const deleteProgressMap = useDeleteProgressStore((s) => s.progressByRecording)
   const activeDeleteProgress = deleteProgressMap[recordingId]
+
+  const exportProgressMap = useExportProgressStore((s) => s.progressByRecording)
+  const activeExportProgress = exportProgressMap[recordingId]
 
   const recording = useGetRecording(recordingId)
   const isDeleting = recording.data?.state === "deleting" || Boolean(activeDeleteProgress)
@@ -88,10 +92,29 @@ function RecordingDetailPage() {
     if (isDeleting) return
     if (mediaKind === "hls") {
       try {
-        const { url } = await exportUrlRecording(recordingId)
-        window.location.href = url
+        const res = await createExportJob(recordingId)
+        if (res.cached || res.state === "done") {
+          const jobDetail = await getExportJob(res.job_id)
+          if (jobDetail.download_url) {
+            window.location.href = jobDetail.download_url
+          }
+        } else {
+          useExportProgressStore.getState().setExportProgress({
+            jobId: res.job_id,
+            recordingId: recordingId,
+            state: res.state,
+            percent: res.percent,
+            queuePosition: res.queue_position,
+            error: null,
+          })
+          if (res.queue_position > 0) {
+            toast.info(`Đang chờ export, vị trí #${res.queue_position}`)
+          } else {
+            toast.info("Đang chuẩn bị file export...")
+          }
+        }
       } catch (e) {
-        toast.error((e as Error)?.message ?? "Could not start export")
+        toast.error(extractApiErrorMessage(e, "Không thể bắt đầu export"))
       }
       return
     }
@@ -117,7 +140,7 @@ function RecordingDetailPage() {
       ) : recording.data ? (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <div className="lg:col-span-2">
-            {mediaUrl && !isDeleting ? (
+            {mediaUrl && !isDeleting && !activeExportProgress ? (
               <Suspense fallback={<Skeleton className="aspect-video w-full rounded-xl" />}>
                 <VideoPlayer src={mediaUrl} mediaKind={mediaKind} title={`Recording ${recording.data.id}`} />
               </Suspense>
@@ -127,6 +150,19 @@ function RecordingDetailPage() {
                   percent={deletePercent}
                   phase="deleting"
                   customLabel="Đang tiến hành xóa toàn bộ tệp bản ghi trên hệ thống..."
+                  className="max-w-md"
+                />
+              </div>
+            ) : activeExportProgress ? (
+              <div className="flex aspect-video w-full flex-col items-center justify-center rounded-xl border border-border bg-muted/40 p-6 text-center space-y-4">
+                <UploadProgressBar
+                  percent={activeExportProgress.percent}
+                  phase="exporting"
+                  customLabel={
+                    activeExportProgress.queuePosition > 0
+                      ? `Đang chờ export (vị trí #${activeExportProgress.queuePosition})`
+                      : undefined
+                  }
                   className="max-w-md"
                 />
               </div>
