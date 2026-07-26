@@ -1,28 +1,30 @@
 import { useEffect } from "react"
 import { useQueryClient, type Query } from "@tanstack/react-query"
+import { toast } from "@/components/ui/sonner"
 import { getApiKey } from "@/store/auth"
 import { useConnectionStore } from "./connection"
 import { useActivityStore } from "./activity"
+import { useUploadProgressStore } from "./uploadProgress"
 
 /*
- * Real-time integration, implemented per the spec's \u00a76 pattern, with two
+ * Real-time integration, implemented per the spec's §6 pattern, with two
  * deliberate, documented adaptations that the real environment forces:
  *
  * 1. AUTH: EventSource cannot set an Authorization header, so the bearer key is
  *    passed as ?token= (the additive SSE route authenticates on it). We are not
  *    using cookies, so withCredentials is unnecessary.
  *
- * 2. CACHE KEYS: the \u00a76 snippet invalidates literal keys like ["targets"], but
+ * 2. CACHE KEYS: the §6 snippet invalidates literal keys like ["targets"], but
  *    Orval's generated query keys are the request PATHS (e.g. ["/api/v1/targets"]).
  *    Invalidating ["targets"] would therefore match nothing. We instead invalidate
  *    by a path-substring predicate, which is robust to Orval's key format and
  *    slightly over-invalidates (acceptable). session.progress still patches a
- *    single session entry directly to avoid a refetch storm, exactly as \u00a76
+ *    single session entry directly to avoid a refetch storm, exactly as §6
  *    intends.
  *
  * 3. TRANSPORT: the backend has no Redis pub/sub channel today (live events only
  *    leave via HTTP webhooks), so the additive /api/v1/events/stream route derives
- *    these events by polling + diffing the DB. The event SHAPES below match \u00a76
+ *    these events by polling + diffing the DB. The event SHAPES below match §6
  *    exactly, so this hook is unchanged if a pub/sub channel is added later.
  */
 
@@ -32,6 +34,17 @@ type StreamEvent =
   | { type: "target.went_offline"; target_id: string }
   | { type: "session.started"; target_id: string; session_id: string }
   | { type: "session.progress"; session_id: string; duration_seconds: number }
+  | {
+      type: "session.upload_progress"
+      session_id: string
+      phase: string
+      done: number
+      total: number
+      bytes_done: number
+      bytes_total: number
+      percent: number
+      eta_seconds: number | null
+    }
   | { type: "session.completed"; session_id: string; target_id: string }
   | { type: "session.failed"; session_id: string; target_id: string; error: string }
 
@@ -83,12 +96,18 @@ export function useEventStream() {
           invalidatePath("/recordings")
           pushActivity({ kind: "started", targetId: payload.target_id, sessionId: payload.session_id, message: "Recording started" })
           break
+        case "session.upload_progress":
+          useUploadProgressStore.getState().setProgress(payload)
+          break
         case "session.completed":
+          useUploadProgressStore.getState().removeProgress(payload.session_id)
           invalidatePath("/targets")
           invalidatePath("/recordings")
           pushActivity({ kind: "completed", targetId: payload.target_id, sessionId: payload.session_id, message: "Recording finished" })
+          toast.success("Bản ghi đã hoàn tất và lưu trữ thành công")
           break
         case "session.failed":
+          useUploadProgressStore.getState().removeProgress(payload.session_id)
           invalidatePath("/targets")
           invalidatePath("/recordings")
           pushActivity({ kind: "failed", targetId: payload.target_id, sessionId: payload.session_id, message: "Recording failed" })

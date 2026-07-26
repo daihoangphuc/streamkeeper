@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { MoreHorizontal, Pause, Pencil, Play, Square, Trash2 } from "lucide-react"
+import { Loader2, MoreHorizontal, Pause, Pencil, Play, Square, Trash2 } from "lucide-react"
 import { useDeleteTarget, useUpdateTarget, useStopTarget, type TargetOut } from "@/features/targets/hooks"
 import { pathPredicate } from "@/lib/query"
 import { toast } from "@/components/ui/sonner"
@@ -27,10 +27,26 @@ export function TargetRowActions({ target }: { target: TargetOut }) {
   const queryClient = useQueryClient()
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
+  const [isStopping, setIsStopping] = useState(false)
   const invalidate = () => queryClient.invalidateQueries({ predicate: pathPredicate("/targets") })
 ​
   const update = useUpdateTarget({ mutation: { onSuccess: () => { invalidate(); toast.success("Target updated") }, onError: (e: unknown) => toast.error((e as Error)?.message ?? "Update failed") } })
-  const stop = useStopTarget({ mutation: { onSuccess: () => { invalidate(); toast.success("Stopping recording…") }, onError: (e: unknown) => toast.error((e as Error)?.message ?? "Stop failed") } })
+  const stop = useStopTarget({
+    mutation: {
+      onMutate: () => {
+        setIsStopping(true)
+        toast.info("Đang dừng...")
+      },
+      onSuccess: () => {
+        invalidate()
+        toast.success("Đã gửi yêu cầu dừng")
+      },
+      onError: (e: unknown) => {
+        setIsStopping(false)
+        toast.error((e as Error)?.message ?? "Stop failed")
+      },
+    },
+  })
   const remove = useDeleteTarget({ mutation: { onSuccess: () => { invalidate(); toast.success("Target deleted") }, onError: (e: unknown) => toast.error((e as Error)?.message ?? "Delete failed") } })
 ​
   const paused = target.status === "paused"
@@ -60,6 +76,11 @@ export function TargetRowActions({ target }: { target: TargetOut }) {
     )
   }
 ​
+  const handleStop = () => {
+    if (isStopping || stop.isPending) return
+    stop.mutate({ targetId: target.id })
+  }
+​
   return (
     <>
       <DropdownMenu>
@@ -76,8 +97,16 @@ export function TargetRowActions({ target }: { target: TargetOut }) {
             {paused ? <><Play /> Resume</> : <><Pause /> Pause</>}
           </DropdownMenuItem>
           {target.is_live ? (
-            <DropdownMenuItem onClick={() => stop.mutate({ targetId: target.id })}>
-              <Square /> Stop recording
+            <DropdownMenuItem disabled={isStopping || stop.isPending} onClick={handleStop}>
+              {isStopping || stop.isPending ? (
+                <>
+                  <Loader2 className="size-4 animate-spin" /> Đang dừng...
+                </>
+              ) : (
+                <>
+                  <Square /> Stop recording
+                </>
+              )}
             </DropdownMenuItem>
           ) : null}
           <DropdownMenuSeparator />

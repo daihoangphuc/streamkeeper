@@ -2,6 +2,8 @@ import { Link } from "@tanstack/react-router"
 import { Card } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { ThumbnailImage } from "./ThumbnailImage"
+import { UploadProgressBar } from "@/components/shared/UploadProgressBar"
+import { useUploadProgressStore } from "@/features/realtime/uploadProgress"
 import { formatDateTime, formatDuration, formatBytes } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import type { RecordingOut } from "@/features/recordings/hooks"
@@ -15,6 +17,16 @@ export function RecordingCard({
   selected: boolean
   onToggleSelect: (id: string, next: boolean) => void
 }) {
+  const progressMap = useUploadProgressStore((s) => s.progressBySession)
+  const activeProgress = (recording as unknown as { session_id?: string }).session_id
+    ? progressMap[(recording as unknown as { session_id?: string }).session_id!]
+    : undefined
+
+  const showProgress =
+    activeProgress &&
+    activeProgress.phase !== "done" &&
+    ["closing", "uploading", "finalizing"].includes(activeProgress.phase)
+
   return (
     <Card className={cn("group relative overflow-hidden transition-shadow hover:shadow-md", selected && "ring-2 ring-ring")}>
       <input
@@ -41,6 +53,15 @@ export function RecordingCard({
             <span>{formatBytes(recording.file_size_bytes)}</span>
             {recording.resolution ? <><span aria-hidden="true">·</span><span>{recording.resolution}</span></> : null}
           </div>
+          {showProgress ? (
+            <div className="pt-2">
+              <UploadProgressBar
+                percent={activeProgress.percent}
+                phase={activeProgress.phase}
+                etaSeconds={activeProgress.eta_seconds}
+              />
+            </div>
+          ) : null}
         </div>
       </Link>
     </Card>
