@@ -198,6 +198,18 @@ async def test_delete_job_throttles_progress_writes(monkeypatch) -> None:
 
     async def mock_storage_delete(*keys):
         await asyncio.sleep(0.001)
+        flat_keys = []
+        for k in keys:
+            if isinstance(k, (list, tuple)):
+                flat_keys.extend([str(x) for x in k])
+            else:
+                flat_keys.append(str(k))
+        async with session_scope() as session:
+            stmt = select(TelegramObject).where(TelegramObject.storage_key.in_(flat_keys))
+            res = await session.execute(stmt)
+            for o in res.scalars().all():
+                o.state = "deleted"
+                session.add(o)
 
     from packages.storage.local import LocalStorage
     monkeypatch.setattr(LocalStorage, "delete", mock_storage_delete)

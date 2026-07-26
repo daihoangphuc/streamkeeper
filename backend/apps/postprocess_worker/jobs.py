@@ -462,9 +462,10 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
         storage = get_storage(settings)
 
         done_count = 0
+        failed_count = 0
         last_written_done = 0
         last_written_time = time.monotonic()
-        failed_error: str | None = None
+        first_error: str | None = None
 
         if tg_objects:
             chunk_size = 20
@@ -472,26 +473,33 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
                 chunk = tg_objects[i : i + chunk_size]
                 chunk_keys = [k for _, k in chunk]
                 chunk_ids = [obj_id for obj_id, _ in chunk]
+                chunk_exc: Exception | None = None
                 try:
                     await storage.delete(*chunk_keys)
-                    if not hasattr(storage, "client"):
-                        async with session_scope() as session:
-                            stmt_u = select(TelegramObject).where(TelegramObject.id.in_(chunk_ids))
-                            res_u = await session.execute(stmt_u)
-                            for o in res_u.scalars().all():
-                                if not o.last_error:
-                                    o.state = "deleted"
-                                    session.add(o)
                 except Exception as exc:  # noqa: BLE001
-                    failed_error = str(exc)
+                    chunk_exc = exc
 
-                done_count += len(chunk)
+                if chunk_exc is not None:
+                    if first_error is None:
+                        first_error = str(chunk_exc)
+                    failed_count += len(chunk)
+                else:
+                    async with session_scope() as session:
+                        stmt_res = select(TelegramObject).where(TelegramObject.storage_key.in_(chunk_keys))
+                        res_objs = (await session.execute(stmt_res)).scalars().all()
+                        for o in res_objs:
+                            if o.last_error or o.state != "deleted":
+                                failed_count += 1
+                                if first_error is None and o.last_error:
+                                    first_error = o.last_error
+                            else:
+                                done_count += 1
 
                 now = time.monotonic()
                 if (
                     (done_count - last_written_done >= DELETE_PROGRESS_MIN_DELTA)
                     or (now - last_written_time >= DELETE_PROGRESS_MIN_INTERVAL)
-                    or (done_count == total_objects)
+                    or (done_count + failed_count == total_objects)
                 ):
                     async with session_scope() as session:
                         r = (await session.execute(
@@ -507,39 +515,24 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
             if keys_to_delete:
                 try:
                     await storage.delete(*keys_to_delete)
+                    done_count = total_objects
                 except Exception as exc:  # noqa: BLE001
-                    failed_error = str(exc)
-            done_count = total_objects
+                    first_error = str(exc)
+                    failed_count = total_objects
+            else:
+                done_count = total_objects
 
-        # Step 3: Check if any TelegramObject failed or if failed_error was set
-        if not failed_error and tg_objects:
-            tg_ids = [obj_id for obj_id, _ in tg_objects]
-            async with session_scope() as session:
-                stmt_check = select(TelegramObject).where(
-                    TelegramObject.id.in_(tg_ids),
-                    TelegramObject.state != "deleted",
-                )
-                res_check = await session.execute(stmt_check)
-                failed_tg = res_check.scalars().all()
-                if failed_tg:
-                    err_descriptions = [
-                        o.last_error for o in failed_tg if o.last_error
-                    ]
-                    failed_error = (
-                        err_descriptions[0]
-                        if err_descriptions
-                        else "Deletion failed for some Telegram objects"
-                    )
-
-        # Step 4: Finalize recording state in short DB session
+        # Step 3: Finalize recording state in short DB session
         async with session_scope() as session:
             r = (
                 await session.execute(select(RecordingFile).where(RecordingFile.id == rec_uuid))
             ).scalar_one_or_none()
             if r:
-                if failed_error:
+                if failed_count > 0 or first_error is not None:
+                    err_base = first_error or "Deletion failed for some objects"
+                    full_err = f"{err_base} ({failed_count}/{total_objects} object thất bại)"
                     r.state = "active"
-                    r.delete_error = failed_error[:300]
+                    r.delete_error = full_err[:300]
                     session.add(r)
                     log.warning(
                         "delete_recording.partial_failure",
@@ -573,28 +566,39 @@ async def retention_cleanup() -> None:
     from apps.worker.queue import finalize_queue
     settings = get_settings()
     cutoff = datetime.now(UTC) - timedelta(days=settings.retention_days)
+
+    # Session 1: Read expired active recording IDs
     async with session_scope() as session:
         rows = (
             await session.execute(
-                select(RecordingFile).where(
+                select(RecordingFile.id).where(
                     RecordingFile.created_at < cutoff,
                     RecordingFile.state == "active",
                 )
             )
         ).scalars().all()
-        queued_count = 0
-        for f in rows:
-            f.state = "deleting"
-            f.delete_progress_done = 0
-            f.delete_error = None
-            session.add(f)
-            pushed = await finalize_queue.put_unique("delete_recording", str(f.id))
-            if pushed:
-                queued_count += 1
-            else:
-                f.state = "active"
+        expired_ids = list(rows)
+
+    # Enqueue outside DB session
+    queued_ids: list[UUID] = []
+    for rec_id in expired_ids:
+        pushed = await finalize_queue.put_unique("delete_recording", str(rec_id))
+        if pushed:
+            queued_ids.append(rec_id)
+
+    # Session 2: Update state for successfully queued recordings
+    if queued_ids:
+        async with session_scope() as session:
+            stmt = select(RecordingFile).where(RecordingFile.id.in_(queued_ids))
+            res = await session.execute(stmt)
+            for f in res.scalars().all():
+                f.state = "deleting"
+                f.delete_progress_done = 0
+                f.delete_error = None
                 session.add(f)
-    log.info("retention.cleanup", queued=queued_count, total_expired=len(rows), retention_days=settings.retention_days)
+
+    log.info("retention.cleanup", queued=len(queued_ids), total_expired=len(expired_ids), retention_days=settings.retention_days)
+
 
 
 
