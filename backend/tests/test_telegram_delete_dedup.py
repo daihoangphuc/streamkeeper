@@ -102,7 +102,7 @@ async def test_telegram_delete_bulk_chunks():
             )
             session.add(obj)
 
-    storage.client.delete_messages = AsyncMock(side_effect=lambda chat_id, msg_ids: {m: True for m in msg_ids})
+    storage.client.delete_messages = AsyncMock(side_effect=lambda chat_id, msg_ids: {m: (True, None) for m in msg_ids})
 
     await storage.delete("session_bulk/index.m3u8")
 
@@ -160,9 +160,9 @@ async def test_telegram_client_delete_messages_fallback():
 
     assert len(results) == 150
     for i in range(1, 101):
-        assert results[i] is True
+        assert results[i] == (True, None)
     for i in range(101, 151):
-        assert results[i] is True
+        assert results[i] == (True, None)
 
 
 @pytest.mark.asyncio
@@ -191,7 +191,7 @@ async def test_telegram_delete_multiple_chats():
             )
             session.add(obj)
 
-    storage.client.delete_messages = AsyncMock(side_effect=lambda chat_id, msg_ids: {m: True for m in msg_ids})
+    storage.client.delete_messages = AsyncMock(side_effect=lambda chat_id, msg_ids: {m: (True, None) for m in msg_ids})
 
     await storage.delete("session_multichat/index.m3u8")
 
@@ -243,7 +243,7 @@ async def test_telegram_delete_messages_partial_failure():
         session.add(obj_1)
         session.add(obj_2)
 
-    storage.client.delete_messages = AsyncMock(return_value={4001: True, 4002: False})
+    storage.client.delete_messages = AsyncMock(return_value={4001: (True, None), 4002: (False, "Bad Request: message to delete not found")})
 
     await storage.delete("session_partial/index.m3u8")
 
@@ -258,6 +258,7 @@ async def test_telegram_delete_messages_partial_failure():
         assert o2.state == "uploaded"
         assert o2.attempts == 1
         assert o2.last_error is not None
+        assert "message to delete not found" in o2.last_error
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
@@ -299,7 +300,7 @@ async def test_telegram_delete_messages_duplicate_msg_ids():
         session.add(obj_1)
         session.add(obj_2)
 
-    storage.client.delete_messages = AsyncMock(side_effect=lambda chat_id, msg_ids: {m: True for m in msg_ids})
+    storage.client.delete_messages = AsyncMock(side_effect=lambda chat_id, msg_ids: {m: (True, None) for m in msg_ids})
 
     await storage.delete("session_dup/index.m3u8")
 
@@ -345,7 +346,7 @@ async def test_telegram_delete_real_session_detached_instance():
             )
             session.add(obj)
 
-    storage.client.delete_messages = AsyncMock(side_effect=lambda chat_id, msg_ids: {m: True for m in msg_ids})
+    storage.client.delete_messages = AsyncMock(side_effect=lambda chat_id, msg_ids: {m: (True, None) for m in msg_ids})
 
     await storage.delete("session_real/index.m3u8")
 
@@ -356,6 +357,134 @@ async def test_telegram_delete_real_session_detached_instance():
         assert len(rows) == 3
         for r in rows:
             assert r.state == "deleted"
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_delete_messages_message_not_found_does_not_disable_batch():
+    from unittest.mock import MagicMock
+    settings = Settings(
+        telegram_bot_token="123456:ABC-DEF",
+        telegram_chat_id="-1001234567890",
+        telegram_api_base="https://api.telegram.org",
+    )
+    from packages.storage.telegram_client import TelegramClient
+    client = TelegramClient(settings)
+
+    delete_messages_called = 0
+    delete_message_called = 0
+
+    async def mock_request(method, url_path, **kwargs):
+        nonlocal delete_messages_called, delete_message_called
+        if "deleteMessages" in url_path:
+            delete_messages_called += 1
+            mock_resp = MagicMock()
+            mock_resp.status_code = 400
+            mock_resp.json = MagicMock(return_value={"ok": False, "description": "Bad Request: message to delete not found"})
+            return mock_resp
+        elif "deleteMessage" in url_path:
+            delete_message_called += 1
+            mock_resp = MagicMock()
+            mock_resp.json = MagicMock(return_value={"ok": True})
+            return mock_resp
+
+    client._request_with_retry = mock_request
+
+    res1 = await client.delete_messages("-1001234567890", [1, 2])
+    assert client._delete_messages_supported is True
+    assert delete_messages_called == 1
+    assert delete_message_called == 2
+    assert res1[1] == (True, None)
+    assert res1[2] == (True, None)
+
+    await client.delete_messages("-1001234567890", [3, 4])
+    assert client._delete_messages_supported is True
+    assert delete_messages_called == 2
+
+
+@pytest.mark.asyncio
+async def test_delete_messages_method_not_found_disables_batch_permanently():
+    from unittest.mock import MagicMock
+    settings = Settings(
+        telegram_bot_token="123456:ABC-DEF",
+        telegram_chat_id="-1001234567890",
+        telegram_api_base="https://api.telegram.org",
+    )
+    from packages.storage.telegram_client import TelegramClient
+    client = TelegramClient(settings)
+
+    delete_messages_called = 0
+    delete_message_called = 0
+
+    async def mock_request(method, url_path, **kwargs):
+        nonlocal delete_messages_called, delete_message_called
+        if "deleteMessages" in url_path:
+            delete_messages_called += 1
+            mock_resp = MagicMock()
+            mock_resp.status_code = 400
+            mock_resp.json = MagicMock(return_value={"ok": False, "description": "Bad Request: method not found"})
+            return mock_resp
+        elif "deleteMessage" in url_path:
+            delete_message_called += 1
+            mock_resp = MagicMock()
+            mock_resp.json = MagicMock(return_value={"ok": True})
+            return mock_resp
+
+    client._request_with_retry = mock_request
+
+    assert client._delete_messages_warned is False
+    await client.delete_messages("-1001234567890", [1, 2])
+    assert client._delete_messages_supported is False
+    assert client._delete_messages_warned is True
+    assert delete_messages_called == 1
+    assert delete_message_called == 2
+
+    # Second batch call should go directly to deleteMessage without calling deleteMessages again
+    await client.delete_messages("-1001234567890", [3, 4])
+    assert delete_messages_called == 1
+    assert delete_message_called == 4
+
+
+@pytest.mark.asyncio
+async def test_delete_records_real_error_description_in_last_error():
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    settings = Settings(
+        telegram_bot_token="123456:ABC-DEF",
+        telegram_chat_id="-1001234567890",
+        telegram_api_base="https://api.telegram.org",
+    )
+    storage = TelegramStorage(settings)
+
+    async with session_scope() as session:
+        obj = TelegramObject(
+            storage_key="session_err/seg_0.ts",
+            file_id="file_id_err",
+            message_id=7001,
+            chat_id="-1001234567890",
+            size_bytes=100,
+            sha256="sha_err",
+            content_type="video/mp2t",
+            state="uploaded",
+            attempts=0,
+        )
+        session.add(obj)
+
+    real_err_desc = "Bad Request: message can't be deleted for privacy reasons"
+    storage.client.delete_messages = AsyncMock(return_value={7001: (False, real_err_desc)})
+
+    await storage.delete("session_err/index.m3u8")
+
+    async with session_scope() as session:
+        from sqlalchemy import select
+        res = await session.execute(select(TelegramObject).where(TelegramObject.storage_key == "session_err/seg_0.ts"))
+        o = res.scalar_one()
+        assert o.state == "uploaded"
+        assert o.attempts == 1
+        assert real_err_desc in o.last_error
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
