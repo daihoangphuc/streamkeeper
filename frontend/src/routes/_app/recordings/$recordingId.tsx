@@ -100,6 +100,7 @@ function RecordingDetailPage() {
             window.location.href = jobDetail.download_url
           }
         } else {
+          useExportProgressStore.getState().markOwnedJob(res.job_id)
           useExportProgressStore.getState().setExportProgress({
             jobId: res.job_id,
             recordingId: recordingId,

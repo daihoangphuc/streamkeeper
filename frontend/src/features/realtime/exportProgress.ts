@@ -12,15 +12,20 @@ export interface ExportProgressData {
 
 interface ExportProgressState {
   progressByRecording: Record<string, ExportProgressData>
+  ownedJobIds: string[]
   setExportProgress: (data: Omit<ExportProgressData, "updatedAt">) => void
   removeExportProgress: (recordingId: string) => void
   clearExportProgress: () => void
   purgeExpired: () => string[]
   touchAll: () => void
+  markOwnedJob: (jobId: string) => void
+  isOwnedJob: (jobId: string) => boolean
+  unmarkOwnedJob: (jobId: string) => void
 }
 
 export const useExportProgressStore = create<ExportProgressState>((set, get) => ({
   progressByRecording: {},
+  ownedJobIds: [],
   setExportProgress: (data) =>
     set((state) => ({
       progressByRecording: {
@@ -34,7 +39,7 @@ export const useExportProgressStore = create<ExportProgressState>((set, get) => 
       delete next[recordingId]
       return { progressByRecording: next }
     }),
-  clearExportProgress: () => set({ progressByRecording: {} }),
+  clearExportProgress: () => set({ progressByRecording: {}, ownedJobIds: [] }),
   purgeExpired: () => {
     const now = Date.now()
     const current = get().progressByRecording
@@ -61,4 +66,16 @@ export const useExportProgressStore = create<ExportProgressState>((set, get) => 
       }
       return { progressByRecording: next }
     }),
+  markOwnedJob: (jobId) =>
+    set((state) => {
+      if (state.ownedJobIds.includes(jobId)) {
+        return {}
+      }
+      return { ownedJobIds: [...state.ownedJobIds, jobId] }
+    }),
+  isOwnedJob: (jobId) => get().ownedJobIds.includes(jobId),
+  unmarkOwnedJob: (jobId) =>
+    set((state) => ({
+      ownedJobIds: state.ownedJobIds.filter((id) => id !== jobId),
+    })),
 }))

@@ -124,4 +124,26 @@ describe("exportProgressStore", () => {
     expect(expired).toEqual([])
     expect(useExportProgressStore.getState().progressByRecording["rec-1"]).toBeDefined()
   })
+
+  it("markOwnedJob should add a jobId to owned list", () => {
+    const store = useExportProgressStore.getState()
+    expect(store.isOwnedJob("job-1")).toBe(false)
+    store.markOwnedJob("job-1")
+    expect(store.isOwnedJob("job-1")).toBe(true)
+  })
+
+  it("markOwnedJob should avoid duplicates", () => {
+    const store = useExportProgressStore.getState()
+    store.markOwnedJob("job-1")
+    store.markOwnedJob("job-1")
+    expect(useExportProgressStore.getState().ownedJobIds).toEqual(["job-1"])
+  })
+
+  it("unmarkOwnedJob should remove a jobId from owned list", () => {
+    const store = useExportProgressStore.getState()
+    store.markOwnedJob("job-1")
+    expect(store.isOwnedJob("job-1")).toBe(true)
+    store.unmarkOwnedJob("job-1")
+    expect(store.isOwnedJob("job-1")).toBe(false)
+  })
 })
