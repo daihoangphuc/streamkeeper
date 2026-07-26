@@ -697,6 +697,50 @@ async def retention_loop() -> None:
         await asyncio.sleep(3600)
 
 
+DELETE_SWEEP_INTERVAL_SECONDS = 5.0
+
+
+async def delete_sweep_once() -> int:
+    """Requeue rows another process marked as deleting.
+
+    finalize_queue is process-local (apps/worker/queue.py), so a delete
+    enqueued by the API container has no consumer there. The DB row state is
+    the real source of truth: this sweeper turns it into a job inside the
+    worker process. It also self-heals rows left in deleting by a crash or
+    restart. Rows carrying delete_error are skipped so a permanently failing
+    object cannot hot-loop; a fresh user-triggered delete clears that column
+    and makes the row eligible again.
+    """
+    async with session_scope() as session:
+        res = await session.execute(
+            select(RecordingFile.id).where(
+                RecordingFile.state == "deleting",
+                RecordingFile.delete_error.is_(None),
+            )
+        )
+        ids = [str(row[0]) for row in res.all()]
+    # Enqueue outside the DB session: the pool holds a single connection and
+    # put_unique never touches the database.
+    queued = 0
+    for rec_id in ids:
+        if await finalize_queue.put_unique("delete_recording", rec_id):
+            queued += 1
+    if queued:
+        log.info("delete_sweeper.requeued", count=queued)
+    return queued
+
+
+async def delete_sweeper_loop() -> None:
+    log.info("delete_sweeper.loop_start")
+    while True:
+        try:
+            await delete_sweep_once()
+        except Exception as exc:  # noqa: BLE001
+            log.error("delete_sweeper.error", err=str(exc))
+        await asyncio.sleep(DELETE_SWEEP_INTERVAL_SECONDS)
+
+
+
 def _sqlite_path_from_url(url: str) -> str | None:
     if not (url.startswith("sqlite:") or url.startswith("sqlite+aiosqlite:")):
         return None

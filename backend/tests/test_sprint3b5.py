@@ -112,7 +112,7 @@ async def test_put_unique_returns_false_when_full_and_does_not_block() -> None:
 
 
 @pytest.mark.asyncio
-async def test_delete_endpoint_returns_503_and_restores_active_when_queue_full(monkeypatch) -> None:
+async def test_delete_endpoint_returns_202_and_keeps_deleting_when_local_queue_full(monkeypatch) -> None:
     await _setup_db()
     async with session_scope() as session:
         platform = Platform(code=f"p_{uuid4().hex[:6]}", display_name="Platform", adapter_class="dummy")
@@ -150,17 +150,14 @@ async def test_delete_endpoint_returns_503_and_restores_active_when_queue_full(m
     monkeypatch.setattr(finalize_queue, "put_unique", mock_full_put_unique)
 
     request = DummyRequest()
-    from fastapi import HTTPException
-    with pytest.raises(HTTPException) as exc_info:
-        async with session_scope() as session:
-            db_user = (await session.execute(select(User).where(User.id == user_obj.id))).scalar_one()
-            await delete_recording(rec_id, request, session, db_user)
-
-    assert exc_info.value.status_code == 503
+    async with session_scope() as session:
+        db_user = (await session.execute(select(User).where(User.id == user_obj.id))).scalar_one()
+        res = await delete_recording(rec_id, request, session, db_user)
+        assert res == {"detail": "deletion_accepted", "recording_id": str(rec_id)}
 
     async with session_scope() as session:
         row = (await session.execute(select(RecordingFile).where(RecordingFile.id == rec_id))).scalar_one()
-        assert row.state == "active"
+        assert row.state == "deleting"
 
 
 @pytest.mark.asyncio

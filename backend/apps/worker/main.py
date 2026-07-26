@@ -6,6 +6,7 @@ from typing import Awaitable, Callable
 
 from apps.poller.main import run as poller_run
 from apps.postprocess_worker.jobs import (
+    delete_sweeper_loop,
     postprocess_loop,
     retention_loop,
     sqlite_backup_loop,
@@ -40,6 +41,7 @@ async def main() -> None:
             _supervised_loop("poller", poller_run),
             _supervised_loop("recorder", recorder_run),
             _supervised_loop("postprocess", lambda: postprocess_loop(finalize_queue)),
+            _supervised_loop("delete_sweeper", delete_sweeper_loop),
             _supervised_loop("retention", retention_loop),
             _supervised_loop("telegram_reconcile", telegram_reconcile_loop),
             _supervised_loop("sqlite_backup", sqlite_backup_loop),

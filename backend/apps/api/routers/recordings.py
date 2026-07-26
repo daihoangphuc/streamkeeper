@@ -420,15 +420,15 @@ async def delete_recording(
     session.add(row)
     await session.commit()
 
+    # Best-effort local enqueue: fast path when the API and the worker share a
+    # process (tests, single-process dev runs). In production they are separate
+    # containers with separate in-memory queues, so the authoritative trigger is
+    # the state="deleting" row above, which the worker's delete sweeper picks
+    # up within DELETE_SWEEP_INTERVAL_SECONDS. Never roll the state back here:
+    # doing so is what made deletes hang forever at 0%.
     pushed = await finalize_queue.put_unique("delete_recording", str(row.id))
     if not pushed:
-        row.state = "active"
-        session.add(row)
-        await session.commit()
-        raise HTTPException(
-            status_code=503,
-            detail=t("error.queue_full", request.state.lang) if hasattr(request.state, "lang") else "Queue full",
-        )
+        log.info("delete_recording.local_enqueue_skipped", recording_id=str(row.id))
 
     return {"detail": "deletion_accepted", "recording_id": str(recording_id)}
 

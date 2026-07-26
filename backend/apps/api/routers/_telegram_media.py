@@ -27,6 +27,57 @@ _PREFETCH_TASKS: set[asyncio.Task] = set()
 _PREFETCH_RE = re.compile(r"^seg_(\d{5})(?:_p(\d{2}))?\.ts$")
 
 
+_prefetch_key_locks: dict[str, tuple[asyncio.Lock, int]] = {}
+_prefetch_key_locks_guard = asyncio.Lock()
+
+
+class _KeyLock:
+    """Serialize prefetches of the same storage key.
+
+    Two concurrent prefetches of one segment used to download into the same
+    "<sha>.partial" file; whichever renamed first made the other fail with
+    FileNotFoundError and log telegram.prefetch_failed. Entries are reference
+    counted so the dict cannot grow without bound across a long session.
+    """
+
+    def __init__(self, key: str) -> None:
+        self._key = key
+        self._lock: asyncio.Lock | None = None
+
+    async def __aenter__(self) -> None:
+        async with _prefetch_key_locks_guard:
+            lock, refs = _prefetch_key_locks.get(self._key, (asyncio.Lock(), 0))
+            _prefetch_key_locks[self._key] = (lock, refs + 1)
+            self._lock = lock
+        await lock.acquire()
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        if self._lock is None:
+            return
+        self._lock.release()
+        async with _prefetch_key_locks_guard:
+            entry = _prefetch_key_locks.get(self._key)
+            if entry is None:
+                return
+            lock, refs = entry
+            if refs <= 1:
+                del _prefetch_key_locks[self._key]
+            else:
+                _prefetch_key_locks[self._key] = (lock, refs - 1)
+
+
+async def _finalize_cache_file(partial_path: str, target_path: str, store: TelegramStorage, settings: Settings) -> None:
+    try:
+        await asyncio.to_thread(os.replace, partial_path, target_path)
+    except FileNotFoundError:
+        # Another writer already put a complete file in place;
+        # that is success, not a prefetch failure.
+        if not await asyncio.to_thread(os.path.exists, target_path):
+            raise
+    await _evict_cache_if_needed(store.cache_dir, settings.telegram_cache_max_gb)
+
+
+
 def _parse_segment_index(key: str) -> tuple[int, int] | None:
     filename = key.rsplit("/", 1)[-1]
     m = _PREFETCH_RE.match(filename)
@@ -154,8 +205,10 @@ async def _prefetch_next(key: str, n: int, store: TelegramStorage, settings: Set
             continue
 
         async def do_prefetch(target_key: str):
-            async with _prefetch_semaphore:
+            async with _prefetch_semaphore, _KeyLock(target_key):
                 target_c_path = store._get_cache_path(target_key)
+                # Re-check inside the per-key lock: a concurrent prefetch of the
+                # same segment may have completed while we waited for the lock.
                 if await asyncio.to_thread(os.path.exists, target_c_path):
                     return
                 try:
@@ -177,8 +230,7 @@ async def _prefetch_next(key: str, n: int, store: TelegramStorage, settings: Set
                     finally:
                         await asyncio.to_thread(f.close)
 
-                    await asyncio.to_thread(os.replace, partial_path, target_c_path)
-                    await _evict_cache_if_needed(store.cache_dir, settings.telegram_cache_max_gb)
+                    await _finalize_cache_file(partial_path, target_c_path, store, settings)
                 except Exception as ex:
                     log.warning("telegram.prefetch_failed", key=target_key, error=str(ex))
                     if 'partial_path' in locals() and await asyncio.to_thread(os.path.exists, partial_path):
@@ -194,7 +246,6 @@ async def _prefetch_next(key: str, n: int, store: TelegramStorage, settings: Set
 
 async def serve_media_telegram(store: TelegramStorage, key: str, exp: str, sig: str, dl: int, p: int) -> Response:
     settings = store.settings
-    cache_dir = store.cache_dir
     ext = os.path.splitext(key)[1].lower()
     media_type = MIME.get(ext)
 
@@ -273,52 +324,67 @@ async def serve_media_telegram(store: TelegramStorage, key: str, exp: str, sig: 
         raise HTTPException(status_code=500, detail=f"Failed to resolve Telegram file path: {e}")
 
     async def response_generator():
-        await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
-        partial_path = cache_path + ".partial"
-
-        f = None
-        write_failed = False
-        try:
-            # Open file in a separate thread to prevent blocking event loop on disk I/O
-            f = await asyncio.to_thread(open, partial_path, "wb")
-        except OSError as err:
-            log.warning("telegram.cache_write_failed_init", path=partial_path, error=str(err))
-            write_failed = True
-
-        try:
-            async for chunk in store.client.stream_file(file_path):
-                yield chunk
-                if not write_failed and f:
+        async with _KeyLock(key):
+            if await asyncio.to_thread(os.path.exists, cache_path):
+                try:
+                    f_cache = await asyncio.to_thread(open, cache_path, "rb")
                     try:
-                        # Synchronous write is acceptable because chunk size is small (256 KB max)
-                        f.write(chunk)
-                    except OSError as err:
-                        log.warning("telegram.cache_write_failed", path=partial_path, error=str(err))
-                        write_failed = True
-                        try:
-                            await asyncio.to_thread(f.close)
-                        except Exception:
-                            pass
-                        f = None
+                        while True:
+                            chunk = await asyncio.to_thread(f_cache.read, 256 * 1024)
+                            if not chunk:
+                                break
+                            yield chunk
+                    finally:
+                        await asyncio.to_thread(f_cache.close)
+                except Exception as e:
+                    log.error("telegram.stream_from_cache_failed", key=key, error=str(e))
+                return
 
-            if f:
-                await asyncio.to_thread(f.close)
-                if not write_failed:
-                    await asyncio.to_thread(os.replace, partial_path, cache_path)
-                    await _evict_cache_if_needed(cache_dir, settings.telegram_cache_max_gb)
-        except Exception as e:
-            log.error("telegram.streaming_response_failed", key=key, error=str(e))
-            if f:
-                try:
+            await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
+            partial_path = cache_path + ".partial"
+
+            f = None
+            write_failed = False
+            try:
+                # Open file in a separate thread to prevent blocking event loop on disk I/O
+                f = await asyncio.to_thread(open, partial_path, "wb")
+            except OSError as err:
+                log.warning("telegram.cache_write_failed_init", path=partial_path, error=str(err))
+                write_failed = True
+
+            try:
+                async for chunk in store.client.stream_file(file_path):
+                    yield chunk
+                    if not write_failed and f:
+                        try:
+                            # Synchronous write is acceptable because chunk size is small (256 KB max)
+                            f.write(chunk)
+                        except OSError as err:
+                            log.warning("telegram.cache_write_failed", path=partial_path, error=str(err))
+                            write_failed = True
+                            try:
+                                await asyncio.to_thread(f.close)
+                            except Exception:
+                                pass
+                            f = None
+
+                if f:
                     await asyncio.to_thread(f.close)
-                except Exception:
-                    pass
-            if await asyncio.to_thread(os.path.exists, partial_path):
-                try:
-                    await asyncio.to_thread(os.remove, partial_path)
-                except Exception:
-                    pass
-            raise e
+                    if not write_failed:
+                        await _finalize_cache_file(partial_path, cache_path, store, settings)
+            except Exception as e:
+                log.error("telegram.streaming_response_failed", key=key, error=str(e))
+                if f:
+                    try:
+                        await asyncio.to_thread(f.close)
+                    except Exception:
+                        pass
+                if await asyncio.to_thread(os.path.exists, partial_path):
+                    try:
+                        await asyncio.to_thread(os.remove, partial_path)
+                    except Exception:
+                        pass
+                raise e
 
     # Do not advertise Accept-Ranges for StreamingResponse (which ignores range headers),
     # but provide Content-Length for proper protocol compliance.

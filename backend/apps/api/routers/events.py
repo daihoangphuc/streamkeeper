@@ -128,6 +128,10 @@ class SSEBroadcaster:
         self._upload_start_times: dict[UUID, tuple[float, int, int]] = {}
         self._task: asyncio.Task | None = None
 
+    @property
+    def subscriber_count(self) -> int:
+        return len(self._subscribers)
+
     def subscribe(self, user_id: UUID) -> asyncio.Queue:
         q: asyncio.Queue = asyncio.Queue(maxsize=32)
         self._subscribers[q] = user_id
@@ -504,15 +508,19 @@ async def stream(request: Request, token: str | None = Query(default=None)):
 
     q = broadcaster.subscribe(user.id)
     closed = broadcaster.close_event(q)
+    log.info("sse.stream_opened", user_id=str(user.id), subscribers=broadcaster.subscriber_count)
 
     async def event_gen():
         yield _sse({"type": "hello"})
+        active_tasks = set()
         try:
             while True:
                 if await request.is_disconnected():
                     break
                 get_event = asyncio.create_task(q.get())
                 get_closed = asyncio.create_task(closed.wait())
+                active_tasks.add(get_event)
+                active_tasks.add(get_closed)
                 done, pending = await asyncio.wait(
                     (get_event, get_closed), timeout=15.0, return_when=asyncio.FIRST_COMPLETED
                 )
@@ -520,6 +528,7 @@ async def stream(request: Request, token: str | None = Query(default=None)):
                     task.cancel()
                 if pending:
                     await asyncio.gather(*pending, return_exceptions=True)
+                active_tasks.clear()
                 if get_closed in done:
                     break
                 if get_event in done:
@@ -527,7 +536,13 @@ async def stream(request: Request, token: str | None = Query(default=None)):
                 else:
                     yield ": keep-alive\n\n"
         finally:
+            for task in active_tasks:
+                if not task.done():
+                    task.cancel()
+            if active_tasks:
+                await asyncio.gather(*active_tasks, return_exceptions=True)
             broadcaster.unsubscribe(q)
+            log.info("sse.stream_closed", user_id=str(user.id), subscribers=broadcaster.subscriber_count)
 
     headers = {
         "Cache-Control": "no-cache",
