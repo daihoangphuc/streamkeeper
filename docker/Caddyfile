@@ -25,6 +25,16 @@
 		Vary "Accept-Encoding"
 	}
 
+	# /assets/* KHÔNG được fallback về index.html. Một file hash không tồn tại mà
+	# trả HTML kèm immutable 1 năm sẽ bị Cloudflare cache lại dưới đúng URL đó ->
+	# hỏng dai dẳng, không tự khỏi. Trả 404 mới là hành vi đúng.
+	handle @assets {
+		root * /srv
+		file_server {
+			precompressed br gzip zstd
+		}
+	}
+
 	# Favicon: đổi rất ít nhưng không có hash trong tên -> cache 7 ngày là an toàn.
 	@favicon path /favicon.svg /favicon.ico
 	header @favicon Cache-Control "public, max-age=604800"

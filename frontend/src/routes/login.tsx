@@ -1,17 +1,39 @@
 import { useState } from "react"
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router"
+import type { SearchSchemaInput } from "@tanstack/react-router"
 import { Radio } from "lucide-react"
-import { z } from "zod"
 import { useAuthStore, isAuthenticated } from "@/store/auth"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 
-const searchSchema = z.object({ redirect: z.string().optional() })
+/*
+ * PERF (P2): validateSearch dung ham thuan thay cho zod schema.
+ *
+ * TanStack Router giu route options (validateSearch/beforeLoad) trong bundle
+ * EAGER ke ca khi autoCodeSplitting da tach component ra chunk rieng -- boi vi
+ * router phai biet cach parse URL truoc khi quyet dinh tai chunk nao. Vi vay
+ * mot dong `import { z } from "zod"` o day keo ca chunk `forms`
+ * (zod + react-hook-form) vao initial load, du form thuc su chi xuat hien
+ * trong AddTargetDialog/WebhookForm (deu la lazy).
+ *
+ * `& SearchSchemaInput` la BAT BUOC: no noi voi router rang DAU VAO co the
+ * thieu key (giong z.optional() cu), con DAU RA thi da duoc ham nay chuan hoa.
+ * Thieu no thi moi <Link to="/login"> se bi TypeScript doi truyen `search`.
+ *
+ * Hanh vi doi nhe: query param sai kieu truoc day bi zod nem loi, gio duoc bo
+ * qua va tra ve undefined. Voi search param cua UI thi day la hanh vi tot hon.
+ */
+export type LoginSearch = { redirect?: string }
+
+const asString = (value: unknown): string | undefined =>
+  typeof value === "string" && value !== "" ? value : undefined
 
 export const Route = createFileRoute("/login")({
-  validateSearch: searchSchema,
+  validateSearch: (search: Record<string, unknown> & SearchSchemaInput): LoginSearch => ({
+    redirect: asString(search.redirect),
+  }),
   beforeLoad: ({ search }) => {
     if (isAuthenticated()) {
       throw redirect({ to: search.redirect ?? "/overview" })

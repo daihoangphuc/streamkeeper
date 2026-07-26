@@ -57,17 +57,13 @@ export default defineConfig(({ mode }) => {
               if (normalizedId.includes("/node_modules/hls.js/")) {
                 return "hls"
               }
-              // Tang form (zod + react-hook-form) chi dung o AddTargetDialog /
-              // WebhookForm / TargetSettings. Gom rieng de cac trang chi doc
-              // (Overview, Recordings) khong phai tai vo ich, va de browser giu
-              // cache lau hon vi tang nay hiem khi doi.
-              if (
-                normalizedId.includes("/node_modules/zod/") ||
-                normalizedId.includes("/node_modules/react-hook-form/") ||
-                normalizedId.includes("/node_modules/@hookform/")
-              ) {
-                return "forms"
-              }
+            // KHONG gom zod/react-hook-form thanh chunk rieng. Do thuc te cho
+            // thay Rolldown don ca cac module vendor dung chung (clsx, cva,
+            // tailwind-merge...) vao dung chunk "forms" nay, khien react-core
+            // va tanstack import TINH no -> luon nam trong initial load, va
+            // 26KB do khong he la zod. De Rolldown tu quyet dinh thi zod di
+            // theo cac chunk lazy that su dung form (AddTargetDialog,
+            // WebhookForm).
             }
           },
         },

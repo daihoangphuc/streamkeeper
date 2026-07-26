@@ -72,6 +72,7 @@ services:
     mem_reservation: ${WORKER_MEM_RESERVATION:-192m}
     mem_limit: ${WORKER_MEM_LIMIT:-512m}
     pids_limit: ${WORKER_PIDS_LIMIT:-128}
+    cpu_shares: 512
     logging: *default-logging
   caddy:
     build:

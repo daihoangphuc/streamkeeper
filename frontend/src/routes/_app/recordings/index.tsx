@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react"
 import { createFileRoute, useNavigate } from "@tanstack/react-router"
+import type { SearchSchemaInput } from "@tanstack/react-router"
 import { Video } from "lucide-react"
-import { z } from "zod"
 import { useListRecordings } from "@/features/recordings/hooks"
 import { RecordingGrid } from "@/features/recordings/components/RecordingGrid"
 import { RecordingTable } from "@/features/recordings/components/RecordingTable"
@@ -9,16 +9,38 @@ import { RecordingFilters } from "@/features/recordings/components/RecordingFilt
 import { BulkActionsBar } from "@/features/recordings/components/BulkActionsBar"
 import { EmptyState, ErrorState, CardGridSkeleton } from "@/components/shared/states"
 
-const searchSchema = z.object({
-  view: z.enum(["grid", "table"]).optional().default("grid"),
-  target: z.string().optional(),
-  from: z.string().optional(),
-  to: z.string().optional(),
-})
-export type RecordingsSearch = z.infer<typeof searchSchema>
+/*
+ * PERF (P2): validateSearch dung ham thuan thay cho zod schema.
+ *
+ * Route options (validateSearch) luon nam trong bundle EAGER cua router, nen
+ * `import { z } from "zod"` o day keo chunk `forms` vao initial load cua MOI
+ * trang. Kieu du lieu ben duoi giu nguyen 100% so voi z.infer cu nen
+ * RecordingFilters khong can sua gi.
+ *
+ * `& SearchSchemaInput` la BAT BUOC: no noi voi router rang DAU VAO co the
+ * thieu key (giong z.optional().default() cu), con DAU RA da duoc ham nay
+ * chuan hoa day du. Thieu no thi <Link to="/recordings"> va navigate({ to:
+ * "/recordings" }) o $recordingId.tsx se bi TypeScript doi truyen `search`.
+ *
+ * Hanh vi doi nhe: `?view=xyz` truoc day bi zod nem loi, gio roi ve "grid".
+ */
+export type RecordingsSearch = {
+  view: "grid" | "table"
+  target?: string
+  from?: string
+  to?: string
+}
+
+const asString = (value: unknown): string | undefined =>
+  typeof value === "string" && value !== "" ? value : undefined
 
 export const Route = createFileRoute("/_app/recordings/")({
-  validateSearch: searchSchema,
+  validateSearch: (search: Record<string, unknown> & SearchSchemaInput): RecordingsSearch => ({
+    view: search.view === "table" ? "table" : "grid",
+    target: asString(search.target),
+    from: asString(search.from),
+    to: asString(search.to),
+  }),
   component: RecordingsPage,
 })
 
