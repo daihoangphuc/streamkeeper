@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 import sqlite3
 import tempfile
@@ -14,9 +15,10 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 
 from apps.postprocess_worker.notify import dispatch_event
+from apps.worker.queue import finalize_queue
 from packages.core.domain import EventType
 from packages.core.logging import get_logger
 from packages.core.metrics import postprocess_duration_seconds, recordings_finished_total
@@ -109,8 +111,6 @@ def _hls_segments(sdir: str) -> list[str]:
     """Finished segment filenames, sorted. `.tmp` files (ffmpeg still writing)
     are excluded by the strict name match.
     """
-    import re
-
     pattern = re.compile(r"^seg_(\d{5})\.ts$")
     try:
         entries = os.listdir(sdir)
@@ -603,7 +603,6 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
 
 
 async def retention_cleanup() -> None:
-    from apps.worker.queue import finalize_queue
     settings = get_settings()
     cutoff = datetime.now(UTC) - timedelta(days=settings.retention_days)
 
@@ -659,7 +658,6 @@ async def retention_cleanup() -> None:
 
 async def postprocess_loop(queue: asyncio.Queue[tuple[str, str] | str] | None = None) -> None:
     if queue is None:
-        from apps.worker.queue import finalize_queue
         queue = finalize_queue
     settings = get_settings()
     async def worker() -> None:
@@ -818,7 +816,6 @@ async def telegram_reconcile_loop() -> None:
             # Reconcile finalize_session
             cutoff = datetime.now(UTC) - timedelta(seconds=settings.recorder_orphan_stale_seconds)
             async with session_scope() as session:
-                from sqlalchemy import and_, or_
                 stmt_ses = (
                     select(
                         RecordingSession.id,
