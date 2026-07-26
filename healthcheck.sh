@@ -4,7 +4,7 @@
 
 set -uo pipefail
 
-COMPOSE="docker compose -f docker/docker-compose.yml -f docker/docker-compose.prod.yml"
+COMPOSE="docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.prod.yml"
 
 PASS=0
 FAIL=0
@@ -13,7 +13,7 @@ bad()  { echo -e "  [FAIL]  $1"; FAIL=$((FAIL+1)); }
 info() { echo -e "\n=== $1 ==="; }
 
 info "1. Container status"
-services="postgres api worker caddy"
+services="api worker caddy"
 for s in $services; do
   status=$($COMPOSE ps --format '{{.Service}} {{.Status}}' 2>/dev/null | grep -w "$s" || true)
   if echo "$status" | grep -qi "up"; then
@@ -36,7 +36,7 @@ else
   bad "Image tag không đồng bộ:\n$tags"
 fi
 
-info "3. Migration ở HEAD (0006)"
+info "3. Migration ở HEAD (0010)"
 cur=$($COMPOSE exec -T api alembic current 2>/dev/null | grep -oE '[0-9]{4} \(head\)' || true)
 if [ -n "$cur" ]; then
   ok "Alembic: $cur"
@@ -68,12 +68,12 @@ else
   bad "Cảnh báo: /api/* có thể không được proxy (mã: ${api_code:-none})"
 fi
 
-info "7. PostgreSQL sẵn sàng"
-pg=$($COMPOSE exec -T postgres sh -c 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"' 2>/dev/null || true)
-if echo "$pg" | grep -qi "accepting connections"; then
-  ok "Postgres: $pg"
+info "7. SQLite DB sẵn sàng"
+db=$($COMPOSE exec -T api python -c "import sqlite3;c=sqlite3.connect('/data/streamkeeper/streamkeeper.db',timeout=5);print('users=%d files=%d tg=%d'%(c.execute('select count(*) from users').fetchone()[0],c.execute('select count(*) from recording_files').fetchone()[0],c.execute('select count(*) from telegram_objects').fetchone()[0]))" 2>/dev/null || true)
+if echo "$db" | grep -q "users="; then
+  ok "SQLite: $db"
 else
-  bad "Postgres chưa sẵn sàng: ${pg:-no response}"
+  bad "SQLite không đọc được: ${db:-no response}"
 fi
 
 info "8. Quét log lỗi nghiêm trọng (200 dòng gần nhất)"
