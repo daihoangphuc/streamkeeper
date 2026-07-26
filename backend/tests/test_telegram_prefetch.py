@@ -1,3 +1,4 @@
+import asyncio
 
 import pytest
 
@@ -6,6 +7,23 @@ from packages.core.settings import Settings
 from packages.db.models import Base, TelegramObject
 from packages.db.session import engine, session_scope
 from packages.storage.telegram import TelegramStorage
+
+
+async def _settle_prefetch_tasks() -> None:
+    """Stop the background prefetch tasks _prefetch_next spawned.
+
+    _prefetch_next fires do_prefetch through asyncio.create_task, so those tasks
+    keep calling store._get_cache_path after the awaited call already returned.
+    Left alive they append into prefetch_keys *after* prefetch_keys.clear(), so
+    one phase's keys leak into the next phase's assertion and the test fails at
+    random. Cancelling keeps each phase's recorded keys to itself; the download
+    itself is not what this test checks -- only which keys were selected.
+    """
+    pending = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+    for task in pending:
+        task.cancel()
+    if pending:
+        await asyncio.gather(*pending, return_exceptions=True)
 
 
 def test_ascii_sorting_order():
@@ -92,6 +110,7 @@ async def test_prefetch_next_segments():
     # Đợi đã, store._get_cache_path được gọi 2 lần (một lần kiểm tra exists ở ngoài, một lần ở do_prefetch).
     # Ta chỉ cần check xem danh sách các key độc bản được tìm kiếm prefetch là gì.
     await _prefetch_next("session_1/seg_00048.ts", 3, storage, settings)
+    await _settle_prefetch_tasks()
 
     unique_prefetched = sorted(list(set(prefetch_keys)))
     assert "session_1/seg_00049.ts" in unique_prefetched
@@ -103,6 +122,7 @@ async def test_prefetch_next_segments():
     # Test 2: prefetch từ seg_00041.ts (trước khi có split). Mong đợi: seg_00042_p00.ts, seg_00042_p01.ts, seg_00043.ts
     prefetch_keys.clear()
     await _prefetch_next("session_1/seg_00041.ts", 3, storage, settings)
+    await _settle_prefetch_tasks()
     unique_prefetched_split = sorted(list(set(prefetch_keys)))
     assert unique_prefetched_split == [
         "session_1/seg_00042_p00.ts",
@@ -113,6 +133,7 @@ async def test_prefetch_next_segments():
     # Test 3: prefetch segment cuối cùng seg_00200.ts -> trả về rỗng, không lỗi
     prefetch_keys.clear()
     await _prefetch_next("session_1/seg_00200.ts", 3, storage, settings)
+    await _settle_prefetch_tasks()
     assert len(prefetch_keys) == 0
 
     async with engine.begin() as conn:

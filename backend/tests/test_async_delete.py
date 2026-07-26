@@ -83,7 +83,7 @@ async def test_delete_endpoint_returns_202_and_does_not_block(monkeypatch) -> No
 
         rec_file = RecordingFile(
             session_id=rec_session.id,
-            storage_key="recordings/test_202/index.m3u8",
+            storage_key=f"recordings/test_202_{uuid4().hex[:8]}/index.m3u8",
             format="hls",
             state="active",
         )
@@ -139,7 +139,7 @@ async def test_delete_endpoint_idempotent_when_already_deleting() -> None:
 
         rec_file = RecordingFile(
             session_id=rec_session.id,
-            storage_key="recordings/test_idem/index.m3u8",
+            storage_key=f"recordings/test_idem_{uuid4().hex[:8]}/index.m3u8",
             format="hls",
             state="deleting",
         )
@@ -181,9 +181,10 @@ async def test_delete_job_throttles_progress_writes(monkeypatch) -> None:
         session.add(rec_session)
         await session.flush()
 
+        prefix = f"recordings/test_throttle_{uuid4().hex[:8]}"
         rec_file = RecordingFile(
             session_id=rec_session.id,
-            storage_key="recordings/test_throttle/index.m3u8",
+            storage_key=f"{prefix}/index.m3u8",
             format="hls",
             state="deleting",
         )
@@ -192,7 +193,7 @@ async def test_delete_job_throttles_progress_writes(monkeypatch) -> None:
 
         tg_objs = [
             TelegramObject(
-                storage_key=f"recordings/test_throttle/seg_{i:04d}.ts",
+                storage_key=f"{prefix}/seg_{i:04d}.ts",
                 file_id=f"file_{i}",
                 chat_id="12345",
                 message_id=1000 + i,
@@ -285,9 +286,10 @@ async def test_delete_job_partial_failure_restores_active_state(monkeypatch) -> 
         session.add(rec_session)
         await session.flush()
 
+        prefix = f"recordings/test_partial_fail_{uuid4().hex[:8]}"
         rec_file = RecordingFile(
             session_id=rec_session.id,
-            storage_key="recordings/test_partial_fail/index.m3u8",
+            storage_key=f"{prefix}/index.m3u8",
             format="hls",
             state="deleting",
         )
@@ -295,7 +297,7 @@ async def test_delete_job_partial_failure_restores_active_state(monkeypatch) -> 
         await session.flush()
 
         tg_obj1 = TelegramObject(
-            storage_key="recordings/test_partial_fail/seg_0001.ts",
+            storage_key=f"{prefix}/seg_0001.ts",
             file_id="f1",
             chat_id="123",
             message_id=101,
@@ -303,7 +305,7 @@ async def test_delete_job_partial_failure_restores_active_state(monkeypatch) -> 
             state="uploaded",
         )
         tg_obj2 = TelegramObject(
-            storage_key="recordings/test_partial_fail/seg_0002.ts",
+            storage_key=f"{prefix}/seg_0002.ts",
             file_id="f2",
             chat_id="123",
             message_id=102,
