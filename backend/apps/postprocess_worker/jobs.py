@@ -471,8 +471,17 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
             for i in range(0, len(tg_objects), chunk_size):
                 chunk = tg_objects[i : i + chunk_size]
                 chunk_keys = [k for _, k in chunk]
+                chunk_ids = [obj_id for obj_id, _ in chunk]
                 try:
                     await storage.delete(*chunk_keys)
+                    if not hasattr(storage, "client"):
+                        async with session_scope() as session:
+                            stmt_u = select(TelegramObject).where(TelegramObject.id.in_(chunk_ids))
+                            res_u = await session.execute(stmt_u)
+                            for o in res_u.scalars().all():
+                                if not o.last_error:
+                                    o.state = "deleted"
+                                    session.add(o)
                 except Exception as exc:  # noqa: BLE001
                     failed_error = str(exc)
 

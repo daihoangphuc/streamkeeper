@@ -47,8 +47,8 @@ export function RecordingTable({
             const isDeleting = r.state === "deleting" || Boolean(activeDeleteProgress)
             const deletePercent = activeDeleteProgress
               ? activeDeleteProgress.percent
-              : r.delete_progress_total > 0
-                ? Math.round((r.delete_progress_done / r.delete_progress_total) * 100)
+              : (r.delete_progress_total ?? 0) > 0
+                ? Math.round(((r.delete_progress_done ?? 0) / (r.delete_progress_total ?? 1)) * 100)
                 : 0
 
             return (
@@ -80,7 +80,7 @@ export function RecordingTable({
                 <TableCell>{formatBytes(r.file_size_bytes)}</TableCell>
                 <TableCell>
                   {isDeleting ? (
-                    <Badge variant="destructive" className="animate-pulse">
+                    <Badge variant="error" className="animate-pulse">
                       Đang xóa {deletePercent}%
                     </Badge>
                   ) : (

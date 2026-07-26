@@ -29,8 +29,8 @@ export function RecordingCard({
 
   const deletePercent = activeDeleteProgress
     ? activeDeleteProgress.percent
-    : recording.delete_progress_total > 0
-      ? Math.round((recording.delete_progress_done / recording.delete_progress_total) * 100)
+    : (recording.delete_progress_total ?? 0) > 0
+      ? Math.round(((recording.delete_progress_done ?? 0) / (recording.delete_progress_total ?? 1)) * 100)
       : 0
 
   const showProgress =
@@ -63,7 +63,7 @@ export function RecordingCard({
           <div className="flex items-center justify-between gap-2">
             <span className="truncate text-sm font-medium">{formatDateTime(recording.created_at)}</span>
             {isDeleting ? (
-              <Badge variant="destructive">Đang xóa</Badge>
+              <Badge variant="error">Đang xóa</Badge>
             ) : (
               <Badge variant="secondary">{recording.format?.toUpperCase()}</Badge>
             )}
