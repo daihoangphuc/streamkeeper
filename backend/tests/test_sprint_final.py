@@ -611,3 +611,24 @@ def test_cleanup_orphan_export_dirs(monkeypatch, tmp_path) -> None:
         assert dir_other.exists()
     finally:
         export_jobs.jobs = old_jobs
+
+
+@pytest.mark.asyncio
+async def test_run_one_backup_aborts_when_db_file_missing(monkeypatch) -> None:
+    from apps.postprocess_worker.jobs import _run_one_backup
+
+    called = False
+
+    async def mock_to_thread(func, *args, **kwargs):
+        nonlocal called
+        called = True
+        raise AssertionError("asyncio.to_thread should not be called when db_path is missing")
+
+    monkeypatch.setattr("asyncio.to_thread", mock_to_thread)
+
+    # db_path does not exist
+    nonexistent_path = "/nonexistent/path/does_not_exist.db"
+    await _run_one_backup(get_settings(), nonexistent_path)
+
+    assert called is False
+

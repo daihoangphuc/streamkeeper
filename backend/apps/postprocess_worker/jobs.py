@@ -733,6 +733,10 @@ async def _run_one_backup(settings: object, db_path: str) -> None:
     if os.path.exists(tmp_path):
         os.remove(tmp_path)
 
+    if not os.path.isfile(db_path):
+        log.error("backup.db_missing", path=db_path)
+        return
+
     try:
         # 1. VACUUM INTO via pure sqlite3
         await asyncio.to_thread(_vacuum_into_sync, db_path, tmp_path)
@@ -748,7 +752,7 @@ async def _run_one_backup(settings: object, db_path: str) -> None:
 
         # 2. Upload
         storage = get_storage(settings)
-        dt_str = datetime.now().strftime("%Y%m%d-%H%M")
+        dt_str = datetime.now(UTC).strftime("%Y%m%d-%H%M")
         backup_key = f"backups/streamkeeper-{dt_str}.db"
 
         await storage.upload_file(tmp_path, backup_key, "application/octet-stream")
