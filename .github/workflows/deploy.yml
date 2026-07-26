@@ -129,7 +129,7 @@ jobs:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_KEY }}
-          source: "docker/docker-compose.sqlite.yml,docker/docker-compose.sqlite.prod.yml"
+          source: "docker/docker-compose.sqlite.yml,docker/docker-compose.sqlite.prod.yml,scripts/measure.sh,healthcheck.sh"
           target: "streamkeeper"
           overwrite: true
 
