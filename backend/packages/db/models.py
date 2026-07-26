@@ -145,6 +145,11 @@ class RecordingFile(Base):
     format: Mapped[str] = mapped_column(Text, nullable=False, default="mp4")
     segment_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     checksum: Mapped[str | None] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(Text, nullable=False, default="active", server_default="active")
+    delete_progress_done: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    delete_progress_total: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    delete_error: Mapped[str | None] = mapped_column(Text)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     __table_args__ = (
