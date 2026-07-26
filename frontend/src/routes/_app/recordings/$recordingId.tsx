@@ -63,9 +63,10 @@ function RecordingDetailPage() {
         toast.info("Đã tiếp nhận yêu cầu xóa bản ghi")
         navigate({ to: "/recordings" })
       },
-      onError: (e: unknown) => {
+      onError: (e: any) => {
         useDeleteProgressStore.getState().removeDeleteProgress(recordingId)
-        toast.error((e as Error)?.message ?? "Yêu cầu xóa thất bại")
+        const errMsg = e?.response?.data?.detail || e?.message || "Yêu cầu xóa thất bại"
+        toast.error(errMsg)
       },
     },
   })

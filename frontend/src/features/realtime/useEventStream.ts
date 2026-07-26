@@ -87,6 +87,7 @@ export function useEventStream() {
 
     source.onmessage = (event) => {
       markEvent()
+      useDeleteProgressStore.getState().touchAll()
       let payload: StreamEvent
       try {
         payload = JSON.parse(event.data)
@@ -155,7 +156,16 @@ export function useEventStream() {
       }
     }
 
+    const timer = setInterval(() => {
+      const expired = useDeleteProgressStore.getState().purgeExpired()
+      if (expired.length > 0) {
+        invalidatePath("/recordings")
+        toast.warning("Mất tín hiệu tiến trình xóa. Đang làm mới danh sách...")
+      }
+    }, 5000)
+
     return () => {
+      clearInterval(timer)
       source.close()
       setStatus("closed")
     }

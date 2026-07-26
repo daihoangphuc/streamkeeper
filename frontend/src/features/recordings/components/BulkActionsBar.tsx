@@ -39,14 +39,16 @@ export function BulkActionsBar({ selectedIds, onClear }: { selectedIds: string[]
 
     results.forEach((res, idx) => {
       if (res.status === "rejected") {
-        removeDeleteProgress(selectedIds[idx])
+        const recordingId = selectedIds[idx]
+        removeDeleteProgress(recordingId)
+        const errMsg = (res.reason as any)?.response?.data?.detail || (res.reason as any)?.message || String(res.reason)
+        toast.error(`Xóa bản ghi thất bại: ${errMsg}`)
       }
     })
 
     const failed = results.filter((r) => r.status === "rejected").length
     queryClient.invalidateQueries({ predicate: pathPredicate("/recordings") })
     if (failed === 0) toast.info(`Đã tiếp nhận yêu cầu xóa ${selectedIds.length} bản ghi`)
-    else toast.error(`${failed}/${selectedIds.length} bản ghi gửi yêu cầu xóa thất bại`)
     onClear()
   }
 
