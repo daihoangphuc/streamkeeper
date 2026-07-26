@@ -9,9 +9,34 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { TargetStatusBadge } from "@/components/shared/StatusBadge"
+import { UploadProgressBar } from "@/components/shared/UploadProgressBar"
+import { useUploadProgressStore } from "@/features/realtime/uploadProgress"
 import { formatRelative } from "@/lib/format"
 import { TargetRowActions } from "./TargetRowActions"
 import type { TargetOut } from "@/features/targets/hooks"
+
+function TargetStatusCell({ target }: { target: TargetOut }) {
+  const progressMap = useUploadProgressStore((s) => s.progressByTarget)
+  const activeProgress = progressMap[target.id]
+  const showProgress =
+    activeProgress &&
+    activeProgress.phase !== "done" &&
+    activeProgress.phase !== "failed" &&
+    ["closing", "uploading", "finalizing"].includes(activeProgress.phase)
+
+  return (
+    <div className="space-y-2 min-w-[200px]">
+      <TargetStatusBadge status={target.status} isLive={target.is_live} />
+      {showProgress && (
+        <UploadProgressBar
+          percent={activeProgress.percent}
+          phase={activeProgress.phase}
+          etaSeconds={activeProgress.eta_seconds}
+        />
+      )}
+    </div>
+  )
+}
 
 export function TargetsTable({ targets }: { targets: TargetOut[] }) {
   const [sorting, setSorting] = useState<SortingState>([])
@@ -39,7 +64,7 @@ export function TargetsTable({ targets }: { targets: TargetOut[] }) {
       {
         id: "status",
         header: "Status",
-        cell: ({ row }) => <TargetStatusBadge status={row.original.status} isLive={row.original.is_live} />,
+        cell: ({ row }) => <TargetStatusCell target={row.original} />,
       },
       {
         accessorKey: "last_live_at",

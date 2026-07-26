@@ -18,13 +18,14 @@ export function RecordingCard({
   onToggleSelect: (id: string, next: boolean) => void
 }) {
   const progressMap = useUploadProgressStore((s) => s.progressBySession)
-  const activeProgress = (recording as unknown as { session_id?: string }).session_id
-    ? progressMap[(recording as unknown as { session_id?: string }).session_id!]
+  const activeProgress = recording.session_id
+    ? progressMap[recording.session_id]
     : undefined
 
   const showProgress =
     activeProgress &&
     activeProgress.phase !== "done" &&
+    activeProgress.phase !== "failed" &&
     ["closing", "uploading", "finalizing"].includes(activeProgress.phase)
 
   return (
