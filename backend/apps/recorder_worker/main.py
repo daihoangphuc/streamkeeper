@@ -124,7 +124,7 @@ async def _heartbeat_loop(session_id, interval: int) -> None:
 
 async def _enqueue_finalize(settings, session_id) -> None:
     from apps.worker.queue import finalize_queue
-    await finalize_queue.put_unique(str(session_id))
+    await finalize_queue.put_unique("finalize", str(session_id))
 
 
 async def _supervise_segment(proc, adapter, resolved, stop_check=None) -> tuple[bool, bool]:

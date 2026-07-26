@@ -457,7 +457,7 @@ async def test_recorder_shutdown_full_queue_orphan_recovery(tmp_path: Path, monk
     # Startup orphan recovery re-enqueues the finalizing session
     enqueue_calls = []
     real_mock_queue = AsyncMock()
-    real_mock_queue.put_unique.side_effect = lambda sid: enqueue_calls.append(sid)
+    real_mock_queue.put_unique.side_effect = lambda *args: enqueue_calls.append(args[-1])
     monkeypatch.setattr("apps.worker.queue.finalize_queue", real_mock_queue)
 
     await recorder_main.recover_orphans(settings)
