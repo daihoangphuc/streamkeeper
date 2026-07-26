@@ -1,12 +1,34 @@
 """Pydantic v2 request/response schemas for the v1 API."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
+from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, Field, HttpUrl
+from pydantic import BaseModel, BeforeValidator, Field, HttpUrl
 
 from packages.core.domain import EventType, QualityPref
+
+
+def _as_utc(value: object) -> object:
+    """Treat a naive timestamp as UTC.
+
+    Every timestamp this app writes is UTC (`datetime.now(UTC)`), but SQLite has
+    no timestamp type, so `DateTime(timezone=True)` round-trips through TEXT and
+    comes back **naive**. Pydantic then serializes it without an offset
+    ("2026-07-26T12:34:30"), and JavaScript's `new Date()` reads an offset-less
+    ISO string as *local* time -- so a UTC+7 browser saw every timestamp shifted
+    7 hours. Attaching UTC here fixes it once for every response instead of in
+    each component. PostgreSQL already returns aware values and is untouched.
+    """
+    if isinstance(value, datetime) and value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value
+
+
+# Use this instead of a bare `datetime` on any response field, so clients always
+# receive an unambiguous instant.
+UtcDatetime = Annotated[datetime, BeforeValidator(_as_utc)]
 
 
 class TargetCreate(BaseModel):
@@ -27,8 +49,8 @@ class TargetOut(BaseModel):
     status: str
     quality_pref: str
     check_interval_seconds: int
-    last_checked_at: datetime | None = None
-    last_live_at: datetime | None = None
+    last_checked_at: UtcDatetime | None = None
+    last_live_at: UtcDatetime | None = None
     is_live: bool = False
 
     @classmethod
@@ -52,12 +74,12 @@ class SessionOut(BaseModel):
     status: str
     room_external_id: str | None = None
     worker_id: str | None = None
-    started_at: datetime | None = None
-    ended_at: datetime | None = None
-    heartbeat_at: datetime | None = None
+    started_at: UtcDatetime | None = None
+    ended_at: UtcDatetime | None = None
+    heartbeat_at: UtcDatetime | None = None
     quality: str | None = None
     error_message: str | None = None
-    created_at: datetime
+    created_at: UtcDatetime
 
     @classmethod
     def from_model(cls, s) -> "SessionOut":
@@ -92,7 +114,7 @@ class RecordingOut(BaseModel):
     delete_progress_done: int = 0
     delete_progress_total: int = 0
     delete_error: str | None = None
-    created_at: datetime
+    created_at: UtcDatetime
 
     @classmethod
     def from_model(cls, f) -> "RecordingOut":

@@ -24,7 +24,11 @@ export function formatRelative(value?: string | null): string {
   if (!value) return "\u2014"
   const d = new Date(value)
   if (Number.isNaN(d.getTime())) return "\u2014"
-  return `${formatDistanceToNowStrict(d)} ago`
+  // addSuffix keeps the direction honest: a timestamp in the future reads "in
+  // 5 minutes" instead of being silently reported as "5 minutes ago", which is
+  // what hid a timezone bug in the API for so long. Clock skew between server
+  // and browser can legitimately put a fresh timestamp a few seconds ahead.
+  return formatDistanceToNowStrict(d, { addSuffix: true })
 }
 
 export function formatDateTime(value?: string | null): string {

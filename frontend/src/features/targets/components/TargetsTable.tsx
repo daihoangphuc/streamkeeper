@@ -73,7 +73,16 @@ export function TargetsTable({ targets }: { targets: TargetOut[] }) {
             Last live <ArrowUpDown className="size-3" />
           </Button>
         ),
-        cell: ({ row }) => <span className="text-muted-foreground">{formatRelative(row.original.last_live_at)}</span>,
+        // last_live_at is "when the poller last saw this target live", which it
+        // refreshes on every check while the stream is up -- so for a live target
+        // it always reads "0 seconds ago". Say "Live now" instead of showing a
+        // countdown that never moves.
+        cell: ({ row }) =>
+          row.original.is_live ? (
+            <span className="font-medium text-rose-500">Live now</span>
+          ) : (
+            <span className="text-muted-foreground">{formatRelative(row.original.last_live_at)}</span>
+          ),
       },
       {
         id: "actions",
