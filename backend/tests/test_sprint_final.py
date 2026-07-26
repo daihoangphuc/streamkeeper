@@ -1,0 +1,313 @@
+import asyncio
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import event, select
+
+from apps.api.routers.health import healthz
+from apps.postprocess_worker.jobs import retention_cleanup, telegram_reconcile_loop
+from apps.worker.queue import finalize_queue
+from packages.core.settings import get_settings
+from packages.db.models import (
+    Base,
+    Platform,
+    RecordingFile,
+    RecordingSession,
+    Target,
+    TelegramObject,
+    User,
+)
+from packages.db.session import engine, session_scope
+from packages.storage.telegram import TelegramStorage
+
+
+async def _setup_db():
+    while not finalize_queue.empty():
+        try:
+            finalize_queue.get_nowait()
+            finalize_queue.task_done()
+        except Exception:
+            break
+    finalize_queue._queued.clear()
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+
+# --- Task 3.1 Tests ---
+
+@pytest.mark.asyncio
+async def test_reconcile_requeues_finalize_when_upload_complete(monkeypatch) -> None:
+    await _setup_db()
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "storage_backend", "telegram")
+
+    async with session_scope() as session:
+        platform = Platform(code=f"p_{uuid4().hex[:6]}", display_name="Platform", adapter_class="dummy")
+        session.add(platform)
+        await session.flush()
+
+        target = Target(platform_id=platform.id, external_username=f"chan_{uuid4().hex[:6]}")
+        session.add(target)
+        await session.flush()
+
+        rec_session = RecordingSession(target_id=target.id, status="finalizing")
+        session.add(rec_session)
+        await session.flush()
+
+        session_id = rec_session.id
+
+    # Mock storage_upload_complete trả về True
+    async def mock_upload_complete(storage, base):
+        return True
+    monkeypatch.setattr("apps.postprocess_worker.jobs.storage_upload_complete", mock_upload_complete)
+
+    # Mock loop của telegram_reconcile_loop để nó chỉ chạy đúng 1 lần (raise CancelledError ở cuối hoặc return)
+    original_sleep = asyncio.sleep
+    async def mock_sleep(delay):
+        if delay == 15 * 60:
+            raise asyncio.CancelledError()
+        await original_sleep(delay)
+    monkeypatch.setattr("asyncio.sleep", mock_sleep)
+
+    try:
+        await telegram_reconcile_loop()
+    except asyncio.CancelledError:
+        pass
+
+    assert ("finalize", str(session_id)) in finalize_queue._queued
+
+
+@pytest.mark.asyncio
+async def test_reconcile_does_not_requeue_when_recording_file_exists(monkeypatch) -> None:
+    await _setup_db()
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "storage_backend", "telegram")
+
+    async with session_scope() as session:
+        platform = Platform(code=f"p_{uuid4().hex[:6]}", display_name="Platform", adapter_class="dummy")
+        session.add(platform)
+        await session.flush()
+
+        target = Target(platform_id=platform.id, external_username=f"chan_{uuid4().hex[:6]}")
+        session.add(target)
+        await session.flush()
+
+        rec_session = RecordingSession(target_id=target.id, status="finalizing")
+        session.add(rec_session)
+        await session.flush()
+
+        # Có RecordingFile tương ứng
+        rec_file = RecordingFile(
+            session_id=rec_session.id,
+            storage_key=f"recordings/{rec_session.id}/index.m3u8",
+            format="hls",
+            state="active",
+        )
+        session.add(rec_file)
+        await session.commit()
+
+        session_id = rec_session.id
+
+    async def mock_upload_complete(storage, base):
+        return True
+    monkeypatch.setattr("apps.postprocess_worker.jobs.storage_upload_complete", mock_upload_complete)
+
+    original_sleep = asyncio.sleep
+    async def mock_sleep(delay):
+        if delay == 15 * 60:
+            raise asyncio.CancelledError()
+        await original_sleep(delay)
+    monkeypatch.setattr("asyncio.sleep", mock_sleep)
+
+    try:
+        await telegram_reconcile_loop()
+    except asyncio.CancelledError:
+        pass
+
+    assert ("finalize", str(session_id)) not in finalize_queue._queued
+
+
+# --- Task 3.2 Tests ---
+
+@pytest.mark.asyncio
+async def test_healthz_returns_503_when_no_users() -> None:
+    await _setup_db()
+    async with session_scope() as session:
+        from sqlalchemy import delete
+
+        from packages.db.models import UserTarget
+        await session.execute(delete(UserTarget))
+        await session.execute(delete(User))
+        await session.commit()
+
+    resp = await healthz()
+    assert resp.status_code == 503
+
+    import json
+    data = json.loads(resp.body.decode())
+    assert data["status"] == "degraded"
+    assert "no users found" in data["reason"]
+
+
+@pytest.mark.asyncio
+async def test_healthz_ok_with_user() -> None:
+    await _setup_db()
+    async with session_scope() as session:
+        user = User(email="test_healthz@example.com", api_key_hash="hash123", role="owner")
+        session.add(user)
+        await session.commit()
+
+    resp = await healthz()
+    if isinstance(resp, dict):
+        assert resp["status"] == "ok"
+        assert resp["users"] >= 1
+    else:
+        assert resp.status_code == 200
+        import json
+        data = json.loads(resp.body.decode())
+        assert data["status"] == "ok"
+        assert data["users"] >= 1
+
+
+# --- Task 3.4 Tests ---
+
+@pytest.mark.asyncio
+async def test_ts_segment_skips_sha256(monkeypatch, tmp_path) -> None:
+    await _setup_db()
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "storage_backend", "telegram")
+    storage = TelegramStorage(settings)
+
+    async def mock_send_document(path, filename, content_type):
+        return {"file_id": "file_123", "message_id": 456, "chat_id": "chat_789"}
+    monkeypatch.setattr(storage.client, "send_document", mock_send_document)
+
+    m3u8_file = tmp_path / "index.m3u8"
+    m3u8_file.write_text("playlist content")
+
+    ts_file = tmp_path / "seg.ts"
+    ts_file.write_text("ts segment data")
+
+    await storage.upload_file(str(m3u8_file), "recordings/test_sha/index.m3u8", "application/x-mpegURL")
+
+    async with session_scope() as session:
+        obj_m3u8 = (await session.execute(
+            select(TelegramObject).where(TelegramObject.storage_key == "recordings/test_sha/index.m3u8")
+        )).scalar_one()
+        assert obj_m3u8.sha256 is not None
+        assert len(obj_m3u8.sha256) == 64
+
+    await storage.upload_file(str(ts_file), "recordings/test_sha/seg.ts", "video/MP2T")
+
+    async with session_scope() as session:
+        obj_ts = (await session.execute(
+            select(TelegramObject).where(TelegramObject.storage_key == "recordings/test_sha/seg.ts")
+        )).scalar_one()
+        assert obj_ts.sha256 is None
+
+
+# --- Task 3.8 Tests ---
+
+@pytest.mark.asyncio
+async def test_retention_cleanup_does_not_hold_session_while_enqueuing(monkeypatch) -> None:
+    await _setup_db()
+    async with session_scope() as session:
+        platform = Platform(code=f"p_{uuid4().hex[:6]}", display_name="Platform", adapter_class="dummy")
+        session.add(platform)
+        await session.flush()
+
+        target = Target(platform_id=platform.id, external_username=f"chan_{uuid4().hex[:6]}")
+        session.add(target)
+        await session.flush()
+
+        rec_session = RecordingSession(target_id=target.id, status="completed")
+        session.add(rec_session)
+        await session.flush()
+
+        rec_file = RecordingFile(
+            session_id=rec_session.id,
+            storage_key="recordings/test_ret/index.m3u8",
+            format="hls",
+            state="active",
+            created_at=datetime.now(UTC) - timedelta(days=10),
+        )
+        session.add(rec_file)
+        await session.commit()
+
+        rec_id = rec_file.id
+
+    checked_out_count = 0
+
+    @event.listens_for(engine.sync_engine, "checkout")
+    def receive_checkout(dbapi_connection, connection_record, connection_proxy):
+        nonlocal checked_out_count
+        checked_out_count += 1
+
+    @event.listens_for(engine.sync_engine, "checkin")
+    def receive_checkin(dbapi_connection, connection_record):
+        nonlocal checked_out_count
+        checked_out_count -= 1
+
+    session_open_during_enqueue = False
+    orig_put_unique = finalize_queue.put_unique
+
+    async def spy_put_unique(kind_or_id, id_val=None):
+        nonlocal session_open_during_enqueue
+        if checked_out_count > 0:
+            session_open_during_enqueue = True
+        return await orig_put_unique(kind_or_id, id_val)
+
+    monkeypatch.setattr(finalize_queue, "put_unique", spy_put_unique)
+
+    await retention_cleanup()
+
+    event.remove(engine.sync_engine, "checkout", receive_checkout)
+    event.remove(engine.sync_engine, "checkin", receive_checkin)
+
+    assert session_open_during_enqueue is False
+
+    async with session_scope() as session:
+        row = (await session.execute(select(RecordingFile).where(RecordingFile.id == rec_id))).scalar_one()
+        assert row.state == "deleting"
+
+
+@pytest.mark.asyncio
+async def test_retention_reverts_to_active_when_queue_full(monkeypatch) -> None:
+    await _setup_db()
+    async with session_scope() as session:
+        platform = Platform(code=f"p_{uuid4().hex[:6]}", display_name="Platform", adapter_class="dummy")
+        session.add(platform)
+        await session.flush()
+
+        target = Target(platform_id=platform.id, external_username=f"chan_{uuid4().hex[:6]}")
+        session.add(target)
+        await session.flush()
+
+        rec_session = RecordingSession(target_id=target.id, status="completed")
+        session.add(rec_session)
+        await session.flush()
+
+        rec_file = RecordingFile(
+            session_id=rec_session.id,
+            storage_key="recordings/test_ret_full/index.m3u8",
+            format="hls",
+            state="active",
+            created_at=datetime.now(UTC) - timedelta(days=10),
+        )
+        session.add(rec_file)
+        await session.commit()
+
+        rec_id = rec_file.id
+
+    monkeypatch.setattr(finalize_queue, "put_unique", lambda kind, item_id: asyncio.sleep(0, False))
+
+    await retention_cleanup()
+
+    async with session_scope() as session:
+        row = (await session.execute(select(RecordingFile).where(RecordingFile.id == rec_id))).scalar_one()
+        assert row.state == "active"

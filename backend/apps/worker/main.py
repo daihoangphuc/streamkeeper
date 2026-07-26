@@ -5,7 +5,12 @@ import asyncio
 from typing import Awaitable, Callable
 
 from apps.poller.main import run as poller_run
-from apps.postprocess_worker.jobs import postprocess_loop, retention_loop, telegram_reconcile_loop
+from apps.postprocess_worker.jobs import (
+    postprocess_loop,
+    retention_loop,
+    sqlite_backup_loop,
+    telegram_reconcile_loop,
+)
 from apps.recorder_worker.main import run as recorder_run
 from apps.worker.queue import finalize_queue
 from packages.core.logging import configure_logging, get_logger
@@ -37,6 +42,7 @@ async def main() -> None:
             _supervised_loop("postprocess", lambda: postprocess_loop(finalize_queue)),
             _supervised_loop("retention", retention_loop),
             _supervised_loop("telegram_reconcile", telegram_reconcile_loop),
+            _supervised_loop("sqlite_backup", sqlite_backup_loop),
         )
     except asyncio.CancelledError:
         log.info("worker.shutdown_requested")

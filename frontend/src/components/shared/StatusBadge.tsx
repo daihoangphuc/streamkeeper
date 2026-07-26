@@ -20,6 +20,7 @@ const SESSION_STATUS: Record<string, { label: string; variant: Variant }> = {
   pending: { label: "Pending", variant: "warning" },
   claimed: { label: "Claimed", variant: "warning" },
   recording: { label: "Recording", variant: "live" },
+  closing: { label: "Đang chờ xử lý...", variant: "warning" },
   finalizing: { label: "Đang xử lý...", variant: "warning" },
   completed: { label: "Completed", variant: "idle" },
   failed: { label: "Failed", variant: "error" },
@@ -52,7 +53,7 @@ export function TargetStatusBadge({ status, isLive }: { status: string; isLive?:
 }
 
 export function SessionStatusBadge({ status }: { status: string }) {
-  const isProcessing = status === "finalizing"
+  const isProcessing = status === "finalizing" || status === "closing"
   const meta = SESSION_STATUS[status] ?? { label: status, variant: "idle" as Variant }
   return (
     <Badge variant={meta.variant}>

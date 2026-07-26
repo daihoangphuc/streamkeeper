@@ -364,6 +364,17 @@ async def run_session(registry, settings, session_id) -> None:
         log.info("session.cancelled", session_id=str(session_id), parts=written)
         if written > 0:
             try:
+                async def _set_phase_closing():
+                    async with session_scope() as session:
+                        await session.execute(
+                            update(RecordingSession)
+                            .where(RecordingSession.id == session_id)
+                            .values(phase="closing")
+                        )
+                await asyncio.shield(_set_phase_closing())
+            except Exception as exc:  # noqa: BLE001
+                log.warning("recorder.set_phase_closing_failed", session_id=str(session_id), err=str(exc))
+            try:
                 await asyncio.shield(_set_status(session_id, "finalizing", ended=True))
             except Exception as exc:  # noqa: BLE001
                 log.error("session.cancel_status_failed", session_id=str(session_id), err=str(exc))

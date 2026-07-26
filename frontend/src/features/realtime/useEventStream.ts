@@ -99,6 +99,7 @@ export function useEventStream() {
       markEvent()
       useDeleteProgressStore.getState().touchAll()
       useExportProgressStore.getState().touchAll()
+      useUploadProgressStore.getState().touchAll()
       let payload: StreamEvent
       try {
         payload = JSON.parse(event.data)
@@ -203,6 +204,10 @@ export function useEventStream() {
       const expiredExp = useExportProgressStore.getState().purgeExpired()
       if (expiredExp.length > 0) {
         toast.warning("Mất tín hiệu tiến trình export. Đang làm mới danh sách...")
+      }
+      const expiredUp = useUploadProgressStore.getState().purgeExpired()
+      if (expiredUp.length > 0) {
+        toast.warning("Mất tín hiệu tiến trình upload. Đang làm mới danh sách...")
       }
     }, 5000)
 

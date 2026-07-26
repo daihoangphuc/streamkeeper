@@ -122,7 +122,10 @@ class TelegramStorage(SignedUrlMixin):
         if size is None:
             size = await asyncio.to_thread(os.path.getsize, path)
         if sha is None:
-            sha = await asyncio.to_thread(_calc_sha256_sync, path)
+            if key.endswith(".ts") and not key.endswith("small_segment.ts"):
+                sha = None
+            else:
+                sha = await asyncio.to_thread(_calc_sha256_sync, path)
 
         async with session_scope() as session:
             stmt = select(TelegramObject).where(TelegramObject.storage_key == key)
@@ -166,37 +169,41 @@ class TelegramStorage(SignedUrlMixin):
 
     async def upload_file(self, path: str, key: str, content_type: str) -> UploadResult:
         size = await asyncio.to_thread(os.path.getsize, path)
-        sha = await asyncio.to_thread(_calc_sha256_sync, path)
+        if key.endswith(".ts") and not key.endswith("small_segment.ts"):
+            sha = None
+        else:
+            sha = await asyncio.to_thread(_calc_sha256_sync, path)
 
         # Check for deduplication
-        async with session_scope() as session:
-            stmt = select(TelegramObject).where(
-                TelegramObject.sha256 == sha,
-                TelegramObject.size_bytes == size,
-                TelegramObject.state == "uploaded",
-                TelegramObject.file_id.isnot(None),
-            ).limit(1)
-            res = await session.execute(stmt)
-            existing = res.scalar_one_or_none()
-            if existing:
-                # Upsert key record
-                stmt2 = select(TelegramObject).where(TelegramObject.storage_key == key)
-                res2 = await session.execute(stmt2)
-                obj = res2.scalar_one_or_none()
-                if not obj:
-                    obj = TelegramObject(storage_key=key)
+        if sha is not None:
+            async with session_scope() as session:
+                stmt = select(TelegramObject).where(
+                    TelegramObject.sha256 == sha,
+                    TelegramObject.size_bytes == size,
+                    TelegramObject.state == "uploaded",
+                    TelegramObject.file_id.isnot(None),
+                ).limit(1)
+                res = await session.execute(stmt)
+                existing = res.scalar_one_or_none()
+                if existing:
+                    # Upsert key record
+                    stmt2 = select(TelegramObject).where(TelegramObject.storage_key == key)
+                    res2 = await session.execute(stmt2)
+                    obj = res2.scalar_one_or_none()
+                    if not obj:
+                        obj = TelegramObject(storage_key=key)
 
-                obj.file_id = existing.file_id
-                obj.message_id = existing.message_id
-                obj.chat_id = existing.chat_id
-                obj.size_bytes = size
-                obj.sha256 = sha
-                obj.content_type = content_type
-                obj.state = "uploaded"
-                session.add(obj)
+                    obj.file_id = existing.file_id
+                    obj.message_id = existing.message_id
+                    obj.chat_id = existing.chat_id
+                    obj.size_bytes = size
+                    obj.sha256 = sha
+                    obj.content_type = content_type
+                    obj.state = "uploaded"
+                    session.add(obj)
 
-                log.info("telegram.deduplicated", key=key, sha256=sha)
-                return UploadResult(key=key, size_bytes=size)
+                    log.info("telegram.deduplicated", key=key, sha256=sha)
+                    return UploadResult(key=key, size_bytes=size)
 
         # Check if oversized segment split is needed.
         # _split_oversized_segment must never call back into upload_file: ffmpeg

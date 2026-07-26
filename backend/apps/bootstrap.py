@@ -29,18 +29,17 @@ async def bootstrap_sqlite() -> None:
 
 
 async def create_user(email: str) -> None:
-    raw = generate_api_key()
     async with session_scope() as session:
         existing = (
             await session.execute(select(User).where(User.email == email))
         ).scalar_one_or_none()
         if existing is not None:
-            existing.api_key_hash = hash_api_key(raw)
-            action = "Rotated API key for"
-        else:
-            session.add(User(email=email, api_key_hash=hash_api_key(raw)))
-            action = "Created user"
-    print(f"{action} {email}")
+            print(f"User {email} already exists. Keeping existing API key.")
+            return
+
+        raw = generate_api_key()
+        session.add(User(email=email, api_key_hash=hash_api_key(raw)))
+    print(f"Created user {email}")
     print("API key (shown once -- store it now):")
     print(raw)
 

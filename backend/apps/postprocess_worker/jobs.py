@@ -616,22 +616,37 @@ async def retention_cleanup() -> None:
         ).scalars().all()
         expired_ids = list(rows)
 
+    if not expired_ids:
+        log.info("retention.cleanup", queued=0, total_expired=0, retention_days=settings.retention_days)
+        return
+
+    # Session 2: Update state to deleting for all candidates
+    async with session_scope() as session:
+        stmt = select(RecordingFile).where(RecordingFile.id.in_(expired_ids))
+        res = await session.execute(stmt)
+        for f in res.scalars().all():
+            f.state = "deleting"
+            f.delete_progress_done = 0
+            f.delete_error = None
+            session.add(f)
+
     # Enqueue outside DB session
     queued_ids: list[UUID] = []
+    failed_ids: list[UUID] = []
     for rec_id in expired_ids:
         pushed = await finalize_queue.put_unique("delete_recording", str(rec_id))
         if pushed:
             queued_ids.append(rec_id)
+        else:
+            failed_ids.append(rec_id)
 
-    # Session 2: Update state for successfully queued recordings
-    if queued_ids:
+    # Session 3: Revert failed ones back to active in a short session
+    if failed_ids:
         async with session_scope() as session:
-            stmt = select(RecordingFile).where(RecordingFile.id.in_(queued_ids))
+            stmt = select(RecordingFile).where(RecordingFile.id.in_(failed_ids))
             res = await session.execute(stmt)
             for f in res.scalars().all():
-                f.state = "deleting"
-                f.delete_progress_done = 0
-                f.delete_error = None
+                f.state = "active"
                 session.add(f)
 
     log.info("retention.cleanup", queued=len(queued_ids), total_expired=len(expired_ids), retention_days=settings.retention_days)
@@ -681,6 +696,63 @@ async def retention_loop() -> None:
         await asyncio.sleep(3600)
 
 
+async def sqlite_backup_loop() -> None:
+    settings = get_settings()
+    db_url = settings.database_url or ""
+    is_sqlite = db_url.startswith("sqlite:") or db_url.startswith("sqlite+aiosqlite:")
+    is_memory = ":memory:" in db_url
+    if not (is_sqlite and not is_memory and settings.storage_backend == "telegram"):
+        log.info("backup.skipped", db_url=db_url, backend=settings.storage_backend)
+        return
+
+    import tempfile
+
+    from sqlalchemy import text
+    SQLITE_BACKUP_INTERVAL_SECONDS = 6 * 3600
+
+    while True:
+        try:
+            fd, tmp_path = tempfile.mkstemp(suffix="-backup.db")
+            os.close(fd)
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+
+            try:
+                # 1. VACUUM INTO
+                from packages.db.session import engine
+                async with engine.connect() as conn:
+                    safe_path = tmp_path.replace("'", "''")
+                    await conn.execute(text(f"VACUUM INTO '{safe_path}'"))
+
+                if not os.path.isfile(tmp_path):
+                    log.error("backup.failed", error="Vacuum completed but file not found")
+                    continue
+
+                size = os.path.getsize(tmp_path)
+                if size > 18 * 1024 * 1024:
+                    log.warning("backup.too_large", size_bytes=size)
+                    continue
+
+                # 2. Upload
+                storage = get_storage(settings)
+                from datetime import datetime
+                dt_str = datetime.now().strftime("%Y%m%d-%H%M")
+                backup_key = f"backups/streamkeeper-{dt_str}.db"
+
+                await storage.upload_file(tmp_path, backup_key, "application/octet-stream")
+                log.info("backup.success", key=backup_key, size_bytes=size)
+            finally:
+                if os.path.exists(tmp_path):
+                    try:
+                        os.remove(tmp_path)
+                    except OSError:
+                        pass
+        except Exception as exc:  # noqa: BLE001
+            log.error("backup.loop_error", err=str(exc))
+
+        await asyncio.sleep(SQLITE_BACKUP_INTERVAL_SECONDS)
+
+
 async def storage_upload_complete(storage: object, base: str) -> bool:
     if not getattr(storage, "supports_local_path", True) and hasattr(storage, "client"):
         async with session_scope() as session:
@@ -707,6 +779,36 @@ async def telegram_reconcile_loop() -> None:
 
     while True:
         try:
+            # Reconcile finalize_session
+            async with session_scope() as session:
+                stmt_ses = (
+                    select(RecordingSession.id)
+                    .outerjoin(RecordingFile, RecordingFile.session_id == RecordingSession.id)
+                    .where(
+                        RecordingSession.status.in_(["pending", "claimed", "recording", "finalizing"]),
+                        RecordingFile.id.is_(None)
+                    )
+                )
+                res_ses = await session.execute(stmt_ses)
+                candidate_ids = [row[0] for row in res_ses.all()]
+
+            requeue_ids = []
+            storage = get_storage(settings)
+            for sid in candidate_ids:
+                if await storage_upload_complete(storage, str(sid)):
+                    requeue_ids.append(sid)
+
+            if requeue_ids:
+                from apps.worker.queue import finalize_queue
+                enqueued_count = 0
+                for sid in requeue_ids:
+                    pushed = await finalize_queue.put_unique("finalize", str(sid))
+                    if pushed:
+                        enqueued_count += 1
+                        log.info("reconcile.requeued_finalize", session_id=str(sid))
+                if enqueued_count > 0:
+                    log.info("reconcile.requeued_finalize_summary", count=enqueued_count)
+
             storage = get_storage(settings)
 
             async with session_scope() as session:
