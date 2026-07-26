@@ -18,7 +18,7 @@ from sqlalchemy import select
 
 from apps.api.auth import hash_api_key
 from packages.core.logging import get_logger
-from packages.db.models import RecordingSession, Target, User, UserTarget
+from packages.db.models import RecordingFile, RecordingSession, Target, User, UserTarget
 from packages.db.session import session_scope
 
 log = get_logger("api.events")
@@ -77,6 +77,29 @@ async def _snapshot(user_id: UUID):
             .limit(_RECENT_SESSION_LIMIT)
         )
         return (await session.execute(stmt)).all()
+
+
+async def _deleting_snapshot(user_id: UUID):
+    """Recordings currently in 'deleting' state belonging to this user."""
+    async with session_scope() as session:
+        stmt = (
+            select(
+                RecordingFile.id,
+                RecordingFile.delete_progress_done,
+                RecordingFile.delete_progress_total,
+                RecordingFile.state,
+                RecordingFile.delete_error,
+            )
+            .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+            .join(Target, Target.id == RecordingSession.target_id)
+            .join(UserTarget, UserTarget.target_id == Target.id)
+            .where(
+                UserTarget.user_id == user_id,
+                RecordingFile.state == "deleting",
+            )
+        )
+        return (await session.execute(stmt)).all()
+
 
 
 class SSEBroadcaster:
@@ -297,6 +320,64 @@ class SSEBroadcaster:
                             transitions.append({"type": "target.went_live", "target_id": str(tid)})
                         for tid in state["live_targets"] - new_live:
                             transitions.append({"type": "target.went_offline", "target_id": str(tid)})
+
+                    # Track recordings being deleted
+                    try:
+                        deleting_rows = await _deleting_snapshot(user_id)
+                    except Exception as exc:  # noqa: BLE001
+                        log.warning("sse.deleting_snapshot_failed", user_id=str(user_id), err=str(exc))
+                        deleting_rows = []
+
+                    last_del = state.setdefault("last_delete_progress", {})
+                    curr_deleting_ids: set[UUID] = set()
+
+                    for rec_id, done, total, st, err in deleting_rows:
+                        curr_deleting_ids.add(rec_id)
+                        active_any = True
+
+                        raw_pct = (done / total * 100.0) if total > 0 else 0.0
+                        percent = round(min(max(raw_pct, 0.0), 100.0), 1)
+
+                        curr_key = (done, total, st)
+                        if last_del.get(rec_id) != curr_key:
+                            last_del[rec_id] = curr_key
+                            progress.append(
+                                {
+                                    "type": "recording.delete_progress",
+                                    "recording_id": str(rec_id),
+                                    "done": done,
+                                    "total": total,
+                                    "percent": percent,
+                                    "state": st,
+                                }
+                            )
+
+                    prev_deleting_ids = set(last_del.keys())
+                    finished_deleting = prev_deleting_ids - curr_deleting_ids
+
+                    for finished_id in finished_deleting:
+                        last_del.pop(finished_id, None)
+
+                        async with session_scope() as session:
+                            r = (
+                                await session.execute(
+                                    select(RecordingFile).where(RecordingFile.id == finished_id)
+                                )
+                            ).scalar_one_or_none()
+                            final_st = r.state if r else "deleted"
+                            err_msg = r.delete_error if r else None
+
+                        progress.append(
+                            {
+                                "type": "recording.delete_progress",
+                                "recording_id": str(finished_id),
+                                "done": 0,
+                                "total": 0,
+                                "percent": 100.0 if final_st == "deleted" else 0.0,
+                                "state": final_st,
+                                "error": err_msg,
+                            }
+                        )
 
                     state["live_targets"] = new_live
                     state["session_status"] = new_status
