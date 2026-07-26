@@ -28,6 +28,7 @@ export function RecordingCard({
     : undefined
   const activeDeleteProgress = deleteProgressMap[recording.id]
   const activeExportProgress = exportProgressMap[recording.id]
+  const isExporting = Boolean(activeExportProgress && (activeExportProgress.state === "queued" || activeExportProgress.state === "running"))
   const isDeleting = recording.state === "deleting" || Boolean(activeDeleteProgress)
 
   const deletePercent = activeDeleteProgress
@@ -67,7 +68,7 @@ export function RecordingCard({
             <span className="truncate text-sm font-medium">{formatDateTime(recording.created_at)}</span>
             {isDeleting ? (
               <Badge variant="error">Đang xóa</Badge>
-            ) : activeExportProgress ? (
+            ) : isExporting ? (
               <Badge variant="secondary">Đang export</Badge>
             ) : (
               <Badge variant="secondary">{recording.format?.toUpperCase()}</Badge>
@@ -87,14 +88,14 @@ export function RecordingCard({
                 customLabel="Đang xóa bản ghi..."
               />
             </div>
-          ) : activeExportProgress ? (
+          ) : isExporting ? (
             <div className="pt-2" onClick={(e) => e.stopPropagation()}>
               <UploadProgressBar
-                percent={activeExportProgress.percent}
+                percent={activeExportProgress?.percent ?? 0}
                 phase="exporting"
                 customLabel={
-                  activeExportProgress.queuePosition > 0
-                    ? `Đang chờ export (vị trí #${activeExportProgress.queuePosition})`
+                  (activeExportProgress?.queuePosition ?? 0) > 0
+                    ? `Đang chờ export (vị trí #${activeExportProgress?.queuePosition})`
                     : undefined
                 }
               />

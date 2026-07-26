@@ -179,6 +179,7 @@ class SSEBroadcaster:
         log.info("sse.broadcaster.started")
         try:
             while self._subscribers:
+                export_jobs.fail_stalled()
                 export_jobs.purge_expired()
                 active_any = False
                 active_users = set(self._subscribers.values())

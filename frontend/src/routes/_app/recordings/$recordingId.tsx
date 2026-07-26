@@ -46,6 +46,7 @@ function RecordingDetailPage() {
 
   const exportProgressMap = useExportProgressStore((s) => s.progressByRecording)
   const activeExportProgress = exportProgressMap[recordingId]
+  const isExporting = Boolean(activeExportProgress && (activeExportProgress.state === "queued" || activeExportProgress.state === "running"))
 
   const recording = useGetRecording(recordingId)
   const isDeleting = recording.data?.state === "deleting" || Boolean(activeDeleteProgress)
@@ -140,7 +141,7 @@ function RecordingDetailPage() {
       ) : recording.data ? (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <div className="lg:col-span-2">
-            {mediaUrl && !isDeleting && !activeExportProgress ? (
+            {mediaUrl && !isDeleting && !isExporting ? (
               <Suspense fallback={<Skeleton className="aspect-video w-full rounded-xl" />}>
                 <VideoPlayer src={mediaUrl} mediaKind={mediaKind} title={`Recording ${recording.data.id}`} />
               </Suspense>
@@ -153,14 +154,14 @@ function RecordingDetailPage() {
                   className="max-w-md"
                 />
               </div>
-            ) : activeExportProgress ? (
+            ) : isExporting ? (
               <div className="flex aspect-video w-full flex-col items-center justify-center rounded-xl border border-border bg-muted/40 p-6 text-center space-y-4">
                 <UploadProgressBar
-                  percent={activeExportProgress.percent}
+                  percent={activeExportProgress?.percent ?? 0}
                   phase="exporting"
                   customLabel={
-                    activeExportProgress.queuePosition > 0
-                      ? `Đang chờ export (vị trí #${activeExportProgress.queuePosition})`
+                    (activeExportProgress?.queuePosition ?? 0) > 0
+                      ? `Đang chờ export (vị trí #${activeExportProgress?.queuePosition})`
                       : undefined
                   }
                   className="max-w-md"

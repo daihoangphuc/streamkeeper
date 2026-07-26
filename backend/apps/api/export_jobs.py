@@ -12,6 +12,7 @@ log = get_logger("api.export_jobs")
 
 EXPORT_JOB_TTL_SECONDS = 900          # job record sống 15 phút sau khi xong
 EXPORT_CACHE_TTL_SECONDS = 900        # file mp4 đã remux được giữ lại 15 phút
+EXPORT_JOB_MAX_RUNTIME_SECONDS = 3600
 
 @dataclass
 class ExportJob:
@@ -121,10 +122,23 @@ class ExportJobRegistry:
             if j.user_id == user_id and not self._is_expired(j, now)
         ]
 
+    def fail_stalled(self) -> list[str]:
+        """Đánh dấu failed các job queued/running quá EXPORT_JOB_MAX_RUNTIME_SECONDS."""
+        now = time.monotonic()
+        stalled_ids = []
+        for job_id, job in list(self.jobs.items()):
+            if job.state in ("queued", "running") and (now - job.updated_at) > EXPORT_JOB_MAX_RUNTIME_SECONDS:
+                job.state = "failed"
+                job.error = "export timed out"
+                job.updated_at = now
+                log.warning("export.job_stalled", job_id=job_id, error="export timed out")
+                stalled_ids.append(job_id)
+        return stalled_ids
+
     def purge_expired(self) -> list[str]:
         now = time.monotonic()
         to_delete = []
-        for job_id, job in self.jobs.items():
+        for job_id, job in list(self.jobs.items()):
             if self._is_expired(job, now):
                 to_delete.append(job_id)
 

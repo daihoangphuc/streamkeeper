@@ -8,6 +8,7 @@ import { useUploadProgressStore } from "./uploadProgress"
 
 import { useDeleteProgressStore } from "./deleteProgress"
 import { useExportProgressStore } from "./exportProgress"
+import { getExportJob } from "@/features/recordings/hooks"
 
 /*
  * Real-time integration, implemented per the spec's §6 pattern, with two
@@ -161,6 +162,16 @@ export function useEventStream() {
               error: null,
             })
             invalidatePath("/recordings")
+
+            getExportJob(payload.job_id).then((jobDetail) => {
+              if (jobDetail.download_url) {
+                window.location.href = jobDetail.download_url
+              }
+            }).catch((err) => {
+              console.error("Failed to fetch export job details", err)
+            }).finally(() => {
+              useExportProgressStore.getState().removeExportProgress(payload.recording_id)
+            })
           } else if (payload.state === "failed") {
             useExportProgressStore.getState().removeExportProgress(payload.recording_id)
             toast.error(payload.error || "Export thất bại")

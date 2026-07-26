@@ -521,3 +521,36 @@ async def test_backup_loop_returns_immediately_for_memory_db(monkeypatch) -> Non
 
     # sqlite_backup_loop() should check that it's :memory: database and return immediately.
     await asyncio.wait_for(sqlite_backup_loop(), timeout=1.0)
+
+
+def test_fail_stalled_marks_long_running_job_failed() -> None:
+    from apps.api.export_jobs import ExportJobRegistry, EXPORT_JOB_MAX_RUNTIME_SECONDS
+    import time
+
+    registry = ExportJobRegistry()
+    job = registry.create(uuid4(), uuid4(), 100.0)
+
+    # Giả lập running quá 1 giờ
+    now = time.monotonic()
+    job.state = "running"
+    job.updated_at = now - (EXPORT_JOB_MAX_RUNTIME_SECONDS + 10)
+
+    stalled_ids = registry.fail_stalled()
+
+    assert job.job_id in stalled_ids
+    assert job.state == "failed"
+    assert job.error == "export timed out"
+
+
+def test_fail_stalled_ignores_fresh_job() -> None:
+    from apps.api.export_jobs import ExportJobRegistry
+
+    registry = ExportJobRegistry()
+    job = registry.create(uuid4(), uuid4(), 100.0)
+    job.state = "running"
+
+    stalled_ids = registry.fail_stalled()
+
+    assert job.job_id not in stalled_ids
+    assert job.state == "running"
+    assert job.error is None
