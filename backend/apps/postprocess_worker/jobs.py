@@ -814,7 +814,7 @@ async def telegram_reconcile_loop() -> None:
             # Reconcile finalize_session
             cutoff = datetime.now(UTC) - timedelta(seconds=settings.recorder_orphan_stale_seconds)
             async with session_scope() as session:
-                from sqlalchemy import or_, and_
+                from sqlalchemy import and_, or_
                 stmt_ses = (
                     select(
                         RecordingSession.id,

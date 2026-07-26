@@ -174,3 +174,33 @@ class ExportJobRegistry:
         return candidates[0]
 
 export_jobs = ExportJobRegistry()
+
+
+def cleanup_orphan_export_dirs() -> int:
+    """Xóa mọi thư mục sk-export-* trong tempdir không thuộc job nào đang sống. Trả về số thư mục đã xóa."""
+    import tempfile
+    temp_dir = tempfile.gettempdir()
+
+    # Lấy danh sách các thư mục cha của các job đang sống (những job có file_path)
+    active_export_dirs = set()
+    for job in export_jobs.jobs.values():
+        if job.file_path:
+            parent_dir = os.path.abspath(os.path.dirname(job.file_path))
+            active_export_dirs.add(parent_dir)
+
+    deleted_count = 0
+    try:
+        for name in os.listdir(temp_dir):
+            if name.startswith("sk-export-"):
+                full_path = os.path.abspath(os.path.join(temp_dir, name))
+                if os.path.isdir(full_path):
+                    if full_path not in active_export_dirs:
+                        try:
+                            shutil.rmtree(full_path)
+                            deleted_count += 1
+                        except OSError as e:
+                            log.error("export.orphan_cleanup_failed", path=full_path, error=str(e))
+    except Exception as e:
+        log.error("export.orphan_cleanup_error", error=str(e))
+
+    return deleted_count

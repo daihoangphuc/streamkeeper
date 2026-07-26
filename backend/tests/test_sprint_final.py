@@ -257,7 +257,8 @@ async def test_healthz_ok_with_zero_users_returns_200() -> None:
     await _setup_db()
     async with session_scope() as session:
         from sqlalchemy import delete
-        from packages.db.models import UserTarget, User
+
+        from packages.db.models import User, UserTarget
         await session.execute(delete(UserTarget))
         await session.execute(delete(User))
         await session.commit()
@@ -524,8 +525,9 @@ async def test_backup_loop_returns_immediately_for_memory_db(monkeypatch) -> Non
 
 
 def test_fail_stalled_marks_long_running_job_failed() -> None:
-    from apps.api.export_jobs import ExportJobRegistry, EXPORT_JOB_MAX_RUNTIME_SECONDS
     import time
+
+    from apps.api.export_jobs import EXPORT_JOB_MAX_RUNTIME_SECONDS, ExportJobRegistry
 
     registry = ExportJobRegistry()
     job = registry.create(uuid4(), uuid4(), 100.0)
@@ -554,3 +556,58 @@ def test_fail_stalled_ignores_fresh_job() -> None:
     assert job.job_id not in stalled_ids
     assert job.state == "running"
     assert job.error is None
+
+
+def test_cleanup_orphan_export_dirs(monkeypatch, tmp_path) -> None:
+    import os
+
+    from apps.api.export_jobs import ExportJob, cleanup_orphan_export_dirs, export_jobs
+
+    # Mock tempdir
+    monkeypatch.setattr("tempfile.gettempdir", lambda: str(tmp_path))
+
+    # Tạo các thư mục
+    dir_a = tmp_path / "sk-export-a"
+    dir_b = tmp_path / "sk-export-b"
+    dir_other = tmp_path / "other"
+
+    dir_a.mkdir()
+    dir_b.mkdir()
+    dir_other.mkdir()
+
+    # Tạo 1 file trong từng thư mục
+    (dir_a / "export.mp4").write_text("dummy")
+    (dir_b / "export.mp4").write_text("dummy")
+    (dir_other / "data.txt").write_text("dummy")
+
+    # Thêm 1 job đang running tương ứng với dir_a
+    job_id = "job123"
+    job = ExportJob(
+        job_id=job_id,
+        recording_id=uuid4(),
+        user_id=uuid4(),
+        state="running",
+        percent=10.0,
+        out_time_seconds=5.0,
+        duration_seconds=50.0,
+        file_path=os.path.abspath(str(dir_a / "export.mp4")),
+        file_size_bytes=100,
+        error=None,
+        created_at=123.0,
+        updated_at=123.0
+    )
+
+    # Lưu jobs cũ để khôi phục
+    old_jobs = export_jobs.jobs
+    export_jobs.jobs = {job_id: job}
+
+    try:
+        deleted = cleanup_orphan_export_dirs()
+
+        assert deleted == 1
+        assert dir_a.exists()
+        assert (dir_a / "export.mp4").exists()
+        assert not dir_b.exists()
+        assert dir_other.exists()
+    finally:
+        export_jobs.jobs = old_jobs
