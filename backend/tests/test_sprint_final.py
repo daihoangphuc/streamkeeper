@@ -673,3 +673,59 @@ def test_sqlite_path_from_url_extra_cases() -> None:
     assert _sqlite_path_from_url("sqlite+aiosqlite://") == ""
 
 
+def test_alembic_head_revision_matches_versions_dir() -> None:
+    from apps.bootstrap import _alembic_head_revision
+    assert _alembic_head_revision() == "0010"
+
+
+def test_stamp_alembic_head_if_empty_inserts_head(tmp_path) -> None:
+    import sqlalchemy
+
+    from apps.bootstrap import _stamp_alembic_head_if_empty
+
+    db_file = tmp_path / "t.db"
+    engine = sqlalchemy.create_engine(f"sqlite:///{db_file}")
+    with engine.begin() as conn:
+        res = _stamp_alembic_head_if_empty(conn)
+        assert res == "0010"
+
+        rows = conn.execute(sqlalchemy.text("SELECT version_num FROM alembic_version")).fetchall()
+        assert len(rows) == 1
+        assert rows[0][0] == "0010"
+
+
+def test_stamp_alembic_head_if_empty_is_idempotent(tmp_path) -> None:
+    import sqlalchemy
+
+    from apps.bootstrap import _stamp_alembic_head_if_empty
+
+    db_file = tmp_path / "t.db"
+    engine = sqlalchemy.create_engine(f"sqlite:///{db_file}")
+    with engine.begin() as conn:
+        conn.execute(
+            sqlalchemy.text(
+                "CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL, CONSTRAINT alembic_version_pkc PRIMARY KEY (version_num))"
+            )
+        )
+        conn.execute(
+            sqlalchemy.text("INSERT INTO alembic_version (version_num) VALUES (:rev)"),
+            {"rev": "0008"}
+        )
+
+        res = _stamp_alembic_head_if_empty(conn)
+        assert res is None
+
+        rows = conn.execute(sqlalchemy.text("SELECT version_num FROM alembic_version")).fetchall()
+        assert len(rows) == 1
+        assert rows[0][0] == "0008"
+
+
+def test_alembic_head_revision_is_str() -> None:
+    from apps.bootstrap import _alembic_head_revision
+    res = _alembic_head_revision()
+    assert isinstance(res, str)
+    assert len(res) > 0
+
+
+
+
