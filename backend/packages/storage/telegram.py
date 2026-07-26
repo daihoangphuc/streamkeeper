@@ -330,19 +330,65 @@ class TelegramStorage(SignedUrlMixin):
                         TelegramObject.state != "deleted",
                     )
                     res = await session.execute(stmt)
-                    objects = res.scalars().all()
+                    objects_to_delete = res.scalars().all()
 
-                    for obj in objects:
-                        c_path = self._get_cache_path(obj.storage_key)
-                        if os.path.exists(c_path):
-                            try:
-                                await asyncio.to_thread(os.remove, c_path)
-                            except Exception:
-                                pass
+                    file_ids = {o.file_id for o in objects_to_delete if o.file_id}
+                    total_ref_counts = {}
+                    if file_ids:
+                        stmt_counts = select(TelegramObject.file_id, func.count(TelegramObject.id)).where(
+                            TelegramObject.file_id.in_(list(file_ids)),
+                            TelegramObject.state != "deleted"
+                        ).group_by(TelegramObject.file_id)
+                        res_counts = await session.execute(stmt_counts)
+                        total_ref_counts = dict(res_counts.all())
 
-                        await self._delete_remote_if_orphaned(session, obj)
-                        obj.state = "deleted"
-                        session.add(obj)
+                for obj in objects_to_delete:
+                    c_path = self._get_cache_path(obj.storage_key)
+                    if os.path.exists(c_path):
+                        try:
+                            await asyncio.to_thread(os.remove, c_path)
+                        except Exception:
+                            pass
+
+                local_counts = {}
+                for o in objects_to_delete:
+                    if o.file_id:
+                        local_counts[o.file_id] = local_counts.get(o.file_id, 0) + 1
+
+                orphans_by_chat = {}
+                non_orphan_ids = []
+
+                for o in objects_to_delete:
+                    if o.file_id:
+                        db_ref = total_ref_counts.get(o.file_id, 0)
+                        loc_ref = local_counts.get(o.file_id, 0)
+                        if db_ref - loc_ref == 0:
+                            if o.chat_id and o.message_id:
+                                orphans_by_chat.setdefault(o.chat_id, []).append(o)
+                                continue
+                    non_orphan_ids.append(o.id)
+
+                if non_orphan_ids:
+                    async with session_scope() as session:
+                        stmt_update = select(TelegramObject).where(TelegramObject.id.in_(non_orphan_ids))
+                        res_update = await session.execute(stmt_update)
+                        for o in res_update.scalars().all():
+                            o.state = "deleted"
+                            session.add(o)
+
+                for chat_id, orphan_list in orphans_by_chat.items():
+                    chunks = [orphan_list[i:i + 100] for i in range(0, len(orphan_list), 100)]
+                    for chunk in chunks:
+                        msg_ids = [o.message_id for o in chunk]
+                        await self.client.delete_messages(chat_id, msg_ids)
+
+                        chunk_ids = [o.id for o in chunk]
+                        async with session_scope() as session:
+                            stmt_update = select(TelegramObject).where(TelegramObject.id.in_(chunk_ids))
+                            res_update = await session.execute(stmt_update)
+                            for o in res_update.scalars().all():
+                                o.state = "deleted"
+                                session.add(o)
             else:
                 async with session_scope() as session:
                     stmt = select(TelegramObject).where(

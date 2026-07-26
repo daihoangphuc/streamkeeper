@@ -74,3 +74,132 @@ async def test_telegram_delete_deduplicated_orphaned():
     # Clean up schema
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_telegram_delete_bulk_chunks():
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    settings = Settings(
+        telegram_bot_token="123456:ABC-DEF",
+        telegram_chat_id="-1001234567890",
+        telegram_api_base="https://api.telegram.org",
+    )
+    storage = TelegramStorage(settings)
+
+    async with session_scope() as session:
+        for i in range(250):
+            obj = TelegramObject(
+                storage_key=f"session_bulk/seg_{i:05d}.ts",
+                file_id=f"file_id_{i}",
+                message_id=2000 + i,
+                chat_id="-1001234567890",
+                size_bytes=100,
+                sha256=f"sha_{i}",
+                content_type="video/mp2t",
+                state="uploaded",
+            )
+            session.add(obj)
+
+    storage.client.delete_messages = AsyncMock(return_value={})
+
+    await storage.delete("session_bulk/index.m3u8")
+
+    assert storage.client.delete_messages.call_count == 3
+
+    calls = storage.client.delete_messages.call_args_list
+    assert len(calls[0][0][1]) == 100
+    assert len(calls[1][0][1]) == 100
+    assert len(calls[2][0][1]) == 50
+
+    async with session_scope() as session:
+        from sqlalchemy import select
+        res = await session.execute(select(TelegramObject).where(TelegramObject.storage_key.like("session_bulk/%")))
+        for o in res.scalars().all():
+            assert o.state == "deleted"
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_telegram_client_delete_messages_fallback():
+    from unittest.mock import MagicMock
+    settings = Settings(
+        telegram_bot_token="123456:ABC-DEF",
+        telegram_chat_id="-1001234567890",
+        telegram_api_base="https://api.telegram.org",
+    )
+    from packages.storage.telegram_client import TelegramClient
+    client = TelegramClient(settings)
+
+    call_count = 0
+    async def mock_request(method, url_path, **kwargs):
+        nonlocal call_count
+        call_count += 1
+        if "deleteMessages" in url_path:
+            if call_count == 1:
+                mock_resp = MagicMock()
+                mock_resp.json = MagicMock(return_value={"ok": True})
+                return mock_resp
+            else:
+                mock_resp = MagicMock()
+                mock_resp.status_code = 400
+                mock_resp.json = MagicMock(return_value={"ok": False, "description": "Bad Request: message to delete not found"})
+                import httpx
+                raise httpx.HTTPStatusError("Bad Request", request=MagicMock(), response=mock_resp)
+        elif "deleteMessage" in url_path:
+            mock_resp = MagicMock()
+            mock_resp.json = MagicMock(return_value={"ok": True})
+            return mock_resp
+
+    client._request_with_retry = mock_request
+
+    results = await client.delete_messages("-1001234567890", list(range(1, 151)))
+
+    assert len(results) == 150
+    for i in range(1, 101):
+        assert results[i] is True
+    for i in range(101, 151):
+        assert results[i] is True
+
+
+@pytest.mark.asyncio
+async def test_telegram_delete_multiple_chats():
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    settings = Settings(
+        telegram_bot_token="123456:ABC-DEF",
+        telegram_chat_id="-1001234567890",
+        telegram_api_base="https://api.telegram.org",
+    )
+    storage = TelegramStorage(settings)
+
+    async with session_scope() as session:
+        for i in range(5):
+            obj = TelegramObject(
+                storage_key=f"session_multichat/seg_{i:05d}.ts",
+                file_id=f"file_id_{i}",
+                message_id=3000 + i,
+                chat_id="-1001234567890" if i % 2 == 0 else "-2001234567890",
+                size_bytes=100,
+                sha256=f"sha_{i}",
+                content_type="video/mp2t",
+                state="uploaded",
+            )
+            session.add(obj)
+
+    storage.client.delete_messages = AsyncMock(return_value={})
+
+    await storage.delete("session_multichat/index.m3u8")
+
+    assert storage.client.delete_messages.call_count == 2
+
+    calls = storage.client.delete_messages.call_args_list
+    chat_ids = {call[0][0] for call in calls}
+    assert chat_ids == {"-1001234567890", "-2001234567890"}
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)

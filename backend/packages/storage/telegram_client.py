@@ -6,6 +6,7 @@ import os
 from typing import AsyncIterator
 
 import httpx
+
 from packages.core.logging import get_logger
 from packages.core.settings import Settings
 
@@ -33,6 +34,10 @@ class TelegramClient:
         # Rate limiter for sendDocument (roughly 1 msg/s)
         self._rate_limiter = asyncio.Lock()
         self._last_upload_time = 0.0
+
+        # deleteMessages method support state
+        self._delete_messages_supported = True
+        self._delete_messages_warned = False
 
     def _mask(self, val: str) -> str:
         if not val:
@@ -252,6 +257,77 @@ class TelegramClient:
             )
             result = response.json()
             return bool(result.get("ok"))
+        except httpx.HTTPStatusError as e:
+            try:
+                resp_json = e.response.json()
+                desc = resp_json.get("description", "").lower()
+                if "message to delete not found" in desc or "message can't be deleted" in desc:
+                    return True
+            except Exception:
+                pass
+            log.warning("telegram.delete_message_failed", chat_id=chat_id, message_id=message_id, error=str(e))
+            return False
         except Exception as e:
             log.warning("telegram.delete_message_failed", chat_id=chat_id, message_id=message_id, error=str(e))
             return False
+
+    async def delete_messages(
+        self, chat_id: int | str, message_ids: list[int]
+    ) -> dict[int, bool]:
+        results = {}
+        if not message_ids:
+            return results
+
+        if not self._delete_messages_supported:
+            for msg_id in message_ids:
+                results[msg_id] = await self.delete_message(chat_id, msg_id)
+            return results
+
+        chunks = [message_ids[i:i + 100] for i in range(0, len(message_ids), 100)]
+        for chunk in chunks:
+            try:
+                response = await self._request_with_retry(
+                    "POST",
+                    f"/bot{self._token}/deleteMessages",
+                    json={"chat_id": chat_id, "message_ids": chunk},
+                )
+                res_json = response.json()
+                if res_json.get("ok"):
+                    for msg_id in chunk:
+                        results[msg_id] = True
+                else:
+                    desc = res_json.get("description", "")
+                    if "method not found" in desc.lower() or "not found" in desc.lower() or response.status_code == 404:
+                        if not self._delete_messages_warned:
+                            log.warning("telegram.delete_messages_not_supported", desc=desc)
+                            self._delete_messages_warned = True
+                        self._delete_messages_supported = False
+                        for msg_id in chunk:
+                            results[msg_id] = await self.delete_message(chat_id, msg_id)
+                    else:
+                        for msg_id in chunk:
+                            results[msg_id] = await self.delete_message(chat_id, msg_id)
+            except Exception as e:
+                desc = str(e)
+                is_not_found = False
+                if isinstance(e, httpx.HTTPStatusError):
+                    if e.response.status_code == 404:
+                        is_not_found = True
+                    try:
+                        resp_data = e.response.json()
+                        desc = resp_data.get("description", desc)
+                        if "method not found" in desc.lower() or "not found" in desc.lower():
+                            is_not_found = True
+                    except Exception:
+                        pass
+
+                if is_not_found:
+                    if not self._delete_messages_warned:
+                        log.warning("telegram.delete_messages_not_supported", error=desc)
+                        self._delete_messages_warned = True
+                    self._delete_messages_supported = False
+
+                for msg_id in chunk:
+                    results[msg_id] = await self.delete_message(chat_id, msg_id)
+
+        return results
