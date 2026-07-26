@@ -26,6 +26,13 @@ router = APIRouter(prefix="/api/v1/events", tags=["events"])
 _ACTIVE_STATES = ("pending", "claimed", "recording", "finalizing")
 _RECENT_SESSION_LIMIT = 300
 
+DROPPABLE_EVENT_TYPES = frozenset({
+    "session.progress",
+    "session.upload_progress",
+    "recording.delete_progress",
+    "recording.export_progress",
+})
+
 
 def _utcnow() -> datetime:
     return datetime.now(UTC)
@@ -108,17 +115,14 @@ class SSEBroadcaster:
             closed.set()
         log.warning("sse.slow_subscriber", user_id=str(user_id))
 
-    @staticmethod
-    def _is_progress(event: str) -> bool:
-        return '"type": "session.progress"' in event
-
-    def _enqueue(self, q: asyncio.Queue, event: str, user_id: UUID) -> None:
+    def _enqueue(self, q: asyncio.Queue, event: str, event_type: str, user_id: UUID) -> None:
         """Enqueue event if queue has room. Drop progress or disconnect subscriber if full."""
         try:
             q.put_nowait(event)
             return
         except asyncio.QueueFull:
-            if self._is_progress(event):
+            if event_type in DROPPABLE_EVENT_TYPES:
+                log.debug("sse.event_dropped", user_id=str(user_id), event_type=event_type)
                 return
             self._disconnect_slow_subscriber(q, user_id)
 
@@ -206,12 +210,12 @@ class SSEBroadcaster:
                     state["session_status"] = new_status
                     state["seeded"] = True
 
-                    events_to_send = [_sse(e) for e in (transitions + progress)]
+                    events_to_send = [(e["type"], _sse(e)) for e in (transitions + progress)]
                     if events_to_send:
                         for q, uid in list(self._subscribers.items()):
                             if uid == user_id:
-                                for ev in events_to_send:
-                                    self._enqueue(q, ev, user_id)
+                                for etype, ev in events_to_send:
+                                    self._enqueue(q, ev, etype, uid)
 
                 # Send keep-alive to all connected subscribers
                 keep_alive = ": keep-alive\n\n"

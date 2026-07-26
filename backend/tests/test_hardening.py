@@ -160,7 +160,7 @@ async def test_sse_progress_dropped_when_full() -> None:
 
     # Extra progress event should be dropped silently
     extra_progress = _sse({"type": "session.progress", "n": 999})
-    broadcaster._enqueue(queue, extra_progress, user_id)
+    broadcaster._enqueue(queue, extra_progress, "session.progress", user_id)
     assert not broadcaster.close_event(queue).is_set()
     assert queue.full()
     broadcaster.unsubscribe(queue)
@@ -179,8 +179,8 @@ async def test_sse_lifecycle_event_closes_slow_subscriber() -> None:
         slow_q.put_nowait(_sse({"type": "session.progress", "n": i}))
 
     lifecycle = _sse({"type": "session.completed", "session_id": "s1"})
-    broadcaster._enqueue(slow_q, lifecycle, user_id)
-    broadcaster._enqueue(healthy_q, lifecycle, user_id)
+    broadcaster._enqueue(slow_q, lifecycle, "session.completed", user_id)
+    broadcaster._enqueue(healthy_q, lifecycle, "session.completed", user_id)
 
     assert broadcaster.close_event(slow_q).is_set()
     assert not broadcaster.close_event(healthy_q).is_set()
