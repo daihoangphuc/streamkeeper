@@ -62,21 +62,81 @@ docker compose -f docker/docker-compose.sqlite.yml up -d --build api  # rebuild 
 
 ## Local development (without Docker)
 
-Backend:
+### 1. Cấu hình biến môi trường (Environment Variables)
+
+Sao chép file cấu hình mẫu ở cả hai thư mục:
+
+```bash
+cp backend/.env.example backend/.env
+cp frontend/.env.example frontend/.env
+```
+
+### 2. Thiết lập Backend
+
+Yêu cầu Python 3.13+. Chạy các lệnh sau để tạo môi trường ảo, cài đặt thư viện, khởi tạo cơ sở dữ liệu phát triển local và chạy server:
 
 ```bash
 cd backend
+
+# Tạo và kích hoạt môi trường ảo Python
+python -m venv .venv
+# Trên Windows (PowerShell):
+.\.venv\Scripts\Activate.ps1
+# Trên Linux/macOS:
+# source .venv/bin/activate
+
+# Cài đặt các thư viện (phát triển)
 pip install -e '.[dev]'
-uvicorn apps.api.main:app --reload
+
+# Thiết lập các biến môi trường cho database SQLite local:
+# Trên Windows (PowerShell):
+$env:ENV = "development"
+$env:SECRET_KEY = "nhap-mot-key-ngau-nhien-bat-ky-vao-day"
+$env:DATABASE_URL = "sqlite+aiosqlite:///./streamkeeper.db"
+$env:STORAGE_BACKEND = "local"
+$env:REDIS_URL = ""
+
+# Trên Linux/macOS (Bash):
+# export ENV="development"
+# export SECRET_KEY="nhap-mot-key-ngau-nhien-bat-ky-vao-day"
+# export DATABASE_URL="sqlite+aiosqlite:///./streamkeeper.db"
+# export STORAGE_BACKEND="local"
+# export REDIS_URL=""
+
+# Khởi tạo cơ sở dữ liệu SQLite
+python -m apps.bootstrap init-sqlite
+
+# Tạo tài khoản người dùng đầu tiên (lưu lại API Key được in ra để đăng nhập)
+python -m apps.bootstrap create-user admin@example.com
+
+# Khởi chạy server FastAPI
+uvicorn apps.api.main:app --reload --port 9000
 ```
 
-Frontend:
+### 3. Thiết lập Frontend
+
+Cài đặt thư viện Node, tạo API Client từ đặc tả openapi, sinh TanStack Routes và chạy server phát triển:
 
 ```bash
 cd frontend
+
+# Cài đặt các npm packages
 npm install
-npm run dev        # http://localhost:5173, proxies /api to the backend
+
+# Sinh mã nguồn API client dựa trên đặc tả openapi.json (Quan trọng)
+npm run generate:api
+
+# Sinh cấu trúc routes (Quan trọng)
+npm run routes:gen
+
+# Kiểm tra kiểu dữ liệu TypeScript (Tùy chọn)
+npm run typecheck
+
+# Khởi chạy development server (Vite)
+npm run dev
 ```
+
+*Lưu ý: Mặc định Vite dev server cấu hình proxy chuyển tiếp `/api` đến backend tại `http://localhost:9000` (được định nghĩa trong `vite.config.ts`).*
 
 ## CI/CD & Deploy (Production VPS)
 
