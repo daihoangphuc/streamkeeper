@@ -666,3 +666,10 @@ async def test_run_one_backup_aborts_when_db_file_missing(monkeypatch) -> None:
 
     assert called is False
 
+
+def test_sqlite_path_from_url_extra_cases() -> None:
+    from apps.postprocess_worker.jobs import _sqlite_path_from_url
+    assert _sqlite_path_from_url("") is None
+    assert _sqlite_path_from_url("sqlite+aiosqlite://") == ""
+
+
