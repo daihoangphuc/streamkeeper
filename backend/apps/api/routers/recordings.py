@@ -113,7 +113,10 @@ def _owned_stmt(user: User):
         .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
         .join(Target, Target.id == RecordingSession.target_id)
         .join(UserTarget, UserTarget.target_id == Target.id)
-        .where(UserTarget.user_id == user.id)
+        .where(
+            UserTarget.user_id == user.id,
+            RecordingFile.state != "deleted",
+        )
     )
 
 
@@ -377,15 +380,39 @@ async def thumbnail_recording(
     return RedirectResponse(url, status_code=302)
 
 
-@router.delete("/{recording_id}")
+@router.delete("/{recording_id}", status_code=202)
 async def delete_recording(
     recording_id: UUID,
     request: Request,
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
+    from apps.worker.queue import finalize_queue
+
     row = await _owned_recording(session, user, recording_id, request.state.lang)
-    await get_storage().delete(row.storage_key, row.thumbnail_key or "")
-    await session.delete(row)
+
+    if row.state == "deleting":
+        return {"detail": "deletion_accepted", "recording_id": str(recording_id)}
+
+    if finalize_queue.full():
+        raise HTTPException(
+            status_code=503,
+            detail=t("error.queue_full", request.state.lang) if hasattr(request.state, "lang") else "Queue full",
+        )
+
+    row.state = "deleting"
+    row.delete_progress_done = 0
+    row.delete_error = None
+    session.add(row)
     await session.commit()
-    return {"detail": "deleted"}
+
+    try:
+        await finalize_queue.put_unique("delete_recording", str(row.id))
+    except Exception as exc:
+        row.state = "active"
+        session.add(row)
+        await session.commit()
+        raise HTTPException(status_code=503, detail="Failed to enqueue delete job") from exc
+
+    return {"detail": "deletion_accepted", "recording_id": str(recording_id)}
+

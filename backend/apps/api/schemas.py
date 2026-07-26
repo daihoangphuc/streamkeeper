@@ -88,6 +88,10 @@ class RecordingOut(BaseModel):
     audio_codec: str | None = None
     format: str
     storage_tier: str
+    state: str = "active"
+    delete_progress_done: int = 0
+    delete_progress_total: int = 0
+    delete_error: str | None = None
     created_at: datetime
 
     @classmethod
@@ -105,6 +109,10 @@ class RecordingOut(BaseModel):
             audio_codec=f.audio_codec,
             format=f.format,
             storage_tier=get_settings().storage_backend,
+            state=getattr(f, "state", "active"),
+            delete_progress_done=getattr(f, "delete_progress_done", 0),
+            delete_progress_total=getattr(f, "delete_progress_total", 0),
+            delete_error=getattr(f, "delete_error", None),
             created_at=f.created_at,
         )
 
