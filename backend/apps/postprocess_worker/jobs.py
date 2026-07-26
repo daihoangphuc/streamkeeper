@@ -11,7 +11,7 @@ import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, update, or_
 
 from apps.postprocess_worker.notify import dispatch_event
 from packages.core.domain import EventType
@@ -467,58 +467,95 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
         last_written_time = time.monotonic()
         first_error: str | None = None
 
-        if tg_objects:
-            chunk_size = 20
-            for i in range(0, len(tg_objects), chunk_size):
-                chunk = tg_objects[i : i + chunk_size]
-                chunk_keys = [k for _, k in chunk]
-                chunk_ids = [obj_id for obj_id, _ in chunk]
-                chunk_exc: Exception | None = None
-                try:
-                    await storage.delete(*chunk_keys)
-                except Exception as exc:  # noqa: BLE001
-                    chunk_exc = exc
+        if rec_format == "hls":
+            delete_task = asyncio.create_task(storage.delete(storage_key))
+            try:
+                while not delete_task.done():
+                    await asyncio.sleep(DELETE_PROGRESS_MIN_INTERVAL)
+                    async with session_scope() as session:
+                        conds = []
+                        if prefix:
+                            conds.append(TelegramObject.storage_key.like(f"{prefix}/%"))
+                        if thumbnail_key:
+                            conds.append(TelegramObject.storage_key == thumbnail_key)
 
-                if chunk_exc is not None:
-                    if first_error is None:
-                        first_error = str(chunk_exc)
-                    failed_count += len(chunk)
+                        if conds:
+                            stmt_cnt = select(func.count(TelegramObject.id)).where(
+                                or_(*conds),
+                                TelegramObject.state == "deleted"
+                            )
+                            done_count = (await session.execute(stmt_cnt)).scalar() or 0
+                        else:
+                            done_count = 0
+
+                    if done_count - last_written_done >= DELETE_PROGRESS_MIN_DELTA:
+                        async with session_scope() as session:
+                            r = (await session.execute(
+                                select(RecordingFile).where(RecordingFile.id == rec_uuid)
+                            )).scalar_one_or_none()
+                            if r:
+                                r.delete_progress_done = done_count
+                                session.add(r)
+                        last_written_done = done_count
+            except Exception as exc:  # noqa: BLE001
+                if first_error is None:
+                    first_error = str(exc)
+
+            try:
+                await delete_task
+            except Exception as exc:  # noqa: BLE001
+                if first_error is None:
+                    first_error = str(exc)
+
+            async with session_scope() as session:
+                conds = []
+                if prefix:
+                    conds.append(TelegramObject.storage_key.like(f"{prefix}/%"))
+                if thumbnail_key:
+                    conds.append(TelegramObject.storage_key == thumbnail_key)
+
+                if conds:
+                    stmt_objs = select(TelegramObject).where(or_(*conds))
+                    res_objs = (await session.execute(stmt_objs)).scalars().all()
+                    
+                    failed_count = 0
+                    done_count = 0
+                    for o in res_objs:
+                        if o.state != "deleted":
+                            failed_count += 1
+                            if first_error is None and o.last_error:
+                                first_error = o.last_error
+                        else:
+                            done_count += 1
                 else:
-                    async with session_scope() as session:
-                        stmt_res = select(TelegramObject).where(TelegramObject.storage_key.in_(chunk_keys))
-                        res_objs = (await session.execute(stmt_res)).scalars().all()
-                        for o in res_objs:
-                            if o.last_error or o.state != "deleted":
-                                failed_count += 1
-                                if first_error is None and o.last_error:
-                                    first_error = o.last_error
-                            else:
-                                done_count += 1
-
-                now = time.monotonic()
-                if (
-                    (done_count - last_written_done >= DELETE_PROGRESS_MIN_DELTA)
-                    or (now - last_written_time >= DELETE_PROGRESS_MIN_INTERVAL)
-                    or (done_count + failed_count == total_objects)
-                ):
-                    async with session_scope() as session:
-                        r = (await session.execute(
-                            select(RecordingFile).where(RecordingFile.id == rec_uuid)
-                        )).scalar_one_or_none()
-                        if r:
-                            r.delete_progress_done = done_count
-                            session.add(r)
-                    last_written_done = done_count
-                    last_written_time = now
+                    done_count = total_objects
         else:
             keys_to_delete = [k for k in (storage_key, thumbnail_key) if k]
             if keys_to_delete:
                 try:
                     await storage.delete(*keys_to_delete)
-                    done_count = total_objects
                 except Exception as exc:  # noqa: BLE001
-                    first_error = str(exc)
-                    failed_count = total_objects
+                    if first_error is None:
+                        first_error = str(exc)
+
+                async with session_scope() as session:
+                    stmt_objs = select(TelegramObject).where(TelegramObject.storage_key.in_(keys_to_delete))
+                    res_objs = (await session.execute(stmt_objs)).scalars().all()
+                    
+                    failed_count = 0
+                    done_count = 0
+                    for o in res_objs:
+                        if o.state != "deleted":
+                            failed_count += 1
+                            if first_error is None and o.last_error:
+                                first_error = o.last_error
+                        else:
+                            done_count += 1
+                    
+                    found_keys = {o.storage_key for o in res_objs}
+                    for k in keys_to_delete:
+                        if k not in found_keys:
+                            done_count += 1
             else:
                 done_count = total_objects
 
