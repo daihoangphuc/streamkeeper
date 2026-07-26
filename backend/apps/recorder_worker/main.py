@@ -107,7 +107,7 @@ async def _fail_session(session_id, message: str) -> None:
         await session.execute(
             update(RecordingSession)
             .where(RecordingSession.id == session_id)
-            .values(status="failed", error_message=message[:500], ended_at=_now())
+            .values(status="failed", phase="failed", error_message=message[:500], ended_at=_now())
         )
 
 
@@ -124,7 +124,7 @@ async def _heartbeat_loop(session_id, interval: int) -> None:
 
 async def _enqueue_finalize(settings, session_id) -> None:
     from apps.worker.queue import finalize_queue
-    await finalize_queue.put_unique(str(session_id))
+    await finalize_queue.put_unique("finalize", str(session_id))
 
 
 async def _supervise_segment(proc, adapter, resolved, stop_check=None) -> tuple[bool, bool]:
@@ -349,11 +349,31 @@ async def run_session(registry, settings, session_id) -> None:
                 "TIKTOK_COOKIE_SESSION and/or TIKTOK_PROXY_POOL_URL)",
             )
             return
+        try:
+            async with session_scope() as session:
+                await session.execute(
+                    update(RecordingSession)
+                    .where(RecordingSession.id == session_id)
+                    .values(phase="closing")
+                )
+        except Exception as exc:  # noqa: BLE001
+            log.warning("recorder.set_phase_closing_failed", session_id=str(session_id), err=str(exc))
         await _set_status(session_id, "finalizing", ended=True)
         await _enqueue_finalize(settings, session_id)
     except asyncio.CancelledError:
         log.info("session.cancelled", session_id=str(session_id), parts=written)
         if written > 0:
+            try:
+                async def _set_phase_closing():
+                    async with session_scope() as session:
+                        await session.execute(
+                            update(RecordingSession)
+                            .where(RecordingSession.id == session_id)
+                            .values(phase="closing")
+                        )
+                await asyncio.shield(_set_phase_closing())
+            except Exception as exc:  # noqa: BLE001
+                log.warning("recorder.set_phase_closing_failed", session_id=str(session_id), err=str(exc))
             try:
                 await asyncio.shield(_set_status(session_id, "finalizing", ended=True))
             except Exception as exc:  # noqa: BLE001

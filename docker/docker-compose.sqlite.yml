@@ -1,4 +1,4 @@
-name: streamkeeper-sqlite
+name: streamkeeper
 
 services:
   sqlite-bootstrap:

@@ -28,6 +28,13 @@ is_prod = settings.env == "production"
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    try:
+        from apps.api.export_jobs import cleanup_orphan_export_dirs
+        count = cleanup_orphan_export_dirs()
+        log.info("export.orphan_cleanup", deleted_count=count)
+    except OSError as exc:
+        log.error("export.orphan_cleanup_failed", error=str(exc))
+
     yield
     # Tắt êm: hủy background task SSE broadcaster khi app shutdown
     await events.broadcaster.shutdown()

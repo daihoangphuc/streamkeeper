@@ -45,3 +45,34 @@ export const exportUrlRecording = (recordingId: string) =>
     url: `/api/v1/recordings/${recordingId}/export-url`,
     method: "GET",
   })
+
+export interface ExportJobCreateResponse {
+  job_id: string
+  state: string
+  percent: number
+  queue_position: number
+  cached: boolean
+}
+
+export const createExportJob = (recordingId: string) =>
+  customInstance<ExportJobCreateResponse>({
+    url: `/api/v1/recordings/${recordingId}/export-jobs`,
+    method: "POST",
+  })
+
+export interface ExportJobResponse {
+  job_id: string
+  state: string
+  percent: number
+  queue_position: number
+  out_time_seconds: number
+  duration_seconds: number | null
+  error?: string | null
+  download_url?: string | null
+}
+
+export const getExportJob = (jobId: string) =>
+  customInstance<ExportJobResponse>({
+    url: `/api/v1/recordings/export-jobs/${jobId}`,
+    method: "GET",
+  })

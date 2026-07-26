@@ -2,7 +2,10 @@ import { lazy, Suspense, useState } from "react"
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router"
 import { ArrowLeft, Download, Trash2 } from "lucide-react"
 import { useQueryClient } from "@tanstack/react-query"
-import { useGetRecording, useDeleteRecording, usePlaybackRecording, downloadRecording, exportUrlRecording } from "@/features/recordings/hooks"
+import { useGetRecording, useDeleteRecording, usePlaybackRecording, downloadRecording, createExportJob, getExportJob } from "@/features/recordings/hooks"
+import { useDeleteProgressStore } from "@/features/realtime/deleteProgress"
+import { useExportProgressStore } from "@/features/realtime/exportProgress"
+import { UploadProgressBar } from "@/components/shared/UploadProgressBar"
 import { pathPredicate } from "@/lib/query"
 import { toast } from "@/components/ui/sonner"
 import { ErrorState } from "@/components/shared/states"
@@ -10,6 +13,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { formatBytes, formatDateTime, formatDuration } from "@/lib/format"
+import { extractApiErrorMessage } from "@/lib/errors"
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -37,7 +41,21 @@ function RecordingDetailPage() {
   const queryClient = useQueryClient()
   const [confirmOpen, setConfirmOpen] = useState(false)
 
+  const deleteProgressMap = useDeleteProgressStore((s) => s.progressByRecording)
+  const activeDeleteProgress = deleteProgressMap[recordingId]
+
+  const exportProgressMap = useExportProgressStore((s) => s.progressByRecording)
+  const activeExportProgress = exportProgressMap[recordingId]
+  const isExporting = Boolean(activeExportProgress && (activeExportProgress.state === "queued" || activeExportProgress.state === "running"))
+
   const recording = useGetRecording(recordingId)
+  const isDeleting = recording.data?.state === "deleting" || Boolean(activeDeleteProgress)
+  const deletePercent = activeDeleteProgress
+    ? activeDeleteProgress.percent
+    : (recording.data?.delete_progress_total ?? 0) > 0
+      ? Math.round(((recording.data?.delete_progress_done ?? 0) / (recording.data?.delete_progress_total ?? 1)) * 100)
+      : 0
+
   // /playback returns the signed URL plus the media kind. For HLS that URL is a
   // prefix-signed manifest, which also authorizes its segments.
   const media = usePlaybackRecording(recordingId)
@@ -48,22 +66,57 @@ function RecordingDetailPage() {
     mutation: {
       onSuccess: () => {
         queryClient.invalidateQueries({ predicate: pathPredicate("/recordings") })
-        toast.success("Recording deleted")
+        toast.info("Đã tiếp nhận yêu cầu xóa bản ghi")
         navigate({ to: "/recordings" })
       },
-      onError: (e: unknown) => toast.error((e as Error)?.message ?? "Delete failed"),
+      onError: (e: unknown) => {
+        useDeleteProgressStore.getState().removeDeleteProgress(recordingId)
+        const errMsg = extractApiErrorMessage(e, "Yêu cầu xóa thất bại")
+        toast.error(errMsg)
+      },
     },
   })
 
+  const doConfirmDelete = () => {
+    setConfirmOpen(false)
+    useDeleteProgressStore.getState().setDeleteProgress({
+      recording_id: recordingId,
+      done: 0,
+      total: 1,
+      percent: 0,
+      state: "deleting",
+    })
+    remove.mutate({ recordingId })
+  }
+
   const onDownload = async () => {
-    // Segmented recordings have no single file: /export remuxes them into one
-    // MP4 while streaming, so it is a plain navigation, not a fetch.
+    if (isDeleting) return
     if (mediaKind === "hls") {
       try {
-        const { url } = await exportUrlRecording(recordingId)
-        window.location.href = url
+        const res = await createExportJob(recordingId)
+        if (res.cached || res.state === "done") {
+          const jobDetail = await getExportJob(res.job_id)
+          if (jobDetail.download_url) {
+            window.location.href = jobDetail.download_url
+          }
+        } else {
+          useExportProgressStore.getState().markOwnedJob(res.job_id)
+          useExportProgressStore.getState().setExportProgress({
+            jobId: res.job_id,
+            recordingId: recordingId,
+            state: res.state,
+            percent: res.percent,
+            queuePosition: res.queue_position,
+            error: null,
+          })
+          if (res.queue_position > 0) {
+            toast.info(`Đang chờ export, vị trí #${res.queue_position}`)
+          } else {
+            toast.info("Đang chuẩn bị file export...")
+          }
+        }
       } catch (e) {
-        toast.error((e as Error)?.message ?? "Could not start export")
+        toast.error(extractApiErrorMessage(e, "Không thể bắt đầu export"))
       }
       return
     }
@@ -89,10 +142,32 @@ function RecordingDetailPage() {
       ) : recording.data ? (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <div className="lg:col-span-2">
-            {mediaUrl ? (
+            {mediaUrl && !isDeleting && !isExporting ? (
               <Suspense fallback={<Skeleton className="aspect-video w-full rounded-xl" />}>
                 <VideoPlayer src={mediaUrl} mediaKind={mediaKind} title={`Recording ${recording.data.id}`} />
               </Suspense>
+            ) : isDeleting ? (
+              <div className="flex aspect-video w-full flex-col items-center justify-center rounded-xl border border-border bg-muted/40 p-6 text-center space-y-4">
+                <UploadProgressBar
+                  percent={deletePercent}
+                  phase="deleting"
+                  customLabel="Đang tiến hành xóa toàn bộ tệp bản ghi trên hệ thống..."
+                  className="max-w-md"
+                />
+              </div>
+            ) : isExporting ? (
+              <div className="flex aspect-video w-full flex-col items-center justify-center rounded-xl border border-border bg-muted/40 p-6 text-center space-y-4">
+                <UploadProgressBar
+                  percent={activeExportProgress?.percent ?? 0}
+                  phase="exporting"
+                  customLabel={
+                    (activeExportProgress?.queuePosition ?? 0) > 0
+                      ? `Đang chờ export (vị trí #${activeExportProgress?.queuePosition})`
+                      : undefined
+                  }
+                  className="max-w-md"
+                />
+              </div>
             ) : (
               <Skeleton className="aspect-video w-full rounded-xl" />
             )}
@@ -110,9 +185,14 @@ function RecordingDetailPage() {
                 <MetaRow label="Format" value={recording.data.format?.toUpperCase() ?? "\u2014"} />
               </CardContent>
             </Card>
+            {isDeleting ? (
+              <div className="p-3 rounded-lg bg-destructive/10 border border-destructive/20 text-xs text-destructive">
+                Bản ghi đang được xử lý xóa bất đồng bộ. Các thao tác xem và tải xuống đã bị khóa.
+              </div>
+            ) : null}
             <div className="flex flex-col gap-2 sm:flex-row">
-              <Button onClick={onDownload} className="flex-1"><Download /> Download</Button>
-              <Button variant="destructive" onClick={() => setConfirmOpen(true)}><Trash2 /> Delete</Button>
+              <Button onClick={onDownload} disabled={isDeleting} className="flex-1"><Download /> Download</Button>
+              <Button variant="destructive" disabled={isDeleting} onClick={() => setConfirmOpen(true)}><Trash2 /> Delete</Button>
             </div>
           </div>
         </div>
@@ -126,7 +206,7 @@ function RecordingDetailPage() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => { remove.mutate({ recordingId }); setConfirmOpen(false) }}>Delete</AlertDialogAction>
+            <AlertDialogAction onClick={doConfirmDelete}>Delete</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

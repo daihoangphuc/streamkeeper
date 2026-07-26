@@ -7,17 +7,19 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select
+from sqlalchemy import literal, select
 
 from apps.api.auth import hash_api_key
+from apps.api.export_jobs import export_jobs
 from packages.core.logging import get_logger
-from packages.db.models import RecordingSession, Target, User, UserTarget
+from packages.db.models import RecordingFile, RecordingSession, Target, User, UserTarget
 from packages.db.session import session_scope
 
 log = get_logger("api.events")
@@ -54,6 +56,22 @@ async def _authenticate(token: str | None) -> User | None:
 
 async def _snapshot(user_id: UUID):
     """Most-recent sessions belonging to this user's targets (bounded)."""
+    deleting_exists_sub = (
+        select(literal(1))
+        .select_from(RecordingFile)
+        .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+        .join(Target, Target.id == RecordingSession.target_id)
+        .join(UserTarget, UserTarget.target_id == Target.id)
+        .where(
+            UserTarget.user_id == user_id,
+            RecordingFile.state == "deleting",
+        )
+        .limit(1)
+        .exists()
+        .select()
+        .scalar_subquery()
+    )
+
     async with session_scope() as session:
         stmt = (
             select(
@@ -62,6 +80,13 @@ async def _snapshot(user_id: UUID):
                 RecordingSession.target_id,
                 RecordingSession.started_at,
                 RecordingSession.error_message,
+                RecordingSession.phase,
+                RecordingSession.progress_done,
+                RecordingSession.progress_total,
+                RecordingSession.progress_bytes_done,
+                RecordingSession.progress_bytes_total,
+                RecordingSession.progress_updated_at,
+                deleting_exists_sub.label("deleting_exists"),
             )
             .join(Target, Target.id == RecordingSession.target_id)
             .join(UserTarget, UserTarget.target_id == Target.id)
@@ -72,11 +97,35 @@ async def _snapshot(user_id: UUID):
         return (await session.execute(stmt)).all()
 
 
+async def _deleting_snapshot(user_id: UUID):
+    """Recordings currently in 'deleting' state belonging to this user."""
+    async with session_scope() as session:
+        stmt = (
+            select(
+                RecordingFile.id,
+                RecordingFile.delete_progress_done,
+                RecordingFile.delete_progress_total,
+                RecordingFile.state,
+                RecordingFile.delete_error,
+            )
+            .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+            .join(Target, Target.id == RecordingSession.target_id)
+            .join(UserTarget, UserTarget.target_id == Target.id)
+            .where(
+                UserTarget.user_id == user_id,
+                RecordingFile.state == "deleting",
+            )
+        )
+        return (await session.execute(stmt)).all()
+
+
+
 class SSEBroadcaster:
     def __init__(self) -> None:
         self._subscribers: dict[asyncio.Queue, UUID] = {}
         self._closed: dict[asyncio.Queue, asyncio.Event] = {}
         self._user_state: dict[UUID, dict[str, Any]] = {}
+        self._upload_start_times: dict[UUID, tuple[float, int, int]] = {}
         self._task: asyncio.Task | None = None
 
     def subscribe(self, user_id: UUID) -> asyncio.Queue:
@@ -130,8 +179,11 @@ class SSEBroadcaster:
         log.info("sse.broadcaster.started")
         try:
             while self._subscribers:
+                export_jobs.fail_stalled()
+                export_jobs.purge_expired()
                 active_any = False
                 active_users = set(self._subscribers.values())
+                active_sessions: set[UUID] = set()
 
                 for user_id in active_users:
                     try:
@@ -142,7 +194,12 @@ class SSEBroadcaster:
 
                     state = self._user_state.setdefault(
                         user_id,
-                        {"seeded": False, "live_targets": set(), "session_status": {}},
+                        {
+                            "seeded": False,
+                            "live_targets": set(),
+                            "session_status": {},
+                            "last_upload_progress": {},
+                        },
                     )
 
                     new_live: set[UUID] = set()
@@ -150,11 +207,30 @@ class SSEBroadcaster:
                     transitions: list[dict] = []
                     progress: list[dict] = []
 
-                    for sid, status, tid, started_at, err in rows:
+                    deleting_exists = False
+                    for row in rows:
+                        (
+                            sid,
+                            status,
+                            tid,
+                            started_at,
+                            err,
+                            phase,
+                            done,
+                            total,
+                            bytes_done,
+                            bytes_total,
+                            updated_at,
+                            del_exists,
+                        ) = row
+                        if del_exists:
+                            deleting_exists = True
                         new_status[sid] = status
                         if status in _ACTIVE_STATES:
                             new_live.add(tid)
+                            active_sessions.add(sid)
                             active_any = True
+
                         if status == "recording" and started_at is not None:
                             # SQLite tra ve datetime khong co tzinfo; Postgres thi co.
                             # Khong chuan hoa se loi: can't subtract offset-naive
@@ -169,6 +245,70 @@ class SSEBroadcaster:
                                     "duration_seconds": max(duration, 0),
                                 }
                             )
+
+                        if status in _ACTIVE_STATES and (phase is not None or total > 0):
+                            if bytes_total > 0:
+                                raw_pct = (bytes_done / bytes_total) * 100
+                            elif total > 0:
+                                raw_pct = (done / total) * 100
+                            else:
+                                raw_pct = 0.0
+                            percent = round(min(max(raw_pct, 0.0), 100.0), 1)
+
+                            eta_seconds: int | None = None
+                            if phase == "done" or (total > 0 and done == total):
+                                eta_seconds = 0
+                            else:
+                                if sid not in self._upload_start_times:
+                                    self._upload_start_times[sid] = (
+                                        time.monotonic(),
+                                        bytes_done,
+                                        done,
+                                    )
+                                start_t, base_bytes, base_done = self._upload_start_times[sid]
+                                elapsed = time.monotonic() - start_t
+
+                                if bytes_total > 0:
+                                    delta_bytes = bytes_done - base_bytes
+                                    if elapsed >= 1.0 and delta_bytes > 0:
+                                        speed = delta_bytes / elapsed
+                                        rem_bytes = max(0, bytes_total - bytes_done)
+                                        eta_seconds = (
+                                            int(round(rem_bytes / speed)) if speed > 0 else None
+                                        )
+                                elif total > 0:
+                                    delta_seg = done - base_done
+                                    if elapsed >= 1.0 and delta_seg > 0:
+                                        speed = delta_seg / elapsed
+                                        rem_seg = max(0, total - done)
+                                        eta_seconds = (
+                                            int(round(rem_seg / speed)) if speed > 0 else None
+                                        )
+
+                            curr_progress_key = (phase or "uploading", done, bytes_done)
+                            prev_progress_key = state.get("last_upload_progress", {}).get(sid)
+                            if curr_progress_key != prev_progress_key:
+                                state.setdefault("last_upload_progress", {})[sid] = (
+                                    curr_progress_key
+                                )
+                                progress.append(
+                                    {
+                                        "type": "session.upload_progress",
+                                        "session_id": str(sid),
+                                        "target_id": str(tid),
+                                        "phase": phase or "uploading",
+                                        "done": done,
+                                        "total": total,
+                                        "bytes_done": bytes_done,
+                                        "bytes_total": bytes_total,
+                                        "percent": percent,
+                                        "eta_seconds": eta_seconds,
+                                    }
+                                )
+                        elif status not in _ACTIVE_STATES or phase in ("done", "failed"):
+                            self._upload_start_times.pop(sid, None)
+                            state.get("last_upload_progress", {}).pop(sid, None)
+
                         if state["seeded"]:
                             prev = state["session_status"].get(sid)
                             if prev != status:
@@ -206,6 +346,115 @@ class SSEBroadcaster:
                         for tid in state["live_targets"] - new_live:
                             transitions.append({"type": "target.went_offline", "target_id": str(tid)})
 
+                    last_del = state.setdefault("last_delete_progress", {})
+                    should_check_deleting = deleting_exists or bool(last_del)
+                    deleting_rows = []
+                    if should_check_deleting:
+                        try:
+                            deleting_rows = await _deleting_snapshot(user_id)
+                        except Exception as exc:  # noqa: BLE001
+                            log.warning("sse.deleting_snapshot_failed", user_id=str(user_id), err=str(exc))
+                            deleting_rows = []
+
+                    curr_deleting_ids: set[UUID] = set()
+
+                    for rec_id, done, total, st, err in deleting_rows:
+                        curr_deleting_ids.add(rec_id)
+                        active_any = True
+
+                        raw_pct = (done / total * 100.0) if total > 0 else 0.0
+                        percent = round(min(max(raw_pct, 0.0), 100.0), 1)
+
+                        curr_key = (done, total, st)
+                        if last_del.get(rec_id) != curr_key:
+                            last_del[rec_id] = curr_key
+                            progress.append(
+                                {
+                                    "type": "recording.delete_progress",
+                                    "recording_id": str(rec_id),
+                                    "done": done,
+                                    "total": total,
+                                    "percent": percent,
+                                    "state": st,
+                                }
+                            )
+
+                    prev_deleting_ids = set(last_del.keys())
+                    finished_deleting = prev_deleting_ids - curr_deleting_ids
+
+                    if finished_deleting:
+                        async with session_scope() as session:
+                            stmt = select(
+                                RecordingFile.id,
+                                RecordingFile.state,
+                                RecordingFile.delete_error,
+                            ).where(RecordingFile.id.in_(list(finished_deleting)))
+                            res = await session.execute(stmt)
+                            db_rows = {row[0]: (row[1], row[2]) for row in res.all()}
+
+                        for finished_id in finished_deleting:
+                            last_del.pop(finished_id, None)
+                            final_st, err_msg = db_rows.get(finished_id, ("deleted", None))
+
+                            percent = 100.0 if final_st == "deleted" else 0.0
+                            progress.append(
+                                {
+                                    "type": "recording.delete_progress",
+                                    "recording_id": str(finished_id),
+                                    "done": 0,
+                                    "total": 0,
+                                    "percent": percent,
+                                    "state": final_st,
+                                    "error": err_msg if final_st == "active" else None,
+                                }
+                            )
+
+                    # Export progress
+                    last_export = state.setdefault("last_export_progress", {})
+                    current_jobs = export_jobs.jobs_for_user(user_id)
+                    curr_job_ids = set()
+
+                    for job in current_jobs:
+                        curr_job_ids.add(job.job_id)
+                        if job.state in ("queued", "running"):
+                            active_any = True
+
+                        qpos = export_jobs.queue_position(job.job_id)
+                        job.queue_position_snapshot = qpos
+
+                        curr_key = (job.state, round(job.percent, 1), qpos, str(job.recording_id))
+                        prev_val = last_export.get(job.job_id)
+                        if prev_val is None or prev_val[:3] != curr_key[:3]:
+                            last_export[job.job_id] = curr_key
+                            progress.append(
+                                {
+                                    "type": "recording.export_progress",
+                                    "job_id": job.job_id,
+                                    "recording_id": str(job.recording_id),
+                                    "state": job.state,
+                                    "percent": job.percent,
+                                    "queue_position": qpos,
+                                    "error": job.error,
+                                }
+                            )
+
+                    prev_job_ids = set(last_export.keys())
+                    expired_job_ids = prev_job_ids - curr_job_ids
+                    for expired_id in expired_job_ids:
+                        prev_val = last_export.pop(expired_id, None)
+                        if prev_val:
+                            progress.append(
+                                {
+                                    "type": "recording.export_progress",
+                                    "job_id": expired_id,
+                                    "recording_id": prev_val[3],
+                                    "state": "expired",
+                                    "percent": 0.0,
+                                    "queue_position": 0,
+                                    "error": None,
+                                }
+                            )
+
                     state["live_targets"] = new_live
                     state["session_status"] = new_status
                     state["seeded"] = True
@@ -216,6 +465,18 @@ class SSEBroadcaster:
                             if uid == user_id:
                                 for etype, ev in events_to_send:
                                     self._enqueue(q, ev, etype, uid)
+
+                # Clean up stale session tracking state across cycles
+                self._upload_start_times = {
+                    k: v for k, v in self._upload_start_times.items() if k in active_sessions
+                }
+                for u_state in self._user_state.values():
+                    if "last_upload_progress" in u_state:
+                        u_state["last_upload_progress"] = {
+                            k: v
+                            for k, v in u_state["last_upload_progress"].items()
+                            if k in active_sessions
+                        }
 
                 # Send keep-alive to all connected subscribers
                 keep_alive = ": keep-alive\n\n"

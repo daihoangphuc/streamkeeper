@@ -36,6 +36,7 @@ def test_database_url_must_exist_before_engine_creation() -> None:
     assert _database_url_or_error("sqlite+aiosqlite:////tmp/app.db").startswith("sqlite+")
 
 
+# đặc tả đổi từ blocking sang non-blocking ở Sprint 3B.5.
 @pytest.mark.asyncio
 async def test_finalize_queue_reserves_atomically_and_rolls_back_cancelled_put() -> None:
     queue = FinalizeQueue(maxsize=1)
@@ -45,13 +46,13 @@ async def test_finalize_queue_reserves_atomically_and_rolls_back_cancelled_put()
     queue.ack("same")
     queue.task_done()
 
+    # queue maxsize=1, đã đầy
     await queue.put_unique("occupied")
-    blocked = asyncio.create_task(queue.put_unique("cancelled"))
-    await asyncio.sleep(0)
-    blocked.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await blocked
-    assert "cancelled" not in queue._queued
+    res = await asyncio.wait_for(queue.put_unique("rejected"), timeout=0.05)
+    assert res is False
+    assert ("finalize", "rejected") not in queue._queued
+    assert queue.qsize() == 1
+
 
 
 # --- LOCAL STORAGE TESTS ---
@@ -457,7 +458,7 @@ async def test_recorder_shutdown_full_queue_orphan_recovery(tmp_path: Path, monk
     # Startup orphan recovery re-enqueues the finalizing session
     enqueue_calls = []
     real_mock_queue = AsyncMock()
-    real_mock_queue.put_unique.side_effect = lambda sid: enqueue_calls.append(sid)
+    real_mock_queue.put_unique.side_effect = lambda *args: enqueue_calls.append(args[-1])
     monkeypatch.setattr("apps.worker.queue.finalize_queue", real_mock_queue)
 
     await recorder_main.recover_orphans(settings)

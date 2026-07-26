@@ -6,19 +6,24 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
+import sqlite3
+import tempfile
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, or_, select, update
 
 from apps.postprocess_worker.notify import dispatch_event
+from apps.worker.queue import finalize_queue
 from packages.core.domain import EventType
 from packages.core.logging import get_logger
 from packages.core.metrics import postprocess_duration_seconds, recordings_finished_total
 from packages.core.settings import get_settings
-from packages.db.models import RecordingFile, RecordingSession, Target, TelegramObject
+from packages.db.models import Platform, RecordingFile, RecordingSession, Target, TelegramObject
 from packages.db.session import session_scope
 from packages.storage import get_storage
 
@@ -66,8 +71,38 @@ async def _fail(session_id, message: str) -> None:
         await session.execute(
             update(RecordingSession)
             .where(RecordingSession.id == session_id)
-            .values(status="failed", error_message=message[:500])
+            .values(status="failed", phase="failed", error_message=message[:500])
         )
+
+
+_PROGRESS_SEGMENT_STRIDE = 5
+_PROGRESS_MIN_INTERVAL_SECONDS = 2.0
+
+
+async def _update_progress(
+    session_id: uuid.UUID,
+    phase: str,
+    done: int,
+    total: int,
+    bytes_done: int,
+    bytes_total: int,
+) -> None:
+    try:
+        async with session_scope() as session:
+            await session.execute(
+                update(RecordingSession)
+                .where(RecordingSession.id == session_id)
+                .values(
+                    phase=phase,
+                    progress_done=done,
+                    progress_total=total,
+                    progress_bytes_done=bytes_done,
+                    progress_bytes_total=bytes_total,
+                    progress_updated_at=datetime.now(UTC),
+                )
+            )
+    except Exception as exc:  # noqa: BLE001
+        log.warning("finalize.update_progress_failed", session_id=str(session_id), err=str(exc))
 
 
 # --- HLS finalize helpers (Phase A) ----------------------------------------
@@ -76,8 +111,6 @@ def _hls_segments(sdir: str) -> list[str]:
     """Finished segment filenames, sorted. `.tmp` files (ffmpeg still writing)
     are excluded by the strict name match.
     """
-    import re
-
     pattern = re.compile(r"^seg_(\d{5})\.ts$")
     try:
         entries = os.listdir(sdir)
@@ -224,8 +257,37 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             # crash-resumable and it must log progress, otherwise an operator
             # watching the logs concludes the worker has hung.
             total = len(segments)
+            bytes_done = 0
+            last_written_done = 0
+            last_written_time = time.monotonic()
+
+            await _update_progress(
+                session_id, "uploading", 0, total, 0, total_bytes
+            )
+
             for index, name in enumerate(segments, start=1):
-                await storage.upload_file(os.path.join(sdir, name), f"{base}/{name}", "video/mp2t")
+                seg_path = os.path.join(sdir, name)
+                seg_size = os.path.getsize(seg_path) if os.path.exists(seg_path) else 0
+                await storage.upload_file(seg_path, f"{base}/{name}", "video/mp2t")
+                bytes_done += seg_size
+                now = time.monotonic()
+
+                if (
+                    (index - last_written_done >= _PROGRESS_SEGMENT_STRIDE)
+                    or (now - last_written_time >= _PROGRESS_MIN_INTERVAL_SECONDS)
+                    or (index == total)
+                ):
+                    await _update_progress(
+                        session_id,
+                        "uploading",
+                        index,
+                        total,
+                        bytes_done,
+                        total_bytes,
+                    )
+                    last_written_done = index
+                    last_written_time = now
+
                 if index % 25 == 0 or index == total:
                     log.info(
                         "finalize.upload_progress",
@@ -236,6 +298,9 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             # The playlist goes LAST on purpose: its presence is what makes the
             # recording discoverable, so publishing it before every segment is
             # stored would expose a manifest with 404-ing segments.
+            await _update_progress(
+                session_id, "finalizing", total, total, total_bytes, total_bytes
+            )
             await storage.upload_file(playlist, video_key, "application/vnd.apple.mpegurl")
             if thumb_ok:
                 await storage.upload_file(thumb, thumb_key, "image/jpeg")
@@ -264,6 +329,7 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             thumb_ok = os.path.exists(thumb)
 
             video_key = f"{base}/final.mp4"
+            await _update_progress(session_id, "finalizing", 0, 1, 0, os.path.getsize(final_mp4) if os.path.exists(final_mp4) else 0)
             upload = await storage.upload_file(final_mp4, video_key, "video/mp4")
             if thumb_ok:
                 await storage.upload_file(thumb, thumb_key, "image/jpeg")
@@ -271,6 +337,7 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             media_format = "mp4"
             segment_count = 0
             size_bytes = upload.size_bytes
+            await _update_progress(session_id, "finalizing", 1, 1, size_bytes, size_bytes)
 
         async with session_scope() as session:
             session.add(
@@ -290,7 +357,15 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             await session.execute(
                 update(RecordingSession)
                 .where(RecordingSession.id == session_id)
-                .values(status="completed")
+                .values(
+                    status="completed",
+                    phase="done",
+                    progress_done=segment_count if media_format == "hls" else 1,
+                    progress_total=segment_count if media_format == "hls" else 1,
+                    progress_bytes_done=size_bytes,
+                    progress_bytes_total=size_bytes,
+                    progress_updated_at=datetime.now(UTC),
+                )
             )
 
         recordings_finished_total.labels(platform=platform_code, result="completed").inc()
@@ -328,39 +403,288 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
         postprocess_duration_seconds.observe(time.monotonic() - started)
 
 
+DELETE_PROGRESS_MIN_DELTA = 5
+DELETE_PROGRESS_MIN_INTERVAL = 2.0
+SQLITE_BACKUP_INTERVAL_SECONDS = 6 * 3600
+
+
+async def delete_recording_objects(recording_id: UUID | str) -> None:
+    rec_uuid = UUID(str(recording_id)) if isinstance(recording_id, str) else recording_id
+    try:
+        # Step 1: Read recording row & build target objects list in short DB session
+        async with session_scope() as session:
+            row = (
+                await session.execute(select(RecordingFile).where(RecordingFile.id == rec_uuid))
+            ).scalar_one_or_none()
+            if row is None:
+                log.info("delete_recording.not_found", recording_id=str(rec_uuid))
+                return
+            if row.state == "deleted":
+                log.info("delete_recording.already_deleted", recording_id=str(rec_uuid))
+                return
+
+            storage_key = row.storage_key
+            thumbnail_key = row.thumbnail_key
+            rec_format = row.format
+
+            prefix = storage_key.rsplit("/", 1)[0] if rec_format == "hls" and "/" in storage_key else None
+            tg_objects: list[tuple[UUID, str]] = []
+            if prefix and rec_format == "hls":
+                stmt_tg = select(TelegramObject.id, TelegramObject.storage_key).where(
+                    TelegramObject.storage_key.like(f"{prefix}/%"),
+                    TelegramObject.state != "deleted",
+                )
+                res_tg = await session.execute(stmt_tg)
+                tg_objects = list(res_tg.all())
+                if thumbnail_key and not any(k == thumbnail_key for _, k in tg_objects):
+                    stmt_thumb = select(TelegramObject.id, TelegramObject.storage_key).where(
+                        TelegramObject.storage_key == thumbnail_key,
+                        TelegramObject.state != "deleted",
+                    )
+                    res_thumb = await session.execute(stmt_thumb)
+                    tg_objects.extend(list(res_thumb.all()))
+            else:
+                stmt_tg = select(TelegramObject.id, TelegramObject.storage_key).where(
+                    TelegramObject.storage_key.in_([k for k in (storage_key, thumbnail_key) if k]),
+                    TelegramObject.state != "deleted",
+                )
+                res_tg = await session.execute(stmt_tg)
+                tg_objects = list(res_tg.all())
+
+            target_ids: list[UUID] = [row[0] for row in tg_objects]
+            if target_ids:
+                total_objects = len(target_ids)
+            else:
+                keys_to_delete = [k for k in (storage_key, thumbnail_key) if k]
+                total_objects = len(keys_to_delete) if keys_to_delete else 1
+
+            row.delete_progress_total = total_objects
+            row.delete_progress_done = 0
+            row.delete_error = None
+            session.add(row)
+
+        # Step 2: Delete objects without holding DB session
+        settings = get_settings()
+        storage = get_storage(settings)
+
+        done_count = 0
+        failed_count = 0
+        last_written_done = 0
+        first_error: str | None = None
+
+        if rec_format == "hls":
+            delete_task = asyncio.create_task(storage.delete(storage_key))
+            try:
+                if target_ids:
+                    while not delete_task.done():
+                        done_set, _ = await asyncio.wait({delete_task}, timeout=DELETE_PROGRESS_MIN_INTERVAL)
+                        if done_set:
+                            break
+                        async with session_scope() as session:
+                            done_count = 0
+                            chunk_size = 500
+                            for i in range(0, len(target_ids), chunk_size):
+                                chunk = target_ids[i : i + chunk_size]
+                                stmt_cnt = select(func.count(TelegramObject.id)).where(
+                                    TelegramObject.id.in_(chunk),
+                                    TelegramObject.state == "deleted"
+                                )
+                                done_count += (await session.execute(stmt_cnt)).scalar() or 0
+
+                        if done_count - last_written_done >= DELETE_PROGRESS_MIN_DELTA:
+                            async with session_scope() as session:
+                                r = (await session.execute(
+                                    select(RecordingFile).where(RecordingFile.id == rec_uuid)
+                                )).scalar_one_or_none()
+                                if r:
+                                    r.delete_progress_done = done_count
+                                    session.add(r)
+                            last_written_done = done_count
+            except Exception as exc:  # noqa: BLE001
+                if first_error is None:
+                    first_error = str(exc)
+
+            try:
+                await delete_task
+            except Exception as exc:  # noqa: BLE001
+                if first_error is None:
+                    first_error = str(exc)
+
+            async with session_scope() as session:
+                if target_ids:
+                    res_objs = []
+                    chunk_size = 500
+                    for i in range(0, len(target_ids), chunk_size):
+                        chunk = target_ids[i : i + chunk_size]
+                        stmt_objs = select(TelegramObject).where(TelegramObject.id.in_(chunk))
+                        res_chunk = (await session.execute(stmt_objs)).scalars().all()
+                        res_objs.extend(res_chunk)
+
+                    failed_count = 0
+                    done_count = 0
+                    for o in res_objs:
+                        if o.state != "deleted":
+                            failed_count += 1
+                            if first_error is None and o.last_error:
+                                first_error = o.last_error
+                        else:
+                            done_count += 1
+                else:
+                    done_count = total_objects
+        else:
+            keys_to_delete = [k for k in (storage_key, thumbnail_key) if k]
+            if keys_to_delete:
+                try:
+                    await storage.delete(*keys_to_delete)
+                except Exception as exc:  # noqa: BLE001
+                    if first_error is None:
+                        first_error = str(exc)
+
+                async with session_scope() as session:
+                    stmt_objs = select(TelegramObject).where(TelegramObject.storage_key.in_(keys_to_delete))
+                    res_objs = (await session.execute(stmt_objs)).scalars().all()
+
+                    failed_count = 0
+                    done_count = 0
+                    for o in res_objs:
+                        if o.state != "deleted":
+                            failed_count += 1
+                            if first_error is None and o.last_error:
+                                first_error = o.last_error
+                        else:
+                            done_count += 1
+
+                    found_keys = {o.storage_key for o in res_objs}
+                    for k in keys_to_delete:
+                        if k not in found_keys:
+                            done_count += 1
+            else:
+                done_count = total_objects
+
+        # Step 3: Finalize recording state in short DB session
+        async with session_scope() as session:
+            r = (
+                await session.execute(select(RecordingFile).where(RecordingFile.id == rec_uuid))
+            ).scalar_one_or_none()
+            if r:
+                if failed_count > 0 or first_error is not None:
+                    err_base = first_error or "Deletion failed for some objects"
+                    full_err = f"{err_base} ({failed_count}/{total_objects} object thất bại)"
+                    r.state = "active"
+                    r.delete_error = full_err[:300]
+                    r.delete_progress_done = done_count
+                    session.add(r)
+                    log.warning(
+                        "delete_recording.partial_failure",
+                        recording_id=str(rec_uuid),
+                        error=r.delete_error,
+                    )
+                else:
+                    r.state = "deleted"
+                    r.delete_progress_done = r.delete_progress_total
+                    r.delete_error = None
+                    r.deleted_at = datetime.now(UTC)
+                    session.add(r)
+                    log.info("delete_recording.complete", recording_id=str(rec_uuid))
+
+    except Exception as exc:  # noqa: BLE001
+        log.error("delete_recording.failed", recording_id=str(rec_uuid), err=str(exc))
+        try:
+            async with session_scope() as session:
+                r = (
+                    await session.execute(select(RecordingFile).where(RecordingFile.id == rec_uuid))
+                ).scalar_one_or_none()
+                if r:
+                    r.state = "active"
+                    r.delete_error = str(exc)[:300]
+                    session.add(r)
+        except Exception:  # noqa: BLE001
+            pass
+
+
 async def retention_cleanup() -> None:
     settings = get_settings()
     cutoff = datetime.now(UTC) - timedelta(days=settings.retention_days)
-    storage = get_storage(settings)
+
+    # Session 1: Read expired active recording IDs
     async with session_scope() as session:
         rows = (
-            await session.execute(select(RecordingFile).where(RecordingFile.created_at < cutoff))
+            await session.execute(
+                select(RecordingFile.id).where(
+                    RecordingFile.created_at < cutoff,
+                    RecordingFile.state == "active",
+                )
+            )
         ).scalars().all()
-        for f in rows:
-            await storage.delete(f.storage_key, f.thumbnail_key or "")
-            await session.delete(f)
-    log.info("retention.cleanup", removed=len(rows), retention_days=settings.retention_days)
+        expired_ids = list(rows)
+
+    if not expired_ids:
+        log.info("retention.cleanup", queued=0, total_expired=0, retention_days=settings.retention_days)
+        return
+
+    # Session 2: Update state to deleting for all candidates
+    async with session_scope() as session:
+        stmt = select(RecordingFile).where(RecordingFile.id.in_(expired_ids))
+        res = await session.execute(stmt)
+        for f in res.scalars().all():
+            f.state = "deleting"
+            f.delete_progress_done = 0
+            f.delete_error = None
+            session.add(f)
+
+    # Enqueue outside DB session
+    queued_ids: list[UUID] = []
+    failed_ids: list[UUID] = []
+    for rec_id in expired_ids:
+        pushed = await finalize_queue.put_unique("delete_recording", str(rec_id))
+        if pushed:
+            queued_ids.append(rec_id)
+        else:
+            failed_ids.append(rec_id)
+
+    # Session 3: Revert failed ones back to active in a short session
+    if failed_ids:
+        async with session_scope() as session:
+            stmt = select(RecordingFile).where(RecordingFile.id.in_(failed_ids))
+            res = await session.execute(stmt)
+            for f in res.scalars().all():
+                f.state = "active"
+                session.add(f)
+
+    log.info("retention.cleanup", queued=len(queued_ids), total_expired=len(expired_ids), retention_days=settings.retention_days)
 
 
-async def postprocess_loop(queue: asyncio.Queue[str] | None = None) -> None:
+
+
+async def postprocess_loop(queue: asyncio.Queue[tuple[str, str] | str] | None = None) -> None:
     if queue is None:
-        from apps.worker.queue import finalize_queue
         queue = finalize_queue
     settings = get_settings()
     async def worker() -> None:
         while True:
-            session_id = await queue.get()
+            job = await queue.get()
+            if isinstance(job, tuple) and len(job) == 2:
+                kind, item_id = str(job[0]), str(job[1])
+            else:
+                kind, item_id = "finalize", str(job)
+
             try:
-                await finalize_session(session_id)
+                if kind == "finalize":
+                    await finalize_session(item_id)
+                elif kind == "delete_recording":
+                    await delete_recording_objects(item_id)
+                else:
+                    log.warning("postprocess.unknown_job_kind", kind=kind, item_id=item_id)
             except Exception as exc:  # noqa: BLE001
-                log.error("postprocess.worker_error", session_id=str(session_id), err=str(exc))
+                log.error("postprocess.worker_error", kind=kind, item_id=item_id, err=str(exc))
             finally:
                 if hasattr(queue, "ack"):
-                    queue.ack(session_id)
+                    queue.ack(kind, item_id)
                 queue.task_done()
 
     log.info("postprocess.loop_start")
     await asyncio.gather(*(worker() for _ in range(max(1, settings.postprocess_concurrency))))
+
 
 
 async def retention_loop() -> None:
@@ -373,9 +697,99 @@ async def retention_loop() -> None:
         await asyncio.sleep(3600)
 
 
+def _sqlite_path_from_url(url: str) -> str | None:
+    if not (url.startswith("sqlite:") or url.startswith("sqlite+aiosqlite:")):
+        return None
+    if ":memory:" in url:
+        return None
+
+    prefix_async = "sqlite+aiosqlite://"
+    prefix_sync = "sqlite://"
+    if url.startswith(prefix_async):
+        path = url[len(prefix_async):]
+    elif url.startswith(prefix_sync):
+        path = url[len(prefix_sync):]
+    else:
+        return None
+
+    if path.startswith("/"):
+        path = path[1:]
+    return path
+
+
+def _vacuum_into_sync(db_path: str, out_path: str) -> None:
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute(f"VACUUM INTO '{out_path.replace(chr(39), chr(39) * 2)}'")
+    finally:
+        conn.close()
+
+
+async def _run_one_backup(settings: object, db_path: str) -> None:
+    fd, tmp_path = tempfile.mkstemp(suffix="-backup.db")
+    os.close(fd)
+    if os.path.exists(tmp_path):
+        os.remove(tmp_path)
+
+    if not os.path.isfile(db_path):
+        log.error("backup.db_missing", path=db_path)
+        return
+
+    try:
+        # 1. VACUUM INTO via pure sqlite3
+        await asyncio.to_thread(_vacuum_into_sync, db_path, tmp_path)
+
+        if not os.path.isfile(tmp_path):
+            log.error("backup.failed", error="Vacuum completed but file not found")
+            return
+
+        size = os.path.getsize(tmp_path)
+        if size > 18 * 1024 * 1024:
+            log.warning("backup.too_large", size_bytes=size)
+            return
+
+        # 2. Upload
+        storage = get_storage(settings)
+        dt_str = datetime.now(UTC).strftime("%Y%m%d-%H%M")
+        backup_key = f"backups/streamkeeper-{dt_str}.db"
+
+        await storage.upload_file(tmp_path, backup_key, "application/octet-stream")
+        log.info("backup.success", key=backup_key, size_bytes=size)
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
+async def sqlite_backup_loop() -> None:
+    settings = get_settings()
+    db_url = settings.database_url or ""
+    db_path = _sqlite_path_from_url(db_url)
+    if not db_path or settings.storage_backend != "telegram":
+        log.info("backup.skipped", db_url=db_url, backend=settings.storage_backend)
+        return
+
+    while True:
+        try:
+            await _run_one_backup(settings, db_path)
+        except Exception as exc:  # noqa: BLE001
+            log.error("backup.loop_error", err=str(exc))
+        await asyncio.sleep(SQLITE_BACKUP_INTERVAL_SECONDS)
+
+
 async def storage_upload_complete(storage: object, base: str) -> bool:
     if not getattr(storage, "supports_local_path", True) and hasattr(storage, "client"):
         async with session_scope() as session:
+            stmt_total = select(func.count(TelegramObject.id)).where(
+                TelegramObject.storage_key.like(f"{base}/%")
+            )
+            res_total = await session.execute(stmt_total)
+            total_count = res_total.scalar() or 0
+            if total_count == 0:
+                return False
+
             stmt = select(func.count(TelegramObject.id)).where(
                 TelegramObject.storage_key.like(f"{base}/%"),
                 TelegramObject.state != "uploaded",
@@ -399,6 +813,53 @@ async def telegram_reconcile_loop() -> None:
 
     while True:
         try:
+            # Reconcile finalize_session
+            cutoff = datetime.now(UTC) - timedelta(seconds=settings.recorder_orphan_stale_seconds)
+            async with session_scope() as session:
+                stmt_ses = (
+                    select(
+                        RecordingSession.id,
+                        Platform.code,
+                        Target.external_username
+                    )
+                    .join(Target, Target.id == RecordingSession.target_id)
+                    .join(Platform, Platform.id == Target.platform_id)
+                    .outerjoin(RecordingFile, RecordingFile.session_id == RecordingSession.id)
+                    .where(
+                        RecordingFile.id.is_(None),
+                        or_(
+                            RecordingSession.status == "finalizing",
+                            and_(
+                                RecordingSession.status.in_(["claimed", "recording"]),
+                                or_(
+                                    RecordingSession.heartbeat_at.is_(None),
+                                    RecordingSession.heartbeat_at < cutoff
+                                )
+                            )
+                        )
+                    )
+                )
+                res_ses = await session.execute(stmt_ses)
+                candidate_sessions = [(row[0], row[1], row[2]) for row in res_ses.all()]
+
+            requeue_ids = []
+            storage = get_storage(settings)
+            for sid, platform_code, username in candidate_sessions:
+                base = f"{platform_code}/{username}/{sid}"
+                if await storage_upload_complete(storage, base):
+                    requeue_ids.append(sid)
+
+            if requeue_ids:
+                from apps.worker.queue import finalize_queue
+                enqueued_count = 0
+                for sid in requeue_ids:
+                    pushed = await finalize_queue.put_unique("finalize", str(sid))
+                    if pushed:
+                        enqueued_count += 1
+                        log.info("reconcile.requeued_finalize", session_id=str(sid))
+                if enqueued_count > 0:
+                    log.info("reconcile.requeued_finalize_summary", count=enqueued_count)
+
             storage = get_storage(settings)
 
             async with session_scope() as session:
