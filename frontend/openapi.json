@@ -1411,6 +1411,32 @@
             "type": "string",
             "title": "Storage Tier"
           },
+          "state": {
+            "type": "string",
+            "title": "State",
+            "default": "active"
+          },
+          "delete_progress_done": {
+            "type": "integer",
+            "title": "Delete Progress Done",
+            "default": 0
+          },
+          "delete_progress_total": {
+            "type": "integer",
+            "title": "Delete Progress Total",
+            "default": 0
+          },
+          "delete_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delete Error"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",

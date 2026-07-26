@@ -361,6 +361,8 @@ async def test_ts_segment_skips_sha256(monkeypatch, tmp_path) -> None:
 
 @pytest.mark.asyncio
 async def test_retention_cleanup_does_not_hold_session_while_enqueuing(monkeypatch) -> None:
+    from packages.core.settings import get_settings
+    settings = get_settings()
     await _setup_db()
     async with session_scope() as session:
         platform = Platform(code=f"p_{uuid4().hex[:6]}", display_name="Platform", adapter_class="dummy")
@@ -380,7 +382,7 @@ async def test_retention_cleanup_does_not_hold_session_while_enqueuing(monkeypat
             storage_key="recordings/test_ret/index.m3u8",
             format="hls",
             state="active",
-            created_at=datetime.now(UTC) - timedelta(days=10),
+            created_at=datetime.now(UTC) - timedelta(days=settings.retention_days + 1),
         )
         session.add(rec_file)
         await session.commit()
@@ -424,6 +426,8 @@ async def test_retention_cleanup_does_not_hold_session_while_enqueuing(monkeypat
 
 @pytest.mark.asyncio
 async def test_retention_reverts_to_active_when_queue_full(monkeypatch) -> None:
+    from packages.core.settings import get_settings
+    settings = get_settings()
     await _setup_db()
     async with session_scope() as session:
         platform = Platform(code=f"p_{uuid4().hex[:6]}", display_name="Platform", adapter_class="dummy")
@@ -443,7 +447,7 @@ async def test_retention_reverts_to_active_when_queue_full(monkeypatch) -> None:
             storage_key="recordings/test_ret_full/index.m3u8",
             format="hls",
             state="active",
-            created_at=datetime.now(UTC) - timedelta(days=10),
+            created_at=datetime.now(UTC) - timedelta(days=settings.retention_days + 1),
         )
         session.add(rec_file)
         await session.commit()

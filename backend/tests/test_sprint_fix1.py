@@ -265,15 +265,34 @@ async def test_key_lock_no_leak() -> None:
     key = "leak_test_key"
     assert key not in _prefetch_key_locks
 
-    async with _KeyLock(key):
-        assert key in _prefetch_key_locks
-        assert _prefetch_key_locks[key][1] == 1
+    entered_1 = asyncio.Event()
+    release_1 = asyncio.Event()
 
+    async def worker1():
         async with _KeyLock(key):
-            assert _prefetch_key_locks[key][1] == 2
+            entered_1.set()
+            await release_1.wait()
 
-        assert key in _prefetch_key_locks
-        assert _prefetch_key_locks[key][1] == 1
+    async def worker2():
+        async with _KeyLock(key):
+            pass
+
+    t1 = asyncio.create_task(worker1())
+    await entered_1.wait()
+
+    # Lúc này worker1 đang giữ lock
+    assert key in _prefetch_key_locks
+    assert _prefetch_key_locks[key][1] == 1
+
+    t2 = asyncio.create_task(worker2())
+    # Chờ một khoảng rất ngắn để worker2 thực thi __aenter__ và tăng ref count
+    await asyncio.sleep(0.01)
+
+    assert _prefetch_key_locks[key][1] == 2
+
+    # Giải phóng worker1 để nó nhả lock
+    release_1.set()
+    await asyncio.gather(t1, t2)
 
     assert key not in _prefetch_key_locks
 

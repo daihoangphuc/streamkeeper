@@ -20,3 +20,4 @@ tmp/
 !/docker/media/.gitkeep
 streamkeeper.zip
 PHASE-A-HLS-PROMPT.md
+*.db*
