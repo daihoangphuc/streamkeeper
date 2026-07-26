@@ -24,6 +24,7 @@ class TelegramClient:
         self._chat_id = settings.telegram_chat_id
         self._api_base = settings.telegram_api_base.rstrip("/")
         self._min_upload_interval = settings.telegram_min_upload_interval
+        self._min_api_interval = settings.telegram_min_api_interval
         self._max_retries = settings.telegram_max_retries
         self._request_timeout = settings.telegram_request_timeout
 
@@ -31,9 +32,10 @@ class TelegramClient:
         limits = httpx.Limits(max_connections=4, max_keepalive_connections=2)
         self._client = httpx.AsyncClient(timeout=self._request_timeout, limits=limits)
 
-        # Rate limiter for sendDocument (roughly 1 msg/s)
+        # Rate limiters
         self._rate_limiter = asyncio.Lock()
         self._last_upload_time = 0.0
+        self._last_api_time = 0.0
 
         # deleteMessages method support state
         self._delete_messages_supported = True
@@ -47,14 +49,21 @@ class TelegramClient:
     async def close(self):
         await self._client.aclose()
 
-    async def _wait_for_rate_limit(self):
+    async def _wait_for_rate_limit(self, is_heavy: bool):
         async with self._rate_limiter:
             now = asyncio.get_event_loop().time()
-            elapsed = now - self._last_upload_time
-            wait_time = self._min_upload_interval - elapsed
-            if wait_time > 0:
-                await asyncio.sleep(wait_time)
-            self._last_upload_time = asyncio.get_event_loop().time()
+            if is_heavy:
+                elapsed = now - self._last_upload_time
+                wait_time = self._min_upload_interval - elapsed
+                if wait_time > 0:
+                    await asyncio.sleep(wait_time)
+                self._last_upload_time = asyncio.get_event_loop().time()
+            else:
+                elapsed = now - self._last_api_time
+                wait_time = self._min_api_interval - elapsed
+                if wait_time > 0:
+                    await asyncio.sleep(wait_time)
+                self._last_api_time = asyncio.get_event_loop().time()
 
     async def _request_with_retry(self, method: str, url_path: str, **kwargs) -> httpx.Response:
         url = f"{self._api_base}{url_path}"
@@ -62,8 +71,11 @@ class TelegramClient:
         attempts = 0
         max_attempts = self._max_retries
 
+        is_heavy = any(x in url_path for x in ("sendDocument", "sendPhoto"))
+
         while True:
             attempts += 1
+            await self._wait_for_rate_limit(is_heavy)
             masked_url = url.replace(self._token, self._mask(self._token))
             try:
                 response = await self._client.request(method, url, **kwargs)
@@ -147,7 +159,7 @@ class TelegramClient:
 
         last_exc: Exception | None = None
         for attempt in range(1, self._max_retries + 1):
-            await self._wait_for_rate_limit()
+            await self._wait_for_rate_limit(is_heavy=True)
             try:
                 with open(file_path, "rb") as fh:
                     response = await self._client.post(

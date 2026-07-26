@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     # Seconds between two sendDocument calls. Telegram allows ~1 msg/s per chat;
     # 1.2 leaves headroom so a burst of 400 segments does not trip 429 storms.
     telegram_min_upload_interval: float = 1.2
+    # Seconds between lightweight Telegram API calls (getFile, deleteMessage, getMe, etc.)
+    # 0.05s (~20 req/s) is safe and does not exceed Telegram limits.
+    telegram_min_api_interval: float = 0.05
     telegram_max_retries: int = 5
     telegram_request_timeout: float = 120.0
     # getFile's file_path expires in roughly 1 hour. Cache it well under that.
