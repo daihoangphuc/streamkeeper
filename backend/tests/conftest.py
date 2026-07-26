@@ -1,7 +1,7 @@
 """Make the project root importable for tests."""
 import datetime
-from datetime import timezone
 import sys
+from datetime import timezone
 from pathlib import Path
 
 # datetime.UTC only exists from Python 3.11. The Docker images run 3.11+, but a

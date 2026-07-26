@@ -1,8 +1,7 @@
-import pytest
 from packages.core.settings import Settings
 from packages.storage import get_storage
-from packages.storage.telegram import TelegramStorage
 from packages.storage.local import LocalStorage
+from packages.storage.telegram import TelegramStorage
 
 
 def test_get_storage_factory():

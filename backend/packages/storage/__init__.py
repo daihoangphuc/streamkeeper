@@ -7,10 +7,13 @@ the same async contract: ``ensure_bucket``, ``upload_file``, ``presign_download`
 """
 from __future__ import annotations
 
+import weakref
+from typing import TYPE_CHECKING
+
 from packages.core.settings import Settings, get_settings
 
-
-import weakref
+if TYPE_CHECKING:
+    from packages.storage.telegram import TelegramStorage
 
 _TELEGRAM_INSTANCES: dict[int, tuple[weakref.ReferenceType, TelegramStorage]] = {}
 
@@ -35,7 +38,7 @@ def get_storage(settings: Settings | None = None):
         #
         # Keyed on id(settings) but verified via weakref to prevent CPython id reuse.
         from packages.storage.telegram import TelegramStorage
-        
+
         # Cleanup dead references to keep the cache from leaking memory
         dead_keys = [k for k, (r, _) in _TELEGRAM_INSTANCES.items() if r() is None]
         for k in dead_keys:

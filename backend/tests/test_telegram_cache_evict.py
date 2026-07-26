@@ -1,8 +1,8 @@
 import os
-import time
-import pytest
 import tempfile
-from unittest.mock import patch
+import time
+
+import pytest
 
 from apps.api.routers._telegram_media import _evict_cache_if_needed
 
@@ -23,18 +23,22 @@ async def test_telegram_cache_evict():
         # File 3: newest (atime = now), size = 100 bytes
         # File 4: partial (atime = now - 200), size = 100 bytes, ends with .partial
         # Total size of non-partial = 300 bytes (> 200 bytes limit)
-        
+
         now = time.time()
-        
+
         p1 = os.path.join(tmpdir, "file1.ts")
         p2 = os.path.join(tmpdir, "file2.ts")
         p3 = os.path.join(tmpdir, "file3.ts")
         p4 = os.path.join(tmpdir, "file4.partial")
 
-        with open(p1, "wb") as f: f.write(b"x" * 100)
-        with open(p2, "wb") as f: f.write(b"x" * 100)
-        with open(p3, "wb") as f: f.write(b"x" * 100)
-        with open(p4, "wb") as f: f.write(b"x" * 100)
+        with open(p1, "wb") as f:
+            f.write(b"x" * 100)
+        with open(p2, "wb") as f:
+            f.write(b"x" * 100)
+        with open(p3, "wb") as f:
+            f.write(b"x" * 100)
+        with open(p4, "wb") as f:
+            f.write(b"x" * 100)
 
         os.utime(p1, (now - 100, now - 100))
         os.utime(p2, (now - 50, now - 50))

@@ -1,5 +1,5 @@
-import pytest
 import time
+
 from packages.core.settings import Settings
 from packages.storage.local import LocalStorage
 from packages.storage.telegram import TelegramStorage
@@ -12,7 +12,7 @@ def test_signing_mixin_consistency():
         local_media_root="/tmp/media",
         storage_backend="local",
     )
-    
+
     settings_tg = Settings(
         secret_key="my-test-secret-key-that-is-long-enough-for-sure",
         s3_presign_expiry_seconds=3600,

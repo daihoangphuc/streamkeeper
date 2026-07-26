@@ -1,8 +1,8 @@
-import asyncio
 import os
 import tempfile
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
-from unittest.mock import AsyncMock, patch, MagicMock
 
 from packages.core.settings import Settings
 from packages.storage.telegram import TelegramStorage, UploadResult
@@ -22,13 +22,13 @@ async def test_telegram_split_oversized_failure_on_huge_part(monkeypatch):
     mock_session = MagicMock()
     mock_session.execute = AsyncMock()
     mock_session.commit = AsyncMock()
-    
+
     @pytest.fixture(autouse=True)
     def mock_db(monkeypatch):
         @pytest.fixture
         def scope():
             return mock_session
-        
+
     # We will patch session_scope
     monkeypatch.setattr("packages.storage.telegram.session_scope", MagicMock())
 
@@ -65,7 +65,7 @@ async def test_telegram_split_oversized_failure_on_huge_part(monkeypatch):
         nonlocal upload_file_calls
         upload_file_calls += 1
         return await original_upload_file(path, key, content_type)
-    
+
     monkeypatch.setattr(storage, "upload_file", mock_upload_file)
 
     # Mock _upload_single to do nothing and return fake UploadResult

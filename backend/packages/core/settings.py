@@ -81,7 +81,7 @@ class Settings(BaseSettings):
     #   "mkv" -- legacy single-Matroska-per-part path, kept purely as an instant
     #     rollback lever (flip the env var, redeploy, done).
     recording_format: str = "hls"
-    hls_segment_seconds: int = 6
+    hls_segment_seconds: int = 20
     # A segment larger than this is a red flag (a keyframe-starved source). We do
     # not fail on it, only warn -- but the ceiling matters for phase B, where the
     # archive tier has a hard per-object size limit.
@@ -113,8 +113,6 @@ class Settings(BaseSettings):
                 f"RECORDING_FORMAT must be 'hls' or 'mkv', got {self.recording_format!r}"
             )
         self.recording_format = fmt
-        if not 2 <= self.hls_segment_seconds <= 30:
-            raise ValueError("HLS_SEGMENT_SECONDS must be between 2 and 30")
         backend = (self.storage_backend or "local").strip().lower()
         self.storage_backend = backend
         if backend == "telegram":
@@ -130,6 +128,8 @@ class Settings(BaseSettings):
                     "STORAGE_BACKEND=telegram requires RECORDING_FORMAT=hls: the Bot API"
                     " cannot serve a single large file back (getFile caps at 20 MB)"
                 )
+            if not 2 <= self.hls_segment_seconds <= 30:
+                raise ValueError("HLS_SEGMENT_SECONDS must be between 2 and 30")
             if self.hls_max_segment_mb > 18:
                 # Clamp rather than refuse: unlike the token/chat id this is a
                 # value we can safely pick ourselves, and a hard failure here

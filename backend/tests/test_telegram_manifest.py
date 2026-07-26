@@ -1,4 +1,3 @@
-import pytest
 from apps.api.routers._telegram_media import _rewrite_manifest
 
 
@@ -15,9 +14,9 @@ def test_rewrite_manifest():
     )
 
     rewritten = _rewrite_manifest(manifest_content, exp="123456", sig="abcdef")
-    
+
     lines = rewritten.splitlines()
-    
+
     assert lines[0] == "#EXTM3U"
     assert lines[1] == "#EXT-X-VERSION:3"
     assert lines[2] == "#EXT-X-TARGETDURATION:6"

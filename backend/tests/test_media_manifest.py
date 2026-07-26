@@ -13,14 +13,14 @@ def test_rewrite_manifest():
         "#EXTINF:6.000000,\n"
         "seg_00002.ts\n"
     )
-    
+
     exp = "123456"
     sig = "abcdef"
-    
+
     rewritten = _rewrite_manifest(text, exp, sig)
-    
+
     lines = rewritten.splitlines()
-    
+
     assert lines[0] == "#EXTM3U"
     assert lines[1] == "#EXT-X-VERSION:3"
     assert lines[2] == "#EXTINF:6.000000,"

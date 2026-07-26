@@ -1,8 +1,9 @@
 import time
-import pytest
+
 from apps.api.routers.recordings import _export_sign, _export_verify
 from packages.core.settings import get_settings
 from packages.storage.local import LocalStorage
+
 
 def test_export_signature_flow():
     # 1. Sign for recording A and verify A -> True
@@ -28,8 +29,8 @@ def test_export_signature_flow():
     # 5. Signature from LocalStorage._sign (per-file) -> _export_verify returns False
     settings = get_settings()
     store = LocalStorage(settings)
-    
+
     file_key = f"recordings/{recording_id_a}/index.m3u8"
     file_sig = store._sign(file_key, exp_future, download=True)
-    
+
     assert _export_verify(recording_id_a, str(exp_future), file_sig) is False

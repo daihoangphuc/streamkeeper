@@ -1,15 +1,15 @@
 import os
 import tempfile
+
 import pytest
-from unittest.mock import AsyncMock, patch, MagicMock
 from fastapi import HTTPException
 from fastapi.responses import FileResponse, Response
 
-from packages.core.settings import Settings
-from packages.db.models import Base, TelegramObject
-from packages.db.session import engine, session_scope
-from packages.storage.telegram import TelegramStorage
 from apps.api.routers._telegram_media import serve_media_telegram
+from packages.core.settings import Settings
+from packages.db.models import Base
+from packages.db.session import engine
+from packages.storage.telegram import TelegramStorage
 
 
 @pytest.mark.asyncio

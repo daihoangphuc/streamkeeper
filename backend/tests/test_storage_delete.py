@@ -1,5 +1,5 @@
-import os
 import pytest
+
 from packages.core.settings import Settings
 from packages.storage.local import LocalStorage
 
@@ -18,7 +18,7 @@ def temp_storage(tmp_path):
 @pytest.mark.asyncio
 async def test_delete_hls_directory(temp_storage):
     storage, tmp_path = temp_storage
-    
+
     # Setup HLS session files
     session_dir = tmp_path / "session_hls"
     session_dir.mkdir(parents=True, exist_ok=True)
@@ -36,7 +36,7 @@ async def test_delete_hls_directory(temp_storage):
 @pytest.mark.asyncio
 async def test_delete_mkv_prune_empty_dir(temp_storage):
     storage, tmp_path = temp_storage
-    
+
     # Setup MKV session files
     session_dir = tmp_path / "session_mkv"
     session_dir.mkdir(parents=True, exist_ok=True)
@@ -55,7 +55,7 @@ async def test_delete_mkv_prune_empty_dir(temp_storage):
 @pytest.mark.asyncio
 async def test_delete_partial_non_empty_dir(temp_storage):
     storage, tmp_path = temp_storage
-    
+
     # Setup partial files (one to delete, one to keep)
     session_dir = tmp_path / "session_partial"
     session_dir.mkdir(parents=True, exist_ok=True)

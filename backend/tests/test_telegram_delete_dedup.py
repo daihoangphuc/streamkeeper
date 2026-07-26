@@ -1,6 +1,6 @@
-import asyncio
+from unittest.mock import AsyncMock
+
 import pytest
-from unittest.mock import AsyncMock, patch
 
 from packages.core.settings import Settings
 from packages.db.models import Base, TelegramObject

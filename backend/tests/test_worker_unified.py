@@ -18,7 +18,8 @@ async def test_finalize_queue_in_process():
 
 @pytest.mark.asyncio
 async def test_telegram_reconcile_loop_no_spin_on_local():
-    from unittest.mock import patch, AsyncMock
+    from unittest.mock import AsyncMock, patch
+
     from apps.postprocess_worker.jobs import telegram_reconcile_loop
     from packages.core.settings import Settings
 

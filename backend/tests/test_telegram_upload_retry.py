@@ -1,9 +1,9 @@
-import asyncio
 import os
 import tempfile
-import pytest
+from unittest.mock import MagicMock, patch
+
 import httpx
-from unittest.mock import AsyncMock, patch, MagicMock
+import pytest
 
 from packages.core.settings import Settings
 from packages.storage.telegram_client import TelegramClient
@@ -26,14 +26,14 @@ async def test_telegram_upload_retry_non_empty_retry():
 
     try:
         expected_size = os.path.getsize(tmp_path)
-        
+
         # We want to mock client._client.post
         # First call returns 429 status code
         # Second call returns 200 with ok=True and matching file_size
         response_429 = MagicMock(spec=httpx.Response)
         response_429.status_code = 429
         response_429.json.return_value = {"parameters": {"retry_after": 0.01}}
-        
+
         response_200 = MagicMock(spec=httpx.Response)
         response_200.status_code = 200
         response_200.json.return_value = {
@@ -56,14 +56,14 @@ async def test_telegram_upload_retry_non_empty_retry():
                 # Read the file content
                 content = fh.read()
                 posted_files.append(content)
-            
+
             if len(posted_files) == 1:
                 return response_429
             return response_200
 
         with patch.object(client._client, "post", side_effect=mock_post):
             res = await client.send_document(tmp_path, "test.ts")
-            
+
             assert res["file_id"] == "file_123_abc"
             assert len(posted_files) == 2
             # Both attempts must have read the correct non-empty content

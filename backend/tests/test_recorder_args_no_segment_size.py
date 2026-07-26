@@ -1,6 +1,7 @@
 import asyncio
-import pytest
 from unittest.mock import AsyncMock, patch
+
+import pytest
 
 from apps.recorder_worker import supervisor
 
