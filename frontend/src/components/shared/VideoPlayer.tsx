@@ -63,7 +63,7 @@ export default function VideoPlayer({
           manifestLoadingTimeOut: 30000,
         })
         hls = instance
-        instance.on(Hls.Events.ERROR, (_evt: unknown, data: any) => {
+        instance.on(Hls.Events.ERROR, (_evt: unknown, data: { fatal: boolean; type: string }) => {
           if (!data?.fatal) return
           if (recoveries >= 3) {
             setError("Playback failed repeatedly. Try reloading the page.")

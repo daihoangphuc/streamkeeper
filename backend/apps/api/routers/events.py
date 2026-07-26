@@ -14,7 +14,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, select
+from sqlalchemy import literal, select
 
 from apps.api.auth import hash_api_key
 from packages.core.logging import get_logger
@@ -55,8 +55,9 @@ async def _authenticate(token: str | None) -> User | None:
 
 async def _snapshot(user_id: UUID):
     """Most-recent sessions belonging to this user's targets (bounded)."""
-    deleting_count_sub = (
-        select(func.count(RecordingFile.id))
+    deleting_exists_sub = (
+        select(literal(1))
+        .select_from(RecordingFile)
         .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
         .join(Target, Target.id == RecordingSession.target_id)
         .join(UserTarget, UserTarget.target_id == Target.id)
@@ -64,6 +65,9 @@ async def _snapshot(user_id: UUID):
             UserTarget.user_id == user_id,
             RecordingFile.state == "deleting",
         )
+        .limit(1)
+        .exists()
+        .select()
         .scalar_subquery()
     )
 
@@ -81,7 +85,7 @@ async def _snapshot(user_id: UUID):
                 RecordingSession.progress_bytes_done,
                 RecordingSession.progress_bytes_total,
                 RecordingSession.progress_updated_at,
-                deleting_count_sub.label("deleting_count"),
+                deleting_exists_sub.label("deleting_exists"),
             )
             .join(Target, Target.id == RecordingSession.target_id)
             .join(UserTarget, UserTarget.target_id == Target.id)
@@ -200,7 +204,7 @@ class SSEBroadcaster:
                     transitions: list[dict] = []
                     progress: list[dict] = []
 
-                    deleting_count = 0
+                    deleting_exists = False
                     for row in rows:
                         (
                             sid,
@@ -214,9 +218,10 @@ class SSEBroadcaster:
                             bytes_done,
                             bytes_total,
                             updated_at,
-                            del_cnt,
+                            del_exists,
                         ) = row
-                        deleting_count = del_cnt
+                        if del_exists:
+                            deleting_exists = True
                         new_status[sid] = status
                         if status in _ACTIVE_STATES:
                             new_live.add(tid)
@@ -339,7 +344,7 @@ class SSEBroadcaster:
                             transitions.append({"type": "target.went_offline", "target_id": str(tid)})
 
                     last_del = state.setdefault("last_delete_progress", {})
-                    should_check_deleting = (deleting_count > 0) or bool(last_del)
+                    should_check_deleting = deleting_exists or bool(last_del)
                     deleting_rows = []
                     if should_check_deleting:
                         try:

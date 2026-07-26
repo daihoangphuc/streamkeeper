@@ -6,6 +6,7 @@ import { useDeleteProgressStore } from "@/features/realtime/deleteProgress"
 import { pathPredicate } from "@/lib/query"
 import { toast } from "@/components/ui/sonner"
 import { Button } from "@/components/ui/button"
+import { extractApiErrorMessage } from "@/lib/errors"
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -41,7 +42,7 @@ export function BulkActionsBar({ selectedIds, onClear }: { selectedIds: string[]
       if (res.status === "rejected") {
         const recordingId = selectedIds[idx]
         removeDeleteProgress(recordingId)
-        const errMsg = (res.reason as any)?.response?.data?.detail || (res.reason as any)?.message || String(res.reason)
+        const errMsg = extractApiErrorMessage(res.reason, String(res.reason))
         toast.error(`Xóa bản ghi thất bại: ${errMsg}`)
       }
     })

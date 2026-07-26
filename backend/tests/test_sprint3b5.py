@@ -168,6 +168,8 @@ async def test_retention_cleanup_does_not_hold_session_while_enqueuing(monkeypat
     await _setup_db()
     from datetime import UTC, datetime, timedelta
 
+    from sqlalchemy import event
+
     from packages.core.settings import get_settings
     settings = get_settings()
 
@@ -197,20 +199,35 @@ async def test_retention_cleanup_does_not_hold_session_while_enqueuing(monkeypat
 
         rec_id = rec_file.id
 
-    session_open_during_enqueue = False
+    checked_out_count = 0
 
+    @event.listens_for(engine.sync_engine, "checkout")
+    def receive_checkout(dbapi_connection, connection_record, connection_proxy):
+        nonlocal checked_out_count
+        checked_out_count += 1
+
+    @event.listens_for(engine.sync_engine, "checkin")
+    def receive_checkin(dbapi_connection, connection_record):
+        nonlocal checked_out_count
+        checked_out_count -= 1
+
+    session_open_during_enqueue = False
     orig_put_unique = finalize_queue.put_unique
 
     async def spy_put_unique(kind_or_id, id_val=None):
         nonlocal session_open_during_enqueue
-        # Check if any active DB transaction/session is held in current context
-        # By trying to open an exclusive transaction or checking active session state
-        res = await orig_put_unique(kind_or_id, id_val)
-        return res
+        if checked_out_count > 0:
+            session_open_during_enqueue = True
+        return await orig_put_unique(kind_or_id, id_val)
 
     monkeypatch.setattr(finalize_queue, "put_unique", spy_put_unique)
 
     await retention_cleanup()
+
+    event.remove(engine.sync_engine, "checkout", receive_checkout)
+    event.remove(engine.sync_engine, "checkin", receive_checkin)
+
+    assert session_open_during_enqueue is False
 
     async with session_scope() as session:
         row = (await session.execute(select(RecordingFile).where(RecordingFile.id == rec_id))).scalar_one()

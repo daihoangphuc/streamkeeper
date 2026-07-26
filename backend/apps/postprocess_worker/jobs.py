@@ -12,7 +12,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, select, update
 
 from apps.postprocess_worker.notify import dispatch_event
 from packages.core.domain import EventType
@@ -448,8 +448,10 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
                 res_tg = await session.execute(stmt_tg)
                 tg_objects = list(res_tg.all())
 
-            total_objects = len(tg_objects)
-            if total_objects == 0:
+            target_ids: list[UUID] = [row[0] for row in tg_objects]
+            if target_ids:
+                total_objects = len(target_ids)
+            else:
                 keys_to_delete = [k for k in (storage_key, thumbnail_key) if k]
                 total_objects = len(keys_to_delete) if keys_to_delete else 1
 
@@ -470,33 +472,31 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
         if rec_format == "hls":
             delete_task = asyncio.create_task(storage.delete(storage_key))
             try:
-                while not delete_task.done():
-                    await asyncio.sleep(DELETE_PROGRESS_MIN_INTERVAL)
-                    async with session_scope() as session:
-                        conds = []
-                        if prefix:
-                            conds.append(TelegramObject.storage_key.like(f"{prefix}/%"))
-                        if thumbnail_key:
-                            conds.append(TelegramObject.storage_key == thumbnail_key)
-
-                        if conds:
-                            stmt_cnt = select(func.count(TelegramObject.id)).where(
-                                or_(*conds),
-                                TelegramObject.state == "deleted"
-                            )
-                            done_count = (await session.execute(stmt_cnt)).scalar() or 0
-                        else:
-                            done_count = 0
-
-                    if done_count - last_written_done >= DELETE_PROGRESS_MIN_DELTA:
+                if target_ids:
+                    while not delete_task.done():
+                        done_set, _ = await asyncio.wait({delete_task}, timeout=DELETE_PROGRESS_MIN_INTERVAL)
+                        if done_set:
+                            break
                         async with session_scope() as session:
-                            r = (await session.execute(
-                                select(RecordingFile).where(RecordingFile.id == rec_uuid)
-                            )).scalar_one_or_none()
-                            if r:
-                                r.delete_progress_done = done_count
-                                session.add(r)
-                        last_written_done = done_count
+                            done_count = 0
+                            chunk_size = 500
+                            for i in range(0, len(target_ids), chunk_size):
+                                chunk = target_ids[i : i + chunk_size]
+                                stmt_cnt = select(func.count(TelegramObject.id)).where(
+                                    TelegramObject.id.in_(chunk),
+                                    TelegramObject.state == "deleted"
+                                )
+                                done_count += (await session.execute(stmt_cnt)).scalar() or 0
+
+                        if done_count - last_written_done >= DELETE_PROGRESS_MIN_DELTA:
+                            async with session_scope() as session:
+                                r = (await session.execute(
+                                    select(RecordingFile).where(RecordingFile.id == rec_uuid)
+                                )).scalar_one_or_none()
+                                if r:
+                                    r.delete_progress_done = done_count
+                                    session.add(r)
+                            last_written_done = done_count
             except Exception as exc:  # noqa: BLE001
                 if first_error is None:
                     first_error = str(exc)
@@ -508,15 +508,14 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
                     first_error = str(exc)
 
             async with session_scope() as session:
-                conds = []
-                if prefix:
-                    conds.append(TelegramObject.storage_key.like(f"{prefix}/%"))
-                if thumbnail_key:
-                    conds.append(TelegramObject.storage_key == thumbnail_key)
-
-                if conds:
-                    stmt_objs = select(TelegramObject).where(or_(*conds))
-                    res_objs = (await session.execute(stmt_objs)).scalars().all()
+                if target_ids:
+                    res_objs = []
+                    chunk_size = 500
+                    for i in range(0, len(target_ids), chunk_size):
+                        chunk = target_ids[i : i + chunk_size]
+                        stmt_objs = select(TelegramObject).where(TelegramObject.id.in_(chunk))
+                        res_chunk = (await session.execute(stmt_objs)).scalars().all()
+                        res_objs.extend(res_chunk)
 
                     failed_count = 0
                     done_count = 0
@@ -570,6 +569,7 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
                     full_err = f"{err_base} ({failed_count}/{total_objects} object thất bại)"
                     r.state = "active"
                     r.delete_error = full_err[:300]
+                    r.delete_progress_done = done_count
                     session.add(r)
                     log.warning(
                         "delete_recording.partial_failure",

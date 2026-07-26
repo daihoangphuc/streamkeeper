@@ -12,6 +12,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { formatBytes, formatDateTime, formatDuration } from "@/lib/format"
+import { extractApiErrorMessage } from "@/lib/errors"
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -63,9 +64,9 @@ function RecordingDetailPage() {
         toast.info("Đã tiếp nhận yêu cầu xóa bản ghi")
         navigate({ to: "/recordings" })
       },
-      onError: (e: any) => {
+      onError: (e: unknown) => {
         useDeleteProgressStore.getState().removeDeleteProgress(recordingId)
-        const errMsg = e?.response?.data?.detail || e?.message || "Yêu cầu xóa thất bại"
+        const errMsg = extractApiErrorMessage(e, "Yêu cầu xóa thất bại")
         toast.error(errMsg)
       },
     },
