@@ -40,6 +40,10 @@ include = ["apps*", "packages*"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+filterwarnings = [
+    "ignore:HLS_MAX_SEGMENT_MB.*:UserWarning",
+    "ignore:Exception in thread:pytest.PytestUnhandledThreadExceptionWarning",
+]
 
 [tool.ruff]
 line-length = 100
