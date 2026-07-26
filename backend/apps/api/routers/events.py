@@ -14,7 +14,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from apps.api.auth import hash_api_key
 from packages.core.logging import get_logger
@@ -55,6 +55,18 @@ async def _authenticate(token: str | None) -> User | None:
 
 async def _snapshot(user_id: UUID):
     """Most-recent sessions belonging to this user's targets (bounded)."""
+    deleting_count_sub = (
+        select(func.count(RecordingFile.id))
+        .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+        .join(Target, Target.id == RecordingSession.target_id)
+        .join(UserTarget, UserTarget.target_id == Target.id)
+        .where(
+            UserTarget.user_id == user_id,
+            RecordingFile.state == "deleting",
+        )
+        .scalar_subquery()
+    )
+
     async with session_scope() as session:
         stmt = (
             select(
@@ -69,6 +81,7 @@ async def _snapshot(user_id: UUID):
                 RecordingSession.progress_bytes_done,
                 RecordingSession.progress_bytes_total,
                 RecordingSession.progress_updated_at,
+                deleting_count_sub.label("deleting_count"),
             )
             .join(Target, Target.id == RecordingSession.target_id)
             .join(UserTarget, UserTarget.target_id == Target.id)
@@ -108,11 +121,7 @@ class SSEBroadcaster:
         self._closed: dict[asyncio.Queue, asyncio.Event] = {}
         self._user_state: dict[UUID, dict[str, Any]] = {}
         self._upload_start_times: dict[UUID, tuple[float, int, int]] = {}
-        self._deleting_users: set[UUID] = set()
         self._task: asyncio.Task | None = None
-
-    def notify_delete_started(self, user_id: UUID) -> None:
-        self._deleting_users.add(user_id)
 
     def subscribe(self, user_id: UUID) -> asyncio.Queue:
         q: asyncio.Queue = asyncio.Queue(maxsize=32)
@@ -191,19 +200,23 @@ class SSEBroadcaster:
                     transitions: list[dict] = []
                     progress: list[dict] = []
 
-                    for (
-                        sid,
-                        status,
-                        tid,
-                        started_at,
-                        err,
-                        phase,
-                        done,
-                        total,
-                        bytes_done,
-                        bytes_total,
-                        updated_at,
-                    ) in rows:
+                    deleting_count = 0
+                    for row in rows:
+                        (
+                            sid,
+                            status,
+                            tid,
+                            started_at,
+                            err,
+                            phase,
+                            done,
+                            total,
+                            bytes_done,
+                            bytes_total,
+                            updated_at,
+                            del_cnt,
+                        ) = row
+                        deleting_count = del_cnt
                         new_status[sid] = status
                         if status in _ACTIVE_STATES:
                             new_live.add(tid)
@@ -326,7 +339,7 @@ class SSEBroadcaster:
                             transitions.append({"type": "target.went_offline", "target_id": str(tid)})
 
                     last_del = state.setdefault("last_delete_progress", {})
-                    should_check_deleting = (user_id in self._deleting_users) or bool(last_del)
+                    should_check_deleting = (deleting_count > 0) or bool(last_del)
                     deleting_rows = []
                     if should_check_deleting:
                         try:
@@ -361,32 +374,34 @@ class SSEBroadcaster:
                     prev_deleting_ids = set(last_del.keys())
                     finished_deleting = prev_deleting_ids - curr_deleting_ids
 
-                    for finished_id in finished_deleting:
-                        last_del.pop(finished_id, None)
-
+                    if finished_deleting:
                         async with session_scope() as session:
-                            r = (
-                                await session.execute(
-                                    select(RecordingFile).where(RecordingFile.id == finished_id)
-                                )
-                            ).scalar_one_or_none()
-                            final_st = r.state if r else "deleted"
-                            err_msg = r.delete_error if r else None
+                            stmt = select(
+                                RecordingFile.id,
+                                RecordingFile.state,
+                                RecordingFile.delete_error,
+                            ).where(RecordingFile.id.in_(list(finished_deleting)))
+                            res = await session.execute(stmt)
+                            db_rows = {row[0]: (row[1], row[2]) for row in res.all()}
 
-                        progress.append(
-                            {
-                                "type": "recording.delete_progress",
-                                "recording_id": str(finished_id),
-                                "done": 0,
-                                "total": 0,
-                                "percent": 100.0 if final_st == "deleted" else 0.0,
-                                "state": final_st,
-                                "error": err_msg,
-                            }
-                        )
+                        for finished_id in finished_deleting:
+                            last_del.pop(finished_id, None)
+                            final_st, err_msg = db_rows.get(finished_id, ("deleted", None))
 
-                    if not curr_deleting_ids and not finished_deleting and not last_del:
-                        self._deleting_users.discard(user_id)
+                            percent = 100.0 if final_st == "deleted" else 0.0
+                            progress.append(
+                                {
+                                    "type": "recording.delete_progress",
+                                    "recording_id": str(finished_id),
+                                    "done": 0,
+                                    "total": 0,
+                                    "percent": percent,
+                                    "state": final_st,
+                                    "error": err_msg if final_st == "active" else None,
+                                }
+                            )
+
+
 
                     state["live_targets"] = new_live
                     state["session_status"] = new_status
