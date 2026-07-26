@@ -2,22 +2,21 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone, timedelta
-import hashlib
 import os
 import re
+from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from sqlalchemy import select
 
+from apps.api.routers.media import MIME
 from packages.core.logging import get_logger
 from packages.core.settings import Settings
 from packages.db.models import TelegramObject
 from packages.db.session import session_scope
 from packages.storage.telegram import TelegramStorage
 from packages.storage.telegram_client import TelegramClient
-from apps.api.routers.media import MIME
 
 log = get_logger(__name__)
 
@@ -131,22 +130,23 @@ async def _prefetch_next(key: str, n: int, store: TelegramStorage, settings: Set
         return
 
     prefix = store.prefix_of(key)
+    # Tên file có dạng seg_%05d.ts (zero-padded 5 chữ số) nên thứ tự từ điển
+    # TRÙNG thứ tự số. Giả định này gãy nếu sau này bỏ zero-pad hoặc vượt 99999 segment.
+    # Khi segment bị split nó có dạng seg_00042_p00.ts, thứ tự từ điển (ASCII) vẫn đúng:
+    # "seg_00042.ts" < "seg_00042_p00.ts" < "seg_00043.ts".
     async with session_scope() as session:
-        stmt = select(TelegramObject).where(
-            TelegramObject.storage_key.like(f"{prefix}/%"),
-            TelegramObject.state == "uploaded",
+        stmt = (
+            select(TelegramObject.storage_key)
+            .where(
+                TelegramObject.storage_key.like(f"{prefix}/seg_%"),
+                TelegramObject.storage_key > key,
+                TelegramObject.state == "uploaded",
+            )
+            .order_by(TelegramObject.storage_key)
+            .limit(n)
         )
         res = await session.execute(stmt)
-        objects = res.scalars().all()
-
-    candidates = []
-    for obj in objects:
-        idx = _parse_segment_index(obj.storage_key)
-        if idx is not None and idx > current_idx:
-            candidates.append((idx, obj.storage_key))
-
-    candidates.sort(key=lambda x: x[0])
-    next_keys = [k for _, k in candidates[:n]]
+        next_keys = res.scalars().all()
 
     for k in next_keys:
         c_path = store._get_cache_path(k)
