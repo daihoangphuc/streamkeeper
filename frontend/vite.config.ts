@@ -33,6 +33,10 @@ export default defineConfig(({ mode }) => {
       outDir: "dist",
       target: "es2022",
       sourcemap: mode !== "production",
+      // Bo qua buoc tinh gzip size cua tung chunk sau build. Tren may build nho
+      // (CI hoac chinh VPS) buoc nay ton them thoi gian + RAM ma khong doi lai
+      // gi: `npm run size:check` da bao cao chi tiet hon.
+      reportCompressedSize: false,
       rollupOptions: {
         output: {
           manualChunks(id) {
@@ -48,13 +52,21 @@ export default defineConfig(({ mode }) => {
               if (normalizedId.includes("/node_modules/@tanstack/")) {
                 return "tanstack"
               }
-              if (normalizedId.includes("/node_modules/recharts/")) {
-                return "charts"
-              }
               // hls.js only matters on the recording detail page. Its own chunk
               // keeps it out of the initial bundle for every other route.
               if (normalizedId.includes("/node_modules/hls.js/")) {
                 return "hls"
+              }
+              // Tang form (zod + react-hook-form) chi dung o AddTargetDialog /
+              // WebhookForm / TargetSettings. Gom rieng de cac trang chi doc
+              // (Overview, Recordings) khong phai tai vo ich, va de browser giu
+              // cache lau hon vi tang nay hiem khi doi.
+              if (
+                normalizedId.includes("/node_modules/zod/") ||
+                normalizedId.includes("/node_modules/react-hook-form/") ||
+                normalizedId.includes("/node_modules/@hookform/")
+              ) {
+                return "forms"
               }
             }
           },

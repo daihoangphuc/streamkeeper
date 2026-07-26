@@ -21,3 +21,7 @@ tmp/
 streamkeeper.zip
 PHASE-A-HLS-PROMPT.md
 *.db*
+# rac tu goi patch hieu nang
+_backup_perf_*/
+sk-perf-p0p1/
+streamkeeper-perf-p0p1.zip

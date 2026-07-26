@@ -10,7 +10,23 @@ ENV NODE_OPTIONS=--max-old-space-size=512
 RUN npm run generate:api && npm run build
 
 FROM caddy:2
-RUN apk add --no-cache gzip
+# gzip  -> GNU gzip (busybox gzip khong co -k)
+# brotli/zstd -> nen san .br/.zst ngay tai build-time.
+# Ly do: Caddyfile khai `precompressed br gzip zstd`, nhung truoc day image chi
+# sinh .gz => Caddy phai nen zstd/br LAI TAI RUNTIME cho moi request, dot CPU
+# tren VPS 1 core. Nen san mot lan o CI = 0% CPU nen luc phuc vu.
+RUN apk add --no-cache gzip brotli zstd
 COPY docker/Caddyfile /etc/caddy/Caddyfile
 COPY --from=build /app/dist /srv
-RUN find /srv -type f \( -name "*.html" -o -name "*.js" -o -name "*.css" -o -name "*.svg" \) -exec gzip -9 -k {} +
+RUN set -eux; \
+    find /srv -type f \
+        \( -name '*.html' -o -name '*.js' -o -name '*.mjs' -o -name '*.css' \
+           -o -name '*.svg' -o -name '*.json' -o -name '*.txt' -o -name '*.map' \) \
+        -size +1024c > /tmp/precompress.list; \
+    while IFS= read -r f; do \
+        gzip   -9  -k -f       "$f"; \
+        brotli -q 11 -k -f     "$f"; \
+        zstd   -19 -q -f --keep "$f"; \
+    done < /tmp/precompress.list; \
+    rm -f /tmp/precompress.list; \
+    echo "precompressed: $(find /srv -name '*.br' | wc -l) br / $(find /srv -name '*.zst' | wc -l) zst / $(find /srv -name '*.gz' | wc -l) gz"

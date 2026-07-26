@@ -16,3 +16,13 @@ docker/media
 !**/.env.example
 frontend/test-results
 frontend/playwright-report
+# DB dev tuyet doi khong duoc di vao image production: truoc day
+# backend/streamkeeper.db (+ -shm/-wal) bi COPY vao image, vua phinh image vua
+# rui ro chay nham DB cu neu volume chua mount.
+**/*.db
+**/*.db-shm
+**/*.db-wal
+**/*.sqlite
+**/*.sqlite3
+# Test suite khong can co trong image runtime.
+backend/tests

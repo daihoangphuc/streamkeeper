@@ -10,6 +10,9 @@
 :80 {
 	# Video segments are already compressed; gzipping them burns CPU on a 1 GB
 	# VPS for zero gain, so exclude them from the encoder.
+	# Lưu ý: sau khi image đã nén sẵn .br/.gz/.zst tại build-time, `encode` chỉ
+	# còn là phương án dự phòng cho response ĐỘNG từ API (JSON), gần như không
+	# còn chạm tới static asset nữa.
 	@compressible {
 		not path *.ts *.m3u8 *.mp4 *.jpg
 	}
@@ -17,7 +20,24 @@
 
 	# Cache immutable assets for 1 year
 	@assets path /assets/*
-	header @assets Cache-Control "public, max-age=31536000, immutable"
+	header @assets {
+		Cache-Control "public, max-age=31536000, immutable"
+		Vary "Accept-Encoding"
+	}
+
+	# Favicon: đổi rất ít nhưng không có hash trong tên -> cache 7 ngày là an toàn.
+	@favicon path /favicon.svg /favicon.ico
+	header @favicon Cache-Control "public, max-age=604800"
+
+	# index.html (và mọi đường dẫn SPA fallback về index.html) PHẢI luôn được
+	# revalidate, nếu không người dùng sẽ dính bản HTML cũ trỏ tới file /assets
+	# đã bị xoá sau deploy (màn hình trắng). "no-cache" = vẫn cache nhưng luôn
+	# hỏi lại server (304 rất nhẹ) -> đây cũng là điều kiện để Cloudflare dám
+	# cache /assets/* mạnh tay mà không sợ lệch phiên bản.
+	@spa {
+		not path /api/* /media/* /assets/* /favicon.svg /favicon.ico
+	}
+	header @spa Cache-Control "no-cache"
 
 	# Backend: REST API, media files, and the SSE stream
 	# (/api/v1/events/stream is matched by /api/*). flush_interval -1 keeps SSE live.
