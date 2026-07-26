@@ -311,3 +311,50 @@ async def test_retention_reverts_to_active_when_queue_full(monkeypatch) -> None:
     async with session_scope() as session:
         row = (await session.execute(select(RecordingFile).where(RecordingFile.id == rec_id))).scalar_one()
         assert row.state == "active"
+
+
+@pytest.mark.asyncio
+async def test_ts_segment_skips_sha256_no_exception(monkeypatch, tmp_path) -> None:
+    await _setup_db()
+    settings = get_settings()
+    monkeypatch.setattr(settings, "storage_backend", "telegram")
+    storage = TelegramStorage(settings)
+
+    async def mock_send_document(path, filename, content_type):
+        return {"file_id": "file_123", "message_id": 456, "chat_id": "chat_789"}
+    monkeypatch.setattr(storage.client, "send_document", mock_send_document)
+
+    ts_file = tmp_path / "seg_00001.ts"
+    ts_file.write_text("ts segment data")
+
+    await storage.upload_file(str(ts_file), "recordings/x/seg_00001.ts", "video/MP2T")
+
+    async with session_scope() as session:
+        obj_ts = (await session.execute(
+            select(TelegramObject).where(TelegramObject.storage_key == "recordings/x/seg_00001.ts")
+        )).scalar_one()
+        assert obj_ts.sha256 is None
+
+
+@pytest.mark.asyncio
+async def test_m3u8_still_hashed(monkeypatch, tmp_path) -> None:
+    await _setup_db()
+    settings = get_settings()
+    monkeypatch.setattr(settings, "storage_backend", "telegram")
+    storage = TelegramStorage(settings)
+
+    async def mock_send_document(path, filename, content_type):
+        return {"file_id": "file_123", "message_id": 456, "chat_id": "chat_789"}
+    monkeypatch.setattr(storage.client, "send_document", mock_send_document)
+
+    m3u8_file = tmp_path / "index.m3u8"
+    m3u8_file.write_text("playlist content")
+
+    await storage.upload_file(str(m3u8_file), "recordings/x/index.m3u8", "application/x-mpegURL")
+
+    async with session_scope() as session:
+        obj_m3u8 = (await session.execute(
+            select(TelegramObject).where(TelegramObject.storage_key == "recordings/x/index.m3u8")
+        )).scalar_one()
+        assert obj_m3u8.sha256 is not None
+        assert len(obj_m3u8.sha256) == 64

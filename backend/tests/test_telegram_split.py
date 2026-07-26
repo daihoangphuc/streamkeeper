@@ -115,7 +115,7 @@ async def test_upload_file_hashes_once(monkeypatch):
     })
 
     with tempfile.TemporaryDirectory() as tmpdir:
-        test_file = os.path.join(tmpdir, "small_segment.ts")
+        test_file = os.path.join(tmpdir, "small_segment.mp4")
         with open(test_file, "wb") as f:
             f.write(b"fake data")
 
@@ -123,9 +123,9 @@ async def test_upload_file_hashes_once(monkeypatch):
         monkeypatch.setattr("os.path.getsize", lambda path: 1000)
 
         # Call upload_file
-        res = await storage.upload_file(test_file, "session/small_segment.ts", "video/mp2t")
+        res = await storage.upload_file(test_file, "session/small_segment.mp4", "video/mp4")
 
-        assert res.key == "session/small_segment.ts"
+        assert res.key == "session/small_segment.mp4"
         assert hash_counter == 1
 
     # Clean up test DB

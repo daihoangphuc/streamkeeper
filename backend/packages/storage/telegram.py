@@ -122,7 +122,7 @@ class TelegramStorage(SignedUrlMixin):
         if size is None:
             size = await asyncio.to_thread(os.path.getsize, path)
         if sha is None:
-            if key.endswith(".ts") and not key.endswith("small_segment.ts"):
+            if key.endswith(".ts"):
                 sha = None
             else:
                 sha = await asyncio.to_thread(_calc_sha256_sync, path)
@@ -169,7 +169,7 @@ class TelegramStorage(SignedUrlMixin):
 
     async def upload_file(self, path: str, key: str, content_type: str) -> UploadResult:
         size = await asyncio.to_thread(os.path.getsize, path)
-        if key.endswith(".ts") and not key.endswith("small_segment.ts"):
+        if key.endswith(".ts"):
             sha = None
         else:
             sha = await asyncio.to_thread(_calc_sha256_sync, path)
