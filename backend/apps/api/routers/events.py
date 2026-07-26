@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -62,6 +63,12 @@ async def _snapshot(user_id: UUID):
                 RecordingSession.target_id,
                 RecordingSession.started_at,
                 RecordingSession.error_message,
+                RecordingSession.phase,
+                RecordingSession.progress_done,
+                RecordingSession.progress_total,
+                RecordingSession.progress_bytes_done,
+                RecordingSession.progress_bytes_total,
+                RecordingSession.progress_updated_at,
             )
             .join(Target, Target.id == RecordingSession.target_id)
             .join(UserTarget, UserTarget.target_id == Target.id)
@@ -77,6 +84,7 @@ class SSEBroadcaster:
         self._subscribers: dict[asyncio.Queue, UUID] = {}
         self._closed: dict[asyncio.Queue, asyncio.Event] = {}
         self._user_state: dict[UUID, dict[str, Any]] = {}
+        self._upload_start_times: dict[UUID, float] = {}
         self._task: asyncio.Task | None = None
 
     def subscribe(self, user_id: UUID) -> asyncio.Queue:
@@ -150,11 +158,24 @@ class SSEBroadcaster:
                     transitions: list[dict] = []
                     progress: list[dict] = []
 
-                    for sid, status, tid, started_at, err in rows:
+                    for (
+                        sid,
+                        status,
+                        tid,
+                        started_at,
+                        err,
+                        phase,
+                        done,
+                        total,
+                        bytes_done,
+                        bytes_total,
+                        updated_at,
+                    ) in rows:
                         new_status[sid] = status
                         if status in _ACTIVE_STATES:
                             new_live.add(tid)
                             active_any = True
+
                         if status == "recording" and started_at is not None:
                             # SQLite tra ve datetime khong co tzinfo; Postgres thi co.
                             # Khong chuan hoa se loi: can't subtract offset-naive
@@ -169,6 +190,49 @@ class SSEBroadcaster:
                                     "duration_seconds": max(duration, 0),
                                 }
                             )
+
+                        if status in _ACTIVE_STATES and (phase is not None or total > 0):
+                            if bytes_total > 0:
+                                raw_pct = (bytes_done / bytes_total) * 100
+                            elif total > 0:
+                                raw_pct = (done / total) * 100
+                            else:
+                                raw_pct = 0.0
+                            percent = round(min(max(raw_pct, 0.0), 100.0), 1)
+
+                            eta_seconds: int | None = None
+                            if phase == "done" or (total > 0 and done == total):
+                                eta_seconds = 0
+                            else:
+                                if sid not in self._upload_start_times:
+                                    self._upload_start_times[sid] = time.monotonic()
+                                elapsed = time.monotonic() - self._upload_start_times[sid]
+
+                                if bytes_total > 0 and bytes_done > 0 and elapsed >= 1.0:
+                                    speed = bytes_done / elapsed
+                                    rem_bytes = max(0, bytes_total - bytes_done)
+                                    eta_seconds = int(round(rem_bytes / speed)) if speed > 0 else None
+                                elif total > 0 and done > 0 and elapsed >= 1.0:
+                                    speed = done / elapsed
+                                    rem_seg = max(0, total - done)
+                                    eta_seconds = int(round(rem_seg / speed)) if speed > 0 else None
+
+                            progress.append(
+                                {
+                                    "type": "session.upload_progress",
+                                    "session_id": str(sid),
+                                    "phase": phase or "uploading",
+                                    "done": done,
+                                    "total": total,
+                                    "bytes_done": bytes_done,
+                                    "bytes_total": bytes_total,
+                                    "percent": percent,
+                                    "eta_seconds": eta_seconds,
+                                }
+                            )
+                        elif status not in _ACTIVE_STATES or phase == "done":
+                            self._upload_start_times.pop(sid, None)
+
                         if state["seeded"]:
                             prev = state["session_status"].get(sid)
                             if prev != status:
