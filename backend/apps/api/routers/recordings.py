@@ -387,6 +387,7 @@ async def delete_recording(
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
+    from apps.api.routers.events import broadcaster
     from apps.worker.queue import finalize_queue
 
     row = await _owned_recording(session, user, recording_id, request.state.lang)
@@ -394,25 +395,22 @@ async def delete_recording(
     if row.state == "deleting":
         return {"detail": "deletion_accepted", "recording_id": str(recording_id)}
 
-    if finalize_queue.full():
-        raise HTTPException(
-            status_code=503,
-            detail=t("error.queue_full", request.state.lang) if hasattr(request.state, "lang") else "Queue full",
-        )
-
     row.state = "deleting"
     row.delete_progress_done = 0
     row.delete_error = None
     session.add(row)
     await session.commit()
 
-    try:
-        await finalize_queue.put_unique("delete_recording", str(row.id))
-    except Exception as exc:
+    pushed = await finalize_queue.put_unique("delete_recording", str(row.id))
+    if not pushed:
         row.state = "active"
         session.add(row)
         await session.commit()
-        raise HTTPException(status_code=503, detail="Failed to enqueue delete job") from exc
+        raise HTTPException(
+            status_code=503,
+            detail=t("error.queue_full", request.state.lang) if hasattr(request.state, "lang") else "Queue full",
+        )
 
+    broadcaster.notify_delete_started(user.id)
     return {"detail": "deletion_accepted", "recording_id": str(recording_id)}
 
