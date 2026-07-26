@@ -11,7 +11,7 @@ import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, update, func
+from sqlalchemy import func, select, update
 
 from apps.postprocess_worker.notify import dispatch_event
 from packages.core.domain import EventType
@@ -400,7 +400,7 @@ async def telegram_reconcile_loop() -> None:
     while True:
         try:
             storage = get_storage(settings)
-            
+
             async with session_scope() as session:
                 stmt = select(TelegramObject).where(
                     TelegramObject.state.in_(["pending", "uploading", "failed"]),
@@ -408,7 +408,7 @@ async def telegram_reconcile_loop() -> None:
                 )
                 res = await session.execute(stmt)
                 failed_objects = res.scalars().all()
-                
+
             for obj in failed_objects:
                 key_parts = obj.storage_key.split("/")
                 if len(key_parts) < 4:
@@ -417,7 +417,7 @@ async def telegram_reconcile_loop() -> None:
                 filename = key_parts[3]
                 scratch_dir = os.path.join(settings.recorder_local_scratch_dir, session_id)
                 scratch_path = os.path.join(scratch_dir, filename)
-                
+
                 if os.path.isfile(scratch_path):
                     log.info("telegram.reconcile.retry_upload", key=obj.storage_key, path=scratch_path)
                     try:
@@ -436,5 +436,5 @@ async def telegram_reconcile_loop() -> None:
                             session.add(db_obj)
         except Exception as exc:
             log.error("telegram.reconcile.error", err=str(exc))
-            
+
         await asyncio.sleep(15 * 60)

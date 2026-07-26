@@ -1,8 +1,6 @@
 """Recordings: list/browse/download(presigned)/delete (spec FR8)."""
 from __future__ import annotations
 
-from uuid import UUID
-
 import asyncio
 import hashlib
 import hmac
@@ -10,19 +8,19 @@ import os
 import shutil
 import tempfile
 import time
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
-from starlette.background import BackgroundTask
-
-from packages.core.logging import get_logger
-from packages.core.settings import get_settings
+from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.background import BackgroundTask
 
 from apps.api.auth import get_current_user
 from apps.api.schemas import RecordingOut
 from packages.core.i18n import t
+from packages.core.logging import get_logger
+from packages.core.settings import get_settings
 from packages.db.models import RecordingFile, RecordingSession, Target, User, UserTarget
 from packages.db.session import get_session
 from packages.storage import get_storage
