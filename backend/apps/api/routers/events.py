@@ -84,7 +84,7 @@ class SSEBroadcaster:
         self._subscribers: dict[asyncio.Queue, UUID] = {}
         self._closed: dict[asyncio.Queue, asyncio.Event] = {}
         self._user_state: dict[UUID, dict[str, Any]] = {}
-        self._upload_start_times: dict[UUID, float] = {}
+        self._upload_start_times: dict[UUID, tuple[float, int, int]] = {}
         self._task: asyncio.Task | None = None
 
     def subscribe(self, user_id: UUID) -> asyncio.Queue:
@@ -140,6 +140,7 @@ class SSEBroadcaster:
             while self._subscribers:
                 active_any = False
                 active_users = set(self._subscribers.values())
+                active_sessions: set[UUID] = set()
 
                 for user_id in active_users:
                     try:
@@ -150,7 +151,12 @@ class SSEBroadcaster:
 
                     state = self._user_state.setdefault(
                         user_id,
-                        {"seeded": False, "live_targets": set(), "session_status": {}},
+                        {
+                            "seeded": False,
+                            "live_targets": set(),
+                            "session_status": {},
+                            "last_upload_progress": {},
+                        },
                     )
 
                     new_live: set[UUID] = set()
@@ -174,6 +180,7 @@ class SSEBroadcaster:
                         new_status[sid] = status
                         if status in _ACTIVE_STATES:
                             new_live.add(tid)
+                            active_sessions.add(sid)
                             active_any = True
 
                         if status == "recording" and started_at is not None:
@@ -205,33 +212,54 @@ class SSEBroadcaster:
                                 eta_seconds = 0
                             else:
                                 if sid not in self._upload_start_times:
-                                    self._upload_start_times[sid] = time.monotonic()
-                                elapsed = time.monotonic() - self._upload_start_times[sid]
+                                    self._upload_start_times[sid] = (
+                                        time.monotonic(),
+                                        bytes_done,
+                                        done,
+                                    )
+                                start_t, base_bytes, base_done = self._upload_start_times[sid]
+                                elapsed = time.monotonic() - start_t
 
-                                if bytes_total > 0 and bytes_done > 0 and elapsed >= 1.0:
-                                    speed = bytes_done / elapsed
-                                    rem_bytes = max(0, bytes_total - bytes_done)
-                                    eta_seconds = int(round(rem_bytes / speed)) if speed > 0 else None
-                                elif total > 0 and done > 0 and elapsed >= 1.0:
-                                    speed = done / elapsed
-                                    rem_seg = max(0, total - done)
-                                    eta_seconds = int(round(rem_seg / speed)) if speed > 0 else None
+                                if bytes_total > 0:
+                                    delta_bytes = bytes_done - base_bytes
+                                    if elapsed >= 1.0 and delta_bytes > 0:
+                                        speed = delta_bytes / elapsed
+                                        rem_bytes = max(0, bytes_total - bytes_done)
+                                        eta_seconds = (
+                                            int(round(rem_bytes / speed)) if speed > 0 else None
+                                        )
+                                elif total > 0:
+                                    delta_seg = done - base_done
+                                    if elapsed >= 1.0 and delta_seg > 0:
+                                        speed = delta_seg / elapsed
+                                        rem_seg = max(0, total - done)
+                                        eta_seconds = (
+                                            int(round(rem_seg / speed)) if speed > 0 else None
+                                        )
 
-                            progress.append(
-                                {
-                                    "type": "session.upload_progress",
-                                    "session_id": str(sid),
-                                    "phase": phase or "uploading",
-                                    "done": done,
-                                    "total": total,
-                                    "bytes_done": bytes_done,
-                                    "bytes_total": bytes_total,
-                                    "percent": percent,
-                                    "eta_seconds": eta_seconds,
-                                }
-                            )
-                        elif status not in _ACTIVE_STATES or phase == "done":
+                            curr_progress_key = (phase or "uploading", done, bytes_done)
+                            prev_progress_key = state.get("last_upload_progress", {}).get(sid)
+                            if curr_progress_key != prev_progress_key:
+                                state.setdefault("last_upload_progress", {})[sid] = (
+                                    curr_progress_key
+                                )
+                                progress.append(
+                                    {
+                                        "type": "session.upload_progress",
+                                        "session_id": str(sid),
+                                        "target_id": str(tid),
+                                        "phase": phase or "uploading",
+                                        "done": done,
+                                        "total": total,
+                                        "bytes_done": bytes_done,
+                                        "bytes_total": bytes_total,
+                                        "percent": percent,
+                                        "eta_seconds": eta_seconds,
+                                    }
+                                )
+                        elif status not in _ACTIVE_STATES or phase in ("done", "failed"):
                             self._upload_start_times.pop(sid, None)
+                            state.get("last_upload_progress", {}).pop(sid, None)
 
                         if state["seeded"]:
                             prev = state["session_status"].get(sid)
@@ -280,6 +308,18 @@ class SSEBroadcaster:
                             if uid == user_id:
                                 for etype, ev in events_to_send:
                                     self._enqueue(q, ev, etype, uid)
+
+                # Clean up stale session tracking state across cycles
+                self._upload_start_times = {
+                    k: v for k, v in self._upload_start_times.items() if k in active_sessions
+                }
+                for u_state in self._user_state.values():
+                    if "last_upload_progress" in u_state:
+                        u_state["last_upload_progress"] = {
+                            k: v
+                            for k, v in u_state["last_upload_progress"].items()
+                            if k in active_sessions
+                        }
 
                 # Send keep-alive to all connected subscribers
                 keep_alive = ": keep-alive\n\n"
