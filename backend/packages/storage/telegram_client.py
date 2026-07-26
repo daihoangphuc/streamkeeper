@@ -18,6 +18,18 @@ class TelegramFileTooBigError(Exception):
     pass
 
 
+# Helper to check if deleteMessages method is unsupported by Bot API server.
+# Do NOT use raw substring "not found" because Telegram returns "message to delete not found"
+# when a message is missing, which is a message-level error, not a method-level error.
+def _is_method_unsupported(desc: str, status_code: int | None = None) -> bool:
+    desc_lower = desc.lower()
+    if "method not found" in desc_lower or "method is not available" in desc_lower:
+        return True
+    if status_code == 404 and "message" not in desc_lower:
+        return True
+    return False
+
+
 class TelegramClient:
     def __init__(self, settings: Settings):
         self._token = settings.telegram_bot_token
@@ -285,14 +297,15 @@ class TelegramClient:
 
     async def delete_messages(
         self, chat_id: int | str, message_ids: list[int]
-    ) -> dict[int, bool]:
-        results = {}
+    ) -> dict[int, tuple[bool, str | None]]:
+        results: dict[int, tuple[bool, str | None]] = {}
         if not message_ids:
             return results
 
         if not self._delete_messages_supported:
             for msg_id in message_ids:
-                results[msg_id] = await self.delete_message(chat_id, msg_id)
+                ok = await self.delete_message(chat_id, msg_id)
+                results[msg_id] = (ok, None if ok else "deleteMessages not supported")
             return results
 
         chunks = [message_ids[i:i + 100] for i in range(0, len(message_ids), 100)]
@@ -306,40 +319,37 @@ class TelegramClient:
                 res_json = response.json()
                 if res_json.get("ok"):
                     for msg_id in chunk:
-                        results[msg_id] = True
+                        results[msg_id] = (True, None)
                 else:
-                    desc = res_json.get("description", "")
-                    if "method not found" in desc.lower() or "not found" in desc.lower() or response.status_code == 404:
+                    desc = res_json.get("description", "Unknown error")
+                    if _is_method_unsupported(desc, response.status_code):
                         if not self._delete_messages_warned:
                             log.warning("telegram.delete_messages_not_supported", desc=desc)
                             self._delete_messages_warned = True
                         self._delete_messages_supported = False
-                        for msg_id in chunk:
-                            results[msg_id] = await self.delete_message(chat_id, msg_id)
-                    else:
-                        for msg_id in chunk:
-                            results[msg_id] = await self.delete_message(chat_id, msg_id)
+
+                    for msg_id in chunk:
+                        ok = await self.delete_message(chat_id, msg_id)
+                        results[msg_id] = (ok, None if ok else desc)
             except Exception as e:
                 desc = str(e)
-                is_not_found = False
+                status_code = None
                 if isinstance(e, httpx.HTTPStatusError):
-                    if e.response.status_code == 404:
-                        is_not_found = True
+                    status_code = e.response.status_code
                     try:
                         resp_data = e.response.json()
                         desc = resp_data.get("description", desc)
-                        if "method not found" in desc.lower() or "not found" in desc.lower():
-                            is_not_found = True
                     except Exception:
                         pass
 
-                if is_not_found:
+                if _is_method_unsupported(desc, status_code):
                     if not self._delete_messages_warned:
                         log.warning("telegram.delete_messages_not_supported", error=desc)
                         self._delete_messages_warned = True
                     self._delete_messages_supported = False
 
                 for msg_id in chunk:
-                    results[msg_id] = await self.delete_message(chat_id, msg_id)
+                    ok = await self.delete_message(chat_id, msg_id)
+                    results[msg_id] = (ok, None if ok else desc)
 
         return results
