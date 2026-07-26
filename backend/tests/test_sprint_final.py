@@ -253,23 +253,49 @@ async def test_reconcile_skips_session_with_no_objects(monkeypatch) -> None:
 # --- Task 3.2 Tests ---
 
 @pytest.mark.asyncio
-async def test_healthz_returns_503_when_no_users() -> None:
+async def test_healthz_ok_with_zero_users_returns_200() -> None:
     await _setup_db()
     async with session_scope() as session:
         from sqlalchemy import delete
-
-        from packages.db.models import UserTarget
+        from packages.db.models import UserTarget, User
         await session.execute(delete(UserTarget))
         await session.execute(delete(User))
         await session.commit()
 
     resp = await healthz()
-    assert resp.status_code == 503
+    if isinstance(resp, dict):
+        assert resp["status"] == "ok"
+        assert resp["users"] == 0
+        assert resp["warning"] == "no users provisioned"
+    else:
+        assert resp.status_code == 200
+        import json
+        data = json.loads(resp.body.decode())
+        assert data["status"] == "ok"
+        assert data["users"] == 0
+        assert data["warning"] == "no users provisioned"
 
+
+@pytest.mark.asyncio
+async def test_healthz_returns_503_when_table_missing(monkeypatch) -> None:
+    await _setup_db()
+    # Mock engine.connect to raise exception
+    class FakeConn:
+        async def execute(self, *args, **kwargs):
+            raise Exception("no such table: users")
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, exc_type, exc_val, exc_tb):
+            pass
+
+    monkeypatch.setattr("sqlalchemy.ext.asyncio.AsyncEngine.connect", lambda self: FakeConn())
+
+    resp = await healthz()
+    assert resp.status_code == 503
     import json
     data = json.loads(resp.body.decode())
     assert data["status"] == "degraded"
-    assert "no users found" in data["reason"]
+    assert "no such table: users" in data["reason"]
 
 
 @pytest.mark.asyncio
@@ -283,13 +309,13 @@ async def test_healthz_ok_with_user() -> None:
     resp = await healthz()
     if isinstance(resp, dict):
         assert resp["status"] == "ok"
-        assert resp["users"] >= 1
+        assert resp["users"] == 1
     else:
         assert resp.status_code == 200
         import json
         data = json.loads(resp.body.decode())
         assert data["status"] == "ok"
-        assert data["users"] >= 1
+        assert data["users"] == 1
 
 
 # --- Task 3.4 Tests ---
