@@ -387,7 +387,6 @@ async def delete_recording(
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
-    from apps.api.routers.events import broadcaster
     from apps.worker.queue import finalize_queue
 
     row = await _owned_recording(session, user, recording_id, request.state.lang)
@@ -411,6 +410,5 @@ async def delete_recording(
             detail=t("error.queue_full", request.state.lang) if hasattr(request.state, "lang") else "Queue full",
         )
 
-    broadcaster.notify_delete_started(user.id)
     return {"detail": "deletion_accepted", "recording_id": str(recording_id)}
 
