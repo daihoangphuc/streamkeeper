@@ -408,21 +408,29 @@ class TelegramStorage(SignedUrlMixin):
                         delete_results = await self.client.delete_messages(chat_id, chunk)
 
                         success_row_ids = []
-                        failed_items = []
+                        failed_items_with_err: list[tuple[_PendingDelete, str]] = []
 
                         for msg_id in chunk:
-                            is_deleted = delete_results.get(msg_id, False)
+                            res = delete_results.get(msg_id, (False, "delete_messages failed"))
+                            if isinstance(res, tuple):
+                                is_deleted, err_desc = res
+                            else:
+                                is_deleted = bool(res)
+                                err_desc = "delete_messages returned False" if not is_deleted else None
+
                             associated_items = msg_to_items.get(msg_id, [])
                             if is_deleted:
                                 for item in associated_items:
                                     success_row_ids.append(item.row_id)
                             else:
+                                err_msg = (err_desc or "delete_messages returned False")[:300]
                                 for item in associated_items:
-                                    failed_items.append(item)
+                                    failed_items_with_err.append((item, err_msg))
                                     log.warning(
                                         "telegram.delete_failed",
                                         storage_key=item.storage_key,
                                         message_id=item.message_id,
+                                        error=err_msg,
                                     )
 
                         if success_row_ids:
@@ -433,15 +441,16 @@ class TelegramStorage(SignedUrlMixin):
                                     o.state = "deleted"
                                     session.add(o)
 
-                        if failed_items:
-                            failed_row_ids = [it.row_id for it in failed_items]
+                        if failed_items_with_err:
                             async with session_scope() as session:
-                                stmt_update = select(TelegramObject).where(TelegramObject.id.in_(failed_row_ids))
-                                res_update = await session.execute(stmt_update)
-                                for o in res_update.scalars().all():
-                                    o.attempts += 1
-                                    o.last_error = "delete_messages returned False"
-                                    session.add(o)
+                                for item, err_msg in failed_items_with_err:
+                                    stmt_update = select(TelegramObject).where(TelegramObject.id == item.row_id)
+                                    res_update = await session.execute(stmt_update)
+                                    o = res_update.scalar_one_or_none()
+                                    if o:
+                                        o.attempts += 1
+                                        o.last_error = err_msg
+                                        session.add(o)
             else:
                 async with session_scope() as session:
                     stmt = select(TelegramObject).where(
