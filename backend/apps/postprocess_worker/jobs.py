@@ -7,6 +7,8 @@ import asyncio
 import json
 import os
 import shutil
+import sqlite3
+import tempfile
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -403,6 +405,7 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
 
 DELETE_PROGRESS_MIN_DELTA = 5
 DELETE_PROGRESS_MIN_INTERVAL = 2.0
+SQLITE_BACKUP_INTERVAL_SECONDS = 6 * 3600
 
 
 async def delete_recording_objects(recording_id: UUID | str) -> None:
@@ -696,60 +699,81 @@ async def retention_loop() -> None:
         await asyncio.sleep(3600)
 
 
+def _sqlite_path_from_url(url: str) -> str | None:
+    if not (url.startswith("sqlite:") or url.startswith("sqlite+aiosqlite:")):
+        return None
+    if ":memory:" in url:
+        return None
+
+    prefix_async = "sqlite+aiosqlite://"
+    prefix_sync = "sqlite://"
+    if url.startswith(prefix_async):
+        path = url[len(prefix_async):]
+    elif url.startswith(prefix_sync):
+        path = url[len(prefix_sync):]
+    else:
+        return None
+
+    if path.startswith("/"):
+        path = path[1:]
+    return path
+
+
+def _vacuum_into_sync(db_path: str, out_path: str) -> None:
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute(f"VACUUM INTO '{out_path.replace(chr(39), chr(39) * 2)}'")
+    finally:
+        conn.close()
+
+
+async def _run_one_backup(settings: object, db_path: str) -> None:
+    fd, tmp_path = tempfile.mkstemp(suffix="-backup.db")
+    os.close(fd)
+    if os.path.exists(tmp_path):
+        os.remove(tmp_path)
+
+    try:
+        # 1. VACUUM INTO via pure sqlite3
+        await asyncio.to_thread(_vacuum_into_sync, db_path, tmp_path)
+
+        if not os.path.isfile(tmp_path):
+            log.error("backup.failed", error="Vacuum completed but file not found")
+            return
+
+        size = os.path.getsize(tmp_path)
+        if size > 18 * 1024 * 1024:
+            log.warning("backup.too_large", size_bytes=size)
+            return
+
+        # 2. Upload
+        storage = get_storage(settings)
+        dt_str = datetime.now().strftime("%Y%m%d-%H%M")
+        backup_key = f"backups/streamkeeper-{dt_str}.db"
+
+        await storage.upload_file(tmp_path, backup_key, "application/octet-stream")
+        log.info("backup.success", key=backup_key, size_bytes=size)
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
 async def sqlite_backup_loop() -> None:
     settings = get_settings()
     db_url = settings.database_url or ""
-    is_sqlite = db_url.startswith("sqlite:") or db_url.startswith("sqlite+aiosqlite:")
-    is_memory = ":memory:" in db_url
-    if not (is_sqlite and not is_memory and settings.storage_backend == "telegram"):
+    db_path = _sqlite_path_from_url(db_url)
+    if not db_path or settings.storage_backend != "telegram":
         log.info("backup.skipped", db_url=db_url, backend=settings.storage_backend)
         return
 
-    import tempfile
-
-    from sqlalchemy import text
-    SQLITE_BACKUP_INTERVAL_SECONDS = 6 * 3600
-
     while True:
         try:
-            fd, tmp_path = tempfile.mkstemp(suffix="-backup.db")
-            os.close(fd)
-            if os.path.exists(tmp_path):
-                os.remove(tmp_path)
-
-            try:
-                # 1. VACUUM INTO
-                from packages.db.session import engine
-                async with engine.connect() as conn:
-                    safe_path = tmp_path.replace("'", "''")
-                    await conn.execute(text(f"VACUUM INTO '{safe_path}'"))
-
-                if not os.path.isfile(tmp_path):
-                    log.error("backup.failed", error="Vacuum completed but file not found")
-                    continue
-
-                size = os.path.getsize(tmp_path)
-                if size > 18 * 1024 * 1024:
-                    log.warning("backup.too_large", size_bytes=size)
-                    continue
-
-                # 2. Upload
-                storage = get_storage(settings)
-                from datetime import datetime
-                dt_str = datetime.now().strftime("%Y%m%d-%H%M")
-                backup_key = f"backups/streamkeeper-{dt_str}.db"
-
-                await storage.upload_file(tmp_path, backup_key, "application/octet-stream")
-                log.info("backup.success", key=backup_key, size_bytes=size)
-            finally:
-                if os.path.exists(tmp_path):
-                    try:
-                        os.remove(tmp_path)
-                    except OSError:
-                        pass
+            await _run_one_backup(settings, db_path)
         except Exception as exc:  # noqa: BLE001
             log.error("backup.loop_error", err=str(exc))
-
         await asyncio.sleep(SQLITE_BACKUP_INTERVAL_SECONDS)
 
 

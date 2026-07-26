@@ -477,3 +477,21 @@ async def test_m3u8_still_hashed(monkeypatch, tmp_path) -> None:
         )).scalar_one()
         assert obj_m3u8.sha256 is not None
         assert len(obj_m3u8.sha256) == 64
+
+
+def test_sqlite_path_from_url() -> None:
+    from apps.postprocess_worker.jobs import _sqlite_path_from_url
+    assert _sqlite_path_from_url("sqlite+aiosqlite:///data/x.db") == "data/x.db"
+    assert _sqlite_path_from_url("sqlite+aiosqlite:///:memory:") is None
+    assert _sqlite_path_from_url("postgresql+asyncpg://...") is None
+
+
+@pytest.mark.asyncio
+async def test_backup_loop_returns_immediately_for_memory_db(monkeypatch) -> None:
+    from apps.postprocess_worker.jobs import sqlite_backup_loop
+    settings = get_settings()
+    monkeypatch.setattr(settings, "database_url", "sqlite+aiosqlite:///:memory:")
+    monkeypatch.setattr(settings, "storage_backend", "telegram")
+
+    # sqlite_backup_loop() should check that it's :memory: database and return immediately.
+    await asyncio.wait_for(sqlite_backup_loop(), timeout=1.0)
