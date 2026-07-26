@@ -31,6 +31,13 @@ def configure_logging() -> None:
     if _configured:
         return
     logging.basicConfig(format="%(message)s", level=logging.INFO)
+    # httpx/httpcore log the *full* request URL at INFO level, which for the
+    # Telegram Bot API embeds the bot token in every line
+    # ("POST https://api.telegram.org/bot<TOKEN>/sendDocument").
+    # Anyone with read access to `docker logs` would obtain full control of the
+    # bot, so these loggers are muted to WARNING.
+    for _noisy in ("httpx", "httpcore", "httpcore.http11", "httpcore.connection"):
+        logging.getLogger(_noisy).setLevel(logging.WARNING)
     structlog.configure(
         processors=[
             structlog.processors.add_log_level,
