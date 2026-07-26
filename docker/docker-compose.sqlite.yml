@@ -31,12 +31,11 @@ services:
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
       DATABASE_URL: sqlite+aiosqlite:////data/streamkeeper/streamkeeper.db
       # glibc mặc định tạo tới 8 arena/CPU cho malloc -> RSS phình vô ích trên
-      # tiến trình Python nhiều thread. Giới hạn 2 arena + dùng malloc hệ thống
-      # thay pymalloc giúp bộ nhớ được trả lại OS sớm hơn (tiết kiệm ~20-40MB
-      # mỗi container). Đây đúng là cấu hình đã có ở nhánh Postgres nhưng bị
-      # thiếu ở file SQLite -- file đang thực sự deploy.
+      # tiến trình Python nhiều thread. Giới hạn còn 2 arena giúp RSS gọn hơn.
+      # Đã thử kèm PYTHONMALLOC=malloc nhưng đo thực tế trên VPS cho thấy api
+      # RSS tăng 32MB -> 64MB mà tổng RAM không giảm, nên đã bỏ. Đừng thêm lại
+      # nếu không có số liệu chứng minh.
       MALLOC_ARENA_MAX: "2"
-      PYTHONMALLOC: "malloc"
       STORAGE_BACKEND: telegram
       LOCAL_MEDIA_ROOT: /data/media
       RECORDING_FORMAT: hls
