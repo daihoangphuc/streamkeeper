@@ -15,7 +15,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, exists, func, or_, select, update
 
 from apps.postprocess_worker.notify import dispatch_event
 from apps.worker.queue import finalize_queue
@@ -23,7 +23,14 @@ from packages.core.domain import EventType
 from packages.core.logging import get_logger
 from packages.core.metrics import postprocess_duration_seconds, recordings_finished_total
 from packages.core.settings import get_settings
-from packages.db.models import Platform, RecordingFile, RecordingSession, Target, TelegramObject
+from packages.db.models import (
+    Platform,
+    RecordingFile,
+    RecordingSession,
+    Target,
+    TelegramObject,
+    UserTarget,
+)
 from packages.db.session import session_scope
 from packages.storage import get_storage
 
@@ -730,10 +737,49 @@ async def delete_sweep_once() -> int:
     return queued
 
 
+async def orphan_sweep_once() -> int:
+    """Mark recordings whose target nobody watches any more.
+
+    ``DELETE /targets/{id}`` already marks the target's recordings, but it cannot
+    see the future: a target deleted while a recording is still running gets that
+    recording's row created *later*, when the recorder finalizes. Without this
+    sweep those segments would stay in the Telegram chat forever, invisible in the
+    UI. It also heals anything an API crash left half-done.
+
+    An archived target with no watcher is the marker: that state is only ever set
+    by a delete that removed the last watcher.
+    """
+    async with session_scope() as session:
+        watched = exists().where(UserTarget.target_id == Target.id)
+        ids = (
+            await session.execute(
+                select(RecordingFile.id)
+                .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+                .join(Target, Target.id == RecordingSession.target_id)
+                .where(
+                    Target.status == "archived",
+                    ~watched,
+                    RecordingFile.state.notin_(["deleted", "deleting"]),
+                )
+            )
+        ).scalars().all()
+        if not ids:
+            return 0
+        await session.execute(
+            update(RecordingFile)
+            .where(RecordingFile.id.in_(ids))
+            .values(state="deleting", delete_progress_done=0, delete_error=None)
+        )
+        await session.commit()
+    log.info("orphan_sweeper.marked", count=len(ids))
+    return len(ids)
+
+
 async def delete_sweeper_loop() -> None:
     log.info("delete_sweeper.loop_start")
     while True:
         try:
+            await orphan_sweep_once()
             await delete_sweep_once()
         except Exception as exc:  # noqa: BLE001
             log.error("delete_sweeper.error", err=str(exc))

@@ -208,3 +208,5 @@ class TargetDeleteOut(BaseModel):
     purged: bool = False
     archived: bool = False
     stopped_sessions: list[str] = Field(default_factory=list)
+    # Recordings queued for deletion (files + their Telegram segments).
+    deleting_recordings: list[str] = Field(default_factory=list)

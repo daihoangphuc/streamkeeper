@@ -168,7 +168,7 @@ export function TargetRowActions({ target }: { target: TargetOut }) {
           <AlertDialogHeader>
             <AlertDialogTitle>Delete @{target.username}?</AlertDialogTitle>
             <AlertDialogDescription>
-              This stops watching this target. Existing recordings are not deleted.
+              This stops watching @{target.username} and deletes its recordings, including the segments stored in Telegram. This cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

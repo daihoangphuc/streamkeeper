@@ -17,7 +17,14 @@ from apps.api.schemas import (
 )
 from packages.core.i18n import t
 from packages.core.logging import get_logger
-from packages.db.models import Platform, RecordingSession, Target, User, UserTarget
+from packages.db.models import (
+    Platform,
+    RecordingFile,
+    RecordingSession,
+    Target,
+    User,
+    UserTarget,
+)
 from packages.db.session import get_session
 
 router = APIRouter(prefix="/api/v1/targets", tags=["targets"])
@@ -164,6 +171,42 @@ async def _detach_target(session: AsyncSession, target: Target) -> tuple[bool, b
     return False, True
 
 
+async def _purge_recordings(session: AsyncSession, target_id: UUID) -> list[str]:
+    """Mark every recording of this target for deletion, Telegram objects included.
+
+    The footage does not live in the database -- the .ts segments sit in the
+    Telegram chat -- so dropping rows here would leak storage nobody can reach
+    from the UI any more. Rather than duplicating that cleanup, this reuses the
+    exact contract of ``DELETE /recordings/{id}``: flip ``recording_files.state``
+    to ``"deleting"`` and let the worker delete sweeper do the Telegram work.
+
+    Using the DB row as the trigger is what makes it work in production, where the
+    API and the worker are separate containers with separate in-memory queues.
+
+    Rows already ``deleted`` are skipped; rows stuck in ``deleting`` are reset so a
+    previously failed attempt becomes eligible again (the sweeper skips rows that
+    still carry ``delete_error``).
+    """
+    ids = (
+        await session.execute(
+            select(RecordingFile.id)
+            .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+            .where(
+                RecordingSession.target_id == target_id,
+                RecordingFile.state != "deleted",
+            )
+        )
+    ).scalars().all()
+    if not ids:
+        return []
+    await session.execute(
+        update(RecordingFile)
+        .where(RecordingFile.id.in_(ids))
+        .values(state="deleting", delete_progress_done=0, delete_error=None)
+    )
+    return [str(i) for i in ids]
+
+
 @router.post("", response_model=TargetOut, status_code=201)
 async def create_target(
     body: TargetCreate,
@@ -261,16 +304,21 @@ async def delete_target(
 ):
     """Stop watching a target -- and really remove it.
 
-    Three things happen, in order:
+    Four things happen, in order:
 
     1. any in-flight recording is asked to stop cleanly (footage is kept);
     2. this user's link to the target is removed;
     3. if nobody else watches it, the target row is deleted outright, or -- when
        recordings still reference it -- wiped and archived.
 
-    Existing recordings are always kept; they are deleted from the Recordings
-    page. What is *not* kept is any target state, so adding the same username
-    again starts from scratch instead of resurrecting a Paused row.
+    4. every recording of that target is marked for deletion, which is also what
+       removes its segments from Telegram.
+
+    Deleting a target deletes its footage with it: the segments live in Telegram,
+    so leaving the rows behind would leak storage that is no longer reachable
+    from the UI. Recordings are only touched when *nobody else* watches the
+    target. No target state survives either, so adding the same username again
+    starts from scratch instead of resurrecting a Paused row.
     """
     lang = request.state.lang
     target = await _owned_target(session, user, target_id, lang)
@@ -283,7 +331,20 @@ async def delete_target(
     await session.flush()
 
     purged, archived = await _detach_target(session, target)
+    # Only once this was the last watcher: another user's footage is not ours
+    # to delete.
+    recording_ids = await _purge_recordings(session, target_id) if (purged or archived) else []
     await session.commit()
+
+    # Best-effort local enqueue, same as DELETE /recordings/{id}: the committed
+    # state="deleting" rows above are the authoritative trigger, and the worker
+    # delete sweeper picks them up within seconds even in another container.
+    if recording_ids:
+        from apps.worker.queue import finalize_queue
+
+        for rec_id in recording_ids:
+            if not await finalize_queue.put_unique("delete_recording", rec_id):
+                log.info("target.delete_enqueue_skipped", recording_id=rec_id)
 
     log.info(
         "target.deleted",
@@ -291,12 +352,14 @@ async def delete_target(
         purged=purged,
         archived=archived,
         stopped_sessions=len(stopped),
+        deleting_recordings=len(recording_ids),
     )
     return TargetDeleteOut(
         detail=t("target.deleted", lang),
         purged=purged,
         archived=archived,
         stopped_sessions=[str(s) for s in stopped],
+        deleting_recordings=recording_ids,
     )
 
 
