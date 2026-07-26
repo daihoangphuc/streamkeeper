@@ -1,0 +1,298 @@
+"""TikTok profile search (typeahead for the "Add a target" form).
+
+Why this file exists
+--------------------
+TikTok has no documented public search API. Everything below is best-effort and
+ordered from "cheap and broad" to "narrow but reliable", because the failure mode
+we must avoid is an empty dropdown for a username that clearly exists:
+
+  1. the web search endpoint (``/api/search/user/full/``) -- returns many
+     matches, but is signature-gated and answers 403/empty for a lot of IPs;
+  2. the profile page of the *exact* string typed -- one request, works without
+     any signature, and is the path that always resolves a real @username;
+  3. the app-live room endpoint -- already used by the poller; it confirms a
+     ``room_id`` (and therefore live status) without the webcast call.
+
+Everything TikTok-shaped stays inside this package: callers only ever see the
+platform-neutral ``ProfileSuggestion`` model, so adding YouTube/Twitch later is
+a new adapter, not a change here or in the API/UI.
+"""
+from __future__ import annotations
+
+import json
+import re
+
+from packages.adapters.base import ProfileSuggestion
+from packages.adapters.tiktok.client import TikTokClient
+from packages.core.logging import get_logger
+
+log = get_logger("tiktok.search")
+
+_SEARCH_USER_API = "https://www.tiktok.com/api/search/user/full/"
+_PROFILE_PAGE = "https://www.tiktok.com/@{username}"
+_API_LIVE_ROOM = "https://www.tiktok.com/api-live/user/room/"
+
+# A TikTok handle: letters, digits, underscore and dot, 2-24 chars.
+_USERNAME_RE = re.compile(r"^[A-Za-z0-9._]{2,24}$")
+
+_UNIVERSAL_DATA_RE = re.compile(
+    r'<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>(.*?)</script>',
+    re.DOTALL,
+)
+_SIGI_STATE_RE = re.compile(
+    r'<script id="SIGI_STATE"[^>]*>(.*?)</script>',
+    re.DOTALL,
+)
+
+
+def normalize_query(raw: str) -> str:
+    """Accept anything a human pastes into the box and return a bare handle.
+
+    Handles ``@name``, ``tiktok.com/@name``, ``.../@name/live`` and stray spaces,
+    because users paste profile links far more often than they type handles.
+    """
+    q = (raw or "").strip()
+    if not q:
+        return ""
+    if "tiktok.com" in q.lower():
+        match = re.search(r"@([A-Za-z0-9._]{2,24})", q)
+        if match:
+            return match.group(1)
+    q = q.split("?")[0].strip().lstrip("@")
+    return q.strip("/ ").strip()
+
+
+def looks_like_username(query: str) -> bool:
+    return bool(_USERNAME_RE.match(query or ""))
+
+
+def _first_url(node: object) -> str | None:
+    """TikTok returns avatars as {"url_list": [...]} or as a plain string."""
+    if isinstance(node, str):
+        return node or None
+    if isinstance(node, dict):
+        urls = node.get("url_list") or node.get("urlList") or []
+        for url in urls:
+            if isinstance(url, str) and url:
+                return url
+    return None
+
+
+def _as_int(value: object) -> int | None:
+    try:
+        if value is None or isinstance(value, bool):
+            return None
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _room_id_of(value: object) -> str | None:
+    room_id = str(value or "").strip()
+    return room_id if room_id and room_id not in ("0", "None") else None
+
+
+def _suggestion(
+    username: str,
+    display_name: str | None = None,
+    avatar_url: str | None = None,
+    follower_count: int | None = None,
+    room_id: str | None = None,
+    verified: bool = False,
+) -> ProfileSuggestion:
+    return ProfileSuggestion(
+        platform_code="tiktok",
+        username=username,
+        display_name=display_name or None,
+        avatar_url=avatar_url,
+        follower_count=follower_count,
+        # A non-zero room_id is a strong hint, not proof: TikTok keeps the last
+        # room id on the profile after the stream ends. The adapter confirms it.
+        is_live=False,
+        room_id=room_id,
+        profile_url=_PROFILE_PAGE.format(username=username),
+        verified=verified,
+    )
+
+
+def _parse_search_payload(payload: dict, limit: int) -> list[ProfileSuggestion]:
+    out: list[ProfileSuggestion] = []
+    if not isinstance(payload, dict):
+        return out
+    for entry in (payload.get("user_list") or [])[: limit * 2]:
+        info = (entry or {}).get("user_info") or {}
+        username = str(info.get("unique_id") or info.get("uniqueId") or "").strip()
+        if not username:
+            continue
+        out.append(
+            _suggestion(
+                username=username,
+                display_name=info.get("nickname"),
+                avatar_url=_first_url(info.get("avatar_thumb") or info.get("avatarThumb")),
+                follower_count=_as_int(info.get("follower_count") or info.get("followerCount")),
+                room_id=_room_id_of(info.get("room_id") or info.get("roomId")),
+                verified=bool(info.get("custom_verify") or info.get("enterprise_verify_reason")),
+            )
+        )
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _parse_profile_html(html: str) -> ProfileSuggestion | None:
+    """Pull the user block out of the profile page's embedded JSON.
+
+    Two script shapes exist in the wild (the current
+    ``__UNIVERSAL_DATA_FOR_REHYDRATION__`` and the older ``SIGI_STATE``); both
+    are tried before giving up so a TikTok front-end rollout does not silently
+    break the dropdown.
+    """
+    for pattern, extractor in (
+        (_UNIVERSAL_DATA_RE, _user_from_universal),
+        (_SIGI_STATE_RE, _user_from_sigi),
+    ):
+        match = pattern.search(html or "")
+        if not match:
+            continue
+        try:
+            blob = json.loads(match.group(1))
+        except (ValueError, TypeError):
+            continue
+        found = extractor(blob)
+        if found is not None:
+            return found
+    return None
+
+
+def _build_from_user_stats(user: dict, stats: dict) -> ProfileSuggestion | None:
+    username = str(user.get("uniqueId") or user.get("unique_id") or "").strip()
+    if not username:
+        return None
+    return _suggestion(
+        username=username,
+        display_name=user.get("nickname"),
+        avatar_url=(
+            user.get("avatarMedium")
+            or user.get("avatarThumb")
+            or user.get("avatarLarger")
+        ),
+        follower_count=_as_int((stats or {}).get("followerCount")),
+        room_id=_room_id_of(user.get("roomId") or user.get("room_id")),
+        verified=bool(user.get("verified")),
+    )
+
+
+def _user_from_universal(blob: dict) -> ProfileSuggestion | None:
+    scope = (blob or {}).get("__DEFAULT_SCOPE__") or {}
+    detail = scope.get("webapp.user-detail") or {}
+    info = detail.get("userInfo") or {}
+    return _build_from_user_stats(info.get("user") or {}, info.get("stats") or {})
+
+
+def _user_from_sigi(blob: dict) -> ProfileSuggestion | None:
+    module = (blob or {}).get("UserModule") or {}
+    users = module.get("users") or {}
+    stats = module.get("stats") or {}
+    for username, user in users.items():
+        built = _build_from_user_stats(user or {}, stats.get(username) or {})
+        if built is not None:
+            return built
+    return None
+
+
+class TikTokProfileSearch:
+    """Search + exact-profile lookup over a shared :class:`TikTokClient`."""
+
+    def __init__(self, client: TikTokClient) -> None:
+        self.client = client
+
+    async def search(self, query: str, limit: int = 8) -> list[ProfileSuggestion]:
+        handle = normalize_query(query)
+        if not handle:
+            return []
+
+        results: list[ProfileSuggestion] = []
+
+        # 1) Broad search endpoint. Frequently blocked -- never fatal.
+        try:
+            payload = await self.client.get_json(
+                _SEARCH_USER_API,
+                params={
+                    "aid": "1988",
+                    "app_language": "en",
+                    "device_platform": "web_pc",
+                    "from_page": "search",
+                    "keyword": handle,
+                    "cursor": "0",
+                    "count": str(max(limit, 10)),
+                },
+            )
+            results.extend(_parse_search_payload(payload, limit))
+        except Exception as exc:  # noqa: BLE001 - best effort by design
+            log.info("search.api_miss", query=handle, err=str(exc))
+
+        # 2) Exact-handle profile lookup. This is the path that must work.
+        if looks_like_username(handle) and not any(
+            r.username.lower() == handle.lower() for r in results
+        ):
+            exact = await self.profile(handle)
+            if exact is not None:
+                results.insert(0, exact)
+
+        # De-dupe (case-insensitively) and cap.
+        seen: set[str] = set()
+        unique: list[ProfileSuggestion] = []
+        for item in results:
+            key = item.username.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            unique.append(item)
+            if len(unique) >= limit:
+                break
+        return unique
+
+    async def profile(self, username: str) -> ProfileSuggestion | None:
+        """Resolve one exact handle to a suggestion, or None if it does not exist."""
+        handle = normalize_query(username)
+        if not handle:
+            return None
+
+        suggestion: ProfileSuggestion | None = None
+        try:
+            html = await self.client.get_text(_PROFILE_PAGE.format(username=handle))
+            suggestion = _parse_profile_html(html)
+        except Exception as exc:  # noqa: BLE001
+            log.info("search.profile_miss", username=handle, err=str(exc))
+
+        # Fall back to the app-live endpoint: it still gives us a nickname,
+        # avatar and room id even when the profile HTML is behind a captcha.
+        if suggestion is None:
+            suggestion = await self._from_api_live(handle)
+        return suggestion
+
+    async def _from_api_live(self, handle: str) -> ProfileSuggestion | None:
+        try:
+            payload = await self.client.get_json(
+                _API_LIVE_ROOM,
+                params={"aid": "1988", "sourceType": "54", "uniqueId": handle},
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.info("search.api_live_miss", username=handle, err=str(exc))
+            return None
+        data = (payload.get("data") or {}) if isinstance(payload, dict) else {}
+        user = data.get("user") or {}
+        if not user:
+            return None
+        return _suggestion(
+            username=str(user.get("uniqueId") or handle),
+            display_name=user.get("nickname"),
+            avatar_url=(
+                user.get("avatarMedium")
+                or user.get("avatarThumb")
+                or user.get("avatarLarger")
+            ),
+            follower_count=_as_int((data.get("stats") or {}).get("followerCount")),
+            room_id=_room_id_of(user.get("roomId")),
+            verified=bool(user.get("verified")),
+        )

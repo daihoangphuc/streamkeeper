@@ -7,6 +7,7 @@ from fastapi import FastAPI
 
 from apps.api.middleware import ContextMiddleware
 from apps.api.routers import (
+    discovery,
     events,
     health,
     media,
@@ -36,6 +37,13 @@ async def lifespan(_app: FastAPI):
         log.error("export.orphan_cleanup_failed", error=str(exc))
 
     yield
+    # Close the adapter registry the discovery/typeahead route builds lazily,
+    # so httpx pools (and their sockets) do not leak across a container restart.
+    try:
+        await discovery.close_registry()
+    except Exception as exc:  # pragma: no cover - best effort on shutdown
+        log.warning("discovery.registry_close_failed", error=str(exc))
+
     # Tắt êm: hủy background task SSE broadcaster khi app shutdown
     await events.broadcaster.shutdown()
 
@@ -65,6 +73,7 @@ app = FastAPI(
 app.add_middleware(ContextMiddleware)
 app.include_router(health.router)
 app.include_router(platforms.router)
+app.include_router(discovery.router)
 app.include_router(targets.router)
 app.include_router(sessions.router)
 app.include_router(recordings.router)

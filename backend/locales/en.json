@@ -18,5 +18,8 @@
   "notify.recording_started": "Recording started",
   "notify.recording_finished": "Recording finished",
   "notify.recording_failed": "Recording failed",
-  "notify.target_error": "Target entered an error state"
+  "notify.target_error": "Target entered an error state",
+  "error.target_username_required": "A username is required.",
+  "error.discovery_unsupported": "Search is not available for this platform.",
+  "target.purged": "Target removed."
 }

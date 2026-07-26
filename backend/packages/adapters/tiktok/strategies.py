@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 
 from packages.adapters.base import (
     LiveStatus,
+    ProfileSuggestion,
     ResolvedTarget,
     StreamRendition,
     TargetNotFoundError,
@@ -101,6 +102,9 @@ class BaseStrategy:
         raise NotImplementedError
 
     async def renditions(self, target: ResolvedTarget) -> list[StreamRendition]:
+        raise NotImplementedError
+
+    async def search(self, query: str, limit: int = 8) -> list[ProfileSuggestion]:
         raise NotImplementedError
 
 

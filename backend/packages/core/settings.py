@@ -90,6 +90,20 @@ class Settings(BaseSettings):
     # archive tier has a hard per-object size limit.
     hls_max_segment_mb: int = 19
 
+    # --- Discovery / typeahead (Add-a-target autocomplete) -----------------
+    # Searching a platform while the user types is an outbound request per
+    # keystroke-batch, so it is debounced client-side AND cached + capped here.
+    discovery_enabled: bool = True
+    discovery_min_query_length: int = 2
+    discovery_max_results: int = 8
+    # Seconds a query -> results answer is reused. Short enough that a creator
+    # going live shows up quickly, long enough to absorb a burst of typing.
+    discovery_cache_ttl_seconds: int = 45
+    # Live status is a second request per profile, so only the first N results
+    # get one. The rest come back with is_live=false (unknown), never a stall.
+    discovery_live_check_limit: int = 5
+    discovery_request_timeout: float = 8.0
+
     # Poller
     poller_max_concurrency: int = 3
     poller_default_interval_seconds: int = 10

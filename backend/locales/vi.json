@@ -18,5 +18,8 @@
   "notify.recording_started": "Đã bắt đầu ghi hình",
   "notify.recording_finished": "Đã ghi hình xong",
   "notify.recording_failed": "Ghi hình thất bại",
-  "notify.target_error": "Đối tượng gặp trạng thái lỗi"
+  "notify.target_error": "Đối tượng gặp trạng thái lỗi",
+  "error.target_username_required": "Vui long nhap ten nguoi dung.",
+  "error.discovery_unsupported": "Nen tang nay khong ho tro tim kiem.",
+  "target.purged": "Da xoa target."
 }

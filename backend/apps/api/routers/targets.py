@@ -4,18 +4,51 @@ from __future__ import annotations
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import get_current_user
-from apps.api.schemas import SessionOut, TargetCreate, TargetOut, TargetUpdate
+from apps.api.schemas import (
+    SessionOut,
+    TargetCreate,
+    TargetDeleteOut,
+    TargetOut,
+    TargetUpdate,
+)
 from packages.core.i18n import t
+from packages.core.logging import get_logger
 from packages.db.models import Platform, RecordingSession, Target, User, UserTarget
 from packages.db.session import get_session
 
 router = APIRouter(prefix="/api/v1/targets", tags=["targets"])
+log = get_logger("api.targets")
 
 _ACTIVE_SESSION_STATES = ["pending", "claimed", "recording", "finalizing"]
+
+# A target row is shared by every user watching the same @username, so one user's
+# delete can only remove *their* link. What used to leak was the row's *state*:
+# "Stop recording" sets status=paused, delete removed only the link, and adding
+# the same username reused the row -- so a freshly added target showed up Paused.
+# Delete now also removes/wipes the row (_detach_target) and add always revives it
+# into a clean, active state (_revive_target).
+_TARGET_STATE_RESET = {
+    "status": "active",
+    "consecutive_failures": 0,
+    "last_checked_at": None,
+    "last_live_at": None,
+}
+
+
+def _clean_metadata(target: Target) -> dict:
+    """Drop per-run scratch keys (stale room id, last error) from metadata.
+
+    A stale room_id is not harmless: the poller passes it to the adapter as a
+    resolution shortcut, so a dead room id can make a live creator look offline.
+    """
+    meta = dict(target.metadata_json or {})
+    for key in ("room_id", "last_error"):
+        meta.pop(key, None)
+    return meta
 
 
 async def _live_target_ids(session: AsyncSession) -> set[UUID]:
@@ -50,6 +83,87 @@ async def _owned_target(session: AsyncSession, user: User, target_id: UUID, lang
     return target
 
 
+async def _request_stop(session: AsyncSession, target_id: UUID) -> list[UUID]:
+    """Ask the recorder to wrap up any in-flight session for this target.
+
+    Deleting a target mid-recording must not leave an ffmpeg running for a target
+    nobody watches -- and must not throw away the footage taken so far either, so
+    this is the same cooperative stop the Stop button uses.
+    """
+    active_ids = (
+        await session.execute(
+            select(RecordingSession.id).where(
+                RecordingSession.target_id == target_id,
+                RecordingSession.status.in_(_ACTIVE_SESSION_STATES),
+            )
+        )
+    ).scalars().all()
+    if active_ids:
+        await session.execute(
+            update(RecordingSession)
+            .where(RecordingSession.id.in_(active_ids))
+            .values(stop_requested=True)
+        )
+    return list(active_ids)
+
+
+async def _revive_target(session: AsyncSession, target: Target) -> None:
+    """Bring an existing row back to a clean, watched state.
+
+    Adding a target is an explicit "watch this now" intent, so it always wins over
+    whatever the row was left in: paused by Stop recording, error after a failure
+    streak, or archived by a previous delete.
+    """
+    for field, value in _TARGET_STATE_RESET.items():
+        setattr(target, field, value)
+    target.metadata_json = _clean_metadata(target)
+
+
+async def _detach_target(session: AsyncSession, target: Target) -> tuple[bool, bool]:
+    """Remove the target row itself once no user watches it any more.
+
+    Returns ``(purged, archived)``:
+
+    * ``purged`` -- the row was deleted outright. Only possible when nothing
+      references it (no recording sessions), because ``recording_sessions.target_id``
+      is a NOT NULL foreign key: hard-deleting a target that still has history
+      would either fail or orphan the user's recordings.
+    * ``archived`` -- it kept recording history, so the row survives for those
+      recordings but is wiped of state and moved to the ``archived`` status, which
+      the API hides and the poller skips. Re-adding the same username revives it
+      as active (see ``_revive_target``).
+    """
+    remaining = (
+        await session.execute(
+            select(func.count())
+            .select_from(UserTarget)
+            .where(UserTarget.target_id == target.id)
+        )
+    ).scalar_one()
+    if remaining:
+        return False, False
+
+    session_count = (
+        await session.execute(
+            select(func.count())
+            .select_from(RecordingSession)
+            .where(RecordingSession.target_id == target.id)
+        )
+    ).scalar_one()
+
+    if not session_count:
+        await session.delete(target)
+        return True, False
+
+    target.status = "archived"
+    target.consecutive_failures = 0
+    target.last_checked_at = None
+    target.last_live_at = None
+    target.external_user_id = None
+    target.metadata_json = _clean_metadata(target)
+    return False, True
+
+
 @router.post("", response_model=TargetOut, status_code=201)
 async def create_target(
     body: TargetCreate,
@@ -60,6 +174,8 @@ async def create_target(
     lang = request.state.lang
     platform = await _get_platform(session, body.platform, lang)
     username = body.username.lstrip("@").strip()
+    if not username:
+        raise HTTPException(status_code=422, detail=t("error.target_username_required", lang))
     target = (
         await session.execute(
             select(Target).where(
@@ -71,6 +187,10 @@ async def create_target(
         target = Target(platform_id=platform.id, external_username=username)
         session.add(target)
         await session.flush()
+    else:
+        # Reusing an existing row must never inherit its old state -- that is
+        # exactly what made a re-added target come back as Paused.
+        await _revive_target(session, target)
     link = await session.get(UserTarget, {"user_id": user.id, "target_id": target.id})
     if link is None:
         session.add(UserTarget(user_id=user.id, target_id=target.id))
@@ -119,6 +239,11 @@ async def update_target(
     target = await _owned_target(session, user, target_id, lang)
     if body.enabled is not None:
         target.status = "active" if body.enabled else "paused"
+        if body.enabled:
+            # Resuming clears a stale failure streak and stale room id too, so a
+            # target that errored out gets a genuinely fresh start.
+            target.consecutive_failures = 0
+            target.metadata_json = _clean_metadata(target)
     if body.quality_pref is not None:
         target.quality_pref = body.quality_pref.value
     if body.check_interval_seconds is not None:
@@ -127,20 +252,52 @@ async def update_target(
     return TargetOut.from_model(target, target.platform.code)
 
 
-@router.delete("/{target_id}")
+@router.delete("/{target_id}", response_model=TargetDeleteOut)
 async def delete_target(
     target_id: UUID,
     request: Request,
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
+    """Stop watching a target -- and really remove it.
+
+    Three things happen, in order:
+
+    1. any in-flight recording is asked to stop cleanly (footage is kept);
+    2. this user's link to the target is removed;
+    3. if nobody else watches it, the target row is deleted outright, or -- when
+       recordings still reference it -- wiped and archived.
+
+    Existing recordings are always kept; they are deleted from the Recordings
+    page. What is *not* kept is any target state, so adding the same username
+    again starts from scratch instead of resurrecting a Paused row.
+    """
     lang = request.state.lang
     target = await _owned_target(session, user, target_id, lang)
+
+    stopped = await _request_stop(session, target.id)
+
     link = await session.get(UserTarget, {"user_id": user.id, "target_id": target.id})
     if link is not None:
         await session.delete(link)
+    await session.flush()
+
+    purged, archived = await _detach_target(session, target)
     await session.commit()
-    return {"detail": t("target.deleted", lang)}
+
+    log.info(
+        "target.deleted",
+        target_id=str(target_id),
+        purged=purged,
+        archived=archived,
+        stopped_sessions=len(stopped),
+    )
+    return TargetDeleteOut(
+        detail=t("target.deleted", lang),
+        purged=purged,
+        archived=archived,
+        stopped_sessions=[str(s) for s in stopped],
+    )
 
 
 @router.get("/{target_id}/sessions", response_model=list[SessionOut])
@@ -176,22 +333,9 @@ async def stop_target_recording(
     """
     lang = request.state.lang
     target = await _owned_target(session, user, target_id, lang)
-    active_ids = (
-        await session.execute(
-            select(RecordingSession.id).where(
-                RecordingSession.target_id == target.id,
-                RecordingSession.status.in_(_ACTIVE_SESSION_STATES),
-            )
-        )
-    ).scalars().all()
     # Pause monitoring so a still-live stream is not re-claimed seconds later.
     target.status = "paused"
-    if active_ids:
-        await session.execute(
-            update(RecordingSession)
-            .where(RecordingSession.id.in_(active_ids))
-            .values(stop_requested=True)
-        )
+    active_ids = await _request_stop(session, target.id)
     await session.commit()
     return {
         "detail": t("target.stop_requested", lang),

@@ -1,0 +1,246 @@
+"""Platform discovery: typeahead search used by the "Add a target" form.
+
+GET /api/v1/discovery/search?platform=tiktok&q=char
+
+Design notes
+------------
+* **Platform-neutral.** The route only talks to ``PlatformAdapter.search_profiles``
+  through the adapter registry, so a new platform is a new adapter -- no change
+  here and none in the UI.
+* **Adapters are optional-capability.** An adapter that cannot search returns an
+  empty list, and the endpoint answers 200 with ``supported: false`` instead of an
+  error, so the form silently degrades to manual entry.
+* **Cheap under typing.** Each keystroke-batch would otherwise be an outbound
+  request per user: the answer is cached for ``DISCOVERY_CACHE_TTL_SECONDS`` and
+  identical concurrent queries share one in-flight task.
+* **Never blocks the form.** Any adapter failure is logged and returned as an
+  empty result set; the user can always just type the handle and submit.
+"""
+from __future__ import annotations
+
+import asyncio
+import importlib
+import time
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from apps.api.auth import get_current_user
+from apps.api.schemas import ProfileSearchOut, ProfileSuggestionOut
+from packages.adapters.registry import AdapterRegistry
+from packages.core.i18n import t
+from packages.core.logging import get_logger
+from packages.core.settings import get_settings
+from packages.db.models import Platform, User
+from packages.db.session import get_session
+
+router = APIRouter(prefix="/api/v1/discovery", tags=["discovery"])
+log = get_logger("api.discovery")
+
+# --- adapter registry (lazily built once per process) ----------------------
+# The API is otherwise stateless, but adapters own an httpx pool, so building
+# one per request would leak sockets on a 1-core box. Built on first use and
+# closed from the app lifespan.
+_registry: AdapterRegistry | None = None
+_registry_lock = asyncio.Lock()
+
+
+async def get_adapter(session: AsyncSession, platform_row: Platform):
+    """Return the adapter instance for one platform, building it on first use.
+
+    Deliberately per-platform instead of ``AdapterRegistry.from_rows`` over every
+    row: the ``platforms`` table can legitimately contain rows this process cannot
+    instantiate -- a legacy/placeholder ``adapter_class`` with no module path, a
+    class that has since been renamed, or a platform whose optional dependency is
+    not installed. Building the whole registry eagerly made one such row raise and
+    take typeahead down for *every* platform, including the healthy ones.
+
+    A row we cannot import is logged once and reported as "cannot search" (the
+    endpoint then answers 200 with ``supported: false``), never as a 500.
+    """
+    global _registry
+    async with _registry_lock:
+        if _registry is None:
+            _registry = AdapterRegistry()
+
+        adapter = _registry.get(platform_row.code)
+        if adapter is not None:
+            return adapter
+
+        dotted = (platform_row.adapter_class or "").strip()
+        module_path, _, class_name = dotted.rpartition(".")
+        if not module_path or not class_name:
+            log.warning(
+                "discovery.adapter_class_invalid",
+                platform=platform_row.code,
+                adapter_class=dotted,
+            )
+            return None
+
+        try:
+            module = importlib.import_module(module_path)
+            adapter = getattr(module, class_name)()
+        except Exception as exc:  # noqa: BLE001 - a bad row must not 500 the form
+            log.warning(
+                "discovery.adapter_load_failed",
+                platform=platform_row.code,
+                adapter_class=dotted,
+                err=str(exc),
+            )
+            return None
+
+        _registry.register(platform_row.code, adapter)
+        log.info("discovery.adapter_ready", platform=platform_row.code)
+        return adapter
+
+
+async def close_registry() -> None:
+    """Called from the FastAPI lifespan so httpx pools are not leaked."""
+    global _registry
+    if _registry is not None:
+        await _registry.close()
+        _registry = None
+
+
+# --- tiny TTL cache -------------------------------------------------------
+_cache: dict[tuple[str, str, int], tuple[float, list[ProfileSuggestionOut]]] = {}
+_inflight: dict[tuple[str, str, int], asyncio.Task] = {}
+_CACHE_MAX_ENTRIES = 256
+
+
+def _cache_get(key: tuple[str, str, int], ttl: float) -> list[ProfileSuggestionOut] | None:
+    hit = _cache.get(key)
+    if hit is None:
+        return None
+    stored_at, value = hit
+    if time.monotonic() - stored_at > ttl:
+        _cache.pop(key, None)
+        return None
+    return value
+
+
+def _cache_put(key: tuple[str, str, int], value: list[ProfileSuggestionOut]) -> None:
+    if len(_cache) >= _CACHE_MAX_ENTRIES:
+        # Cheap eviction: drop the oldest quarter. This cache exists to absorb
+        # typing bursts, not to be an LRU.
+        for stale in sorted(_cache, key=lambda k: _cache[k][0])[: _CACHE_MAX_ENTRIES // 4]:
+            _cache.pop(stale, None)
+    _cache[key] = (time.monotonic(), value)
+
+
+def reset_cache() -> None:
+    """Test helper: forget every cached answer."""
+    _cache.clear()
+
+
+async def _confirm_live(adapter, suggestions: list, limit: int) -> None:
+    """Fill in ``is_live`` for the first ``limit`` suggestions, in place.
+
+    A room id on a profile is stale as often as not (TikTok keeps the last one
+    after the stream ends), so it is only used as an ordering hint; the truth
+    comes from the adapter's own live check. Failures leave is_live=False rather
+    than failing the request.
+    """
+    from packages.adapters.base import ResolvedTarget
+
+    head = suggestions[: max(0, limit)]
+    if not head:
+        return
+
+    async def one(item) -> None:
+        try:
+            status = await adapter.check_live(
+                ResolvedTarget(
+                    platform_code=item.platform,
+                    external_username=item.username,
+                    room_id=item.room_id,
+                )
+            )
+            item.is_live = bool(status.is_live)
+            if status.room_id:
+                item.room_id = status.room_id
+        except Exception as exc:  # noqa: BLE001 - typeahead must never 500
+            log.info("discovery.live_check_failed", username=item.username, err=str(exc))
+
+    await asyncio.gather(*(one(i) for i in head), return_exceptions=True)
+
+
+async def _search(adapter, platform: str, query: str, limit: int, live_limit: int, timeout: float):
+    raw = await asyncio.wait_for(adapter.search_profiles(query, limit), timeout=timeout)
+    items = [ProfileSuggestionOut.from_model(item) for item in raw][:limit]
+    if items:
+        await _confirm_live(adapter, items, live_limit)
+        # Live creators first (that is the whole point of watching them), then
+        # by follower count, then alphabetically for a stable list.
+        items.sort(key=lambda i: (not i.is_live, -(i.follower_count or 0), i.username.lower()))
+    return items
+
+
+@router.get("/search", response_model=ProfileSearchOut)
+async def search_profiles(
+    request: Request,
+    q: str = Query(default="", max_length=80, description="Handle, name or profile URL"),
+    platform: str = Query(default="tiktok"),
+    limit: int | None = Query(default=None, ge=1, le=20),
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    lang = request.state.lang
+    settings = get_settings()
+    query = (q or "").strip()
+    max_results = min(limit or settings.discovery_max_results, 20)
+
+    if not settings.discovery_enabled:
+        return ProfileSearchOut(query=query, platform=platform, supported=False, results=[])
+    if len(query) < settings.discovery_min_query_length:
+        return ProfileSearchOut(query=query, platform=platform, supported=True, results=[])
+
+    platform_row = (
+        await session.execute(select(Platform).where(Platform.code == platform))
+    ).scalar_one_or_none()
+    if platform_row is None or not platform_row.is_enabled:
+        raise HTTPException(
+            status_code=404, detail=t("error.platform_not_found", lang, platform=platform)
+        )
+
+    adapter = await get_adapter(session, platform_row)
+    if adapter is None or not hasattr(adapter, "search_profiles"):
+        return ProfileSearchOut(query=query, platform=platform, supported=False, results=[])
+
+    key = (platform, query.lower(), max_results)
+    cached = _cache_get(key, settings.discovery_cache_ttl_seconds)
+    if cached is not None:
+        return ProfileSearchOut(
+            query=query, platform=platform, supported=True, cached=True, results=cached
+        )
+
+    # Collapse identical concurrent queries (two tabs, or a slow first request
+    # still running when the next keystroke batch arrives) into one task.
+    task = _inflight.get(key)
+    if task is None:
+        task = asyncio.create_task(
+            _search(
+                adapter,
+                platform,
+                query,
+                max_results,
+                settings.discovery_live_check_limit,
+                settings.discovery_request_timeout,
+            )
+        )
+        _inflight[key] = task
+    try:
+        results = await asyncio.shield(task)
+    except (TimeoutError, asyncio.TimeoutError):
+        log.info("discovery.timeout", platform=platform, query=query)
+        return ProfileSearchOut(query=query, platform=platform, supported=True, results=[])
+    except Exception as exc:  # noqa: BLE001 - typeahead must never 500
+        log.warning("discovery.failed", platform=platform, query=query, err=str(exc))
+        return ProfileSearchOut(query=query, platform=platform, supported=True, results=[])
+    finally:
+        if _inflight.get(key) is task and task.done():
+            _inflight.pop(key, None)
+
+    _cache_put(key, results)
+    return ProfileSearchOut(query=query, platform=platform, supported=True, results=results)

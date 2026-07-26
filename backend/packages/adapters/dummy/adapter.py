@@ -9,6 +9,7 @@ from __future__ import annotations
 from packages.adapters.base import (
     BaseAdapter,
     LiveStatus,
+    ProfileSuggestion,
     ResolvedTarget,
     StreamRendition,
 )
@@ -39,3 +40,28 @@ class DummyAdapter(BaseAdapter):
 
     async def get_stream_renditions(self, target: ResolvedTarget) -> list[StreamRendition]:
         return [StreamRendition(quality="source", protocol="hls", url=_TEST_HLS)]
+
+    async def search_profiles(self, query: str, limit: int = 8) -> list[ProfileSuggestion]:
+        """Deterministic, network-free suggestions so the typeahead UI (and its
+        tests) can be exercised end-to-end without touching a real platform.
+
+        The `_live` variant is reported as live by `check_live`, which is what
+        the API layer uses to confirm the live ring.
+        """
+        q = (query or "").strip().lstrip("@")
+        if len(q) < 2:
+            return []
+        handles = [f"{q}_live", q, f"{q}_official"]
+        return [
+            ProfileSuggestion(
+                platform_code=self.platform_code,
+                username=handle,
+                display_name=handle.replace("_", " ").title(),
+                avatar_url=None,
+                follower_count=1000 * (index + 1),
+                is_live=False,
+                room_id=f"room-{handle}",
+                profile_url=f"https://example.invalid/@{handle}",
+            )
+            for index, handle in enumerate(handles[:limit])
+        ]

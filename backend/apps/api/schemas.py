@@ -146,3 +146,65 @@ class PlatformOut(BaseModel):
     code: str
     display_name: str
     is_enabled: bool
+
+
+class ProfileSuggestionOut(BaseModel):
+    """One typeahead suggestion for the Add-a-target form.
+
+    `platform` is the platform code so the UI can render a chip and submit the
+    right value straight back to POST /targets without another lookup.
+    """
+
+    platform: str
+    username: str
+    display_name: str | None = None
+    avatar_url: str | None = None
+    follower_count: int | None = None
+    is_live: bool = False
+    room_id: str | None = None
+    profile_url: str | None = None
+    verified: bool = False
+
+    @classmethod
+    def from_model(cls, s) -> "ProfileSuggestionOut":
+        return cls(
+            platform=s.platform_code,
+            username=s.username,
+            display_name=s.display_name,
+            avatar_url=s.avatar_url,
+            follower_count=s.follower_count,
+            is_live=s.is_live,
+            room_id=s.room_id,
+            profile_url=s.profile_url,
+            verified=s.verified,
+        )
+
+
+class ProfileSearchOut(BaseModel):
+    """Envelope for a typeahead answer.
+
+    `supported=False` means "this platform's adapter cannot search" (not an
+    error): the form falls back to plain manual entry. `cached=True` means the
+    answer came from the short-lived server cache.
+    """
+
+    query: str
+    platform: str
+    supported: bool = True
+    cached: bool = False
+    results: list[ProfileSuggestionOut] = Field(default_factory=list)
+
+
+class TargetDeleteOut(BaseModel):
+    """Result of DELETE /targets/{id}.
+
+    `purged=True` -> the target row itself was removed (nothing referenced it).
+    `purged=False` -> it kept recording history, so the row was archived instead;
+    either way it is gone from the API and from the poller, and re-adding the
+    same username starts from a clean, active state.
+    """
+
+    detail: str
+    purged: bool = False
+    archived: bool = False
+    stopped_sessions: list[str] = Field(default_factory=list)

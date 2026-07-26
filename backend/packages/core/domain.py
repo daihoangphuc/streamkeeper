@@ -9,6 +9,11 @@ class TargetStatus(str, Enum):
     PAUSED = "paused"
     ERROR = "error"
     NOT_FOUND = "not_found"
+    # A target nobody watches any more, but whose recording history still
+    # references it (FK from recording_sessions). It is invisible in the API and
+    # skipped by the poller. Re-adding the same username revives it as ACTIVE
+    # with every counter reset -- see apps/api/routers/targets.py.
+    ARCHIVED = "archived"
 
 
 class SessionStatus(str, Enum):

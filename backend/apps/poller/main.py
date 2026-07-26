@@ -8,7 +8,7 @@ import asyncio
 import random
 from datetime import UTC, datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import exists, select, update
 from sqlalchemy.exc import IntegrityError
 
 from packages.adapters.base import AdapterError, ResolvedTarget
@@ -16,7 +16,7 @@ from packages.adapters.registry import AdapterRegistry
 from packages.core.logging import configure_logging, get_logger
 from packages.core.metrics import live_checks_total
 from packages.core.settings import get_settings
-from packages.db.models import Platform, RecordingSession, Target
+from packages.db.models import Platform, RecordingSession, Target, UserTarget
 from packages.db.session import session_scope
 
 log = get_logger("poller")
@@ -100,8 +100,15 @@ async def _open_session(target_id, room_id: str | None) -> bool:
 async def poll_cycle(registry: AdapterRegistry, settings) -> None:
     now = _now()
     async with session_scope() as session:
+        # Only poll targets somebody actually watches. Without the EXISTS a
+        # target that every user removed (but which keeps recording history, so
+        # the row survives) would still be polled -- and would still open new
+        # recording sessions for a stream nobody asked for.
+        watched = exists().where(UserTarget.target_id == Target.id)
         targets = (
-            await session.execute(select(Target).where(Target.status == "active"))
+            await session.execute(
+                select(Target).where(Target.status == "active", watched)
+            )
         ).scalars().all()
         active_ids = set(
             (

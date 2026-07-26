@@ -40,6 +40,28 @@ class LiveStatus(BaseModel):
     started_at: datetime | None = None
 
 
+class ProfileSuggestion(BaseModel):
+    """One typeahead result for the "Add a target" form.
+
+    Deliberately platform-neutral: the UI renders avatar + display name +
+    @username + a platform chip + a live ring, and knows nothing about TikTok.
+    Adding YouTube/Twitch later means implementing `search_profiles` in that
+    adapter -- zero UI or API changes.
+    """
+
+    platform_code: str
+    username: str
+    display_name: str | None = None
+    avatar_url: str | None = None
+    follower_count: int | None = None
+    # False also means "unknown": live status is only resolved for the first few
+    # results (see Settings.discovery_live_check_limit) so typing stays instant.
+    is_live: bool = False
+    room_id: str | None = None
+    profile_url: str | None = None
+    verified: bool = False
+
+
 class StreamRendition(BaseModel):
     quality: Literal["source", "fhd", "hd", "sd", "audio_only"]
     protocol: Literal["flv", "hls"]
@@ -76,6 +98,15 @@ class BaseAdapter:
 
     async def get_stream_renditions(self, target: ResolvedTarget) -> list[StreamRendition]:  # pragma: no cover
         raise NotImplementedError
+
+    async def search_profiles(self, query: str, limit: int = 8) -> list[ProfileSuggestion]:
+        """Typeahead search for accounts on this platform.
+
+        Optional capability: an adapter that cannot search returns an empty list
+        rather than raising, so the Add-a-target form degrades to plain manual
+        entry instead of showing an error the user cannot act on.
+        """
+        return []
 
     async def bulk_check_live(
         self, targets: list[ResolvedTarget], max_concurrency: int = 20

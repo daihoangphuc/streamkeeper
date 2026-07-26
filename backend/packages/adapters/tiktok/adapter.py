@@ -11,11 +11,13 @@ from packages.adapters.base import (
     AdapterError,
     BaseAdapter,
     LiveStatus,
+    ProfileSuggestion,
     ResolvedTarget,
     StreamRendition,
     TargetNotFoundError,
 )
 from packages.adapters.tiktok.client import TikTokClient
+from packages.adapters.tiktok.search import TikTokProfileSearch
 from packages.adapters.tiktok.strategies import (
     CircuitBreaker,
     ManagedProviderStrategy,
@@ -36,6 +38,10 @@ class TikTokAdapter(BaseAdapter):
         self.client = TikTokClient(self.settings)
         self._breaker = CircuitBreaker(threshold=self.settings.poller_circuit_breaker_threshold)
         self._room_cache: dict[str, str] = {}
+        # Typeahead search for the Add-a-target form. Isolated in search.py so
+        # the (inherently brittle) scraping of TikTok's search/profile surfaces
+        # never mixes with the recording-critical live-check path.
+        self._profile_search = TikTokProfileSearch(self.client)
 
         # Build the fallback chain; managed provider only if configured.
         self._strategies = [WebScraperStrategy(self.client), MobileApiStrategy(self.client)]
@@ -91,6 +97,23 @@ class TikTokAdapter(BaseAdapter):
         if last_error:
             raise AdapterError(f"no renditions for {target.external_username}: {last_error}")
         return []
+
+    async def search_profiles(self, query: str, limit: int = 8) -> list[ProfileSuggestion]:
+        """Best-effort account search for the Add-a-target typeahead.
+
+        Returns [] instead of raising: an empty dropdown lets the user type the
+        handle manually, while an exception would block adding a target at all.
+        Room ids found here seed the live check, saving one request per result.
+        """
+        try:
+            results = await self._profile_search.search(query, limit=limit)
+        except Exception as exc:  # noqa: BLE001 - typeahead is never critical
+            log.info("search.failed", query=query, err=str(exc))
+            return []
+        for item in results:
+            if item.room_id:
+                self._room_cache.setdefault(item.username, item.room_id)
+        return results
 
     async def close(self) -> None:
         await self.client.close()
