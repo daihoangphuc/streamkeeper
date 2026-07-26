@@ -10,13 +10,14 @@ import tempfile
 import time
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
 
 from apps.api.auth import get_current_user
+from apps.api.export_jobs import export_jobs
 from apps.api.schemas import RecordingOut
 from packages.core.i18n import t
 from packages.core.logging import get_logger
@@ -105,6 +106,25 @@ def _export_ffmpeg_args(playlist: str, out_path: str) -> list[str]:
         "-f", "mp4",
         out_path,
     ]
+
+
+def _export_ffmpeg_args_with_progress(playlist: str, out_path: str) -> list[str]:
+    argv = _export_ffmpeg_args(playlist, out_path)
+    return [argv[0], "-progress", "pipe:1", "-nostats", *argv[1:]]
+
+
+def _parse_ffmpeg_progress_line(line: str) -> float | None:
+    """Trả về số giây đã xử lý nếu dòng là out_time_ms=..., ngược lại None."""
+    line = line.strip()
+    if line.startswith("out_time_ms="):
+        val = line.split("=", 1)[1].strip()
+        if val == "N/A":
+            return None
+        try:
+            return float(val) / 1000000.0
+        except ValueError:
+            return None
+    return None
 
 
 def _owned_stmt(user: User):
@@ -411,4 +431,203 @@ async def delete_recording(
         )
 
     return {"detail": "deletion_accepted", "recording_id": str(recording_id)}
+
+
+async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, file_size_bytes: int | None) -> None:
+    try:
+        await _export_slot.acquire()
+    except Exception as exc:
+        log.error("export.job_failed", job_id=job_id, recording_id=str(recording_id), error=str(exc))
+        export_jobs.set_failed(job_id, str(exc))
+        return
+
+    tmp_dir = None
+    success = False
+    try:
+        export_jobs.set_running(job_id)
+
+        # 3. Kiểm tra đĩa
+        tmp_root = tempfile.gettempdir()
+        try:
+            free_bytes = shutil.disk_usage(tmp_root).free
+        except OSError:
+            free_bytes = 0
+        needed = int((file_size_bytes or 0) * 1.5) + 512 * 1024 * 1024
+        if free_bytes and free_bytes < needed:
+            export_jobs.set_failed(job_id, "not enough disk space to build the export file")
+            return
+
+        # 4. Xác định playlist
+        storage = get_storage()
+        if getattr(storage, "supports_local_path", False) or hasattr(storage, "resolve"):
+            playlist = storage.resolve(storage_key)
+            if not os.path.isfile(playlist):
+                export_jobs.set_failed(job_id, "manifest not found")
+                return
+        else:
+            if not hasattr(storage, "presign_prefix"):
+                export_jobs.set_failed(job_id, "export is not supported by this storage backend")
+                return
+            signed = await storage.presign_prefix(storage_key)
+            playlist = f"http://127.0.0.1:{get_settings().api_internal_port}{signed}"
+
+        tmp_dir = tempfile.mkdtemp(prefix="sk-export-", dir=tmp_root)
+        out_path = os.path.join(tmp_dir, f"recording-{recording_id}.mp4")
+
+        # 5. Chạy ffmpeg
+        args = _export_ffmpeg_args_with_progress(playlist, out_path)
+        proc = None
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *args,
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+
+            last_written = -1.0
+            # 6. Đọc stdout theo dòng
+            while True:
+                line_bytes = await proc.stdout.readline()
+                if not line_bytes:
+                    break
+                line_str = line_bytes.decode("utf-8", "replace")
+                secs = _parse_ffmpeg_progress_line(line_str)
+                if secs is not None:
+                    if secs - last_written >= 1.0:
+                        export_jobs.set_progress(job_id, secs)
+                        last_written = secs
+
+            # Đợi tiến trình kết thúc và lấy stderr
+            _, err = await proc.communicate()
+        except BaseException:
+            if proc is not None and proc.returncode is None:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+                await proc.wait()
+            raise
+
+        if proc.returncode != 0 or not os.path.isfile(out_path):
+            log.error(
+                "export.ffmpeg_failed",
+                recording_id=str(recording_id),
+                returncode=proc.returncode,
+                stderr=err.decode("utf-8", "replace")[-2000:],
+            )
+            export_jobs.set_failed(job_id, "export failed")
+        else:
+            export_jobs.set_done(job_id, out_path, os.path.getsize(out_path))
+            success = True
+
+    except Exception as exc:
+        log.error("export.job_failed", job_id=job_id, recording_id=str(recording_id), error=str(exc))
+        export_jobs.set_failed(job_id, str(exc))
+    finally:
+        _export_slot.release()
+        if not success and tmp_dir and os.path.exists(tmp_dir):
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+@router.post("/{recording_id}/export-jobs", status_code=202)
+async def create_export_job(
+    recording_id: UUID,
+    request: Request,
+    response: Response,
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    row = await _owned_recording(session, user, recording_id, request.state.lang)
+    if row.format != "hls":
+        raise HTTPException(status_code=400, detail="only HLS recordings need export")
+
+    cached_job = export_jobs.find_cached(recording_id)
+    if cached_job:
+        response.status_code = 200
+        return {
+            "job_id": cached_job.job_id,
+            "state": "done",
+            "percent": 100.0,
+            "queue_position": 0,
+            "cached": True,
+        }
+
+    for j in export_jobs.jobs.values():
+        if j.recording_id == recording_id and j.user_id == user.id and j.state in ("queued", "running"):
+            return {
+                "job_id": j.job_id,
+                "state": j.state,
+                "percent": j.percent,
+                "queue_position": export_jobs.queue_position(j.job_id),
+                "cached": False,
+            }
+
+    job = export_jobs.create(recording_id, user.id, row.duration_seconds)
+    asyncio.create_task(
+        _run_export_job(job.job_id, recording_id, row.storage_key, row.file_size_bytes)
+    )
+    return {
+        "job_id": job.job_id,
+        "state": "queued",
+        "percent": 0.0,
+        "queue_position": export_jobs.queue_position(job.job_id),
+        "cached": False,
+    }
+
+
+@router.get("/export-jobs/{job_id}")
+async def get_export_job(
+    job_id: str,
+    user: User = Depends(get_current_user),
+):
+    job = export_jobs.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="job not found")
+    if job.user_id != user.id:
+        raise HTTPException(status_code=403, detail="forbidden")
+
+    download_url = None
+    if job.state == "done":
+        exp = int(time.time()) + _EXPORT_TTL_SECONDS
+        sig = _export_sign(job.job_id, exp)
+        download_url = f"/api/v1/recordings/{job.recording_id}/export-download?job_id={job.job_id}&exp={exp}&sig={sig}"
+
+    return {
+        "job_id": job.job_id,
+        "state": job.state,
+        "percent": job.percent,
+        "queue_position": export_jobs.queue_position(job.job_id),
+        "out_time_seconds": job.out_time_seconds,
+        "duration_seconds": job.duration_seconds,
+        "error": job.error,
+        "download_url": download_url,
+    }
+
+
+@router.get("/{recording_id}/export-download")
+async def export_download(
+    recording_id: UUID,
+    job_id: str = Query(...),
+    exp: str = Query(...),
+    sig: str = Query(...),
+):
+    if not _export_verify(job_id, exp, sig):
+        raise HTTPException(status_code=403, detail="invalid or expired export link")
+
+    job = export_jobs.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="job not found")
+
+    if job.state != "done" or job.recording_id != recording_id:
+        raise HTTPException(status_code=404, detail="file not found")
+
+    if not job.file_path or not os.path.exists(job.file_path):
+        raise HTTPException(status_code=404, detail="file not found")
+
+    return FileResponse(
+        job.file_path,
+        media_type="video/mp4",
+        filename=f"{recording_id}.mp4",
+    )
 

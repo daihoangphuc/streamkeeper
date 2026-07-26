@@ -17,6 +17,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import literal, select
 
 from apps.api.auth import hash_api_key
+from apps.api.export_jobs import export_jobs
 from packages.core.logging import get_logger
 from packages.db.models import RecordingFile, RecordingSession, Target, User, UserTarget
 from packages.db.session import session_scope
@@ -178,6 +179,7 @@ class SSEBroadcaster:
         log.info("sse.broadcaster.started")
         try:
             while self._subscribers:
+                export_jobs.purge_expired()
                 active_any = False
                 active_users = set(self._subscribers.values())
                 active_sessions: set[UUID] = set()
@@ -406,7 +408,51 @@ class SSEBroadcaster:
                                 }
                             )
 
+                    # Export progress
+                    last_export = state.setdefault("last_export_progress", {})
+                    current_jobs = export_jobs.jobs_for_user(user_id)
+                    curr_job_ids = set()
 
+                    for job in current_jobs:
+                        curr_job_ids.add(job.job_id)
+                        if job.state in ("queued", "running"):
+                            active_any = True
+
+                        qpos = export_jobs.queue_position(job.job_id)
+                        job.queue_position_snapshot = qpos
+
+                        curr_key = (job.state, round(job.percent, 1), qpos, str(job.recording_id))
+                        prev_val = last_export.get(job.job_id)
+                        if prev_val is None or prev_val[:3] != curr_key[:3]:
+                            last_export[job.job_id] = curr_key
+                            progress.append(
+                                {
+                                    "type": "recording.export_progress",
+                                    "job_id": job.job_id,
+                                    "recording_id": str(job.recording_id),
+                                    "state": job.state,
+                                    "percent": job.percent,
+                                    "queue_position": qpos,
+                                    "error": job.error,
+                                }
+                            )
+
+                    prev_job_ids = set(last_export.keys())
+                    expired_job_ids = prev_job_ids - curr_job_ids
+                    for expired_id in expired_job_ids:
+                        prev_val = last_export.pop(expired_id, None)
+                        if prev_val:
+                            progress.append(
+                                {
+                                    "type": "recording.export_progress",
+                                    "job_id": expired_id,
+                                    "recording_id": prev_val[3],
+                                    "state": "expired",
+                                    "percent": 0.0,
+                                    "queue_position": 0,
+                                    "error": None,
+                                }
+                            )
 
                     state["live_targets"] = new_live
                     state["session_status"] = new_status

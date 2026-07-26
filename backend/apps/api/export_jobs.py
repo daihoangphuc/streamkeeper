@@ -1,0 +1,162 @@
+from __future__ import annotations
+
+import os
+import shutil
+import time
+from dataclasses import dataclass
+from uuid import UUID, uuid4
+
+from packages.core.logging import get_logger
+
+log = get_logger("api.export_jobs")
+
+EXPORT_JOB_TTL_SECONDS = 900          # job record sống 15 phút sau khi xong
+EXPORT_CACHE_TTL_SECONDS = 900        # file mp4 đã remux được giữ lại 15 phút
+
+@dataclass
+class ExportJob:
+    job_id: str
+    recording_id: UUID
+    user_id: UUID
+    state: str  # "queued", "running", "done", "failed"
+    percent: float
+    out_time_seconds: float
+    duration_seconds: float | None
+    file_path: str | None
+    file_size_bytes: int | None
+    error: str | None
+    created_at: float
+    updated_at: float
+    queue_position_snapshot: int = 0  # Dùng để snapshot lại queue position cho SSE
+    sequence: int = 0  # Thứ tự tạo job để so sánh hàng đợi chính xác
+
+class ExportJobRegistry:
+    def __init__(self) -> None:
+        self.jobs: dict[str, ExportJob] = {}
+        self._counter: int = 0
+
+    def create(self, recording_id: UUID, user_id: UUID, duration_seconds: float | None) -> ExportJob:
+        now = time.monotonic()
+        self._counter += 1
+        job = ExportJob(
+            job_id=uuid4().hex,
+            recording_id=recording_id,
+            user_id=user_id,
+            state="queued",
+            percent=0.0,
+            out_time_seconds=0.0,
+            duration_seconds=duration_seconds,
+            file_path=None,
+            file_size_bytes=None,
+            error=None,
+            created_at=now,
+            updated_at=now,
+            sequence=self._counter,
+        )
+        self.jobs[job.job_id] = job
+        return job
+
+    def get(self, job_id: str) -> ExportJob | None:
+        return self.jobs.get(job_id)
+
+    def queue_position(self, job_id: str) -> int:
+        job = self.get(job_id)
+        if not job:
+            return 0
+        if job.state == "running":
+            return 0
+        if job.state != "queued":
+            return 0
+
+        # Số job queued được tạo TRƯỚC job này
+        queued_before = sum(
+            1 for j in self.jobs.values()
+            if j.state == "queued" and j.sequence < job.sequence
+        )
+        has_running = any(j.state == "running" for j in self.jobs.values())
+        return queued_before + (1 if has_running else 0)
+
+    def set_running(self, job_id: str) -> None:
+        job = self.get(job_id)
+        if job:
+            job.state = "running"
+            job.updated_at = time.monotonic()
+
+    def set_progress(self, job_id: str, out_time_seconds: float) -> None:
+        job = self.get(job_id)
+        if job:
+            job.out_time_seconds = out_time_seconds
+            if job.duration_seconds and job.duration_seconds > 0:
+                percent = (out_time_seconds / job.duration_seconds) * 100.0
+                job.percent = min(max(percent, 0.0), 99.9)
+            else:
+                job.percent = 0.0
+            job.updated_at = time.monotonic()
+
+    def set_done(self, job_id: str, file_path: str, file_size_bytes: int | None) -> None:
+        job = self.get(job_id)
+        if job:
+            job.state = "done"
+            job.file_path = file_path
+            job.file_size_bytes = file_size_bytes
+            job.percent = 100.0
+            job.updated_at = time.monotonic()
+
+    def set_failed(self, job_id: str, error: str | None) -> None:
+        job = self.get(job_id)
+        if job:
+            job.state = "failed"
+            job.error = error[:300] if error else None
+            job.updated_at = time.monotonic()
+
+    def _is_expired(self, job: ExportJob, now: float) -> bool:
+        if job.state in ("queued", "running"):
+            return False
+        return (now - job.updated_at) > EXPORT_JOB_TTL_SECONDS
+
+    def jobs_for_user(self, user_id: UUID) -> list[ExportJob]:
+        now = time.monotonic()
+        return [
+            j for j in self.jobs.values()
+            if j.user_id == user_id and not self._is_expired(j, now)
+        ]
+
+    def purge_expired(self) -> list[str]:
+        now = time.monotonic()
+        to_delete = []
+        for job_id, job in self.jobs.items():
+            if self._is_expired(job, now):
+                to_delete.append(job_id)
+
+        for job_id in to_delete:
+            job = self.jobs.pop(job_id)
+            if job.state == "done" and job.file_path:
+                try:
+                    dir_path = os.path.dirname(job.file_path)
+                    if os.path.basename(dir_path).startswith("sk-export-"):
+                        shutil.rmtree(dir_path)
+                    else:
+                        if os.path.exists(job.file_path):
+                            os.remove(job.file_path)
+                except OSError as e:
+                    log.error("export.cache_unlink_failed", job_id=job_id, file_path=job.file_path, error=str(e))
+        return to_delete
+
+    def find_cached(self, recording_id: UUID) -> ExportJob | None:
+        now = time.monotonic()
+        candidates = []
+        for job in self.jobs.values():
+            if (
+                job.recording_id == recording_id
+                and job.state == "done"
+                and job.file_path
+                and os.path.exists(job.file_path)
+                and (now - job.updated_at) <= EXPORT_CACHE_TTL_SECONDS
+            ):
+                candidates.append(job)
+        if not candidates:
+            return None
+        candidates.sort(key=lambda j: j.updated_at, reverse=True)
+        return candidates[0]
+
+export_jobs = ExportJobRegistry()
