@@ -150,13 +150,29 @@ async def _enqueue_finalize(settings, session_id) -> None:
     await finalize_queue.put_unique("finalize", str(session_id))
 
 
-async def _supervise_segment(proc, adapter, resolved, stop_check=None) -> tuple[bool, bool]:
+async def _supervise_segment(
+    proc,
+    adapter,
+    resolved,
+    stop_check=None,
+    progress=None,
+    no_data_timeout: float = 90.0,
+) -> tuple[bool, bool]:
     """Wait for ffmpeg to exit, polling ~every 5s for a manual stop request.
 
     Returns ``(still_live, stopped)``. When ``stopped`` is True the caller must
     not start another segment: the partial segment already written to disk is
     finalized as-is (footage from stream start up to the moment Stop was hit).
+
+    ``progress`` returns the number of finished segments on disk. ffmpeg does
+    NOT exit when a live playlist keeps answering EOF: with -reconnect_at_eof it
+    retries forever (observed: 31946 reconnects in 6 minutes, zero segments), so
+    a dead rendition pins the process and its concurrency slot until a human
+    hits Stop. If nothing lands within ``no_data_timeout`` we kill it and report
+    still_live=True so the caller can blacklist that rendition and fall back.
     """
+    started = time.monotonic()
+    baseline = progress() if progress is not None else None
     while True:
         try:
             await asyncio.wait_for(proc.wait(), timeout=5)
@@ -166,6 +182,19 @@ async def _supervise_segment(proc, adapter, resolved, stop_check=None) -> tuple[
                 log.info("session.stop_requested")
                 await supervisor.terminate(proc)
                 return False, True
+            if baseline is not None:
+                waited = time.monotonic() - started
+                if progress() > baseline:
+                    # Bytes are flowing -- stop watching the clock for this spawn.
+                    baseline = None
+                elif waited > no_data_timeout:
+                    log.warning(
+                        "segment.starved",
+                        waited_seconds=round(waited, 1),
+                        no_data_timeout=no_data_timeout,
+                    )
+                    await supervisor.terminate(proc)
+                    return True, False
             continue
     if stop_check is not None and await stop_check():
         return False, True
@@ -238,6 +267,13 @@ async def run_session(registry, settings, session_id) -> None:
         # "hls" writes seg_NNNNN.ts + index.m3u8 straight into sdir; "mkv" keeps
         # the legacy one-file-per-part behaviour as a rollback path.
         use_hls = settings.recording_format == "hls"
+        # Renditions that already burned a spawn without producing one segment.
+        # TikTok advertises `source` HLS playlists that answer EOF forever and
+        # whose first .ts dies on TLS, yet ffprobe still validates them -- so the
+        # only trustworthy signal is "we tried it and got no bytes". Remembering
+        # that lets the next iteration fall back to fhd:flv instead of retrying
+        # the same dead URL until the broadcast ends.
+        failed_rendition_urls: set[str] = set()
         try:
             while True:
                 if await stop_check():
@@ -275,6 +311,12 @@ async def run_session(registry, settings, session_id) -> None:
                     prefer_quality=settings.recorder_prefer_quality,
                     limit=settings.recorder_max_rendition_attempts,
                 )
+                if failed_rendition_urls:
+                    kept = [c for c in candidates if c.url not in failed_rendition_urls]
+                    if kept:
+                        # Never drop the last option: a rendition that produced
+                        # nothing is still better than giving up on the session.
+                        candidates = kept
                 if not candidates:
                     log.warning(
                         "rendition.none",
@@ -357,7 +399,15 @@ async def run_session(registry, settings, session_id) -> None:
                 log.info("ffmpeg.spawn", out_path=out_desc, pid=getattr(proc, "pid", None))
                 try:
                     still_live, stopped = await _supervise_segment(
-                        proc, adapter, resolved, stop_check
+                        proc,
+                        adapter,
+                        resolved,
+                        stop_check,
+                        progress=(
+                            (lambda: supervisor.count_segments(sdir))
+                            if use_hls
+                            else None
+                        ),
                     )
                 finally:
                     await supervisor.terminate(proc)
@@ -383,9 +433,12 @@ async def run_session(registry, settings, session_id) -> None:
                 else:
                     # ffmpeg captured nothing -- surface *why* by tailing the
                     # stderr log (e.g. TikTok CDN "End of file" on .ts).
+                    failed_rendition_urls.add(rendition.url)
                     log.warning(
                         "segment.empty",
                         part=part,
+                        quality=rendition.quality,
+                        protocol=getattr(rendition, "protocol", None),
                         ffmpeg_log=supervisor.tail_file(log_path),
                         session_id=str(session_id),
                     )
