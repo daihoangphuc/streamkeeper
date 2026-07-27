@@ -160,7 +160,6 @@ class TikTokClient:
         stop=stop_after_attempt(4),
         reraise=True,
     )
-
     async def get_text(
         self, url: str, params: dict | None = None, with_cookie: bool = False
     ) -> str:
