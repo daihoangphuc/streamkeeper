@@ -375,7 +375,19 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             )
             await storage.upload_file(playlist, video_key, "application/vnd.apple.mpegurl")
             if thumb_ok:
-                await storage.upload_file(thumb, thumb_key, thumb_type)
+                try:
+                    await storage.upload_file(thumb, thumb_key, thumb_type)
+                except Exception as exc:  # noqa: BLE001
+                    # Lỗi upload thumbnail KHÔNG được làm hỏng cả bản ghi: video
+                    # đã an toàn trên storage, chỉ là thiếu ảnh đại diện. Trước
+                    # đây exception ở đây khiến finalize crash trước khi tạo row
+                    # RecordingFile -> bản ghi không hiện trên /recordings.
+                    log.warning(
+                        "finalize.thumbnail_upload_failed",
+                        err=str(exc),
+                        session_id=str(session_id),
+                    )
+                    thumb_ok = False
 
             media_format = "hls"
             segment_count = len(segments)
@@ -402,7 +414,19 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             await _update_progress(session_id, "finalizing", 0, 1, 0, os.path.getsize(final_mp4) if os.path.exists(final_mp4) else 0)
             upload = await storage.upload_file(final_mp4, video_key, "video/mp4")
             if thumb_ok:
-                await storage.upload_file(thumb, thumb_key, thumb_type)
+                try:
+                    await storage.upload_file(thumb, thumb_key, thumb_type)
+                except Exception as exc:  # noqa: BLE001
+                    # Lỗi upload thumbnail KHÔNG được làm hỏng cả bản ghi: video
+                    # đã an toàn trên storage, chỉ là thiếu ảnh đại diện. Trước
+                    # đây exception ở đây khiến finalize crash trước khi tạo row
+                    # RecordingFile -> bản ghi không hiện trên /recordings.
+                    log.warning(
+                        "finalize.thumbnail_upload_failed",
+                        err=str(exc),
+                        session_id=str(session_id),
+                    )
+                    thumb_ok = False
 
             media_format = "mp4"
             segment_count = 0

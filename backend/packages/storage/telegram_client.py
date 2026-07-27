@@ -177,7 +177,16 @@ class TelegramClient:
                     response = await self._client.post(
                         url,
                         files={"document": (filename, fh, content_type)},
-                        data={"chat_id": self._chat_id, "disable_notification": "true"},
+                        data={
+                            "chat_id": self._chat_id,
+                            "disable_notification": "true",
+                            # P3 fix: thumbnail WebP khiến Telegram tự nhận dạng là
+                            # ảnh và RE-ENCODE thành photo -> response không có
+                            # 'document' -> finalize raise -> bản ghi KHÔNG hiện
+                            # trên /recordings. Tắt content-type detection để MỌI
+                            # file (ts/m3u8/webp/jpg) đều lưu nguyên dạng document.
+                            "disable_content_type_detection": "true",
+                        },
                     )
 
                 if response.status_code == 429:
