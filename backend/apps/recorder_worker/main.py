@@ -156,7 +156,7 @@ async def _supervise_segment(
     resolved,
     stop_check=None,
     progress=None,
-    no_data_timeout: float = 90.0,
+    no_data_timeout: float = 60.0,
 ) -> tuple[bool, bool]:
     """Wait for ffmpeg to exit, polling ~every 5s for a manual stop request.
 
@@ -388,13 +388,15 @@ async def run_session(registry, settings, session_id) -> None:
                         segment_seconds=settings.hls_segment_seconds,
                         headers=rendition.headers,
                         proxy=proxy,
+                        input_protocol=getattr(rendition, "protocol", None),
                     )
                 else:
                     out_path = os.path.join(sdir, f"part_{part:03d}.mkv")
                     log_path = f"{out_path}.log"
                     out_desc = out_path
                     proc = await supervisor.start_ffmpeg(
-                        rendition.url, out_path, rendition.headers, proxy=proxy
+                        rendition.url, out_path, rendition.headers, proxy=proxy,
+                        input_protocol=getattr(rendition, "protocol", None),
                     )
                 log.info("ffmpeg.spawn", out_path=out_desc, pid=getattr(proc, "pid", None))
                 try:

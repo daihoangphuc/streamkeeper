@@ -187,6 +187,33 @@ def next_segment_index(out_dir: str) -> int:
     return int(_SEGMENT_RE.match(names[-1]).group(1)) + 1
 
 
+def _input_stream_args(protocol: str | None) -> list[str]:
+    """Input-side reconnect options, chosen by the *source* protocol.
+
+    -reconnect_at_eof MUST NOT be used with an HLS input. An .m3u8 is a small
+    file that legitimately ends: the http layer is supposed to return EOF so the
+    hls demuxer can parse it and start fetching .ts segments. With
+    reconnect_at_eof the http layer treats that normal EOF as an error and
+    reopens the playlist instead, forever -- observed in production as
+    "Will reconnect at 660 in 0 second(s), error=End of file" repeated 4072
+    times with zero segments written, while ffprobe (which never gets these
+    flags) validated the very same URL as healthy.
+
+    FLV is the opposite case: an endless progressive stream where EOF really does
+    mean the CDN dropped us, so reconnecting there is what keeps long recordings
+    alive across network blips.
+    """
+    args = [
+        "-rw_timeout", "20000000",  # 20s I/O timeout (us): bail on a dead CDN read
+        "-reconnect", "1", "-reconnect_streamed", "1",
+        "-reconnect_delay_max", "10",
+    ]
+    if (protocol or "").lower() == "hls":
+        # Segment URLs carry query strings; without this ffmpeg can refuse them.
+        return args + ["-allowed_extensions", "ALL"]
+    return args + ["-reconnect_at_eof", "1"]
+
+
 async def start_ffmpeg_hls(
     url: str,
     out_dir: str,
@@ -195,6 +222,7 @@ async def start_ffmpeg_hls(
     segment_seconds: int,
     headers: dict[str, str] | None = None,
     proxy: str | None = None,
+    input_protocol: str | None = None,
 ) -> asyncio.subprocess.Process:
     """Spawn ffmpeg writing MPEG-TS segments + an appended HLS playlist.
 
@@ -220,9 +248,7 @@ async def start_ffmpeg_hls(
     cmd = [
         "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "warning",
         *_ffmpeg_header_args(headers),
-        "-rw_timeout", "20000000",
-        "-reconnect", "1", "-reconnect_streamed", "1",
-        "-reconnect_delay_max", "10", "-reconnect_at_eof", "1",
+        *_input_stream_args(input_protocol),
         "-i", url,
         "-c", "copy",
         "-f", "hls",
@@ -332,7 +358,7 @@ async def verify_stream_flowing(
 
 async def start_ffmpeg(
     url: str, out_path: str, headers: dict[str, str] | None = None,
-    proxy: str | None = None,
+    proxy: str | None = None, input_protocol: str | None = None,
 ) -> asyncio.subprocess.Process:
     """Spawn the recording process. .mkv tolerates a killed process without the
     file-corruption risk .mp4 has; -reconnect* absorbs transient network drops.
@@ -340,9 +366,7 @@ async def start_ffmpeg(
     cmd = [
         "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "warning",
         *_ffmpeg_header_args(headers),
-        "-rw_timeout", "20000000",  # 20s I/O timeout (us): bail on a dead CDN read
-        "-reconnect", "1", "-reconnect_streamed", "1",
-        "-reconnect_delay_max", "10", "-reconnect_at_eof", "1",
+        *_input_stream_args(input_protocol),
         "-i", url,
         "-c", "copy", "-f", "matroska",
         out_path,
