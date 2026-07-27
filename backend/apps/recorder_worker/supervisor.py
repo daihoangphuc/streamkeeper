@@ -214,6 +214,56 @@ def _input_stream_args(protocol: str | None) -> list[str]:
     return args + ["-reconnect_at_eof", "1"]
 
 
+# Fill in a missing PTS instead of passing the gap through to the player.
+#
+# TikTok's HLS ladder emits exactly one video packet per GOP with neither PTS
+# nor DTS -- measured on a real recording as packets 2, 62, 122, 182 ... i.e.
+# every 60th frame at 30fps, the packet immediately after each keyframe.
+# ffmpeg tolerates that (it decoded the segment with zero warnings), so the
+# .ts is fine for ffprobe, VLC and the server-side /export remux. hls.js
+# cannot: to build an fMP4 sample table it needs a concrete duration for every
+# sample, and an absent timestamp yields an invalid moof. Chrome then rejects
+# the whole append with
+#   CHUNK_DEMUXER_ERROR_APPEND_FAILED: RunSegmentParserLoop: stream parsing
+#   failed
+# and the <video> element never buffers a single byte -- readyState 0,
+# buffered [], play() rejecting with NotSupportedError, play button greyed out.
+#
+# The FLV renditions were never affected because ffmpeg rebuilds their
+# timestamps while remuxing FLV -> MPEG-TS. The source:hls path is -c copy, so
+# it carried TikTok's defect through verbatim. That path only became reachable
+# with the P3 "record at true source quality" change, which is why every
+# recording made before it plays fine.
+#
+# Do NOT replace this with the two obvious alternatives, both measured here:
+#   -fflags +genpts        no-op, still 10 packets without PTS
+#   -fflags +genpts+igndts no-op, still 10
+#   -bsf:v setts=pts=DTS   fills all 10, but flattens PTS onto DTS for EVERY
+#                          packet. With has_b_frames=2 that destroys B-frame
+#                          presentation order: verified pts/dts going from
+#                          1.466667/1.400000 to 1.400000/1.400000. It trades an
+#                          unplayable file for a subtly out-of-order one.
+#
+# The conditional form below touches a packet only when its PTS is absent,
+# deriving one from the previous output PTS plus the frame duration. Verified
+# on the failing segment: 10 missing -> 0, the filled packet landing at 1.500333
+# between its neighbours 1.467 and 1.534, and the count of packets where
+# pts == dts unchanged at 140, so no reordering. Still -c copy: no re-encode,
+# no CPU cost, no loss of the source quality P3 exists to preserve.
+#
+# The commas must stay backslash-escaped: ffmpeg's bitstream-filter option
+# parser splits its argument list on commas, and this is passed straight to
+# execve with no shell involved.
+_HLS_PTS_REPAIR_BSF = "setts=pts=if(eq(PTS\\,NOPTS)\\,PREV_OUTPTS+DURATION\\,PTS)"
+
+
+def _video_bsf_args(protocol: str | None) -> list[str]:
+    """Output-side video bitstream filters, chosen by the *source* protocol."""
+    if (protocol or "").lower() == "hls":
+        return ["-bsf:v", _HLS_PTS_REPAIR_BSF]
+    return []
+
+
 async def start_ffmpeg_hls(
     url: str,
     out_dir: str,
@@ -251,6 +301,7 @@ async def start_ffmpeg_hls(
         *_input_stream_args(input_protocol),
         "-i", url,
         "-c", "copy",
+        *_video_bsf_args(input_protocol),
         "-f", "hls",
         "-hls_time", str(segment_seconds),
         # KHÔNG dùng -hls_segment_size: cờ đó ép muxer sang chế độ single-file
