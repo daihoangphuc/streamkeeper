@@ -229,11 +229,39 @@ class WebScraperStrategy(BaseStrategy):
         room_id = await self._room_id_for(target)
         if not room_id:
             # No room id at all -> the account is not live.
+            log.info(
+                "live.no_room_id",
+                username=target.external_username,
+                has_cookie=bool(self.client.settings.tiktok_cookie_session),
+            )
             return LiveStatus(is_live=False)
         payload = await self.client.get_json(
             _WEBCAST_ROOM_INFO, params={"aid": "1988", "room_id": room_id}
         )
-        return _parse_live_status(payload, fallback_room_id=room_id)
+        status = _parse_live_status(payload, fallback_room_id=room_id)
+        if not status.is_live:
+            data = (payload.get("data") or {}) if isinstance(payload, dict) else {}
+            if data.get("status") is None:
+                # room/info answered but refused to describe the room -- seen with
+                # status_code 4003110 (login / region / sub-only gating). This is
+                # NOT the same as "offline". Without this log the poller is
+                # silently blind, which is exactly how this bug stayed hidden.
+                log.warning(
+                    "live.room_info_gated",
+                    username=target.external_username,
+                    room_id=room_id,
+                    status_code=payload.get("status_code"),
+                    has_cookie=bool(self.client.settings.tiktok_cookie_session),
+                    has_proxy=bool(self.client.settings.tiktok_proxy_pool_url),
+                )
+            else:
+                log.info(
+                    "live.offline",
+                    username=target.external_username,
+                    room_id=room_id,
+                    room_status=data.get("status"),
+                )
+        return status
 
     async def renditions(self, target: ResolvedTarget) -> list[StreamRendition]:
         room_id = await self._room_id_for(target)

@@ -53,6 +53,11 @@ services:
       # Telegram không tự hết hạn -- đây là chính sách của riêng app này.
       # Đặt số rất lớn (vd 36500) để giữ vĩnh viễn.
       RETENTION_DAYS: ${RETENTION_DAYS:-7}
+      # Cookie sessionid của một tài khoản TikTok đã đăng nhập. BẮT BUỘC với
+      # các phòng live bị giới hạn (room/info trả status_code 4003110).
+      # Để trống = truy cập ẩn danh y hệt hành vi cũ, không rủi ro.
+      TIKTOK_COOKIE_SESSION: ${TIKTOK_COOKIE_SESSION:-}
+      TIKTOK_PROXY_POOL_URL: ${TIKTOK_PROXY_POOL_URL:-}
       # P3 việc số 2 -- thumbnail WebP. Đặt THUMBNAIL_FORMAT=jpg để rollback.
       # Ảnh .jpg cũ không bị chuyển đổi, vẫn hiển thị bình thường.
       THUMBNAIL_FORMAT: ${THUMBNAIL_FORMAT:-webp}
