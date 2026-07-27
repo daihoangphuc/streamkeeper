@@ -46,6 +46,13 @@ services:
       # lại hành vi cũ, KHÔNG cần build lại image.
       RECORDER_PREFER_QUALITY: ${RECORDER_PREFER_QUALITY:-true}
       RECORDER_MAX_RENDITION_ATTEMPTS: ${RECORDER_MAX_RENDITION_ATTEMPTS:-3}
+      # Số phiên ghi chạy song song. RAM là trần thật: mỗi phiên thêm ~60-100MB.
+      # Trên VPS 1GB chỉ nên đặt tối đa 2. Đặt lại 1 là đường lùi tức thì.
+      RECORDER_MAX_CONCURRENT_SESSIONS: ${RECORDER_MAX_CONCURRENT_SESSIONS:-1}
+      # Số ngày giữ bản ghi trước khi retention_cleanup tự XOÁ khỏi Telegram.
+      # Telegram không tự hết hạn -- đây là chính sách của riêng app này.
+      # Đặt số rất lớn (vd 36500) để giữ vĩnh viễn.
+      RETENTION_DAYS: ${RETENTION_DAYS:-7}
       # P3 việc số 2 -- thumbnail WebP. Đặt THUMBNAIL_FORMAT=jpg để rollback.
       # Ảnh .jpg cũ không bị chuyển đổi, vẫn hiển thị bình thường.
       THUMBNAIL_FORMAT: ${THUMBNAIL_FORMAT:-webp}
