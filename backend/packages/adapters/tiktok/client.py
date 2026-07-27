@@ -46,7 +46,10 @@ class TikTokClient:
             for p in (self.settings.tiktok_proxy_pool_url or "").split(",")
             if p.strip()
         ]
-        self._clients: dict[str | None, httpx.AsyncClient] = {}
+        # Keyed by (proxy, with_cookie): the cookie jar helps on the JSON
+        # endpoints but gets the HTML pages 403'd, so we keep one authenticated
+        # client and one anonymous client side by side.
+        self._clients: dict[tuple[str | None, bool], httpx.AsyncClient] = {}
 
     def _proxy(self) -> str | None:
         return random.choice(self._proxies) if self._proxies else None
@@ -80,17 +83,21 @@ class TikTokClient:
             headers["Cookie"] = cookie
         return headers
 
-    def _get_client(self, proxy: str | None) -> httpx.AsyncClient:
-        client = self._clients.get(proxy)
+    def _get_client(
+        self, proxy: str | None, with_cookie: bool = True
+    ) -> httpx.AsyncClient:
+        key = (proxy, with_cookie)
+        client = self._clients.get(key)
         if client is None or client.is_closed:
+            headers = self._headers() if with_cookie else dict(_DEFAULT_HEADERS)
             client = httpx.AsyncClient(
-                headers=self._headers(),
+                headers=headers,
                 timeout=15.0,
                 proxy=proxy,
                 follow_redirects=True,
                 limits=httpx.Limits(max_keepalive_connections=20, max_connections=50),
             )
-            self._clients[proxy] = client
+            self._clients[key] = client
         return client
 
     async def close(self) -> None:
@@ -124,12 +131,25 @@ class TikTokClient:
         stop=stop_after_attempt(4),
         reraise=True,
     )
-    async def get_json(self, url: str, params: dict | None = None) -> dict:
+    
+    async def get_json(
+        self, url: str, params: dict | None = None, with_cookie: bool = True
+    ) -> dict:
         proxy = self._proxy()
-        client = self._get_client(proxy)
+        client = self._get_client(proxy, with_cookie)
+        if with_cookie:
+            # httpx lets its cookie jar overwrite an explicitly set Cookie
+            # header once the server has sent any Set-Cookie. Clearing the jar
+            # keeps the configured cookie authoritative for every request.
+            client.cookies.clear()
         resp = await client.get(url, params=params)
         if resp.status_code in (403, 429):
-            log.warning("tiktok.blocked", status=resp.status_code, proxied=bool(proxy))
+            log.warning(
+                "tiktok.blocked",
+                status=resp.status_code,
+                proxied=bool(proxy),
+                with_cookie=with_cookie,
+            )
             raise RateLimited(f"status={resp.status_code}")
         resp.raise_for_status()
         return resp.json()
@@ -140,14 +160,29 @@ class TikTokClient:
         stop=stop_after_attempt(4),
         reraise=True,
     )
-    async def get_text(self, url: str, params: dict | None = None) -> str:
+
+    async def get_text(
+        self, url: str, params: dict | None = None, with_cookie: bool = False
+    ) -> str:
         """Fetch a page as text (used to scrape the room id out of the live page
-        HTML when the JSON room endpoint is unavailable)."""
+        HTML when the JSON room endpoint is unavailable).
+
+        Defaults to *no* cookie: www.tiktok.com serves the rendered HTML to
+        anonymous clients but answers 403 to a logged-in session that cannot
+        produce a valid request signature. Sending the cookie here cost us the
+        typeahead dropdown plus ~9s of pointless retry backoff."""
         proxy = self._proxy()
-        client = self._get_client(proxy)
+        client = self._get_client(proxy, with_cookie)
+        if with_cookie:
+            client.cookies.clear()
         resp = await client.get(url, params=params)
         if resp.status_code in (403, 429):
-            log.warning("tiktok.blocked", status=resp.status_code, proxied=bool(proxy))
+            log.warning(
+                "tiktok.blocked",
+                status=resp.status_code,
+                proxied=bool(proxy),
+                with_cookie=with_cookie,
+            )
             raise RateLimited(f"status={resp.status_code}")
         resp.raise_for_status()
         return resp.text
