@@ -92,6 +92,29 @@ async def claim_session(session) -> uuid.UUID | None:
     return session_id
 
 
+async def _record_selected_quality(session_id, rendition) -> None:
+    """Persist the quality:protocol actually being recorded.
+
+    recording_sessions.quality existed but nothing ever wrote to it, so the
+    Session History column was always blank -- exactly the number needed to
+    prove whether a recording ran at `source` or silently dropped to `hd`.
+    Never let a diagnostics write break a recording: log and move on.
+    """
+    protocol = getattr(rendition, "protocol", None)
+    value = f"{rendition.quality}:{protocol}" if protocol else rendition.quality
+    try:
+        async with session_scope() as session:
+            await session.execute(
+                update(RecordingSession)
+                .where(RecordingSession.id == session_id)
+                .values(quality=value[:64])
+            )
+    except Exception as exc:  # noqa: BLE001
+        log.warning(
+            "recorder.record_quality_failed", session_id=str(session_id), err=str(exc)
+        )
+
+
 async def _set_status(session_id, status: str, ended: bool = False) -> None:
     async with session_scope() as session:
         values = {"status": status, "heartbeat_at": _now()}
@@ -239,8 +262,20 @@ async def run_session(registry, settings, session_id) -> None:
                         for r in renditions
                     ],
                 )
-                rendition = supervisor.select_rendition(renditions, quality_pref)
-                if rendition is None:
+                # P3 viec so 1: thu lan luot cac ung vien theo do net giam dan.
+                # Truoc day chi chon 1 rendition (FLV truoc bat ke do net) roi
+                # verify; neu `source` chi co tren HLS thi ban ghi bi tut xuong
+                # `hd` ma khong ai biet. Nay ffprobe se xac nhan tung ung vien:
+                # luong net nhat duoc thu truoc, chi roi ve FLV thap hon khi
+                # luong net that su khong ra byte -> giu nguyen lop chong ban
+                # ghi 0 byte.
+                candidates = supervisor.rendition_candidates(
+                    renditions,
+                    quality_pref,
+                    prefer_quality=settings.recorder_prefer_quality,
+                    limit=settings.recorder_max_rendition_attempts,
+                )
+                if not candidates:
                     log.warning(
                         "rendition.none",
                         room_id=resolved.room_id,
@@ -248,20 +283,53 @@ async def run_session(registry, settings, session_id) -> None:
                     )
                     break
                 log.info(
-                    "renditions.selected",
-                    quality=rendition.quality,
-                    protocol=getattr(rendition, "protocol", None),
-                    host=urlsplit(rendition.url).netloc or None,
+                    "renditions.candidates",
+                    room_id=resolved.room_id,
+                    prefer_quality=settings.recorder_prefer_quality,
+                    order=[
+                        f"{r.quality}:{getattr(r, 'protocol', '?')}"
+                        for r in candidates
+                    ],
                 )
-                if not await supervisor.verify_stream_flowing(
-                    rendition.url, rendition.headers, proxy=proxy
-                ):
+                rendition = None
+                for attempt, candidate in enumerate(candidates, start=1):
+                    log.info(
+                        "renditions.selected",
+                        attempt=attempt,
+                        attempts_total=len(candidates),
+                        quality=candidate.quality,
+                        protocol=getattr(candidate, "protocol", None),
+                        host=urlsplit(candidate.url).netloc or None,
+                    )
+                    if await supervisor.verify_stream_flowing(
+                        candidate.url, candidate.headers, proxy=proxy
+                    ):
+                        rendition = candidate
+                        log.info(
+                            "verify.ok",
+                            quality=candidate.quality,
+                            protocol=getattr(candidate, "protocol", None),
+                            host=urlsplit(candidate.url).netloc or None,
+                            attempt=attempt,
+                        )
+                        break
+                    log.warning(
+                        "renditions.rejected",
+                        attempt=attempt,
+                        quality=candidate.quality,
+                        protocol=getattr(candidate, "protocol", None),
+                        reason="no bytes flowing (ffprobe)",
+                    )
+                if rendition is None:
                     status = await adapter.check_live(resolved)
                     if not status.is_live:
                         break
                     await asyncio.sleep(2)
                     continue
-                log.info("verify.ok", host=urlsplit(rendition.url).netloc or None)
+                # Ghi lai chat luong THUC SU dang ghi vao cot recording_sessions
+                # .quality: day la du lieu de kiem chung "co dung source khong"
+                # tren bang Session History, truoc day cot nay luon rong.
+                await _record_selected_quality(session_id, rendition)
                 if use_hls:
                     # Continue numbering where the previous spawn stopped, and mark
                     # a discontinuity on every respawn so the player's timeline

@@ -77,6 +77,16 @@ class Settings(BaseSettings):
     recorder_min_free_disk_gb: float = 3
     recorder_heartbeat_interval_seconds: int = 12
     recorder_orphan_stale_seconds: int = 90
+    # --- P3 việc số 1: ưu tiên ĐỘ NÉT khi chọn rendition -------------------
+    # true (mặc định): thử luồng nét nhất trước (kể cả khi nó chỉ có trên HLS),
+    #   chỉ rơi về FLV chất lượng thấp hơn khi ffprobe xác nhận luồng nét không
+    #   ra byte. Lấy lại chất lượng gốc mà KHÔNG mất lớp chống bản ghi 0 byte.
+    # false: quay lại hành vi cũ (FLV trước, chấp nhận mất độ nét cho chắc ăn).
+    # Đây là đường lùi: đổi biến môi trường + restart, không cần build lại.
+    recorder_prefer_quality: bool = True
+    # Mỗi ứng viên bị loại tốn tối đa ~12s ffprobe, nên giới hạn số lần thử để
+    # không kéo dài thời điểm bắt đầu ghi quá lâu (12s x N).
+    recorder_max_rendition_attempts: int = 3
     # Recording output format:
     #   "hls" (default) -- ffmpeg writes MPEG-TS segments + index.m3u8 straight to
     #     the scratch dir. Seekable, crash-tolerant (a killed ffmpeg only loses the
@@ -89,6 +99,16 @@ class Settings(BaseSettings):
     # not fail on it, only warn -- but the ceiling matters for phase B, where the
     # archive tier has a hard per-object size limit.
     hls_max_segment_mb: int = 19
+
+    # --- P3 việc số 2: thumbnail WebP --------------------------------------
+    # "webp" (mặc định) nhẹ hơn JPG ~25-35%; "jpg" là đường lùi tức thì.
+    # Ảnh .jpg cũ KHÔNG bị chuyển đổi lại: thumbnail_key lưu nguyên trong DB nên
+    # bản ghi cũ vẫn hiện bình thường, chỉ bản ghi MỚI dùng .webp.
+    thumbnail_format: str = "webp"
+    # Nén WebP tốn CPU ~2-3 lần JPG. compression_level 4 (thay vì mặc định 6)
+    # giữ CPU thấp trên VPS 1 core mà kích thước gần như không đổi.
+    thumbnail_webp_quality: int = 80
+    thumbnail_webp_compression_level: int = 4
 
     # --- Discovery / typeahead (Add-a-target autocomplete) -----------------
     # Searching a platform while the user types is an outbound request per
@@ -130,6 +150,22 @@ class Settings(BaseSettings):
                 f"RECORDING_FORMAT must be 'hls' or 'mkv', got {self.recording_format!r}"
             )
         self.recording_format = fmt
+        thumb_fmt = (self.thumbnail_format or "").strip().lower()
+        if thumb_fmt in ("jpeg", ".jpg"):
+            thumb_fmt = "jpg"
+        if thumb_fmt in (".webp",):
+            thumb_fmt = "webp"
+        if thumb_fmt not in ("webp", "jpg"):
+            raise ValueError(
+                f"THUMBNAIL_FORMAT must be 'webp' or 'jpg', got {self.thumbnail_format!r}"
+            )
+        self.thumbnail_format = thumb_fmt
+        if not 1 <= self.thumbnail_webp_quality <= 100:
+            raise ValueError("THUMBNAIL_WEBP_QUALITY must be between 1 and 100")
+        if not 0 <= self.thumbnail_webp_compression_level <= 6:
+            raise ValueError("THUMBNAIL_WEBP_COMPRESSION_LEVEL must be between 0 and 6")
+        if self.recorder_max_rendition_attempts < 1:
+            raise ValueError("RECORDER_MAX_RENDITION_ATTEMPTS must be >= 1")
         backend = (self.storage_backend or "local").strip().lower()
         self.storage_backend = backend
         if backend == "telegram":

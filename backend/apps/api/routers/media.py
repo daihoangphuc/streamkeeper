@@ -25,6 +25,9 @@ MIME = {
     ".ts": "video/mp2t",
     ".mp4": "video/mp4",
     ".jpg": "image/jpeg",
+    # Thumbnail mới dùng WebP (P3). Thiếu dòng này thì FileResponse trả
+    # application/octet-stream và <img> ở trang Recordings không render.
+    ".webp": "image/webp",
 }
 
 

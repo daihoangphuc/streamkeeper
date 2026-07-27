@@ -73,6 +73,73 @@ async def _ffprobe(path: str) -> dict:
     }
 
 
+# --- P3 viec so 2: thumbnail WebP ------------------------------------------
+# WebP nhe hon JPG ~25-35% cho cung mot muc do net. Chi doi tham so dau ra cua
+# ffmpeg, khong dung tai logic nghiep vu nao: neu encode that bai thi chi mat
+# thumbnail, video goc va toan bo luong upload khong bi anh huong.
+
+_THUMB_MIME = {"webp": "image/webp", "jpg": "image/jpeg"}
+
+
+def _thumb_encode_args(fmt: str, settings) -> list[str]:
+    """ffmpeg output args for one still frame in ``fmt``.
+
+    compression_level 4 (mac dinh libwebp la 6) la diem can bang do tren VPS
+    1 core: nhanh hon dang ke ma dung luong gan nhu khong doi. Thumbnail chi
+    tao 1 lan/ban ghi va postprocess_concurrency=1, nen tai CPU them la mot
+    xung nhip ngan, khong phai tai lien tuc.
+    """
+    if fmt == "webp":
+        return [
+            "-frames:v", "1",
+            "-c:v", "libwebp",
+            "-quality", str(settings.thumbnail_webp_quality),
+            "-compression_level", str(settings.thumbnail_webp_compression_level),
+            "-preset", "picture",
+        ]
+    return ["-frames:v", "1", "-q:v", "4"]
+
+
+async def _make_thumbnail(
+    sdir: str, base: str, source: str, settings, seek: float | None = None
+) -> tuple[str, str, str, bool]:
+    """Render one thumbnail and return ``(path, storage_key, content_type, ok)``.
+
+    Falls back to JPG when the WebP encoder is unavailable or fails, so a build
+    of ffmpeg without libwebp degrades to the old behaviour instead of shipping
+    recordings with no thumbnail at all.
+    """
+    order = [settings.thumbnail_format]
+    if settings.thumbnail_format != "jpg":
+        order.append("jpg")
+    seek_args = ["-ss", str(seek)] if seek is not None else []
+    last_err: str | None = None
+    for fmt in order:
+        path = os.path.join(sdir, f"thumb.{fmt}")
+        try:
+            await _run(
+                ["ffmpeg", "-y", *seek_args, "-i", source, *_thumb_encode_args(fmt, settings), path]
+            )
+        except Exception as exc:  # noqa: BLE001
+            last_err = str(exc)
+            log.warning("thumbnail.failed", fmt=fmt, err=last_err)
+            continue
+        if os.path.exists(path) and os.path.getsize(path) > 0:
+            if fmt != settings.thumbnail_format:
+                log.warning("thumbnail.fallback_used", fmt=fmt, wanted=settings.thumbnail_format)
+            return path, f"{base}/thumb.{fmt}", _THUMB_MIME[fmt], True
+        log.warning("thumbnail.empty_output", fmt=fmt)
+    # Khong tao duoc thumbnail nao: van tra ve key mac dinh nhung ok=False, ban
+    # ghi se co thumbnail_key=None (UI da xu ly truong hop nay tu truoc).
+    fmt = settings.thumbnail_format
+    return (
+        os.path.join(sdir, f"thumb.{fmt}"),
+        f"{base}/thumb.{fmt}",
+        _THUMB_MIME[fmt],
+        False,
+    )
+
+
 async def _fail(session_id, message: str) -> None:
     async with session_scope() as session:
         await session.execute(
@@ -206,8 +273,8 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
         storage = get_storage(settings)
         await storage.ensure_bucket()
         base = f"{platform_code}/{username}/{session_id}"
-        thumb = os.path.join(sdir, "thumb.jpg")
-        thumb_key = f"{base}/thumb.jpg"
+        # thumb / thumb_key / thumb_type duoc quyet dinh khi render (webp hoac
+        # jpg fallback) -- xem _make_thumbnail.
 
         if is_hls:
             # ---- HLS path: no concat, no remux, no second copy of the video ----
@@ -242,11 +309,9 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             # Thumbnail from the segment nearest 10% in -- decoding one 6s segment
             # costs nothing, versus seeking into a multi-GB file.
             probe_target = os.path.join(sdir, segments[min(len(segments) - 1, int(len(segments) * 0.1))])
-            try:
-                await _run(["ffmpeg", "-y", "-i", probe_target, "-frames:v", "1", "-q:v", "4", thumb])
-            except Exception as exc:  # noqa: BLE001
-                log.warning("thumbnail.failed", err=str(exc))
-            thumb_ok = os.path.exists(thumb)
+            thumb, thumb_key, thumb_type, thumb_ok = await _make_thumbnail(
+                sdir, base, probe_target, settings
+            )
 
             probe = await _ffprobe(probe_target)
             if duration <= 0:
@@ -310,7 +375,7 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             )
             await storage.upload_file(playlist, video_key, "application/vnd.apple.mpegurl")
             if thumb_ok:
-                await storage.upload_file(thumb, thumb_key, "image/jpeg")
+                await storage.upload_file(thumb, thumb_key, thumb_type)
 
             media_format = "hls"
             segment_count = len(segments)
@@ -329,17 +394,15 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             probe = await _ffprobe(final_mp4)
             duration = int(probe["duration"])
             seek = max(int(duration * 0.1), 0)
-            try:
-                await _run(["ffmpeg", "-y", "-ss", str(seek), "-i", final_mp4, "-frames:v", "1", thumb])
-            except Exception as exc:  # noqa: BLE001
-                log.warning("thumbnail.failed", err=str(exc))
-            thumb_ok = os.path.exists(thumb)
+            thumb, thumb_key, thumb_type, thumb_ok = await _make_thumbnail(
+                sdir, base, final_mp4, settings, seek=seek
+            )
 
             video_key = f"{base}/final.mp4"
             await _update_progress(session_id, "finalizing", 0, 1, 0, os.path.getsize(final_mp4) if os.path.exists(final_mp4) else 0)
             upload = await storage.upload_file(final_mp4, video_key, "video/mp4")
             if thumb_ok:
-                await storage.upload_file(thumb, thumb_key, "image/jpeg")
+                await storage.upload_file(thumb, thumb_key, thumb_type)
 
             media_format = "mp4"
             segment_count = 0

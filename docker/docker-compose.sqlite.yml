@@ -41,6 +41,16 @@ services:
       RECORDING_FORMAT: hls
       HLS_SEGMENT_SECONDS: ${HLS_SEGMENT_SECONDS:-20}
       HLS_MAX_SEGMENT_MB: 18
+      # P3 việc số 1 -- ưu tiên độ nét khi chọn luồng ghi. Đây là ĐƯỜNG LÙI:
+      # RECORDER_PREFER_QUALITY=false trong .env + `docker compose up -d` là trở
+      # lại hành vi cũ, KHÔNG cần build lại image.
+      RECORDER_PREFER_QUALITY: ${RECORDER_PREFER_QUALITY:-true}
+      RECORDER_MAX_RENDITION_ATTEMPTS: ${RECORDER_MAX_RENDITION_ATTEMPTS:-3}
+      # P3 việc số 2 -- thumbnail WebP. Đặt THUMBNAIL_FORMAT=jpg để rollback.
+      # Ảnh .jpg cũ không bị chuyển đổi, vẫn hiển thị bình thường.
+      THUMBNAIL_FORMAT: ${THUMBNAIL_FORMAT:-webp}
+      THUMBNAIL_WEBP_QUALITY: ${THUMBNAIL_WEBP_QUALITY:-80}
+      THUMBNAIL_WEBP_COMPRESSION_LEVEL: ${THUMBNAIL_WEBP_COMPRESSION_LEVEL:-4}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?TELEGRAM_BOT_TOKEN is required}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:?TELEGRAM_CHAT_ID is required}
       TELEGRAM_CACHE_DIR: /data/tg-cache

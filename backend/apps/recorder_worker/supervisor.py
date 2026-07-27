@@ -27,6 +27,73 @@ def _protocol_rank(r: StreamRendition) -> int:
     return _PROTOCOL_ORDER.get(getattr(r, "protocol", "") or "", 99)
 
 
+def _quality_rank(r: StreamRendition) -> int:
+    return _QUALITY_ORDER.get(r.quality, 99)
+
+
+def _dedupe(items: list[StreamRendition]) -> list[StreamRendition]:
+    """Keep first occurrence per (quality, protocol, url) so the candidate list
+    never spends an ffprobe attempt twice on the same URL.
+    """
+    seen: set[tuple] = set()
+    out: list[StreamRendition] = []
+    for r in items:
+        key = (r.quality, getattr(r, "protocol", None), r.url)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(r)
+    return out
+
+
+def rendition_candidates(
+    renditions: list[StreamRendition],
+    quality_pref: str,
+    prefer_quality: bool = False,
+    limit: int = 3,
+) -> list[StreamRendition]:
+    """Ordered list of renditions to try, best first.
+
+    The caller walks this list and keeps the first entry that ffprobe proves is
+    actually flowing (see verify_stream_flowing). That is what makes it safe to
+    put a *sharper but riskier* stream in front: an empty HLS `source` costs one
+    12s probe, not a 0-byte recording.
+
+    prefer_quality=True (P3, default in production):
+        1) exactly quality_pref, FLV first then HLS
+        2) everything else sorted by quality, FLV before HLS at equal quality
+      -> a `source` that only exists on HLS is tried BEFORE an `hd` FLV, which
+         is precisely the bug reported on 26/07/2026 (livestream sharp, the
+         recording one rung lower).
+
+    prefer_quality=False (legacy rollback path, RECORDER_PREFER_QUALITY=false):
+        1) exactly quality_pref on FLV
+        2) any FLV, sharpest first
+        3) HLS: quality_pref first, then sharpest
+      -> reliability over sharpness, the pre-P3 behaviour, byte for byte.
+    """
+    if not renditions:
+        return []
+    if prefer_quality:
+        exact = [r for r in renditions if r.quality == quality_pref]
+        exact.sort(key=_protocol_rank)
+        rest = [r for r in renditions if r.quality != quality_pref]
+        rest.sort(key=lambda r: (_quality_rank(r), _protocol_rank(r)))
+        ordered = exact + rest
+    else:
+        exact_flv = [
+            r for r in renditions
+            if r.quality == quality_pref and r.protocol == "flv"
+        ]
+        flv = sorted(
+            (r for r in renditions if r.protocol == "flv"), key=_quality_rank
+        )
+        exact_other = [r for r in renditions if r.quality == quality_pref]
+        rest = sorted(renditions, key=lambda r: (_quality_rank(r), _protocol_rank(r)))
+        ordered = exact_flv + flv + exact_other + rest
+    return _dedupe(ordered)[: max(1, limit)]
+
+
 def select_rendition(
     renditions: list[StreamRendition], quality_pref: str
 ) -> StreamRendition | None:
