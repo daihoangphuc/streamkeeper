@@ -131,7 +131,6 @@ class TikTokClient:
         stop=stop_after_attempt(4),
         reraise=True,
     )
-    
     async def get_json(
         self, url: str, params: dict | None = None, with_cookie: bool = True
     ) -> dict:
