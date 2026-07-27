@@ -51,10 +51,33 @@ class TikTokClient:
     def _proxy(self) -> str | None:
         return random.choice(self._proxies) if self._proxies else None
 
+    def _cookie_header(self) -> str | None:
+        """Build the Cookie header from TIKTOK_COOKIE_SESSION.
+
+        TikTok's WAF gates some rooms (room/info returns status_code 4003110
+        with an empty payload) unless the request carries the *full* browser
+        cookie jar -- ttwid, tt_chain_token, sid_guard, odin_tt, the store-*
+        and tt-target-idc routing cookies, etc. Sending sessionid alone is not
+        enough; this was verified empirically against a gated room.
+
+        Both config shapes are accepted so existing deployments keep working:
+        * a full cookie header ("ttwid=...; sessionid=...; ...") -> sent
+            through verbatim, which is what unlocks gated rooms
+        * a bare sessionid value (legacy) -> expanded to the three session
+            aliases that share the same value
+        """
+        raw = (self.settings.tiktok_cookie_session or "").strip().strip(";")
+        if not raw:
+            return None
+        if "=" in raw:
+            return raw
+        return f"sessionid={raw}; sessionid_ss={raw}; sid_tt={raw}"
+
     def _headers(self) -> dict[str, str]:
         headers = dict(_DEFAULT_HEADERS)
-        if self.settings.tiktok_cookie_session:
-            headers["Cookie"] = f"sessionid={self.settings.tiktok_cookie_session}"
+        cookie = self._cookie_header()
+        if cookie:
+            headers["Cookie"] = cookie
         return headers
 
     def _get_client(self, proxy: str | None) -> httpx.AsyncClient:
@@ -90,8 +113,9 @@ class TikTokClient:
             "User-Agent": _DEFAULT_HEADERS["User-Agent"],
             "Referer": "https://www.tiktok.com/",
         }
-        if self.settings.tiktok_cookie_session:
-            headers["Cookie"] = f"sessionid={self.settings.tiktok_cookie_session}"
+        cookie = self._cookie_header()
+        if cookie:
+            headers["Cookie"] = cookie
         return headers
 
     @retry(
