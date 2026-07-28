@@ -51,12 +51,32 @@ async def build_registry() -> AdapterRegistry:
     return AdapterRegistry.from_rows([(r[0], r[1]) for r in rows])
 
 
-async def _record_check(target_id, is_live: bool) -> None:
+async def _flush_checks(results: list[tuple[object, bool]]) -> None:
+    """Ghi ket qua check cua CA CHU KY trong mot transaction duy nhat.
+
+    Truoc day moi target mo mot session_scope rieng, tuc moi target la mot
+    BEGIN/COMMIT + mot fsync WAL. Voi 9 target o nhip 10s do la ~78.000
+    transaction/ngay chi de cap nhat mot cot timestamp. Gom lai con 2 UPDATE cho
+    ca chu ky (mot cho nhom live, mot cho nhom offline).
+    """
+    if not results:
+        return
+    live_ids = [tid for tid, is_live in results if is_live]
+    offline_ids = [tid for tid, is_live in results if not is_live]
+    now = _now()
     async with session_scope() as session:
-        values = {"last_checked_at": _now(), "consecutive_failures": 0}
-        if is_live:
-            values["last_live_at"] = _now()
-        await session.execute(update(Target).where(Target.id == target_id).values(**values))
+        if offline_ids:
+            await session.execute(
+                update(Target)
+                .where(Target.id.in_(offline_ids))
+                .values(last_checked_at=now, consecutive_failures=0)
+            )
+        if live_ids:
+            await session.execute(
+                update(Target)
+                .where(Target.id.in_(live_ids))
+                .values(last_checked_at=now, last_live_at=now, consecutive_failures=0)
+            )
 
 
 async def _record_failure(target_id, message: str, threshold: int) -> None:
@@ -121,10 +141,15 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
         )
 
     sem = asyncio.Semaphore(settings.poller_max_concurrency)
+    checks: list[tuple[object, bool]] = []
+    to_open: list[tuple[object, str | None]] = []
 
     async def handle(target: Target) -> None:
+        # Jitter phai nam NGOAI semaphore. Truoc day no o ben trong, nghia la
+        # mot slot concurrency bi giu suot thoi gian ngu ma khong lam gi ca --
+        # voi poller_max_concurrency=3 thi trung binh ~25% nang luc bi dot bo.
+        await asyncio.sleep(random.uniform(0, 0.5))  # jitter to avoid thundering herd
         async with sem:
-            await asyncio.sleep(random.uniform(0, 0.5))  # jitter to avoid thundering herd
             platform_code = target.platform.code
             adapter = registry.get(platform_code)
             if adapter is None:
@@ -148,12 +173,18 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
             live_checks_total.labels(
                 platform=platform_code, result="live" if status.is_live else "offline"
             ).inc()
-            await _record_check(target.id, status.is_live)
+            checks.append((target.id, status.is_live))
             if status.is_live and target.id not in active_ids:
-                await _open_session(target.id, status.room_id)
+                to_open.append((target.id, status.room_id))
 
     due = [t for t in targets if _is_due(t, now)]
     await asyncio.gather(*(handle(t) for t in due))
+    # Mot transaction cho ca chu ky thay vi mot transaction moi target.
+    await _flush_checks(checks)
+    # Mo session van phai tach rieng: _open_session dua vao IntegrityError cua
+    # partial unique index de chong trung, nen no can transaction cua rieng no.
+    for target_id, room_id in to_open:
+        await _open_session(target_id, room_id)
 
 
 async def run() -> None:

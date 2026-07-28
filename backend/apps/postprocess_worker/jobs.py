@@ -193,6 +193,42 @@ def _hls_segments(sdir: str) -> list[str]:
     return sorted(n for n in entries if pattern.match(n))
 
 
+def _playlist_segments(sdir: str) -> list[str]:
+    """Segment ten trong index.m3u8.
+
+    Ke tu khi recorder day segment len storage ngay trong luc ghi (va xoa khoi
+    scratch), danh sach file .ts tren dia KHONG con la toan bo ban ghi. Playlist
+    moi la nguon su that.
+    """
+    pattern = re.compile(r"^seg_(\d{5})\.ts$")
+    try:
+        with open(os.path.join(sdir, "index.m3u8"), encoding="utf-8", errors="replace") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return []
+    return sorted(n for n in (ln.strip() for ln in lines) if pattern.match(n))
+
+
+async def _uploaded_sizes(base: str) -> dict[str, int]:
+    """Kich thuoc cua nhung object da nam tren storage, tra ve theo ten segment.
+
+    Dung de tinh dung tong dung luong ban ghi khi phan lon segment da duoc
+    streaming upload day di va xoa khoi dia.
+    """
+    try:
+        async with session_scope() as session:
+            rows = (
+                await session.execute(
+                    select(TelegramObject.storage_key, TelegramObject.size_bytes).where(
+                        TelegramObject.storage_key.like(f"{base}/seg_%")
+                    )
+                )
+            ).all()
+    except Exception:  # noqa: BLE001
+        return {}
+    return {key.rsplit("/", 1)[-1]: int(size or 0) for key, size in rows}
+
+
 def _close_playlist(playlist: str) -> float:
     """Turn the still-open live playlist into a finished VOD one and return its
     total duration (sum of #EXTINF), which is exact and free -- no ffprobe pass
@@ -256,7 +292,10 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             username = target.external_username
             target_id = rec.target_id
 
-        segments = _hls_segments(sdir) if os.path.isdir(sdir) else []
+        on_disk = set(_hls_segments(sdir)) if os.path.isdir(sdir) else set()
+        # Hop dia + playlist: nhung segment da duoc streaming upload day di roi
+        # xoa khoi scratch VAN thuoc ve ban ghi nay.
+        segments = sorted(on_disk | set(_playlist_segments(sdir)))
         parts = (
             sorted(f for f in os.listdir(sdir) if f.endswith(".mkv") and f.startswith("part_"))
             if os.path.isdir(sdir)
@@ -278,10 +317,16 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
 
         if is_hls:
             # ---- HLS path: no concat, no remux, no second copy of the video ----
-            empty = [n for n in segments if os.path.getsize(os.path.join(sdir, n)) == 0]
+            # Chi xet file 0 byte trong so nhung file CON tren dia -- segment da
+            # upload xong thi khong con o day nua va khong phai la loi.
+            empty = [
+                n for n in segments
+                if n in on_disk and os.path.getsize(os.path.join(sdir, n)) == 0
+            ]
             if empty:
                 log.warning("finalize.empty_segments", count=len(empty), session_id=str(session_id))
                 segments = [n for n in segments if n not in set(empty)]
+                on_disk -= set(empty)
                 for name in empty:
                     try:
                         os.remove(os.path.join(sdir, name))
@@ -293,8 +338,20 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
                 return
 
             duration = int(await asyncio.to_thread(_close_playlist, playlist))
-            total_bytes = sum(os.path.getsize(os.path.join(sdir, n)) for n in segments)
-            biggest = max(os.path.getsize(os.path.join(sdir, n)) for n in segments)
+            # Kich thuoc lay tu dia neu file con do, nguoc lai lay tu bang object
+            # da luu tru.
+            remote_sizes = await _uploaded_sizes(base)
+
+            def _seg_size(name: str) -> int:
+                if name in on_disk:
+                    try:
+                        return os.path.getsize(os.path.join(sdir, name))
+                    except OSError:
+                        return 0
+                return remote_sizes.get(name, 0)
+
+            total_bytes = sum(_seg_size(n) for n in segments)
+            biggest = max((_seg_size(n) for n in segments), default=0)
             limit = settings.hls_max_segment_mb * 1024 * 1024
             if biggest > limit:
                 # Not fatal now, but phase B's archive tier has a hard per-object
@@ -308,15 +365,31 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
 
             # Thumbnail from the segment nearest 10% in -- decoding one 6s segment
             # costs nothing, versus seeking into a multi-GB file.
-            probe_target = os.path.join(sdir, segments[min(len(segments) - 1, int(len(segments) * 0.1))])
-            thumb, thumb_key, thumb_type, thumb_ok = await _make_thumbnail(
-                sdir, base, probe_target, settings
-            )
+            # Voi streaming upload, segment o moc 10% thuong da roi khoi dia, nen
+            # chon segment con lai tren dia gan moc do nhat.
+            disk_order = [n for n in segments if n in on_disk]
+            if disk_order:
+                wanted = segments[min(len(segments) - 1, int(len(segments) * 0.1))]
+                probe_name = wanted if wanted in on_disk else disk_order[0]
+                probe_target = os.path.join(sdir, probe_name)
+            else:
+                probe_target = None
 
-            probe = await _ffprobe(probe_target)
+            if probe_target is not None:
+                thumb, thumb_key, thumb_type, thumb_ok = await _make_thumbnail(
+                    sdir, base, probe_target, settings
+                )
+                probe = await _ffprobe(probe_target)
+            else:
+                # Khong con segment nao tren dia (moi thu da luu tru xong).
+                # Thieu thumbnail khong duoc phep lam hong ban ghi.
+                log.warning("finalize.no_local_segment_for_probe", session_id=str(session_id))
+                thumb, thumb_key, thumb_type, thumb_ok = ("", "", "", False)
+                probe = {"duration": 0.0, "width": None, "height": None}
+
             if duration <= 0:
                 # Playlist had no usable #EXTINF -- fall back to probing.
-                duration = int(probe["duration"] * len(segments))
+                duration = int((probe.get("duration") or 0) * len(segments))
 
             video_key = f"{base}/index.m3u8"
             # Move file by file. Never read a recording into memory: on a 956 MB
@@ -339,8 +412,21 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
 
             for index, name in enumerate(segments, start=1):
                 seg_path = os.path.join(sdir, name)
-                seg_size = os.path.getsize(seg_path) if os.path.exists(seg_path) else 0
-                await storage.upload_file(seg_path, f"{base}/{name}", "video/mp2t")
+                seg_size = _seg_size(name)
+                if os.path.exists(seg_path):
+                    await storage.upload_file(seg_path, f"{base}/{name}", "video/mp2t")
+                    if settings.stream_upload_enabled and settings.stream_upload_delete_after:
+                        # Giai phong scratch ngay: khong co ly do giu lai mot ban
+                        # sao sau khi object da nam an toan tren storage.
+                        try:
+                            os.remove(seg_path)
+                        except OSError:
+                            pass
+                elif name not in remote_sizes:
+                    # Khong co tren dia VA khong co tren storage -> that su mat.
+                    log.error(
+                        "finalize.segment_missing", name=name, session_id=str(session_id)
+                    )
                 bytes_done += seg_size
                 now = time.monotonic()
 
@@ -791,7 +877,11 @@ async def retention_loop() -> None:
         await asyncio.sleep(3600)
 
 
-DELETE_SWEEP_INTERVAL_SECONDS = 5.0
+# Nhip mac dinh; co the ghi de bang DELETE_SWEEP_INTERVAL_SECONDS trong .env.
+# 5.0 giay cu = 17.280 lan danh thuc/ngay va ~35.000 query/ngay (orphan_sweep co
+# 3 JOIN) cho mot su kien xay ra vai lan moi tuan. API van day thang vao hang doi
+# nen thao tac xoa VAN tuc thi; sweeper chi con la co che tu chua lanh.
+DELETE_SWEEP_INTERVAL_SECONDS = 60.0
 
 
 async def delete_sweep_once() -> int:
@@ -863,14 +953,57 @@ async def orphan_sweep_once() -> int:
 
 
 async def delete_sweeper_loop() -> None:
-    log.info("delete_sweeper.loop_start")
+    settings = get_settings()
+    interval = float(
+        getattr(settings, "delete_sweep_interval_seconds", DELETE_SWEEP_INTERVAL_SECONDS)
+    )
+    # orphan_sweep chi bat truong hop target bi xoa GIUA luc dang ghi -- hiem,
+    # nen no chay o nhip rieng, thua hon nhieu, thay vi bam theo delete_sweep.
+    orphan_interval = float(getattr(settings, "orphan_sweep_interval_seconds", 600.0))
+    log.info("delete_sweeper.loop_start", interval=interval, orphan_interval=orphan_interval)
+    last_orphan = 0.0
     while True:
         try:
-            await orphan_sweep_once()
+            now = time.monotonic()
+            if now - last_orphan >= orphan_interval:
+                last_orphan = now
+                await orphan_sweep_once()
             await delete_sweep_once()
         except Exception as exc:  # noqa: BLE001
             log.error("delete_sweeper.error", err=str(exc))
-        await asyncio.sleep(DELETE_SWEEP_INTERVAL_SECONDS)
+        await asyncio.sleep(interval)
+
+
+async def sqlite_maintenance_loop() -> None:
+    """Checkpoint + ANALYZE dinh ky cho SQLite.
+
+    Voi journal_mode=WAL, mot reader song lau (stream SSE giu ket noi mo hang
+    gio) co the chan auto-checkpoint, khien -wal phinh len vo han: moi lan doc
+    sau do phai duyet them WAL, va do chinh la mot phan cua 2,95 GB block-read
+    dang thay. wal_checkpoint(TRUNCATE) ep gop WAL ve lai file chinh.
+    """
+    settings = get_settings()
+    interval = int(getattr(settings, "sqlite_maintenance_interval_seconds", 21600))
+    db_path = _sqlite_path_from_url(settings.database_url)
+    if not db_path:
+        return
+    log.info("sqlite_maintenance.loop_start", interval=interval)
+
+    def _maintain(path: str) -> None:
+        conn = sqlite3.connect(path, timeout=15)
+        try:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            conn.execute("PRAGMA optimize")
+        finally:
+            conn.close()
+
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            await asyncio.to_thread(_maintain, db_path)
+            log.info("sqlite_maintenance.done")
+        except Exception as exc:  # noqa: BLE001
+            log.warning("sqlite_maintenance.failed", err=str(exc))
 
 
 

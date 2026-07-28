@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextvars
 import logging
+import os
 
 import structlog
 
@@ -14,6 +15,21 @@ _session_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
 )
 
 _configured = False
+
+_VALID_LEVELS = ("CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG")
+
+
+def _resolve_level() -> int:
+    """Muc log lay tu bien moi truong LOG_LEVEL (mac dinh INFO).
+
+    Doc thang tu os.environ chu KHONG qua get_settings(): configure_logging()
+    duoc goi o thoi diem import module (apps/api/main.py) va mot ValueError tu
+    validator cua Settings o day se lam hong toan bo traceback khoi dong.
+    """
+    raw = (os.environ.get("LOG_LEVEL") or "INFO").strip().upper()
+    if raw not in _VALID_LEVELS:
+        raw = "INFO"
+    return getattr(logging, raw)
 
 
 def _inject_context(logger, method_name, event_dict):  # noqa: ANN001
@@ -30,7 +46,8 @@ def configure_logging() -> None:
     global _configured
     if _configured:
         return
-    logging.basicConfig(format="%(message)s", level=logging.INFO)
+    level = _resolve_level()
+    logging.basicConfig(format="%(message)s", level=level)
     # httpx/httpcore log the *full* request URL at INFO level, which for the
     # Telegram Bot API embeds the bot token in every line
     # ("POST https://api.telegram.org/bot<TOKEN>/sendDocument").
@@ -45,7 +62,7 @@ def configure_logging() -> None:
             _inject_context,
             structlog.processors.JSONRenderer(),
         ],
-        wrapper_class=structlog.make_filtering_bound_logger(logging.INFO),
+        wrapper_class=structlog.make_filtering_bound_logger(level),
         logger_factory=structlog.PrintLoggerFactory(),
         cache_logger_on_first_use=True,
     )

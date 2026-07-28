@@ -10,6 +10,7 @@ from apps.postprocess_worker.jobs import (
     postprocess_loop,
     retention_loop,
     sqlite_backup_loop,
+    sqlite_maintenance_loop,
     telegram_reconcile_loop,
 )
 from apps.recorder_worker.main import run as recorder_run
@@ -45,6 +46,7 @@ async def main() -> None:
             _supervised_loop("retention", retention_loop),
             _supervised_loop("telegram_reconcile", telegram_reconcile_loop),
             _supervised_loop("sqlite_backup", sqlite_backup_loop),
+            _supervised_loop("sqlite_maintenance", sqlite_maintenance_loop),
         )
     except asyncio.CancelledError:
         log.info("worker.shutdown_requested")

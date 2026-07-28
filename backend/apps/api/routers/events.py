@@ -488,8 +488,14 @@ class SSEBroadcaster:
                     if not q.full():
                         q.put_nowait(keep_alive)
 
-                # Adaptive interval: ~2s when active, ~5s when idle
-                interval = 2.0 if active_any else 5.0
+                # Adaptive interval: ~2s when active, ~10s when idle.
+                # Nhip idle truoc day la 5s: 17.280 chu ky/ngay, moi chu ky la
+                # mot snapshot query tren MOI user dang mo tab. Khi khong co
+                # phien nao chay thi khong co gi de bao, nen 10s la du.
+                idle = float(
+                    getattr(get_settings(), "sse_idle_interval_seconds", 10.0)
+                )
+                interval = 2.0 if active_any else idle
                 await asyncio.sleep(interval)
         finally:
             log.info("sse.broadcaster.stopped")

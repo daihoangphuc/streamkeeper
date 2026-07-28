@@ -39,16 +39,46 @@ services:
       STORAGE_BACKEND: telegram
       LOCAL_MEDIA_ROOT: /data/media
       RECORDING_FORMAT: hls
-      HLS_SEGMENT_SECONDS: ${HLS_SEGMENT_SECONDS:-20}
+      # 30s thay vi 20s: giam 1/3 so object, so lan goi API va so dong DB cho
+      # cung mot do dai ghi hinh. Tran an toan: 18MB / 30s = 4,8 Mbps -- van cao
+      # hon nhieu so voi bitrate that cua live TikTok. Kiem chung bang:
+      #   docker exec streamkeeper-worker-1 sh -c \
+      #     'find /data/tmp -name "seg_*.ts" -printf "%s\n" | sort -n | tail -5'
+      # Neu segment lon nhat < 12MB thi chuyen sang 30s la an toan.
+      HLS_SEGMENT_SECONDS: ${HLS_SEGMENT_SECONDS:-30}
       HLS_MAX_SEGMENT_MB: 18
+      # --- Streaming upload -------------------------------------------------
+      # Day segment len Telegram NGAY TRONG LUC ghi thay vi doi live tat.
+      # Dinh dung luong scratch: ~12GB (3 stream x 3h) -> ~150MB, va finalize tu
+      # 11 phut xuong vai giay. Dat false de tro lai hanh vi cu, KHONG can build
+      # lai image.
+      STREAM_UPLOAD_ENABLED: ${STREAM_UPLOAD_ENABLED:-true}
+      STREAM_UPLOAD_INTERVAL_SECONDS: ${STREAM_UPLOAD_INTERVAL_SECONDS:-5}
+      STREAM_UPLOAD_KEEP_TAIL: ${STREAM_UPLOAD_KEEP_TAIL:-2}
+      STREAM_UPLOAD_DELETE_AFTER: ${STREAM_UPLOAD_DELETE_AFTER:-true}
+      # --- Nhip cac vong lap nen -------------------------------------------
+      DELETE_SWEEP_INTERVAL_SECONDS: ${DELETE_SWEEP_INTERVAL_SECONDS:-60}
+      ORPHAN_SWEEP_INTERVAL_SECONDS: ${ORPHAN_SWEEP_INTERVAL_SECONDS:-600}
+      SSE_IDLE_INTERVAL_SECONDS: ${SSE_IDLE_INTERVAL_SECONDS:-10}
+      RECORDER_HEARTBEAT_INTERVAL_SECONDS: ${RECORDER_HEARTBEAT_INTERVAL_SECONDS:-30}
+      POLLER_MAX_CONCURRENCY: ${POLLER_MAX_CONCURRENCY:-4}
+      SQLITE_MAINTENANCE_INTERVAL_SECONDS: ${SQLITE_MAINTENANCE_INTERVAL_SECONDS:-21600}
+      # Dat WARNING khi he thong da chay on dinh: moi dong log la mot luot ghi
+      # tren box dang nghen I/O.
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       # P3 việc số 1 -- ưu tiên độ nét khi chọn luồng ghi. Đây là ĐƯỜNG LÙI:
       # RECORDER_PREFER_QUALITY=false trong .env + `docker compose up -d` là trở
       # lại hành vi cũ, KHÔNG cần build lại image.
       RECORDER_PREFER_QUALITY: ${RECORDER_PREFER_QUALITY:-true}
       RECORDER_MAX_RENDITION_ATTEMPTS: ${RECORDER_MAX_RENDITION_ATTEMPTS:-3}
-      # Số phiên ghi chạy song song. RAM là trần thật: mỗi phiên thêm ~60-100MB.
-      # Trên VPS 1GB chỉ nên đặt tối đa 2. Đặt lại 1 là đường lùi tức thì.
-      RECORDER_MAX_CONCURRENT_SESSIONS: ${RECORDER_MAX_CONCURRENT_SESSIONS:-1}
+      # Số phiên ghi chạy song song.
+      # Ước lượng cũ (~60-100MB/phiên) là SAI. Đo thực tế trên VPS 1GB: 3 phiên
+      # song song = 143 MiB RSS tổng cộng cho cả worker, tức ~35-40 MiB/phiên,
+      # và CPU chỉ 1,9% (ffmpeg chạy -c copy nên không hề giải mã video).
+      # Trần thật không phải RAM mà là băng thông và tốc độ upload lên Telegram
+      # (TELEGRAM_MIN_UPLOAD_INTERVAL=1.2s là một asyncio.Lock TOÀN CỤC dùng
+      # chung cho mọi phiên). 5 là mức an toàn có biên dự phòng.
+      RECORDER_MAX_CONCURRENT_SESSIONS: ${RECORDER_MAX_CONCURRENT_SESSIONS:-5}
       # Số ngày giữ bản ghi trước khi retention_cleanup tự XOÁ khỏi Telegram.
       # Telegram không tự hết hạn -- đây là chính sách của riêng app này.
       # Đặt số rất lớn (vd 36500) để giữ vĩnh viễn.
@@ -73,8 +103,12 @@ services:
       - sqlite_data:/data/streamkeeper
       - ./media:/data/media
       - tg_cache:/data/tg-cache
-    mem_reservation: ${API_MEM_RESERVATION:-128m}
-    mem_limit: ${API_MEM_LIMIT:-256m}
+    # Tổng mem_limit PHẢI nhỏ hơn RAM vật lý. Cũ: 768+256+96 = 1120MB trên máy
+    # 1024MB -- nếu cả ba service cùng chạm trần thì kernel OOM-killer sẽ giết
+    # tiến trình lớn nhất (chính là worker đang ghi hình). Mới: 192+512+64 =
+    # 768MB, chừa ~256MB cho kernel, Docker và page cache.
+    mem_reservation: ${API_MEM_RESERVATION:-96m}
+    mem_limit: ${API_MEM_LIMIT:-192m}
     depends_on:
       sqlite-bootstrap:
         condition: service_completed_successfully
@@ -93,6 +127,7 @@ services:
       - tg_cache:/data/tg-cache
     mem_reservation: ${WORKER_MEM_RESERVATION:-192m}
     mem_limit: ${WORKER_MEM_LIMIT:-512m}
+    # 512m là dư dả: 5 phiên x ~40MiB + ~40MiB nền = ~240MiB ở đỉnh.
     pids_limit: ${WORKER_PIDS_LIMIT:-128}
     cpu_shares: 512
     logging: *default-logging
@@ -102,8 +137,8 @@ services:
       dockerfile: docker/frontend.Dockerfile
     ports:
       - "127.0.0.1:8080:80"
-    mem_reservation: ${CADDY_MEM_RESERVATION:-32m}
-    mem_limit: ${CADDY_MEM_LIMIT:-96m}
+    mem_reservation: ${CADDY_MEM_RESERVATION:-24m}
+    mem_limit: ${CADDY_MEM_LIMIT:-64m}
     depends_on:
       - api
     logging: *default-logging

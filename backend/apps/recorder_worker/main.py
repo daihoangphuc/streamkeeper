@@ -150,6 +150,92 @@ async def _enqueue_finalize(settings, session_id) -> None:
     await finalize_queue.put_unique("finalize", str(session_id))
 
 
+# --- Stop "cua chung" cho moi phien -----------------------------------------
+# Truoc day MOI phien tu mo mot session_scope moi 3 giay chi de doc mot cot
+# boolean cua chinh no: 5 phien = 5 transaction moi 3 giay = ~144.000 lan doc
+# mot dong DB moi ngay. Bay gio MOT task doc TAT CA co stop trong mot query.
+_stop_flags: set[uuid.UUID] = set()
+
+
+async def _stop_watcher(running: dict, poll_seconds: float) -> None:
+    """Giu _stop_flags dong bo voi cot stop_requested cho cac phien dang chay."""
+    while True:
+        try:
+            ids = list(running.values())
+            if ids:
+                async with session_scope() as session:
+                    rows = (
+                        await session.execute(
+                            select(RecordingSession.id).where(
+                                RecordingSession.id.in_(ids),
+                                RecordingSession.stop_requested.is_(True),
+                            )
+                        )
+                    ).scalars().all()
+                # Chi THEM vao, khong bao gio bo di: mot yeu cau dung da phat ra
+                # thi phai duoc ton trong ke ca khi mot lan doc sau do that bai.
+                _stop_flags.update(rows)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("stop_watcher.error", err=str(exc))
+        await asyncio.sleep(poll_seconds)
+
+
+async def _stream_upload_loop(settings, sdir: str, base: str, session_id) -> None:
+    """Day segment len storage NGAY TRONG LUC ghi, thay vi doi den finalize.
+
+    Vi sao an toan: voi hls_flags temp_file, ffmpeg ghi vao seg_N.ts.tmp roi moi
+    rename thanh seg_N.ts. Mot file da mang ten seg_N.ts la file BAT BIEN --
+    ffmpeg khong bao gio mo lai no. Ta van chua lai `stream_upload_keep_tail`
+    segment moi nhat lam bien an toan.
+
+    Vi sao can: truoc day dinh dung luong scratch = do dai live x so phien
+    (~12 GB cho 3 stream 3 tieng), va toan bo luu luong upload don vao mot cua
+    so vai phut sau khi live tat. Bay gio dinh dung luong la mot hang so
+    (~keep_tail + vai segment ton dong) va bang thong duoc trai deu.
+    """
+    from packages.storage import get_storage
+
+    storage = get_storage(settings)
+    try:
+        await storage.ensure_bucket()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("stream_upload.bucket_failed", err=str(exc), session_id=str(session_id))
+        return
+    uploaded: set[str] = set()
+    keep_tail = max(0, int(settings.stream_upload_keep_tail))
+    while True:
+        await asyncio.sleep(settings.stream_upload_interval_seconds)
+        try:
+            names = supervisor.segment_names(sdir)
+            ready = names[: len(names) - keep_tail] if keep_tail else names
+            for name in ready:
+                if name in uploaded:
+                    continue
+                path = os.path.join(sdir, name)
+                try:
+                    size = os.path.getsize(path)
+                except OSError:
+                    uploaded.add(name)
+                    continue
+                if size <= 0:
+                    continue
+                await storage.upload_file(path, f"{base}/{name}", "video/mp2t")
+                uploaded.add(name)
+                if settings.stream_upload_delete_after:
+                    try:
+                        os.remove(path)
+                    except OSError:
+                        pass
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            # Khong bao gio duoc lam gay phien ghi: finalize se don not phan con
+            # lai, va telegram_reconcile_loop la luoi an toan cuoi cung.
+            log.warning(
+                "stream_upload.error", err=str(exc), session_id=str(session_id)
+            )
+
+
 async def _supervise_segment(
     proc,
     adapter,
@@ -242,26 +328,22 @@ async def run_session(registry, settings, session_id) -> None:
         log.info("session.dir_ready", session_id=str(session_id))
         await _set_status(session_id, "recording")
         log.info("session.recording", session_id=str(session_id))
-        last_stop_check = 0.0
-        cached_stop = False
-
+        # Doc co dung tu tap hop dung chung ma _stop_watcher cap nhat: khong con
+        # query DB nao trong duong nong cua tung phien.
         async def stop_check() -> bool:
-            nonlocal last_stop_check, cached_stop
-            now = time.monotonic()
-            if now - last_stop_check < 3.0:
-                return cached_stop
-            last_stop_check = now
-            try:
-                async with session_scope() as session:
-                    rec = await session.get(RecordingSession, session_id)
-                    cached_stop = bool(rec and rec.stop_requested)
-                    return cached_stop
-            except Exception:  # noqa: BLE001
-                return cached_stop
+            return session_id in _stop_flags
 
         heartbeat = asyncio.create_task(
             _heartbeat_loop(session_id, settings.recorder_heartbeat_interval_seconds)
         )
+        # base phai khop CHINH XAC voi khoa ma finalize_session dung, neu khong
+        # playlist se tro toi nhung object khong ton tai.
+        storage_base = f"{platform_code}/{resolved.external_username}/{session_id}"
+        uploader = None
+        if settings.stream_upload_enabled and settings.recording_format == "hls":
+            uploader = asyncio.create_task(
+                _stream_upload_loop(settings, sdir, storage_base, session_id)
+            )
         part = 0
         stopped = False
         # "hls" writes seg_NNNNN.ts + index.m3u8 straight into sdir; "mkv" keeps
@@ -406,7 +488,7 @@ async def run_session(registry, settings, session_id) -> None:
                         resolved,
                         stop_check,
                         progress=(
-                            (lambda: supervisor.count_segments(sdir))
+                            (lambda: supervisor.total_segment_count(sdir))
                             if use_hls
                             else None
                         ),
@@ -417,7 +499,16 @@ async def run_session(registry, settings, session_id) -> None:
                 if use_hls:
                     # Progress is measured in finished .ts segments, not file size:
                     # index.m3u8 is non-empty even when zero video was captured.
-                    produced = supervisor.count_segments(sdir) - segments_before
+                    #
+                    # Neu ffmpeg thoat ma con bo lai mot .ts.tmp (bi kill vi Stop,
+                    # hoac stream dut giua segment), cuu no truoc khi dem -- neu
+                    # khong doan phim do bi vut va, khi day la segment DUY NHAT,
+                    # ca phien bi danh dau "khong bat duoc du lieu nao".
+                    await supervisor.salvage_tmp_segments(sdir)
+                    # Dem tren HOP dia+playlist. count_segments(dia) tru di mot
+                    # chi so segment la phep tru sai don vi va cho ket qua AM ngay
+                    # khi streaming upload xoa bot file khoi scratch.
+                    produced = supervisor.total_segment_count(sdir) - segments_before
                     captured = produced > 0
                     extra = {"segments": produced}
                 else:
@@ -453,8 +544,27 @@ async def run_session(registry, settings, session_id) -> None:
                 await heartbeat
             except asyncio.CancelledError:
                 pass
+            if uploader is not None:
+                uploader.cancel()
+                try:
+                    await uploader
+                except asyncio.CancelledError:
+                    pass
         if stopped:
             log.info("session.stopped", session_id=str(session_id), parts=written)
+        if written == 0 and use_hls:
+            # Kiem tra lan cuoi trươc khi vut bo bat cu thu gi: mot segment duoc
+            # cuu tu .tmp, hoac footage tu mot spawn truoc do, van la ban ghi hop
+            # le. Day la luoi an toan cho dung bug "bam Stop -> mat sach".
+            await supervisor.salvage_tmp_segments(sdir)
+            recovered = supervisor.total_segment_count(sdir)
+            if recovered > 0:
+                log.warning(
+                    "session.salvaged_footage",
+                    session_id=str(session_id),
+                    segments=recovered,
+                )
+                written = recovered
         if written == 0:
             if stopped:
                 await _fail_session(

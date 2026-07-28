@@ -72,11 +72,22 @@ class Settings(BaseSettings):
     tiktok_managed_api_key: str = ""
 
     # Recorder worker
-    recorder_max_concurrent_sessions: int = 1
+    # RAM la tran that nhung tran do CAO HON nhieu so voi uoc luong cu.
+    # Do thuc te tren VPS 1GB: 3 phien ghi song song = 143 MiB RSS tong cong,
+    # tuc ~40 MiB/phien (khong phai 60-100 MiB). Voi -c copy, ffmpeg gan nhu
+    # khong ton CPU (1.9% cho 3 phien). Tran that su la BANG THONG va toc do
+    # upload len archive tier, khong phai RAM.
+    recorder_max_concurrent_sessions: int = 5
     recorder_local_scratch_dir: str = "/data/tmp"
     recorder_min_free_disk_gb: float = 3
-    recorder_heartbeat_interval_seconds: int = 12
+    # 30s van cho 3 nhip truoc khi cham nguong orphan 90s, nhung giam 60% so
+    # luot UPDATE + fsync WAL so voi 12s.
+    recorder_heartbeat_interval_seconds: int = 30
     recorder_orphan_stale_seconds: int = 90
+    # Chu ky doc co stop_requested. MOT query duy nhat cho TAT CA phien dang
+    # chay (xem apps/recorder_worker/main.py::_stop_watcher) thay vi moi phien
+    # tu query -> O(1) thay vi O(N).
+    recorder_stop_poll_seconds: float = 3.0
     # --- P3 việc số 1: ưu tiên ĐỘ NÉT khi chọn rendition -------------------
     # true (mặc định): thử luồng nét nhất trước (kể cả khi nó chỉ có trên HLS),
     #   chỉ rơi về FLV chất lượng thấp hơn khi ffprobe xác nhận luồng nét không
@@ -95,6 +106,22 @@ class Settings(BaseSettings):
     #     rollback lever (flip the env var, redeploy, done).
     recording_format: str = "hls"
     hls_segment_seconds: int = 20
+
+    # --- Streaming upload: cat dinh dung luong scratch ---------------------
+    # Truoc day toan bo stream nam tren dia cho den khi live tat moi upload:
+    # dinh dung luong = (do dai live) x (so phien) -> stream 3h x 3 phien
+    # ~ 12 GB tren VPS o nho, va RECORDER_MIN_FREE_DISK_GB se tu khoa khong
+    # nhan phien moi. Segment .ts la BAT BIEN ngay khi ffmpeg rename tu .tmp
+    # (hls_flags temp_file), nen upload duoc ngay trong luc dang ghi.
+    #   stream_upload_enabled=false -> quay lai hanh vi cu, khong can build lai.
+    stream_upload_enabled: bool = True
+    stream_upload_interval_seconds: float = 5.0
+    # Chua lai N segment moi nhat tren dia: bien an toan de khong dung vao file
+    # ffmpeg vua rename xong / dang ghi .tmp.
+    stream_upload_keep_tail: int = 2
+    # Xoa segment khoi scratch sau khi upload thanh cong. Day chinh la thu cat
+    # dinh dung luong tu ~12 GB xuong ~150 MB.
+    stream_upload_delete_after: bool = True
     # A segment larger than this is a red flag (a keyframe-starved source). We do
     # not fail on it, only warn -- but the ceiling matters for phase B, where the
     # archive tier has a hard per-object size limit.
@@ -134,6 +161,22 @@ class Settings(BaseSettings):
     postprocess_concurrency: int = 1
     finalize_queue_maxsize: int = 32
     default_webhook_secret: str = ""
+
+    # --- Nhip cac vong lap nen -------------------------------------------
+    # delete_sweeper truoc day chay MOI 5 GIAY: 17.280 lan danh thuc/ngay va
+    # ~35.000 query/ngay (orphan_sweep co 3 JOIN) cho mot su kien xay ra vai
+    # lan moi tuan. Xoa van cam giac tuc thi vi API day thang vao queue; sweeper
+    # chi con dong vai tro tu chua lanh.
+    delete_sweep_interval_seconds: float = 60.0
+    # orphan_sweep chi xu ly truong hop target bi xoa GIUA luc dang ghi -> hiem.
+    orphan_sweep_interval_seconds: float = 600.0
+    # Nhip poll cua SSE broadcaster khi khong co phien nao active.
+    sse_idle_interval_seconds: float = 10.0
+    # Chong phinh file -wal khi co reader dai (SSE giu session lau).
+    sqlite_maintenance_interval_seconds: int = 21600
+    # Muc log. Dat WARNING khi chay on dinh: moi dong log la mot write syscall
+    # tren box dang nghen I/O, va recorder log ~8 dong JSON moi lan respawn.
+    log_level: str = "INFO"
 
     @model_validator(mode="after")
     def _require_strong_secret(self) -> Settings:

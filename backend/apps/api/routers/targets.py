@@ -1,6 +1,7 @@
 """Targets CRUD + per-target sessions (spec FR1, FR9, FR13)."""
 from __future__ import annotations
 
+import asyncio
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -31,6 +32,28 @@ router = APIRouter(prefix="/api/v1/targets", tags=["targets"])
 log = get_logger("api.targets")
 
 _ACTIVE_SESSION_STATES = ["pending", "claimed", "recording", "finalizing"]
+
+# Mot khoa cho moi target, tuan tu hoa cac yeu cau dung chong len nhau.
+#
+# Vi sao can: FastAPI chay cac request dong thoi tren CUNG mot event loop, va
+# backend nay dung SQLite. Bam Stop cho ba target trong vong mot giay tao ra ba
+# transaction ghi chong nhau, cong them cac luot ghi cua worker (heartbeat,
+# progress, cap nhat trang thai). SQLite chi cho MOT nguoi ghi tai mot thoi
+# diem: nhung nguoi con lai doi den busy_timeout (5s) roi nem "database is
+# locked", va request Stop do that bai am tham -- co stop_requested khong bao gio
+# duoc ghi, recorder khong bao gio thay yeu cau dung, phien do ket lai.
+#
+# Tuan tu hoa o day khien ba cu bam thanh ba transaction NOI TIEP nhau, moi cai
+# chi mat vai mili giay.
+_stop_locks: dict[UUID, asyncio.Lock] = {}
+
+
+def _stop_lock(target_id: UUID) -> asyncio.Lock:
+    lock = _stop_locks.get(target_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _stop_locks[target_id] = lock
+    return lock
 
 # A target row is shared by every user watching the same @username, so one user's
 # delete can only remove *their* link. What used to leak was the row's *state*:
@@ -106,9 +129,16 @@ async def _request_stop(session: AsyncSession, target_id: UUID) -> list[UUID]:
         )
     ).scalars().all()
     if active_ids:
+        # Chi ghi len nhung dong CHUA co co. Bam Stop lien tuc truoc day tao ra
+        # mot luot UPDATE moi lan bam, moi luot la mot transaction ghi vao SQLite
+        # canh tranh voi recorder dang ghi hinh. Bay gio lan bam thu hai tro thanh
+        # no-op hoan toan o tang DB.
         await session.execute(
             update(RecordingSession)
-            .where(RecordingSession.id.in_(active_ids))
+            .where(
+                RecordingSession.id.in_(active_ids),
+                RecordingSession.stop_requested.is_(False),
+            )
             .values(stop_requested=True)
         )
     return list(active_ids)
@@ -396,11 +426,22 @@ async def stop_target_recording(
     """
     lang = request.state.lang
     target = await _owned_target(session, user, target_id, lang)
-    # Pause monitoring so a still-live stream is not re-claimed seconds later.
-    target.status = "paused"
-    active_ids = await _request_stop(session, target.id)
-    await session.commit()
+    # Tuan tu hoa theo target: hai cu bam lien tiep (hoac hai tab cung mo) khong
+    # con chay chong len nhau va tranh nhau khoa ghi cua SQLite.
+    async with _stop_lock(target_id):
+        # Pause monitoring so a still-live stream is not re-claimed seconds later.
+        target.status = "paused"
+        active_ids = await _request_stop(session, target.id)
+        await session.commit()
+    log.info(
+        "target.stop_requested",
+        target_id=str(target_id),
+        sessions=len(active_ids),
+    )
     return {
         "detail": t("target.stop_requested", lang),
         "stopped_sessions": [str(s) for s in active_ids],
+        # Cho phep giao dien phan biet "da nhan yeu cau dung" voi "khong co gi de
+        # dung", thay vi hien cung mot thong bao thanh cong cho ca hai.
+        "already_stopping": len(active_ids) == 0,
     }

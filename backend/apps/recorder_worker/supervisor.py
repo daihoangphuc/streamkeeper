@@ -175,16 +175,126 @@ def count_segments(out_dir: str) -> int:
     return len(segment_names(out_dir))
 
 
+def playlist_segment_names(out_dir: str) -> list[str]:
+    """Segment ten trong index.m3u8 -- nguon su that DUY NHAT ve nhung gi da ghi.
+
+    Ke tu khi streaming upload xoa .ts khoi scratch ngay sau khi day len archive
+    tier, danh sach file tren dia KHONG con dai dien cho toan bo ban ghi nua.
+    Playlist thi co: ffmpeg chay voi hls_flags append_list nen moi respawn deu
+    noi them vao cung mot file va khong bao gio cat bot.
+    """
+    try:
+        with open(playlist_path(out_dir), encoding="utf-8", errors="replace") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return []
+    return sorted(n for n in (ln.strip() for ln in lines) if _SEGMENT_RE.match(n))
+
+
+def all_segment_names(out_dir: str) -> list[str]:
+    """Hop cua segment tren dia va segment trong playlist."""
+    return sorted(set(segment_names(out_dir)) | set(playlist_segment_names(out_dir)))
+
+
+def total_segment_count(out_dir: str) -> int:
+    """Tong so segment DA GHI, ke ca nhung cai da upload xong va xoa khoi dia."""
+    return len(all_segment_names(out_dir))
+
+
 def next_segment_index(out_dir: str) -> int:
     """Segment number ffmpeg should start from on (re)spawn.
 
     Without this, a respawn restarts at seg_00000.ts and silently overwrites the
     footage already captured before the stream URL expired.
+
+    Phai tinh tren HOP dia+playlist: neu chi nhin vao dia thi sau khi streaming
+    upload don sach cac segment cu, mot lan respawn se quay ve seg_00000.ts va
+    ghi de len chinh nhung segment vua duoc luu tru.
     """
-    names = segment_names(out_dir)
+    names = all_segment_names(out_dir)
     if not names:
         return 0
     return int(_SEGMENT_RE.match(names[-1]).group(1)) + 1
+
+
+async def salvage_tmp_segments(out_dir: str) -> int:
+    """Cuu segment .tmp con sot lai sau khi ffmpeg bi ket thuc dot ngot.
+
+    Day chinh la nguyen nhan "bam Stop nhung khong luu duoc gi": neu ffmpeg
+    khong kip dong segment dang ghi (bi SIGKILL sau timeout, hoac Stop roi vao
+    dung khoang giua hai segment khi chua co segment nao hoan tat), ffmpeg de
+    lai seg_NNNNN.ts.tmp va KHONG ghi dong nao vao playlist -> he thong ket
+    luan "khong bat duoc du lieu nao" va danh dau phien that bai, vut bo toan bo
+    thuoc phim.
+
+    Ham nay doi ten .tmp -> .ts va noi them mot muc #EXTINF vao playlist de
+    doan phim do van nam trong ban ghi cuoi cung.
+    """
+    import asyncio
+
+    try:
+        entries = sorted(os.listdir(out_dir))
+    except OSError:
+        return 0
+    known = set(playlist_segment_names(out_dir))
+    rescued = 0
+    for entry in entries:
+        if not entry.endswith(".ts.tmp"):
+            continue
+        name = entry[: -len(".tmp")]
+        if not _SEGMENT_RE.match(name) or name in known:
+            continue
+        src = os.path.join(out_dir, entry)
+        dst = os.path.join(out_dir, name)
+        try:
+            if os.path.getsize(src) <= 0 or os.path.exists(dst):
+                os.remove(src)
+                continue
+        except OSError:
+            continue
+        duration = await _probe_duration(src)
+        if duration <= 0:
+            # Khong doc duoc do dai => file cut giua chung, khong dua vao ban ghi.
+            try:
+                os.remove(src)
+            except OSError:
+                pass
+            continue
+        try:
+            os.replace(src, dst)
+        except OSError:
+            continue
+        try:
+            with open(playlist_path(out_dir), "a", encoding="utf-8") as fh:
+                fh.write(f"#EXTINF:{duration:.3f},\n{name}\n")
+        except OSError:
+            continue
+        rescued += 1
+        log.info("segment.salvaged", name=name, duration=round(duration, 2))
+    del asyncio
+    return rescued
+
+
+async def _probe_duration(path: str, timeout: float = 10.0) -> float:
+    import asyncio
+
+    cmd = [
+        "ffprobe", "-v", "error",
+        "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1",
+        path,
+    ]
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
+        )
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except (asyncio.TimeoutError, FileNotFoundError, OSError):
+        return 0.0
+    try:
+        return float(out.decode().strip())
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def _input_stream_args(protocol: str | None) -> list[str]:
