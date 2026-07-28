@@ -66,6 +66,7 @@ type StreamEvent =
       job_id: string
       recording_id: string
       state: string
+      phase?: string
       percent: number
       queue_position: number
       error?: string | null
@@ -148,6 +149,7 @@ export function useEventStream() {
               jobId: payload.job_id,
               recordingId: payload.recording_id,
               state: payload.state,
+              phase: payload.phase,
               percent: payload.percent,
               queuePosition: payload.queue_position,
               error: payload.error,
@@ -157,6 +159,7 @@ export function useEventStream() {
               jobId: payload.job_id,
               recordingId: payload.recording_id,
               state: payload.state,
+              phase: "done",
               percent: 100,
               queuePosition: 0,
               error: null,

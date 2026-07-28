@@ -159,7 +159,7 @@ function RecordingDetailPage() {
               <div className="flex aspect-video w-full flex-col items-center justify-center rounded-xl border border-border bg-muted/40 p-6 text-center space-y-4">
                 <UploadProgressBar
                   percent={activeExportProgress?.percent ?? 0}
-                  phase="exporting"
+                  phase={activeExportProgress?.phase ?? "exporting"}
                   customLabel={
                     (activeExportProgress?.queuePosition ?? 0) > 0
                       ? `Đang chờ export (vị trí #${activeExportProgress?.queuePosition})`

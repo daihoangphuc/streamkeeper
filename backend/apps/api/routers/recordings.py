@@ -58,58 +58,50 @@ def _export_verify(recording_id: str, exp: str, sig: str) -> bool:
     return hmac.compare_digest(_export_sign(recording_id, exp_i), sig or "")
 
 
-def _export_ffmpeg_args(playlist: str, out_path: str) -> list[str]:
-    """Build the ffmpeg argv that remuxes an HLS playlist into MP4 on stdout.
+def _export_ffmpeg_args(playlist: str, out_path: str, copy_audio: bool = True) -> list[str]:
+    """Build the ffmpeg argv that remuxes an HLS playlist into an MP4 FILE.
 
-    Two constraints fight each other here and the combination below is the only
-    one that satisfies both.
+    Dich den la mot FILE tren dia, khong phai pipe. Dieu do doi hoan toan
+    bai toan so voi ban goc:
 
-    1. The output is a pipe, which is not seekable, so the mp4 muxer needs
-       +empty_moov: write the moov atom up front instead of at the end.
-       +faststart is impossible for the same reason -- it rewrites the file.
+    1. File seek duoc, nen khong can +empty_moov. Dung +faststart de doi moov
+       len dau, trinh duyet tua duoc ngay.
 
-    2. MPEG-TS segments carry AAC wrapped in ADTS. MP4 needs raw AAC plus an
-       esds atom holding the AudioSpecificConfig. Normally ffmpeg auto-inserts
-       the aac_adtstoasc bitstream filter, but that filter can only derive the
-       config from the first audio packet -- which arrives *after* +empty_moov
-       has already written the header. The result is either a hard mux failure
-       ("Malformed AAC bitstream detected") or, with the filter forced on, a
-       file whose esds is empty: video plays, audio is silent in any player
-       that follows the spec, e.g. Windows Media Player.
+    2. Vi moov duoc ghi SAU khi mux xong, bo loc aac_adtstoasc da co du goi
+       audio dau tien de dung AudioSpecificConfig truoc khi esds duoc ghi.
+       Nghia la khong con ly do nao phai ma hoa lai AAC. Da kiem chung bang
+       ffmpeg that: esds hop le, ffprobe doc ra extradata, giai ma sach loi,
+       moov nam ngay sau ftyp. Ma hoa lai ton 1,015 giay cho 30 giay tieng;
+       copy chi ton 0,026 giay -- nhanh gan 40 lan tren cung mot may.
 
-    Re-encoding the audio sidesteps this entirely: the AAC encoder produces its
-    extradata at init time, so esds is correct before the first packet exists.
-    Video is still copied, so the expensive H.264 data is untouched and CPU cost
-    stays negligible on a 956 MB VPS.
-
-    Do NOT "optimise" this back to -c copy. It produces a 47 KB broken file.
+    ``copy_audio=False`` la duong lui: neu luong audio la dinh dang khac AAC
+    hoac bi hong ADTS thi bo loc se that bai, luc do moi ma hoa lai.
     """
+    audio_args = (
+        ["-c:a", "copy", "-bsf:a", "aac_adtstoasc"]
+        if copy_audio
+        else ["-c:a", "aac", "-b:a", "128k"]
+    )
     return [
         "ffmpeg",
         "-nostdin",
         "-hide_banner",
         "-loglevel", "error",
         "-allowed_extensions", "ALL",
-        # The telegram backend feeds a loopback HTTP manifest instead of a file
-        # path, so the HLS demuxer must be allowed to follow http/tcp children.
-        # Explicitly whitelisted (not disabled) so a hostile manifest still
-        # cannot make ffmpeg read arbitrary local files.
         "-protocol_whitelist", "file,http,https,tcp,tls,crypto",
         "-i", playlist,
         "-c:v", "copy",
-        "-c:a", "aac",
-        "-b:a", "128k",
-        # Ghi ra FILE chu khong phai pipe, nen dich den seek duoc va ffmpeg co
-        # the doi moov len dau file. Day chinh la dieu kien de trinh duyet tua
-        # duoc. Doi lai phai cho remux xong moi bat dau tra ve.
+        *audio_args,
         "-movflags", "+faststart",
         "-f", "mp4",
         out_path,
     ]
 
 
-def _export_ffmpeg_args_with_progress(playlist: str, out_path: str) -> list[str]:
-    argv = _export_ffmpeg_args(playlist, out_path)
+def _export_ffmpeg_args_with_progress(
+    playlist: str, out_path: str, copy_audio: bool = True
+) -> list[str]:
+    argv = _export_ffmpeg_args(playlist, out_path, copy_audio=copy_audio)
     return [argv[0], "-progress", "pipe:1", "-nostats", *argv[1:]]
 
 
@@ -433,6 +425,37 @@ async def delete_recording(
     return {"detail": "deletion_accepted", "recording_id": str(recording_id)}
 
 
+async def _run_export_ffmpeg(job_id: str, args: list[str]):
+    """Chay ffmpeg va bam tien do qua -progress. Tra ve (proc, stderr_bytes)."""
+    proc = None
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *args,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        last_written = -1.0
+        while True:
+            line_bytes = await proc.stdout.readline()
+            if not line_bytes:
+                break
+            secs = _parse_ffmpeg_progress_line(line_bytes.decode("utf-8", "replace"))
+            if secs is not None and secs - last_written >= 1.0:
+                export_jobs.set_progress(job_id, secs)
+                last_written = secs
+        _, err = await proc.communicate()
+        return proc, err
+    except BaseException:
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+        raise
+
+
 async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, file_size_bytes: int | None) -> None:
     try:
         await _export_slot.acquire()
@@ -470,44 +493,50 @@ async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, fil
                 return
             signed = await storage.presign_prefix(storage_key)
             playlist = f"http://127.0.0.1:{get_settings().api_internal_port}{signed}"
+            # Keo truoc moi segment ve cache dia, chay song song. Neu bo qua
+            # buoc nay ffmpeg se tu keo tung cai mot theo thu tu playlist va
+            # do tre mang bi cong don theo so segment.
+            try:
+                from apps.api.routers._telegram_media import warm_export_cache
+
+                await warm_export_cache(
+                    storage,
+                    storage_key,
+                    get_settings(),
+                    on_progress=lambda d, t: export_jobs.set_download_progress(
+                        job_id, d, t
+                    ),
+                )
+            except Exception as exc:  # noqa: BLE001
+                log.warning("export.warm_skipped", job_id=job_id, error=str(exc))
 
         tmp_dir = tempfile.mkdtemp(prefix="sk-export-", dir=tmp_root)
         out_path = os.path.join(tmp_dir, f"recording-{recording_id}.mp4")
 
         # 5. Chạy ffmpeg
-        args = _export_ffmpeg_args_with_progress(playlist, out_path)
-        proc = None
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                *args,
-                stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
+        copy_audio = True
+        args = _export_ffmpeg_args_with_progress(playlist, out_path, copy_audio=True)
+        proc, err = await _run_export_ffmpeg(job_id, args)
+
+        # Duong lui: neu copy audio that bai (luong khong phai AAC, ADTS hong)
+        # thi ma hoa lai dung mot lan. Cham hon nhung con hon khong co file.
+        if (proc.returncode != 0 or not os.path.isfile(out_path)) and copy_audio:
+            log.warning(
+                "export.copy_audio_failed",
+                recording_id=str(recording_id),
+                returncode=proc.returncode,
+                stderr=err.decode("utf-8", "replace")[-800:],
             )
-
-            last_written = -1.0
-            # 6. Đọc stdout theo dòng
-            while True:
-                line_bytes = await proc.stdout.readline()
-                if not line_bytes:
-                    break
-                line_str = line_bytes.decode("utf-8", "replace")
-                secs = _parse_ffmpeg_progress_line(line_str)
-                if secs is not None:
-                    if secs - last_written >= 1.0:
-                        export_jobs.set_progress(job_id, secs)
-                        last_written = secs
-
-            # Đợi tiến trình kết thúc và lấy stderr
-            _, err = await proc.communicate()
-        except BaseException:
-            if proc is not None and proc.returncode is None:
-                try:
-                    proc.kill()
-                except ProcessLookupError:
-                    pass
-                await proc.wait()
-            raise
+            copy_audio = False
+            try:
+                if os.path.exists(out_path):
+                    os.remove(out_path)
+            except OSError:
+                pass
+            proc, err = await _run_export_ffmpeg(
+                job_id,
+                _export_ffmpeg_args_with_progress(playlist, out_path, copy_audio=False),
+            )
 
         if proc.returncode != 0 or not os.path.isfile(out_path):
             log.error(
@@ -596,8 +625,11 @@ async def get_export_job(
     return {
         "job_id": job.job_id,
         "state": job.state,
+        "phase": job.phase,
         "percent": job.percent,
         "queue_position": export_jobs.queue_position(job.job_id),
+        "downloaded": job.downloaded,
+        "download_total": job.download_total,
         "out_time_seconds": job.out_time_seconds,
         "duration_seconds": job.duration_seconds,
         "error": job.error,

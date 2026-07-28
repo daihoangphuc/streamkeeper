@@ -4,6 +4,8 @@ export interface ExportProgressData {
   jobId: string
   recordingId: string
   state: string
+  /** queued | downloading | remuxing | done | failed */
+  phase?: string
   percent: number
   queuePosition: number
   error?: string | null

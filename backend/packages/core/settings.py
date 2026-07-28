@@ -64,6 +64,15 @@ class Settings(BaseSettings):
     # How many segments after the one being served to warm in the background.
     # Keep low: each prefetch is an outbound HTTPS transfer on a 1-core box.
     telegram_prefetch_segments: int = 3
+    # Export MP4: so segment tai song song tu Telegram truoc khi chay ffmpeg.
+    # stream_file KHONG di qua _wait_for_rate_limit va httpx cho phep 4 ket
+    # noi, nen 3 la muc vua du de bao hoa duong truyen ma khong lam doi CPU.
+    export_prewarm_concurrency: int = 3
+    # Giu file MP4 da dung lai lau hon: bam Download lan hai la tai ngay.
+    export_cache_ttl_seconds: int = 3600
+    # Don thu muc scratch mo coi (phien da xong nhung thu muc con sot).
+    scratch_sweep_interval_seconds: int = 1800
+    scratch_max_age_hours: float = 6.0
 
     # TikTok adapter
     tiktok_cookie_session: str = ""

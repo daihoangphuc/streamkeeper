@@ -92,7 +92,7 @@ export function RecordingCard({
             <div className="pt-2" onClick={(e) => e.stopPropagation()}>
               <UploadProgressBar
                 percent={activeExportProgress?.percent ?? 0}
-                phase="exporting"
+                phase={activeExportProgress?.phase ?? "exporting"}
                 customLabel={
                   (activeExportProgress?.queuePosition ?? 0) > 0
                     ? `Đang chờ export (vị trí #${activeExportProgress?.queuePosition})`

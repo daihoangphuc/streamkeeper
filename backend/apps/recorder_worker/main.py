@@ -714,8 +714,14 @@ async def recover_orphans(settings, running_session_ids: set[uuid.UUID] | None =
         # Recoverable footage is either legacy .mkv parts or HLS .ts segments.
         # Missing the .ts case here would fail every crashed HLS session even
         # though its segments are sitting on disk, fully playable.
-        has_parts = os.path.isdir(sdir) and any(
-            f.endswith(".mkv") or f.endswith(".ts") for f in os.listdir(sdir)
+        # Khong duoc chi nhin vao file .ts tren dia: streaming upload xoa
+        # segment ngay sau khi day len Telegram, nen mot phien da ghi duoc
+        # hang chuc phut co the chi con lai moi index.m3u8. Neu bo sot truong
+        # hop do thi worker khoi dong lai se danh hong phien va vut toan bo
+        # thuoc phim da nam an toan tren archive tier.
+        has_parts = os.path.isdir(sdir) and (
+            any(f.endswith(".mkv") or f.endswith(".ts") for f in os.listdir(sdir))
+            or bool(supervisor.playlist_segment_names(sdir))
         )
         if has_parts:
             await _set_status(session_id, "finalizing", ended=True)

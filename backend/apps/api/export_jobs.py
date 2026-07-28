@@ -11,9 +11,14 @@ from packages.core.logging import get_logger
 
 log = get_logger("api.export_jobs")
 
-EXPORT_JOB_TTL_SECONDS = 900          # job record sống 15 phút sau khi xong
-EXPORT_CACHE_TTL_SECONDS = 900        # file mp4 đã remux được giữ lại 15 phút
+EXPORT_JOB_TTL_SECONDS = 3600         # job record sống 60 phút sau khi xong
+EXPORT_CACHE_TTL_SECONDS = 3600       # file mp4 đã remux được giữ lại 60 phút
 EXPORT_JOB_MAX_RUNTIME_SECONDS = 3600
+# Tuoi toi thieu cua mot thu muc sk-export-* truoc khi bi coi la mo coi.
+# KHONG duoc dung chung voi EXPORT_CACHE_TTL_SECONDS: TTL cache la "giu file
+# da xong bao lau de bam Download lan hai khong phai cho", con hang so nay la
+# "cho bao lau moi dam chac khong con tien trinh nao dang ghi vao thu muc do".
+EXPORT_ORPHAN_MIN_AGE_SECONDS = 900
 
 @dataclass
 class ExportJob:
@@ -31,6 +36,12 @@ class ExportJob:
     updated_at: float
     queue_position_snapshot: int = 0  # Dùng để snapshot lại queue position cho SSE
     sequence: int = 0  # Thứ tự tạo job để so sánh hàng đợi chính xác
+    # Giai doan hien tai: queued -> downloading -> remuxing -> done/failed.
+    # Truoc day chi co mot nhan "Dang tao file MP4" dung yen o 0% trong suot
+    # luc keo segment ve tu Telegram, khien nguoi dung tuong he thong treo.
+    phase: str = "queued"
+    downloaded: int = 0
+    download_total: int = 0
 
 class ExportJobRegistry:
     def __init__(self) -> None:
@@ -82,23 +93,44 @@ class ExportJobRegistry:
         job = self.get(job_id)
         if job:
             job.state = "running"
+            job.phase = "downloading"
             job.updated_at = time.monotonic()
+
+    # Pha tai ve chiem 0..DOWNLOAD_SHARE phan tram, pha remux chiem phan con
+    # lai. Chia nhu vay de thanh tien do luon nhuc nhich ngay tu giay dau.
+    DOWNLOAD_SHARE = 60.0
+
+    def set_download_progress(self, job_id: str, done: int, total: int) -> None:
+        job = self.get(job_id)
+        if not job:
+            return
+        job.phase = "downloading"
+        job.downloaded = done
+        job.download_total = total
+        if total > 0:
+            job.percent = min((done / total) * self.DOWNLOAD_SHARE, self.DOWNLOAD_SHARE)
+        job.updated_at = time.monotonic()
 
     def set_progress(self, job_id: str, out_time_seconds: float) -> None:
         job = self.get(job_id)
         if job:
+            job.phase = "remuxing"
             job.out_time_seconds = out_time_seconds
+            base = self.DOWNLOAD_SHARE if job.download_total else 0.0
+            span = 100.0 - base
             if job.duration_seconds and job.duration_seconds > 0:
-                percent = (out_time_seconds / job.duration_seconds) * 100.0
+                ratio = out_time_seconds / job.duration_seconds
+                percent = base + min(max(ratio, 0.0), 1.0) * span
                 job.percent = min(max(percent, 0.0), 99.9)
             else:
-                job.percent = 0.0
+                job.percent = base
             job.updated_at = time.monotonic()
 
     def set_done(self, job_id: str, file_path: str, file_size_bytes: int | None) -> None:
         job = self.get(job_id)
         if job:
             job.state = "done"
+            job.phase = "done"
             job.file_path = file_path
             job.file_size_bytes = file_size_bytes
             job.percent = 100.0
@@ -108,6 +140,7 @@ class ExportJobRegistry:
         job = self.get(job_id)
         if job:
             job.state = "failed"
+            job.phase = "failed"
             job.error = error[:300] if error else None
             job.updated_at = time.monotonic()
 
@@ -198,7 +231,7 @@ def cleanup_orphan_export_dirs() -> int:
                         age = time.time() - os.path.getmtime(full_path)
                     except OSError:
                         continue
-                    if age < EXPORT_CACHE_TTL_SECONDS:
+                    if age < EXPORT_ORPHAN_MIN_AGE_SECONDS:
                         continue
 
                     if full_path not in active_export_dirs:

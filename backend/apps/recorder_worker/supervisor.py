@@ -549,7 +549,7 @@ async def start_ffmpeg(
         err.close()
 
 
-async def terminate(proc, timeout: float = 10.0) -> None:
+async def terminate(proc, timeout: float = 4.0) -> None:
     """Stop a running ffmpeg process on demand (manual "stop recording now").
 
     SIGTERM lets ffmpeg finish the segment in flight and flush the playlist (or
@@ -557,6 +557,12 @@ async def terminate(proc, timeout: float = 10.0) -> None:
     playable; if it does not exit within ``timeout`` we hard-kill it. With HLS a
     hard kill only costs the single unfinished .ts segment -- every earlier
     segment is already complete and independently playable.
+
+    Vi sao timeout la 4 giay chu khong phai 10: ffmpeg dang chan tren mot
+    lenh doc socket tu CDN chi nhan ra SIGTERM khi co goi tin ke tiep, nen
+    cho 10 giay hau nhu luon la cho du 10 giay roi van phai SIGKILL. Doan
+    phim dang do khong mat: salvage_tmp_segments() nhat lai segment con lai
+    tren dia va noi no vao playlist ngay sau khi ham nay tra ve.
     Safe to call if the process already exited.
     """
     if proc.returncode is not None:

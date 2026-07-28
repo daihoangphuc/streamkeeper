@@ -49,6 +49,7 @@ export const exportUrlRecording = (recordingId: string) =>
 export interface ExportJobCreateResponse {
   job_id: string
   state: string
+  phase?: string
   percent: number
   queue_position: number
   cached: boolean
@@ -63,8 +64,11 @@ export const createExportJob = (recordingId: string) =>
 export interface ExportJobResponse {
   job_id: string
   state: string
+  phase?: string
   percent: number
   queue_position: number
+  downloaded?: number
+  download_total?: number
   out_time_seconds: number
   duration_seconds: number | null
   error?: string | null

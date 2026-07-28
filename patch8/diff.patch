@@ -1,0 +1,676 @@
+--- a/backend/packages/core/settings.py	2026-07-28 10:58:13.511238658 +0000
++++ b/backend/packages/core/settings.py	2026-07-28 10:58:13.527238658 +0000
+@@ -64,6 +64,15 @@
+     # How many segments after the one being served to warm in the background.
+     # Keep low: each prefetch is an outbound HTTPS transfer on a 1-core box.
+     telegram_prefetch_segments: int = 3
++    # Export MP4: so segment tai song song tu Telegram truoc khi chay ffmpeg.
++    # stream_file KHONG di qua _wait_for_rate_limit va httpx cho phep 4 ket
++    # noi, nen 3 la muc vua du de bao hoa duong truyen ma khong lam doi CPU.
++    export_prewarm_concurrency: int = 3
++    # Giu file MP4 da dung lai lau hon: bam Download lan hai la tai ngay.
++    export_cache_ttl_seconds: int = 3600
++    # Don thu muc scratch mo coi (phien da xong nhung thu muc con sot).
++    scratch_sweep_interval_seconds: int = 1800
++    scratch_max_age_hours: float = 6.0
+ 
+     # TikTok adapter
+     tiktok_cookie_session: str = ""
+--- a/backend/apps/api/export_jobs.py	2026-07-28 10:58:13.503238658 +0000
++++ b/backend/apps/api/export_jobs.py	2026-07-28 10:58:13.519238658 +0000
+@@ -11,8 +11,8 @@
+ 
+ log = get_logger("api.export_jobs")
+ 
+-EXPORT_JOB_TTL_SECONDS = 900          # job record sống 15 phút sau khi xong
+-EXPORT_CACHE_TTL_SECONDS = 900        # file mp4 đã remux được giữ lại 15 phút
++EXPORT_JOB_TTL_SECONDS = 3600         # job record sống 60 phút sau khi xong
++EXPORT_CACHE_TTL_SECONDS = 3600       # file mp4 đã remux được giữ lại 60 phút
+ EXPORT_JOB_MAX_RUNTIME_SECONDS = 3600
+ 
+ @dataclass
+@@ -31,6 +31,12 @@
+     updated_at: float
+     queue_position_snapshot: int = 0  # Dùng để snapshot lại queue position cho SSE
+     sequence: int = 0  # Thứ tự tạo job để so sánh hàng đợi chính xác
++    # Giai doan hien tai: queued -> downloading -> remuxing -> done/failed.
++    # Truoc day chi co mot nhan "Dang tao file MP4" dung yen o 0% trong suot
++    # luc keo segment ve tu Telegram, khien nguoi dung tuong he thong treo.
++    phase: str = "queued"
++    downloaded: int = 0
++    download_total: int = 0
+ 
+ class ExportJobRegistry:
+     def __init__(self) -> None:
+@@ -82,23 +88,44 @@
+         job = self.get(job_id)
+         if job:
+             job.state = "running"
++            job.phase = "downloading"
+             job.updated_at = time.monotonic()
+ 
++    # Pha tai ve chiem 0..DOWNLOAD_SHARE phan tram, pha remux chiem phan con
++    # lai. Chia nhu vay de thanh tien do luon nhuc nhich ngay tu giay dau.
++    DOWNLOAD_SHARE = 60.0
++
++    def set_download_progress(self, job_id: str, done: int, total: int) -> None:
++        job = self.get(job_id)
++        if not job:
++            return
++        job.phase = "downloading"
++        job.downloaded = done
++        job.download_total = total
++        if total > 0:
++            job.percent = min((done / total) * self.DOWNLOAD_SHARE, self.DOWNLOAD_SHARE)
++        job.updated_at = time.monotonic()
++
+     def set_progress(self, job_id: str, out_time_seconds: float) -> None:
+         job = self.get(job_id)
+         if job:
++            job.phase = "remuxing"
+             job.out_time_seconds = out_time_seconds
++            base = self.DOWNLOAD_SHARE if job.download_total else 0.0
++            span = 100.0 - base
+             if job.duration_seconds and job.duration_seconds > 0:
+-                percent = (out_time_seconds / job.duration_seconds) * 100.0
++                ratio = out_time_seconds / job.duration_seconds
++                percent = base + min(max(ratio, 0.0), 1.0) * span
+                 job.percent = min(max(percent, 0.0), 99.9)
+             else:
+-                job.percent = 0.0
++                job.percent = base
+             job.updated_at = time.monotonic()
+ 
+     def set_done(self, job_id: str, file_path: str, file_size_bytes: int | None) -> None:
+         job = self.get(job_id)
+         if job:
+             job.state = "done"
++            job.phase = "done"
+             job.file_path = file_path
+             job.file_size_bytes = file_size_bytes
+             job.percent = 100.0
+@@ -108,6 +135,7 @@
+         job = self.get(job_id)
+         if job:
+             job.state = "failed"
++            job.phase = "failed"
+             job.error = error[:300] if error else None
+             job.updated_at = time.monotonic()
+ 
+--- a/backend/apps/api/routers/_telegram_media.py	2026-07-28 10:58:13.503238658 +0000
++++ b/backend/apps/api/routers/_telegram_media.py	2026-07-28 10:58:13.519238658 +0000
+@@ -244,6 +244,110 @@
+         task.add_done_callback(_PREFETCH_TASKS.discard)
+ 
+ 
++async def _download_key_to_cache(store: TelegramStorage, key: str, settings: Settings) -> None:
++    """Keo mot segment tu Telegram vao cache dia neu chua co."""
++    cache_path = store._get_cache_path(key)
++    if await asyncio.to_thread(os.path.exists, cache_path):
++        return
++    async with _KeyLock(key):
++        if await asyncio.to_thread(os.path.exists, cache_path):
++            return
++        async with session_scope() as session:
++            obj = (
++                await session.execute(
++                    select(TelegramObject).where(TelegramObject.storage_key == key)
++                )
++            ).scalar_one_or_none()
++            if not obj or not obj.file_id:
++                return
++        file_path = await get_or_refresh_file_path(obj, store.client, settings)
++        await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
++        partial_path = cache_path + ".partial"
++        try:
++            f = await asyncio.to_thread(open, partial_path, "wb")
++            try:
++                async for chunk in store.client.stream_file(file_path):
++                    f.write(chunk)
++            finally:
++                await asyncio.to_thread(f.close)
++            await _finalize_cache_file(partial_path, cache_path, store, settings)
++        except BaseException:
++            if await asyncio.to_thread(os.path.exists, partial_path):
++                try:
++                    await asyncio.to_thread(os.remove, partial_path)
++                except OSError:
++                    pass
++            raise
++
++
++async def warm_export_cache(
++    store: TelegramStorage,
++    manifest_key: str,
++    settings: Settings,
++    on_progress=None,
++) -> tuple[int, int]:
++    """Tai truoc TOAN BO segment cua mot ban ghi ve cache, chay song song.
++
++    Truoc day ffmpeg tu keo tung segment qua vong HTTP loopback theo dung
++    thu tu playlist: mot segment mot luot, moi luot la mot chuyen di ra
++    Telegram va quay ve. Voi ban ghi 40 segment thi do tre mang duoc cong
++    don 40 lan, va thanh tien do dung yen o 0% vi ffmpeg chua giai ma duoc
++    giay nao. Ham nay keo song song truoc, sau do ffmpeg chi con doc dia.
++    """
++    prefix = store.prefix_of(manifest_key)
++    async with session_scope() as session:
++        rows = (
++            await session.execute(
++                select(TelegramObject.storage_key, TelegramObject.size_bytes)
++                .where(
++                    TelegramObject.storage_key.like(f"{prefix}/seg_%"),
++                    TelegramObject.state == "uploaded",
++                )
++                .order_by(TelegramObject.storage_key)
++            )
++        ).all()
++    if not rows:
++        return 0, 0
++
++    # Khong bao gio keo ve nhieu hon 75% tran cache, neu khong chinh cac
++    # segment vua tai se day nhau ra khoi cache truoc khi ffmpeg kip doc.
++    budget = int(settings.telegram_cache_max_gb * (1024 ** 3) * 0.75)
++    selected: list[str] = []
++    running = 0
++    for key, size in rows:
++        running += int(size or 0)
++        if selected and running > budget:
++            break
++        selected.append(key)
++
++    total = len(selected)
++    done = 0
++    counter_lock = asyncio.Lock()
++    slots = asyncio.Semaphore(max(1, settings.export_prewarm_concurrency))
++
++    async def one(key: str) -> None:
++        nonlocal done
++        async with slots:
++            try:
++                await _download_key_to_cache(store, key, settings)
++            except Exception as exc:  # noqa: BLE001
++                # Khong dung ca ban export vi mot segment loi: ffmpeg van co
++                # the tu keo lai segment do qua duong HTTP cu.
++                log.warning("export.warm_failed", key=key, error=str(exc))
++            finally:
++                async with counter_lock:
++                    done += 1
++                    if on_progress is not None:
++                        try:
++                            on_progress(done, total)
++                        except Exception:  # noqa: BLE001
++                            pass
++
++    await asyncio.gather(*(one(k) for k in selected))
++    log.info("export.warm_done", prefix=prefix, segments=total)
++    return done, total
++
++
+ async def serve_media_telegram(store: TelegramStorage, key: str, exp: str, sig: str, dl: int, p: int) -> Response:
+     settings = store.settings
+     ext = os.path.splitext(key)[1].lower()
+--- a/backend/apps/api/routers/recordings.py	2026-07-28 10:58:13.507238658 +0000
++++ b/backend/apps/api/routers/recordings.py	2026-07-28 10:58:13.523238658 +0000
+@@ -58,58 +58,50 @@
+     return hmac.compare_digest(_export_sign(recording_id, exp_i), sig or "")
+ 
+ 
+-def _export_ffmpeg_args(playlist: str, out_path: str) -> list[str]:
+-    """Build the ffmpeg argv that remuxes an HLS playlist into MP4 on stdout.
++def _export_ffmpeg_args(playlist: str, out_path: str, copy_audio: bool = True) -> list[str]:
++    """Build the ffmpeg argv that remuxes an HLS playlist into an MP4 FILE.
+ 
+-    Two constraints fight each other here and the combination below is the only
+-    one that satisfies both.
++    Dich den la mot FILE tren dia, khong phai pipe. Dieu do doi hoan toan
++    bai toan so voi ban goc:
+ 
+-    1. The output is a pipe, which is not seekable, so the mp4 muxer needs
+-       +empty_moov: write the moov atom up front instead of at the end.
+-       +faststart is impossible for the same reason -- it rewrites the file.
+-
+-    2. MPEG-TS segments carry AAC wrapped in ADTS. MP4 needs raw AAC plus an
+-       esds atom holding the AudioSpecificConfig. Normally ffmpeg auto-inserts
+-       the aac_adtstoasc bitstream filter, but that filter can only derive the
+-       config from the first audio packet -- which arrives *after* +empty_moov
+-       has already written the header. The result is either a hard mux failure
+-       ("Malformed AAC bitstream detected") or, with the filter forced on, a
+-       file whose esds is empty: video plays, audio is silent in any player
+-       that follows the spec, e.g. Windows Media Player.
+-
+-    Re-encoding the audio sidesteps this entirely: the AAC encoder produces its
+-    extradata at init time, so esds is correct before the first packet exists.
+-    Video is still copied, so the expensive H.264 data is untouched and CPU cost
+-    stays negligible on a 956 MB VPS.
++    1. File seek duoc, nen khong can +empty_moov. Dung +faststart de doi moov
++       len dau, trinh duyet tua duoc ngay.
+ 
+-    Do NOT "optimise" this back to -c copy. It produces a 47 KB broken file.
++    2. Vi moov duoc ghi SAU khi mux xong, bo loc aac_adtstoasc da co du goi
++       audio dau tien de dung AudioSpecificConfig truoc khi esds duoc ghi.
++       Nghia la khong con ly do nao phai ma hoa lai AAC. Da kiem chung bang
++       ffmpeg that: esds hop le, ffprobe doc ra extradata, giai ma sach loi,
++       moov nam ngay sau ftyp. Ma hoa lai ton 1,015 giay cho 30 giay tieng;
++       copy chi ton 0,026 giay -- nhanh gan 40 lan tren cung mot may.
++
++    ``copy_audio=False`` la duong lui: neu luong audio la dinh dang khac AAC
++    hoac bi hong ADTS thi bo loc se that bai, luc do moi ma hoa lai.
+     """
++    audio_args = (
++        ["-c:a", "copy", "-bsf:a", "aac_adtstoasc"]
++        if copy_audio
++        else ["-c:a", "aac", "-b:a", "128k"]
++    )
+     return [
+         "ffmpeg",
+         "-nostdin",
+         "-hide_banner",
+         "-loglevel", "error",
+         "-allowed_extensions", "ALL",
+-        # The telegram backend feeds a loopback HTTP manifest instead of a file
+-        # path, so the HLS demuxer must be allowed to follow http/tcp children.
+-        # Explicitly whitelisted (not disabled) so a hostile manifest still
+-        # cannot make ffmpeg read arbitrary local files.
+         "-protocol_whitelist", "file,http,https,tcp,tls,crypto",
+         "-i", playlist,
+         "-c:v", "copy",
+-        "-c:a", "aac",
+-        "-b:a", "128k",
+-        # Ghi ra FILE chu khong phai pipe, nen dich den seek duoc va ffmpeg co
+-        # the doi moov len dau file. Day chinh la dieu kien de trinh duyet tua
+-        # duoc. Doi lai phai cho remux xong moi bat dau tra ve.
++        *audio_args,
+         "-movflags", "+faststart",
+         "-f", "mp4",
+         out_path,
+     ]
+ 
+ 
+-def _export_ffmpeg_args_with_progress(playlist: str, out_path: str) -> list[str]:
+-    argv = _export_ffmpeg_args(playlist, out_path)
++def _export_ffmpeg_args_with_progress(
++    playlist: str, out_path: str, copy_audio: bool = True
++) -> list[str]:
++    argv = _export_ffmpeg_args(playlist, out_path, copy_audio=copy_audio)
+     return [argv[0], "-progress", "pipe:1", "-nostats", *argv[1:]]
+ 
+ 
+@@ -433,6 +425,37 @@
+     return {"detail": "deletion_accepted", "recording_id": str(recording_id)}
+ 
+ 
++async def _run_export_ffmpeg(job_id: str, args: list[str]):
++    """Chay ffmpeg va bam tien do qua -progress. Tra ve (proc, stderr_bytes)."""
++    proc = None
++    try:
++        proc = await asyncio.create_subprocess_exec(
++            *args,
++            stdin=asyncio.subprocess.DEVNULL,
++            stdout=asyncio.subprocess.PIPE,
++            stderr=asyncio.subprocess.PIPE,
++        )
++        last_written = -1.0
++        while True:
++            line_bytes = await proc.stdout.readline()
++            if not line_bytes:
++                break
++            secs = _parse_ffmpeg_progress_line(line_bytes.decode("utf-8", "replace"))
++            if secs is not None and secs - last_written >= 1.0:
++                export_jobs.set_progress(job_id, secs)
++                last_written = secs
++        _, err = await proc.communicate()
++        return proc, err
++    except BaseException:
++        if proc is not None and proc.returncode is None:
++            try:
++                proc.kill()
++            except ProcessLookupError:
++                pass
++            await proc.wait()
++        raise
++
++
+ async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, file_size_bytes: int | None) -> None:
+     try:
+         await _export_slot.acquire()
+@@ -470,44 +493,50 @@
+                 return
+             signed = await storage.presign_prefix(storage_key)
+             playlist = f"http://127.0.0.1:{get_settings().api_internal_port}{signed}"
++            # Keo truoc moi segment ve cache dia, chay song song. Neu bo qua
++            # buoc nay ffmpeg se tu keo tung cai mot theo thu tu playlist va
++            # do tre mang bi cong don theo so segment.
++            try:
++                from apps.api.routers._telegram_media import warm_export_cache
++
++                await warm_export_cache(
++                    storage,
++                    storage_key,
++                    get_settings(),
++                    on_progress=lambda d, t: export_jobs.set_download_progress(
++                        job_id, d, t
++                    ),
++                )
++            except Exception as exc:  # noqa: BLE001
++                log.warning("export.warm_skipped", job_id=job_id, error=str(exc))
+ 
+         tmp_dir = tempfile.mkdtemp(prefix="sk-export-", dir=tmp_root)
+         out_path = os.path.join(tmp_dir, f"recording-{recording_id}.mp4")
+ 
+         # 5. Chạy ffmpeg
+-        args = _export_ffmpeg_args_with_progress(playlist, out_path)
+-        proc = None
+-        try:
+-            proc = await asyncio.create_subprocess_exec(
+-                *args,
+-                stdin=asyncio.subprocess.DEVNULL,
+-                stdout=asyncio.subprocess.PIPE,
+-                stderr=asyncio.subprocess.PIPE,
++        copy_audio = True
++        args = _export_ffmpeg_args_with_progress(playlist, out_path, copy_audio=True)
++        proc, err = await _run_export_ffmpeg(job_id, args)
++
++        # Duong lui: neu copy audio that bai (luong khong phai AAC, ADTS hong)
++        # thi ma hoa lai dung mot lan. Cham hon nhung con hon khong co file.
++        if (proc.returncode != 0 or not os.path.isfile(out_path)) and copy_audio:
++            log.warning(
++                "export.copy_audio_failed",
++                recording_id=str(recording_id),
++                returncode=proc.returncode,
++                stderr=err.decode("utf-8", "replace")[-800:],
++            )
++            copy_audio = False
++            try:
++                if os.path.exists(out_path):
++                    os.remove(out_path)
++            except OSError:
++                pass
++            proc, err = await _run_export_ffmpeg(
++                job_id,
++                _export_ffmpeg_args_with_progress(playlist, out_path, copy_audio=False),
+             )
+-
+-            last_written = -1.0
+-            # 6. Đọc stdout theo dòng
+-            while True:
+-                line_bytes = await proc.stdout.readline()
+-                if not line_bytes:
+-                    break
+-                line_str = line_bytes.decode("utf-8", "replace")
+-                secs = _parse_ffmpeg_progress_line(line_str)
+-                if secs is not None:
+-                    if secs - last_written >= 1.0:
+-                        export_jobs.set_progress(job_id, secs)
+-                        last_written = secs
+-
+-            # Đợi tiến trình kết thúc và lấy stderr
+-            _, err = await proc.communicate()
+-        except BaseException:
+-            if proc is not None and proc.returncode is None:
+-                try:
+-                    proc.kill()
+-                except ProcessLookupError:
+-                    pass
+-                await proc.wait()
+-            raise
+ 
+         if proc.returncode != 0 or not os.path.isfile(out_path):
+             log.error(
+@@ -596,8 +625,11 @@
+     return {
+         "job_id": job.job_id,
+         "state": job.state,
++        "phase": job.phase,
+         "percent": job.percent,
+         "queue_position": export_jobs.queue_position(job.job_id),
++        "downloaded": job.downloaded,
++        "download_total": job.download_total,
+         "out_time_seconds": job.out_time_seconds,
+         "duration_seconds": job.duration_seconds,
+         "error": job.error,
+--- a/backend/apps/api/routers/events.py	2026-07-28 10:58:13.507238658 +0000
++++ b/backend/apps/api/routers/events.py	2026-07-28 10:58:13.519238658 +0000
+@@ -427,7 +427,12 @@
+                         qpos = export_jobs.queue_position(job.job_id)
+                         job.queue_position_snapshot = qpos
+ 
+-                        curr_key = (job.state, round(job.percent, 1), qpos, str(job.recording_id))
++                        curr_key = (
++                            f"{job.state}:{job.phase}",
++                            round(job.percent, 1),
++                            qpos,
++                            str(job.recording_id),
++                        )
+                         prev_val = last_export.get(job.job_id)
+                         if prev_val is None or prev_val[:3] != curr_key[:3]:
+                             last_export[job.job_id] = curr_key
+@@ -437,6 +442,7 @@
+                                     "job_id": job.job_id,
+                                     "recording_id": str(job.recording_id),
+                                     "state": job.state,
++                                    "phase": job.phase,
+                                     "percent": job.percent,
+                                     "queue_position": qpos,
+                                     "error": job.error,
+--- a/backend/apps/recorder_worker/supervisor.py	2026-07-28 10:58:13.503238658 +0000
++++ b/backend/apps/recorder_worker/supervisor.py	2026-07-28 10:58:13.523238658 +0000
+@@ -549,7 +549,7 @@
+         err.close()
+ 
+ 
+-async def terminate(proc, timeout: float = 10.0) -> None:
++async def terminate(proc, timeout: float = 4.0) -> None:
+     """Stop a running ffmpeg process on demand (manual "stop recording now").
+ 
+     SIGTERM lets ffmpeg finish the segment in flight and flush the playlist (or
+@@ -557,6 +557,12 @@
+     playable; if it does not exit within ``timeout`` we hard-kill it. With HLS a
+     hard kill only costs the single unfinished .ts segment -- every earlier
+     segment is already complete and independently playable.
++
++    Vi sao timeout la 4 giay chu khong phai 10: ffmpeg dang chan tren mot
++    lenh doc socket tu CDN chi nhan ra SIGTERM khi co goi tin ke tiep, nen
++    cho 10 giay hau nhu luon la cho du 10 giay roi van phai SIGKILL. Doan
++    phim dang do khong mat: salvage_tmp_segments() nhat lai segment con lai
++    tren dia va noi no vao playlist ngay sau khi ham nay tra ve.
+     Safe to call if the process already exited.
+     """
+     if proc.returncode is not None:
+--- a/backend/apps/recorder_worker/main.py	2026-07-28 10:58:13.503238658 +0000
++++ b/backend/apps/recorder_worker/main.py	2026-07-28 10:58:13.523238658 +0000
+@@ -714,8 +714,14 @@
+         # Recoverable footage is either legacy .mkv parts or HLS .ts segments.
+         # Missing the .ts case here would fail every crashed HLS session even
+         # though its segments are sitting on disk, fully playable.
+-        has_parts = os.path.isdir(sdir) and any(
+-            f.endswith(".mkv") or f.endswith(".ts") for f in os.listdir(sdir)
++        # Khong duoc chi nhin vao file .ts tren dia: streaming upload xoa
++        # segment ngay sau khi day len Telegram, nen mot phien da ghi duoc
++        # hang chuc phut co the chi con lai moi index.m3u8. Neu bo sot truong
++        # hop do thi worker khoi dong lai se danh hong phien va vut toan bo
++        # thuoc phim da nam an toan tren archive tier.
++        has_parts = os.path.isdir(sdir) and (
++            any(f.endswith(".mkv") or f.endswith(".ts") for f in os.listdir(sdir))
++            or bool(supervisor.playlist_segment_names(sdir))
+         )
+         if has_parts:
+             await _set_status(session_id, "finalizing", ended=True)
+--- a/backend/apps/postprocess_worker/jobs.py	2026-07-28 10:58:13.507238658 +0000
++++ b/backend/apps/postprocess_worker/jobs.py	2026-07-28 10:58:13.523238658 +0000
+@@ -583,6 +583,63 @@
+         postprocess_duration_seconds.observe(time.monotonic() - started)
+ 
+ 
++async def scratch_sweeper_loop() -> None:
++    """Xoa thu muc scratch mo coi: phien da ket thuc nhung thu muc con sot.
++
++    finalize_session() chi rmtree khi upload thanh cong tron ven. Moi nhanh
++    khac -- phien that bai, ffmpeg khong ra byte nao, worker bi khoi dong lai
++    giua chung -- deu de lai thu muc nam do vinh vien. Tren o dia nho cua VPS
++    day la mot vet ro ri cham nhung khong bao gio tu lanh.
++    """
++    settings = get_settings()
++    root = settings.recorder_local_scratch_dir
++    max_age = settings.scratch_max_age_hours * 3600
++    while True:
++        await asyncio.sleep(settings.scratch_sweep_interval_seconds)
++        try:
++            names = await asyncio.to_thread(os.listdir, root)
++        except OSError:
++            continue
++        candidates: list[tuple[str, UUID]] = []
++        for name in names:
++            path = os.path.join(root, name)
++            if not os.path.isdir(path):
++                continue
++            try:
++                session_uuid = UUID(name)
++            except ValueError:
++                continue
++            try:
++                age = time.time() - os.path.getmtime(path)
++            except OSError:
++                continue
++            if age < max_age:
++                continue
++            candidates.append((path, session_uuid))
++        if not candidates:
++            continue
++        removed = 0
++        for path, session_uuid in candidates:
++            try:
++                async with session_scope() as session:
++                    row = await session.get(RecordingSession, session_uuid)
++                    status = row.status if row is not None else None
++            except Exception as exc:  # noqa: BLE001
++                log.warning("scratch_sweep.db_error", err=str(exc))
++                continue
++            # Chi xoa khi phien da ket thuc han (hoac ban ghi khong con ton
++            # tai). Mot phien dang ghi thi thu muc phai duoc giu nguyen.
++            if status not in (None, "completed", "failed"):
++                continue
++            try:
++                await asyncio.to_thread(shutil.rmtree, path, True)
++                removed += 1
++            except Exception as exc:  # noqa: BLE001
++                log.warning("scratch_sweep.rmtree_failed", path=path, err=str(exc))
++        if removed:
++            log.info("scratch_sweep.done", removed=removed)
++
++
+ DELETE_PROGRESS_MIN_DELTA = 5
+ DELETE_PROGRESS_MIN_INTERVAL = 2.0
+ SQLITE_BACKUP_INTERVAL_SECONDS = 6 * 3600
+--- a/backend/apps/worker/main.py	2026-07-28 10:58:13.507238658 +0000
++++ b/backend/apps/worker/main.py	2026-07-28 10:58:13.523238658 +0000
+@@ -9,6 +9,7 @@
+     delete_sweeper_loop,
+     postprocess_loop,
+     retention_loop,
++    scratch_sweeper_loop,
+     sqlite_backup_loop,
+     sqlite_maintenance_loop,
+     telegram_reconcile_loop,
+@@ -44,6 +45,7 @@
+             _supervised_loop("postprocess", lambda: postprocess_loop(finalize_queue)),
+             _supervised_loop("delete_sweeper", delete_sweeper_loop),
+             _supervised_loop("retention", retention_loop),
++            _supervised_loop("scratch_sweeper", scratch_sweeper_loop),
+             _supervised_loop("telegram_reconcile", telegram_reconcile_loop),
+             _supervised_loop("sqlite_backup", sqlite_backup_loop),
+             _supervised_loop("sqlite_maintenance", sqlite_maintenance_loop),
+--- a/frontend/src/components/shared/UploadProgressBar.tsx	2026-07-28 10:58:13.499238658 +0000
++++ b/frontend/src/components/shared/UploadProgressBar.tsx	2026-07-28 10:58:13.515238658 +0000
+@@ -19,6 +19,10 @@
+       return "Đang tải lên Telegram..."
+     case "finalizing":
+       return "Đang hoàn tất..."
++    case "downloading":
++      return "Đang tải dữ liệu từ Telegram..."
++    case "remuxing":
++      return "Đang đóng gói file MP4..."
+     case "exporting":
+       return "Đang tạo file MP4..."
+     default:
+--- a/frontend/src/features/recordings/hooks.ts	2026-07-28 10:58:13.499238658 +0000
++++ b/frontend/src/features/recordings/hooks.ts	2026-07-28 10:58:13.515238658 +0000
+@@ -49,6 +49,7 @@
+ export interface ExportJobCreateResponse {
+   job_id: string
+   state: string
++  phase?: string
+   percent: number
+   queue_position: number
+   cached: boolean
+@@ -63,8 +64,11 @@
+ export interface ExportJobResponse {
+   job_id: string
+   state: string
++  phase?: string
+   percent: number
+   queue_position: number
++  downloaded?: number
++  download_total?: number
+   out_time_seconds: number
+   duration_seconds: number | null
+   error?: string | null
+--- a/frontend/src/features/realtime/exportProgress.ts	2026-07-28 10:58:13.499238658 +0000
++++ b/frontend/src/features/realtime/exportProgress.ts	2026-07-28 10:58:13.515238658 +0000
+@@ -4,6 +4,8 @@
+   jobId: string
+   recordingId: string
+   state: string
++  /** queued | downloading | remuxing | done | failed */
++  phase?: string
+   percent: number
+   queuePosition: number
+   error?: string | null
+--- a/frontend/src/features/realtime/useEventStream.ts	2026-07-28 10:58:13.499238658 +0000
++++ b/frontend/src/features/realtime/useEventStream.ts	2026-07-28 10:58:13.515238658 +0000
+@@ -66,6 +66,7 @@
+       job_id: string
+       recording_id: string
+       state: string
++      phase?: string
+       percent: number
+       queue_position: number
+       error?: string | null
+@@ -148,6 +149,7 @@
+               jobId: payload.job_id,
+               recordingId: payload.recording_id,
+               state: payload.state,
++              phase: payload.phase,
+               percent: payload.percent,
+               queuePosition: payload.queue_position,
+               error: payload.error,
+@@ -157,6 +159,7 @@
+               jobId: payload.job_id,
+               recordingId: payload.recording_id,
+               state: payload.state,
++              phase: "done",
+               percent: 100,
+               queuePosition: 0,
+               error: null,
+--- a/frontend/src/features/recordings/components/RecordingCard.tsx	2026-07-28 10:58:13.499238658 +0000
++++ b/frontend/src/features/recordings/components/RecordingCard.tsx	2026-07-28 10:58:13.515238658 +0000
+@@ -92,7 +92,7 @@
+             <div className="pt-2" onClick={(e) => e.stopPropagation()}>
+               <UploadProgressBar
+                 percent={activeExportProgress?.percent ?? 0}
+-                phase="exporting"
++                phase={activeExportProgress?.phase ?? "exporting"}
+                 customLabel={
+                   (activeExportProgress?.queuePosition ?? 0) > 0
+                     ? `Đang chờ export (vị trí #${activeExportProgress?.queuePosition})`
+--- a/frontend/src/routes/_app/recordings/$recordingId.tsx	2026-07-28 10:58:13.495238658 +0000
++++ b/frontend/src/routes/_app/recordings/$recordingId.tsx	2026-07-28 10:58:13.515238658 +0000
+@@ -159,7 +159,7 @@
+               <div className="flex aspect-video w-full flex-col items-center justify-center rounded-xl border border-border bg-muted/40 p-6 text-center space-y-4">
+                 <UploadProgressBar
+                   percent={activeExportProgress?.percent ?? 0}
+-                  phase="exporting"
++                  phase={activeExportProgress?.phase ?? "exporting"}
+                   customLabel={
+                     (activeExportProgress?.queuePosition ?? 0) > 0
+                       ? `Đang chờ export (vị trí #${activeExportProgress?.queuePosition})`

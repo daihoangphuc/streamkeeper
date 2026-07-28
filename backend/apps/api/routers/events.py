@@ -427,7 +427,12 @@ class SSEBroadcaster:
                         qpos = export_jobs.queue_position(job.job_id)
                         job.queue_position_snapshot = qpos
 
-                        curr_key = (job.state, round(job.percent, 1), qpos, str(job.recording_id))
+                        curr_key = (
+                            f"{job.state}:{job.phase}",
+                            round(job.percent, 1),
+                            qpos,
+                            str(job.recording_id),
+                        )
                         prev_val = last_export.get(job.job_id)
                         if prev_val is None or prev_val[:3] != curr_key[:3]:
                             last_export[job.job_id] = curr_key
@@ -437,6 +442,7 @@ class SSEBroadcaster:
                                     "job_id": job.job_id,
                                     "recording_id": str(job.recording_id),
                                     "state": job.state,
+                                    "phase": job.phase,
                                     "percent": job.percent,
                                     "queue_position": qpos,
                                     "error": job.error,

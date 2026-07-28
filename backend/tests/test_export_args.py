@@ -1,17 +1,23 @@
 from apps.api.routers.recordings import _export_ffmpeg_args
 
 
-def test_export_ffmpeg_args_audio_codec():
-    """Khẳng định audio không được copy. Khẳng định "-c:a" có trong argv và giá trị
+def test_export_ffmpeg_args_audio_copy_by_default():
+    """Mac dinh audio phai duoc COPY, khong ma hoa lai.
 
-    ngay sau nó là "aac". Khẳng định argv không chứa phần tử "-c" đứng riêng lẻ
-    theo sau là "copy".
+    Dich den la file tren dia (seek duoc), moov duoc ghi sau khi mux xong, nen
+    aac_adtstoasc du suc dung esds hop le. Ma hoa lai chi tot CPU vo ich.
     """
     argv = _export_ffmpeg_args("dummy.m3u8", "dummy.mp4")
 
     assert "-c:a" in argv
-    idx = argv.index("-c:a")
-    assert argv[idx + 1] == "aac"
+    assert argv[argv.index("-c:a") + 1] == "copy"
+
+    # Bo loc bat buoc khi nhet luong ADTS tu .ts vao container MP4.
+    assert "-bsf:a" in argv
+    assert argv[argv.index("-bsf:a") + 1] == "aac_adtstoasc"
+
+    # Khong duoc dat bitrate khi dang copy.
+    assert "-b:a" not in argv
 
     for i, item in enumerate(argv):
         if item == "-c":
@@ -30,15 +36,18 @@ def test_export_ffmpeg_args_video_codec():
     assert argv[idx + 1] == "copy"
 
 
-def test_export_ffmpeg_args_audio_bitrate():
-    """Khẳng định bitrate audio được đặt. Khẳng định "-b:a" có trong argv và giá
-    trị ngay sau nó là "128k".
-    """
-    argv = _export_ffmpeg_args("dummy.m3u8", "dummy.mp4")
+def test_export_ffmpeg_args_audio_reencode_fallback():
+    """Duong lui: copy_audio=False thi phai ma hoa lai AAC 128k va bo aac_adtstoasc.
 
+    Nhanh nay chay khi luot copy dau tien that bai (luong khong phai AAC hoac
+    ADTS hong).
+    """
+    argv = _export_ffmpeg_args("dummy.m3u8", "dummy.mp4", copy_audio=False)
+
+    assert argv[argv.index("-c:a") + 1] == "aac"
     assert "-b:a" in argv
-    idx = argv.index("-b:a")
-    assert argv[idx + 1] == "128k"
+    assert argv[argv.index("-b:a") + 1] == "128k"
+    assert "-bsf:a" not in argv
 
 
 def test_export_ffmpeg_args_fragmented_mp4_flags():

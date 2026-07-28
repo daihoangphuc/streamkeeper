@@ -244,6 +244,110 @@ async def _prefetch_next(key: str, n: int, store: TelegramStorage, settings: Set
         task.add_done_callback(_PREFETCH_TASKS.discard)
 
 
+async def _download_key_to_cache(store: TelegramStorage, key: str, settings: Settings) -> None:
+    """Keo mot segment tu Telegram vao cache dia neu chua co."""
+    cache_path = store._get_cache_path(key)
+    if await asyncio.to_thread(os.path.exists, cache_path):
+        return
+    async with _KeyLock(key):
+        if await asyncio.to_thread(os.path.exists, cache_path):
+            return
+        async with session_scope() as session:
+            obj = (
+                await session.execute(
+                    select(TelegramObject).where(TelegramObject.storage_key == key)
+                )
+            ).scalar_one_or_none()
+            if not obj or not obj.file_id:
+                return
+        file_path = await get_or_refresh_file_path(obj, store.client, settings)
+        await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
+        partial_path = cache_path + ".partial"
+        try:
+            f = await asyncio.to_thread(open, partial_path, "wb")
+            try:
+                async for chunk in store.client.stream_file(file_path):
+                    f.write(chunk)
+            finally:
+                await asyncio.to_thread(f.close)
+            await _finalize_cache_file(partial_path, cache_path, store, settings)
+        except BaseException:
+            if await asyncio.to_thread(os.path.exists, partial_path):
+                try:
+                    await asyncio.to_thread(os.remove, partial_path)
+                except OSError:
+                    pass
+            raise
+
+
+async def warm_export_cache(
+    store: TelegramStorage,
+    manifest_key: str,
+    settings: Settings,
+    on_progress=None,
+) -> tuple[int, int]:
+    """Tai truoc TOAN BO segment cua mot ban ghi ve cache, chay song song.
+
+    Truoc day ffmpeg tu keo tung segment qua vong HTTP loopback theo dung
+    thu tu playlist: mot segment mot luot, moi luot la mot chuyen di ra
+    Telegram va quay ve. Voi ban ghi 40 segment thi do tre mang duoc cong
+    don 40 lan, va thanh tien do dung yen o 0% vi ffmpeg chua giai ma duoc
+    giay nao. Ham nay keo song song truoc, sau do ffmpeg chi con doc dia.
+    """
+    prefix = store.prefix_of(manifest_key)
+    async with session_scope() as session:
+        rows = (
+            await session.execute(
+                select(TelegramObject.storage_key, TelegramObject.size_bytes)
+                .where(
+                    TelegramObject.storage_key.like(f"{prefix}/seg_%"),
+                    TelegramObject.state == "uploaded",
+                )
+                .order_by(TelegramObject.storage_key)
+            )
+        ).all()
+    if not rows:
+        return 0, 0
+
+    # Khong bao gio keo ve nhieu hon 75% tran cache, neu khong chinh cac
+    # segment vua tai se day nhau ra khoi cache truoc khi ffmpeg kip doc.
+    budget = int(settings.telegram_cache_max_gb * (1024 ** 3) * 0.75)
+    selected: list[str] = []
+    running = 0
+    for key, size in rows:
+        running += int(size or 0)
+        if selected and running > budget:
+            break
+        selected.append(key)
+
+    total = len(selected)
+    done = 0
+    counter_lock = asyncio.Lock()
+    slots = asyncio.Semaphore(max(1, settings.export_prewarm_concurrency))
+
+    async def one(key: str) -> None:
+        nonlocal done
+        async with slots:
+            try:
+                await _download_key_to_cache(store, key, settings)
+            except Exception as exc:  # noqa: BLE001
+                # Khong dung ca ban export vi mot segment loi: ffmpeg van co
+                # the tu keo lai segment do qua duong HTTP cu.
+                log.warning("export.warm_failed", key=key, error=str(exc))
+            finally:
+                async with counter_lock:
+                    done += 1
+                    if on_progress is not None:
+                        try:
+                            on_progress(done, total)
+                        except Exception:  # noqa: BLE001
+                            pass
+
+    await asyncio.gather(*(one(k) for k in selected))
+    log.info("export.warm_done", prefix=prefix, segments=total)
+    return done, total
+
+
 async def serve_media_telegram(store: TelegramStorage, key: str, exp: str, sig: str, dl: int, p: int) -> Response:
     settings = store.settings
     ext = os.path.splitext(key)[1].lower()

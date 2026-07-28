@@ -583,6 +583,63 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
         postprocess_duration_seconds.observe(time.monotonic() - started)
 
 
+async def scratch_sweeper_loop() -> None:
+    """Xoa thu muc scratch mo coi: phien da ket thuc nhung thu muc con sot.
+
+    finalize_session() chi rmtree khi upload thanh cong tron ven. Moi nhanh
+    khac -- phien that bai, ffmpeg khong ra byte nao, worker bi khoi dong lai
+    giua chung -- deu de lai thu muc nam do vinh vien. Tren o dia nho cua VPS
+    day la mot vet ro ri cham nhung khong bao gio tu lanh.
+    """
+    settings = get_settings()
+    root = settings.recorder_local_scratch_dir
+    max_age = settings.scratch_max_age_hours * 3600
+    while True:
+        await asyncio.sleep(settings.scratch_sweep_interval_seconds)
+        try:
+            names = await asyncio.to_thread(os.listdir, root)
+        except OSError:
+            continue
+        candidates: list[tuple[str, UUID]] = []
+        for name in names:
+            path = os.path.join(root, name)
+            if not os.path.isdir(path):
+                continue
+            try:
+                session_uuid = UUID(name)
+            except ValueError:
+                continue
+            try:
+                age = time.time() - os.path.getmtime(path)
+            except OSError:
+                continue
+            if age < max_age:
+                continue
+            candidates.append((path, session_uuid))
+        if not candidates:
+            continue
+        removed = 0
+        for path, session_uuid in candidates:
+            try:
+                async with session_scope() as session:
+                    row = await session.get(RecordingSession, session_uuid)
+                    status = row.status if row is not None else None
+            except Exception as exc:  # noqa: BLE001
+                log.warning("scratch_sweep.db_error", err=str(exc))
+                continue
+            # Chi xoa khi phien da ket thuc han (hoac ban ghi khong con ton
+            # tai). Mot phien dang ghi thi thu muc phai duoc giu nguyen.
+            if status not in (None, "completed", "failed"):
+                continue
+            try:
+                await asyncio.to_thread(shutil.rmtree, path, True)
+                removed += 1
+            except Exception as exc:  # noqa: BLE001
+                log.warning("scratch_sweep.rmtree_failed", path=path, err=str(exc))
+        if removed:
+            log.info("scratch_sweep.done", removed=removed)
+
+
 DELETE_PROGRESS_MIN_DELTA = 5
 DELETE_PROGRESS_MIN_INTERVAL = 2.0
 SQLITE_BACKUP_INTERVAL_SECONDS = 6 * 3600

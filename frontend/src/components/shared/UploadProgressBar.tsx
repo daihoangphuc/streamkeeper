@@ -19,6 +19,10 @@ function getPhaseLabel(phase: string): string {
       return "Đang tải lên Telegram..."
     case "finalizing":
       return "Đang hoàn tất..."
+    case "downloading":
+      return "Đang tải dữ liệu từ Telegram..."
+    case "remuxing":
+      return "Đang đóng gói file MP4..."
     case "exporting":
       return "Đang tạo file MP4..."
     default:
