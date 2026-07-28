@@ -19,6 +19,7 @@ from sqlalchemy import literal, select
 from apps.api.auth import hash_api_key
 from apps.api.export_jobs import export_jobs
 from packages.core.logging import get_logger
+from packages.core.settings import get_settings
 from packages.db.models import RecordingFile, RecordingSession, Target, User, UserTarget
 from packages.db.session import session_scope
 

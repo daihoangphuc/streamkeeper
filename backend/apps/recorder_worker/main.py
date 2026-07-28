@@ -743,9 +743,20 @@ async def run() -> None:
             except Exception as exc:  # noqa: BLE001
                 log.error("orphan.sweep_error", err=str(exc))
     sweep = asyncio.create_task(orphan_sweeper())
+    # Mot task duy nhat doc cot stop_requested cho TAT CA phien dang chay va
+    # cap nhat _stop_flags. Neu khong khoi dong no thi _stop_flags vinh vien
+    # rong -> stop_check() luon False -> nut Stop tren giao dien khong co tac
+    # dung nao, phien chi ket thuc khi stream tu tat.
+    stopper = asyncio.create_task(
+        _stop_watcher(running, settings.recorder_stop_poll_seconds)
+    )
     try:
         while True:
-            running = {task: session_id for task, session_id in running.items() if not task.done()}
+            # Phai SUA TAI CHO, khong duoc gan lai. _stop_watcher giu tham chieu
+            # toi chinh doi tuong dict nay; gan lai se khien no doc mai mot ban
+            # sao cu va khong bao gio thay phien moi.
+            for done_task in [t for t in running if t.done()]:
+                running.pop(done_task, None)
             low_disk = (
                 supervisor.free_disk_gb(settings.recorder_local_scratch_dir)
                 < settings.recorder_min_free_disk_gb
@@ -762,12 +773,13 @@ async def run() -> None:
             running[task] = session_id
     finally:
         sweep.cancel()
+        stopper.cancel()
         tasks = list(running.keys())
         for task in tasks:
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
-        await asyncio.gather(sweep, return_exceptions=True)
+        await asyncio.gather(sweep, stopper, return_exceptions=True)
         await registry.close()
 
 
