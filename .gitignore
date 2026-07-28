@@ -33,3 +33,5 @@ streamkeeper-perf-p2*.zip
 _backup_*/
 _p3/
 streamkeeper-p3.zip
+
+patch*/
