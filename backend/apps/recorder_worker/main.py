@@ -61,13 +61,22 @@ async def build_registry() -> AdapterRegistry:
 async def claim_session(session) -> uuid.UUID | None:
     if get_settings().database_url and get_settings().database_url.startswith("sqlite+"):
         row = (await session.execute(
-            select(RecordingSession.id).where(RecordingSession.status == "pending")
+            select(RecordingSession.id).where(
+                RecordingSession.status == "pending",
+                # Khong bao gio nhan mot phien nguoi dung DA bam Stop. Truoc day
+                # phien nam cho o "pending" (het slot) van bi claim, roi run_session
+                # thoat ngay o vong lap dau -> written == 0 -> _fail_session
+                # "stopped by user before any data was captured". Ket qua la mot ban
+                # ghi failed rong, dung trieu chung "bam Stop dau tien thi mat".
+                RecordingSession.stop_requested.is_(False),
+            )
             .order_by(RecordingSession.created_at).limit(1)
         )).first()
         if row is None:
             return None
         result = await session.execute(update(RecordingSession).where(
-            RecordingSession.id == row[0], RecordingSession.status == "pending"
+            RecordingSession.id == row[0], RecordingSession.status == "pending",
+            RecordingSession.stop_requested.is_(False),
         ).values(status="claimed", worker_id=WORKER_ID, heartbeat_at=_now(),
                  started_at=_now()))
         return row[0] if result.rowcount == 1 else None
@@ -75,6 +84,7 @@ async def claim_session(session) -> uuid.UUID | None:
         await session.execute(
             text(
                 "SELECT id FROM recording_sessions WHERE status = 'pending' "
+                "AND stop_requested = false "
                 "ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1"
             )
         )
@@ -628,6 +638,35 @@ async def run_session(registry, settings, session_id) -> None:
         clear_context()
 
 
+async def reap_cancelled_pending() -> int:
+    """Dong so cac phien "pending" ma nguoi dung da bam Stop.
+
+    claim_session gio bo qua chung, nen neu khong don thi chung se nam mai o
+    "pending" va giu cho trong chi muc phien hoat dong. Danh dau "failed" (thay
+    vi mot trang thai moi) vi toan bo API/UI hien chi biet 5 gia tri:
+    pending / claimed / recording / finalizing / completed / failed -- them gia
+    tri thu 6 se lam vo cac bo loc san co.
+    """
+    async with session_scope() as session:
+        result = await session.execute(
+            update(RecordingSession)
+            .where(
+                RecordingSession.status == "pending",
+                RecordingSession.stop_requested.is_(True),
+            )
+            .values(
+                status="failed",
+                phase="failed",
+                error_message="cancelled by user before recording started",
+                ended_at=_now(),
+            )
+        )
+        n = result.rowcount or 0
+    if n:
+        log.info("session.cancelled_before_start", count=n)
+    return n
+
+
 async def recover_orphans(settings, running_session_ids: set[uuid.UUID] | None = None) -> None:
     """Recover abandoned work for the single unified worker sharing this scratch volume.
 
@@ -636,6 +675,10 @@ async def recover_orphans(settings, running_session_ids: set[uuid.UUID] | None =
     ownership/segment storage before enabling cross-host recovery.
     """
     running_session_ids = running_session_ids or set()
+    try:
+        await reap_cancelled_pending()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("session.reap_cancelled_failed", err=str(exc))
     cutoff = _now() - timedelta(seconds=settings.recorder_orphan_stale_seconds)
     has_recording_file = exists(
         select(RecordingFile.id).where(RecordingFile.session_id == RecordingSession.id)
