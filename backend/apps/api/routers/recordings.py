@@ -511,6 +511,9 @@ async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, fil
                 log.warning("export.warm_skipped", job_id=job_id, error=str(exc))
 
         tmp_dir = tempfile.mkdtemp(prefix="sk-export-", dir=tmp_root)
+        # Dang ky ngay, truoc khi ffmpeg chay. Ke tu day
+        # cleanup_orphan_export_dirs() se bo qua thu muc nay.
+        export_jobs.set_work_dir(job_id, tmp_dir)
         out_path = os.path.join(tmp_dir, f"recording-{recording_id}.mp4")
 
         # 5. Chạy ffmpeg

@@ -42,6 +42,11 @@ class ExportJob:
     phase: str = "queued"
     downloaded: int = 0
     download_total: int = 0
+    # Thu muc lam viec cua job, gan NGAY luc mkdtemp chu khong doi den
+    # khi xong. file_path chi co gia tri sau set_done(), nen neu ham don
+    # rac chi nhin vao file_path thi thu muc cua mot job DANG CHAY khong
+    # he duoc bao ve -- no chi song nho hang rao tuoi 900 giay.
+    work_dir: str | None = None
 
 class ExportJobRegistry:
     def __init__(self) -> None:
@@ -99,6 +104,13 @@ class ExportJobRegistry:
     # Pha tai ve chiem 0..DOWNLOAD_SHARE phan tram, pha remux chiem phan con
     # lai. Chia nhu vay de thanh tien do luon nhuc nhich ngay tu giay dau.
     DOWNLOAD_SHARE = 60.0
+
+    def set_work_dir(self, job_id: str, work_dir: str) -> None:
+        """Ghi nhan thu muc lam viec ngay khi vua tao, de cleanup khong xoa nham."""
+        job = self.get(job_id)
+        if job:
+            job.work_dir = os.path.abspath(work_dir)
+            job.updated_at = time.monotonic()
 
     def set_download_progress(self, job_id: str, done: int, total: int) -> None:
         job = self.get(job_id)
@@ -214,12 +226,18 @@ def cleanup_orphan_export_dirs() -> int:
     """Xóa mọi thư mục sk-export-* trong tempdir không thuộc job nào đang sống. Trả về số thư mục đã xóa."""
     temp_dir = tempfile.gettempdir()
 
-    # Lấy danh sách các thư mục cha của các job đang sống (những job có file_path)
+    # Thu muc dang duoc mot job song su dung: ke ca job da xong (file_path)
+    # lan job dang chay (work_dir).
     active_export_dirs = set()
     for job in export_jobs.jobs.values():
         if job.file_path:
             parent_dir = os.path.abspath(os.path.dirname(job.file_path))
             active_export_dirs.add(parent_dir)
+        # Job dang chay chua co file_path. Khong co dong nay thi mot job
+        # export chay lau hon EXPORT_ORPHAN_MIN_AGE_SECONDS se bi chinh
+        # ham nay xoa mat thu muc ngay duoi chan ffmpeg.
+        if job.work_dir:
+            active_export_dirs.add(job.work_dir)
 
     deleted_count = 0
     try:
