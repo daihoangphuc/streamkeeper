@@ -14,6 +14,9 @@ docker/media
 **/.env
 **/.env.*
 !**/.env.example
+# .env.production cua frontend KHONG chua secret va BAT BUOC phai vao build
+# context: `vite build` doc no de tro API ve same-origin thay vi localhost.
+!frontend/.env.production
 frontend/test-results
 frontend/playwright-report
 # DB dev tuyet doi khong duoc di vao image production: truoc day
@@ -26,3 +29,6 @@ frontend/playwright-report
 **/*.sqlite3
 # Test suite khong can co trong image runtime.
 backend/tests
+# Khong can trong build context cua image caddy.
+frontend/.tanstack
+frontend/.output

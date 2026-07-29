@@ -1,80 +1,80 @@
-import { defineConfig, loadEnv } from "vite"
-import react from "@vitejs/plugin-react"
 import tailwindcss from "@tailwindcss/vite"
-import { TanStackRouterVite } from "@tanstack/router-plugin/vite"
+import { tanstackRouter } from "@tanstack/router-plugin/vite"
+import react from "@vitejs/plugin-react"
 import path from "node:path"
+import { defineConfig, loadEnv } from "vite"
 
-// The dashboard is a static SPA. In dev it proxies API + media + the SSE stream
-// to the running backend (VITE_BACKEND_URL). In prod it ships as static files
-// served behind the same Caddy reverse proxy as the backend (same origin), so
-// no CORS layer is required.
+// StreamKeeper console - STATIC SPA build.
+//
+// The upstream Lovable template shipped a TanStack Start (SSR + nitro +
+// cloudflare) config. Production here is a single 1 GB VPS where the SPA is
+// baked into the Caddy image (docker/frontend.Dockerfile) and served as static
+// files next to the API reverse proxy, so there is no Node process in prod.
+// Building a static bundle keeps the deploy pipeline and the memory budget
+// exactly as they were.
 export default defineConfig(({ mode }) => {
-  // loadEnv reads .env files (Vite does NOT put them on process.env in config).
+  // loadEnv reads .env files (Vite does NOT expose them on process.env here).
   const env = loadEnv(mode, process.cwd(), "")
+  const isProd = mode === "production"
   const backend = env.VITE_BACKEND_URL || "http://localhost:8000"
+
+  // Hard defaults so a production image can never be built pointing at
+  // localhost or, worse, silently shipping the mock transport:
+  //  - same-origin API ("/") because Caddy proxies /api and /media
+  //  - mock API disabled
+  const apiBaseUrl = env.VITE_API_BASE_URL || (isProd ? "/" : backend)
+  const useMockApi = env.VITE_USE_MOCK_API || (isProd ? "false" : "true")
+
   return {
     plugins: [
-      TanStackRouterVite({ target: "react", autoCodeSplitting: true }),
+      tanstackRouter({
+        target: "react",
+        autoCodeSplitting: true,
+        routesDirectory: "./src/routes",
+        generatedRouteTree: "./src/routeTree.gen.ts",
+      }),
       react(),
       tailwindcss(),
     ],
     resolve: {
       alias: { "@": path.resolve(__dirname, "./src") },
     },
+    define: {
+      "import.meta.env.VITE_API_BASE_URL": JSON.stringify(apiBaseUrl),
+      "import.meta.env.VITE_USE_MOCK_API": JSON.stringify(useMockApi),
+    },
     server: {
       port: 5173,
       proxy: {
         "/api": { target: backend, changeOrigin: true },
         "/media": { target: backend, changeOrigin: true },
-        "/openapi.json": { target: backend, changeOrigin: true },
       },
     },
     build: {
       outDir: "dist",
       target: "es2022",
-      sourcemap: mode !== "production",
-      // Bo qua buoc tinh gzip size cua tung chunk sau build. Tren may build nho
-      // (CI hoac chinh VPS) buoc nay ton them thoi gian + RAM ma khong doi lai
-      // gi: `npm run size:check` da bao cao chi tiet hon.
+      sourcemap: !isProd,
+      // Skipping the gzip-size report keeps CI build time and RAM down.
       reportCompressedSize: false,
       rollupOptions: {
         output: {
-          manualChunks(id) {
-            const normalizedId = id.replace(/\\/g, "/")
-            if (normalizedId.includes("/node_modules/")) {
-              if (
-                normalizedId.includes("/node_modules/react/") ||
-                normalizedId.includes("/node_modules/react-dom/") ||
-                normalizedId.includes("/node_modules/scheduler/")
-              ) {
-                return "react-core"
-              }
-              if (normalizedId.includes("/node_modules/@tanstack/")) {
-                return "tanstack"
-              }
-              // hls.js only matters on the recording detail page. Its own chunk
-              // keeps it out of the initial bundle for every other route.
-              if (normalizedId.includes("/node_modules/hls.js/")) {
-                return "hls"
-              }
-            // KHONG gom zod/react-hook-form thanh chunk rieng. Do thuc te cho
-            // thay Rolldown don ca cac module vendor dung chung (clsx, cva,
-            // tailwind-merge...) vao dung chunk "forms" nay, khien react-core
-            // va tanstack import TINH no -> luon nam trong initial load, va
-            // 26KB do khong he la zod. De Rolldown tu quyet dinh thi zod di
-            // theo cac chunk lazy that su dung form (AddTargetDialog,
-            // WebhookForm).
+          manualChunks(id: string) {
+            const file = id.replace(/\\\\/g, "/")
+            if (!file.includes("/node_modules/")) return
+            if (
+              file.includes("/node_modules/react/") ||
+              file.includes("/node_modules/react-dom/") ||
+              file.includes("/node_modules/scheduler/")
+            ) {
+              return "react-core"
+            }
+            if (file.includes("/node_modules/@tanstack/")) return "tanstack"
+            if (file.includes("/node_modules/recharts/") || file.includes("/node_modules/d3-")) {
+              return "charts"
             }
           },
         },
       },
-    },
-    test: {
-      globals: true,
-      include: ["src/**/*.{test,spec}.{ts,tsx}"],
-      environment: "jsdom",
-      setupFiles: ["./vitest.setup.ts"],
-      css: true,
     },
   }
 })

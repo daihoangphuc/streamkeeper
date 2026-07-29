@@ -6,8 +6,13 @@ WORKDIR /app
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
-ENV NODE_OPTIONS=--max-old-space-size=512
-RUN npm run generate:api && npm run build
+# Bundler chay tren GitHub runner (khong phai VPS) nen 2GB heap la an toan.
+# Frontend moi (TanStack Router + Radix + Recharts) nang hon ban cu -> 512MB
+# du kien OOM khi rolldown minify.
+ENV NODE_OPTIONS=--max-old-space-size=2048
+# Khong con buoc `generate:api` (orval): frontend moi tu dinh nghia types trong
+# src/lib/api-types.ts, khong sinh code tu openapi.json nua.
+RUN npm run build
 
 FROM caddy:2
 # gzip  -> GNU gzip (busybox gzip khong co -k)

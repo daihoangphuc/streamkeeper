@@ -1,39 +1,48 @@
-import { formatDistanceToNowStrict } from "date-fns"
+import { formatDistanceToNowStrict } from "date-fns";
 
-export function formatBytes(bytes?: number | null): string {
-  if (bytes == null) return "\u2014"
-  if (bytes === 0) return "0 B"
-  const units = ["B", "KB", "MB", "GB", "TB"]
-  const i = Math.floor(Math.log(bytes) / Math.log(1024))
-  const value = bytes / Math.pow(1024, i)
-  const digits = value >= 10 || i === 0 ? 0 : 1
-  return `${Number(value.toFixed(digits))} ${units[i]}`
+export function fmtBytes(n: number | null | undefined): string {
+  if (!n) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  let v = n;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${v.toFixed(v < 10 && i > 0 ? 2 : 1)} ${units[i]}`;
 }
 
-export function formatDuration(seconds?: number | null): string {
-  if (seconds == null) return "\u2014"
-  const s = Math.max(0, Math.floor(seconds))
-  const h = Math.floor(s / 3600)
-  const m = Math.floor((s % 3600) / 60)
-  const sec = s % 60
-  if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`
-  return `${m}:${String(sec).padStart(2, "0")}`
+export function fmtDuration(sec: number | null | undefined): string {
+  if (!sec) return "0s";
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = Math.floor(sec % 60);
+  if (h) return `${h}h ${String(m).padStart(2, "0")}m`;
+  if (m) return `${m}m ${String(s).padStart(2, "0")}s`;
+  return `${s}s`;
 }
 
-export function formatRelative(value?: string | null): string {
-  if (!value) return "\u2014"
-  const d = new Date(value)
-  if (Number.isNaN(d.getTime())) return "\u2014"
-  // addSuffix keeps the direction honest: a timestamp in the future reads "in
-  // 5 minutes" instead of being silently reported as "5 minutes ago", which is
-  // what hid a timezone bug in the API for so long. Clock skew between server
-  // and browser can legitimately put a fresh timestamp a few seconds ahead.
-  return formatDistanceToNowStrict(d, { addSuffix: true })
+export function fmtNumber(n: number | null | undefined): string {
+  if (n == null) return "—";
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return String(n);
 }
 
-export function formatDateTime(value?: string | null): string {
-  if (!value) return "\u2014"
-  const d = new Date(value)
-  if (Number.isNaN(d.getTime())) return "\u2014"
-  return d.toLocaleString()
+export function fmtAgo(iso: string): string {
+  try {
+    return formatDistanceToNowStrict(new Date(iso), { addSuffix: true });
+  } catch {
+    return iso;
+  }
+}
+
+export function fmtTime(iso: string): string {
+  const d = new Date(iso);
+  return d.toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
 }

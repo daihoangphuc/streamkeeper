@@ -1,0 +1,354 @@
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useState } from "react";
+import { ArrowLeft, Loader2, Pause, Play, Square, Trash2 } from "lucide-react";
+import { Topbar } from "@/components/app-shell";
+import { LiveBadge, PlatformDot, StatusPill } from "@/components/badges";
+import { toast } from "sonner";
+import { LoadError } from "@/components/load-error";
+import { ConfirmDialog } from "@/components/confirm-dialog";
+import { RecordingThumb } from "@/components/recording-thumb";
+import { fmtAgo, fmtBytes, fmtDuration, fmtTime } from "@/lib/format";
+import { describeApiError } from "@/lib/api-client";
+import type { RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
+import { recordingsRepository, targetsRepository } from "@/lib/repositories";
+import { useAsyncData } from "@/hooks/use-async-data";
+import { useIsLive } from "@/hooks/use-live-events";
+import { storageKeyLabel } from "@/lib/recording-display";
+import { Button } from "@/components/ui/button";
+
+export const Route = createFileRoute("/targets/$id")({
+  head: () => ({
+    meta: [{ title: "Target — StreamKeeper" }, { name: "robots", content: "noindex" }],
+  }),
+  component: TargetDetail,
+});
+
+function TargetDetail() {
+  const { id } = Route.useParams();
+  const navigate = useNavigate();
+
+  const targetState = useAsyncData<TargetOut>(() => targetsRepository.get(id), [id]);
+  const sessionsState = useAsyncData<SessionOut[]>(
+    () => targetsRepository.listSessions(id, { limit: 50 }),
+    [id],
+  );
+  const recordingsState = useAsyncData<RecordingOut[]>(
+    () => recordingsRepository.list({ target_id: id, limit: 20 }),
+    [id],
+  );
+
+  const target = targetState.data;
+  const sessions = sessionsState.data ?? [];
+  const recordings = recordingsState.data ?? [];
+  const liveSession =
+    sessions.find((s) => s.status === "recording" || s.status === "stopping") ?? null;
+
+  // Hook must run unconditionally, before any early return below.
+  const liveOverride = useIsLive({ id, is_live: target?.is_live ?? false });
+  const [busy, setBusy] = useState<"toggle" | "stop" | "delete" | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [actionError, setActionError] = useState<unknown>(null);
+
+  async function run(kind: "toggle" | "stop" | "delete") {
+    if (!target) return;
+    setBusy(kind);
+    setActionError(null);
+    try {
+      if (kind === "toggle") {
+        await targetsRepository.update(target.id, { enabled: target.status === "paused" });
+        targetState.refetch();
+      } else if (kind === "stop") {
+        await targetsRepository.stop(target.id);
+        sessionsState.refetch();
+      } else {
+        const result = await targetsRepository.remove(target.id);
+        toast.success(`Đã xoá @${target.username}`, {
+          description: `${result.stopped_sessions.length} session dừng · ${result.deleting_recordings.length} bản ghi đang xoá`,
+        });
+        setConfirmOpen(false);
+        void navigate({ to: "/targets" });
+        return;
+      }
+    } catch (err) {
+      setActionError(err);
+      toast.error(describeApiError(err).title, { description: describeApiError(err).message });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  if (targetState.initialLoading) {
+    return (
+      <>
+        <Topbar title="Target" subtitle="Loading…" />
+        <div className="space-y-4 p-6">
+          <div className="panel h-32 animate-pulse bg-surface-2/40" />
+          <div className="panel h-64 animate-pulse bg-surface-2/40" />
+        </div>
+      </>
+    );
+  }
+
+  if (targetState.error || !target) {
+    return (
+      <>
+        <Topbar title="Target" subtitle="GET /api/v1/targets/{target_id}" />
+        <div className="p-6">
+          <div className="panel">
+            <LoadError error={targetState.error} onRetry={targetState.refetch} />
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <ConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        title={`Xoá target @${target.username}?`}
+        description="Session đang chạy sẽ bị dừng và các bản ghi liên quan sẽ được đưa vào hàng đợi xoá. Thao tác không hoàn tác được."
+        confirmLabel="Xoá target"
+        destructive
+        loading={busy === "delete"}
+        onConfirm={() => void run("delete")}
+      />
+      <Topbar
+        title={`@${target.username}`}
+        subtitle={`${target.platform} · ${target.id}`}
+        actions={
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => run("toggle")}
+              disabled={busy !== null}
+            >
+              {busy === "toggle" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : target.status === "paused" ? (
+                <Play className="h-3.5 w-3.5" />
+              ) : (
+                <Pause className="h-3.5 w-3.5" />
+              )}
+              {target.status === "paused" ? "Resume" : "Pause"}
+            </Button>
+            {/* POST /targets/{id}/stop is the only documented live action.
+                There is no "force check" endpoint, so that button was removed. */}
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => run("stop")}
+              disabled={busy !== null || !liveSession}
+            >
+              {busy === "stop" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Square className="h-3.5 w-3.5" />
+              )}
+              Stop
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setConfirmOpen(true)}
+              disabled={busy !== null}
+            >
+              {busy === "delete" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Trash2 className="h-3.5 w-3.5" />
+              )}
+              Delete
+            </Button>
+          </div>
+        }
+      />
+
+      <div className="space-y-6 p-6">
+        <Link
+          to="/targets"
+          className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" /> Tất cả targets
+        </Link>
+
+        {actionError ? <InlineError error={actionError} /> : null}
+
+        <section className="panel p-5">
+          <div className="flex flex-wrap items-center gap-4">
+            <div className="grid h-14 w-14 place-items-center rounded-full bg-surface-2 font-mono text-sm uppercase text-muted-foreground">
+              {target.username.slice(0, 2)}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-lg font-semibold">@{target.username}</span>
+                <PlatformDot platform={target.platform} />
+                <LiveBadge live={liveOverride} />
+                <StatusPill status={target.status} />
+              </div>
+              <div className="mt-1 font-mono text-[11px] text-muted-foreground">id {target.id}</div>
+            </div>
+          </div>
+
+          <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <Stat label="quality_pref" value={target.quality_pref} />
+            <Stat label="check_interval" value={`${target.check_interval_seconds}s`} />
+            <Stat
+              label="last_checked_at"
+              value={target.last_checked_at ? fmtAgo(target.last_checked_at) : "—"}
+            />
+            <Stat
+              label="last_live_at"
+              value={target.last_live_at ? fmtAgo(target.last_live_at) : "—"}
+            />
+          </div>
+        </section>
+
+        {liveSession ? (
+          <section className="panel scanline p-5">
+            <PanelHeader kicker="live session" title={`Session ${liveSession.id.slice(0, 8)}`} />
+            <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <Stat label="status" value={liveSession.status} />
+              <Stat label="quality" value={liveSession.quality ?? "—"} />
+              <Stat
+                label="elapsed"
+                value={
+                  liveSession.started_at
+                    ? fmtDuration((Date.now() - new Date(liveSession.started_at).getTime()) / 1000)
+                    : "—"
+                }
+              />
+              <Stat
+                label="heartbeat_at"
+                value={liveSession.heartbeat_at ? fmtTime(liveSession.heartbeat_at) : "—"}
+              />
+            </div>
+            <p className="mt-3 font-mono text-[11px] text-muted-foreground">
+              worker {liveSession.worker_id ?? "—"} · room {liveSession.room_external_id ?? "—"}
+            </p>
+          </section>
+        ) : null}
+
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+          <section className="panel">
+            <div className="border-b border-border px-5 py-3">
+              <PanelHeader kicker="sessions" title="GET /api/v1/targets/{id}/sessions" />
+            </div>
+            {sessionsState.initialLoading ? (
+              <RowSkeleton rows={4} />
+            ) : sessionsState.error ? (
+              <LoadError error={sessionsState.error} onRetry={sessionsState.refetch} />
+            ) : sessions.length === 0 ? (
+              <div className="p-10 text-center text-sm text-muted-foreground">
+                Chưa có session nào.
+              </div>
+            ) : (
+              <div className="divide-y divide-border">
+                {sessions.map((s) => (
+                  <div key={s.id} className="flex flex-wrap items-center gap-3 px-5 py-3">
+                    <StatusPill status={s.status} />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-mono text-xs">{s.id}</div>
+                      <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                        {s.started_at ? fmtAgo(s.started_at) : "chưa bắt đầu"}
+                        {s.ended_at ? ` → ${fmtTime(s.ended_at)}` : ""} · {s.quality ?? "—"}
+                      </div>
+                      {s.error_message ? (
+                        <div className="mt-1 font-mono text-[11px] text-destructive">
+                          {s.error_message}
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="panel">
+            <div className="border-b border-border px-5 py-3">
+              <PanelHeader kicker="recordings" title="GET /api/v1/recordings?target_id" />
+            </div>
+            {recordingsState.initialLoading ? (
+              <RowSkeleton rows={3} />
+            ) : recordingsState.error ? (
+              <LoadError error={recordingsState.error} onRetry={recordingsState.refetch} />
+            ) : recordings.length === 0 ? (
+              <div className="p-10 text-center text-sm text-muted-foreground">
+                Chưa có bản ghi nào.
+              </div>
+            ) : (
+              <div className="divide-y divide-border">
+                {recordings.map((r) => (
+                  <Link
+                    key={r.id}
+                    to="/recordings/$id"
+                    params={{ id: r.id }}
+                    className="flex items-center gap-3 px-5 py-3 transition hover:bg-surface-2/40"
+                  >
+                    <div className="h-10 w-16 shrink-0 overflow-hidden rounded bg-black">
+                      <RecordingThumb recordingId={r.id} thumbnailKey={r.thumbnail_key} label="" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-xs font-medium">
+                        {storageKeyLabel(r.storage_key)}
+                      </div>
+                      <div className="font-mono text-[11px] text-muted-foreground">
+                        {fmtDuration(r.duration_seconds)} · {fmtBytes(r.file_size_bytes)} ·{" "}
+                        {r.format}
+                      </div>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <div className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+        {label}
+      </div>
+      <div className="mt-0.5 truncate text-sm font-semibold">{value}</div>
+    </div>
+  );
+}
+
+function PanelHeader({ kicker, title }: { kicker: string; title: string }) {
+  return (
+    <div>
+      <div className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+        {kicker}
+      </div>
+      <div className="truncate text-sm font-semibold">{title}</div>
+    </div>
+  );
+}
+
+function RowSkeleton({ rows }: { rows: number }) {
+  return (
+    <div className="space-y-3 p-5">
+      {Array.from({ length: rows }).map((_, i) => (
+        <div key={i} className="h-12 animate-pulse rounded bg-surface-2" />
+      ))}
+    </div>
+  );
+}
+
+function InlineError({ error }: { error: unknown }) {
+  const described = describeApiError(error);
+  return (
+    <div className="rounded-md border border-destructive/40 bg-destructive/5 px-4 py-3">
+      <div className="text-xs font-medium text-destructive">{described.title}</div>
+      <div className="mt-0.5 text-[11px] text-muted-foreground">{described.message}</div>
+    </div>
+  );
+}

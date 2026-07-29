@@ -1,34 +1,22 @@
+import { RouterProvider } from "@tanstack/react-router"
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
-import { RouterProvider, createRouter } from "@tanstack/react-router"
-import { QueryClientProvider } from "@tanstack/react-query"
-import { queryClient } from "@/lib/queryClient"
-import { initTheme } from "@/store/ui"
-import { Toaster } from "@/components/ui/sonner"
-import { routeTree } from "./routeTree.gen"
-import "@/styles/globals.css"
 
-initTheme()
+import "./styles.css"
+import { getRouter } from "./router"
 
-const router = createRouter({
-  routeTree,
-  context: { queryClient },
-  defaultPreload: "intent",
-  scrollRestoration: true,
-})
+// SPA entry point. The app used to be a TanStack Start (SSR/nitro) build; on the
+// VPS it is served as pure static files by the same Caddy container that
+// reverse-proxies /api and /media, so no Node runtime is needed at all.
+const router = getRouter()
 
-declare module "@tanstack/react-router" {
-  interface Register {
-    router: typeof router
-  }
+const rootElement = document.getElementById("root")
+if (!rootElement) {
+  throw new Error('Root element "#root" was not found in index.html')
 }
 
-const rootEl = document.getElementById("root")!
-createRoot(rootEl).render(
+createRoot(rootElement).render(
   <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
-      <Toaster />
-    </QueryClientProvider>
+    <RouterProvider router={router} />
   </StrictMode>,
 )

@@ -1,0 +1,420 @@
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useState } from "react";
+import { Loader2, Pause, Play, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
+import { Topbar } from "@/components/app-shell";
+import { toast } from "sonner";
+import { LoadError } from "@/components/load-error";
+import { ConfirmDialog } from "@/components/confirm-dialog";
+import { LiveBadge, PlatformDot, StatusPill } from "@/components/badges";
+import { fmtAgo } from "@/lib/format";
+import { describeApiError } from "@/lib/api-client";
+import { API_LIMITS, type PlatformOut, type TargetOut } from "@/lib/api-types";
+import { platformsRepository, targetsRepository } from "@/lib/repositories";
+import { useAsyncData } from "@/hooks/use-async-data";
+import { useIsLive } from "@/hooks/use-live-events";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+
+export const Route = createFileRoute("/targets")({
+  head: () => ({
+    meta: [
+      { title: "Targets — StreamKeeper" },
+      { name: "description", content: "Watchlist of creators monitored for live streams." },
+      { property: "og:title", content: "Targets — StreamKeeper" },
+      { property: "og:description", content: "Watchlist of creators monitored for live streams." },
+    ],
+  }),
+  component: Targets,
+});
+
+const GRID = "grid grid-cols-[minmax(0,3fr)_100px_120px_120px_140px_80px] items-center gap-4";
+
+function Targets() {
+  const [query, setQuery] = useState("");
+  const targetsState = useAsyncData<TargetOut[]>(() => targetsRepository.list(), []);
+  const platformsState = useAsyncData<PlatformOut[]>(() => platformsRepository.list(), []);
+
+  const targets = targetsState.data ?? [];
+  // TargetOut only exposes `username` — there is no display_name to search on.
+  const filtered = targets.filter((t) =>
+    t.username.toLowerCase().includes(query.trim().toLowerCase()),
+  );
+
+  const liveCount = targets.filter((t) => t.is_live).length;
+  const subtitle = targetsState.initialLoading
+    ? "Loading targets…"
+    : targetsState.error
+      ? "Could not load targets"
+      : `${targets.length} targets · ${liveCount} live · GET /api/v1/targets`;
+
+  return (
+    <>
+      <Topbar
+        title="Targets"
+        subtitle={subtitle}
+        actions={
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={targetsState.refetch}
+              disabled={targetsState.loading}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${targetsState.loading ? "animate-spin" : ""}`} />{" "}
+              Refresh
+            </Button>
+            <AddTargetDialog
+              platforms={platformsState.data ?? []}
+              onCreated={targetsState.refetch}
+            />
+          </div>
+        }
+      />
+
+      <div className="space-y-4 p-6">
+        <div className="relative max-w-sm">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Lọc theo username…"
+            className="bg-surface pl-9 font-mono"
+          />
+        </div>
+
+        <section className="panel overflow-hidden">
+          <div
+            className={`${GRID} border-b border-border px-5 py-2.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground`}
+          >
+            <span>target</span>
+            <span>status</span>
+            <span>quality</span>
+            <span>interval</span>
+            <span>last checked</span>
+            <span className="text-right">actions</span>
+          </div>
+
+          {targetsState.initialLoading ? (
+            <TargetRowsSkeleton />
+          ) : targetsState.error ? (
+            <LoadError error={targetsState.error} onRetry={targetsState.refetch} />
+          ) : filtered.length === 0 ? (
+            <div className="p-14 text-center text-sm text-muted-foreground">
+              {targets.length === 0
+                ? "Chưa theo dõi target nào. Thêm một handle để bắt đầu ghi hình."
+                : `Không có target nào khớp “${query}”.`}
+            </div>
+          ) : (
+            <div className="divide-y divide-border">
+              {filtered.map((t) => (
+                <TargetRow key={t.id} target={t} onChanged={targetsState.refetch} />
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+    </>
+  );
+}
+
+function TargetRow({ target, onChanged }: { target: TargetOut; onChanged: () => void }) {
+  const live = useIsLive(target);
+  const [busy, setBusy] = useState<"toggle" | "delete" | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const paused = target.status === "paused";
+
+  async function toggleEnabled() {
+    setBusy("toggle");
+    setError(null);
+    try {
+      await targetsRepository.update(target.id, { enabled: paused });
+      onChanged();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function remove() {
+    setBusy("delete");
+    setError(null);
+    try {
+      const result = await targetsRepository.remove(target.id);
+      toast.success(`Đã xoá @${target.username}`, {
+        description: `${result.stopped_sessions.length} session dừng · ${result.deleting_recordings.length} bản ghi đang xoá`,
+      });
+      setConfirmOpen(false);
+      onChanged();
+    } catch (err) {
+      setError(err);
+      toast.error(describeApiError(err).title, { description: describeApiError(err).message });
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className={`${GRID} px-5 py-3 transition hover:bg-surface-2/40`}>
+      <ConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        title={`Xoá target @${target.username}?`}
+        description="Session đang chạy sẽ bị dừng và các bản ghi liên quan sẽ được đưa vào hàng đợi xoá. Thao tác không hoàn tác được."
+        confirmLabel="Xoá target"
+        destructive
+        loading={busy === "delete"}
+        onConfirm={() => void remove()}
+      />
+      <div className="flex min-w-0 items-center gap-3">
+        {/* TargetOut has no avatar_url / display_name — monogram from username. */}
+        <div className="relative shrink-0">
+          <div className="grid h-9 w-9 place-items-center rounded-full bg-surface-2 font-mono text-[11px] uppercase text-muted-foreground">
+            {target.username.slice(0, 2)}
+          </div>
+          {live && (
+            <span className="pulse-live absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-surface bg-live" />
+          )}
+        </div>
+        <div className="min-w-0">
+          <Link
+            to="/targets/$id"
+            params={{ id: target.id }}
+            className="truncate text-sm font-medium hover:text-primary"
+          >
+            @{target.username}
+          </Link>
+          <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
+            <PlatformDot platform={target.platform} />
+            <LiveBadge live={live} />
+          </div>
+          {error ? (
+            <div className="mt-1 text-[11px] text-destructive">
+              {describeApiError(error).message}
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      <StatusPill status={target.status} />
+      <span className="font-mono text-xs text-muted-foreground">{target.quality_pref}</span>
+      <span className="font-mono text-xs text-muted-foreground">
+        {target.check_interval_seconds}s
+      </span>
+      <span className="truncate font-mono text-xs text-muted-foreground">
+        {target.last_checked_at ? fmtAgo(target.last_checked_at) : "—"}
+      </span>
+
+      <div className="flex items-center justify-end gap-1.5">
+        {/* PATCH /targets/{id} with {enabled} is the only documented pause/resume.
+            The old "Force check" button had no endpoint behind it and is gone. */}
+        <button
+          onClick={toggleEnabled}
+          disabled={busy !== null}
+          aria-label={paused ? "Resume target" : "Pause target"}
+          className="grid h-7 w-7 place-items-center rounded border border-border text-muted-foreground transition hover:bg-accent hover:text-foreground disabled:opacity-50"
+        >
+          {busy === "toggle" ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : paused ? (
+            <Play className="h-3.5 w-3.5" />
+          ) : (
+            <Pause className="h-3.5 w-3.5" />
+          )}
+        </button>
+        <button
+          onClick={() => setConfirmOpen(true)}
+          disabled={busy !== null}
+          aria-label="Delete target"
+          className="grid h-7 w-7 place-items-center rounded border border-border text-muted-foreground transition hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
+        >
+          {busy === "delete" ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Trash2 className="h-3.5 w-3.5" />
+          )}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function TargetRowsSkeleton() {
+  return (
+    <div className="divide-y divide-border">
+      {Array.from({ length: 6 }).map((_, i) => (
+        <div key={i} className={`${GRID} px-5 py-3`}>
+          <div className="flex items-center gap-3">
+            <div className="h-9 w-9 shrink-0 animate-pulse rounded-full bg-surface-2" />
+            <div className="h-4 w-40 animate-pulse rounded bg-surface-2" />
+          </div>
+          <div className="h-4 w-16 animate-pulse rounded bg-surface-2" />
+          <div className="h-4 w-14 animate-pulse rounded bg-surface-2" />
+          <div className="h-4 w-12 animate-pulse rounded bg-surface-2" />
+          <div className="h-4 w-20 animate-pulse rounded bg-surface-2" />
+          <div className="ml-auto h-7 w-16 animate-pulse rounded bg-surface-2" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Shared error panel with retry, reused by other screens. */
+
+function AddTargetDialog({
+  platforms,
+  onCreated,
+}: {
+  platforms: PlatformOut[];
+  onCreated: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [platform, setPlatform] = useState("tiktok");
+  const [username, setUsername] = useState("");
+  const [quality, setQuality] = useState("source");
+  const [interval, setIntervalValue] = useState("60");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+
+  async function submit() {
+    setSubmitting(true);
+    setError(null);
+    try {
+      // TargetCreate only accepts {platform, username}; quality and interval
+      // are PATCH-only, so a second call applies them when they differ.
+      const created = await targetsRepository.create({ platform, username: username.trim() });
+      const intervalSeconds = Number(interval);
+      if (quality !== created.quality_pref || intervalSeconds !== created.check_interval_seconds) {
+        await targetsRepository.update(created.id, {
+          quality_pref: quality,
+          check_interval_seconds: intervalSeconds,
+        });
+      }
+      setOpen(false);
+      setUsername("");
+      onCreated();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  const described = error ? describeApiError(error) : null;
+  const enabledPlatforms = platforms.filter((p) => p.is_enabled);
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button size="sm">
+          <Plus className="h-3.5 w-3.5" /> Add target
+        </Button>
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Add target</DialogTitle>
+          <DialogDescription>
+            POST /api/v1/targets — chỉ nhận platform và username.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          <div className="space-y-1.5">
+            <Label>Platform</Label>
+            <Select value={platform} onValueChange={setPlatform}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {(enabledPlatforms.length > 0
+                  ? enabledPlatforms
+                  : [{ code: "tiktok", display_name: "TikTok", is_enabled: true }]
+                ).map((p) => (
+                  <SelectItem key={p.code} value={p.code}>
+                    {p.display_name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <Label>Username</Label>
+            <Input
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder="luna.streams"
+              className="font-mono"
+            />
+            <p className="text-[11px] text-muted-foreground">
+              Bắt buộc — bỏ trống sẽ nhận 422 <code>error.target_username_required</code>.
+            </p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label>Quality</Label>
+              <Select value={quality} onValueChange={setQuality}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="source">source</SelectItem>
+                  <SelectItem value="1080p">1080p</SelectItem>
+                  <SelectItem value="720p">720p</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Check interval</Label>
+              <Select value={interval} onValueChange={setIntervalValue}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={String(API_LIMITS.checkIntervalSeconds.min)}>
+                    {API_LIMITS.checkIntervalSeconds.min}s (tối thiểu)
+                  </SelectItem>
+                  <SelectItem value="60">60s</SelectItem>
+                  <SelectItem value="300">5 phút</SelectItem>
+                  <SelectItem value="900">15 phút</SelectItem>
+                  <SelectItem value={String(API_LIMITS.checkIntervalSeconds.max)}>
+                    1 giờ (tối đa)
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          {described ? (
+            <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2">
+              <div className="text-xs font-medium text-destructive">{described.title}</div>
+              <div className="mt-0.5 text-[11px] text-muted-foreground">{described.message}</div>
+            </div>
+          ) : null}
+        </div>
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => setOpen(false)} disabled={submitting}>
+            Cancel
+          </Button>
+          <Button onClick={submit} disabled={submitting || !username.trim()}>
+            {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null} Add target
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
