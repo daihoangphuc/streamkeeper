@@ -9,33 +9,18 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as WebhooksRouteImport } from './routes/webhooks'
-import { Route as TargetsRouteImport } from './routes/targets'
-import { Route as SettingsRouteImport } from './routes/settings'
-import { Route as RecordingsRouteImport } from './routes/recordings'
-import { Route as DiscoveryRouteImport } from './routes/discovery'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as TargetsIdRouteImport } from './routes/targets.$id'
+import { Route as DiscoveryRouteImport } from './routes/discovery'
+import { Route as RecordingsRouteImport } from './routes/recordings'
+import { Route as SettingsRouteImport } from './routes/settings'
+import { Route as TargetsRouteImport } from './routes/targets'
+import { Route as WebhooksRouteImport } from './routes/webhooks'
 import { Route as RecordingsIdRouteImport } from './routes/recordings.$id'
+import { Route as TargetsIdRouteImport } from './routes/targets.$id'
 
-const WebhooksRoute = WebhooksRouteImport.update({
-  id: '/webhooks',
-  path: '/webhooks',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const TargetsRoute = TargetsRouteImport.update({
-  id: '/targets',
-  path: '/targets',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SettingsRoute = SettingsRouteImport.update({
-  id: '/settings',
-  path: '/settings',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const RecordingsRoute = RecordingsRouteImport.update({
-  id: '/recordings',
-  path: '/recordings',
+const IndexRoute = IndexRouteImport.update({
+  id: '/',
+  path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DiscoveryRoute = DiscoveryRouteImport.update({
@@ -43,20 +28,35 @@ const DiscoveryRoute = DiscoveryRouteImport.update({
   path: '/discovery',
   getParentRoute: () => rootRouteImport,
 } as any)
-const IndexRoute = IndexRouteImport.update({
-  id: '/',
-  path: '/',
+const RecordingsRoute = RecordingsRouteImport.update({
+  id: '/recordings',
+  path: '/recordings',
   getParentRoute: () => rootRouteImport,
 } as any)
-const TargetsIdRoute = TargetsIdRouteImport.update({
-  id: '/$id',
-  path: '/$id',
-  getParentRoute: () => TargetsRoute,
+const SettingsRoute = SettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TargetsRoute = TargetsRouteImport.update({
+  id: '/targets',
+  path: '/targets',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const WebhooksRoute = WebhooksRouteImport.update({
+  id: '/webhooks',
+  path: '/webhooks',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const RecordingsIdRoute = RecordingsIdRouteImport.update({
   id: '/$id',
   path: '/$id',
   getParentRoute: () => RecordingsRoute,
+} as any)
+const TargetsIdRoute = TargetsIdRouteImport.update({
+  id: '/$id',
+  path: '/$id',
+  getParentRoute: () => TargetsRoute,
 } as any)
 
 export interface FileRoutesByFullPath {
@@ -134,32 +134,11 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/webhooks': {
-      id: '/webhooks'
-      path: '/webhooks'
-      fullPath: '/webhooks'
-      preLoaderRoute: typeof WebhooksRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/targets': {
-      id: '/targets'
-      path: '/targets'
-      fullPath: '/targets'
-      preLoaderRoute: typeof TargetsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/settings': {
-      id: '/settings'
-      path: '/settings'
-      fullPath: '/settings'
-      preLoaderRoute: typeof SettingsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/recordings': {
-      id: '/recordings'
-      path: '/recordings'
-      fullPath: '/recordings'
-      preLoaderRoute: typeof RecordingsRouteImport
+    '/': {
+      id: '/'
+      path: '/'
+      fullPath: '/'
+      preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/discovery': {
@@ -169,19 +148,33 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DiscoveryRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/': {
-      id: '/'
-      path: '/'
-      fullPath: '/'
-      preLoaderRoute: typeof IndexRouteImport
+    '/recordings': {
+      id: '/recordings'
+      path: '/recordings'
+      fullPath: '/recordings'
+      preLoaderRoute: typeof RecordingsRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/targets/$id': {
-      id: '/targets/$id'
-      path: '/$id'
-      fullPath: '/targets/$id'
-      preLoaderRoute: typeof TargetsIdRouteImport
-      parentRoute: typeof TargetsRoute
+    '/settings': {
+      id: '/settings'
+      path: '/settings'
+      fullPath: '/settings'
+      preLoaderRoute: typeof SettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/targets': {
+      id: '/targets'
+      path: '/targets'
+      fullPath: '/targets'
+      preLoaderRoute: typeof TargetsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/webhooks': {
+      id: '/webhooks'
+      path: '/webhooks'
+      fullPath: '/webhooks'
+      preLoaderRoute: typeof WebhooksRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/recordings/$id': {
       id: '/recordings/$id'
@@ -189,6 +182,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/recordings/$id'
       preLoaderRoute: typeof RecordingsIdRouteImport
       parentRoute: typeof RecordingsRoute
+    }
+    '/targets/$id': {
+      id: '/targets/$id'
+      path: '/$id'
+      fullPath: '/targets/$id'
+      preLoaderRoute: typeof TargetsIdRouteImport
+      parentRoute: typeof TargetsRoute
     }
   }
 }
