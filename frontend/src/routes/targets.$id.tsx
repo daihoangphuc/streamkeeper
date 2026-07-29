@@ -12,7 +12,9 @@ import { describeApiError } from "@/lib/api-client";
 import type { RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
 import { recordingsRepository, targetsRepository } from "@/lib/repositories";
 import { useAsyncData } from "@/hooks/use-async-data";
-import { useIsLive } from "@/hooks/use-live-events";
+import { useIsLive, useUploadProgress } from "@/hooks/use-live-events";
+import { TargetAvatar } from "@/components/target-avatar";
+import { UploadProgressBar } from "@/components/upload-progress";
 import { storageKeyLabel } from "@/lib/recording-display";
 import { Button } from "@/components/ui/button";
 
@@ -45,6 +47,8 @@ function TargetDetail() {
 
   // Hook must run unconditionally, before any early return below.
   const liveOverride = useIsLive({ id, is_live: target?.is_live ?? false });
+  // Tien trinh upload len Telegram sau khi bam Stop (SSE session.upload_progress).
+  const upload = useUploadProgress(id);
   const [busy, setBusy] = useState<"toggle" | "stop" | "delete" | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [actionError, setActionError] = useState<unknown>(null);
@@ -176,11 +180,21 @@ function TargetDetail() {
 
         {actionError ? <InlineError error={actionError} /> : null}
 
+        {upload ? (
+          <section className="panel p-4">
+            <UploadProgressBar progress={upload} />
+          </section>
+        ) : null}
+
         <section className="panel p-5">
           <div className="flex flex-wrap items-center gap-4">
-            <div className="grid h-14 w-14 place-items-center rounded-full bg-surface-2 font-mono text-sm uppercase text-muted-foreground">
-              {target.username.slice(0, 2)}
-            </div>
+            <TargetAvatar
+              username={target.username}
+              displayName={target.display_name}
+              avatarUrl={target.avatar_url}
+              live={liveOverride}
+              size={56}
+            />
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-lg font-semibold">@{target.username}</span>

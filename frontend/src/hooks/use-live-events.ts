@@ -24,6 +24,35 @@ export type LiveEvent = {
   message: string;
 };
 
+/**
+ * Tien trinh upload len Telegram cua mot session (frame `session.upload_progress`).
+ * Backend van luon phat frame nay; truoc day FE chi nem no vao feed hoat dong
+ * roi bo qua, nen sau khi bam Stop man hinh dung yen.
+ */
+export type UploadProgress = {
+  session_id: string;
+  target_id: string | null;
+  phase: string;
+  done: number;
+  total: number;
+  bytes_done: number;
+  bytes_total: number;
+  percent: number;
+  eta_seconds: number | null;
+  at: number;
+};
+
+/** Tien trinh xoa mot recording (frame `recording.delete_progress`). */
+export type DeleteProgress = {
+  recording_id: string;
+  done: number;
+  total: number;
+  percent: number;
+  state: string;
+  error: string | null;
+  at: number;
+};
+
 type State = {
   events: LiveEvent[];
   liveOverrides: Record<string, boolean>;
@@ -31,6 +60,9 @@ type State = {
   simulated: boolean;
   status: EventStreamStatus;
   error: string | null;
+  uploadProgressByTarget: Record<string, UploadProgress>;
+  uploadProgressBySession: Record<string, UploadProgress>;
+  deleteProgressByRecording: Record<string, DeleteProgress>;
 };
 
 let state: State = {
@@ -40,6 +72,9 @@ let state: State = {
   simulated: true,
   status: "connecting",
   error: null,
+  uploadProgressByTarget: {},
+  uploadProgressBySession: {},
+  deleteProgressByRecording: {},
 };
 
 const listeners = new Set<() => void>();
@@ -123,6 +158,109 @@ function frameToEvent(frame: Record<string, unknown>): LiveEvent {
   };
 }
 
+const num = (v: unknown, fallback = 0): number =>
+  typeof v === "number" && Number.isFinite(v) ? v : fallback;
+const str = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback);
+
+/**
+ * Bat cac frame tien trinh va ghi vao store rieng.
+ *
+ * Tra ve true neu frame da duoc xu ly nhu mot cap nhat tien trinh (van cho
+ * chay tiep vao feed de nguoi dung thay dong lich su).
+ */
+function applyProgressFrame(frame: Record<string, unknown>): boolean {
+  const type = str(frame.type);
+
+  if (type === "session.upload_progress") {
+    const sessionId = str(frame.session_id);
+    if (!sessionId) return false;
+    const total = num(frame.total);
+    const done = num(frame.done);
+    const percent = num(frame.percent, total > 0 ? (done / total) * 100 : 0);
+    const entry: UploadProgress = {
+      session_id: sessionId,
+      target_id: typeof frame.target_id === "string" ? frame.target_id : null,
+      phase: str(frame.phase, "uploading"),
+      done,
+      total,
+      bytes_done: num(frame.bytes_done),
+      bytes_total: num(frame.bytes_total),
+      percent: Math.max(0, Math.min(100, percent)),
+      eta_seconds:
+        typeof frame.eta_seconds === "number" && Number.isFinite(frame.eta_seconds)
+          ? Math.round(frame.eta_seconds)
+          : null,
+      at: Date.now(),
+    };
+    const bySession = { ...state.uploadProgressBySession, [sessionId]: entry };
+    const byTarget = { ...state.uploadProgressByTarget };
+    if (entry.target_id) byTarget[entry.target_id] = entry;
+    set({ uploadProgressBySession: bySession, uploadProgressByTarget: byTarget });
+    return true;
+  }
+
+  // Session ket thuc -> don thanh tien trinh sau vai giay de khong dinh mai tren UI.
+  if (type === "session.completed" || type === "session.failed") {
+    const sessionId = str(frame.session_id);
+    const existing = sessionId ? state.uploadProgressBySession[sessionId] : undefined;
+    if (existing) {
+      const finished: UploadProgress = {
+        ...existing,
+        phase: type === "session.failed" ? "failed" : "done",
+        percent: type === "session.failed" ? existing.percent : 100,
+        eta_seconds: 0,
+        at: Date.now(),
+      };
+      const bySession = { ...state.uploadProgressBySession, [sessionId]: finished };
+      const byTarget = { ...state.uploadProgressByTarget };
+      if (finished.target_id) byTarget[finished.target_id] = finished;
+      set({ uploadProgressBySession: bySession, uploadProgressByTarget: byTarget });
+      window.setTimeout(() => {
+        const nextSession = { ...state.uploadProgressBySession };
+        delete nextSession[sessionId];
+        const nextTarget = { ...state.uploadProgressByTarget };
+        if (finished.target_id && nextTarget[finished.target_id]?.session_id === sessionId) {
+          delete nextTarget[finished.target_id];
+        }
+        set({ uploadProgressBySession: nextSession, uploadProgressByTarget: nextTarget });
+      }, 8000);
+    }
+    return false;
+  }
+
+  if (type === "recording.delete_progress") {
+    const recordingId = str(frame.recording_id);
+    if (!recordingId) return false;
+    const total = num(frame.total);
+    const done = num(frame.done);
+    const entry: DeleteProgress = {
+      recording_id: recordingId,
+      done,
+      total,
+      percent: Math.max(
+        0,
+        Math.min(100, num(frame.percent, total > 0 ? (done / total) * 100 : 0)),
+      ),
+      state: str(frame.state, "deleting"),
+      error: typeof frame.error === "string" ? frame.error : null,
+      at: Date.now(),
+    };
+    set({
+      deleteProgressByRecording: { ...state.deleteProgressByRecording, [recordingId]: entry },
+    });
+    if (entry.state === "deleted") {
+      window.setTimeout(() => {
+        const next = { ...state.deleteProgressByRecording };
+        delete next[recordingId];
+        set({ deleteProgressByRecording: next });
+      }, 5000);
+    }
+    return true;
+  }
+
+  return false;
+}
+
 function teardown() {
   if (timer) {
     clearInterval(timer);
@@ -166,6 +304,8 @@ async function start() {
         message: `snapshot · ${snapshot.sessions.length} sessions · ${snapshot.deleting_recordings.length} deleting`,
       }),
     onFrame: (frame) => {
+      // Tien trinh phai duoc cap nhat ke ca khi feed dang tam dung.
+      applyProgressFrame(frame);
       if (state.paused) return;
       const event = frameToEvent(frame);
       const live =
@@ -210,6 +350,38 @@ export function useLiveEvents() {
     togglePaused: () => set({ paused: !state.paused }),
     clear: () => set({ events: [] }),
   };
+}
+
+/** Tien trinh upload dang chay cua mot target (null neu khong co). */
+export function useUploadProgress(targetId: string | null | undefined): UploadProgress | null {
+  const snap = useSyncExternalStore(
+    subscribe,
+    () => state,
+    () => state,
+  );
+  if (!targetId) return null;
+  return snap.uploadProgressByTarget[targetId] ?? null;
+}
+
+/** Tien trinh xoa dang chay cua mot recording (null neu khong co). */
+export function useDeleteProgress(recordingId: string | null | undefined): DeleteProgress | null {
+  const snap = useSyncExternalStore(
+    subscribe,
+    () => state,
+    () => state,
+  );
+  if (!recordingId) return null;
+  return snap.deleteProgressByRecording[recordingId] ?? null;
+}
+
+/** Toan bo map tien trinh xoa — dung cho danh sach /recordings. */
+export function useDeleteProgressMap(): Record<string, DeleteProgress> {
+  const snap = useSyncExternalStore(
+    subscribe,
+    () => state,
+    () => state,
+  );
+  return snap.deleteProgressByRecording;
 }
 
 /** Applies any live override on top of the target's own `is_live` flag. */

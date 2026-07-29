@@ -52,6 +52,11 @@ class TargetOut(BaseModel):
     last_checked_at: UtcDatetime | None = None
     last_live_at: UtcDatetime | None = None
     is_live: bool = False
+    # Ho so hien thi. Cot da co san trong bang targets tu lau nhung API chua
+    # bao gio tra ve, nen UI buoc phai ve avatar chu cai. Gio expose ra de
+    # /targets dung dung avatar that giong trang /discovery.
+    display_name: str | None = None
+    avatar_url: str | None = None
 
     @classmethod
     def from_model(cls, target, platform_code: str, is_live: bool = False) -> "TargetOut":
@@ -65,6 +70,8 @@ class TargetOut(BaseModel):
             last_checked_at=target.last_checked_at,
             last_live_at=target.last_live_at,
             is_live=is_live,
+            display_name=getattr(target, "display_name", None),
+            avatar_url=getattr(target, "avatar_url", None),
         )
 
 

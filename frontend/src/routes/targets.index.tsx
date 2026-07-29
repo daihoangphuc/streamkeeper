@@ -11,7 +11,9 @@ import { describeApiError } from "@/lib/api-client";
 import { API_LIMITS, type PlatformOut, type TargetOut } from "@/lib/api-types";
 import { platformsRepository, targetsRepository } from "@/lib/repositories";
 import { useAsyncData } from "@/hooks/use-async-data";
-import { useIsLive } from "@/hooks/use-live-events";
+import { useIsLive, useUploadProgress } from "@/hooks/use-live-events";
+import { TargetAvatar } from "@/components/target-avatar";
+import { UploadProgressBar } from "@/components/upload-progress";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -32,7 +34,14 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
-export const Route = createFileRoute("/targets")({
+/**
+ * Danh sach target.
+ *
+ * Doi ten tu `targets.tsx` sang `targets.index.tsx`: file cu la route CHA cua
+ * `targets.$id.tsx` nhung khong render <Outlet/>, nen trang chi tiet khong bao
+ * gio hien ra. Bay gio hai trang la anh em ngang hang.
+ */
+export const Route = createFileRoute("/targets/")({
   head: () => ({
     meta: [
       { title: "Targets — StreamKeeper" },
@@ -136,6 +145,7 @@ function Targets() {
 
 function TargetRow({ target, onChanged }: { target: TargetOut; onChanged: () => void }) {
   const live = useIsLive(target);
+  const upload = useUploadProgress(target.id);
   const [busy, setBusy] = useState<"toggle" | "delete" | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -172,7 +182,8 @@ function TargetRow({ target, onChanged }: { target: TargetOut; onChanged: () => 
   }
 
   return (
-    <div className={`${GRID} px-5 py-3 transition hover:bg-surface-2/40`}>
+    <div className="px-5 py-3 transition hover:bg-surface-2/40">
+      <div className={GRID}>
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
@@ -184,22 +195,31 @@ function TargetRow({ target, onChanged }: { target: TargetOut; onChanged: () => 
         onConfirm={() => void remove()}
       />
       <div className="flex min-w-0 items-center gap-3">
-        {/* TargetOut has no avatar_url / display_name — monogram from username. */}
-        <div className="relative shrink-0">
-          <div className="grid h-9 w-9 place-items-center rounded-full bg-surface-2 font-mono text-[11px] uppercase text-muted-foreground">
-            {target.username.slice(0, 2)}
-          </div>
-          {live && (
-            <span className="pulse-live absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-surface bg-live" />
-          )}
-        </div>
+        {/* TargetOut nay da co avatar_url / display_name (backend lay tu adapter
+            discovery khi tao target), nen dung anh that thay vi monogram. */}
+        <TargetAvatar
+          username={target.username}
+          displayName={target.display_name}
+          avatarUrl={target.avatar_url}
+          live={live}
+          size={36}
+        />
         <div className="min-w-0">
           <Link
             to="/targets/$id"
             params={{ id: target.id }}
             className="truncate text-sm font-medium hover:text-primary"
           >
-            @{target.username}
+            {target.display_name ? (
+              <>
+                {target.display_name}{" "}
+                <span className="font-mono text-[11px] text-muted-foreground">
+                  @{target.username}
+                </span>
+              </>
+            ) : (
+              <>@{target.username}</>
+            )}
           </Link>
           <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
             <PlatformDot platform={target.platform} />
@@ -252,6 +272,11 @@ function TargetRow({ target, onChanged }: { target: TargetOut; onChanged: () => 
           )}
         </button>
       </div>
+      </div>
+
+      {/* Sau khi bam Stop, backend phat SSE `session.upload_progress`; truoc day
+          FE khong ve gi nen man hinh nhu bi treo. */}
+      {upload ? <UploadProgressBar progress={upload} className="mt-3" /> : null}
     </div>
   );
 }

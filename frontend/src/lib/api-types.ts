@@ -38,6 +38,10 @@ export type TargetOut = {
   id: Uuid;
   platform: string;
   username: string;
+  /** Ten hien thi lay tu adapter discovery khi tao target (co the null). */
+  display_name: string | null;
+  /** Avatar CDN cua nen tang; null neu chua enrich duoc. */
+  avatar_url: string | null;
   status: string;
   quality_pref: QualityPref;
   check_interval_seconds: number;

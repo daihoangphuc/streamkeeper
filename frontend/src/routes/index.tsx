@@ -4,6 +4,7 @@ import { Topbar } from "@/components/app-shell";
 import { LiveBadge, PlatformDot, StatusPill } from "@/components/badges";
 import { LoadError } from "@/components/load-error";
 import { RecordingThumb } from "@/components/recording-thumb";
+import { TargetAvatar } from "@/components/target-avatar";
 import { fmtAgo, fmtBytes, fmtDuration, fmtTime } from "@/lib/format";
 import type { RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
 import { recordingsRepository, sessionsRepository, targetsRepository } from "@/lib/repositories";
@@ -179,12 +180,13 @@ function Overview() {
                   const sess = activeSessions.find((s) => s.target_id === t.id);
                   return (
                     <div key={t.id} className="flex items-center gap-4 px-5 py-3.5">
-                      <div className="relative shrink-0">
-                        <div className="grid h-10 w-10 place-items-center rounded-full bg-surface-2 font-mono text-[11px] uppercase text-muted-foreground">
-                          {t.username.slice(0, 2)}
-                        </div>
-                        <span className="pulse-live absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-surface bg-live" />
-                      </div>
+                      <TargetAvatar
+                        username={t.username}
+                        displayName={t.display_name}
+                        avatarUrl={t.avatar_url}
+                        live
+                        size={40}
+                      />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <PlatformDot platform={t.platform} />

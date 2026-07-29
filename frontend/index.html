@@ -1,9 +1,27 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      // Theme bootstrap: chay truoc khi React mount de tranh nhap nhay mau.
+      // Nguon su that la localStorage "streamkeeper.theme" (xem src/lib/theme.ts),
+      // neu chua chon thi theo he dieu hanh.
+      (function () {
+        try {
+          var stored = localStorage.getItem("streamkeeper.theme");
+          var dark =
+            stored === "dark" ||
+            (stored !== "light" &&
+              window.matchMedia("(prefers-color-scheme: dark)").matches);
+          document.documentElement.classList.toggle("dark", dark);
+          document.body && document.body.classList.toggle("dark", dark);
+        } catch (e) {
+          /* localStorage bi chan -> giu light mac dinh */
+        }
+      })();
+    </script>
     <meta name="theme-color" content="#1a1a1e" />
     <title>StreamKeeper — broadcast recording console</title>
     <meta
@@ -26,7 +44,7 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
     />
   </head>
-  <body class="dark min-h-screen bg-background text-foreground antialiased">
+  <body class="min-h-screen bg-background text-foreground antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

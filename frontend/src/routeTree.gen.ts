@@ -11,11 +11,12 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as DiscoveryRouteImport } from './routes/discovery'
-import { Route as RecordingsRouteImport } from './routes/recordings'
+import { Route as LoginRouteImport } from './routes/login'
 import { Route as SettingsRouteImport } from './routes/settings'
-import { Route as TargetsRouteImport } from './routes/targets'
 import { Route as WebhooksRouteImport } from './routes/webhooks'
+import { Route as RecordingsIndexRouteImport } from './routes/recordings.index'
 import { Route as RecordingsIdRouteImport } from './routes/recordings.$id'
+import { Route as TargetsIndexRouteImport } from './routes/targets.index'
 import { Route as TargetsIdRouteImport } from './routes/targets.$id'
 
 const IndexRoute = IndexRouteImport.update({
@@ -28,9 +29,9 @@ const DiscoveryRoute = DiscoveryRouteImport.update({
   path: '/discovery',
   getParentRoute: () => rootRouteImport,
 } as any)
-const RecordingsRoute = RecordingsRouteImport.update({
-  id: '/recordings',
-  path: '/recordings',
+const LoginRoute = LoginRouteImport.update({
+  id: '/login',
+  path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsRoute = SettingsRouteImport.update({
@@ -38,98 +39,112 @@ const SettingsRoute = SettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => rootRouteImport,
 } as any)
-const TargetsRoute = TargetsRouteImport.update({
-  id: '/targets',
-  path: '/targets',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const WebhooksRoute = WebhooksRouteImport.update({
   id: '/webhooks',
   path: '/webhooks',
   getParentRoute: () => rootRouteImport,
 } as any)
+const RecordingsIndexRoute = RecordingsIndexRouteImport.update({
+  id: '/recordings/',
+  path: '/recordings/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const RecordingsIdRoute = RecordingsIdRouteImport.update({
-  id: '/$id',
-  path: '/$id',
-  getParentRoute: () => RecordingsRoute,
+  id: '/recordings/$id',
+  path: '/recordings/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TargetsIndexRoute = TargetsIndexRouteImport.update({
+  id: '/targets/',
+  path: '/targets/',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const TargetsIdRoute = TargetsIdRouteImport.update({
-  id: '/$id',
-  path: '/$id',
-  getParentRoute: () => TargetsRoute,
+  id: '/targets/$id',
+  path: '/targets/$id',
+  getParentRoute: () => rootRouteImport,
 } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/discovery': typeof DiscoveryRoute
-  '/recordings': typeof RecordingsRouteWithChildren
+  '/login': typeof LoginRoute
   '/settings': typeof SettingsRoute
-  '/targets': typeof TargetsRouteWithChildren
   '/webhooks': typeof WebhooksRoute
   '/recordings/$id': typeof RecordingsIdRoute
   '/targets/$id': typeof TargetsIdRoute
+  '/recordings/': typeof RecordingsIndexRoute
+  '/targets/': typeof TargetsIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/discovery': typeof DiscoveryRoute
-  '/recordings': typeof RecordingsRouteWithChildren
+  '/login': typeof LoginRoute
   '/settings': typeof SettingsRoute
-  '/targets': typeof TargetsRouteWithChildren
   '/webhooks': typeof WebhooksRoute
   '/recordings/$id': typeof RecordingsIdRoute
   '/targets/$id': typeof TargetsIdRoute
+  '/recordings': typeof RecordingsIndexRoute
+  '/targets': typeof TargetsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/discovery': typeof DiscoveryRoute
-  '/recordings': typeof RecordingsRouteWithChildren
+  '/login': typeof LoginRoute
   '/settings': typeof SettingsRoute
-  '/targets': typeof TargetsRouteWithChildren
   '/webhooks': typeof WebhooksRoute
   '/recordings/$id': typeof RecordingsIdRoute
   '/targets/$id': typeof TargetsIdRoute
+  '/recordings/': typeof RecordingsIndexRoute
+  '/targets/': typeof TargetsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
     | '/discovery'
-    | '/recordings'
+    | '/login'
     | '/settings'
-    | '/targets'
     | '/webhooks'
     | '/recordings/$id'
     | '/targets/$id'
+    | '/recordings/'
+    | '/targets/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/discovery'
-    | '/recordings'
+    | '/login'
     | '/settings'
-    | '/targets'
     | '/webhooks'
     | '/recordings/$id'
     | '/targets/$id'
+    | '/recordings'
+    | '/targets'
   id:
     | '__root__'
     | '/'
     | '/discovery'
-    | '/recordings'
+    | '/login'
     | '/settings'
-    | '/targets'
     | '/webhooks'
     | '/recordings/$id'
     | '/targets/$id'
+    | '/recordings/'
+    | '/targets/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   DiscoveryRoute: typeof DiscoveryRoute
-  RecordingsRoute: typeof RecordingsRouteWithChildren
+  LoginRoute: typeof LoginRoute
   SettingsRoute: typeof SettingsRoute
-  TargetsRoute: typeof TargetsRouteWithChildren
   WebhooksRoute: typeof WebhooksRoute
+  RecordingsIdRoute: typeof RecordingsIdRoute
+  TargetsIdRoute: typeof TargetsIdRoute
+  RecordingsIndexRoute: typeof RecordingsIndexRoute
+  TargetsIndexRoute: typeof TargetsIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -148,11 +163,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DiscoveryRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/recordings': {
-      id: '/recordings'
-      path: '/recordings'
-      fullPath: '/recordings'
-      preLoaderRoute: typeof RecordingsRouteImport
+    '/login': {
+      id: '/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings': {
@@ -162,13 +177,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/targets': {
-      id: '/targets'
-      path: '/targets'
-      fullPath: '/targets'
-      preLoaderRoute: typeof TargetsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/webhooks': {
       id: '/webhooks'
       path: '/webhooks'
@@ -176,53 +184,47 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WebhooksRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/recordings/': {
+      id: '/recordings/'
+      path: '/recordings'
+      fullPath: '/recordings/'
+      preLoaderRoute: typeof RecordingsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/recordings/$id': {
       id: '/recordings/$id'
-      path: '/$id'
+      path: '/recordings/$id'
       fullPath: '/recordings/$id'
       preLoaderRoute: typeof RecordingsIdRouteImport
-      parentRoute: typeof RecordingsRoute
+      parentRoute: typeof rootRouteImport
+    }
+    '/targets/': {
+      id: '/targets/'
+      path: '/targets'
+      fullPath: '/targets/'
+      preLoaderRoute: typeof TargetsIndexRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/targets/$id': {
       id: '/targets/$id'
-      path: '/$id'
+      path: '/targets/$id'
       fullPath: '/targets/$id'
       preLoaderRoute: typeof TargetsIdRouteImport
-      parentRoute: typeof TargetsRoute
+      parentRoute: typeof rootRouteImport
     }
   }
 }
 
-interface RecordingsRouteChildren {
-  RecordingsIdRoute: typeof RecordingsIdRoute
-}
-
-const RecordingsRouteChildren: RecordingsRouteChildren = {
-  RecordingsIdRoute: RecordingsIdRoute,
-}
-
-const RecordingsRouteWithChildren = RecordingsRoute._addFileChildren(
-  RecordingsRouteChildren,
-)
-
-interface TargetsRouteChildren {
-  TargetsIdRoute: typeof TargetsIdRoute
-}
-
-const TargetsRouteChildren: TargetsRouteChildren = {
-  TargetsIdRoute: TargetsIdRoute,
-}
-
-const TargetsRouteWithChildren =
-  TargetsRoute._addFileChildren(TargetsRouteChildren)
-
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   DiscoveryRoute: DiscoveryRoute,
-  RecordingsRoute: RecordingsRouteWithChildren,
+  LoginRoute: LoginRoute,
   SettingsRoute: SettingsRoute,
-  TargetsRoute: TargetsRouteWithChildren,
   WebhooksRoute: WebhooksRoute,
+  RecordingsIdRoute: RecordingsIdRoute,
+  TargetsIdRoute: TargetsIdRoute,
+  RecordingsIndexRoute: RecordingsIndexRoute,
+  TargetsIndexRoute: TargetsIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

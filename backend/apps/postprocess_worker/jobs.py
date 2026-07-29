@@ -410,49 +410,76 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
                 session_id, "uploading", 0, total, 0, total_bytes
             )
 
-            for index, name in enumerate(segments, start=1):
+            # Upload SONG SONG thay vi tuan tu.
+            #
+            # Truoc day vong lap nay upload tung segment mot va moi lan upload
+            # con bi TelegramClient cham nhip 1.2s, nen mot ban ghi vai phut
+            # (hang chuc segment) mat nhieu phut chi de ngoi doi -- do chinh la
+            # cam giac "bam Stop xong treo hon 10 phut". Bay gio N upload chay
+            # cung luc (TELEGRAM_UPLOAD_CONCURRENCY) va client tu gian nhip khi
+            # Telegram tra 429, nen thong luong cao hon nhieu lan ma van an toan.
+            upload_concurrency = max(
+                1, int(getattr(settings, "telegram_upload_concurrency", 1))
+            )
+            if settings.storage_backend != "telegram":
+                # Local/S3 khong co gioi han rate cua Bot API; giu tuan tu de
+                # khong doi hanh vi da on dinh cua hai backend nay.
+                upload_concurrency = 1
+            slots = asyncio.Semaphore(upload_concurrency)
+            progress_lock = asyncio.Lock()
+            done_count = 0
+
+            async def _upload_segment(name: str) -> None:
+                nonlocal bytes_done, done_count, last_written_done, last_written_time
                 seg_path = os.path.join(sdir, name)
                 seg_size = _seg_size(name)
-                if os.path.exists(seg_path):
-                    await storage.upload_file(seg_path, f"{base}/{name}", "video/mp2t")
-                    if settings.stream_upload_enabled and settings.stream_upload_delete_after:
-                        # Giai phong scratch ngay: khong co ly do giu lai mot ban
-                        # sao sau khi object da nam an toan tren storage.
-                        try:
-                            os.remove(seg_path)
-                        except OSError:
-                            pass
-                elif name not in remote_sizes:
-                    # Khong co tren dia VA khong co tren storage -> that su mat.
-                    log.error(
-                        "finalize.segment_missing", name=name, session_id=str(session_id)
-                    )
-                bytes_done += seg_size
-                now = time.monotonic()
+                async with slots:
+                    if os.path.exists(seg_path):
+                        await storage.upload_file(seg_path, f"{base}/{name}", "video/mp2t")
+                        if settings.stream_upload_enabled and settings.stream_upload_delete_after:
+                            # Giai phong scratch ngay: khong co ly do giu lai mot
+                            # ban sao sau khi object da nam an toan tren storage.
+                            try:
+                                os.remove(seg_path)
+                            except OSError:
+                                pass
+                    elif name not in remote_sizes:
+                        # Khong co tren dia VA khong co tren storage -> that su mat.
+                        log.error(
+                            "finalize.segment_missing", name=name, session_id=str(session_id)
+                        )
 
-                if (
-                    (index - last_written_done >= _PROGRESS_SEGMENT_STRIDE)
-                    or (now - last_written_time >= _PROGRESS_MIN_INTERVAL_SECONDS)
-                    or (index == total)
-                ):
-                    await _update_progress(
-                        session_id,
-                        "uploading",
-                        index,
-                        total,
-                        bytes_done,
-                        total_bytes,
-                    )
-                    last_written_done = index
-                    last_written_time = now
+                async with progress_lock:
+                    bytes_done += seg_size
+                    done_count += 1
+                    index = done_count
+                    now = time.monotonic()
 
-                if index % 25 == 0 or index == total:
-                    log.info(
-                        "finalize.upload_progress",
-                        session_id=str(session_id),
-                        uploaded=index,
-                        total=total,
-                    )
+                    if (
+                        (index - last_written_done >= _PROGRESS_SEGMENT_STRIDE)
+                        or (now - last_written_time >= _PROGRESS_MIN_INTERVAL_SECONDS)
+                        or (index == total)
+                    ):
+                        await _update_progress(
+                            session_id,
+                            "uploading",
+                            index,
+                            total,
+                            bytes_done,
+                            total_bytes,
+                        )
+                        last_written_done = index
+                        last_written_time = now
+
+                    if index % 25 == 0 or index == total:
+                        log.info(
+                            "finalize.upload_progress",
+                            session_id=str(session_id),
+                            uploaded=index,
+                            total=total,
+                        )
+
+            await asyncio.gather(*(_upload_segment(name) for name in segments))
             # The playlist goes LAST on purpose: its presence is what makes the
             # recording discoverable, so publishing it before every segment is
             # stored would expose a manifest with 404-ing segments.

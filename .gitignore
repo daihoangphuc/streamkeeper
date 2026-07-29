@@ -37,3 +37,7 @@ streamkeeper-p3.zip
 patch*/
 
 frontend.backup-*/
+
+streamkeeper-patch/
+_backup-*/
+streamkeeper.zip

@@ -49,6 +49,39 @@ class TelegramClient:
         self._last_upload_time = 0.0
         self._last_api_time = 0.0
 
+        # Parallel uploads + adaptive pacing.
+        # Before: one sendDocument at a time, hard-spaced by 1.2s. A recording
+        # with 60 segments therefore needed >72s of pure waiting even on a fast
+        # link, which is what made "Stop recording" look stuck for minutes.
+        # Now: N uploads in flight, spaced by an interval that GROWS as soon as
+        # Telegram answers 429 and decays back to the configured minimum after a
+        # streak of clean uploads. Throughput without the 429 storm.
+        self._upload_concurrency = max(1, int(getattr(settings, "telegram_upload_concurrency", 1)))
+        self._upload_slots = asyncio.Semaphore(self._upload_concurrency)
+        self._adaptive = bool(getattr(settings, "telegram_adaptive_rate_limit", True))
+        self._upload_interval = self._min_upload_interval
+        self._ok_streak = 0
+
+    # --- adaptive pacing helpers ------------------------------------------
+    _MAX_UPLOAD_INTERVAL = 5.0
+
+    def _note_rate_limited(self, retry_after: float) -> None:
+        if not self._adaptive:
+            return
+        self._ok_streak = 0
+        target = max(self._upload_interval * 1.6, min(retry_after, self._MAX_UPLOAD_INTERVAL))
+        self._upload_interval = min(self._MAX_UPLOAD_INTERVAL, target)
+        log.warning("telegram.pace_slowed", interval=round(self._upload_interval, 2))
+
+    def _note_upload_ok(self) -> None:
+        if not self._adaptive:
+            return
+        self._ok_streak += 1
+        if self._ok_streak >= 10 and self._upload_interval > self._min_upload_interval:
+            self._ok_streak = 0
+            self._upload_interval = max(self._min_upload_interval, self._upload_interval * 0.7)
+            log.info("telegram.pace_relaxed", interval=round(self._upload_interval, 2))
+
         # deleteMessages method support state
         self._delete_messages_supported = True
         self._delete_messages_warned = False
@@ -66,7 +99,7 @@ class TelegramClient:
             now = asyncio.get_event_loop().time()
             if is_heavy:
                 elapsed = now - self._last_upload_time
-                wait_time = self._min_upload_interval - elapsed
+                wait_time = self._upload_interval - elapsed
                 if wait_time > 0:
                     await asyncio.sleep(wait_time)
                 self._last_upload_time = asyncio.get_event_loop().time()

@@ -6,7 +6,10 @@ import { PlatformDot, StatusPill } from "@/components/badges";
 import { toast } from "sonner";
 import { LoadError } from "@/components/load-error";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { RecordingThumb } from "@/components/recording-thumb";
+import { RecordingPlayer } from "@/components/video-player";
+import { TargetAvatar } from "@/components/target-avatar";
+import { DeleteProgressBar } from "@/components/upload-progress";
+import { useDeleteProgress } from "@/hooks/use-live-events";
 import { fmtAgo, fmtBytes, fmtDuration } from "@/lib/format";
 import { describeApiError } from "@/lib/api-client";
 import type { RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
@@ -54,6 +57,8 @@ function RecordingDetail() {
   const recording = state.data?.recording;
   const target = state.data?.target ?? null;
   const session = state.data?.session ?? null;
+  // Tien trinh xoa (SSE recording.delete_progress) — truoc day FE khong ve gi.
+  const deleteProgress = useDeleteProgress(id);
 
   async function remove() {
     if (!recording) return;
@@ -127,6 +132,13 @@ function RecordingDetail() {
         loading={busy === "delete"}
         onConfirm={() => void remove()}
       />
+      {deleteProgress ? (
+        <div className="px-6 pt-4">
+          <div className="panel p-4">
+            <DeleteProgressBar progress={deleteProgress} />
+          </div>
+        </div>
+      ) : null}
       <Topbar
         title={storageKeyLabel(recording.storage_key)}
         subtitle={`${recording.format} · ${recording.storage_tier} · ${recording.id}`}
@@ -219,15 +231,10 @@ function RecordingDetail() {
         ) : null}
 
         <div className="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-          <section className="panel scanline overflow-hidden">
-            <div className="relative aspect-video bg-black">
-              <RecordingThumb
-                recordingId={recording.id}
-                thumbnailKey={recording.thumbnail_key}
-                label="no thumbnail_key"
-              />
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/80 to-transparent" />
-            </div>
+          <section className="panel overflow-hidden">
+            {/* Trinh phat that su: xin URL ky san qua /playback roi dua cho
+                hls.js (HLS) hoac <video src> (MP4). */}
+            <RecordingPlayer recordingId={recording.id} />
             <div className="space-y-1 border-t border-border p-5">
               <div className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
                 storage_key
@@ -264,9 +271,13 @@ function RecordingDetail() {
                   params={{ id: target.id }}
                   className="mt-3 flex items-center gap-3 hover:text-primary"
                 >
-                  <div className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-surface-2 font-mono text-[11px] uppercase text-muted-foreground">
-                    {target.username.slice(0, 2)}
-                  </div>
+                  <TargetAvatar
+                    username={target.username}
+                    displayName={target.display_name}
+                    avatarUrl={target.avatar_url}
+                    live={target.is_live}
+                    size={36}
+                  />
                   <div className="min-w-0">
                     <div className="truncate text-sm font-medium">@{target.username}</div>
                     <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">

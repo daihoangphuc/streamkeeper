@@ -49,7 +49,18 @@ class Settings(BaseSettings):
     telegram_api_base: str = "https://api.telegram.org"
     # Seconds between two sendDocument calls. Telegram allows ~1 msg/s per chat;
     # 1.2 leaves headroom so a burst of 400 segments does not trip 429 storms.
-    telegram_min_upload_interval: float = 1.2
+    # Nhip toi thieu giua hai lan sendDocument. 1.2s la qua bao thu: Telegram
+    # chi that su siet o ~20 msg/phut cho CUNG mot chat khi bi 429, va client
+    # nay da co lop adaptive backoff (xem telegram_client._wait_for_rate_limit).
+    # 0.35s + 3 luong song song dua thong luong tu ~0.8 segment/s len ~5-8
+    # segment/s ma van tu dong cham lai ngay khi Telegram tra 429 dau tien.
+    telegram_min_upload_interval: float = 0.35
+    # So sendDocument chay song song. Moi luong la mot ket noi httpx (limits
+    # max_connections=4), nen 3 la tran an toan tren VPS 1 nhan.
+    telegram_upload_concurrency: int = 3
+    # Khi gap 429, nhip upload tu dong gian ra (x1.6, toi da 5s) roi giam dan
+    # ve muc toi thieu sau moi chuoi thanh cong. Tat de quay lai nhip co dinh.
+    telegram_adaptive_rate_limit: bool = True
     # Seconds between lightweight Telegram API calls (getFile, deleteMessage, getMe, etc.)
     # 0.05s (~20 req/s) is safe and does not exceed Telegram limits.
     telegram_min_api_interval: float = 0.05

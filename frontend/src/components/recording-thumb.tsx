@@ -1,17 +1,21 @@
-import { useState } from "react";
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { Film } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { mockConfigStore } from "@/lib/mock/mock-config";
 import { recordingsRepository } from "@/lib/repositories";
 
 /**
- * Recording thumbnail.
+ * Thumbnail cua mot ban ghi.
  *
- * `GET /api/v1/recordings/{id}/thumbnail` is loaded directly by the browser via
- * <img>, which bypasses the mock transport entirely. While mocks are on there
- * is no backend to answer, so we render the placeholder immediately instead of
- * firing a request that is guaranteed to fail and spam the console.
+ * Vi sao truoc day khong hien: src tro thang vao
+ * `GET /api/v1/recordings/{id}/thumbnail`, ma endpoint nay yeu cau header
+ * `Authorization: Bearer <api key>`. The <img> cua trinh duyet khong bao gio
+ * gui header do -> 401 -> onError -> placeholder. Ban FE cu hien duoc vi no
+ * dung URL /media/... da ky san.
+ *
+ * Cach lam dung: goi endpoint voi `?redirect=false` qua api client (co Bearer),
+ * nhan lai {"url": "/media/...?exp=&sig="} la link cong khai da ky, roi moi
+ * dat vao <img src>. Repository cache lai theo id.
  */
 export function RecordingThumb({
   recordingId,
@@ -29,17 +33,41 @@ export function RecordingThumb({
     mockConfigStore.getSnapshot,
     mockConfigStore.getServerSnapshot,
   );
+  const [src, setSrc] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
 
-  const showImage = !!thumbnailKey && !mock.enabled && !failed;
+  const canLoad = !!thumbnailKey && !mock.enabled;
 
-  if (showImage) {
+  useEffect(() => {
+    let cancelled = false;
+    setFailed(false);
+    setSrc(null);
+    if (!canLoad) return;
+
+    void recordingsRepository.thumbnailUrl(recordingId).then((url) => {
+      if (cancelled) return;
+      if (url) setSrc(url);
+      else setFailed(true);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [recordingId, canLoad]);
+
+  if (canLoad && src && !failed) {
     return (
       <img
-        src={recordingsRepository.urls.thumbnail(recordingId)}
+        src={src}
         alt=""
         loading="lazy"
-        onError={() => setFailed(true)}
+        decoding="async"
+        referrerPolicy="no-referrer"
+        onError={() => {
+          // Chu ky co the het han -> bo cache va thu lai mot lan.
+          recordingsRepository.forgetThumbnail(recordingId);
+          setFailed(true);
+        }}
         className={cn("h-full w-full object-cover", className)}
       />
     );
@@ -52,12 +80,22 @@ export function RecordingThumb({
         className,
       )}
       title={
-        thumbnailKey ? "thumbnail có trên backend — hiển thị khi tắt mock" : "thumbnail_key = null"
+        thumbnailKey
+          ? mock.enabled
+            ? "thumbnail có trên backend — hiển thị khi tắt mock"
+            : failed
+              ? "không lấy được URL ký cho thumbnail"
+              : "đang tải thumbnail…"
+          : "thumbnail_key = null"
       }
     >
-      <Film className="h-4 w-4 opacity-60" />
+      {canLoad && !failed ? (
+        <div className="h-4 w-4 animate-pulse rounded-sm bg-muted-foreground/30" />
+      ) : (
+        <Film className="h-4 w-4 opacity-60" />
+      )}
       <span className="font-mono text-[9px] uppercase tracking-wider">
-        {thumbnailKey ? (mock.enabled ? "mock" : label) : label}
+        {thumbnailKey ? (mock.enabled ? "mock" : failed ? label : "loading") : label}
       </span>
     </div>
   );

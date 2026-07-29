@@ -68,10 +68,68 @@
   --color-sidebar-ring: var(--sidebar-ring);
 }
 
+/*
+ * Light theme (mac dinh khi khong co class .dark tren <html>).
+ * Giu nguyen he mau tin hieu (live/record/signal/success/warn) de badge
+ * khong doi y nghia, chi dao nguoc cac lop nen/chu.
+ */
 :root {
   --radius: 0.75rem;
 
-  /* Broadcast-console palette. Always-on dark. */
+  --background: oklch(0.985 0.003 260);
+  --foreground: oklch(0.22 0.015 260);
+  --surface: oklch(1 0 0);
+  --surface-2: oklch(0.965 0.005 260);
+
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.22 0.015 260);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.22 0.015 260);
+
+  --primary: oklch(0.62 0.16 52);
+  --primary-foreground: oklch(0.99 0.005 60);
+  --secondary: oklch(0.94 0.008 260);
+  --secondary-foreground: oklch(0.24 0.015 260);
+  --muted: oklch(0.95 0.006 260);
+  --muted-foreground: oklch(0.48 0.015 260);
+  --accent: oklch(0.93 0.01 260);
+  --accent-foreground: oklch(0.22 0.015 260);
+  --destructive: oklch(0.55 0.21 22);
+  --destructive-foreground: oklch(0.99 0.005 260);
+
+  --border: oklch(0.90 0.008 260);
+  --input: oklch(0.90 0.008 260);
+  --ring: oklch(0.62 0.16 52);
+
+  --live: oklch(0.58 0.23 24);
+  --live-foreground: oklch(0.99 0.01 30);
+  --record: oklch(0.66 0.16 60);
+  --record-foreground: oklch(0.99 0.01 60);
+  --signal: oklch(0.58 0.13 210);
+  --signal-foreground: oklch(0.99 0.01 240);
+  --success: oklch(0.58 0.15 155);
+  --success-foreground: oklch(0.99 0.01 155);
+  --warn: oklch(0.66 0.15 85);
+  --warn-foreground: oklch(0.20 0.02 85);
+
+  --chart-1: oklch(0.58 0.23 24);
+  --chart-2: oklch(0.66 0.16 60);
+  --chart-3: oklch(0.58 0.13 210);
+  --chart-4: oklch(0.58 0.15 155);
+  --chart-5: oklch(0.56 0.17 300);
+
+  --sidebar: oklch(0.97 0.005 260);
+  --sidebar-foreground: oklch(0.28 0.015 260);
+  --sidebar-primary: oklch(0.62 0.16 52);
+  --sidebar-primary-foreground: oklch(0.99 0.005 60);
+  --sidebar-accent: oklch(0.93 0.01 260);
+  --sidebar-accent-foreground: oklch(0.22 0.015 260);
+  --sidebar-border: oklch(0.90 0.008 260);
+  --sidebar-ring: oklch(0.62 0.16 52);
+}
+
+/* Broadcast-console palette (dark) — bat khi <html class="dark">. */
+.dark {
   --background: oklch(0.16 0.012 260);
   --foreground: oklch(0.96 0.005 260);
   --surface: oklch(0.19 0.014 260);
@@ -123,9 +181,7 @@
   --sidebar-accent-foreground: oklch(0.96 0.005 260);
   --sidebar-border: oklch(0.24 0.012 260);
   --sidebar-ring: oklch(0.78 0.15 55);
-}
 
-.dark {
   color-scheme: dark;
 }
 
@@ -134,8 +190,12 @@
     border-color: var(--color-border);
   }
   html {
-    color-scheme: dark;
+    /* Khong ep dark nua: theme do class .dark tren <html> quyet dinh. */
+    color-scheme: light;
     background-color: var(--color-background);
+  }
+  html.dark {
+    color-scheme: dark;
   }
   body {
     background-color: var(--color-background);

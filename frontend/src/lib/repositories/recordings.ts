@@ -5,6 +5,10 @@ import { db } from "@/lib/mock/mock-db";
 import { isSegmented } from "@/lib/recording-display";
 import { clone, httpError, mockCall, mockNotFound } from "./mock-transport";
 
+/** Cache URL thumbnail da ky theo recording id (tranh goi lai moi lan render). */
+const thumbnailUrlCache = new Map<string, string | null>();
+const inflightThumbnails = new Map<string, Promise<string | null>>();
+
 /**
  * Recordings repository.
  * NOTE: GET /api/v1/recordings returns a bare array with no `total`, so paging
@@ -98,6 +102,50 @@ export const recordingsRepository = {
       }));
     }
     return (await api.get<ExportJobOut>(`/api/v1/recordings/export-jobs/${jobId}`)).data;
+  },
+
+  /**
+   * Lay URL thumbnail dung duoc trong the <img>.
+   *
+   * `GET /api/v1/recordings/{id}/thumbnail` doi header Authorization, ma the
+   * <img> thi khong bao gio gui header -> anh luon 401 va hien placeholder.
+   * Backend co san che do `?redirect=false` tra ve {"url": "/media/..."} da ky
+   * san (public, khong can header). Ta goi qua api client (co Bearer) roi dung
+   * URL ky san do lam src. Ket qua duoc cache theo id de danh sach khong ban
+   * pha backend moi lan re-render.
+   */
+  async thumbnailUrl(id: string): Promise<string | null> {
+    const cached = thumbnailUrlCache.get(id);
+    if (cached !== undefined) return cached;
+
+    const pending = inflightThumbnails.get(id);
+    if (pending) return pending;
+
+    const request = (async () => {
+      try {
+        const res = await api.get<{ url?: string }>(`/api/v1/recordings/${id}/thumbnail`, {
+          query: { redirect: false },
+          suppressUnauthorizedRedirect: true,
+        });
+        const url = typeof res.data?.url === "string" ? res.data.url : null;
+        thumbnailUrlCache.set(id, url);
+        return url;
+      } catch {
+        thumbnailUrlCache.set(id, null);
+        return null;
+      } finally {
+        inflightThumbnails.delete(id);
+      }
+    })();
+
+    inflightThumbnails.set(id, request);
+    return request;
+  },
+
+  /** Xoa cache thumbnail (chu ky het han hoac recording bi xoa). */
+  forgetThumbnail(id?: string) {
+    if (id) thumbnailUrlCache.delete(id);
+    else thumbnailUrlCache.clear();
   },
 
   /**

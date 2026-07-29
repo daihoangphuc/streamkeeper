@@ -237,6 +237,47 @@ async def _purge_recordings(session: AsyncSession, target_id: UUID) -> list[str]
     return [str(i) for i in ids]
 
 
+async def _enrich_profile(session: AsyncSession, target: Target, platform_row: Platform) -> bool:
+    """Dien display_name/avatar_url cho target tu adapter cua platform.
+
+    Best-effort tuyet doi: neu adapter khong ho tro search, mang loi, hay qua
+    8 giay thi target van duoc tao binh thuong, chi la khong co avatar. Khong
+    bao gio de viec lam dep UI lam hong duoc thao tac chinh.
+    """
+    try:
+        # Import cuc bo de tranh vong lap import giua hai router.
+        from apps.api.routers.discovery import get_adapter
+
+        adapter = await get_adapter(session, platform_row)
+        if adapter is None:
+            return False
+        suggestions = await asyncio.wait_for(
+            adapter.search_profiles(target.external_username, 8), timeout=8.0
+        )
+        wanted = target.external_username.lower()
+        match = next(
+            (s for s in suggestions if (s.username or "").lower() == wanted),
+            None,
+        )
+        if match is None:
+            return False
+        changed = False
+        if match.avatar_url and match.avatar_url != target.avatar_url:
+            target.avatar_url = match.avatar_url
+            changed = True
+        if match.display_name and match.display_name != target.display_name:
+            target.display_name = match.display_name
+            changed = True
+        return changed
+    except Exception as exc:  # noqa: BLE001 - co tinh nuot loi
+        log.info(
+            "target.profile_enrich_failed",
+            username=target.external_username,
+            err=str(exc),
+        )
+        return False
+
+
 @router.post("", response_model=TargetOut, status_code=201)
 async def create_target(
     body: TargetCreate,
@@ -267,8 +308,31 @@ async def create_target(
     link = await session.get(UserTarget, {"user_id": user.id, "target_id": target.id})
     if link is None:
         session.add(UserTarget(user_id=user.id, target_id=target.id))
+    if not target.avatar_url or not target.display_name:
+        # Lay avatar that ngay luc them target, dung nguon nhu trang /discovery.
+        await _enrich_profile(session, target, platform)
     await session.commit()
     return TargetOut.from_model(target, platform.code)
+
+
+@router.post("/{target_id}/refresh-profile", response_model=TargetOut)
+async def refresh_target_profile(
+    target_id: UUID,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    """Lay lai avatar/ten hien thi cho mot target da co san.
+
+    Can thiet cho cac target duoc them TRUOC khi backend biet luu avatar, va
+    cho truong hop TikTok doi anh dai dien.
+    """
+    target = await _owned_target(session, user, target_id, request.state.lang)
+    changed = await _enrich_profile(session, target, target.platform)
+    if changed:
+        await session.commit()
+    live_ids = await _live_target_ids(session)
+    return TargetOut.from_model(target, target.platform.code, target.id in live_ids)
 
 
 @router.get("", response_model=list[TargetOut])
