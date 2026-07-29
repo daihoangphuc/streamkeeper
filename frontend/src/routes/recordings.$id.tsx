@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Download, FileVideo, Loader2, Trash2 } from "lucide-react";
 import { Topbar } from "@/components/app-shell";
 import { PlatformDot, StatusPill } from "@/components/badges";
@@ -11,8 +11,8 @@ import { TargetAvatar } from "@/components/target-avatar";
 import { DeleteProgressBar } from "@/components/upload-progress";
 import { useDeleteProgress } from "@/hooks/use-live-events";
 import { fmtAgo, fmtBytes, fmtDuration } from "@/lib/format";
-import { describeApiError } from "@/lib/api-client";
-import type { RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
+import { apiUrl, describeApiError } from "@/lib/api-client";
+import type { ExportJobOut, RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
 import { recordingsRepository, sessionsRepository, targetsRepository } from "@/lib/repositories";
 import { useAsyncData } from "@/hooks/use-async-data";
 import {
@@ -52,7 +52,9 @@ function RecordingDetail() {
   const [busy, setBusy] = useState<"delete" | "export" | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [actionError, setActionError] = useState<unknown>(null);
-  const [exportJob, setExportJob] = useState<string | null>(null);
+  const [exportJob, setExportJob] = useState<ExportJobOut | null>(null);
+  // Chi bam nut tai ve MOT lan cho moi job, du effect co chay lai.
+  const downloadedJobRef = useRef<string | null>(null);
 
   const recording = state.data?.recording;
   const target = state.data?.target ?? null;
@@ -78,19 +80,82 @@ function RecordingDetail() {
     }
   }
 
+  /**
+   * Bam Download cho job da xong.
+   *
+   * `download_url` la link DA KY (`?job_id=&exp=&sig=`) nen the <a> tai truc
+   * tiep duoc, khong can header X-API-Key.
+   */
+  function finishExport(job: ExportJobOut) {
+    if (!job.download_url || downloadedJobRef.current === job.job_id) return;
+    downloadedJobRef.current = job.job_id;
+    const a = document.createElement("a");
+    a.href = apiUrl(job.download_url);
+    a.rel = "noopener";
+    a.download = `${job.job_id}.mp4`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    toast.success("File MP4 đã sẵn sàng", { description: "Trình duyệt đang tải file về." });
+  }
+
+  /**
+   * Export KHONG THE tai ve ngay luc bam: recording HLS gom hang tram segment
+   * nam tren Telegram, backend phai keo het ve dia roi ffmpeg remux thanh MP4.
+   * Vi vay `POST /export-jobs` tra ve 202 + job_id, va FE phai theo doi job roi
+   * tu bam Download khi state === "done" — truoc day FE chi in job_id ra roi bo
+   * mac, nen nguoi dung tuong la app treo.
+   */
   async function startExport() {
     if (!recording) return;
     setBusy("export");
     setActionError(null);
     try {
-      const job = await recordingsRepository.createExportJob(recording.id);
-      setExportJob(job.job_id);
+      const created = await recordingsRepository.createExportJob(recording.id);
+      // File con trong cache (200 + cached) -> POST khong kem download_url,
+      // phai goi GET mot lan de lay link roi tai ngay.
+      const job =
+        created.state === "done" || created.cached
+          ? await recordingsRepository.getExportJob(created.job_id)
+          : created;
+      setExportJob(job);
+      if (job.state === "done") finishExport(job);
     } catch (err) {
       setActionError(err);
+      toast.error(describeApiError(err).title, { description: describeApiError(err).message });
     } finally {
       setBusy(null);
     }
   }
+
+  // Poll job khi con queued/running. Dung lai ngay khi done/failed.
+  const jobId = exportJob?.job_id ?? null;
+  const jobState = exportJob?.state ?? null;
+  useEffect(() => {
+    if (!jobId || (jobState !== "queued" && jobState !== "running")) return;
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      void (async () => {
+        try {
+          const next = await recordingsRepository.getExportJob(jobId);
+          if (cancelled) return;
+          setExportJob(next);
+          if (next.state === "done") finishExport(next);
+          else if (next.state === "failed")
+            toast.error("Export thất bại", {
+              description: next.error ?? "ffmpeg không tạo được file MP4.",
+            });
+        } catch {
+          // Loi tam thoi: giu nguyen trang thai, lan poll sau thu lai.
+        }
+      })();
+    }, 1500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jobId, jobState]);
 
   if (state.initialLoading) {
     return (
@@ -202,10 +267,13 @@ function RecordingDetail() {
         ) : null}
 
         {exportJob ? (
-          <div className="rounded-md border border-border bg-surface-2 px-4 py-3 font-mono text-[11px] text-muted-foreground">
-            export job <span className="text-signal">{exportJob}</span> · queued — theo dõi qua GET
-            /api/v1/recordings/export-jobs/{"{job_id}"}
-          </div>
+          <ExportJobPanel
+            job={exportJob}
+            onDownloadAgain={() => {
+              downloadedJobRef.current = null;
+              finishExport(exportJob);
+            }}
+          />
         ) : null}
 
         {deleting ? (
@@ -307,6 +375,70 @@ function RecordingDetail() {
         </div>
       </div>
     </>
+  );
+}
+
+/** Nhan tieng Viet cho tung pha cua job export. */
+function exportPhaseLabel(job: ExportJobOut): string {
+  if (job.state === "failed") return "Thất bại";
+  if (job.state === "done") return "Xong — đang tải về";
+  if (job.phase === "downloading") {
+    const total = job.download_total ?? 0;
+    return total
+      ? `Đang tải segment từ Telegram (${job.downloaded ?? 0}/${total})`
+      : "Đang tải segment từ Telegram";
+  }
+  if (job.phase === "remuxing") return "Đang ghép MP4 (ffmpeg)";
+  const queue = job.queue_position ?? 0;
+  return queue > 0 ? `Đang chờ hàng đợi (vị trí ${queue})` : "Đang chờ hàng đợi";
+}
+
+/**
+ * Tien do export MP4. Thay cho dong chu "queued" chet cung truoc day.
+ */
+function ExportJobPanel({
+  job,
+  onDownloadAgain,
+}: {
+  job: ExportJobOut;
+  onDownloadAgain: () => void;
+}) {
+  const failed = job.state === "failed";
+  const percent = Math.min(Math.max(job.percent ?? 0, 0), 100);
+  return (
+    <div
+      className={`rounded-md border px-4 py-3 ${
+        failed ? "border-destructive/30 bg-destructive/5" : "border-border bg-surface-2"
+      }`}
+    >
+      <div className="flex items-center justify-between gap-3">
+        <div className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+          export mp4 · <span className="text-signal">{job.job_id.slice(0, 8)}</span>
+        </div>
+        <div className="flex items-center gap-3">
+          <span className="font-mono text-[11px] text-muted-foreground">
+            {failed ? "failed" : `${percent.toFixed(0)}%`}
+          </span>
+          {job.state === "done" ? (
+            <Button size="sm" variant="outline" onClick={onDownloadAgain}>
+              <Download className="h-3.5 w-3.5" /> Tải lại
+            </Button>
+          ) : null}
+        </div>
+      </div>
+      {!failed ? (
+        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-background">
+          <div
+            className="h-full bg-primary transition-[width] duration-500"
+            style={{ width: `${percent}%` }}
+          />
+        </div>
+      ) : null}
+      <div className="mt-1 font-mono text-[11px] text-muted-foreground">
+        {exportPhaseLabel(job)}
+        {failed && job.error ? ` · ${job.error}` : ""}
+      </div>
+    </div>
   );
 }
 

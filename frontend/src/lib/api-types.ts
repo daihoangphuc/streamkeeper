@@ -103,10 +103,28 @@ export type RecordingListQuery = {
   offset?: number;
 };
 
+/**
+ * Job export MP4.
+ *
+ * Hinh dang lay tu backend that (`POST /recordings/{id}/export-jobs` va
+ * `GET /recordings/export-jobs/{job_id}`), khong phai `{status, progress}` nhu
+ * type cu doan sai: POST tra ve state/percent/queue_position/cached, GET tra ve
+ * thanh them phase + download_url khi da xong.
+ */
 export type ExportJobOut = {
   job_id: string;
-  status: string;
-  progress: number;
+  state: "queued" | "running" | "done" | "failed" | string;
+  phase?: string;
+  percent?: number;
+  queue_position?: number;
+  downloaded?: number;
+  download_total?: number;
+  out_time_seconds?: number;
+  duration_seconds?: number | null;
+  error?: string | null;
+  /** Link da ky, chi co khi state === "done". Tai duoc khong can header. */
+  download_url?: string | null;
+  cached?: boolean;
 };
 
 /* ------------------------------- webhooks --------------------------------- */

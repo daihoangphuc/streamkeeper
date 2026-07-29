@@ -87,7 +87,14 @@ export const recordingsRepository = {
             `/api/v1/recordings/${id}/export-jobs`,
           );
         }
-        return { job_id: `job_${found.id.slice(0, 8)}`, status: "queued", progress: 0 };
+        return {
+          job_id: `job_${found.id.slice(0, 8)}`,
+          state: "queued",
+          phase: "queued",
+          percent: 0,
+          queue_position: 0,
+          cached: false,
+        };
       });
     }
     return (await api.post<ExportJobOut>(`/api/v1/recordings/${id}/export-jobs`, undefined)).data;
@@ -97,8 +104,11 @@ export const recordingsRepository = {
     if (isMockEnabled()) {
       return mockCall("GET", `/api/v1/recordings/export-jobs/${jobId}`, () => ({
         job_id: jobId,
-        status: "running",
-        progress: 42,
+        state: "running",
+        phase: "remuxing",
+        percent: 42,
+        queue_position: 0,
+        download_url: null,
       }));
     }
     return (await api.get<ExportJobOut>(`/api/v1/recordings/export-jobs/${jobId}`)).data;
