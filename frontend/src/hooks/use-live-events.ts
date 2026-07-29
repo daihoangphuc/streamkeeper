@@ -237,10 +237,7 @@ function applyProgressFrame(frame: Record<string, unknown>): boolean {
       recording_id: recordingId,
       done,
       total,
-      percent: Math.max(
-        0,
-        Math.min(100, num(frame.percent, total > 0 ? (done / total) * 100 : 0)),
-      ),
+      percent: Math.max(0, Math.min(100, num(frame.percent, total > 0 ? (done / total) * 100 : 0))),
       state: str(frame.state, "deleting"),
       error: typeof frame.error === "string" ? frame.error : null,
       at: Date.now(),
@@ -304,6 +301,10 @@ async function start() {
         message: `snapshot · ${snapshot.sessions.length} sessions · ${snapshot.deleting_recordings.length} deleting`,
       }),
     onFrame: (frame) => {
+      // `hello` la frame mo dau backend gui ngay khi mo stream (events.py) chi de
+      // day byte dau tien qua proxy; no khong phai mot hoat dong nao ca nen
+      // khong dua vao feed.
+      if (frame.type === "hello") return;
       // Tien trinh phai duoc cap nhat ke ca khi feed dang tam dung.
       applyProgressFrame(frame);
       if (state.paused) return;

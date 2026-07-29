@@ -1,6 +1,16 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState } from "react";
-import { Loader2, Pause, Play, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  Search,
+  Trash2,
+} from "lucide-react";
 import { Topbar } from "@/components/app-shell";
 import { toast } from "sonner";
 import { LoadError } from "@/components/load-error";
@@ -54,24 +64,48 @@ export const Route = createFileRoute("/targets/")({
 });
 
 const GRID = "grid grid-cols-[minmax(0,3fr)_100px_120px_120px_140px_80px] items-center gap-4";
+const PAGE_SIZES = [5, 10, 15, 20, 50] as const;
 
 function Targets() {
   const [query, setQuery] = useState("");
+  const [pageSize, setPageSize] = useState<number>(10);
+  const [page, setPage] = useState(0);
   const targetsState = useAsyncData<TargetOut[]>(() => targetsRepository.list(), []);
   const platformsState = useAsyncData<PlatformOut[]>(() => platformsRepository.list(), []);
 
   const targets = targetsState.data ?? [];
-  // TargetOut only exposes `username` — there is no display_name to search on.
-  const filtered = targets.filter((t) =>
-    t.username.toLowerCase().includes(query.trim().toLowerCase()),
+  const needle = query.trim().toLowerCase();
+  // TargetOut gio co ca display_name (backend lay tu adapter), nen loc theo ca hai.
+  const filtered = useMemo(
+    () =>
+      needle
+        ? targets.filter(
+            (t) =>
+              t.username.toLowerCase().includes(needle) ||
+              (t.display_name ?? "").toLowerCase().includes(needle),
+          )
+        : targets,
+    [targets, needle],
   );
+
+  // GET /api/v1/targets tra ve TOAN BO watchlist (khong co limit/offset nhu
+  // /recordings), nen phan trang o day la client-side tren ket qua da loc.
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(page, pageCount - 1);
+  const from = safePage * pageSize;
+  const paged = filtered.slice(from, from + pageSize);
+
+  // Doi tu khoa hoac doi so dong/trang thi ve trang dau, tranh trang trong.
+  useEffect(() => {
+    setPage(0);
+  }, [needle, pageSize]);
 
   const liveCount = targets.filter((t) => t.is_live).length;
   const subtitle = targetsState.initialLoading
     ? "Loading targets…"
     : targetsState.error
       ? "Could not load targets"
-      : `${targets.length} targets · ${liveCount} live · GET /api/v1/targets`;
+      : `${targets.length} targets · ${liveCount} live · trang ${safePage + 1}/${pageCount} · GET /api/v1/targets`;
 
   return (
     <>
@@ -98,14 +132,33 @@ function Targets() {
       />
 
       <div className="space-y-4 p-6">
-        <div className="relative max-w-sm">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Lọc theo username…"
-            className="bg-surface pl-9 font-mono"
-          />
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative min-w-[220px] max-w-sm flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Lọc theo username hoặc tên…"
+              className="bg-surface pl-9 font-mono"
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+              mỗi trang
+            </span>
+            <Select value={String(pageSize)} onValueChange={(v) => setPageSize(Number(v))}>
+              <SelectTrigger className="h-9 w-[88px] bg-surface">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {PAGE_SIZES.map((n) => (
+                  <SelectItem key={n} value={String(n)}>
+                    {n}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
         </div>
 
         <section className="panel overflow-hidden">
@@ -132,12 +185,43 @@ function Targets() {
             </div>
           ) : (
             <div className="divide-y divide-border">
-              {filtered.map((t) => (
+              {paged.map((t) => (
                 <TargetRow key={t.id} target={t} onChanged={targetsState.refetch} />
               ))}
             </div>
           )}
         </section>
+
+        {/* Phan trang client-side: dong bo cach hien thi voi trang /recordings. */}
+        {!targetsState.initialLoading && !targetsState.error && filtered.length > 0 ? (
+          <div className="flex items-center justify-between">
+            <span className="font-mono text-[11px] text-muted-foreground">
+              {from + 1}–{from + paged.length} / {filtered.length} target
+              {needle ? ` (đã lọc từ ${targets.length})` : ""}
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={safePage === 0}
+                onClick={() => setPage(safePage - 1)}
+              >
+                <ChevronLeft className="h-3.5 w-3.5" /> Trước
+              </Button>
+              <span className="font-mono text-[11px] text-muted-foreground">
+                {safePage + 1}/{pageCount}
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={safePage >= pageCount - 1}
+                onClick={() => setPage(safePage + 1)}
+              >
+                Sau <ChevronRight className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          </div>
+        ) : null}
       </div>
     </>
   );
