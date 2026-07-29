@@ -162,7 +162,7 @@ function Discovery() {
             Nhập từ khoá rồi nhấn Search để gọi endpoint discovery.
           </div>
         ) : searchState.loading && !result ? (
-          <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {Array.from({ length: 4 }).map((_, i) => (
               <div key={i} className="panel h-[188px] animate-pulse bg-surface-2/40" />
             ))}
@@ -176,7 +176,7 @@ function Discovery() {
             Không tìm thấy profile nào cho “{submitted.q}”.
           </div>
         ) : (
-          <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {result.results.map((p) => (
               <SuggestionCard
                 key={`${p.platform}:${p.username}`}

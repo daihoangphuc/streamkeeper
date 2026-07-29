@@ -245,7 +245,7 @@ function TargetDetail() {
           </section>
         ) : null}
 
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
           <section className="panel">
             <div className="border-b border-border px-5 py-3">
               <PanelHeader kicker="sessions" title="GET /api/v1/targets/{id}/sessions" />

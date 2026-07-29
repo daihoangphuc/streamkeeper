@@ -266,7 +266,9 @@ function ApiKeyPanel() {
               <CheckCircle2 className="h-3.5 w-3.5 text-success" />
               <span>
                 Đã lưu trong trình duyệt (localStorage):{" "}
-                <span aria-label="API key is hidden" className="font-mono">
+                {/* Chuỗi mask liền một khối không-bẻ-dòng; break-all để không
+                    đẩy tràn panel trên màn hình hẹp. */}
+                <span aria-label="API key is hidden" className="break-all font-mono">
                   {maskApiKey(storedKey)}
                 </span>
               </span>
@@ -390,7 +392,7 @@ function MockApiPanel() {
         </Button>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <SliderRow
           label="Độ trễ tối thiểu"
           value={config.minLatencyMs}
@@ -450,7 +452,8 @@ function MockApiPanel() {
         />
       </div>
 
-      <div className="rounded-md border border-border bg-surface-2/40 px-3 py-2 font-mono text-[11px] text-muted-foreground">
+      {/* JSON một dòng không khoảng trắng — break-all bắt buộc để không tràn panel. */}
+      <div className="rounded-md border border-border bg-surface-2/40 px-3 py-2 break-all font-mono text-[11px] text-muted-foreground">
         {JSON.stringify(getMockConfig())}
       </div>
     </div>

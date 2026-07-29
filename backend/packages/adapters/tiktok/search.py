@@ -29,6 +29,9 @@ from packages.core.logging import get_logger
 log = get_logger("tiktok.search")
 
 _SEARCH_USER_API = "https://www.tiktok.com/api/search/user/full/"
+# Trang kết quả tìm kiếm dạng HTML — phục vụ trình duyệt ẩn danh, chứa cùng
+# danh sách user trong JSON nhúng, nên là phương án dự phòng khi API JSON bị chặn.
+_SEARCH_USER_PAGE = "https://www.tiktok.com/search/user"
 _PROFILE_PAGE = "https://www.tiktok.com/@{username}"
 _API_LIVE_ROOM = "https://www.tiktok.com/api-live/user/room/"
 
@@ -200,6 +203,48 @@ def _user_from_sigi(blob: dict) -> ProfileSuggestion | None:
     return None
 
 
+def _collect_user_nodes(node: object, out: list[dict]) -> None:
+    """Collect every dict holding a {"user": {...}} pair anywhere in a JSON blob.
+
+    The search page's embedded JSON moves between TikTok front-end rollouts, so
+    we walk the whole tree instead of depending on one scope key.
+    """
+    if isinstance(node, dict):
+        if isinstance(node.get("user"), dict):
+            out.append(node)
+        for value in node.values():
+            _collect_user_nodes(value, out)
+    elif isinstance(node, list):
+        for value in node:
+            _collect_user_nodes(value, out)
+
+
+def _parse_search_html(html: str, limit: int) -> list[ProfileSuggestion]:
+    """Pull user results out of the embedded JSON on /search/user?q=...
+
+    Same __UNIVERSAL_DATA_FOR_REHYDRATION__ / SIGI_STATE blocks as the profile
+    page; entries carry {user, stats} pairs shaped like the user-detail payload.
+    """
+    out: list[ProfileSuggestion] = []
+    for pattern in (_UNIVERSAL_DATA_RE, _SIGI_STATE_RE):
+        match = pattern.search(html or "")
+        if not match:
+            continue
+        try:
+            blob = json.loads(match.group(1))
+        except (ValueError, TypeError):
+            continue
+        nodes: list[dict] = []
+        _collect_user_nodes(blob, nodes)
+        for node in nodes:
+            built = _build_from_user_stats(node.get("user") or {}, node.get("stats") or {})
+            if built is not None:
+                out.append(built)
+            if len(out) >= limit:
+                return out
+    return out
+
+
 class TikTokProfileSearch:
     """Search + exact-profile lookup over a shared :class:`TikTokClient`."""
 
@@ -231,7 +276,19 @@ class TikTokProfileSearch:
         except Exception as exc:  # noqa: BLE001 - best effort by design
             log.info("search.api_miss", query=handle, err=str(exc))
 
-        # 2) Exact-handle profile lookup. This is the path that must work.
+        # 2) Search *page* HTML (anonymous). The JSON search endpoint above is
+        # signature-gated and often answers 403/empty from datacenter IPs, which
+        # silently downgraded the typeahead to exact-handle-only lookups; the
+        # page itself is served to anonymous browsers and carries the same user
+        # list in its embedded JSON.
+        if len(results) < limit:
+            try:
+                html = await self.client.get_text(_SEARCH_USER_PAGE, params={"q": handle})
+                results.extend(_parse_search_html(html, limit - len(results)))
+            except Exception as exc:  # noqa: BLE001 - best effort by design
+                log.info("search.page_miss", query=handle, err=str(exc))
+
+        # 3) Exact-handle profile lookup. This is the path that must work.
         if looks_like_username(handle) and not any(
             r.username.lower() == handle.lower() for r in results
         ):

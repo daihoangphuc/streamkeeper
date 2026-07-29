@@ -144,3 +144,64 @@ async def test_adapter_failure_degrades_to_empty_list(monkeypatch) -> None:
 
     assert res.results == []
     assert res.supported is True
+
+
+# --- HTML search-page parsing (fallback that restores substring search) ------
+
+_SEARCH_PAGE_HTML = """
+<html><body>
+<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">
+{"__DEFAULT_SCOPE__": {"webapp.search": {"user_list": [
+  {"user_info": {"user": {"uniqueId": "thucvenum1605", "nickname": "Thuc Venum"},
+                 "stats": {"followerCount": 1234}}},
+  {"user_info": {"user": {"uniqueId": "thucvenum.official", "nickname": "Venum"},
+                 "stats": {"followerCount": 55}}}
+]}}}
+</script>
+</body></html>
+"""
+
+
+def test_parse_search_html_finds_substring_matches() -> None:
+    """Typing a prefix ("thucvenum") must list matching handles, not require the
+    exact username — this is the behaviour the JSON search endpoint used to
+    provide before TikTok started signature-gating it."""
+    from packages.adapters.tiktok.search import _parse_search_html
+
+    results = _parse_search_html(_SEARCH_PAGE_HTML, limit=8)
+
+    usernames = [r.username for r in results]
+    assert "thucvenum1605" in usernames
+    assert "thucvenum.official" in usernames
+    first = results[0]
+    assert first.platform_code == "tiktok"
+    assert first.follower_count == 1234
+    assert first.display_name == "Thuc Venum"
+    assert first.profile_url == "https://www.tiktok.com/@thucvenum1605"
+
+
+def test_parse_search_html_tolerates_garbage() -> None:
+    from packages.adapters.tiktok.search import _parse_search_html
+
+    assert _parse_search_html("", limit=8) == []
+    assert _parse_search_html("<html>no script here</html>", limit=8) == []
+    assert (
+        _parse_search_html(
+            '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__">{not valid json</script>',
+            limit=8,
+        )
+        == []
+    )
+
+
+def test_parse_search_html_reads_legacy_sigi_state() -> None:
+    from packages.adapters.tiktok.search import _parse_search_html
+
+    html = (
+        '<script id="SIGI_STATE" type="application/json">'
+        '{"SearchPage": {"list": [{"user": {"uniqueId": "abc.live", "nickname": "ABC"}, '
+        '"stats": {"followerCount": 9}}]}}'
+        "</script>"
+    )
+    results = _parse_search_html(html, limit=8)
+    assert [r.username for r in results] == ["abc.live"]

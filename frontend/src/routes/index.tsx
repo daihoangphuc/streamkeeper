@@ -160,8 +160,9 @@ function Overview() {
 
         {/* Hàng 2: biểu đồ nhịp lưu trữ theo ngày + phân bổ theo target.
             Cả hai đều tính tại FE từ danh sách recordings đã tải — không có số đo nào
-            được bịa ra và không cần endpoint mới. */}
-        <div className="grid gap-6 lg:grid-cols-3">
+            được bịa ra và không cần endpoint mới. grid-cols-1 tường minh: nếu thiếu,
+            cột implicit của grid lấy max-content (nhãn ngày) làm tràn mobile. */}
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <section className="panel lg:col-span-2">
             <PanelHeader
               eyebrow={`derived · ${TREND_DAYS} ngày`}
@@ -195,7 +196,7 @@ function Overview() {
         </div>
 
         {/* Hàng 3: ba cột đều nhau. */}
-        <div className="grid gap-6 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <section className="panel">
             <PanelHeader
               eyebrow="live"
@@ -561,7 +562,7 @@ function ArchiveTrend({ recordings }: { recordings: RecordingOut[] }) {
               return (
                 <div
                   key={d.key}
-                  className="group relative flex h-full flex-1 items-end"
+                  className="group relative flex h-full min-w-0 flex-1 items-end"
                   title={`${d.weekday} ${d.label} — ${fmtBytes(d.bytes)} · ${d.count} bản ghi · ${fmtDuration(d.duration)}`}
                 >
                   {d.bytes > 0 ? (
@@ -609,9 +610,11 @@ function ArchiveTrend({ recordings }: { recordings: RecordingOut[] }) {
           {days.map((d, i) => (
             <div
               key={d.key}
-              className="flex-1 text-center font-mono text-[9px] leading-tight text-muted-foreground"
+              className="min-w-0 flex-1 text-center font-mono text-[9px] leading-tight text-muted-foreground"
             >
-              <div className={i % 2 === 0 ? "" : "opacity-0 sm:opacity-100"}>{d.label}</div>
+              {/* Nhãn lẽ ẩn bằng display:none (không phải opacity) để không chiếm
+                  min-content — 14 nhãn × 22px vốn là nguyên nhân đẩy tràn panel. */}
+              <div className={i % 2 === 0 ? "" : "hidden sm:block"}>{d.label}</div>
             </div>
           ))}
         </div>
