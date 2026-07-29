@@ -196,7 +196,7 @@ function WebhookRow({
         onClick={remove}
         disabled={busy}
         aria-label="Delete webhook"
-        className="grid h-7 w-7 shrink-0 place-items-center rounded border border-border text-muted-foreground transition hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
+        className="touch-44 grid h-7 w-7 shrink-0 place-items-center rounded border border-border text-muted-foreground transition hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
       >
         {busy ? (
           <Loader2 className="h-3.5 w-3.5 animate-spin" />

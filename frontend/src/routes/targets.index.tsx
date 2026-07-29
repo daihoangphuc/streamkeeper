@@ -63,7 +63,12 @@ export const Route = createFileRoute("/targets/")({
   component: Targets,
 });
 
-const GRID = "grid grid-cols-[minmax(0,3fr)_100px_120px_120px_140px_80px] items-center gap-4";
+// Mobile/tablet (<lg): mỗi hàng là card xếp dọc đủ 6 trường; desktop (lg:) giữ nguyên
+// lưới 6 cột như trước — không trường nào bị ẩn, chỉ đổi cách trình bày.
+const GRID =
+  "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 lg:grid-cols-[minmax(0,3fr)_100px_120px_120px_140px_80px] lg:items-center lg:gap-4";
+const CELL = "col-span-2 flex items-center justify-between gap-3 lg:col-span-1 lg:block";
+const LABEL = "font-mono text-[10px] uppercase tracking-wider text-muted-foreground lg:hidden";
 const PAGE_SIZES = [5, 10, 15, 20, 50] as const;
 
 function Targets() {
@@ -162,8 +167,9 @@ function Targets() {
         </div>
 
         <section className="panel overflow-hidden">
+          {/* Hàng tiêu đề cột chỉ hiện ở desktop; dưới lg nhãn nằm trong từng card. */}
           <div
-            className={`${GRID} border-b border-border px-5 py-2.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground`}
+            className={`${GRID} hidden border-b border-border px-5 py-2.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground lg:grid`}
           >
             <span>target</span>
             <span>status</span>
@@ -317,23 +323,35 @@ function TargetRow({ target, onChanged }: { target: TargetOut; onChanged: () => 
           </div>
         </div>
 
-        <StatusPill status={target.status} />
-        <span className="font-mono text-xs text-muted-foreground">{target.quality_pref}</span>
-        <span className="font-mono text-xs text-muted-foreground">
-          {target.check_interval_seconds}s
-        </span>
-        <span className="truncate font-mono text-xs text-muted-foreground">
-          {target.last_checked_at ? fmtAgo(target.last_checked_at) : "—"}
-        </span>
+        <div className={CELL}>
+          <span className={LABEL}>status</span>
+          <StatusPill status={target.status} />
+        </div>
+        <div className={CELL}>
+          <span className={LABEL}>quality</span>
+          <span className="font-mono text-xs text-muted-foreground">{target.quality_pref}</span>
+        </div>
+        <div className={CELL}>
+          <span className={LABEL}>interval</span>
+          <span className="font-mono text-xs text-muted-foreground">
+            {target.check_interval_seconds}s
+          </span>
+        </div>
+        <div className={CELL}>
+          <span className={LABEL}>last checked</span>
+          <span className="truncate font-mono text-xs text-muted-foreground">
+            {target.last_checked_at ? fmtAgo(target.last_checked_at) : "—"}
+          </span>
+        </div>
 
-        <div className="flex items-center justify-end gap-1.5">
+        <div className="mt-1 flex items-center justify-end gap-1.5 max-lg:col-start-2 max-lg:row-start-1 lg:mt-0">
           {/* PATCH /targets/{id} with {enabled} is the only documented pause/resume.
             The old "Force check" button had no endpoint behind it and is gone. */}
           <button
             onClick={toggleEnabled}
             disabled={busy !== null}
             aria-label={paused ? "Resume target" : "Pause target"}
-            className="grid h-7 w-7 place-items-center rounded border border-border text-muted-foreground transition hover:bg-accent hover:text-foreground disabled:opacity-50"
+            className="touch-44 grid h-7 w-7 place-items-center rounded border border-border text-muted-foreground transition hover:bg-accent hover:text-foreground disabled:opacity-50"
           >
             {busy === "toggle" ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -347,7 +365,7 @@ function TargetRow({ target, onChanged }: { target: TargetOut; onChanged: () => 
             onClick={() => setConfirmOpen(true)}
             disabled={busy !== null}
             aria-label="Delete target"
-            className="grid h-7 w-7 place-items-center rounded border border-border text-muted-foreground transition hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
+            className="touch-44 grid h-7 w-7 place-items-center rounded border border-border text-muted-foreground transition hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
           >
             {busy === "delete" ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />

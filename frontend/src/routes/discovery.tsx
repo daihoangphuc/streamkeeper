@@ -86,7 +86,7 @@ function Discovery() {
       <div className="space-y-6 p-6">
         <section className="panel grid-lines relative overflow-hidden">
           <div className="absolute inset-0 bg-gradient-to-br from-primary/5 via-transparent to-live/5" />
-          <div className="relative p-8">
+          <div className="relative p-5 sm:p-8">
             <div className="mx-auto max-w-2xl">
               <div className="mb-3 flex items-center gap-2 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
                 <span className="h-1.5 w-1.5 rounded-full bg-primary" />
@@ -97,9 +97,9 @@ function Discovery() {
                 Search by handle across the enabled platform adapters. Cached results marked with
                 the cache tag.
               </p>
-              <div className="mt-5 flex gap-2">
+              <div className="mt-5 flex flex-col gap-2 sm:flex-row">
                 <Select value={platform} onValueChange={setPlatform}>
-                  <SelectTrigger className="w-[140px] bg-surface">
+                  <SelectTrigger className="w-full bg-surface sm:w-[140px]">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -129,7 +129,7 @@ function Discovery() {
                 </div>
                 <Button
                   size="lg"
-                  className="h-10"
+                  className="h-10 w-full sm:w-auto"
                   onClick={runSearch}
                   disabled={searchState.loading && !!submitted}
                 >
@@ -139,7 +139,7 @@ function Discovery() {
                   Search
                 </Button>
               </div>
-              <div className="mt-2 flex items-center gap-3 font-mono text-[10px] text-muted-foreground">
+              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] text-muted-foreground">
                 <span className="rounded bg-surface-2 px-1.5 py-0.5">q={q || "…"}</span>
                 <span className="rounded bg-surface-2 px-1.5 py-0.5">platform={platform}</span>
                 <span className="rounded bg-surface-2 px-1.5 py-0.5">limit={SEARCH_LIMIT}</span>

@@ -241,7 +241,7 @@ function Overview() {
                       <Link
                         to="/targets/$id"
                         params={{ id: t.id }}
-                        className="grid h-8 w-8 shrink-0 place-items-center rounded-md border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
+                        className="touch-expand grid h-8 w-8 shrink-0 place-items-center rounded-md border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
                       >
                         <ChevronRight className="h-4 w-4" />
                       </Link>
@@ -301,7 +301,7 @@ function Overview() {
                   <button
                     onClick={togglePaused}
                     title={paused ? "Resume stream" : "Pause stream"}
-                    className="grid h-6 w-6 place-items-center rounded border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
+                    className="touch-expand grid h-6 w-6 place-items-center rounded border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
                   >
                     {paused ? (
                       <Play className="h-3 w-3 fill-current" />
@@ -312,7 +312,7 @@ function Overview() {
                   <button
                     onClick={clear}
                     title="Clear"
-                    className="grid h-6 w-6 place-items-center rounded border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
+                    className="touch-expand grid h-6 w-6 place-items-center rounded border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
                   >
                     <Trash2 className="h-3 w-3" />
                   </button>
@@ -538,7 +538,7 @@ function ArchiveTrend({ recordings }: { recordings: RecordingOut[] }) {
         />
       </div>
 
-      <div className="relative pl-14">
+      <div className="relative pl-12 sm:pl-14">
         {/* Nhãn trục dung lượng */}
         <div className="absolute left-0 top-0 flex h-44 w-12 flex-col justify-between text-right font-mono text-[10px] text-muted-foreground">
           <span>{fmtBytes(maxBytes)}</span>

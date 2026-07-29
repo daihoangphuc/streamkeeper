@@ -70,7 +70,7 @@ function Login() {
   const described = error ? describeApiError(error) : null;
 
   return (
-    <div className="grid-lines relative flex min-h-screen w-full items-center justify-center overflow-y-auto bg-background px-4 py-10">
+    <div className="grid-lines relative min-app-frame flex w-full items-center justify-center overflow-y-auto bg-background px-4 py-10">
       <div className="absolute right-4 top-4">
         <ThemeToggle />
       </div>

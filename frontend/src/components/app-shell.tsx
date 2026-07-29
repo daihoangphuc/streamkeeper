@@ -156,7 +156,7 @@ function MobileNav() {
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger
         aria-label="Mở menu điều hướng"
-        className="grid h-9 w-9 shrink-0 place-items-center rounded-md border border-border text-muted-foreground transition-colors hover:bg-accent hover:text-foreground lg:hidden"
+        className="touch-44 grid h-9 w-9 shrink-0 place-items-center rounded-md border border-border text-muted-foreground transition-colors hover:bg-accent hover:text-foreground lg:hidden"
       >
         <Menu className="h-4 w-4" />
       </SheetTrigger>
@@ -220,13 +220,13 @@ export function Topbar({
     // h-20 (80px) khớp vủi header sidebar. `shrink-0` là BẮT BUỘC: <main> là flex
     // column, thiếu nó thì header bị bóp lại còn ~36px ở những trang có nội dung
     // dài (Targets, Recordings) trong khi trang ngắn (Discovery) vẫn cao 80px.
-    <header className="sticky top-0 z-10 flex h-20 shrink-0 items-center gap-4 border-b border-border bg-background/80 px-5 backdrop-blur sm:px-8">
+    <header className="sticky top-0 z-10 flex min-h-20 shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-background/80 px-5 py-3 backdrop-blur sm:px-8 lg:h-20 lg:flex-nowrap lg:py-0">
       <MobileNav />
       <div className="min-w-0 flex-1">
         <h1 className="truncate text-xl font-semibold leading-tight tracking-tight">{title}</h1>
         {subtitle && <p className="mt-0.5 truncate text-xs text-muted-foreground">{subtitle}</p>}
       </div>
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2">
         {/* Nút sáng/tối đứng đầu, rồi mội đến action riêng của từng trang. */}
         <ThemeToggle />
         {actions}

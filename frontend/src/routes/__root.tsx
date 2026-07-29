@@ -19,7 +19,7 @@ import { getTheme } from "@/lib/theme";
 // Scripts, which only exist in an SSR build).
 function NotFoundComponent() {
   return (
-    <div className="flex min-h-screen items-center justify-center px-4">
+    <div className="min-app-frame flex items-center justify-center px-4">
       <div className="max-w-md text-center">
         <div className="mb-4 font-mono text-[11px] uppercase tracking-[0.3em] text-muted-foreground">
           signal lost
@@ -47,7 +47,7 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
   }, [error]);
 
   return (
-    <div className="flex min-h-screen items-center justify-center px-4">
+    <div className="min-app-frame flex items-center justify-center px-4">
       <div className="max-w-md text-center">
         <h1 className="text-xl font-semibold tracking-tight">Console error</h1>
         <p className="mt-2 text-sm text-muted-foreground">
@@ -122,7 +122,7 @@ function RootComponent() {
   if (!apiKey) {
     // Đang chuyển hướng sang /login: giữ một khung trống thay vì nháy nội dung 401.
     return (
-      <div className="grid min-h-screen place-items-center bg-background">
+      <div className="min-app-frame grid place-items-center bg-background">
         <div className="font-mono text-[11px] uppercase tracking-[0.3em] text-muted-foreground">
           checking session…
         </div>
@@ -132,7 +132,7 @@ function RootComponent() {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <div className="flex h-screen w-full overflow-hidden">
+      <div className="app-frame flex w-full overflow-hidden">
         <AppSidebar />
         <main className="flex min-w-0 flex-1 flex-col overflow-y-auto">
           <Outlet />

@@ -262,3 +262,46 @@
     opacity: 0.35;
   }
 }
+
+
+/* ------------------------------------------------------------------ *
+ * Responsive helpers (mobile-first). Desktop giữ nguyên: mọi rule dưới
+ * đây hoặc chỉ áp dụng dưới breakpoint lg, hoặc trùng giá trị desktop.
+ * ------------------------------------------------------------------ */
+
+/*
+ * Khung app full-height: 100dvh tránh bị thanh địa chỉ trình duyệt mobile
+ * che mất nội dung phía dưới; 100vh giữ làm fallback cho trình duyệt cũ.
+ */
+.app-frame {
+  height: 100vh;
+  height: 100dvh;
+}
+.min-app-frame {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+/*
+ * touch-expand: giữ nguyên hình dạng các nút icon nhỏ (24–32px) nhưng mở
+ * rộng vùng chạm thực tế ra ~44x44px bằng pseudo-element trong suốt.
+ */
+@utility touch-expand {
+  position: relative;
+  &::before {
+    content: "";
+    position: absolute;
+    inset: -12px;
+  }
+}
+
+/*
+ * touch-44: vùng chạm tối thiểu 44x44px dưới breakpoint lg (điện thoại và
+ * tablet); từ lg trở lên giữ nguyên kích thước desktop như trước.
+ */
+@utility touch-44 {
+  @media (max-width: 1023.98px) {
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+  }
+}

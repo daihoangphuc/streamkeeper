@@ -61,7 +61,13 @@ export const Route = createFileRoute("/recordings/")({
 
 const PAGE_SIZES = [12, 24, 48, 100] as const;
 const LIST_GRID =
-  "grid grid-cols-[28px_minmax(0,3fr)_120px_110px_110px_120px] items-center gap-4";
+  "grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1.5 lg:grid-cols-[28px_minmax(0,3fr)_120px_110px_110px_120px] lg:items-center lg:gap-4";
+// Dưới lg mỗi hàng là card xếp dọc: storage_key + target ở hàng đầu, 4 trường còn
+// lại xếp lưới 2 cột dạng "nhãn: giá trị". Đủ 6 cột như bản desktop, không ẩn gì.
+const LIST_CELL =
+  "col-start-2 flex items-center justify-between gap-3 lg:col-start-auto lg:block lg:min-w-0";
+const LIST_LABEL =
+  "font-mono text-[10px] uppercase tracking-wider text-muted-foreground lg:hidden";
 const ALL = "__all__";
 
 type Joined = {
@@ -239,14 +245,14 @@ function Recordings() {
               <button
                 onClick={() => setView("grid")}
                 aria-label="Grid view"
-                className={cn("grid h-8 w-8 place-items-center", view === "grid" && "bg-accent")}
+                className={cn("touch-44 grid h-8 w-8 place-items-center", view === "grid" && "bg-accent")}
               >
                 <Grid2X2 className="h-3.5 w-3.5" />
               </button>
               <button
                 onClick={() => setView("list")}
                 aria-label="List view"
-                className={cn("grid h-8 w-8 place-items-center", view === "list" && "bg-accent")}
+                className={cn("touch-44 grid h-8 w-8 place-items-center", view === "list" && "bg-accent")}
               >
                 <List className="h-3.5 w-3.5" />
               </button>
@@ -271,7 +277,7 @@ function Recordings() {
             />
           </div>
 
-          <div className="min-w-[180px]">
+          <div className="w-full min-w-[180px] sm:w-auto">
             <label className="mb-1 block font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
               target
             </label>
@@ -422,7 +428,7 @@ function Recordings() {
             <div
               className={cn(
                 LIST_GRID,
-                "border-b border-border px-5 py-2.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground",
+                "hidden border-b border-border px-5 py-2.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground lg:grid",
               )}
             >
               <span />
@@ -456,18 +462,30 @@ function Recordings() {
                           {row.target ? `@${row.target.username}` : "target không xác định"}
                         </div>
                       </Link>
-                      <span className="font-mono text-xs text-muted-foreground">
-                        {fmtDuration(row.recording.duration_seconds)}
-                      </span>
-                      <span className="font-mono text-xs text-muted-foreground">
-                        {fmtBytes(row.recording.file_size_bytes)}
-                      </span>
-                      <span className="font-mono text-xs text-muted-foreground">
-                        {row.recording.format}
-                      </span>
-                      <span className="font-mono text-xs text-muted-foreground">
-                        {fmtAgo(row.recording.created_at)}
-                      </span>
+                      <div className={LIST_CELL}>
+                        <span className={LIST_LABEL}>duration</span>
+                        <span className="font-mono text-xs text-muted-foreground">
+                          {fmtDuration(row.recording.duration_seconds)}
+                        </span>
+                      </div>
+                      <div className={LIST_CELL}>
+                        <span className={LIST_LABEL}>size</span>
+                        <span className="font-mono text-xs text-muted-foreground">
+                          {fmtBytes(row.recording.file_size_bytes)}
+                        </span>
+                      </div>
+                      <div className={LIST_CELL}>
+                        <span className={LIST_LABEL}>format</span>
+                        <span className="font-mono text-xs text-muted-foreground">
+                          {row.recording.format}
+                        </span>
+                      </div>
+                      <div className={LIST_CELL}>
+                        <span className={LIST_LABEL}>created</span>
+                        <span className="font-mono text-xs text-muted-foreground">
+                          {fmtAgo(row.recording.created_at)}
+                        </span>
+                      </div>
                     </div>
                     {progress ? <DeleteProgressBar progress={progress} className="mt-2" /> : null}
                   </div>
