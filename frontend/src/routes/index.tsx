@@ -33,6 +33,7 @@ export const Route = createFileRoute("/")({
 });
 
 const RECENT_LIMIT = 24;
+const TREND_DAYS = 14;
 
 type OverviewData = {
   targets: TargetOut[];
@@ -157,8 +158,45 @@ function Overview() {
           />
         </section>
 
+        {/* Hàng 2: biểu đồ nhịp lưu trữ theo ngày + phân bổ theo target.
+            Cả hai đều tính tại FE từ danh sách recordings đã tải — không có số đo nào
+            được bịa ra và không cần endpoint mới. */}
         <div className="grid gap-6 lg:grid-cols-3">
           <section className="panel lg:col-span-2">
+            <PanelHeader
+              eyebrow={`derived · ${TREND_DAYS} ngày`}
+              title="Nhịp lưu trữ theo ngày"
+              action={<TrendLegend />}
+            />
+            <div className="p-5">
+              {state.initialLoading ? (
+                <div className="h-56 animate-pulse rounded bg-surface-2" />
+              ) : (
+                <ArchiveTrend recordings={recordings} />
+              )}
+            </div>
+          </section>
+
+          <section className="panel">
+            <PanelHeader
+              eyebrow="derived"
+              title={`Dung lượng theo target (${recordings.length} bản ghi gần nhất)`}
+            />
+            <div className="space-y-3 p-5">
+              {state.initialLoading ? (
+                Array.from({ length: 4 }).map((_, i) => (
+                  <div key={i} className="h-8 animate-pulse rounded bg-surface-2" />
+                ))
+              ) : (
+                <ByTarget recordings={recordings} targetByRecording={targetByRecording} />
+              )}
+            </div>
+          </section>
+        </div>
+
+        {/* Hàng 3: ba cột đều nhau. */}
+        <div className="grid gap-6 lg:grid-cols-3">
+          <section className="panel">
             <PanelHeader
               eyebrow="live"
               title="Broadcasting now"
@@ -175,11 +213,11 @@ function Overview() {
                 ))}
               </div>
             ) : (
-              <div className="divide-y divide-border">
+              <div className="max-h-[420px] divide-y divide-border overflow-y-auto">
                 {liveTargets.map((t) => {
                   const sess = activeSessions.find((s) => s.target_id === t.id);
                   return (
-                    <div key={t.id} className="flex items-center gap-4 px-5 py-3.5">
+                    <div key={t.id} className="flex items-center gap-3 px-5 py-3.5">
                       <TargetAvatar
                         username={t.username}
                         displayName={t.display_name}
@@ -200,18 +238,10 @@ function Overview() {
                             : "chưa có session"}
                         </div>
                       </div>
-                      {sess ? (
-                        <div className="hidden text-right md:block">
-                          <div className="font-mono text-sm text-record">{sess.quality ?? "—"}</div>
-                          <div className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-                            {sess.status}
-                          </div>
-                        </div>
-                      ) : null}
                       <Link
                         to="/targets/$id"
                         params={{ id: t.id }}
-                        className="grid h-8 w-8 place-items-center rounded-md border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
+                        className="grid h-8 w-8 shrink-0 place-items-center rounded-md border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
                       >
                         <ChevronRight className="h-4 w-4" />
                       </Link>
@@ -225,6 +255,35 @@ function Overview() {
                 )}
               </div>
             )}
+          </section>
+
+          <section className="panel">
+            <PanelHeader eyebrow="rec" title="Active sessions" />
+            <div className="max-h-[420px] space-y-3 overflow-y-auto px-5 pb-5 pt-3">
+              {activeSessions.map((s) => {
+                const t = targets.find((x) => x.id === s.target_id);
+                return (
+                  <div key={s.id} className="panel-raised p-3">
+                    <div className="flex items-center gap-2">
+                      {t ? <PlatformDot platform={t.platform} /> : null}
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                        @{t?.username ?? "—"}
+                      </span>
+                      <StatusPill status={s.status} />
+                    </div>
+                    <div className="mt-2 flex items-baseline justify-between font-mono text-[11px] text-muted-foreground">
+                      <span>{s.quality ?? "—"}</span>
+                      <span>{s.started_at ? fmtAgo(s.started_at) : "—"}</span>
+                    </div>
+                  </div>
+                );
+              })}
+              {!state.initialLoading && activeSessions.length === 0 && (
+                <div className="py-8 text-center text-xs text-muted-foreground">
+                  No active sessions.
+                </div>
+              )}
+            </div>
           </section>
 
           <section className="panel">
@@ -304,55 +363,6 @@ function Overview() {
           </section>
         </div>
 
-        <div className="grid gap-6 lg:grid-cols-3">
-          {/* The old 14-day throughput chart came from invented data — no endpoint
-              provides it. This breakdown is derived from the loaded recordings. */}
-          <section className="panel lg:col-span-2">
-            <PanelHeader
-              eyebrow="derived"
-              title={`Dung lượng theo target (${recordings.length} bản ghi gần nhất)`}
-            />
-            <div className="space-y-3 p-5">
-              {state.initialLoading ? (
-                Array.from({ length: 4 }).map((_, i) => (
-                  <div key={i} className="h-8 animate-pulse rounded bg-surface-2" />
-                ))
-              ) : (
-                <ByTarget recordings={recordings} targetByRecording={targetByRecording} />
-              )}
-            </div>
-          </section>
-
-          <section className="panel">
-            <PanelHeader eyebrow="rec" title="Active sessions" />
-            <div className="space-y-3 px-5 pb-5 pt-3">
-              {activeSessions.map((s) => {
-                const t = targets.find((x) => x.id === s.target_id);
-                return (
-                  <div key={s.id} className="panel-raised p-3">
-                    <div className="flex items-center gap-2">
-                      {t ? <PlatformDot platform={t.platform} /> : null}
-                      <span className="min-w-0 flex-1 truncate text-sm font-medium">
-                        @{t?.username ?? "—"}
-                      </span>
-                      <StatusPill status={s.status} />
-                    </div>
-                    <div className="mt-2 flex items-baseline justify-between font-mono text-[11px] text-muted-foreground">
-                      <span>{s.quality ?? "—"}</span>
-                      <span>{s.started_at ? fmtAgo(s.started_at) : "—"}</span>
-                    </div>
-                  </div>
-                );
-              })}
-              {!state.initialLoading && activeSessions.length === 0 && (
-                <div className="py-8 text-center text-xs text-muted-foreground">
-                  No active sessions.
-                </div>
-              )}
-            </div>
-          </section>
-        </div>
-
         <section className="panel">
           <PanelHeader
             eyebrow="archive"
@@ -410,6 +420,219 @@ function Overview() {
         </section>
       </div>
     </>
+  );
+}
+
+/* ------------------------------------------------------------------ *
+ * Biểu đồ "Nhịp lưu trữ theo ngày"
+ *
+ * Dữ liệu hoàn toàn lấy từ GET /api/v1/recordings (created_at,
+ * file_size_bytes, duration_seconds) — không có endpoint thống kê nào nên
+ * mọi con số được tính lại ở FE. Cột = dung lượng/ngày, đường gấp khúc =
+ * số bản ghi/ngày (trục phụ), vẽ bằng SVG thuần để không thêm dependency.
+ * ------------------------------------------------------------------ */
+
+type DayBucket = {
+  key: string;
+  label: string;
+  weekday: string;
+  bytes: number;
+  count: number;
+  duration: number;
+};
+
+function dayKey(d: Date) {
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+function buildDailyBuckets(recordings: RecordingOut[], days: number): DayBucket[] {
+  const weekdays = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
+  const buckets = new Map<string, DayBucket>();
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  for (let i = days - 1; i >= 0; i -= 1) {
+    const d = new Date(today);
+    d.setDate(d.getDate() - i);
+    buckets.set(dayKey(d), {
+      key: dayKey(d),
+      label: `${d.getDate()}/${d.getMonth() + 1}`,
+      weekday: weekdays[d.getDay()],
+      bytes: 0,
+      count: 0,
+      duration: 0,
+    });
+  }
+
+  for (const r of recordings) {
+    if (!r.created_at) continue;
+    const at = new Date(r.created_at);
+    if (Number.isNaN(at.getTime())) continue;
+    at.setHours(0, 0, 0, 0);
+    const bucket = buckets.get(dayKey(at));
+    if (!bucket) continue; // bản ghi cũ hơn cửa sổ đang vẽ
+    bucket.bytes += r.file_size_bytes ?? 0;
+    bucket.count += 1;
+    bucket.duration += r.duration_seconds ?? 0;
+  }
+
+  return [...buckets.values()];
+}
+
+function TrendLegend() {
+  return (
+    <div className="flex items-center gap-3 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+      <span className="flex items-center gap-1.5">
+        <span className="h-2.5 w-2.5 rounded-sm bg-gradient-to-t from-primary/40 to-primary" />
+        dung lượng
+      </span>
+      <span className="flex items-center gap-1.5">
+        <span className="h-1.5 w-1.5 rounded-full bg-signal" />
+        số bản ghi
+      </span>
+    </div>
+  );
+}
+
+function ArchiveTrend({ recordings }: { recordings: RecordingOut[] }) {
+  const days = buildDailyBuckets(recordings, TREND_DAYS);
+  const maxBytes = Math.max(1, ...days.map((d) => d.bytes));
+  const maxCount = Math.max(1, ...days.map((d) => d.count));
+  const totalBytes = days.reduce((sum, d) => sum + d.bytes, 0);
+  const totalCount = days.reduce((sum, d) => sum + d.count, 0);
+  const totalDuration = days.reduce((sum, d) => sum + d.duration, 0);
+  const activeDays = days.filter((d) => d.count > 0).length;
+  const busiest = days.reduce((best, d) => (d.bytes > best.bytes ? d : best), days[0]);
+
+  if (totalCount === 0) {
+    return (
+      <div className="py-12 text-center text-xs text-muted-foreground">
+        Chưa có bản ghi nào trong {TREND_DAYS} ngày gần đây.
+      </div>
+    );
+  }
+
+  // Toạ độ đường gấp khúc "số bản ghi" trong hệ 100x100 (viewBox), rồi đặt
+  // overlay trên khung cột bằng preserveAspectRatio="none".
+  const points = days.map((d, i) => {
+    const x = days.length === 1 ? 50 : (i / (days.length - 1)) * 100;
+    const y = 100 - (d.count / maxCount) * 100;
+    return { x, y, day: d };
+  });
+  const linePath = points.map((p, i) => `${i === 0 ? "M" : "L"}${p.x},${p.y}`).join(" ");
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <TrendStat label="Tổng dung lượng" value={fmtBytes(totalBytes)} />
+        <TrendStat
+          label="Bản ghi"
+          value={`${totalCount}`}
+          note={`${activeDays} ngày có hoạt động`}
+        />
+        <TrendStat label="Tổng thời lượng" value={fmtDuration(totalDuration)} />
+        <TrendStat
+          label="Ngày cao nhất"
+          value={busiest.bytes > 0 ? busiest.label : "—"}
+          note={busiest.bytes > 0 ? fmtBytes(busiest.bytes) : undefined}
+        />
+      </div>
+
+      <div className="relative pl-14">
+        {/* Nhãn trục dung lượng */}
+        <div className="absolute left-0 top-0 flex h-44 w-12 flex-col justify-between text-right font-mono text-[10px] text-muted-foreground">
+          <span>{fmtBytes(maxBytes)}</span>
+          <span>{fmtBytes(maxBytes / 2)}</span>
+          <span>0</span>
+        </div>
+
+        <div className="relative h-44">
+          {/* Lưới ngang */}
+          <div className="pointer-events-none absolute inset-0 flex flex-col justify-between">
+            <span className="h-px w-full bg-border/70" />
+            <span className="h-px w-full bg-border/40" />
+            <span className="h-px w-full bg-border/70" />
+          </div>
+
+          {/* Cột dung lượng */}
+          <div className="absolute inset-0 flex items-end gap-1.5">
+            {days.map((d) => {
+              const pct = d.bytes > 0 ? Math.max(2, (d.bytes / maxBytes) * 100) : 0;
+              return (
+                <div
+                  key={d.key}
+                  className="group relative flex h-full flex-1 items-end"
+                  title={`${d.weekday} ${d.label} — ${fmtBytes(d.bytes)} · ${d.count} bản ghi · ${fmtDuration(d.duration)}`}
+                >
+                  {d.bytes > 0 ? (
+                    <div
+                      className="w-full rounded-t bg-gradient-to-t from-primary/30 to-primary transition-opacity group-hover:opacity-80"
+                      style={{ height: `${pct}%` }}
+                    />
+                  ) : (
+                    <div className="h-px w-full bg-border" />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Đường số bản ghi (trục phụ) */}
+          <svg
+            className="pointer-events-none absolute inset-0 h-full w-full"
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            aria-hidden
+          >
+            <path
+              d={linePath}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={0.6}
+              className="text-signal"
+              vectorEffect="non-scaling-stroke"
+            />
+          </svg>
+          <div className="pointer-events-none absolute inset-0">
+            {points.map((p) => (
+              <span
+                key={p.day.key}
+                className="absolute h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-signal"
+                style={{ left: `${p.x}%`, top: `${p.y}%` }}
+              />
+            ))}
+          </div>
+        </div>
+
+        {/* Nhãn ngày */}
+        <div className="mt-2 flex gap-1.5">
+          {days.map((d, i) => (
+            <div
+              key={d.key}
+              className="flex-1 text-center font-mono text-[9px] leading-tight text-muted-foreground"
+            >
+              <div className={i % 2 === 0 ? "" : "opacity-0 sm:opacity-100"}>{d.label}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <p className="font-mono text-[10px] text-muted-foreground">
+        Tính từ {recordings.length} bản ghi gần nhất · trục phợi tối đa {maxCount} bản ghi/ngày
+      </p>
+    </div>
+  );
+}
+
+function TrendStat({ label, value, note }: { label: string; value: string; note?: string }) {
+  return (
+    <div className="panel-raised p-3">
+      <div className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+        {label}
+      </div>
+      <div className="mt-1 text-lg font-semibold tabular-nums tracking-tight">{value}</div>
+      {note ? <div className="text-[10px] text-muted-foreground">{note}</div> : null}
+    </div>
   );
 }
 
@@ -505,12 +728,12 @@ function PanelHeader({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex items-center justify-between border-b border-border px-5 py-3">
-      <div>
+    <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-3">
+      <div className="min-w-0">
         <div className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
           {eyebrow}
         </div>
-        <div className="text-sm font-semibold">{title}</div>
+        <div className="truncate text-sm font-semibold">{title}</div>
       </div>
       {action}
     </div>

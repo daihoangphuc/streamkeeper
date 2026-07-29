@@ -25,7 +25,7 @@ const nav = [
   { to: "/settings", label: "Settings", icon: Settings },
 ] as const;
 
-/** Trạng thái thu gọn sidebar được nhớ giữa các lần tải trang. */
+/** Trạng thái thu gọn sidebar được nhỡ giữa các lần tải trang. */
 const SIDEBAR_KEY = "streamkeeper.sidebar_collapsed";
 
 function readCollapsed(): boolean {
@@ -46,7 +46,7 @@ export function AppSidebar() {
       try {
         window.localStorage.setItem(SIDEBAR_KEY, next ? "1" : "0");
       } catch {
-        /* localStorage bị chặn: vẫn đổi được, chỉ không nhớ. */
+        /* localStorage bị chặn: vẫn đổi được, chỉ không nhỡ. */
       }
       return next;
     });
@@ -109,11 +109,12 @@ export function AppSidebar() {
         })}
       </nav>
 
-      {/* Chân sidebar: thu gọn/mở rộng + đăng xuất (trước đây logout nằm trên topbar). */}
+      {/* Chân sidebar: thu gọn/mở rộng + đăng xuất (trước đây logout nằm trên topbar).
+          Khi thu gọn, xếp dọc ngược lại để nút logout nằm TRÊN nút thu gọn. */}
       <div
         className={cn(
           "flex shrink-0 items-center gap-2 border-t border-sidebar-border p-3",
-          collapsed ? "flex-col" : "",
+          collapsed ? "flex-col-reverse" : "",
         )}
       >
         <button
@@ -216,7 +217,7 @@ export function Topbar({
   actions?: React.ReactNode;
 }) {
   return (
-    // h-20 (80px) khớp với header sidebar. `shrink-0` là BẮT BUỘC: <main> là flex
+    // h-20 (80px) khớp vủi header sidebar. `shrink-0` là BẮT BUỘC: <main> là flex
     // column, thiếu nó thì header bị bóp lại còn ~36px ở những trang có nội dung
     // dài (Targets, Recordings) trong khi trang ngắn (Discovery) vẫn cao 80px.
     <header className="sticky top-0 z-10 flex h-20 shrink-0 items-center gap-4 border-b border-border bg-background/80 px-5 backdrop-blur sm:px-8">
@@ -226,7 +227,7 @@ export function Topbar({
         {subtitle && <p className="mt-0.5 truncate text-xs text-muted-foreground">{subtitle}</p>}
       </div>
       <div className="flex shrink-0 items-center gap-2">
-        {/* Nút sáng/tối đứng đầu, rồi mới đến action riêng của từng trang. */}
+        {/* Nút sáng/tối đứng đầu, rồi mội đến action riêng của từng trang. */}
         <ThemeToggle />
         {actions}
       </div>
