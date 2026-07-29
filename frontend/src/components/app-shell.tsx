@@ -1,9 +1,20 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { Activity, Radio, Film, Compass, Webhook, Settings, Signal, Menu } from "lucide-react";
+import {
+  Activity,
+  Radio,
+  Film,
+  Compass,
+  Webhook,
+  Settings,
+  Signal,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import { UserMenu } from "@/components/user-menu";
+import { SidebarLogout, ThemeToggle } from "@/components/user-menu";
 
 const nav = [
   { to: "/", label: "Overview", icon: Activity },
@@ -14,24 +25,60 @@ const nav = [
   { to: "/settings", label: "Settings", icon: Settings },
 ] as const;
 
+/** Trạng thái thu gọn sidebar được nhớ giữa các lần tải trang. */
+const SIDEBAR_KEY = "streamkeeper.sidebar_collapsed";
+
+function readCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(SIDEBAR_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 export function AppSidebar() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const [collapsed, setCollapsed] = useState(readCollapsed);
+
+  function toggleCollapsed() {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SIDEBAR_KEY, next ? "1" : "0");
+      } catch {
+        /* localStorage bị chặn: vẫn đổi được, chỉ không nhớ. */
+      }
+      return next;
+    });
+  }
 
   return (
-    <aside className="hidden h-full w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar lg:flex">
-      <div className="flex h-20 shrink-0 items-center gap-2.5 border-b border-sidebar-border px-5">
-        <div className="relative grid h-8 w-8 place-items-center rounded-md bg-live text-live-foreground">
+    <aside
+      className={cn(
+        "hidden h-full shrink-0 flex-col border-r border-sidebar-border bg-sidebar transition-[width] duration-200 lg:flex",
+        collapsed ? "w-16" : "w-60",
+      )}
+    >
+      <div
+        className={cn(
+          "flex h-20 shrink-0 items-center gap-2.5 border-b border-sidebar-border",
+          collapsed ? "justify-center px-0" : "px-5",
+        )}
+      >
+        <div className="relative grid h-8 w-8 shrink-0 place-items-center rounded-md bg-live text-live-foreground">
           <Signal className="h-4 w-4" />
           <span className="pulse-live absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-live" />
         </div>
-        <div className="leading-tight">
-          <div className="text-sm font-bold tracking-tight text-sidebar-foreground">
-            StreamKeeper
+        {!collapsed && (
+          <div className="leading-tight">
+            <div className="text-sm font-bold tracking-tight text-sidebar-foreground">
+              StreamKeeper
+            </div>
+            <div className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+              broadcast console
+            </div>
           </div>
-          <div className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-            broadcast console
-          </div>
-        </div>
+        )}
       </div>
 
       <nav className="flex-1 space-y-0.5 overflow-y-auto p-3">
@@ -41,20 +88,54 @@ export function AppSidebar() {
             <Link
               key={to}
               to={to}
+              title={collapsed ? label : undefined}
               className={cn(
-                "flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors",
+                "flex items-center gap-3 rounded-md py-2 text-sm transition-colors",
+                collapsed ? "justify-center px-0" : "px-3",
                 active
                   ? "bg-sidebar-accent text-sidebar-accent-foreground"
                   : "text-sidebar-foreground/70 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
               )}
             >
-              <Icon className={cn("h-4 w-4", active ? "text-primary" : "")} />
-              <span className="flex-1">{label}</span>
-              {active && <span className="h-1.5 w-1.5 rounded-full bg-primary" />}
+              <Icon className={cn("h-4 w-4 shrink-0", active ? "text-primary" : "")} />
+              {!collapsed && (
+                <>
+                  <span className="flex-1">{label}</span>
+                  {active && <span className="h-1.5 w-1.5 rounded-full bg-primary" />}
+                </>
+              )}
             </Link>
           );
         })}
       </nav>
+
+      {/* Chân sidebar: thu gọn/mở rộng + đăng xuất (trước đây logout nằm trên topbar). */}
+      <div
+        className={cn(
+          "flex shrink-0 items-center gap-2 border-t border-sidebar-border p-3",
+          collapsed ? "flex-col" : "",
+        )}
+      >
+        <button
+          type="button"
+          onClick={toggleCollapsed}
+          aria-label={collapsed ? "Mở rộng sidebar" : "Thu gọn sidebar"}
+          title={collapsed ? "Mở rộng sidebar" : "Thu gọn sidebar"}
+          className="grid h-9 w-9 shrink-0 place-items-center rounded-md border border-sidebar-border text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground"
+        >
+          {collapsed ? (
+            <PanelLeftOpen className="h-4 w-4" />
+          ) : (
+            <PanelLeftClose className="h-4 w-4" />
+          )}
+        </button>
+        {!collapsed && (
+          <span className="flex-1 truncate font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+            session
+          </span>
+        )}
+        <SidebarLogout />
+      </div>
     </aside>
   );
 }
@@ -78,9 +159,9 @@ function MobileNav() {
       >
         <Menu className="h-4 w-4" />
       </SheetTrigger>
-      <SheetContent side="left" className="w-64 border-sidebar-border bg-sidebar p-0">
+      <SheetContent side="left" className="flex w-64 flex-col border-sidebar-border bg-sidebar p-0">
         <SheetTitle className="sr-only">Điều hướng StreamKeeper</SheetTitle>
-        <div className="flex h-20 items-center gap-2.5 border-b border-sidebar-border px-5">
+        <div className="flex h-20 shrink-0 items-center gap-2.5 border-b border-sidebar-border px-5">
           <div className="relative grid h-8 w-8 place-items-center rounded-md bg-live text-live-foreground">
             <Signal className="h-4 w-4" />
           </div>
@@ -93,7 +174,7 @@ function MobileNav() {
             </div>
           </div>
         </div>
-        <nav className="space-y-0.5 p-3">
+        <nav className="flex-1 space-y-0.5 overflow-y-auto p-3">
           {nav.map(({ to, label, icon: Icon }) => {
             const active = to === "/" ? pathname === "/" : pathname.startsWith(to);
             return (
@@ -113,6 +194,13 @@ function MobileNav() {
             );
           })}
         </nav>
+        {/* Trên mobile topbar không còn logout nữa nên để ở đây. */}
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-sidebar-border p-3">
+          <span className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+            session
+          </span>
+          <SidebarLogout />
+        </div>
       </SheetContent>
     </Sheet>
   );
@@ -128,17 +216,19 @@ export function Topbar({
   actions?: React.ReactNode;
 }) {
   return (
-    // h-20 (80px) khớp với header sidebar, cho các nút/badge bên trong thoáng hơn.
-    <header className="sticky top-0 z-10 flex h-20 items-center gap-4 border-b border-border bg-background/80 px-5 backdrop-blur sm:px-8">
+    // h-20 (80px) khớp với header sidebar. `shrink-0` là BẮT BUỘC: <main> là flex
+    // column, thiếu nó thì header bị bóp lại còn ~36px ở những trang có nội dung
+    // dài (Targets, Recordings) trong khi trang ngắn (Discovery) vẫn cao 80px.
+    <header className="sticky top-0 z-10 flex h-20 shrink-0 items-center gap-4 border-b border-border bg-background/80 px-5 backdrop-blur sm:px-8">
       <MobileNav />
       <div className="min-w-0 flex-1">
         <h1 className="truncate text-xl font-semibold leading-tight tracking-tight">{title}</h1>
         {subtitle && <p className="mt-0.5 truncate text-xs text-muted-foreground">{subtitle}</p>}
       </div>
       <div className="flex shrink-0 items-center gap-2">
+        {/* Nút sáng/tối đứng đầu, rồi mới đến action riêng của từng trang. */}
+        <ThemeToggle />
         {actions}
-        {/* Logout + toggle sáng/tối: trước đây UserMenu chưa được render ở đâu cả. */}
-        <UserMenu />
       </div>
     </header>
   );
