@@ -2,14 +2,14 @@ import { Link, useRouterState } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Activity, Radio, Film, Compass, Webhook, Settings, Signal, Menu } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { HealthSidebarCard } from "@/components/health-status";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { UserMenu } from "@/components/user-menu";
 
 const nav = [
   { to: "/", label: "Overview", icon: Activity },
+  { to: "/discovery", label: "Discovery", icon: Compass },
   { to: "/targets", label: "Targets", icon: Radio },
   { to: "/recordings", label: "Recordings", icon: Film },
-  { to: "/discovery", label: "Discovery", icon: Compass },
   { to: "/webhooks", label: "Webhooks", icon: Webhook },
   { to: "/settings", label: "Settings", icon: Settings },
 ] as const;
@@ -18,8 +18,8 @@ export function AppSidebar() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
 
   return (
-    <aside className="hidden w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar lg:flex">
-      <div className="flex h-16 items-center gap-2.5 border-b border-sidebar-border px-5">
+    <aside className="hidden h-full w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar lg:flex">
+      <div className="flex h-20 shrink-0 items-center gap-2.5 border-b border-sidebar-border px-5">
         <div className="relative grid h-8 w-8 place-items-center rounded-md bg-live text-live-foreground">
           <Signal className="h-4 w-4" />
           <span className="pulse-live absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-live" />
@@ -34,7 +34,7 @@ export function AppSidebar() {
         </div>
       </div>
 
-      <nav className="flex-1 space-y-0.5 p-3">
+      <nav className="flex-1 space-y-0.5 overflow-y-auto p-3">
         {nav.map(({ to, label, icon: Icon }) => {
           const active = to === "/" ? pathname === "/" : pathname.startsWith(to);
           return (
@@ -55,13 +55,6 @@ export function AppSidebar() {
           );
         })}
       </nav>
-
-      <div className="border-t border-sidebar-border p-4">
-        {/* Real data from GET /healthz, /readyz, /metrics (doc §5).
-            The previous hardcoded "124.6 GB of 200 GB" figures had no documented
-            source and were removed rather than guessed. */}
-        <HealthSidebarCard />
-      </div>
     </aside>
   );
 }
@@ -87,7 +80,7 @@ function MobileNav() {
       </SheetTrigger>
       <SheetContent side="left" className="w-64 border-sidebar-border bg-sidebar p-0">
         <SheetTitle className="sr-only">Điều hướng StreamKeeper</SheetTitle>
-        <div className="flex h-16 items-center gap-2.5 border-b border-sidebar-border px-5">
+        <div className="flex h-20 items-center gap-2.5 border-b border-sidebar-border px-5">
           <div className="relative grid h-8 w-8 place-items-center rounded-md bg-live text-live-foreground">
             <Signal className="h-4 w-4" />
           </div>
@@ -120,9 +113,6 @@ function MobileNav() {
             );
           })}
         </nav>
-        <div className="border-t border-sidebar-border p-4">
-          <HealthSidebarCard />
-        </div>
       </SheetContent>
     </Sheet>
   );
@@ -138,13 +128,18 @@ export function Topbar({
   actions?: React.ReactNode;
 }) {
   return (
-    <header className="sticky top-0 z-10 flex h-16 items-center gap-3 border-b border-border bg-background/80 px-4 backdrop-blur sm:px-6">
+    // h-20 (80px) khớp với header sidebar, cho các nút/badge bên trong thoáng hơn.
+    <header className="sticky top-0 z-10 flex h-20 items-center gap-4 border-b border-border bg-background/80 px-5 backdrop-blur sm:px-8">
       <MobileNav />
       <div className="min-w-0 flex-1">
-        <h1 className="truncate text-lg font-semibold tracking-tight">{title}</h1>
-        {subtitle && <p className="truncate text-xs text-muted-foreground">{subtitle}</p>}
+        <h1 className="truncate text-xl font-semibold leading-tight tracking-tight">{title}</h1>
+        {subtitle && <p className="mt-0.5 truncate text-xs text-muted-foreground">{subtitle}</p>}
       </div>
-      <div className="flex shrink-0 items-center gap-2">{actions}</div>
+      <div className="flex shrink-0 items-center gap-2">
+        {actions}
+        {/* Logout + toggle sáng/tối: trước đây UserMenu chưa được render ở đâu cả. */}
+        <UserMenu />
+      </div>
     </header>
   );
 }

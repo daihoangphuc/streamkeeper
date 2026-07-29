@@ -3,9 +3,6 @@ import { useCallback, useState, useSyncExternalStore } from "react";
 import {
   Key,
   Server,
-  HardDrive,
-  Globe2,
-  Bell,
   Loader2,
   CheckCircle2,
   AlertTriangle,
@@ -69,116 +66,46 @@ function Settings() {
           <MockApiPanel />
         </Section>
 
-        <Section eyebrow="storage" title="Storage backend" icon={<HardDrive className="h-4 w-4" />}>
-          <div className="grid gap-3 sm:grid-cols-3">
+        {/*
+          Truoc day o day co 4 khoi "Storage backend", "Defaults", "Language",
+          "Notifications" voi defaultValue/defaultChecked va KHONG co onChange,
+          khong goi API nao (backend khong he co router /settings). Bam vao chi
+          doi state cua DOM roi mat khi reload => hang trung bay. Da thay bang
+          panel chi-doc noi ro cac gia tri nay den tu env cua container.
+        */}
+        <Section
+          eyebrow="config"
+          title="Runtime configuration (chi doc)"
+          icon={<Server className="h-4 w-4" />}
+        >
+          <p className="text-xs text-muted-foreground">
+            Storage backend, chat luong mac dinh, chu ky kiem tra, ngon ngu va thong bao duoc cau
+            hinh bang bien moi truong cua backend, khong sua duoc tu UI. Doi gia tri trong{" "}
+            <span className="font-mono">docker/.env</span> roi chay lai{" "}
+            <span className="font-mono">docker compose up -d</span>.
+          </p>
+          <div className="mt-4 overflow-hidden rounded-md border border-border">
             {[
-              {
-                id: "local",
-                label: "Local disk",
-                desc: "Fastest. Playback & export supported.",
-                active: true,
-              },
-              {
-                id: "s3",
-                label: "S3-compatible",
-                desc: "AWS · R2 · MinIO. Signed URLs.",
-                active: false,
-              },
-              { id: "tg", label: "Telegram", desc: "Private channel offload.", active: false },
-            ].map((s) => (
-              <label
-                key={s.id}
-                className={`cursor-pointer rounded-md border p-3 transition ${s.active ? "border-primary bg-primary/5" : "border-border bg-surface-2/40 hover:border-primary/40"}`}
+              ["STORAGE_BACKEND", "local | s3 | telegram"],
+              ["LOCAL_STORAGE_PATH", "duong dan luu file khi dung local disk"],
+              ["DEFAULT_QUALITY", "source | 1080p | 720p"],
+              ["DEFAULT_CHECK_INTERVAL_SECONDS", "5 - 3600"],
+              ["DEFAULT_LANGUAGE", "vi | en (hoac ?lang= / Accept-Language)"],
+              ["WEBHOOK_* / webhooks", "thong bao live/completed/failed cau hinh o trang Webhooks"],
+            ].map(([name, hint]) => (
+              <div
+                key={name}
+                className="flex flex-col gap-1 border-t border-border px-4 py-2.5 first:border-t-0 sm:flex-row sm:items-center sm:justify-between"
               >
-                <div className="flex items-center justify-between">
-                  <span className="font-medium">{s.label}</span>
-                  <input
-                    type="radio"
-                    name="storage"
-                    defaultChecked={s.active}
-                    className="accent-primary"
-                  />
-                </div>
-                <div className="mt-1 text-xs text-muted-foreground">{s.desc}</div>
-              </label>
+                <span className="font-mono text-[11px]">{name}</span>
+                <span className="text-[11px] text-muted-foreground">{hint}</span>
+              </div>
             ))}
           </div>
-          <div className="mt-4 space-y-2">
-            <Label>Local path</Label>
-            <Input
-              defaultValue="/var/lib/streamkeeper/recordings"
-              className="font-mono bg-surface"
-            />
-          </div>
-        </Section>
-
-        <Section eyebrow="poller" title="Defaults" icon={<Server className="h-4 w-4" />}>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label>Default quality</Label>
-              <Select defaultValue="source">
-                <SelectTrigger className="bg-surface">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="source">source</SelectItem>
-                  <SelectItem value="1080p">1080p</SelectItem>
-                  <SelectItem value="720p">720p</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label>Default check interval</Label>
-              <Select defaultValue="60">
-                <SelectTrigger className="bg-surface">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="30">30s</SelectItem>
-                  <SelectItem value="60">60s</SelectItem>
-                  <SelectItem value="120">2m</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-        </Section>
-
-        <Section eyebrow="i18n" title="Language" icon={<Globe2 className="h-4 w-4" />}>
-          <Select defaultValue="vi">
-            <SelectTrigger className="w-full sm:w-[240px] bg-surface">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="vi">Tiếng Việt</SelectItem>
-              <SelectItem value="en">English</SelectItem>
-            </SelectContent>
-          </Select>
-          <p className="mt-2 text-xs text-muted-foreground">
-            Sent via <span className="font-mono">?lang</span> query or{" "}
-            <span className="font-mono">Accept-Language</span> header.
+          <p className="mt-3 text-[11px] text-muted-foreground">
+            Thong bao khi target len live / ghi hinh xong / ghi hinh loi da hoat dong that su qua
+            webhook - dat endpoint o trang Webhooks.
           </p>
-        </Section>
-
-        <Section eyebrow="notify" title="Notifications" icon={<Bell className="h-4 w-4" />}>
-          {[
-            {
-              label: "Target went live",
-              desc: "Push an event when any tracked creator starts broadcasting",
-            },
-            { label: "Recording completed", desc: "Notify me when postprocess finishes" },
-            { label: "Recording failed", desc: "Notify me when a session errors out" },
-          ].map((row, i) => (
-            <div
-              key={row.label}
-              className="flex items-center justify-between border-t border-border py-3 first:border-t-0 first:pt-0"
-            >
-              <div>
-                <div className="text-sm font-medium">{row.label}</div>
-                <div className="text-xs text-muted-foreground">{row.desc}</div>
-              </div>
-              <Switch defaultChecked={i < 2} />
-            </div>
-          ))}
         </Section>
       </div>
     </>

@@ -62,6 +62,13 @@ class TelegramClient:
         self._upload_interval = self._min_upload_interval
         self._ok_streak = 0
 
+        # deleteMessages method support state.
+        # NOTE: these MUST stay in __init__. A previous edit accidentally left
+        # them indented inside _note_upload_ok(), so every fresh client raised
+        # AttributeError: '_delete_messages_supported' on the first delete.
+        self._delete_messages_supported = True
+        self._delete_messages_warned = False
+
     # --- adaptive pacing helpers ------------------------------------------
     _MAX_UPLOAD_INTERVAL = 5.0
 
@@ -81,10 +88,6 @@ class TelegramClient:
             self._ok_streak = 0
             self._upload_interval = max(self._min_upload_interval, self._upload_interval * 0.7)
             log.info("telegram.pace_relaxed", interval=round(self._upload_interval, 2))
-
-        # deleteMessages method support state
-        self._delete_messages_supported = True
-        self._delete_messages_warned = False
 
     def _mask(self, val: str) -> str:
         if not val:

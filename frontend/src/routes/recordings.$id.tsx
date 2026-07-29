@@ -1,6 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
-import { ArrowLeft, Download, FileVideo, Loader2, Play, Trash2 } from "lucide-react";
+import { ArrowLeft, Download, FileVideo, Loader2, Trash2 } from "lucide-react";
 import { Topbar } from "@/components/app-shell";
 import { PlatformDot, StatusPill } from "@/components/badges";
 import { toast } from "sonner";
@@ -144,15 +144,11 @@ function RecordingDetail() {
         subtitle={`${recording.format} · ${recording.storage_tier} · ${recording.id}`}
         actions={
           <div className="flex items-center gap-2">
-            <Button size="sm" variant="outline" asChild>
-              <a
-                href={recordingsRepository.urls.playback(recording.id)}
-                target="_blank"
-                rel="noreferrer"
-              >
-                <Play className="h-3.5 w-3.5" /> Playback
-              </a>
-            </Button>
+            {/* Removed: a raw <a href="/api/v1/recordings/{id}/playback"> button.
+                A plain browser navigation cannot send the X-API-Key header, so it
+                always answered {"detail":"Invalid or missing API key."}. Playback
+                happens in <RecordingPlayer/> below, which fetches the signed URL
+                through the authenticated api-client. */}
             {segmented ? (
               <Button size="sm" variant="outline" onClick={startExport} disabled={busy !== null}>
                 {busy === "export" ? (

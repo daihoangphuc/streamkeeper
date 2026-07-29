@@ -184,94 +184,94 @@ function TargetRow({ target, onChanged }: { target: TargetOut; onChanged: () => 
   return (
     <div className="px-5 py-3 transition hover:bg-surface-2/40">
       <div className={GRID}>
-      <ConfirmDialog
-        open={confirmOpen}
-        onOpenChange={setConfirmOpen}
-        title={`Xoá target @${target.username}?`}
-        description="Session đang chạy sẽ bị dừng và các bản ghi liên quan sẽ được đưa vào hàng đợi xoá. Thao tác không hoàn tác được."
-        confirmLabel="Xoá target"
-        destructive
-        loading={busy === "delete"}
-        onConfirm={() => void remove()}
-      />
-      <div className="flex min-w-0 items-center gap-3">
-        {/* TargetOut nay da co avatar_url / display_name (backend lay tu adapter
-            discovery khi tao target), nen dung anh that thay vi monogram. */}
-        <TargetAvatar
-          username={target.username}
-          displayName={target.display_name}
-          avatarUrl={target.avatar_url}
-          live={live}
-          size={36}
+        <ConfirmDialog
+          open={confirmOpen}
+          onOpenChange={setConfirmOpen}
+          title={`Xoá target @${target.username}?`}
+          description="Session đang chạy sẽ bị dừng và các bản ghi liên quan sẽ được đưa vào hàng đợi xoá. Thao tác không hoàn tác được."
+          confirmLabel="Xoá target"
+          destructive
+          loading={busy === "delete"}
+          onConfirm={() => void remove()}
         />
-        <div className="min-w-0">
-          <Link
-            to="/targets/$id"
-            params={{ id: target.id }}
-            className="truncate text-sm font-medium hover:text-primary"
-          >
-            {target.display_name ? (
-              <>
-                {target.display_name}{" "}
-                <span className="font-mono text-[11px] text-muted-foreground">
-                  @{target.username}
-                </span>
-              </>
-            ) : (
-              <>@{target.username}</>
-            )}
-          </Link>
-          <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
-            <PlatformDot platform={target.platform} />
-            <LiveBadge live={live} />
-          </div>
-          {error ? (
-            <div className="mt-1 text-[11px] text-destructive">
-              {describeApiError(error).message}
+        <div className="flex min-w-0 items-center gap-3">
+          {/* TargetOut nay da co avatar_url / display_name (backend lay tu adapter
+            discovery khi tao target), nen dung anh that thay vi monogram. */}
+          <TargetAvatar
+            username={target.username}
+            displayName={target.display_name}
+            avatarUrl={target.avatar_url}
+            live={live}
+            size={36}
+          />
+          <div className="min-w-0">
+            <Link
+              to="/targets/$id"
+              params={{ id: target.id }}
+              className="truncate text-sm font-medium hover:text-primary"
+            >
+              {target.display_name ? (
+                <>
+                  {target.display_name}{" "}
+                  <span className="font-mono text-[11px] text-muted-foreground">
+                    @{target.username}
+                  </span>
+                </>
+              ) : (
+                <>@{target.username}</>
+              )}
+            </Link>
+            <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
+              <PlatformDot platform={target.platform} />
+              <LiveBadge live={live} />
             </div>
-          ) : null}
+            {error ? (
+              <div className="mt-1 text-[11px] text-destructive">
+                {describeApiError(error).message}
+              </div>
+            ) : null}
+          </div>
         </div>
-      </div>
 
-      <StatusPill status={target.status} />
-      <span className="font-mono text-xs text-muted-foreground">{target.quality_pref}</span>
-      <span className="font-mono text-xs text-muted-foreground">
-        {target.check_interval_seconds}s
-      </span>
-      <span className="truncate font-mono text-xs text-muted-foreground">
-        {target.last_checked_at ? fmtAgo(target.last_checked_at) : "—"}
-      </span>
+        <StatusPill status={target.status} />
+        <span className="font-mono text-xs text-muted-foreground">{target.quality_pref}</span>
+        <span className="font-mono text-xs text-muted-foreground">
+          {target.check_interval_seconds}s
+        </span>
+        <span className="truncate font-mono text-xs text-muted-foreground">
+          {target.last_checked_at ? fmtAgo(target.last_checked_at) : "—"}
+        </span>
 
-      <div className="flex items-center justify-end gap-1.5">
-        {/* PATCH /targets/{id} with {enabled} is the only documented pause/resume.
+        <div className="flex items-center justify-end gap-1.5">
+          {/* PATCH /targets/{id} with {enabled} is the only documented pause/resume.
             The old "Force check" button had no endpoint behind it and is gone. */}
-        <button
-          onClick={toggleEnabled}
-          disabled={busy !== null}
-          aria-label={paused ? "Resume target" : "Pause target"}
-          className="grid h-7 w-7 place-items-center rounded border border-border text-muted-foreground transition hover:bg-accent hover:text-foreground disabled:opacity-50"
-        >
-          {busy === "toggle" ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : paused ? (
-            <Play className="h-3.5 w-3.5" />
-          ) : (
-            <Pause className="h-3.5 w-3.5" />
-          )}
-        </button>
-        <button
-          onClick={() => setConfirmOpen(true)}
-          disabled={busy !== null}
-          aria-label="Delete target"
-          className="grid h-7 w-7 place-items-center rounded border border-border text-muted-foreground transition hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
-        >
-          {busy === "delete" ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <Trash2 className="h-3.5 w-3.5" />
-          )}
-        </button>
-      </div>
+          <button
+            onClick={toggleEnabled}
+            disabled={busy !== null}
+            aria-label={paused ? "Resume target" : "Pause target"}
+            className="grid h-7 w-7 place-items-center rounded border border-border text-muted-foreground transition hover:bg-accent hover:text-foreground disabled:opacity-50"
+          >
+            {busy === "toggle" ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : paused ? (
+              <Play className="h-3.5 w-3.5" />
+            ) : (
+              <Pause className="h-3.5 w-3.5" />
+            )}
+          </button>
+          <button
+            onClick={() => setConfirmOpen(true)}
+            disabled={busy !== null}
+            aria-label="Delete target"
+            className="grid h-7 w-7 place-items-center rounded border border-border text-muted-foreground transition hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
+          >
+            {busy === "delete" ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Trash2 className="h-3.5 w-3.5" />
+            )}
+          </button>
+        </div>
       </div>
 
       {/* Sau khi bam Stop, backend phat SSE `session.upload_progress`; truoc day
@@ -379,10 +379,19 @@ function AddTargetDialog({
             </Select>
           </div>
           <div className="space-y-1.5">
-            <Label>Username</Label>
+            <Label htmlFor="add-target-username">Username</Label>
             <Input
+              id="add-target-username"
+              // Radix Dialog moves focus to the content on open; autoFocus on the
+              // field makes the caret land in Username straight away.
+              autoFocus
+              autoComplete="off"
+              spellCheck={false}
               value={username}
               onChange={(e) => setUsername(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && username.trim() && !submitting) void submit();
+              }}
               placeholder="luna.streams"
               className="font-mono"
             />
@@ -414,6 +423,8 @@ function AddTargetDialog({
                   <SelectItem value={String(API_LIMITS.checkIntervalSeconds.min)}>
                     {API_LIMITS.checkIntervalSeconds.min}s (tối thiểu)
                   </SelectItem>
+                  <SelectItem value="10">10s</SelectItem>
+                  <SelectItem value="30">30s</SelectItem>
                   <SelectItem value="60">60s</SelectItem>
                   <SelectItem value="300">5 phút</SelectItem>
                   <SelectItem value="900">15 phút</SelectItem>
