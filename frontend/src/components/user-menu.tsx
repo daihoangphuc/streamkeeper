@@ -1,11 +1,31 @@
 import { useState, useSyncExternalStore } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { LogOut, Moon, Sun } from "lucide-react";
+import { Languages, LogOut, Moon, Sun } from "lucide-react";
 import { toast } from "sonner";
 import { clearApiKey } from "@/lib/api-key-store";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { themeStore, toggleTheme } from "@/lib/theme";
+import { getLang, setLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+
+/** Nút đổi ngôn ngữ VI/EN cho console (persist localStorage). */
+export function LangToggle({ className }: { className?: string }) {
+  const vi = getLang() === "vi";
+  return (
+    <button
+      type="button"
+      onClick={() => setLang(vi ? "en" : "vi")}
+      aria-label={vi ? "Switch to English" : "Chuyển sang tiếng Việt"}
+      title={vi ? "English" : "Tiếng Việt"}
+      className={cn(
+        "touch-44 grid h-9 w-9 shrink-0 place-items-center rounded-md border border-border text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
+        className,
+      )}
+    >
+      <Languages className="h-4 w-4" />
+    </button>
+  );
+}
 
 /** Nút đổi sáng/tối — dùng ở topbar (đứng đầu hàng action) lẫn trang login. */
 export function ThemeToggle({ className }: { className?: string }) {

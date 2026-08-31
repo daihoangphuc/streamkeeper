@@ -9,6 +9,7 @@ import { fmtAgo, fmtBytes, fmtDuration, fmtTime } from "@/lib/format";
 import type { RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
 import { recordingsRepository, sessionsRepository, targetsRepository } from "@/lib/repositories";
 import { qk, useRepoQuery } from "@/lib/queries";
+import { useT } from "@/lib/i18n";
 import { indexBy, storageKeyLabel } from "@/lib/recording-display";
 import { Button } from "@/components/ui/button";
 import { ArchiveTrend, TREND_DAYS, TrendLegend } from "@/components/overview/archive-trend";
@@ -45,6 +46,7 @@ type OverviewData = {
 };
 
 function Overview() {
+  const tr = useT();
   const {
     events: liveEvents,
     paused,
@@ -100,9 +102,7 @@ function Overview() {
       <Topbar
         title="Overview"
         subtitle={
-          state.error
-            ? "Không tải được dữ liệu"
-            : "GET /api/v1/targets · /recordings · /targets/{id}/sessions"
+          state.error ? tr("common.error") : tr("overview.subtitle")
         }
         actions={
           <>
@@ -110,7 +110,7 @@ function Overview() {
             <ApiHealthChip />
             <Button asChild size="sm">
               <Link to="/targets">
-                <Radio className="h-3.5 w-3.5" /> Add target
+                <Radio className="h-3.5 w-3.5" /> {tr("overview.addTarget")}
               </Link>
             </Button>
           </>
@@ -128,35 +128,35 @@ function Overview() {
         <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Kpi
             icon={<Radio className="h-4 w-4" />}
-            label="Live now"
+            label={tr("overview.liveNow")}
             value={state.initialLoading ? "—" : String(liveTargets.length)}
             accent="live"
-            note={`trên ${targets.length} targets`}
+            note={tr("overview.liveNow.note").replace("{n}", String(targets.length))}
           />
           <Kpi
             icon={<Activity className="h-4 w-4" />}
-            label="Recording"
+            label={tr("overview.recording")}
             value={state.initialLoading ? "—" : String(activeSessions.length)}
             accent="record"
-            note="sessions đang ghi"
+            note={tr("overview.recording.note")}
           />
           <Kpi
             icon={<HardDrive className="h-4 w-4" />}
-            label="Archive (trang này)"
+            label={tr("overview.archive")}
             value={state.initialLoading ? "—" : fmtBytes(pageStorage)}
             accent="signal"
             note={`${recordings.length} bản ghi · ${fmtDuration(pageDuration)}`}
           />
           <Kpi
             icon={<Film className="h-4 w-4" />}
-            label="Paused targets"
+            label={tr("overview.pausedTargets")}
             value={
               state.initialLoading
                 ? "—"
                 : String(targets.filter((t) => t.status === "paused").length)
             }
             accent="success"
-            note="status = paused"
+            note={tr("overview.pausedTargets.note")}
           />
         </section>
 
@@ -168,7 +168,7 @@ function Overview() {
           <section className="panel lg:col-span-2">
             <PanelHeader
               eyebrow={`derived · ${TREND_DAYS} ngày`}
-              title="Nhịp lưu trữ theo ngày"
+              title={tr("overview.trend.title")}
               action={<TrendLegend />}
             />
             <div className="p-5">
@@ -183,7 +183,7 @@ function Overview() {
           <section className="panel">
             <PanelHeader
               eyebrow="derived"
-              title={`Dung lượng theo target (${recordings.length} bản ghi gần nhất)`}
+              title={tr("overview.trend.byTarget").replace("{n}", String(recordings.length))}
             />
             <div className="space-y-3 p-5">
               {state.initialLoading ? (
@@ -202,7 +202,7 @@ function Overview() {
           <section className="panel">
             <PanelHeader
               eyebrow="live"
-              title="Broadcasting now"
+              title={tr("overview.broadcastingNow")}
               action={
                 <Link to="/targets" className="text-xs text-muted-foreground hover:text-foreground">
                   All targets →
@@ -238,7 +238,7 @@ function Overview() {
                           {t.quality_pref} ·{" "}
                           {sess?.started_at
                             ? `started ${fmtAgo(sess.started_at)}`
-                            : "chưa có session"}
+                            : tr("overview.noSession")}
                         </div>
                       </div>
                       <Link
@@ -253,7 +253,7 @@ function Overview() {
                 })}
                 {liveTargets.length === 0 && (
                   <div className="p-10 text-center text-sm text-muted-foreground">
-                    No live signal right now.
+                    {tr("overview.empty.live")}
                   </div>
                 )}
               </div>
@@ -261,7 +261,7 @@ function Overview() {
           </section>
 
           <section className="panel">
-            <PanelHeader eyebrow="rec" title="Active sessions" />
+            <PanelHeader eyebrow="rec" title={tr("overview.activeSessions")} />
             <div className="max-h-[420px] space-y-3 overflow-y-auto px-5 pb-5 pt-3">
               {activeSessions.map((s) => {
                 const t = targets.find((x) => x.id === s.target_id);
@@ -283,7 +283,7 @@ function Overview() {
               })}
               {!state.initialLoading && activeSessions.length === 0 && (
                 <div className="py-8 text-center text-xs text-muted-foreground">
-                  No active sessions.
+                  {tr("overview.empty.sessions")}
                 </div>
               )}
             </div>
@@ -292,7 +292,7 @@ function Overview() {
           <section className="panel">
             <PanelHeader
               eyebrow="sse · /api/v1/events/stream"
-              title="Event stream"
+              title={tr("overview.eventStream")}
               action={
                 <div className="flex items-center gap-1.5">
                   <span
@@ -359,7 +359,7 @@ function Overview() {
               ))}
               {liveEvents.length === 0 && (
                 <li className="py-10 text-center text-xs text-muted-foreground">
-                  Chưa có sự kiện nào.
+                  {tr("overview.empty.events")}
                 </li>
               )}
             </ol>
@@ -369,7 +369,7 @@ function Overview() {
         <section className="panel">
           <PanelHeader
             eyebrow="archive"
-            title="Latest recordings"
+            title={tr("overview.latestRecordings")}
             action={
               <Link
                 to="/recordings"
@@ -416,7 +416,7 @@ function Overview() {
             })}
             {!state.initialLoading && recordings.length === 0 && (
               <div className="col-span-full py-8 text-center text-xs text-muted-foreground">
-                Chưa có bản ghi nào.
+                {tr("overview.empty.recordings")}
               </div>
             )}
           </div>

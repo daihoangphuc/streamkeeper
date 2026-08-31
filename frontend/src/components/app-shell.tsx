@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import { SidebarLogout, ThemeToggle } from "@/components/user-menu";
+import { LangToggle, SidebarLogout, ThemeToggle } from "@/components/user-menu";
 
 const nav = [
   { to: "/", label: "Overview", icon: Activity },
@@ -228,6 +228,7 @@ export function Topbar({
       </div>
       <div className="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2">
         {/* Nút sáng/tối đứng đầu, rồi mội đến action riêng của từng trang. */}
+        <LangToggle />
         <ThemeToggle />
         {actions}
       </div>
