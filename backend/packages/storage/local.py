@@ -37,7 +37,7 @@ class LocalStorage(SignedUrlMixin):
     def _abs(self, key: str) -> str:
         """Resolve a storage key to an absolute path, refusing path traversal."""
         path = os.path.abspath(os.path.join(self.root, key))
-        if path != self.root and not path.startswith(self.root + os.sep):
+        if path == self.root or not path.startswith(self.root + os.sep):
             raise ValueError("invalid storage key")
         return path
 

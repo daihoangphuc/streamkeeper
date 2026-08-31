@@ -21,5 +21,6 @@
   "notify.target_error": "Target entered an error state",
   "error.target_username_required": "A username is required.",
   "error.discovery_unsupported": "Search is not available for this platform.",
+  "error.unsafe_webhook_url": "Invalid or unsafe webhook URL.",
   "target.purged": "Target removed."
 }

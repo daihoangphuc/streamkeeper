@@ -100,23 +100,22 @@ async def create_event_ticket(user: User = Depends(get_current_user)):
 
 async def _snapshot(user_id: UUID):
     """Most-recent sessions belonging to this user's targets (bounded)."""
-    deleting_exists_sub = (
-        select(literal(1))
-        .select_from(RecordingFile)
-        .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
-        .join(Target, Target.id == RecordingSession.target_id)
-        .join(UserTarget, UserTarget.target_id == Target.id)
-        .where(
-            UserTarget.user_id == user_id,
-            RecordingFile.state == "deleting",
-        )
-        .limit(1)
-        .exists()
-        .select()
-        .scalar_subquery()
-    )
-
     async with session_scope() as session:
+        del_stmt = (
+            select(literal(1))
+            .select_from(RecordingFile)
+            .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+            .join(Target, Target.id == RecordingSession.target_id)
+            .join(UserTarget, UserTarget.target_id == Target.id)
+            .where(
+                UserTarget.user_id == user_id,
+                RecordingFile.state == "deleting",
+            )
+            .limit(1)
+        )
+        del_res = await session.execute(del_stmt)
+        has_deleting = del_res.scalar() is not None
+
         stmt = (
             select(
                 RecordingSession.id,
@@ -130,7 +129,7 @@ async def _snapshot(user_id: UUID):
                 RecordingSession.progress_bytes_done,
                 RecordingSession.progress_bytes_total,
                 RecordingSession.progress_updated_at,
-                deleting_exists_sub.label("deleting_exists"),
+                literal(has_deleting).label("deleting_exists"),
             )
             .join(Target, Target.id == RecordingSession.target_id)
             .join(UserTarget, UserTarget.target_id == Target.id)
@@ -139,6 +138,7 @@ async def _snapshot(user_id: UUID):
             .limit(_RECENT_SESSION_LIMIT)
         )
         return (await session.execute(stmt)).all()
+
 
 
 async def _deleting_snapshot(user_id: UUID):

@@ -21,5 +21,6 @@
   "notify.target_error": "Đối tượng gặp trạng thái lỗi",
   "error.target_username_required": "Vui long nhap ten nguoi dung.",
   "error.discovery_unsupported": "Nen tang nay khong ho tro tim kiem.",
+  "error.unsafe_webhook_url": "URL webhook không hợp lệ hoặc không an toàn.",
   "target.purged": "Da xoa target."
 }

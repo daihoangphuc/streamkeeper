@@ -8,6 +8,15 @@
 }
 
 :80 {
+	# Security headers
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "geolocation=(), camera=(), microphone=(), payment=()"
+		-Server
+	}
+
 	# Video segments are already compressed; gzipping them burns CPU on a 1 GB
 	# VPS for zero gain, so exclude them from the encoder.
 	# Lưu ý: sau khi image đã nén sẵn .br/.gz/.zst tại build-time, `encode` chỉ
@@ -17,6 +26,7 @@
 		not path *.ts *.m3u8 *.mp4 *.jpg *.webp
 	}
 	encode @compressible zstd gzip
+
 
 	# Cache immutable assets for 1 year
 	@assets path /assets/*

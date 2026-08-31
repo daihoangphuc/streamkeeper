@@ -32,6 +32,36 @@ def _resolve_level() -> int:
     return getattr(logging, raw)
 
 
+import re
+
+_SENSITIVE_KEY_NAMES = frozenset(
+    {"api_key", "secret", "token", "password", "authorization", "cookie", "secret_key"}
+)
+_BOT_TOKEN_RE = re.compile(r"bot\d+:[A-Za-z0-9_-]+")
+_API_KEY_RE = re.compile(r"sk_[A-Za-z0-9_-]{20,}")
+
+
+def _mask_val(val: object) -> object:
+    if isinstance(val, str):
+        masked = _BOT_TOKEN_RE.sub("bot[REDACTED]", val)
+        masked = _API_KEY_RE.sub("sk_[REDACTED]", masked)
+        return masked
+    if isinstance(val, dict):
+        return {k: ("***" if k.lower() in _SENSITIVE_KEY_NAMES else _mask_val(v)) for k, v in val.items()}
+    if isinstance(val, list):
+        return [_mask_val(x) for x in val]
+    return val
+
+
+def _mask_secrets(logger, method_name, event_dict):  # noqa: ANN001
+    for key, value in list(event_dict.items()):
+        if key.lower() in _SENSITIVE_KEY_NAMES:
+            event_dict[key] = "***"
+        else:
+            event_dict[key] = _mask_val(value)
+    return event_dict
+
+
 def _inject_context(logger, method_name, event_dict):  # noqa: ANN001
     cid = _correlation_id.get()
     sid = _session_id.get()
@@ -60,6 +90,7 @@ def configure_logging() -> None:
             structlog.processors.add_log_level,
             structlog.processors.TimeStamper(fmt="iso"),
             _inject_context,
+            _mask_secrets,
             structlog.processors.JSONRenderer(),
         ],
         wrapper_class=structlog.make_filtering_bound_logger(level),
@@ -67,6 +98,7 @@ def configure_logging() -> None:
         cache_logger_on_first_use=True,
     )
     _configured = True
+
 
 
 def get_logger(name: str):

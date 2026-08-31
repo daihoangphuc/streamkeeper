@@ -33,11 +33,11 @@ khong duoc import - go chung sau nay phai chay `npm install` de sinh lai lock.
 
 ## Bien moi truong
 
-| Bien | Dev | Prod |
-| --- | --- | --- |
-| `VITE_API_BASE_URL` | `http://localhost:8000` | `/` (same-origin qua Caddy) |
-| `VITE_USE_MOCK_API` | `true` | `false` |
-| `VITE_BACKEND_URL` | target proxy cua `vite dev` | khong dung |
+| Bien                | Dev                         | Prod                        |
+| ------------------- | --------------------------- | --------------------------- |
+| `VITE_API_BASE_URL` | `http://localhost:8000`     | `/` (same-origin qua Caddy) |
+| `VITE_USE_MOCK_API` | `true`                      | `false`                     |
+| `VITE_BACKEND_URL`  | target proxy cua `vite dev` | khong dung                  |
 
 `.env.production` duoc commit (khong chua secret) va `vite.config.ts` con ep
 gia tri mac dinh khi build o mode production, nen bundle production khong the

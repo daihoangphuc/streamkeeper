@@ -13,8 +13,7 @@
           var stored = localStorage.getItem("streamkeeper.theme");
           var dark =
             stored === "dark" ||
-            (stored !== "light" &&
-              window.matchMedia("(prefers-color-scheme: dark)").matches);
+            (stored !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
           document.documentElement.classList.toggle("dark", dark);
           document.body && document.body.classList.toggle("dark", dark);
         } catch (e) {

@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import get_current_user
 from apps.api.schemas import WebhookCreate, WebhookOut
+from apps.postprocess_worker.notify import _is_safe_url
 from packages.core.i18n import t
 from packages.core.settings import get_settings
 from packages.db.models import User, Webhook
@@ -25,11 +26,17 @@ async def create_webhook(
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
+    url_str = str(body.url)
+    if not _is_safe_url(url_str):
+        raise HTTPException(
+            status_code=422,
+            detail=t("error.unsafe_webhook_url", request.state.lang),
+        )
     secret = body.secret or get_settings().default_webhook_secret or secrets.token_urlsafe(24)
     webhook = Webhook(
         user_id=user.id,
         target_id=body.target_id,
-        url=str(body.url),
+        url=url_str,
         event_types=[e.value for e in body.event_types],
         secret=secret,
     )
@@ -37,6 +44,7 @@ async def create_webhook(
     await session.commit()
     await session.refresh(webhook)
     return WebhookOut.from_model(webhook)
+
 
 
 @router.get("", response_model=list[WebhookOut])

@@ -8,9 +8,7 @@
   "paths": {
     "/api/v1/platforms": {
       "get": {
-        "tags": [
-          "platforms"
-        ],
+        "tags": ["platforms"],
         "summary": "List Platforms",
         "operationId": "list_platforms_api_v1_platforms_get",
         "parameters": [
@@ -61,9 +59,7 @@
     },
     "/api/v1/discovery/search": {
       "get": {
-        "tags": [
-          "discovery"
-        ],
+        "tags": ["discovery"],
         "summary": "Search Profiles",
         "operationId": "search_profiles_api_v1_discovery_search_get",
         "parameters": [
@@ -151,9 +147,7 @@
     },
     "/api/v1/targets": {
       "post": {
-        "tags": [
-          "targets"
-        ],
+        "tags": ["targets"],
         "summary": "Create Target",
         "operationId": "create_target_api_v1_targets_post",
         "parameters": [
@@ -208,9 +202,7 @@
         }
       },
       "get": {
-        "tags": [
-          "targets"
-        ],
+        "tags": ["targets"],
         "summary": "List Targets",
         "operationId": "list_targets_api_v1_targets_get",
         "parameters": [
@@ -261,9 +253,7 @@
     },
     "/api/v1/targets/{target_id}/refresh-profile": {
       "post": {
-        "tags": [
-          "targets"
-        ],
+        "tags": ["targets"],
         "summary": "Refresh Target Profile",
         "description": "Lay lai avatar/ten hien thi cho mot target da co san.\n\nCan thiet cho cac target duoc them TRUOC khi backend biet luu avatar, va\ncho truong hop TikTok doi anh dai dien.",
         "operationId": "refresh_target_profile_api_v1_targets__target_id__refresh_profile_post",
@@ -321,9 +311,7 @@
     },
     "/api/v1/targets/{target_id}": {
       "get": {
-        "tags": [
-          "targets"
-        ],
+        "tags": ["targets"],
         "summary": "Get Target",
         "operationId": "get_target_api_v1_targets__target_id__get",
         "parameters": [
@@ -378,9 +366,7 @@
         }
       },
       "patch": {
-        "tags": [
-          "targets"
-        ],
+        "tags": ["targets"],
         "summary": "Update Target",
         "operationId": "update_target_api_v1_targets__target_id__patch",
         "parameters": [
@@ -445,9 +431,7 @@
         }
       },
       "delete": {
-        "tags": [
-          "targets"
-        ],
+        "tags": ["targets"],
         "summary": "Delete Target",
         "description": "Stop watching a target -- and really remove it.\n\nFour things happen, in order:\n\n1. any in-flight recording is asked to stop cleanly (footage is kept);\n2. this user's link to the target is removed;\n3. if nobody else watches it, the target row is deleted outright, or -- when\n   recordings still reference it -- wiped and archived.\n\n4. every recording of that target is marked for deletion, which is also what\n   removes its segments from Telegram.\n\nDeleting a target deletes its footage with it: the segments live in Telegram,\nso leaving the rows behind would leak storage that is no longer reachable\nfrom the UI. Recordings are only touched when *nobody else* watches the\ntarget. No target state survives either, so adding the same username again\nstarts from scratch instead of resurrecting a Paused row.",
         "operationId": "delete_target_api_v1_targets__target_id__delete",
@@ -505,9 +489,7 @@
     },
     "/api/v1/targets/{target_id}/sessions": {
       "get": {
-        "tags": [
-          "targets"
-        ],
+        "tags": ["targets"],
         "summary": "List Target Sessions",
         "operationId": "list_target_sessions_api_v1_targets__target_id__sessions_get",
         "parameters": [
@@ -568,9 +550,7 @@
     },
     "/api/v1/targets/{target_id}/stop": {
       "post": {
-        "tags": [
-          "targets"
-        ],
+        "tags": ["targets"],
         "summary": "Stop Target Recording",
         "description": "Manually stop any in-progress recording for this target *now* and keep the\nfootage captured so far -- no need to wait for the streamer to go offline.\n\nThe target is also paused so the poller does not immediately open a fresh\nsession for the still-live stream; re-enable the target to resume monitoring.",
         "operationId": "stop_target_recording_api_v1_targets__target_id__stop_post",
@@ -628,9 +608,7 @@
     },
     "/api/v1/sessions/{session_id}": {
       "get": {
-        "tags": [
-          "sessions"
-        ],
+        "tags": ["sessions"],
         "summary": "Get Session Detail",
         "operationId": "get_session_detail_api_v1_sessions__session_id__get",
         "parameters": [
@@ -687,9 +665,7 @@
     },
     "/api/v1/recordings": {
       "get": {
-        "tags": [
-          "recordings"
-        ],
+        "tags": ["recordings"],
         "summary": "List Recordings",
         "operationId": "list_recordings_api_v1_recordings_get",
         "parameters": [
@@ -780,9 +756,7 @@
     },
     "/api/v1/recordings/{recording_id}": {
       "get": {
-        "tags": [
-          "recordings"
-        ],
+        "tags": ["recordings"],
         "summary": "Get Recording",
         "operationId": "get_recording_api_v1_recordings__recording_id__get",
         "parameters": [
@@ -837,9 +811,7 @@
         }
       },
       "delete": {
-        "tags": [
-          "recordings"
-        ],
+        "tags": ["recordings"],
         "summary": "Delete Recording",
         "operationId": "delete_recording_api_v1_recordings__recording_id__delete",
         "parameters": [
@@ -896,9 +868,7 @@
     },
     "/api/v1/recordings/{recording_id}/playback": {
       "get": {
-        "tags": [
-          "recordings"
-        ],
+        "tags": ["recordings"],
         "summary": "Playback Recording",
         "description": "URL the player should load, plus the media kind so the SPA knows whether\nto hand it to hls.js or straight to <video src>.\n\nHLS needs a prefix-scoped signature: one grant that also covers the hundreds\nof .ts segments sitting next to the manifest.",
         "operationId": "playback_recording_api_v1_recordings__recording_id__playback_get",
@@ -956,9 +926,7 @@
     },
     "/api/v1/recordings/{recording_id}/download": {
       "get": {
-        "tags": [
-          "recordings"
-        ],
+        "tags": ["recordings"],
         "summary": "Download Recording",
         "operationId": "download_recording_api_v1_recordings__recording_id__download_get",
         "parameters": [
@@ -1025,9 +993,7 @@
     },
     "/api/v1/recordings/{recording_id}/thumbnail": {
       "get": {
-        "tags": [
-          "recordings"
-        ],
+        "tags": ["recordings"],
         "summary": "Thumbnail Recording",
         "operationId": "thumbnail_recording_api_v1_recordings__recording_id__thumbnail_get",
         "parameters": [
@@ -1094,9 +1060,7 @@
     },
     "/api/v1/recordings/{recording_id}/export-jobs": {
       "post": {
-        "tags": [
-          "recordings"
-        ],
+        "tags": ["recordings"],
         "summary": "Create Export Job",
         "operationId": "create_export_job_api_v1_recordings__recording_id__export_jobs_post",
         "parameters": [
@@ -1153,9 +1117,7 @@
     },
     "/api/v1/recordings/export-jobs/{job_id}": {
       "get": {
-        "tags": [
-          "recordings"
-        ],
+        "tags": ["recordings"],
         "summary": "Get Export Job",
         "operationId": "get_export_job_api_v1_recordings_export_jobs__job_id__get",
         "parameters": [
@@ -1211,9 +1173,7 @@
     },
     "/api/v1/recordings/{recording_id}/export-download": {
       "get": {
-        "tags": [
-          "recordings"
-        ],
+        "tags": ["recordings"],
         "summary": "Export Download",
         "operationId": "export_download_api_v1_recordings__recording_id__export_download_get",
         "parameters": [
@@ -1279,9 +1239,7 @@
     },
     "/api/v1/webhooks": {
       "post": {
-        "tags": [
-          "webhooks"
-        ],
+        "tags": ["webhooks"],
         "summary": "Create Webhook",
         "operationId": "create_webhook_api_v1_webhooks_post",
         "parameters": [
@@ -1336,9 +1294,7 @@
         }
       },
       "get": {
-        "tags": [
-          "webhooks"
-        ],
+        "tags": ["webhooks"],
         "summary": "List Webhooks",
         "operationId": "list_webhooks_api_v1_webhooks_get",
         "parameters": [
@@ -1389,9 +1345,7 @@
     },
     "/api/v1/webhooks/{webhook_id}": {
       "delete": {
-        "tags": [
-          "webhooks"
-        ],
+        "tags": ["webhooks"],
         "summary": "Delete Webhook",
         "operationId": "delete_webhook_api_v1_webhooks__webhook_id__delete",
         "parameters": [
@@ -1446,9 +1400,7 @@
     },
     "/api/v1/events/ticket": {
       "post": {
-        "tags": [
-          "events"
-        ],
+        "tags": ["events"],
         "summary": "Create Event Ticket",
         "description": "Mint ticket ngan han cho EventSource (khong the gui Authorization header).\n\nURL tra ve da chua uid+exp+sig san sang cho EventSource. TTL ngan: ticket\nbi roi vao log proxy cung khong con gia tri sau vai phut, va khong bao gio\nla api key dai han.",
         "operationId": "create_event_ticket_api_v1_events_ticket_post",
@@ -1496,9 +1448,7 @@
     },
     "/api/v1/events/stream": {
       "get": {
-        "tags": [
-          "events"
-        ],
+        "tags": ["events"],
         "summary": "Stream",
         "description": "Forward DB-derived live events to the browser as Server-Sent Events.\n\nXac thuc bang ticket HMAC ngan han (uid+exp+sig) thay vi api key raw trong\nURL: api key dai han khong bao gio roi vao log cua proxy/CDN.",
         "operationId": "stream_api_v1_events_stream_get",
@@ -1558,12 +1508,7 @@
     "schemas": {
       "EventType": {
         "type": "string",
-        "enum": [
-          "recording.started",
-          "recording.finished",
-          "recording.failed",
-          "target.error"
-        ],
+        "enum": ["recording.started", "recording.finished", "recording.failed", "target.error"],
         "title": "EventType"
       },
       "EventsTicketOut": {
@@ -1578,10 +1523,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "url",
-          "expires_at"
-        ],
+        "required": ["url", "expires_at"],
         "title": "EventsTicketOut",
         "description": "Ticket HMAC ngan han cho EventSource (thay cho api key raw trong URL)."
       },
@@ -1689,10 +1631,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "job_id",
-          "state"
-        ],
+        "required": ["job_id", "state"],
         "title": "ExportJobOut",
         "description": "Job remux HLS -> MP4. POST tra ve tap con; GET tra ve day du."
       },
@@ -1717,9 +1656,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "url"
-        ],
+        "required": ["url"],
         "title": "MediaUrlOut",
         "description": "URL da ky tra ve dang JSON khi client khong the nhan 302 (fetch)."
       },
@@ -1739,11 +1676,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "code",
-          "display_name",
-          "is_enabled"
-        ],
+        "required": ["code", "display_name", "is_enabled"],
         "title": "PlatformOut"
       },
       "PlaybackOut": {
@@ -1758,10 +1691,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "url",
-          "format"
-        ],
+        "required": ["url", "format"],
         "title": "PlaybackOut",
         "description": "URL cho player + dinh dang de SPA biet dua cho hls.js hay <video src>."
       },
@@ -1794,10 +1724,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "query",
-          "platform"
-        ],
+        "required": ["query", "platform"],
         "title": "ProfileSearchOut",
         "description": "Envelope for a typeahead answer.\n\n`supported=False` means \"this platform's adapter cannot search\" (not an\nerror): the form falls back to plain manual entry. `cached=True` means the\nanswer came from the short-lived server cache."
       },
@@ -1878,21 +1805,13 @@
           }
         },
         "type": "object",
-        "required": [
-          "platform",
-          "username"
-        ],
+        "required": ["platform", "username"],
         "title": "ProfileSuggestionOut",
         "description": "One typeahead suggestion for the Add-a-target form.\n\n`platform` is the platform code so the UI can render a chip and submit the\nright value straight back to POST /targets without another lookup."
       },
       "QualityPref": {
         "type": "string",
-        "enum": [
-          "source",
-          "fhd",
-          "hd",
-          "sd"
-        ],
+        "enum": ["source", "fhd", "hd", "sd"],
         "title": "QualityPref"
       },
       "RecordingDeleteOut": {
@@ -1908,10 +1827,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "detail",
-          "recording_id"
-        ],
+        "required": ["detail", "recording_id"],
         "title": "RecordingDeleteOut",
         "description": "Ket qua DELETE /recordings/{id}: xoa la ASYNC (202), state=deleting."
       },
@@ -2038,14 +1954,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "id",
-          "session_id",
-          "storage_key",
-          "format",
-          "storage_tier",
-          "created_at"
-        ],
+        "required": ["id", "session_id", "storage_key", "format", "storage_tier", "created_at"],
         "title": "RecordingOut"
       },
       "SessionOut": {
@@ -2151,12 +2060,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "id",
-          "target_id",
-          "status",
-          "created_at"
-        ],
+        "required": ["id", "target_id", "status", "created_at"],
         "title": "SessionOut"
       },
       "TargetCreate": {
@@ -2172,9 +2076,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "username"
-        ],
+        "required": ["username"],
         "title": "TargetCreate"
       },
       "TargetDeleteOut": {
@@ -2209,9 +2111,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "detail"
-        ],
+        "required": ["detail"],
         "title": "TargetDeleteOut",
         "description": "Result of DELETE /targets/{id}.\n\n`purged=True` -> the target row itself was removed (nothing referenced it).\n`purged=False` -> it kept recording history, so the row was archived instead;\neither way it is gone from the API and from the poller, and re-adding the\nsame username starts from a clean, active state."
       },
@@ -2325,9 +2225,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "detail"
-        ],
+        "required": ["detail"],
         "title": "TargetStopOut",
         "description": "Ket qua POST /targets/{id}/stop."
       },
@@ -2404,11 +2302,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "loc",
-          "msg",
-          "type"
-        ],
+        "required": ["loc", "msg", "type"],
         "title": "ValidationError"
       },
       "WebhookCreate": {
@@ -2452,10 +2346,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "url",
-          "event_types"
-        ],
+        "required": ["url", "event_types"],
         "title": "WebhookCreate"
       },
       "WebhookOut": {
@@ -2494,12 +2385,7 @@
           }
         },
         "type": "object",
-        "required": [
-          "id",
-          "url",
-          "event_types",
-          "is_enabled"
-        ],
+        "required": ["id", "url", "event_types", "is_enabled"],
         "title": "WebhookOut"
       }
     }

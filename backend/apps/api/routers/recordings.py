@@ -172,14 +172,21 @@ async def list_recordings(
             | func.lower(Target.external_username).like(needle)
         )
     if date_from:
-        from_dt = datetime.fromisoformat(f"{date_from}T00:00:00+00:00")
-        stmt = stmt.where(RecordingFile.created_at >= from_dt)
+        try:
+            from_dt = datetime.fromisoformat(f"{date_from}T00:00:00+00:00")
+            stmt = stmt.where(RecordingFile.created_at >= from_dt)
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=422, detail="Invalid date_from format")
     if date_to:
-        # den cuoi ngay (exclusive): + 1 ngay
-        to_dt = datetime.fromisoformat(f"{date_to}T00:00:00+00:00") + timedelta(days=1)
-        stmt = stmt.where(RecordingFile.created_at < to_dt)
+        try:
+            # den cuoi ngay (exclusive): + 1 ngay
+            to_dt = datetime.fromisoformat(f"{date_to}T00:00:00+00:00") + timedelta(days=1)
+            stmt = stmt.where(RecordingFile.created_at < to_dt)
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=422, detail="Invalid date_to format")
     stmt = stmt.order_by(RecordingFile.created_at.desc()).limit(limit).offset(offset)
     rows = (await session.execute(stmt)).scalars().all()
+
     return [RecordingOut.from_model(f) for f in rows]
 
 

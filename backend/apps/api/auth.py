@@ -27,11 +27,17 @@ async def get_current_user(
     session: AsyncSession = Depends(get_session),
 ) -> User:
     lang = getattr(request.state, "lang", "en")
-    if not authorization or not authorization.lower().startswith("bearer "):
+    if not authorization:
         raise HTTPException(status_code=401, detail=t("error.unauthorized", lang))
-    raw = authorization.split(" ", 1)[1].strip()
+
+    parts = authorization.strip().split(" ", 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1].strip():
+        raise HTTPException(status_code=401, detail=t("error.unauthorized", lang))
+
+    raw = parts[1].strip()
     result = await session.execute(select(User).where(User.api_key_hash == hash_api_key(raw)))
     user = result.scalar_one_or_none()
     if user is None:
         raise HTTPException(status_code=401, detail=t("error.unauthorized", lang))
     return user
+

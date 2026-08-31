@@ -52,10 +52,11 @@ def hls_segments(sdir: str) -> list[str]:
     """
     pattern = re.compile(r"^seg_(\d{5})\.ts$")
     try:
-        entries = os.listdir(sdir)
+        with os.scandir(sdir) as it:
+            return sorted(entry.name for entry in it if entry.is_file() and pattern.match(entry.name))
     except OSError:
         return []
-    return sorted(n for n in entries if pattern.match(n))
+
 
 
 def playlist_segments(sdir: str) -> list[str]:

@@ -31,4 +31,9 @@ class ContextMiddleware(BaseHTTPMiddleware):
             clear_context()
         response.headers["x-correlation-id"] = correlation_id
         response.headers["content-language"] = lang
+        response.headers.setdefault("x-content-type-options", "nosniff")
+        response.headers.setdefault("x-frame-options", "DENY")
+        response.headers.setdefault("referrer-policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("permissions-policy", "geolocation=(), camera=(), microphone=(), payment=()")
         return response
+

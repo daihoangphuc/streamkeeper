@@ -141,8 +141,13 @@ def tail_file(path: str, limit: int = 800) -> str | None:
     or None if missing/empty. Used to surface why a segment captured nothing.
     """
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as fh:
-            data = fh.read().strip()
+        size = os.path.getsize(path)
+        if size == 0:
+            return None
+        with open(path, "rb") as fh:
+            if size > limit * 4:
+                fh.seek(-limit * 4, os.SEEK_END)
+            data = fh.read().decode("utf-8", errors="replace").strip()
     except OSError:
         return None
     return data[-limit:] if data else None
@@ -165,10 +170,11 @@ def segment_names(out_dir: str) -> list[str]:
     `.tmp` files, so a caller never sees a half-written segment.
     """
     try:
-        entries = os.listdir(out_dir)
+        with os.scandir(out_dir) as it:
+            return sorted(entry.name for entry in it if entry.is_file() and _SEGMENT_RE.match(entry.name))
     except OSError:
         return []
-    return sorted(n for n in entries if _SEGMENT_RE.match(n))
+
 
 
 def count_segments(out_dir: str) -> int:
