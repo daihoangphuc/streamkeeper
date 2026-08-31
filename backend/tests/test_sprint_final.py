@@ -695,7 +695,7 @@ def test_stamp_alembic_head_if_empty_inserts_head(tmp_path) -> None:
 
         rows = conn.execute(sqlalchemy.text("SELECT version_num FROM alembic_version")).fetchall()
         assert len(rows) == 1
-        assert rows[0][0] == "0010"
+        assert rows[0][0] == "0011"
 
 
 def test_stamp_alembic_head_if_empty_is_idempotent(tmp_path) -> None:
