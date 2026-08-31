@@ -361,12 +361,10 @@ async def orphan_sweep_once() -> int:
 
 async def delete_sweeper_loop() -> None:
     settings = get_settings()
-    interval = float(
-        getattr(settings, "delete_sweep_interval_seconds", DELETE_SWEEP_INTERVAL_SECONDS)
-    )
+    interval = float(settings.delete_sweep_interval_seconds)
     # orphan_sweep chi bat truong hop target bi xoa GIUA luc dang ghi -- hiem,
     # nen no chay o nhip rieng, thua hon nhieu, thay vi bam theo delete_sweep.
-    orphan_interval = float(getattr(settings, "orphan_sweep_interval_seconds", 600.0))
+    orphan_interval = float(settings.orphan_sweep_interval_seconds)
     log.info("delete_sweeper.loop_start", interval=interval, orphan_interval=orphan_interval)
     last_orphan = 0.0
     while True:
