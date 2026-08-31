@@ -16,6 +16,7 @@ import { TargetAvatar } from "@/components/target-avatar";
 import { UploadProgressBar } from "@/components/upload-progress";
 import { storageKeyLabel } from "@/lib/recording-display";
 import { Button } from "@/components/ui/button";
+import { useT } from "@/lib/i18n";
 
 export const Route = createFileRoute("/targets/$id")({
   head: () => ({
@@ -25,6 +26,7 @@ export const Route = createFileRoute("/targets/$id")({
 });
 
 function TargetDetail() {
+  const tr = useT();
   const { id } = Route.useParams();
   const navigate = useNavigate();
 
@@ -81,7 +83,7 @@ function TargetDetail() {
   if (targetState.initialLoading) {
     return (
       <>
-        <Topbar title="Target" subtitle="Loading…" />
+        <Topbar title={tr("page.target.title")} subtitle={tr("page.target.loading")} />
         <div className="space-y-4 p-6">
           <div className="panel h-32 animate-pulse bg-surface-2/40" />
           <div className="panel h-64 animate-pulse bg-surface-2/40" />
@@ -93,7 +95,7 @@ function TargetDetail() {
   if (targetState.error || !target) {
     return (
       <>
-        <Topbar title="Target" subtitle="GET /api/v1/targets/{target_id}" />
+        <Topbar title={tr("page.target.title")} subtitle="GET /api/v1/targets/{target_id}" />
         <div className="p-6">
           <div className="panel">
             <LoadError error={targetState.error} onRetry={targetState.refetch} />
@@ -108,9 +110,9 @@ function TargetDetail() {
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
-        title={`Xoá target @${target.username}?`}
-        description="Session đang chạy sẽ bị dừng và các bản ghi liên quan sẽ được đưa vào hàng đợi xoá. Thao tác không hoàn tác được."
-        confirmLabel="Xoá target"
+        title={tr("page.target.deleteTitle").replace("{username}", target.username)}
+        description={tr("page.target.deleteDescription")}
+        confirmLabel={tr("page.target.deleteConfirm")}
         destructive
         loading={busy === "delete"}
         onConfirm={() => void run("delete")}
@@ -133,7 +135,7 @@ function TargetDetail() {
               ) : (
                 <Pause className="h-3.5 w-3.5" />
               )}
-              {target.status === "paused" ? "Resume" : "Pause"}
+              {target.status === "paused" ? tr("common.resume") : tr("common.pause")}
             </Button>
             {/* POST /targets/{id}/stop is the only documented live action.
                 There is no "force check" endpoint, so that button was removed. */}
@@ -148,7 +150,7 @@ function TargetDetail() {
               ) : (
                 <Square className="h-3.5 w-3.5" />
               )}
-              Stop
+              {tr("common.stop")}
             </Button>
             <Button
               size="sm"
@@ -161,7 +163,7 @@ function TargetDetail() {
               ) : (
                 <Trash2 className="h-3.5 w-3.5" />
               )}
-              Delete
+              {tr("common.delete")}
             </Button>
           </div>
         }
@@ -172,7 +174,7 @@ function TargetDetail() {
           to="/targets"
           className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
         >
-          <ArrowLeft className="h-3.5 w-3.5" /> Tất cả targets
+          <ArrowLeft className="h-3.5 w-3.5" /> {tr("page.target.all")}
         </Link>
 
         {actionError ? <InlineError error={actionError} /> : null}

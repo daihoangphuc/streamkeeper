@@ -33,6 +33,7 @@ import {
   setMockConfig,
   type MockPresetName,
 } from "@/lib/mock/mock-config";
+import { useT } from "@/lib/i18n";
 
 export const Route = createFileRoute("/settings")({
   head: () => ({
@@ -53,16 +54,25 @@ export const Route = createFileRoute("/settings")({
 });
 
 function Settings() {
+  const tr = useT();
   return (
     <>
-      <Topbar title="Settings" subtitle="Account, storage, and console preferences" />
+      <Topbar title={tr("page.settings.title")} subtitle={tr("page.settings.subtitle")} />
 
       <div className="mx-auto max-w-4xl space-y-6 p-6">
-        <Section eyebrow="auth" title="API key & connection" icon={<Key className="h-4 w-4" />}>
+        <Section
+          eyebrow="auth"
+          title={tr("page.settings.apiTitle")}
+          icon={<Key className="h-4 w-4" />}
+        >
           <ApiKeyPanel />
         </Section>
 
-        <Section eyebrow="dev" title="Mock API" icon={<FlaskConical className="h-4 w-4" />}>
+        <Section
+          eyebrow="dev"
+          title={tr("page.settings.mockTitle")}
+          icon={<FlaskConical className="h-4 w-4" />}
+        >
           <MockApiPanel />
         </Section>
 
@@ -75,15 +85,10 @@ function Settings() {
         */}
         <Section
           eyebrow="config"
-          title="Runtime configuration (chi doc)"
+          title={tr("page.settings.runtimeTitle")}
           icon={<Server className="h-4 w-4" />}
         >
-          <p className="text-xs text-muted-foreground">
-            Storage backend, chat luong mac dinh, chu ky kiem tra, ngon ngu va thong bao duoc cau
-            hinh bang bien moi truong cua backend, khong sua duoc tu UI. Doi gia tri trong{" "}
-            <span className="font-mono">docker/.env</span> roi chay lai{" "}
-            <span className="font-mono">docker compose up -d</span>.
-          </p>
+          <p className="text-xs text-muted-foreground">{tr("page.settings.runtimeHint")}</p>
           <div className="mt-4 overflow-hidden rounded-md border border-border">
             {[
               ["STORAGE_BACKEND", "local | s3 | telegram"],

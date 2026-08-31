@@ -13,6 +13,7 @@ import { indexBy } from "@/lib/recording-display";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useT } from "@/lib/i18n";
 import {
   Dialog,
   DialogContent,
@@ -55,6 +56,7 @@ const EVENT_CATALOG: EventType[] = [
 ];
 
 function Webhooks() {
+  const tr = useT();
   const webhooksState = useWebhooks();
   const targetsState = useTargets();
 
@@ -64,10 +66,10 @@ function Webhooks() {
   return (
     <>
       <Topbar
-        title="Webhooks"
+        title={tr("page.webhooks.title")}
         subtitle={
           webhooksState.error
-            ? "Không tải được webhooks"
+            ? tr("common.error")
             : `${webhooks.length} endpoints · GET /api/v1/webhooks`
         }
         actions={
@@ -98,7 +100,7 @@ function Webhooks() {
             <LoadError error={webhooksState.error} onRetry={webhooksState.refetch} />
           ) : webhooks.length === 0 ? (
             <div className="p-14 text-center text-sm text-muted-foreground">
-              Chưa có webhook nào. Thêm một endpoint để nhận sự kiện.
+              {tr("page.webhooks.empty")}
             </div>
           ) : (
             <div className="divide-y divide-border">
@@ -158,9 +160,9 @@ function WebhookRow({
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
-        title="Xoá webhook này?"
-        description={`Backend sẽ ngừng gửi sự kiện tới ${webhook.url}. Thao tác không hoàn tác được.`}
-        confirmLabel="Xoá webhook"
+        title={tr("page.webhooks.deleteTitle")}
+        description={tr("page.webhooks.deleteDescription").replace("{url}", webhook.url)}
+        confirmLabel={tr("page.webhooks.deleteConfirm")}
         destructive
         loading={busy}
         onConfirm={() => void remove()}
@@ -182,9 +184,12 @@ function WebhookRow({
         </div>
         <div className="mt-1.5 font-mono text-[11px] text-muted-foreground">
           {webhook.target_id
-            ? `scope: @${targetUsername ?? webhook.target_id}`
-            : "scope: tất cả targets"}{" "}
-          · {webhook.is_enabled ? "enabled" : "disabled"}
+            ? tr("page.webhooks.scope.target").replace(
+                "{username}",
+                String(targetUsername ?? webhook.target_id),
+              )
+            : tr("page.webhooks.scope.all")}{" "}
+          · {webhook.is_enabled ? tr("page.webhooks.enabled") : tr("page.webhooks.disabled")}
         </div>
         {error ? (
           <div className="mt-1.5 text-[11px] text-destructive">

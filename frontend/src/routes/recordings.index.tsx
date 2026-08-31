@@ -28,6 +28,7 @@ import { indexBy, isDeleting, storageKeyLabel } from "@/lib/recording-display";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { useT } from "@/lib/i18n";
 import {
   Select,
   SelectContent,
@@ -130,6 +131,7 @@ function useRecordingsPage(params: {
 }
 
 function Recordings() {
+  const tr = useT();
   const [limit, setLimit] = useState<number>(24);
   const [offset, setOffset] = useState(0);
   const [view, setView] = useState<"grid" | "list">("grid");
@@ -221,27 +223,28 @@ function Recordings() {
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
-        title={`Xoá ${selected.size} bản ghi?`}
-        description="Backend nhận yêu cầu và xoá bất đồng bộ (202 accepted). File trên storage sẽ bị xoá vĩnh viễn."
-        confirmLabel="Xoá tất cả"
+        title={tr("page.recordings.deleteTitle").replace("{n}", String(selected.size))}
+        description={tr("page.recordings.deleteDescription")}
+        confirmLabel={tr("page.recordings.deleteConfirm")}
         destructive
         loading={deleting}
         onConfirm={() => void removeSelected()}
       />
 
       <Topbar
-        title="Recordings"
+        title={tr("page.recordings.title")}
         subtitle={
           state.initialLoading
-            ? "Loading recordings…"
+            ? tr("page.recordings.loading")
             : state.error
-              ? "Could not load recordings"
+              ? tr("common.error")
               : `${pageLength} bản ghi · offset ${offset} · GET /api/v1/recordings`
         }
         actions={
           <div className="flex items-center gap-2">
             <Button size="sm" variant="ghost" onClick={state.refetch} disabled={state.loading}>
-              <RefreshCw className={cn("h-3.5 w-3.5", state.loading && "animate-spin")} /> Refresh
+              <RefreshCw className={cn("h-3.5 w-3.5", state.loading && "animate-spin")} />
+              {tr("page.recordings.refresh")}
             </Button>
             <div className="flex overflow-hidden rounded-md border border-border">
               <button
@@ -280,7 +283,7 @@ function Recordings() {
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="storage key hoặc username…"
+              placeholder={tr("page.recordings.filterPlaceholder")}
               className="bg-surface pl-9 font-mono"
             />
           </div>
@@ -294,7 +297,7 @@ function Recordings() {
               onValueChange={(v) => setTargetId(v === ALL ? null : v)}
             >
               <SelectTrigger className="bg-surface">
-                <SelectValue placeholder="Tất cả target" />
+                <SelectValue placeholder={tr("page.recordings.allTargets")} />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value={ALL}>Tất cả target</SelectItem>

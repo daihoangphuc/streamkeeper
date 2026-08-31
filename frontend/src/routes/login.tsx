@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { ThemeToggle } from "@/components/user-menu";
 import { api, describeApiError, isApiBaseUrlConfigured } from "@/lib/api-client";
 import { clearApiKey, getApiKey, setApiKey } from "@/lib/api-key-store";
+import { useT } from "@/lib/i18n";
 
 /**
  * Màn đăng nhập bằng API key.
@@ -25,6 +26,7 @@ export const Route = createFileRoute("/login")({
 });
 
 function Login() {
+  const tr = useT();
   const navigate = useNavigate();
   const [key, setKey] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -57,7 +59,7 @@ function Login() {
         suppressUnauthorizedRedirect: true,
         timeoutMs: 12_000,
       });
-      toast.success("Đăng nhập thành công");
+      toast.success(tr("page.login.success"));
       void navigate({ to: redirect, replace: true });
     } catch (err) {
       clearApiKey();
@@ -91,28 +93,26 @@ function Login() {
 
         <form onSubmit={submit} className="panel space-y-4 p-6">
           <div>
-            <h1 className="text-lg font-semibold tracking-tight">Đăng nhập</h1>
+            <h1 className="text-lg font-semibold tracking-tight">{tr("page.login.title")}</h1>
             <p className="mt-1 text-xs text-muted-foreground">
-              Console dùng một API key dài hạn gửi qua header{" "}
-              <code className="font-mono">Authorization: Bearer</code>.
+              {tr("page.login.subtitle")} <code className="font-mono">Authorization: Bearer</code>.
             </p>
           </div>
 
           {reason === "unauthorized" ? (
             <div className="rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-[11px] text-muted-foreground">
-              Phiên trước bị backend từ chối (401) nên key đã bị xoá. Nhập lại key còn hiệu lực.
+              {tr("page.login.reason")}
             </div>
           ) : null}
 
           {!isApiBaseUrlConfigured() ? (
             <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-[11px] text-muted-foreground">
-              Chưa khai báo <code className="font-mono">VITE_API_BASE_URL</code>, FE chưa biết gọi
-              backend ở đâu.
+              {tr("page.login.missingEnv")}
             </div>
           ) : null}
 
           <div className="space-y-1.5">
-            <Label htmlFor="api-key">API key</Label>
+            <Label htmlFor="api-key">{tr("page.login.apiKey")}</Label>
             <div className="relative">
               <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -122,14 +122,11 @@ function Login() {
                 autoComplete="current-password"
                 value={key}
                 onChange={(e) => setKey(e.target.value)}
-                placeholder="sk_live_…"
+                placeholder={tr("page.login.placeholder")}
                 className="bg-surface pl-9 font-mono"
               />
             </div>
-            <p className="text-[11px] text-muted-foreground">
-              Key được lưu trong localStorage của trình duyệt này và có thể xoá bất kỳ lúc nào bằng
-              nút Đăng xuất.
-            </p>
+            <p className="text-[11px] text-muted-foreground">{tr("page.login.help")}</p>
           </div>
 
           {described ? (
@@ -150,12 +147,12 @@ function Login() {
             ) : (
               <ShieldCheck className="h-3.5 w-3.5" />
             )}
-            Xác thực và vào console
+            {tr("page.login.submit")}
           </Button>
         </form>
 
         <p className="mt-4 text-center font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-          key sai sẽ nhận 401 và không được lưu
+          {tr("page.login.note")}
         </p>
       </div>
     </div>

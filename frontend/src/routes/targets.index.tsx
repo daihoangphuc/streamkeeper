@@ -25,6 +25,7 @@ import { useIsLive, useUploadProgress } from "@/hooks/use-live-events";
 import { TargetAvatar } from "@/components/target-avatar";
 import { UploadProgressBar } from "@/components/upload-progress";
 import { Input } from "@/components/ui/input";
+import { useT } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import {
@@ -72,6 +73,7 @@ const LABEL = "font-mono text-[10px] uppercase tracking-wider text-muted-foregro
 const PAGE_SIZES = [5, 10, 15, 20, 50] as const;
 
 function Targets() {
+  const tr = useT();
   const [query, setQuery] = useState("");
   const [pageSize, setPageSize] = useState<number>(10);
   const [page, setPage] = useState(0);
@@ -115,7 +117,7 @@ function Targets() {
   return (
     <>
       <Topbar
-        title="Targets"
+        title={tr("page.targets.title")}
         subtitle={subtitle}
         actions={
           <div className="flex items-center gap-2">
@@ -126,7 +128,7 @@ function Targets() {
               disabled={targetsState.loading}
             >
               <RefreshCw className={`h-3.5 w-3.5 ${targetsState.loading ? "animate-spin" : ""}`} />{" "}
-              Refresh
+              {tr("common.refresh")}
             </Button>
             <AddTargetDialog
               platforms={platformsState.data ?? []}
@@ -143,13 +145,13 @@ function Targets() {
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Lọc theo username hoặc tên…"
+              placeholder={tr("page.targets.filterPlaceholder")}
               className="bg-surface pl-9 font-mono"
             />
           </div>
           <div className="flex items-center gap-2">
             <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-              mỗi trang
+              {tr("page.targets.page")}
             </span>
             <Select value={String(pageSize)} onValueChange={(v) => setPageSize(Number(v))}>
               <SelectTrigger className="h-9 w-[88px] bg-surface">
@@ -186,8 +188,8 @@ function Targets() {
           ) : filtered.length === 0 ? (
             <div className="p-14 text-center text-sm text-muted-foreground">
               {targets.length === 0
-                ? "Chưa theo dõi target nào. Thêm một handle để bắt đầu ghi hình."
-                : `Không có target nào khớp “${query}”.`}
+                ? tr("page.targets.empty")
+                : tr("page.targets.emptyFiltered").replace("{q}", query)}
             </div>
           ) : (
             <div className="divide-y divide-border">
@@ -202,8 +204,10 @@ function Targets() {
         {!targetsState.initialLoading && !targetsState.error && filtered.length > 0 ? (
           <div className="flex items-center justify-between">
             <span className="font-mono text-[11px] text-muted-foreground">
-              {from + 1}–{from + paged.length} / {filtered.length} target
-              {needle ? ` (đã lọc từ ${targets.length})` : ""}
+              {tr("page.targets.pageLabel")
+                .replace("{from}", String(from + 1))
+                .replace("{to}", String(from + paged.length))
+                .replace("{total}", String(filtered.length))}
             </span>
             <div className="flex items-center gap-2">
               <Button
@@ -212,7 +216,7 @@ function Targets() {
                 disabled={safePage === 0}
                 onClick={() => setPage(safePage - 1)}
               >
-                <ChevronLeft className="h-3.5 w-3.5" /> Trước
+                <ChevronLeft className="h-3.5 w-3.5" /> {tr("common.previous")}
               </Button>
               <span className="font-mono text-[11px] text-muted-foreground">
                 {safePage + 1}/{pageCount}
@@ -223,7 +227,7 @@ function Targets() {
                 disabled={safePage >= pageCount - 1}
                 onClick={() => setPage(safePage + 1)}
               >
-                Sau <ChevronRight className="h-3.5 w-3.5" />
+                {tr("common.next")} <ChevronRight className="h-3.5 w-3.5" />
               </Button>
             </div>
           </div>

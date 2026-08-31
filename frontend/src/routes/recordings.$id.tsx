@@ -22,6 +22,7 @@ import {
   storageKeyLabel,
 } from "@/lib/recording-display";
 import { Button } from "@/components/ui/button";
+import { useT } from "@/lib/i18n";
 
 export const Route = createFileRoute("/recordings/$id")({
   head: () => ({
@@ -33,6 +34,7 @@ export const Route = createFileRoute("/recordings/$id")({
 type Bundle = { recording: RecordingOut; session: SessionOut | null; target: TargetOut | null };
 
 function RecordingDetail() {
+  const tr = useT();
   const { id } = Route.useParams();
   const navigate = useNavigate();
 
@@ -159,7 +161,7 @@ function RecordingDetail() {
   if (state.initialLoading) {
     return (
       <>
-        <Topbar title="Recording" subtitle="Loading…" />
+        <Topbar title={tr("page.recording.title")} subtitle={tr("page.recording.loading")} />
         <div className="space-y-4 p-6">
           <div className="panel aspect-video animate-pulse bg-surface-2/40" />
           <div className="panel h-40 animate-pulse bg-surface-2/40" />
@@ -171,7 +173,10 @@ function RecordingDetail() {
   if (state.error || !recording) {
     return (
       <>
-        <Topbar title="Recording" subtitle="GET /api/v1/recordings/{recording_id}" />
+        <Topbar
+          title={tr("page.recording.title")}
+          subtitle="GET /api/v1/recordings/{recording_id}"
+        />
         <div className="p-6">
           <div className="panel">
             <LoadError error={state.error} onRetry={state.refetch} />
@@ -189,9 +194,9 @@ function RecordingDetail() {
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
-        title="Xoá bản ghi này?"
-        description="Backend nhận yêu cầu và xử lý bất đồng bộ (202 accepted). File trên storage sẽ bị xoá vĩnh viễn."
-        confirmLabel="Xoá bản ghi"
+        title={tr("page.recording.deleteTitle")}
+        description={tr("page.recording.deleteDescription")}
+        confirmLabel={tr("page.recording.deleteConfirm")}
         destructive
         loading={busy === "delete"}
         onConfirm={() => void remove()}
@@ -220,7 +225,7 @@ function RecordingDetail() {
                 ) : (
                   <FileVideo className="h-3.5 w-3.5" />
                 )}
-                Export MP4
+                {tr("common.export")}
               </Button>
             ) : (
               <Button size="sm" variant="outline" asChild>
@@ -240,7 +245,7 @@ function RecordingDetail() {
               ) : (
                 <Trash2 className="h-3.5 w-3.5" />
               )}
-              Delete
+              {tr("common.delete")}
             </Button>
           </div>
         }
@@ -251,7 +256,7 @@ function RecordingDetail() {
           to="/recordings"
           className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
         >
-          <ArrowLeft className="h-3.5 w-3.5" /> Tất cả recordings
+          <ArrowLeft className="h-3.5 w-3.5" /> {tr("page.recording.all")}
         </Link>
 
         {actionError ? (

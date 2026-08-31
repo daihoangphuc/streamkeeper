@@ -12,6 +12,7 @@ import { usePlatforms, useTargets } from "@/lib/queries";
 import { fmtNumber } from "@/lib/format";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { useT } from "@/lib/i18n";
 import {
   Select,
   SelectContent,
@@ -41,6 +42,7 @@ export const Route = createFileRoute("/discovery")({
 const SEARCH_LIMIT = API_LIMITS.discoveryLimit.max;
 
 function Discovery() {
+  const tr = useT();
   const [q, setQ] = useState("live");
   const [platform, setPlatform] = useState("tiktok");
   // Only a committed search hits the API — not every keystroke.
@@ -76,7 +78,7 @@ function Discovery() {
 
   return (
     <>
-      <Topbar title="Discovery" subtitle="GET /api/v1/discovery/search" />
+      <Topbar title={tr("page.discovery.title")} subtitle={tr("page.discovery.subtitle")} />
 
       <div className="space-y-6 p-6">
         <section className="panel grid-lines relative overflow-hidden">
@@ -87,10 +89,9 @@ function Discovery() {
                 <span className="h-1.5 w-1.5 rounded-full bg-primary" />
                 Cross-platform search
               </div>
-              <h2 className="text-3xl font-bold tracking-tight">Find creators to record.</h2>
+              <h2 className="text-3xl font-bold tracking-tight">{tr("page.discovery.heading")}</h2>
               <p className="mt-1 text-sm text-muted-foreground">
-                Search by handle across the enabled platform adapters. Cached results marked with
-                the cache tag.
+                {tr("page.discovery.description")}
               </p>
               <div className="mt-5 flex flex-col gap-2 sm:flex-row">
                 <Select value={platform} onValueChange={setPlatform}>
@@ -117,7 +118,7 @@ function Discovery() {
                     onKeyDown={(e) => {
                       if (e.key === "Enter") runSearch();
                     }}
-                    placeholder="e.g. luna, gaming, live"
+                    placeholder={tr("page.discovery.heading")}
                     className="h-10 bg-surface pl-9 font-mono"
                     aria-label="Discovery query"
                   />
@@ -131,7 +132,7 @@ function Discovery() {
                   {searchState.loading && submitted ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : null}
-                  Search
+                  {tr("page.discovery.search")}
                 </Button>
               </div>
               <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] text-muted-foreground">
@@ -141,9 +142,13 @@ function Discovery() {
                 {/* `cached` and `supported` come from ProfileSearchOut — never hardcoded. */}
                 {result ? (
                   <span className="ml-auto flex items-center gap-2">
-                    {result.cached ? <span className="text-success">✓ cached</span> : null}
+                    {result.cached ? (
+                      <span className="text-success">✓ {tr("page.discovery.cached")}</span>
+                    ) : null}
                     {result.supported ? null : (
-                      <span className="text-destructive">platform unsupported</span>
+                      <span className="text-destructive">
+                        {tr("page.discovery.platformUnsupported")}
+                      </span>
                     )}
                   </span>
                 ) : null}
@@ -154,7 +159,7 @@ function Discovery() {
 
         {!submitted ? (
           <div className="panel p-14 text-center text-sm text-muted-foreground">
-            Nhập từ khoá rồi nhấn Search để gọi endpoint discovery.
+            {tr("page.discovery.empty")}
           </div>
         ) : searchState.loading && !result ? (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
@@ -168,7 +173,7 @@ function Discovery() {
           </div>
         ) : !result || !result.results || result.results.length === 0 ? (
           <div className="panel p-14 text-center text-sm text-muted-foreground">
-            Không tìm thấy profile nào cho “{submitted.q}”.
+            {tr("page.discovery.notFound").replace("{q}", submitted.q)}
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
