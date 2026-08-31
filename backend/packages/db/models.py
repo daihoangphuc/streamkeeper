@@ -154,6 +154,9 @@ class RecordingFile(Base):
 
     __table_args__ = (
         UniqueConstraint("session_id", name="uq_recording_files_session_id"),
+        # Hot query: delete sweeper (WHERE state='deleting') + retention
+        # (WHERE state='active') + SSE deleting snapshot.
+        Index("idx_recording_files_state", "state"),
     )
 
 
