@@ -7,11 +7,11 @@ import {
   Compass,
   Webhook,
   Settings,
-  Signal,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
 } from "lucide-react";
+
 import { cn } from "@/lib/utils";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { LangToggle, SidebarLogout, ThemeToggle } from "@/components/user-menu";
@@ -61,23 +61,14 @@ export function AppSidebar() {
     >
       <div
         className={cn(
-          "flex h-20 shrink-0 items-center gap-2.5 border-b border-sidebar-border",
-          collapsed ? "justify-center px-0" : "px-5",
+          "flex h-20 shrink-0 items-center border-b border-sidebar-border",
+          collapsed ? "justify-center px-0" : "px-4",
         )}
       >
-        <div className="relative grid h-8 w-8 shrink-0 place-items-center rounded-md bg-live text-live-foreground">
-          <Signal className="h-4 w-4" />
-          <span className="pulse-live absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-live" />
-        </div>
-        {!collapsed && (
-          <div className="leading-tight">
-            <div className="text-sm font-bold tracking-tight text-sidebar-foreground">
-              StreamKeeper
-            </div>
-            <div className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-              broadcast console
-            </div>
-          </div>
+        {collapsed ? (
+          <img src="/logo-icon.svg" alt="StreamKeeper" className="h-9 w-9" />
+        ) : (
+          <img src="/logo.svg" alt="StreamKeeper" className="h-10 w-auto max-w-[200px]" />
         )}
       </div>
 
@@ -162,19 +153,10 @@ function MobileNav() {
       </SheetTrigger>
       <SheetContent side="left" className="flex w-64 flex-col border-sidebar-border bg-sidebar p-0">
         <SheetTitle className="sr-only">Điều hướng StreamKeeper</SheetTitle>
-        <div className="flex h-20 shrink-0 items-center gap-2.5 border-b border-sidebar-border px-5">
-          <div className="relative grid h-8 w-8 place-items-center rounded-md bg-live text-live-foreground">
-            <Signal className="h-4 w-4" />
-          </div>
-          <div className="leading-tight">
-            <div className="text-sm font-bold tracking-tight text-sidebar-foreground">
-              StreamKeeper
-            </div>
-            <div className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-              broadcast console
-            </div>
-          </div>
+        <div className="flex h-20 shrink-0 items-center border-b border-sidebar-border px-4">
+          <img src="/logo.svg" alt="StreamKeeper" className="h-10 w-auto max-w-[200px]" />
         </div>
+
         <nav className="flex-1 space-y-0.5 overflow-y-auto p-3">
           {nav.map(({ to, label, icon: Icon }) => {
             const active = to === "/" ? pathname === "/" : pathname.startsWith(to);

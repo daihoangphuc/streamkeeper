@@ -74,8 +74,14 @@ export function TrendLegend() {
   );
 }
 
+type TooltipState = {
+  day: DayBucket;
+  x: number;
+  y: number;
+} | null;
+
 export function ArchiveTrend({ recordings }: { recordings: RecordingOut[] }) {
-  const [hoveredDay, setHoveredDay] = useState<DayBucket | null>(null);
+  const [tooltip, setTooltip] = useState<TooltipState>(null);
   const days = buildDailyBuckets(recordings, TREND_DAYS);
   const maxBytes = Math.max(1, ...days.map((d) => d.bytes));
   const maxCount = Math.max(1, ...days.map((d) => d.count));
@@ -102,6 +108,7 @@ export function ArchiveTrend({ recordings }: { recordings: RecordingOut[] }) {
   });
   const linePath = points.map((p, i) => `${i === 0 ? "M" : "L"}${p.x},${p.y}`).join(" ");
 
+  const hoveredDay = tooltip?.day ?? null;
   const activeInfo = hoveredDay ?? busiest;
 
   return (
@@ -124,17 +131,6 @@ export function ArchiveTrend({ recordings }: { recordings: RecordingOut[] }) {
           }
         />
       </div>
-
-      {hoveredDay ? (
-        <div className="flex items-center justify-between rounded border border-primary/30 bg-primary/5 px-3 py-1.5 font-mono text-xs">
-          <span className="font-semibold text-foreground">{hoveredDay.dateStr}</span>
-          <span className="text-muted-foreground">
-            Dung lượng: <strong className="text-primary">{fmtBytes(hoveredDay.bytes)}</strong> · Bản ghi:{" "}
-            <strong className="text-signal">{hoveredDay.count}</strong> · Thời lượng:{" "}
-            <strong className="text-foreground">{fmtDuration(hoveredDay.duration)}</strong>
-          </span>
-        </div>
-      ) : null}
 
       <div className="relative pl-12 sm:pl-14">
         {/* Nhãn trục dung lượng */}
@@ -161,14 +157,25 @@ export function ArchiveTrend({ recordings }: { recordings: RecordingOut[] }) {
                 <div
                   key={d.key}
                   className="group relative flex h-full min-w-0 flex-1 cursor-pointer items-end"
-                  onMouseEnter={() => setHoveredDay(d)}
-                  onMouseLeave={() => setHoveredDay(null)}
-                  title={`${d.weekday} ${d.label} — ${fmtBytes(d.bytes)} · ${d.count} bản ghi · ${fmtDuration(d.duration)}`}
+                  onMouseEnter={(e) => {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    setTooltip({
+                      day: d,
+                      x: rect.left + rect.width / 2,
+                      y: rect.top,
+                    });
+                  }}
+                  onMouseMove={(e) => {
+                    setTooltip((prev) => (prev ? { ...prev, x: e.clientX, y: e.clientY } : prev));
+                  }}
+                  onMouseLeave={() => setTooltip(null)}
                 >
                   {d.bytes > 0 ? (
                     <div
                       className={`w-full rounded-t-sm bg-gradient-to-t from-primary/30 via-primary/70 to-primary transition-all duration-150 ${
-                        isHovered ? "opacity-100 ring-2 ring-primary ring-offset-1" : "opacity-80 group-hover:opacity-100"
+                        isHovered
+                          ? "opacity-100 ring-2 ring-primary ring-offset-1"
+                          : "opacity-80 group-hover:opacity-100"
                       }`}
                       style={{ height: `${pct}%` }}
                     />
@@ -231,6 +238,32 @@ export function ArchiveTrend({ recordings }: { recordings: RecordingOut[] }) {
       <p className="font-mono text-[10px] text-muted-foreground">
         Tính từ {recordings.length} bản ghi gần nhất · trục phụ tối đa {maxCount} bản ghi/ngày
       </p>
+
+      {/* Floating tooltip — fixed position, không ảnh hưởng layout, không gây giật */}
+      {tooltip && (
+        <div
+          className="pointer-events-none fixed z-50 -translate-x-1/2 -translate-y-full"
+          style={{ left: tooltip.x, top: tooltip.y - 8 }}
+        >
+          <div className="rounded-md border border-primary/30 bg-popover px-3 py-2 font-mono text-xs shadow-lg ring-1 ring-black/5">
+            <div className="mb-1 font-semibold text-foreground">{tooltip.day.dateStr}</div>
+            <div className="space-y-0.5 text-muted-foreground">
+              <div>
+                Dung lượng: <strong className="text-primary">{fmtBytes(tooltip.day.bytes)}</strong>
+              </div>
+              <div>
+                Bản ghi: <strong className="text-signal">{tooltip.day.count}</strong>
+              </div>
+              <div>
+                Thời lượng:{" "}
+                <strong className="text-foreground">{fmtDuration(tooltip.day.duration)}</strong>
+              </div>
+            </div>
+          </div>
+          {/* Mũi tên tooltip */}
+          <div className="mx-auto h-2 w-2 -translate-y-px rotate-45 border-b border-r border-primary/30 bg-popover" />
+        </div>
+      )}
     </div>
   );
 }
