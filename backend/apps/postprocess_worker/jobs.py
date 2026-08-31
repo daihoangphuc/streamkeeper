@@ -10,49 +10,85 @@ Tu 1.500 dong, jobs.py da duoc tach thanh cac module theo trach nhiem:
 - reconcile.py   : tu chua lanh upload Telegram hong
 
 Module nay chi con giu vong lap tieu thu hang doi (postprocess_loop) va
-re-export lai cac ten cu de giu tuong thich voi cac diem import da co.
+re-export lai cac ten cu de giu tuong thich voi cac diem import da co
+(phan lon la test suite). Re-export dung phep gan truc tiep thay vi
+``import ... as`` de isort/ruff --fix khong the tu y xoa.
 """
 from __future__ import annotations
 
 import asyncio
 
-# Re-exports cho tuong thich: cac module cu va test import tu jobs.
-from apps.postprocess_worker.deletion import (  # noqa: F401
-    DELETE_PROGRESS_MIN_DELTA,
-    DELETE_PROGRESS_MIN_INTERVAL,
-    DELETE_SWEEP_INTERVAL_SECONDS,
-    delete_recording_objects,
-    delete_sweep_once,
-    delete_sweeper_loop,
-    orphan_sweep_once,
-    retention_cleanup,
-    retention_loop,
-)
-from apps.postprocess_worker.finalize import (  # noqa: F401
-    close_playlist as _close_playlist,
-)
-from apps.postprocess_worker.finalize import (
-    finalize_session,
-)
-from apps.postprocess_worker.maintenance import (  # noqa: F401
-    SQLITE_BACKUP_INTERVAL_SECONDS,
-    _run_one_backup,
-    _vacuum_into_sync,
-    sqlite_backup_loop,
-    sqlite_maintenance_loop,
-)
-from apps.postprocess_worker.media import (  # noqa: F401
-    ffprobe as _ffprobe,
-)
-from apps.postprocess_worker.progress import (  # noqa: F401
-    PROGRESS_MIN_INTERVAL_SECONDS as _PROGRESS_MIN_INTERVAL_SECONDS,
-)
-from apps.postprocess_worker.reconcile import telegram_reconcile_loop  # noqa: F401
-from apps.postprocess_worker.thumbnail import (  # noqa: F401
-    _THUMB_MIME,
+from apps.postprocess_worker import (
+    deletion,
+    finalize,
+    maintenance,
+    media,
+    progress,
+    reconcile,
+    thumbnail,
 )
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
+
+# --- deletion ---
+DELETE_PROGRESS_MIN_DELTA = deletion.DELETE_PROGRESS_MIN_DELTA
+DELETE_PROGRESS_MIN_INTERVAL = deletion.DELETE_PROGRESS_MIN_INTERVAL
+DELETE_SWEEP_INTERVAL_SECONDS = deletion.DELETE_SWEEP_INTERVAL_SECONDS
+delete_recording_objects = deletion.delete_recording_objects
+delete_sweep_once = deletion.delete_sweep_once
+delete_sweeper_loop = deletion.delete_sweeper_loop
+orphan_sweep_once = deletion.orphan_sweep_once
+retention_cleanup = deletion.retention_cleanup
+retention_loop = deletion.retention_loop
+
+# --- finalize ---
+close_playlist = finalize.close_playlist
+claim_finalize = finalize.claim_finalize
+finalize_session = finalize.finalize_session
+hls_segments = finalize.hls_segments
+playlist_segments = finalize.playlist_segments
+release_finalize_lease = finalize.release_finalize_lease
+schedule_finalize_retry = finalize.schedule_finalize_retry
+scratch_sweeper_loop = finalize.scratch_sweeper_loop
+storage_upload_complete = finalize.storage_upload_complete
+uploaded_objects = finalize.uploaded_objects
+write_concat_file = finalize.write_concat_file
+# Ten cu (underscore) da co trong cac test va import ben ngoai:
+_close_playlist = close_playlist
+_hls_segments = hls_segments
+_playlist_segments = playlist_segments
+_claim_finalize = claim_finalize
+_release_finalize_lease = release_finalize_lease
+_schedule_finalize_retry = schedule_finalize_retry
+
+# --- maintenance ---
+SQLITE_BACKUP_INTERVAL_SECONDS = maintenance.SQLITE_BACKUP_INTERVAL_SECONDS
+_sqlite_path_from_url = maintenance.sqlite_path_from_url
+_vacuum_into_sync = maintenance._vacuum_into_sync
+_run_one_backup = maintenance._run_one_backup
+sqlite_backup_loop = maintenance.sqlite_backup_loop
+sqlite_maintenance_loop = maintenance.sqlite_maintenance_loop
+
+# --- media ---
+_run = media.run
+_ffprobe = media.ffprobe
+_kill_proc = media.kill_proc
+
+# --- progress ---
+_progress_stride = progress.PROGRESS_SEGMENT_STRIDE
+_progress_interval = progress.PROGRESS_MIN_INTERVAL_SECONDS
+_fail = progress.fail_session
+_update_progress = progress.update_progress
+PROGRESS_SEGMENT_STRIDE = progress.PROGRESS_SEGMENT_STRIDE
+PROGRESS_MIN_INTERVAL_SECONDS = progress.PROGRESS_MIN_INTERVAL_SECONDS
+
+# --- reconcile ---
+telegram_reconcile_loop = reconcile.telegram_reconcile_loop
+
+# --- thumbnail ---
+_THUMB_MIME = thumbnail._THUMB_MIME
+_make_thumbnail = thumbnail.make_thumbnail
+_thumb_encode_args = thumbnail.thumb_encode_args
 
 log = get_logger("postprocess")
 
