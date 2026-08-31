@@ -65,7 +65,7 @@ function TargetDetail() {
       } else {
         const result = await targetsRepository.remove(target.id);
         toast.success(`Đã xoá @${target.username}`, {
-          description: `${result.stopped_sessions.length} session dừng · ${result.deleting_recordings.length} bản ghi đang xoá`,
+          description: `${result.stopped_sessions?.length ?? 0} session dừng · ${result.deleting_recordings?.length ?? 0} bản ghi đang xoá`,
         });
         setConfirmOpen(false);
         void navigate({ to: "/targets" });

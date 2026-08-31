@@ -18,7 +18,7 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { LiveBadge, PlatformDot, StatusPill } from "@/components/badges";
 import { fmtAgo } from "@/lib/format";
 import { describeApiError } from "@/lib/api-client";
-import { API_LIMITS, type PlatformOut, type TargetOut } from "@/lib/api-types";
+import { API_LIMITS, type PlatformOut, type QualityPref, type TargetOut } from "@/lib/api-types";
 import { platformsRepository, targetsRepository } from "@/lib/repositories";
 import { usePlatforms, useTargets } from "@/lib/queries";
 import { useIsLive, useUploadProgress } from "@/hooks/use-live-events";
@@ -260,7 +260,7 @@ function TargetRow({ target, onChanged }: { target: TargetOut; onChanged: () => 
     try {
       const result = await targetsRepository.remove(target.id);
       toast.success(`Đã xoá @${target.username}`, {
-        description: `${result.stopped_sessions.length} session dừng · ${result.deleting_recordings.length} bản ghi đang xoá`,
+        description: `${result.stopped_sessions?.length ?? 0} session dừng · ${result.deleting_recordings?.length ?? 0} bản ghi đang xoá`,
       });
       setConfirmOpen(false);
       onChanged();
@@ -415,7 +415,7 @@ function AddTargetDialog({
   const [open, setOpen] = useState(false);
   const [platform, setPlatform] = useState("tiktok");
   const [username, setUsername] = useState("");
-  const [quality, setQuality] = useState("source");
+  const [quality, setQuality] = useState<QualityPref>("source");
   const [interval, setIntervalValue] = useState("60");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -504,14 +504,15 @@ function AddTargetDialog({
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label>Quality</Label>
-              <Select value={quality} onValueChange={setQuality}>
+              <Select value={quality} onValueChange={(v) => setQuality(v as QualityPref)}>
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="source">source</SelectItem>
-                  <SelectItem value="1080p">1080p</SelectItem>
-                  <SelectItem value="720p">720p</SelectItem>
+                  <SelectItem value="fhd">fhd (1080p)</SelectItem>
+                  <SelectItem value="hd">hd (720p)</SelectItem>
+                  <SelectItem value="sd">sd</SelectItem>
                 </SelectContent>
               </Select>
             </div>

@@ -44,7 +44,9 @@ export function UploadProgressBar({
     <div className={cn("w-full", className)}>
       <div className="flex items-center gap-2 font-mono text-[11px] text-muted-foreground">
         {done || failed ? (
-          <UploadCloud className={cn("h-3.5 w-3.5", failed ? "text-destructive" : "text-success")} />
+          <UploadCloud
+            className={cn("h-3.5 w-3.5", failed ? "text-destructive" : "text-success")}
+          />
         ) : (
           <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
         )}
@@ -114,7 +116,11 @@ export function DeleteProgressBar({
         <div
           className={cn(
             "h-full transition-[width] duration-500",
-            failed ? "bg-destructive" : progress.state === "deleted" ? "bg-success" : "bg-destructive",
+            failed
+              ? "bg-destructive"
+              : progress.state === "deleted"
+                ? "bg-success"
+                : "bg-destructive",
           )}
           style={{ width: `${Math.min(100, Math.max(2, progress.percent))}%` }}
         />

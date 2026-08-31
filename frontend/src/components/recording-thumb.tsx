@@ -24,7 +24,7 @@ export function RecordingThumb({
   label = "no thumbnail",
 }: {
   recordingId: string;
-  thumbnailKey: string | null;
+  thumbnailKey: string | null | undefined;
   className?: string;
   label?: string;
 }) {

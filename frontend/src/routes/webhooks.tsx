@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { LoadError } from "@/components/load-error";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { describeApiError } from "@/lib/api-client";
-import type { TargetOut, WebhookOut } from "@/lib/api-types";
+import type { TargetOut, WebhookOut, EventType } from "@/lib/api-types";
 import { targetsRepository, webhooksRepository } from "@/lib/repositories";
 import { useTargets, useWebhooks } from "@/lib/queries";
 import { indexBy } from "@/lib/recording-display";
@@ -43,15 +43,15 @@ export const Route = createFileRoute("/webhooks")({
 });
 
 /**
- * The doc references an `EventType` enum but never lists its members, so these
- * are convenience suggestions only — flagged as unverified in the UI.
+ * Danh muc event trung khop voi enum EventType cua BE (domain.py) — truoc day
+ * la cac gia tri bia ("target.went_live", "session.heartbeat") ma BE khong bao
+ * gio phat, webhook dang ky khong bao gio duoc goi.
  */
-const EVENT_CATALOG = [
-  "target.went_live",
+const EVENT_CATALOG: EventType[] = [
   "recording.started",
-  "recording.completed",
+  "recording.finished",
   "recording.failed",
-  "session.heartbeat",
+  "target.error",
 ];
 
 function Webhooks() {
@@ -213,11 +213,11 @@ function NewWebhookDialog({ targets, onCreated }: { targets: TargetOut[]; onCrea
   const [url, setUrl] = useState("");
   const [secret, setSecret] = useState("");
   const [scope, setScope] = useState("all");
-  const [events, setEvents] = useState<string[]>(["target.went_live"]);
+  const [events, setEvents] = useState<EventType[]>(["recording.finished"]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
-  function toggleEvent(event: string) {
+  function toggleEvent(event: EventType) {
     setEvents((current) =>
       current.includes(event) ? current.filter((e) => e !== event) : [...current, event],
     );

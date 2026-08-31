@@ -109,6 +109,7 @@ export const recordingsRepository = {
         percent: 42,
         queue_position: 0,
         download_url: null,
+        cached: false,
       }));
     }
     return (await api.get<ExportJobOut>(`/api/v1/recordings/export-jobs/${jobId}`)).data;
