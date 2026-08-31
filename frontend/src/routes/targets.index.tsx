@@ -78,7 +78,7 @@ function Targets() {
   const targetsState = useTargets();
   const platformsState = usePlatforms();
 
-  const targets = targetsState.data ?? [];
+  const targets = useMemo(() => targetsState.data ?? [], [targetsState.data]);
   const needle = query.trim().toLowerCase();
   // TargetOut gio co ca display_name (backend lay tu adapter), nen loc theo ca hai.
   const filtered = useMemo(
@@ -90,7 +90,7 @@ function Targets() {
               (t.display_name ?? "").toLowerCase().includes(needle),
           )
         : targets,
-    [targets, needle],
+    [needle, targets],
   );
 
   // GET /api/v1/targets tra ve TOAN BO watchlist (khong co limit/offset nhu

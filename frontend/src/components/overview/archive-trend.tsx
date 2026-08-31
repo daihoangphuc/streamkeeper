@@ -1,3 +1,5 @@
+/* eslint-disable react-refresh/only-export-components */
+
 import { fmtBytes, fmtDuration } from "@/lib/format";
 import type { RecordingOut } from "@/lib/api-types";
 import { TrendStat } from "./kpi";

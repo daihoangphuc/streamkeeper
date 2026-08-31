@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { KeyRound, Loader2, ShieldCheck, Signal } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -30,14 +30,17 @@ function Login() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
-  const params = typeof window === "undefined" ? null : new URLSearchParams(window.location.search);
+  const params = useMemo(
+    () => (typeof window === "undefined" ? null : new URLSearchParams(window.location.search)),
+    [],
+  );
   const reason = params?.get("reason");
   const redirect = params?.get("redirect") || "/";
 
   // Đã có key hợp lệ sẵn thì không bắt đăng nhập lại.
   useEffect(() => {
     if (getApiKey() && !reason) void navigate({ to: redirect, replace: true });
-  }, []);
+  }, [navigate, reason, redirect]);
 
   async function submit(e?: React.FormEvent) {
     e?.preventDefault();
