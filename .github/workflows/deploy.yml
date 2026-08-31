@@ -211,10 +211,11 @@ jobs:
               fi
 
               docker logout ghcr.io || true
-              # Safe to prune aggressively: GHCR still holds every :sha tag,
-              # so a future rollback just re-pulls it — nothing is lost.
-              docker image prune -f --filter "until=72h"
+              # Cần cờ -a (--all) để xoá cả image có tag cũ (commit SHA cũ) không còn container nào dùng.
+              # Không có -a, docker chỉ xoá dangling images (<none>), khiến image SHA cũ chất đống trên ổ đĩa.
+              docker image prune -a -f --filter "until=24h"
               echo "Deploy completed successfully (tag: ${IMAGE_TAG})."
+
             else
               echo "Healthcheck FAILED for tag ${IMAGE_TAG}"
               $COMPOSE logs --tail=150 api worker caddy sqlite-bootstrap || true
