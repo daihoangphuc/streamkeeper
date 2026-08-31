@@ -60,6 +60,8 @@ export const mockTargets: TargetOut[] = USERNAMES.map((username, i) => {
     id: uuid("target", i),
     platform: "tiktok",
     username,
+    display_name: username.split(/[._]/).map((p) => p[0].toUpperCase() + p.slice(1)).join(" "),
+    avatar_url: null,
     status: paused ? "paused" : live ? "recording" : "idle",
     quality_pref: i % 3 === 0 ? "source" : i % 3 === 1 ? "1080p" : "720p",
     check_interval_seconds: [60, 60, 120, 300, 60, 900, 60, 300, 120, 60][i],

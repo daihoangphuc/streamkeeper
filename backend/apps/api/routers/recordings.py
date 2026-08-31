@@ -14,7 +14,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from starlette.background import BackgroundTask
 
 from apps.api.auth import get_current_user
 from apps.api.export_jobs import export_jobs
@@ -35,9 +34,10 @@ log = get_logger("api.recordings")
 _export_slot = asyncio.Semaphore(1)
 
 # A download must work as a plain browser navigation (window.location), and a
-# navigation cannot carry an Authorization header. So /export authenticates with
-# a short-lived HMAC in the query string -- exactly the pattern /media already
-# uses -- and /export-url is the Bearer-authenticated endpoint that mints one.
+# navigation cannot carry an Authorization header. So /export-download
+# authenticates with a short-lived HMAC in the query string -- exactly the
+# pattern /media already uses -- and GET /export-jobs/{job_id} is the
+# Bearer-authenticated endpoint that mints one after the job finishes.
 # Short TTL because the link is used immediately, within one click.
 _EXPORT_TTL_SECONDS = 300
 
@@ -210,11 +210,11 @@ async def download_recording(
 ):
     row = await _owned_recording(session, user, recording_id, request.state.lang)
     if row.format == "hls":
-        # There is no single file to hand out -- the caller must use /export,
+        # There is no single file to hand out -- the caller must create an export job,
         # which remuxes the segments into one MP4 on the fly.
         raise HTTPException(
             status_code=409,
-            detail="This recording is segmented (HLS); use /export to download an MP4.",
+            detail="This recording is segmented (HLS); use /export-jobs to get an MP4.",
         )
     url = await get_storage().presign_download(row.storage_key, download=True)
     if not redirect:
@@ -222,155 +222,6 @@ async def download_recording(
         # 302 Location, so the SPA asks for the presigned URL as JSON instead.
         return {"url": url}
     return RedirectResponse(url, status_code=302)
-
-
-@router.get("/{recording_id}/export-url")
-async def export_url_recording(
-    recording_id: UUID,
-    request: Request,
-    session: AsyncSession = Depends(get_session),
-    user: User = Depends(get_current_user),
-):
-    """Mint a short-lived signed link to /export.
-
-    Ownership is checked HERE, with a real Bearer token. The signature handed
-    back is what /export trusts, because the browser navigation that follows
-    cannot send a header.
-    """
-    await _owned_recording(session, user, recording_id, request.state.lang)
-    exp = int(time.time()) + _EXPORT_TTL_SECONDS
-    sig = _export_sign(str(recording_id), exp)
-    return {"url": f"/api/v1/recordings/{recording_id}/export?exp={exp}&sig={sig}"}
-
-
-@router.get("/{recording_id}/export")
-async def export_recording(
-    recording_id: UUID,
-    request: Request,
-    exp: str = Query(...),
-    sig: str = Query(...),
-    session: AsyncSession = Depends(get_session),
-):
-    """Stream an HLS recording back as a single MP4, remuxed on the fly.
-
-    Nothing is buffered: ffmpeg writes to a pipe and we forward 64 KB at a time.
-    Never read the output into memory (BytesIO / .read()) -- a multi-GB
-    recording would OOM-kill the API container instantly.
-
-    Audio is re-encoded rather than copied. See _export_ffmpeg_args for why
-    copying produces a file with no playable audio track.
-    """
-    if not _export_verify(str(recording_id), exp, sig):
-        raise HTTPException(status_code=403, detail="invalid or expired export link")
-    # The signature is only ever minted by /export-url, which did the ownership
-    # check against a real Bearer token. Holding it is the authorization proof.
-    row = (
-        await session.execute(
-            select(RecordingFile).where(RecordingFile.id == recording_id)
-        )
-    ).scalar_one_or_none()
-    if row is None:
-        raise HTTPException(
-            status_code=404, detail=t("error.recording_not_found", request.state.lang)
-        )
-    if row.format != "hls":
-        url = await get_storage().presign_download(row.storage_key, download=True)
-        return RedirectResponse(url, status_code=302)
-
-    storage = get_storage()
-    if getattr(storage, "supports_local_path", False) or hasattr(storage, "resolve"):
-        playlist = storage.resolve(row.storage_key)
-        if not os.path.isfile(playlist):
-            raise HTTPException(status_code=404, detail="manifest not found")
-    else:
-        # Telegram backend: there is no manifest on this disk. Instead of
-        # downloading the whole recording first (a multi-GB temp file on a small
-        # VPS), point ffmpeg at our own /media route over loopback. ffmpeg then
-        # pulls one segment at a time through the same cache + prefetch path the
-        # browser uses, and memory stays flat.
-        if not hasattr(storage, "presign_prefix"):
-            raise HTTPException(status_code=501, detail="export is not supported by this storage backend")
-        signed = await storage.presign_prefix(row.storage_key)
-        playlist = f"http://127.0.0.1:{get_settings().api_internal_port}{signed}"
-
-    # Acquire BEFORE returning the response. Checking .locked() and acquiring
-    # later inside the generator is a race that two quick clicks slip through,
-    # putting two ffmpeg remuxes on a 956 MB box at once.
-    try:
-        await asyncio.wait_for(_export_slot.acquire(), timeout=0.05)
-    except asyncio.TimeoutError:
-        raise HTTPException(
-            status_code=429, detail="another export is running, try again shortly"
-        )
-
-    # Uoc luong cho de khong lam day o VPS. row.file_size_bytes la tong cac segment;
-    # MP4 sau remux xap xi bang, nhan he so an toan 1.5 roi doi hoi con du 512 MB.
-    tmp_root = tempfile.gettempdir()
-    try:
-        free_bytes = shutil.disk_usage(tmp_root).free
-    except OSError:
-        free_bytes = 0
-    needed = int((row.file_size_bytes or 0) * 1.5) + 512 * 1024 * 1024
-    if free_bytes and free_bytes < needed:
-        _export_slot.release()
-        raise HTTPException(
-            status_code=507,
-            detail="not enough disk space to build the export file",
-        )
-
-    tmp_dir = tempfile.mkdtemp(prefix="sk-export-", dir=tmp_root)
-    out_path = os.path.join(tmp_dir, f"recording-{recording_id}.mp4")
-
-    def _cleanup() -> None:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-
-    proc = None
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            *_export_ffmpeg_args(playlist, out_path),
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.DEVNULL,
-            # Van phai giu PIPE: khi ffmpeg chet o packet dau tien thi day la
-            # noi duy nhat noi ly do.
-            stderr=asyncio.subprocess.PIPE,
-        )
-        _, err = await proc.communicate()
-        if proc.returncode != 0 or not os.path.isfile(out_path):
-            log.error(
-                "export.ffmpeg_failed",
-                recording_id=str(recording_id),
-                returncode=proc.returncode,
-                stderr=err.decode("utf-8", "replace")[-2000:],
-            )
-            _cleanup()
-            raise HTTPException(status_code=500, detail="export failed")
-    except HTTPException:
-        raise
-    except BaseException:
-        # BaseException chu khong phai Exception: client ngat ket noi giua chung
-        # se nem CancelledError, va CancelledError khong phai Exception tu 3.8.
-        # Bo sot no la ffmpeg mo coi tiep tuc dot CPU tren VPS.
-        if proc is not None and proc.returncode is None:
-            try:
-                proc.kill()
-            except ProcessLookupError:
-                pass
-            await proc.wait()
-        _cleanup()
-        raise
-    finally:
-        # ffmpeg da xong, nha slot ngay. Giai doan gui file khong ton CPU nen
-        # khong can giu cho, neu khong mot ban ghi 3 tieng se chan moi nguoi
-        # suot ca luc tai ve.
-        _export_slot.release()
-
-    # FileResponse tu xu ly header Range -> day chinh la thu cho phep tua.
-    return FileResponse(
-        out_path,
-        media_type="video/mp4",
-        filename=f"recording-{recording_id}.mp4",
-        background=BackgroundTask(_cleanup),
-    )
 
 
 @router.get("/{recording_id}/thumbnail")

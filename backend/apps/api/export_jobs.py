@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
 import tempfile
@@ -262,3 +263,26 @@ def cleanup_orphan_export_dirs() -> int:
         log.error("export.orphan_cleanup_error", error=str(e))
 
     return deleted_count
+
+
+async def export_gc_loop() -> None:
+    """Vong don rac export job chay doc lap voi SSE subscribers.
+
+    Truoc day fail_stalled/purge_expired chi chay trong vong poll cua SSE
+    broadcaster: dong tab cuoi cung la moi job queued/running ngung duoc doi
+    chet sau tran thoi gian -- thu muc sk-export-* nam lai tren dia VPS nho
+    cho den khi co nguoi mo lai trang web. Day la vong lap nen gian rieng.
+    """
+    from packages.core.settings import get_settings
+
+    interval = float(getattr(get_settings(), "export_gc_interval_seconds", 60.0))
+    log.info("export.gc_loop_start", interval=interval)
+    while True:
+        try:
+            stalled = export_jobs.fail_stalled()
+            if stalled:
+                log.warning("export.gc_stalled_failed", job_ids=stalled)
+            export_jobs.purge_expired()
+        except Exception as exc:  # noqa: BLE001
+            log.error("export.gc_error", err=str(exc))
+        await asyncio.sleep(interval)

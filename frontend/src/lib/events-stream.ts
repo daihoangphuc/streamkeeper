@@ -1,16 +1,24 @@
 /**
  * SSE client for `GET /api/v1/events/stream` (backend doc §5).
  *
- * Contract notes from the doc:
- * - Auth is passed as a `token` query param, NOT an Authorization header,
- *   because EventSource cannot set headers.
+ * Contract notes:
+ * - Auth uses a short-lived HMAC ticket, NOT the raw API key. EventSource
+ *   cannot set headers, so the old design put the long-lived API key in the
+ *   URL where every proxy/CDN logs it. Now we first POST-free GET
+ *   `/api/v1/events/ticket` with the normal Bearer header (via apiRequest),
+ *   then open EventSource on the signed URL it returns (uid+exp+sig, TTL vài
+ *   phút). A leaked ticket from proxy logs expires quickly and never is the
+ *   master key.
  * - Frames are `data: <JSON>\n\n` with no `event:` field, so everything arrives
  *   on the default "message" handler and the payload must be discriminated by
  *   its own shape.
  * - The first frame is a snapshot: `{"sessions": [], "deleting_recordings": []}`.
+ * - Reconnect: EventSource retries its own URL forever, but a signed ticket
+ *   EXPIRES — retrying an expired ticket 401s eternally. So on error we close
+ *   and re-mint a fresh ticket with capped exponential backoff instead.
  */
 
-import { apiUrl, isApiBaseUrlConfigured } from "@/lib/api-client";
+import { api, apiUrl, describeApiError, isApiBaseUrlConfigured } from "@/lib/api-client";
 import { getApiKey } from "@/lib/api-key-store";
 
 export type StreamSnapshot = {
@@ -28,6 +36,10 @@ export type EventStreamHandlers = {
 };
 
 export type EventStreamStatus = "disabled" | "connecting" | "open" | "error";
+
+/** Backoff cho vòng reconnect: 1s → 2s → 4s → ... trần 30s. */
+const RECONNECT_BASE_MS = 1_000;
+const RECONNECT_MAX_MS = 30_000;
 
 function isSnapshot(payload: unknown): payload is StreamSnapshot {
   return (
@@ -52,8 +64,7 @@ export function openEventStream(handlers: EventStreamHandlers): (() => void) | n
     return null;
   }
 
-  const token = getApiKey();
-  if (!token) {
+  if (!getApiKey()) {
     handlers.onError?.({
       message: "Chưa có API key nên không mở được event stream.",
       hint: "Nhập key ở màn Settings.",
@@ -61,34 +72,76 @@ export function openEventStream(handlers: EventStreamHandlers): (() => void) | n
     return null;
   }
 
-  const source = new EventSource(apiUrl("/api/v1/events/stream", { token }));
+  let closed = false;
+  let source: EventSource | null = null;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let backoffMs = RECONNECT_BASE_MS;
 
-  source.onopen = () => handlers.onOpen?.();
+  const scheduleReconnect = (info: { message: string; hint?: string }) => {
+    if (closed) return;
+    handlers.onError?.(info);
+    reconnectTimer = setTimeout(() => {
+      void connect();
+    }, backoffMs);
+    backoffMs = Math.min(backoffMs * 2, RECONNECT_MAX_MS);
+  };
 
-  source.onmessage = (event: MessageEvent<string>) => {
-    let payload: unknown;
+  const attach = (es: EventSource) => {
+    es.onopen = () => {
+      // Kết nối khỏe: reset backoff cho các lần mất kết nối sau này.
+      backoffMs = RECONNECT_BASE_MS;
+      handlers.onOpen?.();
+    };
+
+    es.onmessage = (event: MessageEvent<string>) => {
+      let payload: unknown;
+      try {
+        payload = JSON.parse(event.data);
+      } catch {
+        // The backend only ever sends JSON frames; ignore anything else.
+        return;
+      }
+      if (isSnapshot(payload)) {
+        handlers.onSnapshot?.(payload);
+        return;
+      }
+      if (payload && typeof payload === "object") {
+        handlers.onFrame?.(payload as StreamFrame);
+      }
+    };
+
+    es.onerror = () => {
+      // Không để EventSource tự retry trên URL đã ký: ticket sẽ hết hạn và
+      // mọi lần thử sau đều 401. Đóng hẳn rồi mint ticket mới sau backoff.
+      es.close();
+      source = null;
+      scheduleReconnect({
+        message: "Mất kết nối tới event stream, đang thử lại…",
+        hint: "Kiểm tra backend có đang chạy không.",
+      });
+    };
+  };
+
+  const connect = async () => {
+    if (closed) return;
     try {
-      payload = JSON.parse(event.data);
-    } catch {
-      // The backend only ever sends JSON frames; ignore anything else.
-      return;
-    }
-    if (isSnapshot(payload)) {
-      handlers.onSnapshot?.(payload);
-      return;
-    }
-    if (payload && typeof payload === "object") {
-      handlers.onFrame?.(payload as StreamFrame);
+      // 401 ở đây (key sai/bị thu hồi) do api client xử lý: xóa key + chuyển
+      // trang login, nên không cần logic riêng nào thêm.
+      const res = await api.get<{ url: string }>("/api/v1/events/ticket");
+      if (closed) return;
+      source = new EventSource(apiUrl(res.data.url));
+      attach(source);
+    } catch (err) {
+      const info = describeApiError(err);
+      scheduleReconnect({ message: info.message, hint: info.hint });
     }
   };
 
-  source.onerror = () => {
-    // EventSource retries on its own; surface the state without tearing down.
-    handlers.onError?.({
-      message: "Mất kết nối tới event stream.",
-      hint: "Kiểm tra backend có đang chạy và token còn hợp lệ không.",
-    });
-  };
+  void connect();
 
-  return () => source.close();
+  return () => {
+    closed = true;
+    if (reconnectTimer !== null) clearTimeout(reconnectTimer);
+    if (source !== null) source.close();
+  };
 }

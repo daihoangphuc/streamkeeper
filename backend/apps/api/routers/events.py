@@ -2,21 +2,29 @@
 
 Tối ưu SSE Fan-Out: Một background task duy nhất poll DB định kỳ với adaptive
 interval (~2s khi active, ~5s khi idle) và broadcast events tới các client queues.
+
+Auth: EventSource KHONG the gui header, nen truoc day api key raw phai nam
+trong URL (?token=...) -- bi log lai boi moi proxy/CDN tren duong (Cloudflare
+Tunnel, nginx...). Bay gio SSE dung ticket HMAC ngan han giong pattern
+/export-url: POST /events/ticket (Bearer) mint cap exp+sig chi song
+sse_ticket_ttl_seconds va chi hop voi dung user do.
 """
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import json
 import time
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import literal, select
 
-from apps.api.auth import hash_api_key
+from apps.api.auth import get_current_user
 from apps.api.export_jobs import export_jobs
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
@@ -45,14 +53,48 @@ def _sse(payload: dict) -> str:
     return f"data: {json.dumps(payload)}\n\n"
 
 
-async def _authenticate(token: str | None) -> User | None:
-    if not token:
+def _sse_ticket_sign(user_id: str, exp: int) -> str:
+    secret = (get_settings().secret_key or "change-me").encode("utf-8")
+    msg = f"sse:{user_id}:{exp}".encode()
+    return hmac.new(secret, msg, hashlib.sha256).hexdigest()
+
+
+async def _authenticate_ticket(uid: str, exp: str, sig: str) -> User | None:
+    """Xac thuc ticket HMAC cua SSE stream.
+
+    Ticket chi duoc mint boi POST /events/ticket da kiem tra Bearer, nen giu
+    ticket hop le (chua het han, dung khoa, dung user) la bang chung uy quyen
+    -- giong dung nhu /export voi sig cua no. sig bam ca (uid, exp) nen khong
+    the doi user hoac gia han ma khong co secret.
+    """
+    try:
+        exp_i = int(exp)
+        ticket_user = UUID(uid)
+    except (TypeError, ValueError):
+        return None
+    if exp_i < int(time.time()):
+        return None
+    expected = _sse_ticket_sign(str(ticket_user), exp_i)
+    if not hmac.compare_digest(expected, sig or ""):
         return None
     async with session_scope() as session:
-        result = await session.execute(
-            select(User).where(User.api_key_hash == hash_api_key(token.strip()))
-        )
-        return result.scalar_one_or_none()
+        return await session.get(User, ticket_user)
+
+
+@router.post("/ticket")
+async def create_event_ticket(user: User = Depends(get_current_user)):
+    """Mint ticket ngan han cho EventSource (khong the gui Authorization header).
+
+    URL tra ve da chua uid+exp+sig san sang cho EventSource. TTL ngan: ticket
+    bi roi vao log proxy cung khong con gia tri sau vai phut, va khong bao gio
+    la api key dai han.
+    """
+    exp = int(time.time()) + int(get_settings().sse_ticket_ttl_seconds)
+    sig = _sse_ticket_sign(str(user.id), exp)
+    return {
+        "url": f"/api/v1/events/stream?uid={user.id}&exp={exp}&sig={sig}",
+        "expires_at": exp,
+    }
 
 
 async def _snapshot(user_id: UUID):
@@ -184,8 +226,6 @@ class SSEBroadcaster:
         log.info("sse.broadcaster.started")
         try:
             while self._subscribers:
-                export_jobs.fail_stalled()
-                export_jobs.purge_expired()
                 active_any = False
                 active_users = set(self._subscribers.values())
                 active_sessions: set[UUID] = set()
@@ -513,9 +553,18 @@ broadcaster = SSEBroadcaster()
 
 
 @router.get("/stream")
-async def stream(request: Request, token: str | None = Query(default=None)):
-    """Forward DB-derived live events to the browser as Server-Sent Events."""
-    user = await _authenticate(token)
+async def stream(
+    request: Request,
+    uid: str = Query(...),
+    exp: str = Query(...),
+    sig: str = Query(...),
+):
+    """Forward DB-derived live events to the browser as Server-Sent Events.
+
+    Xac thuc bang ticket HMAC ngan han (uid+exp+sig) thay vi api key raw trong
+    URL: api key dai han khong bao gio roi vao log cua proxy/CDN.
+    """
+    user = await _authenticate_ticket(uid, exp, sig)
     if user is None:
         raise HTTPException(status_code=401, detail="unauthorized")
 

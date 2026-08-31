@@ -1,6 +1,7 @@
 """FastAPI application: stateless CRUD + auth, no platform-specific logic."""
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -36,7 +37,22 @@ async def lifespan(_app: FastAPI):
     except OSError as exc:
         log.error("export.orphan_cleanup_failed", error=str(exc))
 
+    # Don rac export job phai chay duoc ca khi KHONG co ai mo tab nao: truoc
+    # day fail_stalled/purge_expired nam trong vong poll cua SSE broadcaster,
+    # nen dong tab cuoi cung la moi job treo ngung duoc doi chet va thu muc
+    # sk-export-* nam lai tren dia den khi co nguoi mo lai trang web.
+    from apps.api.export_jobs import export_gc_loop
+
+    gc_task = asyncio.create_task(export_gc_loop())
+
     yield
+
+    gc_task.cancel()
+    try:
+        await gc_task
+    except asyncio.CancelledError:
+        pass
+
     # Close the adapter registry the discovery/typeahead route builds lazily,
     # so httpx pools (and their sockets) do not leak across a container restart.
     try:

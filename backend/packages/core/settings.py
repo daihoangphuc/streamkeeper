@@ -192,6 +192,38 @@ class Settings(BaseSettings):
     orphan_sweep_interval_seconds: float = 600.0
     # Nhip poll cua SSE broadcaster khi khong co phien nao active.
     sse_idle_interval_seconds: float = 10.0
+
+    # --- Do tin cậy postprocess: subprocess timeout & finalize retry ---------
+    # ffprobe/thumbnail la lenh nho (doc metadata, giai ma 1 frame): 60s/120s
+    # la tran rat rong. Remux "-c copy" cua mot ban ghi dai van la IO-bound
+    # nhung tre theo toc do dia -> 1h, dung hang voi EXPORT_JOB_MAX_RUNTIME.
+    # Khong co timeout thi MOT ffmpeg treo se do bang ca hang doi postprocess
+    # (postprocess_concurrency=1) ma khong co ai phan biet "cham" voi "chet".
+    ffprobe_timeout_seconds: float = 60.0
+    ffmpeg_thumbnail_timeout_seconds: float = 120.0
+    ffmpeg_remux_timeout_seconds: float = 3600.0
+    # So lan thu lai toi da truoc khi phien finalize bi danh dau "failed" o
+    # vinh vien. Moi lan thu lai chi xu ly tiep nhung segment CHUA upload
+    # (segment da upload state="uploaded" se duoc skip), nen mot loi tam thoi
+    # (vi du Telegram 500 o segment 800/1800) khong con lam mat ban ghi.
+    finalize_max_attempts: int = 5
+    finalize_retry_delay_seconds: float = 30.0
+    # Phien "finalizing" co retry_count>0 ma progress khong cap nhat trong
+    # khoang nay = worker da chet giua luot thu lai -> reconcile dua lai vao
+    # hang doi. Phai > finalize_retry_delay_seconds.
+    finalize_retry_stale_seconds: float = 300.0
+    # Khoa dedup cua FinalizeQueue duoc "touch" moi lan progress duoc ghi; chi
+    # tu nhien (cho phep re-enqueue) khi KHONG co hoat dong nao trong khoang nay.
+    # 3600 truoc day la hang so cung: mot stream dai hon 1h bi key het han
+    # giua chung va bi finalize hai lan.
+    queue_stale_key_seconds: float = 3600.0
+    # Scratch cua phien "failed" o vinh vien la ban sao CUOI CUNG cua footage:
+    # giu lau hon cua so thuong de kip cuu du lieu thu cong.
+    scratch_failed_max_age_hours: float = 72.0
+    # Ticket HMAC ngan han cho SSE stream (thay vi api key raw trong URL).
+    sse_ticket_ttl_seconds: int = 300
+    # Nhip vong don rac export job -- chay doc lap voi SSE subscribers.
+    export_gc_interval_seconds: float = 60.0
     # Chong phinh file -wal khi co reader dai (SSE giu session lau).
     sqlite_maintenance_interval_seconds: int = 21600
     # Muc log. Dat WARNING khi chay on dinh: moi dong log la mot write syscall

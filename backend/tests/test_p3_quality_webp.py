@@ -123,7 +123,7 @@ def test_make_thumbnail_falls_back_to_jpg(monkeypatch):
     """ffmpeg khong co libwebp -> quay ve JPG thay vi mat han thumbnail."""
     calls: list[list[str]] = []
 
-    async def fake_run(cmd):
+    async def fake_run(cmd, *, timeout=None):
         calls.append(cmd)
         out = cmd[-1]
         if out.endswith(".webp"):
@@ -144,7 +144,7 @@ def test_make_thumbnail_falls_back_to_jpg(monkeypatch):
 
 
 def test_make_thumbnail_webp_happy_path(monkeypatch):
-    async def fake_run(cmd):
+    async def fake_run(cmd, *, timeout=None):
         with open(cmd[-1], "wb") as fh:
             fh.write(b"RIFFwebp")
 
@@ -157,7 +157,7 @@ def test_make_thumbnail_webp_happy_path(monkeypatch):
 
 
 def test_make_thumbnail_all_failures_report_not_ok(monkeypatch):
-    async def fake_run(cmd):
+    async def fake_run(cmd, *, timeout=None):
         raise RuntimeError("ffmpeg exploded")
 
     monkeypatch.setattr("apps.postprocess_worker.jobs._run", fake_run)

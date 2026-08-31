@@ -25,7 +25,16 @@ class UploadResult:
     size_bytes: int
 
 
-async def _get_duration(path: str) -> float:
+async def _get_duration(path: str, *, timeout: float = 60.0) -> float:
+    """Probe duration cua mot segment; tra ve 0.0 khi khong doc duoc.
+
+    0.0 la gia tri "khong biet", khong phai "khong co thoi luong": caller dung
+    no de tinh thoi diem cat khi tach segment qua lon. Truoc day ham nay nuot
+    moi exception gom ca truong hop ffprobe khong ton tai, bien mot segment
+    qua gioi han thanh hang tram manh 1 giay vi t = duration*ceiling/size bi
+    keo xuong clamp 1s. Bay gio loi subprocess that su (timeout, khong co
+    binary) duoc nem len de caller nhin thay.
+    """
     cmd = [
         "ffprobe", "-v", "error", "-show_entries", "format=duration",
         "-of", "default=noprint_wrappers=1:nokey=1", path
@@ -33,10 +42,24 @@ async def _get_duration(path: str) -> float:
     proc = await asyncio.create_subprocess_exec(
         *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
     )
-    out, _ = await proc.communicate()
     try:
-        return float(out.decode().strip())
-    except Exception:
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except asyncio.TimeoutError:
+        if proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+        raise RuntimeError(f"ffprobe timed out after {timeout:.0f}s on {path}") from None
+    raw = out.decode().strip()
+    if proc.returncode != 0 and not raw:
+        raise RuntimeError(f"ffprobe failed ({proc.returncode}) on {path}")
+    try:
+        return float(raw)
+    except ValueError:
+        # ffprobe chay OK nhung khong doc duoc duration (stream hong) -- day la
+        # dung nghia "khong biet", giu hanh vi cu de caller tu clamp.
         return 0.0
 
 
