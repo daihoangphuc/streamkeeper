@@ -7,6 +7,8 @@ import {
   Compass,
   Webhook,
   Settings,
+  Server,
+  ShieldCheck,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
@@ -21,6 +23,8 @@ const nav = [
   { to: "/discovery", label: "Discovery", icon: Compass },
   { to: "/targets", label: "Targets", icon: Radio },
   { to: "/recordings", label: "Recordings", icon: Film },
+  { to: "/nodes", label: "Edge Nodes", icon: Server },
+  { to: "/proxies", label: "Proxies & Anti-Bot", icon: ShieldCheck },
   { to: "/webhooks", label: "Webhooks", icon: Webhook },
   { to: "/settings", label: "Settings", icon: Settings },
 ] as const;

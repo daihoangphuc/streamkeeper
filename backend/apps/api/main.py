@@ -12,7 +12,9 @@ from apps.api.routers import (
     events,
     health,
     media,
+    nodes,
     platforms,
+    proxies,
     recordings,
     sessions,
     targets,
@@ -96,4 +98,6 @@ app.include_router(recordings.router)
 app.include_router(webhooks.router)
 app.include_router(media.router)
 app.include_router(events.router)
+app.include_router(nodes.router)
+app.include_router(proxies.router)
 

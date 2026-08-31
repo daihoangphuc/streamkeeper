@@ -107,6 +107,7 @@ class RecordingSession(Base):
     retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     stop_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     phase: Mapped[str | None] = mapped_column(Text)
+    node_region: Mapped[str | None] = mapped_column(Text)
     progress_done: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     progress_total: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     progress_bytes_done: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
@@ -198,4 +199,31 @@ class TelegramObject(Base):
         Index("ix_telegram_objects_sha256", "sha256"),
         Index("ix_telegram_objects_state", "state"),
     )
+
+
+class WorkerNode(Base):
+    __tablename__ = "worker_nodes"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    node_name: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
+    hostname: Mapped[str | None] = mapped_column(Text)
+    ip_address: Mapped[str | None] = mapped_column(Text)
+    region: Mapped[str] = mapped_column(Text, nullable=False, default="default", server_default="default")
+    max_slots: Mapped[int] = mapped_column(Integer, nullable=False, default=5, server_default="5")
+    active_slots: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    cpu_usage_pct: Mapped[float] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    memory_usage_pct: Mapped[float] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    disk_free_gb: Mapped[float] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="online", server_default="online")
+    auth_token_hash: Mapped[str | None] = mapped_column(Text)
+    version: Mapped[str | None] = mapped_column(Text)
+    last_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    __table_args__ = (
+        Index("ix_worker_nodes_status", "status"),
+        Index("ix_worker_nodes_region", "region"),
+    )
+
 

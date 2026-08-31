@@ -1,0 +1,194 @@
+"""Integration tests for Edge Worker Nodes API & Task Distribution."""
+from __future__ import annotations
+
+import asyncio
+import uuid
+from datetime import UTC, datetime
+
+import pytest
+from fastapi.testclient import TestClient
+
+from apps.api.auth import hash_api_key
+from apps.api.main import app
+from packages.db.models import Base, Platform, RecordingSession, Target, User, WorkerNode
+from packages.db.session import engine, session_scope
+
+
+@pytest.fixture(autouse=True)
+def setup_db():
+    async def _init():
+        from sqlalchemy import select
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+
+        async with session_scope() as session:
+            # Create test user if not exists
+            user_row = (await session.execute(select(User).where(User.email == "admin@test.com"))).scalar_one_or_none()
+            if not user_row:
+                u = User(
+                    id=uuid.uuid4(),
+                    email="admin@test.com",
+                    api_key_hash=hash_api_key("test-key-123"),
+                    role="owner",
+                )
+                session.add(u)
+
+            # Create test platform if not exists
+            plat_row = (await session.execute(select(Platform).where(Platform.code == "tiktok"))).scalar_one_or_none()
+            if not plat_row:
+                p = Platform(
+                    code="tiktok",
+                    display_name="TikTok",
+                    adapter_class="packages.adapters.tiktok.adapter.TikTokAdapter",
+                    is_enabled=True,
+                )
+                session.add(p)
+
+    asyncio.run(_init())
+    yield
+
+
+def test_edge_node_lifecycle_and_claim_job():
+    client = TestClient(app)
+    auth_headers = {"Authorization": "Bearer test-key-123"}
+
+    # 1. Register Edge Node
+    reg_resp = client.post(
+        "/api/v1/nodes/register",
+        json={
+            "node_name": "test-vps-sg-01",
+            "hostname": "vps-sg.example.com",
+            "ip_address": "128.199.1.1",
+            "region": "sg",
+            "max_slots": 5,
+            "version": "1.0.0",
+        },
+    )
+    assert reg_resp.status_code == 200
+    data = reg_resp.json()
+    assert data["status"] == "ok"
+    assert data["node_name"] == "test-vps-sg-01"
+    assert data["region"] == "sg"
+
+    # 2. Heartbeat
+    hb_resp = client.post(
+        "/api/v1/nodes/heartbeat",
+        json={
+            "node_name": "test-vps-sg-01",
+            "cpu_usage_pct": 25.5,
+            "memory_usage_pct": 40.0,
+            "disk_free_gb": 45.2,
+            "active_slots": 0,
+        },
+    )
+    assert hb_resp.status_code == 200
+    assert hb_resp.json()["status"] == "ok"
+
+    # 3. List Nodes via Admin endpoint
+    list_resp = client.get("/api/v1/nodes", headers=auth_headers)
+    assert list_resp.status_code == 200
+    nodes = list_resp.json()
+    assert len(nodes) >= 1
+    found = next((n for n in nodes if n["node_name"] == "test-vps-sg-01"), None)
+    assert found is not None
+    assert found["is_online"] is True
+    assert found["cpu_usage_pct"] == 25.5
+    assert found["region"] == "sg"
+
+    # 4. Claim job when none pending
+    claim_resp = client.post(
+        "/api/v1/nodes/claim-job",
+        json={"node_name": "test-vps-sg-01", "region": "sg", "available_slots": 5},
+    )
+    assert claim_resp.status_code == 200
+    assert claim_resp.json()["has_job"] is False
+
+    # 5. Create a target and a pending recording session
+    async def _add_pending_session():
+        async with session_scope() as session:
+            target = Target(
+                external_username="test_creator",
+                platform_id=1,
+                status="active",
+                quality_pref="source",
+            )
+            session.add(target)
+            await session.flush()
+
+            sess = RecordingSession(
+                target_id=target.id,
+                status="pending",
+                node_region="sg",
+            )
+            session.add(sess)
+            await session.flush()
+            return str(sess.id)
+
+    sess_id = asyncio.run(_add_pending_session())
+
+    # 6. Edge node claims the pending session
+    claim_resp2 = client.post(
+        "/api/v1/nodes/claim-job",
+        json={"node_name": "test-vps-sg-01", "region": "sg", "available_slots": 5},
+    )
+    assert claim_resp2.status_code == 200
+    claim_data = claim_resp2.json()
+    assert claim_data["has_job"] is True
+    assert claim_data["session"]["id"] == sess_id
+    assert claim_data["session"]["external_username"] == "test_creator"
+
+    # 7. Report progress
+    prog_resp = client.post(
+        "/api/v1/nodes/report-progress",
+        json={
+            "session_id": sess_id,
+            "node_name": "test-vps-sg-01",
+            "phase": "recording",
+            "progress_done": 10,
+            "progress_total": 100,
+        },
+    )
+    assert prog_resp.status_code == 200
+
+    # 8. Finish job
+    finish_resp = client.post(
+        "/api/v1/nodes/finish-job",
+        json={
+            "session_id": sess_id,
+            "node_name": "test-vps-sg-01",
+            "status": "finished",
+            "file_size_bytes": 1024000,
+            "duration_seconds": 120,
+            "storage_key": f"edge/test-vps-sg-01/{sess_id}/index.m3u8",
+            "format": "hls",
+            "segment_count": 6,
+        },
+    )
+    assert finish_resp.status_code == 200
+    assert finish_resp.json()["status"] == "ok"
+
+
+def test_proxies_api_endpoints():
+    client = TestClient(app)
+    auth_headers = {"Authorization": "Bearer test-key-123"}
+
+    # 1. Add Proxies
+    add_resp = client.post(
+        "/api/v1/proxies",
+        headers=auth_headers,
+        json={"proxies": ["http://10.10.10.1:8080", "socks5://user:pass@10.10.10.2:1080"]},
+    )
+    assert add_resp.status_code == 200
+    assert add_resp.json()["status"] == "ok"
+
+    # 2. List Proxies
+    list_resp = client.get("/api/v1/proxies", headers=auth_headers)
+    assert list_resp.status_code == 200
+    data = list_resp.json()
+    assert data["total_count"] >= 2
+    assert any("10.10.10.1" in p["url"] for p in data["proxies"])
+
+    # 3. Test Captcha endpoint
+    cap_resp = client.post("/api/v1/captcha/test", headers=auth_headers)
+    assert cap_resp.status_code == 200
+    assert "status" in cap_resp.json()

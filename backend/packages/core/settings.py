@@ -85,11 +85,21 @@ class Settings(BaseSettings):
     scratch_sweep_interval_seconds: int = 1800
     scratch_max_age_hours: float = 6.0
 
-    # TikTok adapter
+    # TikTok adapter & Smart Proxy Pool / Captcha Solver
     tiktok_cookie_session: str = ""
     tiktok_proxy_pool_url: str = ""
     tiktok_managed_api_provider: str = ""
     tiktok_managed_api_key: str = ""
+    proxy_pool_strategy: str = "least_used"
+    proxy_cooldown_seconds: float = 300.0
+    proxy_health_check_interval_seconds: float = 600.0
+    captcha_solver_provider: str = "none"
+    captcha_solver_api_key: str = ""
+    captcha_solver_webhook_url: str = ""
+
+    # Distributed Edge Workers
+    edge_node_auth_secret: str = ""
+    edge_node_heartbeat_timeout_seconds: int = 45
 
     # Recorder worker
     # RAM la tran that nhung tran do CAO HON nhieu so voi uoc luong cu.

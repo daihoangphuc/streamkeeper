@@ -1,0 +1,412 @@
+"""API endpoints for Distributed Edge Worker Nodes & Fleet Management."""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from apps.api.auth import get_current_user
+from packages.core.logging import get_logger
+from packages.core.settings import get_settings
+from packages.db.models import RecordingFile, RecordingSession, Target, User, WorkerNode
+from packages.db.session import get_session
+
+log = get_logger("api.nodes")
+router = APIRouter(prefix="/api/v1/nodes", tags=["nodes"])
+
+
+# Schemas
+class NodeRegisterRequest(BaseModel):
+    node_name: str
+    hostname: str | None = None
+    ip_address: str | None = None
+    region: str = "default"
+    max_slots: int = 5
+    version: str | None = "1.0.0"
+    auth_token: str | None = None
+
+
+class NodeHeartbeatRequest(BaseModel):
+    node_name: str
+    cpu_usage_pct: float = 0.0
+    memory_usage_pct: float = 0.0
+    disk_free_gb: float = 0.0
+    active_slots: int = 0
+    active_session_ids: list[str] = Field(default_factory=list)
+
+
+class ClaimJobRequest(BaseModel):
+    node_name: str
+    region: str | None = None
+    available_slots: int = 1
+
+
+class ProgressReportRequest(BaseModel):
+    session_id: str
+    node_name: str
+    phase: str | None = None
+    progress_done: int = 0
+    progress_total: int = 0
+    progress_bytes_done: int = 0
+    progress_bytes_total: int = 0
+
+
+class FinishJobRequest(BaseModel):
+    session_id: str
+    node_name: str
+    status: str = "finished"  # finished, failed
+    error_message: str | None = None
+    file_size_bytes: int | None = None
+    duration_seconds: int | None = None
+    resolution: str | None = None
+    storage_key: str | None = None
+    thumbnail_key: str | None = None
+    format: str = "hls"
+    segment_count: int = 0
+
+
+class NodeResponse(BaseModel):
+    id: str
+    node_name: str
+    hostname: str | None
+    ip_address: str | None
+    region: str
+    max_slots: int
+    active_slots: int
+    cpu_usage_pct: float
+    memory_usage_pct: float
+    disk_free_gb: float
+    status: str
+    is_online: bool
+    version: str | None
+    last_heartbeat_at: datetime | None
+    created_at: datetime
+
+
+class NodeUpdateRequest(BaseModel):
+    status: str | None = None  # online, paused, draining
+    max_slots: int | None = None
+    region: str | None = None
+
+
+def _verify_node_auth(token: str | None) -> bool:
+    expected = get_settings().edge_node_auth_secret
+    if not expected:
+        # If no secret configured, open registration (development / default)
+        return True
+    if not token:
+        return False
+    return hmac.compare_digest(token, expected)
+
+
+@router.post("/register", response_model=dict[str, Any])
+async def register_node(
+    req: NodeRegisterRequest,
+    x_node_auth: str | None = Header(None),
+    db: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Registers or re-authenticates an Edge Worker Node."""
+    token = req.auth_token or x_node_auth
+    if not _verify_node_auth(token):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid node auth token")
+
+    now = datetime.now(UTC)
+    res = await db.execute(select(WorkerNode).where(WorkerNode.node_name == req.node_name))
+    node = res.scalar_one_or_none()
+
+    if node:
+        node.hostname = req.hostname or node.hostname
+        node.ip_address = req.ip_address or node.ip_address
+        node.region = req.region or node.region
+        node.max_slots = req.max_slots or node.max_slots
+        node.version = req.version or node.version
+        node.status = "online"
+        node.last_heartbeat_at = now
+        node.updated_at = now
+    else:
+        node = WorkerNode(
+            node_name=req.node_name,
+            hostname=req.hostname,
+            ip_address=req.ip_address,
+            region=req.region,
+            max_slots=req.max_slots,
+            version=req.version,
+            status="online",
+            last_heartbeat_at=now,
+        )
+        db.add(node)
+
+    await db.commit()
+    await db.refresh(node)
+    log.info("node_registered", node_name=node.node_name, region=node.region)
+    return {
+        "status": "ok",
+        "node_id": str(node.id),
+        "node_name": node.node_name,
+        "region": node.region,
+        "heartbeat_interval_seconds": 10,
+    }
+
+
+@router.post("/heartbeat", response_model=dict[str, Any])
+async def heartbeat_node(
+    req: NodeHeartbeatRequest,
+    db: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Receives periodic telemetry (CPU, RAM, Disk, Active slots) from an edge worker."""
+    now = datetime.now(UTC)
+    res = await db.execute(select(WorkerNode).where(WorkerNode.node_name == req.node_name))
+    node = res.scalar_one_or_none()
+    if not node:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Node not registered")
+
+    node.cpu_usage_pct = req.cpu_usage_pct
+    node.memory_usage_pct = req.memory_usage_pct
+    node.disk_free_gb = req.disk_free_gb
+    node.active_slots = req.active_slots
+    node.last_heartbeat_at = now
+    if node.status == "offline":
+        node.status = "online"
+
+    # Also touch heartbeat for active sessions on this node
+    if req.active_session_ids:
+        try:
+            valid_uuids = [uuid.UUID(sid) for sid in req.active_session_ids]
+            await db.execute(
+                update(RecordingSession)
+                .where(RecordingSession.id.in_(valid_uuids))
+                .values(heartbeat_at=now)
+            )
+        except Exception:
+            pass
+
+    await db.commit()
+    return {"status": "ok", "ack_at": now.isoformat()}
+
+
+@router.post("/claim-job", response_model=dict[str, Any])
+async def claim_job_for_node(
+    req: ClaimJobRequest,
+    db: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Allows an Edge Worker to atomically claim the oldest pending recording session."""
+    now = datetime.now(UTC)
+    # Check node status
+    res = await db.execute(select(WorkerNode).where(WorkerNode.node_name == req.node_name))
+    node = res.scalar_one_or_none()
+    if node and node.status in ("paused", "draining", "offline"):
+        return {"has_job": False, "reason": f"node is {node.status}"}
+
+    query = select(RecordingSession).where(
+        RecordingSession.status == "pending",
+        RecordingSession.stop_requested.is_(False),
+    )
+    if req.region and req.region != "default":
+        query = query.where(
+            or_(RecordingSession.node_region == req.region, RecordingSession.node_region.is_(None))
+        )
+    query = query.order_by(RecordingSession.created_at).limit(1)
+
+    row = (await db.execute(query)).scalar_one_or_none()
+    if not row:
+        return {"has_job": False}
+
+    # Atomically claim
+    session_id = row.id
+    update_res = await db.execute(
+        update(RecordingSession)
+        .where(
+            RecordingSession.id == session_id,
+            RecordingSession.status == "pending",
+            RecordingSession.stop_requested.is_(False),
+        )
+        .values(
+            status="claimed",
+            worker_id=req.node_name,
+            heartbeat_at=now,
+            started_at=now,
+        )
+    )
+    if update_res.rowcount == 0:
+        return {"has_job": False}
+
+    # Fetch Target details
+    target_res = await db.execute(select(Target).where(Target.id == row.target_id))
+    target = target_res.scalar_one_or_none()
+
+    await db.commit()
+
+    return {
+        "has_job": True,
+        "session": {
+            "id": str(session_id),
+            "target_id": str(row.target_id),
+            "external_username": target.external_username if target else "unknown",
+            "platform": target.platform.code if target and target.platform else "tiktok",
+            "quality_pref": target.quality_pref if target else "source",
+            "room_id": row.room_external_id,
+        },
+    }
+
+
+@router.post("/report-progress", response_model=dict[str, Any])
+async def report_progress(
+    req: ProgressReportRequest,
+    db: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Updates live progress metrics for a session handled by an edge node."""
+    try:
+        session_uuid = uuid.UUID(req.session_id)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid session UUID")
+
+    now = datetime.now(UTC)
+    await db.execute(
+        update(RecordingSession)
+        .where(RecordingSession.id == session_uuid)
+        .values(
+            phase=req.phase,
+            progress_done=req.progress_done,
+            progress_total=req.progress_total,
+            progress_bytes_done=req.progress_bytes_done,
+            progress_bytes_total=req.progress_bytes_total,
+            progress_updated_at=now,
+            heartbeat_at=now,
+        )
+    )
+    await db.commit()
+    return {"status": "ok"}
+
+
+@router.post("/finish-job", response_model=dict[str, Any])
+async def finish_job(
+    req: FinishJobRequest,
+    db: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Marks a session as finished or failed and creates RecordingFile record."""
+    try:
+        session_uuid = uuid.UUID(req.session_id)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid session UUID")
+
+    now = datetime.now(UTC)
+    session_res = await db.execute(select(RecordingSession).where(RecordingSession.id == session_uuid))
+    sess = session_res.scalar_one_or_none()
+    if not sess:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+
+    sess.status = req.status
+    sess.ended_at = now
+    sess.error_message = req.error_message
+
+    if req.status == "finished" and req.storage_key:
+        file_rec = RecordingFile(
+            session_id=session_uuid,
+            storage_key=req.storage_key,
+            thumbnail_key=req.thumbnail_key,
+            file_size_bytes=req.file_size_bytes,
+            duration_seconds=req.duration_seconds,
+            resolution=req.resolution,
+            format=req.format,
+            segment_count=req.segment_count,
+            state="active",
+        )
+        db.add(file_rec)
+
+    await db.commit()
+    return {"status": "ok"}
+
+
+# Admin Fleet Management Endpoints
+@router.get("", response_model=list[NodeResponse])
+async def list_nodes(
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_session),
+) -> list[NodeResponse]:
+    """Lists all registered Edge Worker Nodes with online status and telemetry."""
+    now = datetime.now(UTC)
+    timeout_threshold = now - timedelta(seconds=get_settings().edge_node_heartbeat_timeout_seconds)
+
+    res = await db.execute(select(WorkerNode).order_by(WorkerNode.created_at.desc()))
+    nodes = res.scalars().all()
+
+    result = []
+    for n in nodes:
+        last_hb = n.last_heartbeat_at
+        if last_hb is not None and last_hb.tzinfo is None:
+            last_hb = last_hb.replace(tzinfo=UTC)
+        is_online = bool(last_hb and last_hb >= timeout_threshold)
+        result.append(
+            NodeResponse(
+                id=str(n.id),
+                node_name=n.node_name,
+                hostname=n.hostname,
+                ip_address=n.ip_address,
+                region=n.region,
+                max_slots=n.max_slots,
+                active_slots=n.active_slots,
+                cpu_usage_pct=float(n.cpu_usage_pct),
+                memory_usage_pct=float(n.memory_usage_pct),
+                disk_free_gb=float(n.disk_free_gb),
+                status=n.status if is_online else "offline",
+                is_online=is_online,
+                version=n.version,
+                last_heartbeat_at=last_hb,
+                created_at=n.created_at,
+            )
+        )
+    return result
+
+
+@router.patch("/{node_id}", response_model=dict[str, Any])
+async def update_node(
+    node_id: str,
+    req: NodeUpdateRequest,
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Updates edge node configuration or control state (pause/drain/resume)."""
+    try:
+        node_uuid = uuid.UUID(node_id)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid node UUID")
+
+    res = await db.execute(select(WorkerNode).where(WorkerNode.id == node_uuid))
+    node = res.scalar_one_or_none()
+    if not node:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Node not found")
+
+    if req.status:
+        node.status = req.status
+    if req.max_slots is not None:
+        node.max_slots = req.max_slots
+    if req.region:
+        node.region = req.region
+
+    node.updated_at = datetime.now(UTC)
+    await db.commit()
+    return {"status": "ok", "node_id": str(node.id), "current_status": node.status}
+
+
+@router.delete("/{node_id}", response_model=dict[str, Any])
+async def delete_node(
+    node_id: str,
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Deletes an Edge Worker Node from the fleet."""
+    try:
+        node_uuid = uuid.UUID(node_id)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid node UUID")
+
+    await db.execute(delete(WorkerNode).where(WorkerNode.id == node_uuid))
+    await db.commit()
+    return {"status": "ok", "deleted": node_id}

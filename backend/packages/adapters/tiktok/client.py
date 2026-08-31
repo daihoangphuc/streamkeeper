@@ -8,6 +8,7 @@ keep it replaceable.
 from __future__ import annotations
 
 import random
+import time
 
 import httpx
 from tenacity import (
@@ -17,14 +18,16 @@ from tenacity import (
     wait_exponential_jitter,
 )
 
+from packages.core.captcha_solver import get_captcha_solver
 from packages.core.logging import get_logger
+from packages.core.proxy_manager import ProxyEntry, get_proxy_pool
 from packages.core.settings import Settings, get_settings
 
 log = get_logger("tiktok.client")
 
 
 class RateLimited(Exception):
-    """403/429 from TikTok's CDN/WAF layer -- backoff and (maybe) rotate proxy."""
+    """403/429 from TikTok's CDN/WAF layer -- backoff and rotate proxy."""
 
 
 _DEFAULT_HEADERS = {
@@ -41,18 +44,15 @@ _DEFAULT_HEADERS = {
 class TikTokClient:
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
-        self._proxies = [
-            p.strip()
-            for p in (self.settings.tiktok_proxy_pool_url or "").split(",")
-            if p.strip()
-        ]
+        self.proxy_pool = get_proxy_pool()
+        self.captcha_solver = get_captcha_solver()
         # Keyed by (proxy, with_cookie): the cookie jar helps on the JSON
         # endpoints but gets the HTML pages 403'd, so we keep one authenticated
         # client and one anonymous client side by side.
         self._clients: dict[tuple[str | None, bool], httpx.AsyncClient] = {}
 
-    def _proxy(self) -> str | None:
-        return random.choice(self._proxies) if self._proxies else None
+    def _proxy(self) -> ProxyEntry | None:
+        return self.proxy_pool.get_proxy()
 
     def _cookie_header(self) -> str | None:
         """Build the Cookie header from TIKTOK_COOKIE_SESSION.
@@ -84,16 +84,17 @@ class TikTokClient:
         return headers
 
     def _get_client(
-        self, proxy: str | None, with_cookie: bool = True
+        self, proxy: str | ProxyEntry | None, with_cookie: bool = True
     ) -> httpx.AsyncClient:
-        key = (proxy, with_cookie)
+        proxy_url = proxy.url if isinstance(proxy, ProxyEntry) else proxy
+        key = (proxy_url, with_cookie)
         client = self._clients.get(key)
         if client is None or client.is_closed:
             headers = self._headers() if with_cookie else dict(_DEFAULT_HEADERS)
             client = httpx.AsyncClient(
                 headers=headers,
                 timeout=15.0,
-                proxy=proxy,
+                proxy=proxy_url,
                 follow_redirects=True,
                 limits=httpx.Limits(max_keepalive_connections=20, max_connections=50),
             )
@@ -141,17 +142,30 @@ class TikTokClient:
             # header once the server has sent any Set-Cookie. Clearing the jar
             # keeps the configured cookie authoritative for every request.
             client.cookies.clear()
-        resp = await client.get(url, params=params)
-        if resp.status_code in (403, 429):
-            log.warning(
-                "tiktok.blocked",
-                status=resp.status_code,
-                proxied=bool(proxy),
-                with_cookie=with_cookie,
-            )
-            raise RateLimited(f"status={resp.status_code}")
-        resp.raise_for_status()
-        return resp.json()
+        t0 = time.perf_counter()
+        try:
+            resp = await client.get(url, params=params)
+            latency_ms = (time.perf_counter() - t0) * 1000.0
+            if resp.status_code in (403, 429):
+                if proxy:
+                    self.proxy_pool.record_failure(proxy, status_code=resp.status_code)
+                log.warning(
+                    "tiktok.blocked",
+                    status=resp.status_code,
+                    proxied=bool(proxy),
+                    with_cookie=with_cookie,
+                )
+                raise RateLimited(f"status={resp.status_code}")
+            resp.raise_for_status()
+            if proxy:
+                self.proxy_pool.record_success(proxy, latency_ms=latency_ms)
+            return resp.json()
+        except RateLimited:
+            raise
+        except Exception as exc:
+            if proxy:
+                self.proxy_pool.record_failure(proxy, error_msg=str(exc))
+            raise
 
     @retry(
         retry=retry_if_exception_type(RateLimited),
@@ -163,24 +177,32 @@ class TikTokClient:
         self, url: str, params: dict | None = None, with_cookie: bool = False
     ) -> str:
         """Fetch a page as text (used to scrape the room id out of the live page
-        HTML when the JSON room endpoint is unavailable).
-
-        Defaults to *no* cookie: www.tiktok.com serves the rendered HTML to
-        anonymous clients but answers 403 to a logged-in session that cannot
-        produce a valid request signature. Sending the cookie here cost us the
-        typeahead dropdown plus ~9s of pointless retry backoff."""
+        HTML when the JSON room endpoint is unavailable)."""
         proxy = self._proxy()
         client = self._get_client(proxy, with_cookie)
         if with_cookie:
             client.cookies.clear()
-        resp = await client.get(url, params=params)
-        if resp.status_code in (403, 429):
-            log.warning(
-                "tiktok.blocked",
-                status=resp.status_code,
-                proxied=bool(proxy),
-                with_cookie=with_cookie,
-            )
-            raise RateLimited(f"status={resp.status_code}")
-        resp.raise_for_status()
-        return resp.text
+        t0 = time.perf_counter()
+        try:
+            resp = await client.get(url, params=params)
+            latency_ms = (time.perf_counter() - t0) * 1000.0
+            if resp.status_code in (403, 429):
+                if proxy:
+                    self.proxy_pool.record_failure(proxy, status_code=resp.status_code)
+                log.warning(
+                    "tiktok.blocked",
+                    status=resp.status_code,
+                    proxied=bool(proxy),
+                    with_cookie=with_cookie,
+                )
+                raise RateLimited(f"status={resp.status_code}")
+            resp.raise_for_status()
+            if proxy:
+                self.proxy_pool.record_success(proxy, latency_ms=latency_ms)
+            return resp.text
+        except RateLimited:
+            raise
+        except Exception as exc:
+            if proxy:
+                self.proxy_pool.record_failure(proxy, error_msg=str(exc))
+            raise
