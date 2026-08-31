@@ -211,10 +211,13 @@ jobs:
               fi
 
               docker logout ghcr.io || true
-              # Cần cờ -a (--all) để xoá cả image có tag cũ (commit SHA cũ) không còn container nào dùng.
-              # Không có -a, docker chỉ xoá dangling images (<none>), khiến image SHA cũ chất đống trên ổ đĩa.
-              docker image prune -a -f --filter "until=24h"
+              # Chỉ xóa các image cũ thuộc StreamKeeper (${IMAGE_REPO}/*), tuyệt đối không đụng tới image của project khác trên VPS:
+              docker images --filter "reference=${IMAGE_REPO}/*" --format "{{.Repository}}:{{.Tag}}" \
+                | grep -v "${IMAGE_TAG}" | grep -v ":latest" \
+                | xargs -r docker rmi 2>/dev/null || true
+              docker image prune -f
               echo "Deploy completed successfully (tag: ${IMAGE_TAG})."
+
 
             else
               echo "Healthcheck FAILED for tag ${IMAGE_TAG}"
