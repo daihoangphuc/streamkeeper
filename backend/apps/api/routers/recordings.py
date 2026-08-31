@@ -8,11 +8,12 @@ import os
 import shutil
 import tempfile
 import time
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import get_current_user
@@ -153,12 +154,30 @@ async def list_recordings(
     target_id: UUID | None = None,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
+    q: str | None = Query(None, max_length=80),
+    date_from: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    date_to: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
+    """Loc tu tren BE thay vi chi loc 1 trang o client: q khop storage_key HOAC
+    username; date_from/date_to la ngay (YYYY-MM-DD, gioi du lieu UTC)."""
     stmt = _owned_stmt(user)
     if target_id is not None:
         stmt = stmt.where(Target.id == target_id)
+    if q:
+        needle = f"%{q.strip().lower()}%"
+        stmt = stmt.where(
+            func.lower(RecordingFile.storage_key).like(needle)
+            | func.lower(Target.external_username).like(needle)
+        )
+    if date_from:
+        from_dt = datetime.fromisoformat(f"{date_from}T00:00:00+00:00")
+        stmt = stmt.where(RecordingFile.created_at >= from_dt)
+    if date_to:
+        # den cuoi ngay (exclusive): + 1 ngay
+        to_dt = datetime.fromisoformat(f"{date_to}T00:00:00+00:00") + timedelta(days=1)
+        stmt = stmt.where(RecordingFile.created_at < to_dt)
     stmt = stmt.order_by(RecordingFile.created_at.desc()).limit(limit).offset(offset)
     rows = (await session.execute(stmt)).scalars().all()
     return [RecordingOut.from_model(f) for f in rows]

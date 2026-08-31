@@ -15,7 +15,13 @@ const inflightThumbnails = new Map<string, Promise<string | null>>();
  * is offset-based only — the UI must not display a page count.
  */
 export const recordingsRepository = {
-  async list(query: RecordingListQuery = {}): Promise<RecordingOut[]> {
+  async list(
+    query: RecordingListQuery & {
+      q?: string;
+      date_from?: string;
+      date_to?: string;
+    } = {},
+  ): Promise<RecordingOut[]> {
     const limit = query.limit ?? 50;
     const offset = query.offset ?? 0;
     if (isMockEnabled()) {
@@ -33,7 +39,16 @@ export const recordingsRepository = {
     }
     return (
       await api.get<RecordingOut[]>("/api/v1/recordings", {
-        query: { target_id: query.target_id, limit, offset },
+        // Filter q/date lam o BE: truoc day FE chi loc trong 50 dong vua tai
+        // nen search theo username/storage_key khong thay ban ghi o trang khac.
+        query: {
+          target_id: query.target_id,
+          limit,
+          offset,
+          q: query.q?.trim() || undefined,
+          date_from: query.date_from || undefined,
+          date_to: query.date_to || undefined,
+        },
       })
     ).data;
   },

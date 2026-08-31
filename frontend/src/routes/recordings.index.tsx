@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -82,8 +82,23 @@ type Joined = {
  * Backend chi ho tro loc theo target_id + limit/offset; loc theo ngay va tu
  * khoa duoc lam o client tren du lieu cua trang hien tai (khong bia them API).
  */
-function useRecordingsPage(params: { limit: number; offset: number; targetId: string | null }) {
-  const key = ["recordings-page", params.limit, params.offset, params.targetId ?? null];
+function useRecordingsPage(params: {
+  limit: number;
+  offset: number;
+  targetId: string | null;
+  q: string;
+  from: string;
+  to: string;
+}) {
+  const key = [
+    "recordings-page",
+    params.limit,
+    params.offset,
+    params.targetId ?? null,
+    params.q.trim().toLowerCase(),
+    params.from,
+    params.to,
+  ];
   return useRepoQuery<{ rows: Joined[]; pageLength: number; targets: TargetOut[] }>(
     key,
     async () => {
@@ -91,6 +106,9 @@ function useRecordingsPage(params: { limit: number; offset: number; targetId: st
         limit: params.limit,
         offset: params.offset,
         target_id: params.targetId ?? undefined,
+        q: params.q.trim() || undefined,
+        date_from: params.from || undefined,
+        date_to: params.to || undefined,
       });
       const sessions = await sessionsRepository.getMany([
         ...new Set(recordings.map((r) => r.session_id)),
@@ -123,7 +141,7 @@ function Recordings() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
-  const state = useRecordingsPage({ limit, offset, targetId });
+  const state = useRecordingsPage({ limit, offset, targetId, q: query, from, to });
   const deleteProgress = useDeleteProgressMap();
 
   const rows = state.data?.rows ?? [];
@@ -135,29 +153,10 @@ function Recordings() {
   useEffect(() => {
     setOffset(0);
     setSelected(new Set());
-  }, [limit, targetId]);
+  }, [limit, targetId, query, from, to]);
 
-  const filtered = useMemo(() => {
-    const term = query.trim().toLowerCase();
-    const fromTs = from ? new Date(`${from}T00:00:00`).getTime() : null;
-    const toTs = to ? new Date(`${to}T23:59:59.999`).getTime() : null;
-
-    return rows.filter((row) => {
-      if (term) {
-        const hit =
-          row.recording.storage_key.toLowerCase().includes(term) ||
-          (row.target?.username ?? "").toLowerCase().includes(term);
-        if (!hit) return false;
-      }
-      if (fromTs !== null || toTs !== null) {
-        const created = new Date(row.recording.created_at).getTime();
-        if (Number.isNaN(created)) return false;
-        if (fromTs !== null && created < fromTs) return false;
-        if (toTs !== null && created > toTs) return false;
-      }
-      return true;
-    });
-  }, [rows, query, from, to]);
+  // Filter q/ngay da lam o BE (list loader) — FE khong con loc lai 1 trang.
+  const filtered = rows;
 
   const filtersActive = !!query.trim() || !!from || !!to || !!targetId;
   const visibleIds = filtered.map((r) => r.recording.id);
