@@ -131,7 +131,7 @@ def test_make_thumbnail_falls_back_to_jpg(monkeypatch):
         with open(out, "wb") as fh:
             fh.write(b"\xff\xd8jpg")
 
-    monkeypatch.setattr("apps.postprocess_worker.jobs._run", fake_run)
+    monkeypatch.setattr("apps.postprocess_worker.thumbnail.run", fake_run)
     with tempfile.TemporaryDirectory() as sdir:
         path, key, ctype, ok = asyncio.run(
             _make_thumbnail(sdir, "tiktok/u/s1", os.path.join(sdir, "seg.ts"), _settings())
@@ -148,7 +148,7 @@ def test_make_thumbnail_webp_happy_path(monkeypatch):
         with open(cmd[-1], "wb") as fh:
             fh.write(b"RIFFwebp")
 
-    monkeypatch.setattr("apps.postprocess_worker.jobs._run", fake_run)
+    monkeypatch.setattr("apps.postprocess_worker.thumbnail.run", fake_run)
     with tempfile.TemporaryDirectory() as sdir:
         _, key, ctype, ok = asyncio.run(
             _make_thumbnail(sdir, "tiktok/u/s1", os.path.join(sdir, "seg.ts"), _settings())
@@ -160,7 +160,7 @@ def test_make_thumbnail_all_failures_report_not_ok(monkeypatch):
     async def fake_run(cmd, *, timeout=None):
         raise RuntimeError("ffmpeg exploded")
 
-    monkeypatch.setattr("apps.postprocess_worker.jobs._run", fake_run)
+    monkeypatch.setattr("apps.postprocess_worker.thumbnail.run", fake_run)
     with tempfile.TemporaryDirectory() as sdir:
         _, _, _, ok = asyncio.run(
             _make_thumbnail(sdir, "tiktok/u/s1", os.path.join(sdir, "seg.ts"), _settings())

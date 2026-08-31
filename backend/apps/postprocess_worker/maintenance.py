@@ -1,0 +1,139 @@
+"""Bao tri SQLite: WAL checkpoint + backup len storage.
+
+Tach khoi jobs.py: khong co moi lien he nao voi post-processing -- day la viec
+van hanh co so du lieu, chay doc lap theo nhip rieng.
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+import sqlite3
+import tempfile
+from datetime import UTC, datetime
+
+from packages.core.logging import get_logger
+from packages.core.settings import Settings, get_settings
+from packages.storage import get_storage
+
+log = get_logger("postprocess")
+
+SQLITE_BACKUP_INTERVAL_SECONDS = 6 * 3600
+# Tran dung luong backup gui len Telegram. Bot API chap 50MB upload nhung
+# getFile (doc lai) chi 20MB, nen 18MB la tran thuc te cho mot file doc duoc.
+SQLITE_BACKUP_MAX_BYTES = 18 * 1024 * 1024
+
+
+async def sqlite_maintenance_loop() -> None:
+    """Checkpoint + ANALYZE dinh ky cho SQLite.
+
+    Voi journal_mode=WAL, mot reader song lau (stream SSE giu ket noi mo hang
+    gio) co the chan auto-checkpoint, khien -wal phinh len vo han: moi lan doc
+    sau do phai duyet them WAL, va do chinh la mot phan cua 2,95 GB block-read
+    dang thay. wal_checkpoint(TRUNCATE) ep gop WAL ve lai file chinh.
+    """
+    settings = get_settings()
+    interval = int(getattr(settings, "sqlite_maintenance_interval_seconds", 21600))
+    db_path = sqlite_path_from_url(settings.database_url)
+    if not db_path:
+        return
+    log.info("sqlite_maintenance.loop_start", interval=interval)
+
+    def _maintain(path: str) -> None:
+        conn = sqlite3.connect(path, timeout=15)
+        try:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            conn.execute("PRAGMA optimize")
+        finally:
+            conn.close()
+
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            await asyncio.to_thread(_maintain, db_path)
+            log.info("sqlite_maintenance.done")
+        except Exception as exc:  # noqa: BLE001
+            log.warning("sqlite_maintenance.failed", err=str(exc))
+
+
+def sqlite_path_from_url(url: str) -> str | None:
+    if not (url.startswith("sqlite:") or url.startswith("sqlite+aiosqlite:")):
+        return None
+    if ":memory:" in url:
+        return None
+
+    prefix_async = "sqlite+aiosqlite://"
+    prefix_sync = "sqlite://"
+    if url.startswith(prefix_async):
+        path = url[len(prefix_async):]
+    elif url.startswith(prefix_sync):
+        path = url[len(prefix_sync):]
+    else:
+        return None
+
+    if path.startswith("/"):
+        path = path[1:]
+    return path
+
+
+def _vacuum_into_sync(db_path: str, out_path: str) -> None:
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute(f"VACUUM INTO '{out_path.replace(chr(39), chr(39) * 2)}'")
+    finally:
+        conn.close()
+
+
+async def _run_one_backup(settings: Settings, db_path: str) -> None:
+    fd, tmp_path = tempfile.mkstemp(suffix="-backup.db")
+    os.close(fd)
+    if os.path.exists(tmp_path):
+        os.remove(tmp_path)
+
+    if not os.path.isfile(db_path):
+        log.error("backup.db_missing", path=db_path)
+        return
+
+    try:
+        # 1. VACUUM INTO via pure sqlite3
+        await asyncio.to_thread(_vacuum_into_sync, db_path, tmp_path)
+
+        if not os.path.isfile(tmp_path):
+            log.error("backup.failed", error="Vacuum completed but file not found")
+            return
+
+        size = os.path.getsize(tmp_path)
+        if size > SQLITE_BACKUP_MAX_BYTES:
+            # Canh bao noi bat chu im lang: day la "luoi an toan" cua du lieu,
+            # no-op dung luc DB tich lich su can backup nhat.
+            log.warning("backup.too_large", size_bytes=size, max_bytes=SQLITE_BACKUP_MAX_BYTES)
+            return
+
+        # 2. Upload
+        storage = get_storage(settings)
+        dt_str = datetime.now(UTC).strftime("%Y%m%d-%H%M")
+        backup_key = f"backups/streamkeeper-{dt_str}.db"
+
+        await storage.upload_file(tmp_path, backup_key, "application/octet-stream")
+        log.info("backup.success", key=backup_key, size_bytes=size)
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
+async def sqlite_backup_loop() -> None:
+    settings = get_settings()
+    db_url = settings.database_url or ""
+    db_path = sqlite_path_from_url(db_url)
+    if not db_path or settings.storage_backend != "telegram":
+        log.info("backup.skipped", db_url=db_url, backend=settings.storage_backend)
+        return
+
+    while True:
+        try:
+            await _run_one_backup(settings, db_path)
+        except Exception as exc:  # noqa: BLE001
+            log.error("backup.loop_error", err=str(exc))
+        await asyncio.sleep(SQLITE_BACKUP_INTERVAL_SECONDS)

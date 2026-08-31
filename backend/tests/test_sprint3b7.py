@@ -88,7 +88,7 @@ async def test_second_delete_attempt_does_not_exceed_total(monkeypatch) -> None:
                     session.add(obj)
 
     mock_storage = FakeStorage()
-    monkeypatch.setattr("apps.postprocess_worker.jobs.get_storage", lambda settings=None: mock_storage)
+    monkeypatch.setattr("apps.postprocess_worker.deletion.get_storage", lambda settings=None: mock_storage)
 
     await delete_recording_objects(rec_id)
 
@@ -153,7 +153,7 @@ async def test_short_hls_delete_finishes_quickly(monkeypatch) -> None:
                     session.add(obj)
 
     mock_storage = FakeQuickStorage()
-    monkeypatch.setattr("apps.postprocess_worker.jobs.get_storage", lambda settings=None: mock_storage)
+    monkeypatch.setattr("apps.postprocess_worker.deletion.get_storage", lambda settings=None: mock_storage)
 
     t0 = time.monotonic()
     await delete_recording_objects(rec_id)

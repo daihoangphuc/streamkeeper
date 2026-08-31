@@ -74,10 +74,10 @@ async def test_progress_throttling_20_segments(tmp_path, monkeypatch):
     mock_storage.ensure_bucket = AsyncMock()
     mock_storage.upload_file = AsyncMock()
 
-    with patch("apps.postprocess_worker.jobs._update_progress", side_effect=mock_update_progress), \
-         patch("apps.postprocess_worker.jobs.get_storage", return_value=mock_storage), \
-         patch("apps.postprocess_worker.jobs._run", AsyncMock()), \
-         patch("apps.postprocess_worker.jobs._ffprobe", AsyncMock(return_value={"duration": 120.0, "resolution": "1920x1080", "video_codec": "h264", "audio_codec": "aac"})):
+    with patch("apps.postprocess_worker.finalize.update_progress", side_effect=mock_update_progress), \
+         patch("apps.postprocess_worker.finalize.get_storage", return_value=mock_storage), \
+         patch("apps.postprocess_worker.finalize.run", AsyncMock()), \
+         patch("apps.postprocess_worker.finalize.ffprobe", AsyncMock(return_value={"duration": 120.0, "resolution": "1920x1080", "video_codec": "h264", "audio_codec": "aac"})):
 
         await finalize_session(session_id)
 
@@ -130,13 +130,13 @@ async def test_progress_update_exception_handling(tmp_path, monkeypatch):
     real_update_progress = _update_progress
 
     async def exception_swallowing_update_progress(session_id_arg, phase, done, total, bytes_done, bytes_total):
-        with patch("apps.postprocess_worker.jobs.session_scope", side_effect=RuntimeError("DB connection error")):
+        with patch("apps.postprocess_worker.finalize.session_scope", side_effect=RuntimeError("DB connection error")):
             await real_update_progress(session_id_arg, phase, done, total, bytes_done, bytes_total)
 
-    with patch("apps.postprocess_worker.jobs._update_progress", side_effect=exception_swallowing_update_progress), \
-         patch("apps.postprocess_worker.jobs.get_storage", return_value=mock_storage), \
-         patch("apps.postprocess_worker.jobs._run", AsyncMock()), \
-         patch("apps.postprocess_worker.jobs._ffprobe", AsyncMock(return_value={"duration": 6.0, "resolution": "1280x720", "video_codec": "h264", "audio_codec": "aac"})):
+    with patch("apps.postprocess_worker.finalize.update_progress", side_effect=exception_swallowing_update_progress), \
+         patch("apps.postprocess_worker.finalize.get_storage", return_value=mock_storage), \
+         patch("apps.postprocess_worker.finalize.run", AsyncMock()), \
+         patch("apps.postprocess_worker.finalize.ffprobe", AsyncMock(return_value={"duration": 6.0, "resolution": "1280x720", "video_codec": "h264", "audio_codec": "aac"})):
 
         await finalize_session(session_id)
 
@@ -303,9 +303,9 @@ async def test_phase_done_written_at_end_of_finalize(tmp_path, monkeypatch):
     mock_storage.ensure_bucket = AsyncMock()
     mock_storage.upload_file = AsyncMock()
 
-    with patch("apps.postprocess_worker.jobs.get_storage", return_value=mock_storage), \
-         patch("apps.postprocess_worker.jobs._run", AsyncMock()), \
-         patch("apps.postprocess_worker.jobs._ffprobe", AsyncMock(return_value={"duration": 6.0, "resolution": "1280x720", "video_codec": "h264", "audio_codec": "aac"})):
+    with patch("apps.postprocess_worker.finalize.get_storage", return_value=mock_storage), \
+         patch("apps.postprocess_worker.finalize.run", AsyncMock()), \
+         patch("apps.postprocess_worker.finalize.ffprobe", AsyncMock(return_value={"duration": 6.0, "resolution": "1280x720", "video_codec": "h264", "audio_codec": "aac"})):
         await finalize_session(session_id)
 
     async with session_scope() as session:

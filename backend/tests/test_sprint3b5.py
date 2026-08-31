@@ -90,7 +90,7 @@ async def test_delete_succeeds_with_realistic_storage_object(monkeypatch) -> Non
                 session.add(o)
 
     mock_storage = RealisticStorage()
-    monkeypatch.setattr("apps.postprocess_worker.jobs.get_storage", lambda settings=None: mock_storage)
+    monkeypatch.setattr("apps.postprocess_worker.deletion.get_storage", lambda settings=None: mock_storage)
 
     await delete_recording_objects(rec_id)
 
@@ -302,7 +302,7 @@ async def test_progress_not_counted_for_failed_chunk(monkeypatch) -> None:
                             db_obj.state = "deleted"
                             session.add(db_obj)
 
-    monkeypatch.setattr("apps.postprocess_worker.jobs.get_storage", lambda settings=None: FailingStorage())
+    monkeypatch.setattr("apps.postprocess_worker.deletion.get_storage", lambda settings=None: FailingStorage())
 
     await delete_recording_objects(rec_id)
 

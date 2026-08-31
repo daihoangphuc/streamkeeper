@@ -1,0 +1,736 @@
+"""Finalize: bien cac segment HLS (hoac parts mkv legacy) thanh ban ghi luu tru.
+
+Tach khoi jobs.py: day la luong phuc tap nhat cua worker (claim/lease, upload
+song song, thumbnail, probe, DB commit, webhook) va tu xua da la "main() thu
+hai" cua he thong. Mien crash-resumable: playlist + dia la nguon su that, lan
+thu lai chi upload phan con thieu.
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+import shutil
+import time
+import uuid
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
+from sqlalchemy import func, or_, select, update
+
+from apps.postprocess_worker.media import ffprobe, run
+from apps.postprocess_worker.notify import dispatch_event
+from apps.postprocess_worker.progress import (
+    PROGRESS_MIN_INTERVAL_SECONDS,
+    PROGRESS_SEGMENT_STRIDE,
+    fail_session,
+    update_progress,
+)
+from apps.postprocess_worker.thumbnail import make_thumbnail
+from apps.worker.queue import finalize_queue
+from packages.core.domain import EventType
+from packages.core.logging import get_logger
+from packages.core.metrics import postprocess_duration_seconds, recordings_finished_total
+from packages.core.settings import get_settings
+from packages.db.models import RecordingFile, RecordingSession, Target, TelegramObject
+from packages.db.session import session_scope
+from packages.storage import get_storage
+
+log = get_logger("postprocess")
+
+
+def write_concat_file(path: str, parts: list[str], session_dir: str) -> None:
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.writelines(f"file '{os.path.join(session_dir, name)}'\n" for name in parts)
+
+
+# --- HLS finalize helpers ----------------------------------------------------
+
+def hls_segments(sdir: str) -> list[str]:
+    """Finished segment filenames, sorted. `.tmp` files (ffmpeg still writing)
+    are excluded by the strict name match.
+    """
+    pattern = re.compile(r"^seg_(\d{5})\.ts$")
+    try:
+        entries = os.listdir(sdir)
+    except OSError:
+        return []
+    return sorted(n for n in entries if pattern.match(n))
+
+
+def playlist_segments(sdir: str) -> list[str]:
+    """Segment ten trong index.m3u8.
+
+    Ke tu khi recorder day segment len storage ngay trong luc ghi (va xoa khoi
+    scratch), danh sach file .ts tren dia KHONG con la toan bo ban ghi. Playlist
+    moi la nguon su that.
+    """
+    pattern = re.compile(r"^seg_(\d{5})\.ts$")
+    try:
+        with open(os.path.join(sdir, "index.m3u8"), encoding="utf-8", errors="replace") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return []
+    return sorted(n for n in (ln.strip() for ln in lines) if pattern.match(n))
+
+
+async def uploaded_objects(base: str) -> dict[str, tuple[int, str]]:
+    """Trang thai tung segment da nam tren storage, tra ve theo ten file.
+
+    Tra ve ``name -> (size_bytes, state)``: state cho phep lan thu lai SKIP
+    nhung segment da upload thanh cong (idempotent retry) thay vi upload lai
+    ca ban ghi; size dung de tinh dung luong tong.
+    """
+    try:
+        async with session_scope() as session:
+            rows = (
+                await session.execute(
+                    select(
+                        TelegramObject.storage_key,
+                        TelegramObject.size_bytes,
+                        TelegramObject.state,
+                    ).where(TelegramObject.storage_key.like(f"{base}/seg_%"))
+                )
+            ).all()
+    except Exception:  # noqa: BLE001
+        return {}
+    return {key.rsplit("/", 1)[-1]: (int(size or 0), state) for key, size, state in rows}
+
+
+def close_playlist(playlist: str) -> float:
+    """Turn the still-open live playlist into a finished VOD one and return its
+    total duration (sum of #EXTINF), which is exact and free -- no ffprobe pass
+    over the whole recording.
+
+    Written to a temp file then os.replace'd so a crash mid-write can never
+    leave a truncated playlist behind.
+    """
+    with open(playlist, "r", encoding="utf-8") as fh:
+        lines = fh.read().splitlines()
+
+    total = 0.0
+    for line in lines:
+        if line.startswith("#EXTINF:"):
+            try:
+                total += float(line[len("#EXTINF:"):].split(",", 1)[0])
+            except ValueError:
+                continue
+
+    body = [ln for ln in lines if ln.strip() != "#EXT-X-ENDLIST"]
+    if not any(ln.startswith("#EXT-X-PLAYLIST-TYPE") for ln in body):
+        # Insert right after the #EXTM3U header so the tag is spec-legal.
+        insert_at = 1 if body and body[0].startswith("#EXTM3U") else 0
+        body.insert(insert_at, "#EXT-X-PLAYLIST-TYPE:VOD")
+    body.append("#EXT-X-ENDLIST")
+
+    tmp = playlist + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(body) + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, playlist)
+    return total
+
+
+# --- Claim / lease: chong double-finalize ------------------------------------
+
+async def claim_finalize(session_id: uuid.UUID) -> int:
+    """Claim quyen finalize duy nhat cho session, tra ve so lan da thu (>=1).
+
+    Day la lease/claim thay cho khoa dedup 1h trong queue: mot lan thu MOI chi
+    duoc chay khi (a) session chua tung o trang thai finalizing, hoac (b) lan
+    truoc da nha lease (progress_updated_at = NULL khi that bai), hoac (c) lan
+    truoc chet cung ma khong cap nhat progress trong finalize_retry_stale_seconds.
+
+    Tra ve 0 nghia la co mot lan finalize KHAC van con song (progress con moi):
+    ke goi phai lui khoi ngay thay vi chay song song -- truoc day day chinh la
+    kich ban double-finalize: key queue het han giua chung, reconcile dua lai
+    vao hang doi, lan thu hai dung vao unique constraint va be mot session
+    khoe khoan thanh "failed".
+    """
+    settings = get_settings()
+    stale = float(getattr(settings, "finalize_retry_stale_seconds", 300.0))
+    cutoff = datetime.now(UTC) - timedelta(seconds=stale)
+    async with session_scope() as session:
+        res = await session.execute(
+            update(RecordingSession)
+            .where(
+                RecordingSession.id == session_id,
+                or_(
+                    RecordingSession.status != "finalizing",
+                    RecordingSession.progress_updated_at.is_(None),
+                    RecordingSession.progress_updated_at < cutoff,
+                ),
+            )
+            .values(
+                status="finalizing",
+                retry_count=RecordingSession.retry_count + 1,
+                progress_updated_at=datetime.now(UTC),
+            )
+        )
+        claimed = (res.rowcount or 0) > 0
+    if not claimed:
+        return 0
+    async with session_scope() as session:
+        row = await session.get(RecordingSession, session_id)
+        return int(row.retry_count) if row is not None else 1
+
+
+async def release_finalize_lease(session_id: uuid.UUID, error_message: str) -> None:
+    """Nha lease sau mot lan thu that bai (NHUNG con se thu lai).
+
+    progress_updated_at = NULL la dieu kien de lan thu lai (delay 30s) vuot qua
+    CAS trong claim_finalize ma khong phai doi het cua so stale 300s. Neu
+    tien trinh chet truoc khi kip len lich thu lai, reconcile van cuu duoc
+    session vi status van la "finalizing" va RecordingFile chua ton tai.
+    """
+    try:
+        async with session_scope() as session:
+            await session.execute(
+                update(RecordingSession)
+                .where(RecordingSession.id == session_id)
+                .values(
+                    phase="retrying",
+                    error_message=error_message[:500],
+                    progress_updated_at=None,
+                )
+            )
+    except Exception as exc:  # noqa: BLE001
+        log.warning(
+            "finalize.lease_release_failed", session_id=str(session_id), err=str(exc)
+        )
+
+
+_retry_tasks: set[asyncio.Task] = set()
+
+
+def schedule_finalize_retry(session_id: uuid.UUID, delay_seconds: float, attempt: int) -> None:
+    """Len lich thu lai finalize sau delay, KHONG chan slot postprocess.
+
+    Task duoc giu tham chieu trong tap module-level (kem done-callback discard)
+    -- create_task ma khong giu reference co the bi garbage collect giua chung.
+    Neu worker chet truoc khi task kip chay, reconcile loop van dua session
+    vao hang doi lai (status="finalizing", RecordingFile NULL).
+    """
+
+    async def _requeue_later() -> None:
+        await asyncio.sleep(max(0.0, delay_seconds))
+        pushed = await finalize_queue.put_unique("finalize", str(session_id))
+        if pushed:
+            log.info(
+                "finalize.retry_enqueued",
+                session_id=str(session_id),
+                attempt=attempt,
+                delay_seconds=delay_seconds,
+            )
+        else:
+            # Key con ket (job cu chua duoc ack, hoac da co ban khac trong hang
+            # doi): reconcile se don lai sau nay, khong can lam gi them.
+            log.info(
+                "finalize.retry_enqueue_skipped",
+                session_id=str(session_id),
+                attempt=attempt,
+            )
+
+    task = asyncio.create_task(_requeue_later())
+    _retry_tasks.add(task)
+    task.add_done_callback(_retry_tasks.discard)
+
+
+# --- Luong finalize chinh -----------------------------------------------------
+
+async def finalize_session(session_id: str | uuid.UUID) -> None:
+    # Queue day sang dang chuoi (queue.py ep str()), nhung cot khoa chinh la
+    # Uuid(as_uuid=True). SQLite khong co kieu UUID gon nen SQLAlchemy phai goi
+    # value.hex de dong goi -> chuoi khong co .hex -> AttributeError.
+    # Postgres/asyncpg chap nhan ca chuoi nen loi nay chi xuat hien tren SQLite.
+    if isinstance(session_id, str):
+        session_id = uuid.UUID(session_id)
+    settings = get_settings()
+    started = time.monotonic()
+    sdir = os.path.join(settings.recorder_local_scratch_dir, str(session_id))
+    platform_code = "unknown"
+    target_id = None
+    attempt = 0  # so lan thu hien tai (0 = chua claim); duoc claim_finalize cap nhat
+    try:
+        async with session_scope() as session:
+            rec = await session.get(RecordingSession, session_id)
+            if rec is None:
+                return
+            existing = (await session.execute(
+                select(RecordingFile).where(RecordingFile.session_id == session_id).limit(1)
+            )).scalar_one_or_none()
+            if rec.status == "completed" or existing is not None:
+                log.info("finalize.already_completed", session_id=str(session_id))
+                return
+            target = await session.get(Target, rec.target_id)
+            platform_code = target.platform.code
+            username = target.external_username
+            target_id = rec.target_id
+
+        # Claim lease truoc khi lam bat cu viec nang nao: neu mot lan finalize
+        # khac van con song (progress con moi) thi lui khoi ngay. Khong co buoc
+        # nay, hai lan thu chay song song khi key queue het han giua chung va
+        # lan thua be session khoe thanh "failed" (xem claim_finalize).
+        attempt = await claim_finalize(session_id)
+        if attempt == 0:
+            log.info(
+                "finalize.claim_rejected",
+                session_id=str(session_id),
+                reason="another_attempt_active",
+            )
+            return
+        log.info("finalize.claimed", session_id=str(session_id), attempt=attempt)
+
+        on_disk = set(hls_segments(sdir)) if os.path.isdir(sdir) else set()
+        # Hop dia + playlist: nhung segment da duoc streaming upload day di roi
+        # xoa khoi scratch VAN thuoc ve ban ghi nay.
+        segments = sorted(on_disk | set(playlist_segments(sdir)))
+        parts = (
+            sorted(f for f in os.listdir(sdir) if f.endswith(".mkv") and f.startswith("part_"))
+            if os.path.isdir(sdir)
+            else []
+        )
+        playlist = os.path.join(sdir, "index.m3u8")
+        is_hls = bool(segments) and os.path.isfile(playlist)
+
+        if not is_hls and not parts:
+            await fail_session(session_id, "no segments to finalize")
+            recordings_finished_total.labels(platform=platform_code, result="failed").inc()
+            return
+
+        storage = get_storage(settings)
+        await storage.ensure_bucket()
+        base = f"{platform_code}/{username}/{session_id}"
+        # thumb / thumb_key / thumb_type duoc quyet dinh khi render (webp hoac
+        # jpg fallback) -- xem make_thumbnail.
+
+        if is_hls:
+            # ---- HLS path: no concat, no remux, no second copy of the video ----
+            # Chi xet file 0 byte trong so nhung file CON tren dia -- segment da
+            # upload xong thi khong con o day nua va khong phai la loi.
+            empty = [
+                n for n in segments
+                if n in on_disk and os.path.getsize(os.path.join(sdir, n)) == 0
+            ]
+            if empty:
+                log.warning("finalize.empty_segments", count=len(empty), session_id=str(session_id))
+                segments = [n for n in segments if n not in set(empty)]
+                on_disk -= set(empty)
+                for name in empty:
+                    try:
+                        os.remove(os.path.join(sdir, name))
+                    except OSError:
+                        pass
+            if not segments:
+                await fail_session(session_id, "no playable segments to finalize")
+                recordings_finished_total.labels(platform=platform_code, result="failed").inc()
+                return
+
+            duration = int(await asyncio.to_thread(close_playlist, playlist))
+            # Kich thuoc lay tu dia neu file con do, nguoc lai lay tu bang object
+            # da luu tru. uploaded_names = segment da upload THANH CONG o lan thu
+            # truoc -- lan thu lai bo qua chung (idempotent retry), chi upload
+            # phan con thieu.
+            remote_objects = await uploaded_objects(base)
+            remote_sizes = {name: size for name, (size, _state) in remote_objects.items()}
+            uploaded_names = {
+                name for name, (_size, state) in remote_objects.items() if state == "uploaded"
+            }
+
+            def _seg_size(name: str) -> int:
+                if name in on_disk:
+                    try:
+                        return os.path.getsize(os.path.join(sdir, name))
+                    except OSError:
+                        return 0
+                return remote_sizes.get(name, 0)
+
+            total_bytes = sum(_seg_size(n) for n in segments)
+            biggest = max((_seg_size(n) for n in segments), default=0)
+            limit = settings.hls_max_segment_mb * 1024 * 1024
+            if biggest > limit:
+                # Not fatal now, but phase B's archive tier has a hard per-object
+                # ceiling, so record it loudly while it is cheap to notice.
+                log.warning(
+                    "finalize.segment_too_large",
+                    biggest_bytes=biggest,
+                    limit_bytes=limit,
+                    session_id=str(session_id),
+                )
+
+            # Thumbnail from the segment nearest 10% in -- decoding one 6s segment
+            # costs nothing, versus seeking into a multi-GB file.
+            # Voi streaming upload, segment o moc 10% thuong da roi khoi dia, nen
+            # chon segment con lai tren dia gan moc do nhat.
+            disk_order = [n for n in segments if n in on_disk]
+            if disk_order:
+                wanted = segments[min(len(segments) - 1, int(len(segments) * 0.1))]
+                probe_name = wanted if wanted in on_disk else disk_order[0]
+                probe_target = os.path.join(sdir, probe_name)
+            else:
+                probe_target = None
+
+            if probe_target is not None:
+                thumb, thumb_key, thumb_type, thumb_ok = await make_thumbnail(
+                    sdir, base, probe_target, settings
+                )
+                probe = await ffprobe(
+                    probe_target,
+                    timeout=float(getattr(settings, "ffprobe_timeout_seconds", 60.0)),
+                )
+            else:
+                # Khong con segment nao tren dia (moi thu da luu tru xong).
+                # Thieu thumbnail khong duoc phep lam hong ban ghi.
+                log.warning("finalize.no_local_segment_for_probe", session_id=str(session_id))
+                thumb, thumb_key, thumb_type, thumb_ok = ("", "", "", False)
+                probe = {"duration": 0.0, "width": None, "height": None}
+
+            if duration <= 0:
+                # Playlist had no usable #EXTINF -- fall back to probing.
+                duration = int((probe.get("duration") or 0) * len(segments))
+
+            video_key = f"{base}/index.m3u8"
+            # Move file by file. Never read a recording into memory: on a 956 MB
+            # box a single buffered GB-scale file is an instant OOM kill.
+            #
+            # With the Telegram backend this loop is also rate-limited to roughly
+            # one object per second, so a 3-hour recording is ~1800 segments and
+            # ~30 minutes of uploading. That is fine -- it runs in the background
+            # worker and the recording is already safe on disk -- but it must be
+            # crash-resumable and it must log progress, otherwise an operator
+            # watching the logs concludes the worker has hung.
+            total = len(segments)
+            bytes_done = 0
+            last_written_done = 0
+            last_written_time = time.monotonic()
+
+            await update_progress(
+                session_id, "uploading", 0, total, 0, total_bytes
+            )
+
+            # Upload SONG SONG thay vi tuan tu.
+            #
+            # Truoc day vong lap nay upload tung segment mot va moi lan upload
+            # con bi TelegramClient cham nhip 1.2s, nen mot ban ghi vai phut
+            # (hang chuc segment) mat nhieu phut chi de ngoi doi -- do chinh la
+            # cam giac "bam Stop xong treo hon 10 phut". Bay gio N upload chay
+            # cung luc (TELEGRAM_UPLOAD_CONCURRENCY) va client tu gian nhip khi
+            # Telegram tra 429, nen thong luong cao hon nhieu lan ma van an toan.
+            upload_concurrency = max(
+                1, int(getattr(settings, "telegram_upload_concurrency", 1))
+            )
+            if settings.storage_backend != "telegram":
+                # Local/S3 khong co gioi han rate cua Bot API; giu tuan tu de
+                # khong doi hanh vi da on dinh cua hai backend nay.
+                upload_concurrency = 1
+            slots = asyncio.Semaphore(upload_concurrency)
+            progress_lock = asyncio.Lock()
+            done_count = 0
+
+            async def _upload_segment(name: str) -> None:
+                nonlocal bytes_done, done_count, last_written_done, last_written_time
+                seg_path = os.path.join(sdir, name)
+                seg_size = _seg_size(name)
+                async with slots:
+                    if name in uploaded_names:
+                        # Lan thu truoc da upload thanh cong segment nay: bo qua
+                        # de retry la idempotent (khong gui lai Telegram, khong
+                        # tinh nhip 429). Van dem vao progress o duoi.
+                        pass
+                    elif os.path.exists(seg_path):
+                        await storage.upload_file(seg_path, f"{base}/{name}", "video/mp2t")
+                        if settings.stream_upload_enabled and settings.stream_upload_delete_after:
+                            # Giai phong scratch ngay: khong co ly do giu lai mot
+                            # ban sao sau khi object da nam an toan tren storage.
+                            try:
+                                os.remove(seg_path)
+                            except OSError:
+                                pass
+                    elif name not in remote_sizes:
+                        # Khong co tren dia VA khong co tren storage -> that su mat.
+                        log.error(
+                            "finalize.segment_missing", name=name, session_id=str(session_id)
+                        )
+
+                async with progress_lock:
+                    bytes_done += seg_size
+                    done_count += 1
+                    index = done_count
+                    now = time.monotonic()
+
+                    if (
+                        (index - last_written_done >= PROGRESS_SEGMENT_STRIDE)
+                        or (now - last_written_time >= PROGRESS_MIN_INTERVAL_SECONDS)
+                        or (index == total)
+                    ):
+                        await update_progress(
+                            session_id,
+                            "uploading",
+                            index,
+                            total,
+                            bytes_done,
+                            total_bytes,
+                        )
+                        last_written_done = index
+                        last_written_time = now
+
+                    if index % 25 == 0 or index == total:
+                        log.info(
+                            "finalize.upload_progress",
+                            session_id=str(session_id),
+                            uploaded=index,
+                            total=total,
+                        )
+
+            await asyncio.gather(*(_upload_segment(name) for name in segments))
+            # The playlist goes LAST on purpose: its presence is what makes the
+            # recording discoverable, so publishing it before every segment is
+            # stored would expose a manifest with 404-ing segments.
+            await update_progress(
+                session_id, "finalizing", total, total, total_bytes, total_bytes
+            )
+            await storage.upload_file(playlist, video_key, "application/vnd.apple.mpegurl")
+            if thumb_ok:
+                try:
+                    await storage.upload_file(thumb, thumb_key, thumb_type)
+                except Exception as exc:  # noqa: BLE001
+                    # Lỗi upload thumbnail KHÔNG được làm hỏng cả bản ghi: video
+                    # đã an toàn trên storage, chỉ là thiếu ảnh đại diện. Trước
+                    # đây exception ở đây khiến finalize crash trước khi tạo row
+                    # RecordingFile -> bản ghi không hiện trên /recordings.
+                    log.warning(
+                        "finalize.thumbnail_upload_failed",
+                        err=str(exc),
+                        session_id=str(session_id),
+                    )
+                    thumb_ok = False
+
+            media_format = "hls"
+            segment_count = len(segments)
+            size_bytes = total_bytes
+        else:
+            # ---- Legacy mkv path: unchanged behaviour ----
+            remux_timeout = float(getattr(settings, "ffmpeg_remux_timeout_seconds", 3600.0))
+            final_mp4 = os.path.join(sdir, "final.mp4")
+            if len(parts) == 1:
+                part_file = os.path.join(sdir, parts[0])
+                await run(
+                    ["ffmpeg", "-y", "-i", part_file, "-c", "copy", "-movflags", "+faststart", final_mp4],
+                    timeout=remux_timeout,
+                )
+            else:
+                concat_path = os.path.join(sdir, "parts.txt")
+                await asyncio.to_thread(write_concat_file, concat_path, parts, sdir)
+                await run(
+                    ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_path, "-c", "copy", "-movflags", "+faststart", final_mp4],
+                    timeout=remux_timeout,
+                )
+
+            probe = await ffprobe(
+                final_mp4, timeout=float(getattr(settings, "ffprobe_timeout_seconds", 60.0))
+            )
+            duration = int(probe["duration"])
+            seek = max(int(duration * 0.1), 0)
+            thumb, thumb_key, thumb_type, thumb_ok = await make_thumbnail(
+                sdir, base, final_mp4, settings, seek=seek
+            )
+
+            video_key = f"{base}/final.mp4"
+            await update_progress(session_id, "finalizing", 0, 1, 0, os.path.getsize(final_mp4) if os.path.exists(final_mp4) else 0)
+            upload = await storage.upload_file(final_mp4, video_key, "video/mp4")
+            if thumb_ok:
+                try:
+                    await storage.upload_file(thumb, thumb_key, thumb_type)
+                except Exception as exc:  # noqa: BLE001
+                    # Lỗi upload thumbnail KHÔNG được làm hỏng cả bản ghi: video
+                    # đã an toàn trên storage, chỉ là thiếu ảnh đại diện. Trước
+                    # đây exception ở đây khiến finalize crash trước khi tạo row
+                    # RecordingFile -> bản ghi không hiện trên /recordings.
+                    log.warning(
+                        "finalize.thumbnail_upload_failed",
+                        err=str(exc),
+                        session_id=str(session_id),
+                    )
+                    thumb_ok = False
+
+            media_format = "mp4"
+            segment_count = 0
+            size_bytes = upload.size_bytes
+            await update_progress(session_id, "finalizing", 1, 1, size_bytes, size_bytes)
+
+        async with session_scope() as session:
+            session.add(
+                RecordingFile(
+                    session_id=session_id,
+                    storage_key=video_key,
+                    thumbnail_key=thumb_key if thumb_ok else None,
+                    file_size_bytes=size_bytes,
+                    duration_seconds=duration,
+                    resolution=probe["resolution"],
+                    video_codec=probe["video_codec"],
+                    audio_codec=probe["audio_codec"],
+                    format=media_format,
+                    segment_count=segment_count,
+                )
+            )
+            await session.execute(
+                update(RecordingSession)
+                .where(RecordingSession.id == session_id)
+                .values(
+                    status="completed",
+                    phase="done",
+                    progress_done=segment_count if media_format == "hls" else 1,
+                    progress_total=segment_count if media_format == "hls" else 1,
+                    progress_bytes_done=size_bytes,
+                    progress_bytes_total=size_bytes,
+                    progress_updated_at=datetime.now(UTC),
+                )
+            )
+
+        recordings_finished_total.labels(platform=platform_code, result="completed").inc()
+        await dispatch_event(
+            EventType.RECORDING_FINISHED.value,
+            target_id,
+            {"session_id": str(session_id), "storage_key": video_key, "duration_seconds": duration},
+        )
+        log.info(
+            "finalize.completed",
+            session_id=str(session_id),
+            duration=duration,
+            format=media_format,
+            segments=segment_count,
+        )
+
+        # Only clean up scratch directory after successful upload & DB commit.
+        # With a slow archive tier (Telegram) this line is the last safety net:
+        # if any object is still not in state 'uploaded', keep the scratch copy
+        # so a retry can finish the job instead of losing the footage.
+        if await storage_upload_complete(storage, base):
+            # to_thread: xoa hang nghin segment la IO dia dong loat, chay dong
+            # bo tren event loop se chan toan bo vong lap khac cua worker.
+            await asyncio.to_thread(shutil.rmtree, sdir, True)
+        else:
+            log.warning("finalize.scratch_retained", session_id=str(session_id), reason="archive_incomplete")
+    except Exception as exc:  # noqa: BLE001
+        # exc_info giu lai toan bo cause chain: truoc day chi co str(exc) nen
+        # nguyen nhan goc cua dung mot loi can debug nhat he thong bi mat.
+        log.error(
+            "finalize.error",
+            session_id=str(session_id),
+            err=str(exc),
+            attempt=attempt,
+            exc_info=True,
+        )
+        max_attempts = int(getattr(settings, "finalize_max_attempts", 5))
+        if attempt >= 1 and attempt < max_attempts:
+            # Con duoc phep thu lai: nha lease (de lan thu sau vuot qua CAS)
+            # va len lich dua lai vao hang doi sau delay. Footage van nguyen
+            # tren scratch + nhung segment da upload khong bi gui lai.
+            delay = float(getattr(settings, "finalize_retry_delay_seconds", 30.0))
+            await release_finalize_lease(session_id, str(exc))
+            schedule_finalize_retry(session_id, delay, attempt)
+            recordings_finished_total.labels(
+                platform=platform_code, result="retry_scheduled"
+            ).inc()
+        else:
+            # Het so lan thu (hoac loi xay ra truoc khi claim): that bai vinh
+            # vien. Webhook RECORDING_FAILED chi phat o day -- truoc day moi
+            # lan exception deu phat, spam webhook khi dang thu lai.
+            await fail_session(session_id, str(exc))
+            recordings_finished_total.labels(platform=platform_code, result="failed").inc()
+            await dispatch_event(
+                EventType.RECORDING_FAILED.value,
+                target_id,
+                {"session_id": str(session_id), "error": str(exc)},
+            )
+    finally:
+        postprocess_duration_seconds.observe(time.monotonic() - started)
+
+
+async def scratch_sweeper_loop() -> None:
+    """Xoa thu muc scratch mo coi: phien da ket thuc nhung thu muc con sot.
+
+    finalize_session() chi rmtree khi upload thanh cong tron ven. Moi nhanh
+    khac -- phien that bai, ffmpeg khong ra byte nao, worker bi khoi dong lai
+    giua chung -- deu de lai thu muc nam do vinh vien. Tren o dia nho cua VPS
+    day la mot vet ro ri cham nhung khong bao gio tu lanh.
+    """
+    settings = get_settings()
+    root = settings.recorder_local_scratch_dir
+    max_age = settings.scratch_max_age_hours * 3600
+    while True:
+        await asyncio.sleep(settings.scratch_sweep_interval_seconds)
+        try:
+            names = await asyncio.to_thread(os.listdir, root)
+        except OSError:
+            continue
+        candidates: list[tuple[str, UUID]] = []
+        for name in names:
+            path = os.path.join(root, name)
+            if not os.path.isdir(path):
+                continue
+            try:
+                session_uuid = UUID(name)
+            except ValueError:
+                continue
+            try:
+                age = time.time() - os.path.getmtime(path)
+            except OSError:
+                continue
+            if age < max_age:
+                continue
+            candidates.append((path, session_uuid))
+        if not candidates:
+            continue
+        removed = 0
+        for path, session_uuid in candidates:
+            try:
+                async with session_scope() as session:
+                    row = await session.get(RecordingSession, session_uuid)
+                    status = row.status if row is not None else None
+            except Exception as exc:  # noqa: BLE001
+                log.warning("scratch_sweep.db_error", err=str(exc))
+                continue
+            # Chi xoa khi phien da ket thuc han (hoac ban ghi khong con ton
+            # tai). Mot phien dang ghi thi thu muc phai duoc giu nguyen.
+            #
+            # Rieng phien "failed": scratch la ban sao CUOI CUNG cua footage
+            # (co the da co mot phan segment tren storage ma finalize khong
+            # hoan tat). Truoc day no bi xoa sau scratch_max_age_hours mac
+            # dinh (6h) -- dung luc can cuu du lieu thu cong thi mat sach.
+            # Cho phep lau hon dai de co cua so canh bao/cuu hoat.
+            if status == "failed":
+                if age < settings.scratch_failed_max_age_hours * 3600:
+                    continue
+            elif status not in (None, "completed"):
+                continue
+            try:
+                await asyncio.to_thread(shutil.rmtree, path, True)
+                removed += 1
+            except Exception as exc:  # noqa: BLE001
+                log.warning("scratch_sweep.rmtree_failed", path=path, err=str(exc))
+        if removed:
+            log.info("scratch_sweep.done", removed=removed)
+
+
+async def storage_upload_complete(storage: object, base: str) -> bool:
+    if not getattr(storage, "supports_local_path", True) and hasattr(storage, "client"):
+        async with session_scope() as session:
+            stmt_total = select(func.count(TelegramObject.id)).where(
+                TelegramObject.storage_key.like(f"{base}/%")
+            )
+            res_total = await session.execute(stmt_total)
+            total_count = res_total.scalar() or 0
+            if total_count == 0:
+                return False
+
+            stmt = select(func.count(TelegramObject.id)).where(
+                TelegramObject.storage_key.like(f"{base}/%"),
+                TelegramObject.state != "uploaded",
+                TelegramObject.state != "deleted",
+            )
+            res = await session.execute(stmt)
+            count = res.scalar() or 0
+            return count == 0
+    return True

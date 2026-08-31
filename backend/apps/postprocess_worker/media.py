@@ -1,0 +1,65 @@
+"""Shared subprocess helpers for ffmpeg/ffprobe, with hard timeouts.
+
+Tach khoi jobs.py: ca finalize, thumbnail va storage (telegram split) deu can
+chay subprocess voi tran thoi gian tuyet doi. Khong co timeout thi MOT ffmpeg
+treo se giu vinh vien nut thanh toan duy nhat cua hang doi postprocess
+(postprocess_concurrency=1) ma khong ai phan biet duoc "dang cham" voi "da chet".
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+
+
+async def kill_proc(proc: asyncio.subprocess.Process) -> None:
+    """SIGKILL roi cho tien trinh tha hat -- khong de ffmpeg zombie treo slot."""
+    if proc.returncode is not None:
+        return
+    try:
+        proc.kill()
+    except ProcessLookupError:
+        return
+    try:
+        await proc.wait()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+async def run(cmd: list[str], *, timeout: float | None = None) -> None:
+    """Chay lenh va doi ket qua, voi tran thoi gian tuyet doi."""
+    proc = await asyncio.create_subprocess_exec(
+        *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
+    )
+    try:
+        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except asyncio.TimeoutError:
+        await kill_proc(proc)
+        raise RuntimeError(f"{cmd[0]} timed out after {timeout:.0f}s") from None
+    if proc.returncode != 0:
+        raise RuntimeError(f"{cmd[0]} failed ({proc.returncode}): {stderr.decode()[:400]}")
+
+
+async def ffprobe(path: str, *, timeout: float | None = None) -> dict:
+    cmd = [
+        "ffprobe", "-v", "error", "-print_format", "json",
+        "-show_format", "-show_streams", path,
+    ]
+    proc = await asyncio.create_subprocess_exec(
+        *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+    )
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except asyncio.TimeoutError:
+        await kill_proc(proc)
+        raise RuntimeError(f"ffprobe timed out after {timeout:.0f}s on {path}") from None
+    data = json.loads(out.decode() or "{}")
+    fmt = data.get("format", {})
+    video = next((s for s in data.get("streams", []) if s.get("codec_type") == "video"), {})
+    audio = next((s for s in data.get("streams", []) if s.get("codec_type") == "audio"), {})
+    width, height = video.get("width"), video.get("height")
+    return {
+        "duration": float(fmt.get("duration", 0) or 0),
+        "resolution": f"{width}x{height}" if width and height else None,
+        "video_codec": video.get("codec_name"),
+        "audio_codec": audio.get("codec_name"),
+    }

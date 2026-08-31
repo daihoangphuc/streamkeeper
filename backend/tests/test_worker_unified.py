@@ -28,8 +28,8 @@ async def test_telegram_reconcile_loop_no_spin_on_local():
         secret_key="my-test-secret-key-that-is-long-enough-for-sure",
     )
     mock_sleep = AsyncMock(side_effect=asyncio.CancelledError)
-    with patch("apps.postprocess_worker.jobs.get_settings", return_value=settings), \
-         patch("apps.postprocess_worker.jobs.asyncio.sleep", mock_sleep):
+    with patch("apps.postprocess_worker.reconcile.get_settings", return_value=settings), \
+         patch("apps.postprocess_worker.reconcile.asyncio.sleep", mock_sleep):
 
         try:
             await telegram_reconcile_loop()

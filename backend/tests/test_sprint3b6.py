@@ -71,7 +71,7 @@ async def test_stale_last_error_does_not_fail_deletion(monkeypatch) -> None:
                     o.state = "deleted"
                     session.add(o)
 
-    monkeypatch.setattr("apps.postprocess_worker.jobs.get_storage", lambda settings=None: FakeStorage())
+    monkeypatch.setattr("apps.postprocess_worker.deletion.get_storage", lambda settings=None: FakeStorage())
 
     await delete_recording_objects(rec_id)
 
