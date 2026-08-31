@@ -43,3 +43,6 @@ _backup-*/
 streamkeeper.zip
 
 streamkeeper-patch2/
+
+# Graphify knowledge graph outputs
+graphify-out/
