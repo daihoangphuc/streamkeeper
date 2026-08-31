@@ -58,7 +58,7 @@ function Overview() {
     clear,
   } = useLiveEvents();
 
-  const state = useRepoQuery(qk.overview(RECENT_LIMIT), async () => {
+  const state = useRepoQuery<OverviewData>(qk.overview(RECENT_LIMIT), async () => {
     const targets = await targetsRepository.list();
     const recordings = await recordingsRepository.list({ limit: RECENT_LIMIT });
 
@@ -101,9 +101,7 @@ function Overview() {
     <>
       <Topbar
         title="Overview"
-        subtitle={
-          state.error ? tr("common.error") : tr("overview.subtitle")
-        }
+        subtitle={state.error ? tr("common.error") : tr("overview.subtitle")}
         actions={
           <>
             {/* Real GET /healthz round-trip, replacing the hardcoded "api · 24ms". */}

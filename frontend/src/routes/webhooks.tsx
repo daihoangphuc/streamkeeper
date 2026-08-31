@@ -7,7 +7,7 @@ import { LoadError } from "@/components/load-error";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { describeApiError } from "@/lib/api-client";
 import type { TargetOut, WebhookOut, EventType } from "@/lib/api-types";
-import { targetsRepository, webhooksRepository } from "@/lib/repositories";
+import { webhooksRepository } from "@/lib/repositories";
 import { useTargets, useWebhooks } from "@/lib/queries";
 import { indexBy } from "@/lib/recording-display";
 import { Button } from "@/components/ui/button";

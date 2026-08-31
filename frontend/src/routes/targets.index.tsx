@@ -19,7 +19,7 @@ import { LiveBadge, PlatformDot, StatusPill } from "@/components/badges";
 import { fmtAgo } from "@/lib/format";
 import { describeApiError } from "@/lib/api-client";
 import { API_LIMITS, type PlatformOut, type QualityPref, type TargetOut } from "@/lib/api-types";
-import { platformsRepository, targetsRepository } from "@/lib/repositories";
+import { targetsRepository } from "@/lib/repositories";
 import { usePlatforms, useTargets } from "@/lib/queries";
 import { useIsLive, useUploadProgress } from "@/hooks/use-live-events";
 import { TargetAvatar } from "@/components/target-avatar";

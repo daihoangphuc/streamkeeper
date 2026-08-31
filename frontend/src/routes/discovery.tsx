@@ -5,14 +5,8 @@ import { Topbar } from "@/components/app-shell";
 import { LiveBadge, PlatformDot } from "@/components/badges";
 import { LoadError } from "@/components/load-error";
 import { describeApiError } from "@/lib/api-client";
-import {
-  API_LIMITS,
-  type PlatformOut,
-  type ProfileSearchOut,
-  type ProfileSuggestionOut,
-  type TargetOut,
-} from "@/lib/api-types";
-import { discoveryRepository, platformsRepository, targetsRepository } from "@/lib/repositories";
+import { API_LIMITS, type ProfileSearchOut, type ProfileSuggestionOut } from "@/lib/api-types";
+import { discoveryRepository, targetsRepository } from "@/lib/repositories";
 import { useAsyncData } from "@/hooks/use-async-data";
 import { usePlatforms, useTargets } from "@/lib/queries";
 import { fmtNumber } from "@/lib/format";

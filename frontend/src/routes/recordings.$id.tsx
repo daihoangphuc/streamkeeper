@@ -36,7 +36,7 @@ function RecordingDetail() {
   const { id } = Route.useParams();
   const navigate = useNavigate();
 
-  const state = useRepoQuery(qk.recordingBundle(id), async () => {
+  const state = useRepoQuery<Bundle>(qk.recordingBundle(id), async () => {
     const recording = await recordingsRepository.get(id);
     let session: SessionOut | null = null;
     let target: TargetOut | null = null;

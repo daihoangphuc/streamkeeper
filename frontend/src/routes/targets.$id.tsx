@@ -9,7 +9,6 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { RecordingThumb } from "@/components/recording-thumb";
 import { fmtAgo, fmtBytes, fmtDuration, fmtTime } from "@/lib/format";
 import { describeApiError } from "@/lib/api-client";
-import type { RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
 import { recordingsRepository, targetsRepository } from "@/lib/repositories";
 import { qk, useRepoQuery } from "@/lib/queries";
 import { useIsLive, useUploadProgress } from "@/hooks/use-live-events";

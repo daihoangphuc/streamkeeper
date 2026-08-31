@@ -11,7 +11,6 @@ import { useEffect, useSyncExternalStore } from "react";
 import { AppSidebar } from "@/components/app-shell";
 import { Toaster } from "@/components/ui/sonner";
 import { apiKeyStore } from "@/lib/api-key-store";
-import { reportLovableError } from "@/lib/lovable-error-reporting";
 import { getTheme } from "@/lib/theme";
 
 // SPA root route. Document <head>, <html> and <body> now live in index.html
@@ -42,9 +41,6 @@ function NotFoundComponent() {
 function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
   console.error(error);
   const router = useRouter();
-  useEffect(() => {
-    reportLovableError(error, { boundary: "tanstack_root_error_component" });
-  }, [error]);
 
   return (
     <div className="min-app-frame flex items-center justify-center px-4">
