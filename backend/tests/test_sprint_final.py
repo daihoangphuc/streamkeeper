@@ -679,7 +679,7 @@ def test_sqlite_path_from_url_extra_cases() -> None:
 
 def test_alembic_head_revision_matches_versions_dir() -> None:
     from apps.bootstrap import _alembic_head_revision
-    assert _alembic_head_revision() == "0010"
+    assert _alembic_head_revision() == "0011"
 
 
 def test_stamp_alembic_head_if_empty_inserts_head(tmp_path) -> None:
@@ -691,7 +691,7 @@ def test_stamp_alembic_head_if_empty_inserts_head(tmp_path) -> None:
     engine = sqlalchemy.create_engine(f"sqlite:///{db_file}")
     with engine.begin() as conn:
         res = _stamp_alembic_head_if_empty(conn)
-        assert res == "0010"
+        assert res == "0011"
 
         rows = conn.execute(sqlalchemy.text("SELECT version_num FROM alembic_version")).fetchall()
         assert len(rows) == 1
