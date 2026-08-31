@@ -12,6 +12,7 @@ from packages.core.logging import get_logger
 from packages.core.settings import Settings
 from packages.db.models import TelegramObject
 from packages.db.session import session_scope
+from packages.media_errors import SubprocessFailedError, SubprocessTimeoutError
 from packages.storage.base import UploadResult
 from packages.storage.signing import SignedUrlMixin
 from packages.storage.telegram_client import TelegramClient
@@ -45,10 +46,10 @@ async def _get_duration(path: str, *, timeout: float = 60.0) -> float:
             except ProcessLookupError:
                 pass
             await proc.wait()
-        raise RuntimeError(f"ffprobe timed out after {timeout:.0f}s on {path}") from None
+        raise SubprocessTimeoutError(f"ffprobe timed out after {timeout:.0f}s on {path}") from None
     raw = out.decode().strip()
     if proc.returncode != 0 and not raw:
-        raise RuntimeError(f"ffprobe failed ({proc.returncode}) on {path}")
+        raise SubprocessFailedError(f"ffprobe failed ({proc.returncode}) on {path}")
     try:
         return float(raw)
     except ValueError:
@@ -277,7 +278,7 @@ class TelegramStorage(SignedUrlMixin):
         )
         stdout, stderr = await proc.communicate()
         if proc.returncode != 0:
-            raise RuntimeError(f"ffmpeg split failed ({proc.returncode}): {stderr.decode()[:400]}")
+            raise SubprocessFailedError(f"ffmpeg split failed ({proc.returncode}): {stderr.decode()[:400]}")
 
         import glob
         part_pattern = os.path.join(dir_name, f"{part_prefix}_p*.ts")

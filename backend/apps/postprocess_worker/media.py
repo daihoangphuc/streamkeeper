@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 import json
 
+from packages.media_errors import SubprocessFailedError, SubprocessTimeoutError
+
 
 async def kill_proc(proc: asyncio.subprocess.Process) -> None:
     """SIGKILL roi cho tien trinh tha hat -- khong de ffmpeg zombie treo slot."""
@@ -34,9 +36,9 @@ async def run(cmd: list[str], *, timeout: float | None = None) -> None:
         _, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
     except asyncio.TimeoutError:
         await kill_proc(proc)
-        raise RuntimeError(f"{cmd[0]} timed out after {timeout:.0f}s") from None
+        raise SubprocessTimeoutError(f"{cmd[0]} timed out after {timeout:.0f}s") from None
     if proc.returncode != 0:
-        raise RuntimeError(f"{cmd[0]} failed ({proc.returncode}): {stderr.decode()[:400]}")
+        raise SubprocessFailedError(f"{cmd[0]} failed ({proc.returncode}): {stderr.decode()[:400]}")
 
 
 async def ffprobe(path: str, *, timeout: float | None = None) -> dict:
@@ -51,7 +53,7 @@ async def ffprobe(path: str, *, timeout: float | None = None) -> dict:
         out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
     except asyncio.TimeoutError:
         await kill_proc(proc)
-        raise RuntimeError(f"ffprobe timed out after {timeout:.0f}s on {path}") from None
+        raise SubprocessTimeoutError(f"ffprobe timed out after {timeout:.0f}s on {path}") from None
     data = json.loads(out.decode() or "{}")
     fmt = data.get("format", {})
     video = next((s for s in data.get("streams", []) if s.get("codec_type") == "video"), {})
