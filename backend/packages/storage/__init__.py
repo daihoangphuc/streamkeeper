@@ -13,12 +13,13 @@ from typing import TYPE_CHECKING
 from packages.core.settings import Settings, get_settings
 
 if TYPE_CHECKING:
+    from packages.storage.base import Storage
     from packages.storage.telegram import TelegramStorage
 
 _TELEGRAM_INSTANCES: dict[int, tuple[weakref.ReferenceType, TelegramStorage]] = {}
 
 
-def get_storage(settings: Settings | None = None):
+def get_storage(settings: Settings | None = None) -> "Storage":
     """Return the configured storage backend.
 
     The instance is cached only for Telegram: it owns a pooled httpx client and

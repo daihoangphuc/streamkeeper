@@ -200,13 +200,13 @@ async def _prefetch_next(key: str, n: int, store: TelegramStorage, settings: Set
         next_keys = res.scalars().all()
 
     for k in next_keys:
-        c_path = store._get_cache_path(k)
+        c_path = store.cache_path_for(k)
         if await asyncio.to_thread(os.path.exists, c_path):
             continue
 
         async def do_prefetch(target_key: str):
             async with _prefetch_semaphore, _KeyLock(target_key):
-                target_c_path = store._get_cache_path(target_key)
+                target_c_path = store.cache_path_for(target_key)
                 # Re-check inside the per-key lock: a concurrent prefetch of the
                 # same segment may have completed while we waited for the lock.
                 if await asyncio.to_thread(os.path.exists, target_c_path):
@@ -246,7 +246,7 @@ async def _prefetch_next(key: str, n: int, store: TelegramStorage, settings: Set
 
 async def _download_key_to_cache(store: TelegramStorage, key: str, settings: Settings) -> None:
     """Keo mot segment tu Telegram vao cache dia neu chua co."""
-    cache_path = store._get_cache_path(key)
+    cache_path = store.cache_path_for(key)
     if await asyncio.to_thread(os.path.exists, cache_path):
         return
     async with _KeyLock(key):
@@ -354,7 +354,7 @@ async def serve_media_telegram(store: TelegramStorage, key: str, exp: str, sig: 
     media_type = MIME.get(ext)
 
     if ext == ".m3u8":
-        cache_path = store._get_cache_path(key)
+        cache_path = store.cache_path_for(key)
         if await asyncio.to_thread(os.path.exists, cache_path):
             def read_manifest_sync(path):
                 with open(path, "r", encoding="utf-8") as fh:
@@ -396,7 +396,7 @@ async def serve_media_telegram(store: TelegramStorage, key: str, exp: str, sig: 
             headers={"Cache-Control": "no-store"},
         )
 
-    cache_path = store._get_cache_path(key)
+    cache_path = store.cache_path_for(key)
 
     if await asyncio.to_thread(os.path.exists, cache_path):
         try:

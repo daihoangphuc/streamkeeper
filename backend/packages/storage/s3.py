@@ -8,18 +8,12 @@ from __future__ import annotations
 
 import asyncio
 import os
-from dataclasses import dataclass
 
 from packages.core.logging import get_logger
 from packages.core.settings import Settings, get_settings
+from packages.storage.base import UploadResult
 
 log = get_logger("storage.s3")
-
-
-@dataclass
-class UploadResult:
-    key: str
-    size_bytes: int
 
 
 class ObjectStorage:

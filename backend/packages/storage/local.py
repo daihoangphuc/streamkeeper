@@ -16,19 +16,13 @@ import asyncio
 import errno
 import os
 import shutil
-from dataclasses import dataclass
 
 from packages.core.logging import get_logger
 from packages.core.settings import Settings, get_settings
+from packages.storage.base import UploadResult
 from packages.storage.signing import SignedUrlMixin
 
 log = get_logger("storage.local")
-
-
-@dataclass
-class UploadResult:
-    key: str
-    size_bytes: int
 
 
 class LocalStorage(SignedUrlMixin):

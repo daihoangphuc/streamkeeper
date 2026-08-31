@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
-from dataclasses import dataclass
 from typing import NamedTuple
 
 from sqlalchemy import func, select
@@ -13,16 +12,11 @@ from packages.core.logging import get_logger
 from packages.core.settings import Settings
 from packages.db.models import TelegramObject
 from packages.db.session import session_scope
+from packages.storage.base import UploadResult
 from packages.storage.signing import SignedUrlMixin
 from packages.storage.telegram_client import TelegramClient
 
 log = get_logger(__name__)
-
-
-@dataclass
-class UploadResult:
-    key: str
-    size_bytes: int
 
 
 async def _get_duration(path: str, *, timeout: float = 60.0) -> float:
@@ -123,6 +117,15 @@ class TelegramStorage(SignedUrlMixin):
         self._expiry = self.settings.s3_presign_expiry_seconds
         self.client = TelegramClient(self.settings)
         self.cache_dir = self.settings.telegram_cache_dir
+
+    def cache_path_for(self, key: str) -> str:
+        """Duong dan cache dia cho mot storage key (API cong khai).
+
+        Routers truoc day goi truc tiep `_get_cache_path` -- mot ten private
+        cua storage class. Day la alias cong khai; `_get_cache_path` van giu
+        de tuong thich voi cac caller noi bo va test cu.
+        """
+        return self._get_cache_path(key)
 
     def _get_cache_path(self, key: str) -> str:
         h = hashlib.sha256(key.encode()).hexdigest()
