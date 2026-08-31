@@ -23,7 +23,7 @@ import { fmtAgo, fmtBytes, fmtDuration } from "@/lib/format";
 import { describeApiError } from "@/lib/api-client";
 import type { RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
 import { recordingsRepository, sessionsRepository, targetsRepository } from "@/lib/repositories";
-import { useAsyncData } from "@/hooks/use-async-data";
+import { useRepoQuery } from "@/lib/queries";
 import { indexBy, isDeleting, storageKeyLabel } from "@/lib/recording-display";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -66,8 +66,7 @@ const LIST_GRID =
 // lại xếp lưới 2 cột dạng "nhãn: giá trị". Đủ 6 cột như bản desktop, không ẩn gì.
 const LIST_CELL =
   "col-start-2 flex items-center justify-between gap-3 lg:col-start-auto lg:block lg:min-w-0";
-const LIST_LABEL =
-  "font-mono text-[10px] uppercase tracking-wider text-muted-foreground lg:hidden";
+const LIST_LABEL = "font-mono text-[10px] uppercase tracking-wider text-muted-foreground lg:hidden";
 const ALL = "__all__";
 
 type Joined = {
@@ -84,28 +83,32 @@ type Joined = {
  * khoa duoc lam o client tren du lieu cua trang hien tai (khong bia them API).
  */
 function useRecordingsPage(params: { limit: number; offset: number; targetId: string | null }) {
-  return useAsyncData<{ rows: Joined[]; pageLength: number; targets: TargetOut[] }>(async () => {
-    const recordings = await recordingsRepository.list({
-      limit: params.limit,
-      offset: params.offset,
-      target_id: params.targetId ?? undefined,
-    });
-    const sessions = await sessionsRepository.getMany([
-      ...new Set(recordings.map((r) => r.session_id)),
-    ]);
-    const targets = await targetsRepository.list();
-    const sessionById = indexBy(sessions, (s) => s.id);
-    const targetById = indexBy(targets, (t) => t.id);
-    const rows = recordings.map((recording) => {
-      const session = sessionById.get(recording.session_id) ?? null;
-      return {
-        recording,
-        session,
-        target: session ? (targetById.get(session.target_id) ?? null) : null,
-      };
-    });
-    return { rows, pageLength: recordings.length, targets };
-  }, [params.limit, params.offset, params.targetId]);
+  const key = ["recordings-page", params.limit, params.offset, params.targetId ?? null];
+  return useRepoQuery<{ rows: Joined[]; pageLength: number; targets: TargetOut[] }>(
+    key,
+    async () => {
+      const recordings = await recordingsRepository.list({
+        limit: params.limit,
+        offset: params.offset,
+        target_id: params.targetId ?? undefined,
+      });
+      const sessions = await sessionsRepository.getMany([
+        ...new Set(recordings.map((r) => r.session_id)),
+      ]);
+      const targets = await targetsRepository.list();
+      const sessionById = indexBy(sessions, (s) => s.id);
+      const targetById = indexBy(targets, (t) => t.id);
+      const rows = recordings.map((recording) => {
+        const session = sessionById.get(recording.session_id) ?? null;
+        return {
+          recording,
+          session,
+          target: session ? (targetById.get(session.target_id) ?? null) : null,
+        };
+      });
+      return { rows, pageLength: recordings.length, targets };
+    },
+  );
 }
 
 function Recordings() {
@@ -245,14 +248,20 @@ function Recordings() {
               <button
                 onClick={() => setView("grid")}
                 aria-label="Grid view"
-                className={cn("touch-44 grid h-8 w-8 place-items-center", view === "grid" && "bg-accent")}
+                className={cn(
+                  "touch-44 grid h-8 w-8 place-items-center",
+                  view === "grid" && "bg-accent",
+                )}
               >
                 <Grid2X2 className="h-3.5 w-3.5" />
               </button>
               <button
                 onClick={() => setView("list")}
                 aria-label="List view"
-                className={cn("touch-44 grid h-8 w-8 place-items-center", view === "list" && "bg-accent")}
+                className={cn(
+                  "touch-44 grid h-8 w-8 place-items-center",
+                  view === "list" && "bg-accent",
+                )}
               >
                 <List className="h-3.5 w-3.5" />
               </button>
@@ -442,7 +451,10 @@ function Recordings() {
               {filtered.map((row) => {
                 const progress = deleteProgress[row.recording.id] ?? null;
                 return (
-                  <div key={row.recording.id} className="px-5 py-3 transition hover:bg-surface-2/40">
+                  <div
+                    key={row.recording.id}
+                    className="px-5 py-3 transition hover:bg-surface-2/40"
+                  >
                     <div className={LIST_GRID}>
                       <Checkbox
                         checked={selected.has(row.recording.id)}
@@ -534,7 +546,13 @@ function RecordingCard({
   row: Joined;
   selected: boolean;
   onToggle: () => void;
-  progress: { percent: number; done: number; total: number; state: string; error: string | null } | null;
+  progress: {
+    percent: number;
+    done: number;
+    total: number;
+    state: string;
+    error: string | null;
+  } | null;
 }) {
   const r = row.recording;
   return (

@@ -14,7 +14,7 @@ import { fmtAgo, fmtBytes, fmtDuration } from "@/lib/format";
 import { apiUrl, describeApiError } from "@/lib/api-client";
 import type { ExportJobOut, RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
 import { recordingsRepository, sessionsRepository, targetsRepository } from "@/lib/repositories";
-import { useAsyncData } from "@/hooks/use-async-data";
+import { qk, useRepoQuery } from "@/lib/queries";
 import {
   deleteProgressPercent,
   isDeleting,
@@ -36,7 +36,7 @@ function RecordingDetail() {
   const { id } = Route.useParams();
   const navigate = useNavigate();
 
-  const state = useAsyncData<Bundle>(async () => {
+  const state = useRepoQuery(qk.recordingBundle(id), async () => {
     const recording = await recordingsRepository.get(id);
     let session: SessionOut | null = null;
     let target: TargetOut | null = null;
@@ -47,7 +47,7 @@ function RecordingDetail() {
       // A missing parent session/target must not blank out the recording page.
     }
     return { recording, session, target };
-  }, [id]);
+  });
 
   const [busy, setBusy] = useState<"delete" | "export" | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -154,7 +154,6 @@ function RecordingDetail() {
       cancelled = true;
       window.clearInterval(timer);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobId, jobState]);
 
   if (state.initialLoading) {

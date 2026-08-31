@@ -20,7 +20,7 @@ import { fmtAgo } from "@/lib/format";
 import { describeApiError } from "@/lib/api-client";
 import { API_LIMITS, type PlatformOut, type TargetOut } from "@/lib/api-types";
 import { platformsRepository, targetsRepository } from "@/lib/repositories";
-import { useAsyncData } from "@/hooks/use-async-data";
+import { usePlatforms, useTargets } from "@/lib/queries";
 import { useIsLive, useUploadProgress } from "@/hooks/use-live-events";
 import { TargetAvatar } from "@/components/target-avatar";
 import { UploadProgressBar } from "@/components/upload-progress";
@@ -75,8 +75,8 @@ function Targets() {
   const [query, setQuery] = useState("");
   const [pageSize, setPageSize] = useState<number>(10);
   const [page, setPage] = useState(0);
-  const targetsState = useAsyncData<TargetOut[]>(() => targetsRepository.list(), []);
-  const platformsState = useAsyncData<PlatformOut[]>(() => platformsRepository.list(), []);
+  const targetsState = useTargets();
+  const platformsState = usePlatforms();
 
   const targets = targetsState.data ?? [];
   const needle = query.trim().toLowerCase();

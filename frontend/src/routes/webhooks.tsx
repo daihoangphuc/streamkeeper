@@ -8,7 +8,7 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { describeApiError } from "@/lib/api-client";
 import type { TargetOut, WebhookOut } from "@/lib/api-types";
 import { targetsRepository, webhooksRepository } from "@/lib/repositories";
-import { useAsyncData } from "@/hooks/use-async-data";
+import { useTargets, useWebhooks } from "@/lib/queries";
 import { indexBy } from "@/lib/recording-display";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -55,8 +55,8 @@ const EVENT_CATALOG = [
 ];
 
 function Webhooks() {
-  const webhooksState = useAsyncData<WebhookOut[]>(() => webhooksRepository.list(), []);
-  const targetsState = useAsyncData<TargetOut[]>(() => targetsRepository.list(), []);
+  const webhooksState = useWebhooks();
+  const targetsState = useTargets();
 
   const webhooks = webhooksState.data ?? [];
   const targetById = indexBy(targetsState.data ?? [], (t) => t.id);

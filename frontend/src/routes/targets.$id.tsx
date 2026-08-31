@@ -11,7 +11,7 @@ import { fmtAgo, fmtBytes, fmtDuration, fmtTime } from "@/lib/format";
 import { describeApiError } from "@/lib/api-client";
 import type { RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
 import { recordingsRepository, targetsRepository } from "@/lib/repositories";
-import { useAsyncData } from "@/hooks/use-async-data";
+import { qk, useRepoQuery } from "@/lib/queries";
 import { useIsLive, useUploadProgress } from "@/hooks/use-live-events";
 import { TargetAvatar } from "@/components/target-avatar";
 import { UploadProgressBar } from "@/components/upload-progress";
@@ -29,14 +29,12 @@ function TargetDetail() {
   const { id } = Route.useParams();
   const navigate = useNavigate();
 
-  const targetState = useAsyncData<TargetOut>(() => targetsRepository.get(id), [id]);
-  const sessionsState = useAsyncData<SessionOut[]>(
-    () => targetsRepository.listSessions(id, { limit: 50 }),
-    [id],
+  const targetState = useRepoQuery(qk.target(id), () => targetsRepository.get(id));
+  const sessionsState = useRepoQuery(qk.targetSessions(id, 50), () =>
+    targetsRepository.listSessions(id, { limit: 50 }),
   );
-  const recordingsState = useAsyncData<RecordingOut[]>(
-    () => recordingsRepository.list({ target_id: id, limit: 20 }),
-    [id],
+  const recordingsState = useRepoQuery(qk.recordings({ target_id: id, limit: 20 }), () =>
+    recordingsRepository.list({ target_id: id, limit: 20 }),
   );
 
   const target = targetState.data;

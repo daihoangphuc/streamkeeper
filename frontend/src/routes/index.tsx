@@ -8,7 +8,7 @@ import { TargetAvatar } from "@/components/target-avatar";
 import { fmtAgo, fmtBytes, fmtDuration, fmtTime } from "@/lib/format";
 import type { RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
 import { recordingsRepository, sessionsRepository, targetsRepository } from "@/lib/repositories";
-import { useAsyncData } from "@/hooks/use-async-data";
+import { qk, useRepoQuery } from "@/lib/queries";
 import { indexBy, storageKeyLabel } from "@/lib/recording-display";
 import { Button } from "@/components/ui/button";
 import { useLiveEvents } from "@/hooks/use-live-events";
@@ -54,7 +54,7 @@ function Overview() {
     clear,
   } = useLiveEvents();
 
-  const state = useAsyncData<OverviewData>(async () => {
+  const state = useRepoQuery(qk.overview(RECENT_LIMIT), async () => {
     const targets = await targetsRepository.list();
     const recordings = await recordingsRepository.list({ limit: RECENT_LIMIT });
 
@@ -81,7 +81,7 @@ function Overview() {
     }
 
     return { targets, sessions, recordings, targetByRecording };
-  }, []);
+  });
 
   const targets = state.data?.targets ?? [];
   const sessions = state.data?.sessions ?? [];

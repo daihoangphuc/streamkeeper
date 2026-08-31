@@ -14,6 +14,7 @@ import {
 } from "@/lib/api-types";
 import { discoveryRepository, platformsRepository, targetsRepository } from "@/lib/repositories";
 import { useAsyncData } from "@/hooks/use-async-data";
+import { usePlatforms, useTargets } from "@/lib/queries";
 import { fmtNumber } from "@/lib/format";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -53,8 +54,8 @@ function Discovery() {
     null,
   );
 
-  const platformsState = useAsyncData<PlatformOut[]>(() => platformsRepository.list(), []);
-  const targetsState = useAsyncData<TargetOut[]>(() => targetsRepository.list(), []);
+  const platformsState = usePlatforms();
+  const targetsState = useTargets();
   const searchState = useAsyncData<ProfileSearchOut | null>(
     async () =>
       submitted

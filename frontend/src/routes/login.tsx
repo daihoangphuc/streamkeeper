@@ -19,10 +19,7 @@ import { clearApiKey, getApiKey, setApiKey } from "@/lib/api-key-store";
  */
 export const Route = createFileRoute("/login")({
   head: () => ({
-    meta: [
-      { title: "Đăng nhập — StreamKeeper" },
-      { name: "robots", content: "noindex" },
-    ],
+    meta: [{ title: "Đăng nhập — StreamKeeper" }, { name: "robots", content: "noindex" }],
   }),
   component: Login,
 });
@@ -53,7 +50,7 @@ function Login() {
     setApiKey(value);
     try {
       await api.get("/api/v1/targets", {
-        query: { },
+        query: {},
         suppressUnauthorizedRedirect: true,
         timeoutMs: 12_000,
       });
@@ -127,8 +124,8 @@ function Login() {
               />
             </div>
             <p className="text-[11px] text-muted-foreground">
-              Key được lưu trong localStorage của trình duyệt này và có thể xoá bất kỳ lúc nào
-              bằng nút Đăng xuất.
+              Key được lưu trong localStorage của trình duyệt này và có thể xoá bất kỳ lúc nào bằng
+              nút Đăng xuất.
             </p>
           </div>
 
