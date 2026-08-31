@@ -1,0 +1,51 @@
+function Kpi({
+  icon,
+  label,
+  value,
+  note,
+  accent,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+  note: string;
+  accent: "live" | "record" | "signal" | "success";
+}) {
+  const accentMap = {
+    live: "text-live",
+    record: "text-record",
+    signal: "text-signal",
+    success: "text-success",
+  } as const;
+  return (
+    <div className="panel relative overflow-hidden p-4">
+      <div className="flex items-center justify-between">
+        <span className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+          {label}
+        </span>
+        <span
+          className={`grid h-7 w-7 place-items-center rounded-md bg-surface-2 ${accentMap[accent]}`}
+        >
+          {icon}
+        </span>
+      </div>
+      <div className="mt-2 flex items-baseline gap-1">
+        <span className="text-3xl font-bold tabular-nums tracking-tight">{value}</span>
+      </div>
+      <div className="mt-1 text-[11px] text-muted-foreground">{note}</div>
+    </div>
+  );
+}
+
+function TrendStat({ label, value, note }: { label: string; value: string; note?: string }) {
+  return (
+    <div className="panel-raised p-3">
+      <div className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+        {label}
+      </div>
+      <div className="mt-1 text-lg font-semibold tabular-nums tracking-tight">{value}</div>
+      {note ? <div className="text-[10px] text-muted-foreground">{note}</div> : null}
+    </div>
+  );
+}
+
