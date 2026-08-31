@@ -43,7 +43,7 @@ const SEARCH_LIMIT = API_LIMITS.discoveryLimit.max;
 
 function Discovery() {
   const tr = useT();
-  const [q, setQ] = useState("live");
+  const [q, setQ] = useState("");
   const [platform, setPlatform] = useState("tiktok");
   // Only a committed search hits the API — not every keystroke.
   const [submitted, setSubmitted] = useState<{ q: string; platform: string; nonce: number } | null>(
@@ -54,7 +54,7 @@ function Discovery() {
   const targetsState = useTargets();
   const searchState = useAsyncData<ProfileSearchOut | null>(
     async () =>
-      submitted
+      submitted && submitted.q
         ? discoveryRepository.search({
             q: submitted.q,
             platform: submitted.platform,
@@ -69,8 +69,10 @@ function Discovery() {
   const tracked = new Set((targetsState.data ?? []).map((t) => `${t.platform}:${t.username}`));
 
   function runSearch() {
+    const trimmed = q.trim().slice(0, API_LIMITS.discoveryQueryMaxLength);
+    if (!trimmed) return;
     setSubmitted({
-      q: q.trim().slice(0, API_LIMITS.discoveryQueryMaxLength),
+      q: trimmed,
       platform,
       nonce: Date.now(),
     });
@@ -118,7 +120,7 @@ function Discovery() {
                     onKeyDown={(e) => {
                       if (e.key === "Enter") runSearch();
                     }}
-                    placeholder={tr("page.discovery.heading")}
+                    placeholder={tr("page.discovery.inputPlaceholder")}
                     className="h-10 bg-surface pl-9 font-mono"
                     aria-label="Discovery query"
                   />
@@ -127,7 +129,7 @@ function Discovery() {
                   size="lg"
                   className="h-10 w-full sm:w-auto"
                   onClick={runSearch}
-                  disabled={searchState.loading && !!submitted}
+                  disabled={(searchState.loading && !!submitted) || !q.trim()}
                 >
                   {searchState.loading && submitted ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -135,24 +137,18 @@ function Discovery() {
                   {tr("page.discovery.search")}
                 </Button>
               </div>
-              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] text-muted-foreground">
-                <span className="rounded bg-surface-2 px-1.5 py-0.5">q={q || "…"}</span>
-                <span className="rounded bg-surface-2 px-1.5 py-0.5">platform={platform}</span>
-                <span className="rounded bg-surface-2 px-1.5 py-0.5">limit={SEARCH_LIMIT}</span>
-                {/* `cached` and `supported` come from ProfileSearchOut — never hardcoded. */}
-                {result ? (
-                  <span className="ml-auto flex items-center gap-2">
-                    {result.cached ? (
-                      <span className="text-success">✓ {tr("page.discovery.cached")}</span>
-                    ) : null}
-                    {result.supported ? null : (
-                      <span className="text-destructive">
-                        {tr("page.discovery.platformUnsupported")}
-                      </span>
-                    )}
-                  </span>
-                ) : null}
-              </div>
+              {result ? (
+                <div className="mt-2 flex items-center justify-end font-mono text-[10px]">
+                  {result.cached ? (
+                    <span className="text-success">✓ {tr("page.discovery.cached")}</span>
+                  ) : null}
+                  {result.supported ? null : (
+                    <span className="text-destructive">
+                      {tr("page.discovery.platformUnsupported")}
+                    </span>
+                  )}
+                </div>
+              ) : null}
             </div>
           </div>
         </section>

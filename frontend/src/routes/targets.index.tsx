@@ -75,6 +75,7 @@ const PAGE_SIZES = [5, 10, 15, 20, 50] as const;
 function Targets() {
   const tr = useT();
   const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<string>("all");
   const [pageSize, setPageSize] = useState<number>(10);
   const [page, setPage] = useState(0);
   const targetsState = useTargets();
@@ -82,18 +83,22 @@ function Targets() {
 
   const targets = useMemo(() => targetsState.data ?? [], [targetsState.data]);
   const needle = query.trim().toLowerCase();
-  // TargetOut gio co ca display_name (backend lay tu adapter), nen loc theo ca hai.
-  const filtered = useMemo(
-    () =>
-      needle
-        ? targets.filter(
-            (t) =>
-              t.username.toLowerCase().includes(needle) ||
-              (t.display_name ?? "").toLowerCase().includes(needle),
-          )
-        : targets,
-    [needle, targets],
-  );
+  // Loc theo ca username, display_name va trang thai (active/paused/live/offline).
+  const filtered = useMemo(() => {
+    return targets.filter((t) => {
+      const matchText =
+        !needle ||
+        t.username.toLowerCase().includes(needle) ||
+        (t.display_name ?? "").toLowerCase().includes(needle);
+      if (!matchText) return false;
+
+      if (statusFilter === "active") return t.status === "active";
+      if (statusFilter === "paused") return t.status === "paused";
+      if (statusFilter === "live") return Boolean(t.is_live);
+      if (statusFilter === "offline") return !t.is_live;
+      return true;
+    });
+  }, [needle, statusFilter, targets]);
 
   // GET /api/v1/targets tra ve TOAN BO watchlist (khong co limit/offset nhu
   // /recordings), nen phan trang o day la client-side tren ket qua da loc.
@@ -102,10 +107,10 @@ function Targets() {
   const from = safePage * pageSize;
   const paged = filtered.slice(from, from + pageSize);
 
-  // Doi tu khoa hoac doi so dong/trang thi ve trang dau, tranh trang trong.
+  // Doi tu khoa, bo loc hoac doi so dong/trang thi ve trang dau, tranh trang trong.
   useEffect(() => {
     setPage(0);
-  }, [needle, pageSize]);
+  }, [needle, statusFilter, pageSize]);
 
   const liveCount = targets.filter((t) => t.is_live).length;
   const subtitle = targetsState.initialLoading
@@ -140,7 +145,7 @@ function Targets() {
 
       <div className="space-y-4 p-6">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="relative min-w-[220px] max-w-sm flex-1">
+          <div className="relative min-w-[200px] max-w-sm flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={query}
@@ -148,6 +153,20 @@ function Targets() {
               placeholder={tr("page.targets.filterPlaceholder")}
               className="bg-surface pl-9 font-mono"
             />
+          </div>
+          <div className="flex items-center gap-2">
+            <Select value={statusFilter} onValueChange={setStatusFilter}>
+              <SelectTrigger className="h-9 min-w-[150px] bg-surface">
+                <SelectValue placeholder={tr("page.targets.statusFilter")} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">{tr("page.targets.filterAll")}</SelectItem>
+                <SelectItem value="active">{tr("page.targets.filterActive")}</SelectItem>
+                <SelectItem value="paused">{tr("page.targets.filterPaused")}</SelectItem>
+                <SelectItem value="live">{tr("page.targets.filterLive")}</SelectItem>
+                <SelectItem value="offline">{tr("page.targets.filterOffline")}</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
           <div className="flex items-center gap-2">
             <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">

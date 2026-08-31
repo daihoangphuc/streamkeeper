@@ -10,7 +10,8 @@ to a Telegram bot (chunked, deduplicated) or local disk. English/Vietnamese UI.
 streamkeeper/
 ├── backend/     # FastAPI API + poller + recorder/postprocess workers (Python 3.13)
 ├── frontend/    # React 19 + Vite SPA dashboard (TanStack Router/Query)
-└── docker/      # docker-compose (postgres + sqlite variants), Dockerfiles, Caddy
+├── docker/      # docker-compose (postgres + sqlite variants), Dockerfiles, Caddy
+└── scripts/     # DevOps & benchmark scripts (healthcheck.sh, measure.sh)
 ```
 
 - **backend/** — stateless REST API, live poller, recorder workers, and background
@@ -19,6 +20,7 @@ streamkeeper/
   API key (served by Caddy in production, Vite dev server locally).
 - **docker/** — one Caddy image serves the built SPA and reverse-proxies `/api`, `/media`,
   `/openapi.json`, and the SSE stream to the API.
+- **scripts/** — operational utility scripts for VPS health check and performance measurement.
 
 ## Run the whole stack (one command)
 
@@ -217,6 +219,20 @@ $COMPOSE restart api worker                              # khởi động lại
 
 Biến `COMPOSE` chỉ tồn tại trong phiên SSH hiện tại; mở phiên mới phải
 khai báo lại.
+
+Kiểm tra sức khỏe hệ thống (one-shot sanity check):
+
+```bash
+bash scripts/healthcheck.sh
+```
+
+Đo đạc và benchmark RAM / CPU / Latency hệ thống:
+
+```bash
+bash scripts/measure.sh before
+bash scripts/measure.sh after
+diff -u /tmp/sk-measure-before.txt /tmp/sk-measure-after.txt
+```
 
 Kiểm tra dung lượng đã đẩy lên Telegram:
 

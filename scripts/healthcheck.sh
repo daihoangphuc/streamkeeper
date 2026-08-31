@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # StreamKeeper — one-shot health check
-# Chạy trong ~/streamkeeper
+# Chạy trong ~/streamkeeper: bash scripts/healthcheck.sh
 
 set -uo pipefail
 

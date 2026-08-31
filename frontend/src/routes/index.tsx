@@ -36,7 +36,7 @@ export const Route = createFileRoute("/")({
   component: Overview,
 });
 
-const RECENT_LIMIT = 24;
+const OVERVIEW_RECORDINGS_LIMIT = 200;
 
 type OverviewData = {
   targets: TargetOut[];
@@ -58,9 +58,9 @@ function Overview() {
     clear,
   } = useLiveEvents();
 
-  const state = useRepoQuery<OverviewData>(qk.overview(RECENT_LIMIT), async () => {
+  const state = useRepoQuery<OverviewData>(qk.overview(OVERVIEW_RECORDINGS_LIMIT), async () => {
     const targets = await targetsRepository.list();
-    const recordings = await recordingsRepository.list({ limit: RECENT_LIMIT });
+    const recordings = await recordingsRepository.list({ limit: OVERVIEW_RECORDINGS_LIMIT });
 
     // There is no "all sessions" endpoint — sessions are fetched per target,
     // limited to the live ones so the dashboard stays cheap.

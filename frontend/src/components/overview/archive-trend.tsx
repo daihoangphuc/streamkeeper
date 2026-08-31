@@ -1,23 +1,26 @@
-/* eslint-disable react-refresh/only-export-components */
-
+import { useState } from "react";
 import { fmtBytes, fmtDuration } from "@/lib/format";
 import type { RecordingOut } from "@/lib/api-types";
 import { TrendStat } from "./kpi";
 
-/** Cua so bieu do nhieu luu tru (ngay). */
+/** Cửa sổ biểu đồ lưu trữ (ngày). */
 export const TREND_DAYS = 14;
 
 export type DayBucket = {
   key: string;
   label: string;
   weekday: string;
+  dateStr: string;
   bytes: number;
   count: number;
   duration: number;
 };
 
 function dayKey(d: Date) {
-  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
 }
 
 export function buildDailyBuckets(recordings: RecordingOut[], days: number): DayBucket[] {
@@ -29,10 +32,12 @@ export function buildDailyBuckets(recordings: RecordingOut[], days: number): Day
   for (let i = days - 1; i >= 0; i -= 1) {
     const d = new Date(today);
     d.setDate(d.getDate() - i);
-    buckets.set(dayKey(d), {
-      key: dayKey(d),
+    const key = dayKey(d);
+    buckets.set(key, {
+      key,
       label: `${d.getDate()}/${d.getMonth() + 1}`,
       weekday: weekdays[d.getDay()],
+      dateStr: `${weekdays[d.getDay()]}, ${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`,
       bytes: 0,
       count: 0,
       duration: 0,
@@ -70,6 +75,7 @@ export function TrendLegend() {
 }
 
 export function ArchiveTrend({ recordings }: { recordings: RecordingOut[] }) {
+  const [hoveredDay, setHoveredDay] = useState<DayBucket | null>(null);
   const days = buildDailyBuckets(recordings, TREND_DAYS);
   const maxBytes = Math.max(1, ...days.map((d) => d.bytes));
   const maxCount = Math.max(1, ...days.map((d) => d.count));
@@ -96,22 +102,39 @@ export function ArchiveTrend({ recordings }: { recordings: RecordingOut[] }) {
   });
   const linePath = points.map((p, i) => `${i === 0 ? "M" : "L"}${p.x},${p.y}`).join(" ");
 
+  const activeInfo = hoveredDay ?? busiest;
+
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <TrendStat label="Tổng dung lượng" value={fmtBytes(totalBytes)} />
+        <TrendStat label="Tổng dung lượng (14 ngày)" value={fmtBytes(totalBytes)} />
         <TrendStat
           label="Bản ghi"
           value={`${totalCount}`}
-          note={`${activeDays} ngày có hoạt động`}
+          note={`${activeDays}/${TREND_DAYS} ngày có hoạt động`}
         />
         <TrendStat label="Tổng thời lượng" value={fmtDuration(totalDuration)} />
         <TrendStat
-          label="Ngày cao nhất"
-          value={busiest.bytes > 0 ? busiest.label : "—"}
-          note={busiest.bytes > 0 ? fmtBytes(busiest.bytes) : undefined}
+          label={hoveredDay ? "Đang chọn" : "Ngày cao nhất"}
+          value={activeInfo.bytes > 0 ? activeInfo.label : "—"}
+          note={
+            activeInfo.bytes > 0
+              ? `${fmtBytes(activeInfo.bytes)} · ${activeInfo.count} bản ghi`
+              : undefined
+          }
         />
       </div>
+
+      {hoveredDay ? (
+        <div className="flex items-center justify-between rounded border border-primary/30 bg-primary/5 px-3 py-1.5 font-mono text-xs">
+          <span className="font-semibold text-foreground">{hoveredDay.dateStr}</span>
+          <span className="text-muted-foreground">
+            Dung lượng: <strong className="text-primary">{fmtBytes(hoveredDay.bytes)}</strong> · Bản ghi:{" "}
+            <strong className="text-signal">{hoveredDay.count}</strong> · Thời lượng:{" "}
+            <strong className="text-foreground">{fmtDuration(hoveredDay.duration)}</strong>
+          </span>
+        </div>
+      ) : null}
 
       <div className="relative pl-12 sm:pl-14">
         {/* Nhãn trục dung lượng */}
@@ -132,20 +155,29 @@ export function ArchiveTrend({ recordings }: { recordings: RecordingOut[] }) {
           {/* Cột dung lượng */}
           <div className="absolute inset-0 flex items-end gap-1.5">
             {days.map((d) => {
-              const pct = d.bytes > 0 ? Math.max(2, (d.bytes / maxBytes) * 100) : 0;
+              const pct = d.bytes > 0 ? Math.max(3, (d.bytes / maxBytes) * 100) : 0;
+              const isHovered = hoveredDay?.key === d.key;
               return (
                 <div
                   key={d.key}
-                  className="group relative flex h-full min-w-0 flex-1 items-end"
+                  className="group relative flex h-full min-w-0 flex-1 cursor-pointer items-end"
+                  onMouseEnter={() => setHoveredDay(d)}
+                  onMouseLeave={() => setHoveredDay(null)}
                   title={`${d.weekday} ${d.label} — ${fmtBytes(d.bytes)} · ${d.count} bản ghi · ${fmtDuration(d.duration)}`}
                 >
                   {d.bytes > 0 ? (
                     <div
-                      className="w-full rounded-t bg-gradient-to-t from-primary/30 to-primary transition-opacity group-hover:opacity-80"
+                      className={`w-full rounded-t-sm bg-gradient-to-t from-primary/30 via-primary/70 to-primary transition-all duration-150 ${
+                        isHovered ? "opacity-100 ring-2 ring-primary ring-offset-1" : "opacity-80 group-hover:opacity-100"
+                      }`}
                       style={{ height: `${pct}%` }}
                     />
                   ) : (
-                    <div className="h-px w-full bg-border" />
+                    <div
+                      className={`h-1 w-full rounded-sm bg-border/60 transition-colors ${
+                        isHovered ? "bg-primary/40" : "group-hover:bg-border"
+                      }`}
+                    />
                   )}
                 </div>
               );
@@ -163,7 +195,7 @@ export function ArchiveTrend({ recordings }: { recordings: RecordingOut[] }) {
               d={linePath}
               fill="none"
               stroke="currentColor"
-              strokeWidth={0.6}
+              strokeWidth={0.8}
               className="text-signal"
               vectorEffect="non-scaling-stroke"
             />
@@ -172,7 +204,9 @@ export function ArchiveTrend({ recordings }: { recordings: RecordingOut[] }) {
             {points.map((p) => (
               <span
                 key={p.day.key}
-                className="absolute h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-signal"
+                className={`absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-surface bg-signal transition-transform ${
+                  hoveredDay?.key === p.day.key ? "scale-150 ring-2 ring-signal/50" : ""
+                }`}
                 style={{ left: `${p.x}%`, top: `${p.y}%` }}
               />
             ))}
@@ -184,10 +218,10 @@ export function ArchiveTrend({ recordings }: { recordings: RecordingOut[] }) {
           {days.map((d, i) => (
             <div
               key={d.key}
-              className="min-w-0 flex-1 text-center font-mono text-[9px] leading-tight text-muted-foreground"
+              className={`min-w-0 flex-1 text-center font-mono text-[9px] leading-tight transition-colors ${
+                hoveredDay?.key === d.key ? "font-bold text-primary" : "text-muted-foreground"
+              }`}
             >
-              {/* Nhãn lẽ ẩn bằng display:none (không phải opacity) để không chiếm
-                  min-content — 14 nhãn × 22px vốn là nguyên nhân đẩy tràn panel. */}
               <div className={i % 2 === 0 ? "" : "hidden sm:block"}>{d.label}</div>
             </div>
           ))}
@@ -195,7 +229,7 @@ export function ArchiveTrend({ recordings }: { recordings: RecordingOut[] }) {
       </div>
 
       <p className="font-mono text-[10px] text-muted-foreground">
-        Tính từ {recordings.length} bản ghi gần nhất · trục phợi tối đa {maxCount} bản ghi/ngày
+        Tính từ {recordings.length} bản ghi gần nhất · trục phụ tối đa {maxCount} bản ghi/ngày
       </p>
     </div>
   );

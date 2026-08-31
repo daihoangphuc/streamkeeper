@@ -136,6 +136,7 @@ function WebhookRow({
   targetUsername: string | null;
   onChanged: () => void;
 }) {
+  const tr = useT();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);

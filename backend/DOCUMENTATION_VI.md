@@ -250,6 +250,8 @@ Cú pháp: `"<port_host>:<port_container>"`. Đổi số bên trái để đổi
 | Build lại **không cache** | `docker compose build --no-cache` rồi `docker compose up -d` |
 | Dọn cache build trên đĩa | `docker builder prune -f` |
 | Ép tạo lại container | `docker compose up -d --force-recreate` |
+| **Kiểm tra sức khỏe hệ thống (One-shot)** | `bash scripts/healthcheck.sh` |
+| **Đo RAM/CPU/Latency hệ thống** | `bash scripts/measure.sh <run_label>` |
 
 **Về cache build:** lệnh thường `up -d --build` **vẫn luôn lấy code mới nhất** (khi file nguồn đổi, Docker tự build lại từ đúng chỗ đó). Chỉ cần `--no-cache` khi đổi `pyproject.toml` (thêm/bớt thư viện) hoặc nghi cache bị kẹt. `--no-cache` không cần đi kèm `--pull` (`--pull` chỉ để tải lại base image, chậm hơn, không liên quan tới code của bạn).
 
