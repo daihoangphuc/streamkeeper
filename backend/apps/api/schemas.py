@@ -146,6 +146,64 @@ class RecordingOut(BaseModel):
         )
 
 
+class DetailOut(BaseModel):
+    """Envelope don gian cho cac thao tac chi tra ve mot thong bao."""
+
+    detail: str
+
+
+class RecordingDeleteOut(BaseModel):
+    """Ket qua DELETE /recordings/{id}: xoa la ASYNC (202), state=deleting."""
+
+    detail: str
+    recording_id: UUID
+
+
+class PlaybackOut(BaseModel):
+    """URL cho player + dinh dang de SPA biet dua cho hls.js hay <video src>."""
+
+    url: str
+    format: str
+
+
+class MediaUrlOut(BaseModel):
+    """URL da ky tra ve dang JSON khi client khong the nhan 302 (fetch)."""
+
+    url: str
+
+
+class ExportJobOut(BaseModel):
+    """Job remux HLS -> MP4. POST tra ve tap con; GET tra ve day du."""
+
+    job_id: str
+    state: str
+    phase: str | None = None
+    percent: float = 0.0
+    queue_position: int = 0
+    downloaded: int | None = None
+    download_total: int | None = None
+    out_time_seconds: float | None = None
+    duration_seconds: float | None = None
+    error: str | None = None
+    download_url: str | None = None
+    cached: bool = False
+
+
+class TargetStopOut(BaseModel):
+    """Ket qua POST /targets/{id}/stop."""
+
+    detail: str
+    stopped_sessions: list[str] = Field(default_factory=list)
+    already_stopping: bool = False
+
+
+class EventsTicketOut(BaseModel):
+    """Ticket HMAC ngan han cho EventSource (thay cho api key raw trong URL)."""
+
+    url: str
+    expires_at: int
+
+
 class WebhookCreate(BaseModel):
     url: HttpUrl
     event_types: list[EventType]

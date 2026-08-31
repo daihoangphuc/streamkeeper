@@ -17,7 +17,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import get_current_user
 from apps.api.export_jobs import export_jobs
-from apps.api.schemas import RecordingOut
+from apps.api.schemas import (
+    ExportJobOut,
+    MediaUrlOut,
+    PlaybackOut,
+    RecordingDeleteOut,
+    RecordingOut,
+)
 from packages.core.i18n import t
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
@@ -169,7 +175,7 @@ async def get_recording(
     return RecordingOut.from_model(row)
 
 
-@router.get("/{recording_id}/playback")
+@router.get("/{recording_id}/playback", response_model=PlaybackOut)
 async def playback_recording(
     recording_id: UUID,
     request: Request,
@@ -200,7 +206,7 @@ async def playback_recording(
     return {"url": url, "format": row.format}
 
 
-@router.get("/{recording_id}/download")
+@router.get("/{recording_id}/download", response_model=MediaUrlOut)
 async def download_recording(
     recording_id: UUID,
     request: Request,
@@ -224,7 +230,7 @@ async def download_recording(
     return RedirectResponse(url, status_code=302)
 
 
-@router.get("/{recording_id}/thumbnail")
+@router.get("/{recording_id}/thumbnail", response_model=MediaUrlOut)
 async def thumbnail_recording(
     recording_id: UUID,
     request: Request,
@@ -243,7 +249,7 @@ async def thumbnail_recording(
     return RedirectResponse(url, status_code=302)
 
 
-@router.delete("/{recording_id}", status_code=202)
+@router.delete("/{recording_id}", status_code=202, response_model=RecordingDeleteOut)
 async def delete_recording(
     recording_id: UUID,
     request: Request,
@@ -413,7 +419,7 @@ async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, fil
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
-@router.post("/{recording_id}/export-jobs", status_code=202)
+@router.post("/{recording_id}/export-jobs", status_code=202, response_model=ExportJobOut)
 async def create_export_job(
     recording_id: UUID,
     request: Request,
@@ -459,7 +465,7 @@ async def create_export_job(
     }
 
 
-@router.get("/export-jobs/{job_id}")
+@router.get("/export-jobs/{job_id}", response_model=ExportJobOut)
 async def get_export_job(
     job_id: str,
     user: User = Depends(get_current_user),

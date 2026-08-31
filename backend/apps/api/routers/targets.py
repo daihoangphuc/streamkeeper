@@ -14,6 +14,7 @@ from apps.api.schemas import (
     TargetCreate,
     TargetDeleteOut,
     TargetOut,
+    TargetStopOut,
     TargetUpdate,
 )
 from packages.core.i18n import t
@@ -475,7 +476,7 @@ async def list_target_sessions(
     return [SessionOut.from_model(s) for s in rows]
 
 
-@router.post("/{target_id}/stop")
+@router.post("/{target_id}/stop", response_model=TargetStopOut)
 async def stop_target_recording(
     target_id: UUID,
     request: Request,

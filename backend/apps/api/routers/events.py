@@ -26,6 +26,7 @@ from sqlalchemy import literal, select
 
 from apps.api.auth import get_current_user
 from apps.api.export_jobs import export_jobs
+from apps.api.schemas import EventsTicketOut
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
 from packages.db.models import RecordingFile, RecordingSession, Target, User, UserTarget
@@ -81,7 +82,7 @@ async def _authenticate_ticket(uid: str, exp: str, sig: str) -> User | None:
         return await session.get(User, ticket_user)
 
 
-@router.post("/ticket")
+@router.post("/ticket", response_model=EventsTicketOut)
 async def create_event_ticket(user: User = Depends(get_current_user)):
     """Mint ticket ngan han cho EventSource (khong the gui Authorization header).
 
