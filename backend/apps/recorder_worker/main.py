@@ -12,7 +12,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
-from sqlalchemy import exists, or_, select, text, update
+from sqlalchemy import exists, func, or_, select, text, update
 
 from apps.recorder_worker import supervisor
 from packages.adapters.base import ResolvedTarget
@@ -24,7 +24,7 @@ from packages.core.metrics import (
     recordings_started_total,
 )
 from packages.core.settings import get_settings
-from packages.db.models import Platform, RecordingFile, RecordingSession, Target
+from packages.db.models import Platform, RecordingFile, RecordingSession, Target, WorkerNode
 from packages.db.session import session_scope
 
 WORKER_ID = os.environ.get("WORKER_ID") or f"recorder-{uuid.uuid4().hex[:8]}"
@@ -59,16 +59,37 @@ async def build_registry() -> AdapterRegistry:
 
 
 async def claim_session(session) -> uuid.UUID | None:
+    """Claims a pending recording session with Edge-First Priority.
+    
+    When one or more remote Edge Worker Nodes are Online and have available slots,
+    the Master Worker grants an 8-second grace window to allow Edge Nodes to claim first.
+    If no Edge Node claims the job within 8 seconds (or if all Edge Nodes are busy/offline),
+    the Master Worker immediately claims the session as a fallback safety net.
+    """
+    now = _now()
+    
+    # Check if there are active online edge worker nodes with free slots
+    edge_cutoff = now - timedelta(seconds=35)
+    edge_nodes_count = (
+        await session.execute(
+            select(func.count(WorkerNode.id)).where(
+                WorkerNode.status == "online",
+                WorkerNode.last_heartbeat_at >= edge_cutoff,
+                WorkerNode.active_slots < WorkerNode.max_slots,
+            )
+        )
+    ).scalar_one_or_none() or 0
+
+    # If edge workers are available, grant an 8-second grace window to let Edge Nodes claim first
+    grace_seconds = 8 if edge_nodes_count > 0 else 0
+    created_before = now - timedelta(seconds=grace_seconds)
+
     if get_settings().database_url and get_settings().database_url.startswith("sqlite+"):
         row = (await session.execute(
             select(RecordingSession.id).where(
                 RecordingSession.status == "pending",
-                # Khong bao gio nhan mot phien nguoi dung DA bam Stop. Truoc day
-                # phien nam cho o "pending" (het slot) van bi claim, roi run_session
-                # thoat ngay o vong lap dau -> written == 0 -> _fail_session
-                # "stopped by user before any data was captured". Ket qua la mot ban
-                # ghi failed rong, dung trieu chung "bam Stop dau tien thi mat".
                 RecordingSession.stop_requested.is_(False),
+                RecordingSession.created_at <= created_before,
             )
             .order_by(RecordingSession.created_at).limit(1)
         )).first()
@@ -80,13 +101,17 @@ async def claim_session(session) -> uuid.UUID | None:
         ).values(status="claimed", worker_id=WORKER_ID, heartbeat_at=_now(),
                  started_at=_now()))
         return row[0] if result.rowcount == 1 else None
+
+    # Postgres / MySQL branch
     row = (
         await session.execute(
             text(
                 "SELECT id FROM recording_sessions WHERE status = 'pending' "
                 "AND stop_requested = false "
+                "AND created_at <= :created_before "
                 "ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1"
-            )
+            ),
+            {"created_before": created_before},
         )
     ).first()
     if row is None:
