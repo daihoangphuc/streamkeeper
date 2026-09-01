@@ -185,13 +185,19 @@ class EdgeWorkerNode:
             await asyncio.sleep(CLAIM_POLL_INTERVAL)
 
     async def run_recording_job(self, session_data: dict[str, Any]) -> None:
-        """Executes the recording lifecycle for one session."""
+        """Executes the real FFmpeg recording lifecycle for one session."""
         session_id = session_data["id"]
+        username = session_data.get("external_username", "unknown")
         client = self._get_client()
-        log.info("starting_recording_job", session_id=session_id, target=session_data.get("external_username"))
+        log.info("starting_recording_job", session_id=session_id, target=username)
 
-        # Report progress starting
+        sdir = os.path.join(SCRATCH_DIR, session_id)
+        os.makedirs(sdir, exist_ok=True)
+        out_m3u8 = os.path.join(sdir, "index.m3u8")
+
+        proc = None
         try:
+            # 1. Report initial progress
             await client.post(
                 "/api/v1/nodes/report-progress",
                 json={
@@ -202,61 +208,105 @@ class EdgeWorkerNode:
                     "progress_total": 100,
                 },
             )
-        except Exception:
-            pass
 
-        # Simulate or execute stream capture with ffmpeg
-        # For actual recording, edge worker runs ffmpeg subprocess into SCRATCH_DIR
-        try:
-            # Here we supervise the recording progress
-            # In a real recording run, segments are uploaded directly to S3 or reported to master
-            duration_sim = 0
-            while self.is_running and duration_sim < 30:  # Loop until stop or live ends
+            # 2. Get live stream URL from TikTok resolver
+            resolver_url = f"https://tiktok-resolver.nguyendaihoangphuc24.workers.dev/?username={username}"
+            stream_url = None
+            try:
+                res = await client.get(resolver_url, timeout=15.0)
+                if res.status_code == 200:
+                    stream_url = res.json().get("stream_url")
+            except Exception as exc:
+                log.warning("resolve_stream_url_error", error=str(exc))
+
+            if not stream_url:
+                raise RuntimeError(f"Could not resolve live stream URL for @{username}")
+
+            # 3. Launch real FFmpeg process
+            cmd = [
+                "ffmpeg", "-y", "-loglevel", "warning",
+                "-headers", "User-Agent: Mozilla/5.0\r\nReferer: https://www.tiktok.com/\r\n",
+                "-i", stream_url,
+                "-c", "copy",
+                "-f", "hls",
+                "-hls_time", "3",
+                "-hls_list_size", "0",
+                "-hls_segment_filename", os.path.join(sdir, "seg_%05d.ts"),
+                out_m3u8,
+            ]
+            proc = await asyncio.create_subprocess_exec(*cmd)
+            log.info("ffmpeg_process_started", session_id=session_id, pid=proc.pid)
+
+            # 4. Supervise FFmpeg and monitor stop requests from Master
+            recorded_seconds = 0
+            while proc.returncode is None:
                 await asyncio.sleep(5.0)
-                duration_sim += 5
+                recorded_seconds += 5
+
+                # Read actual segments on disk
+                segments = [f for f in os.listdir(sdir) if f.endswith(".ts")]
+                total_bytes = sum(os.path.getsize(os.path.join(sdir, f)) for f in segments)
+
                 try:
-                    await client.post(
+                    prog_res = await client.post(
                         "/api/v1/nodes/report-progress",
                         json={
                             "session_id": session_id,
                             "node_name": self.node_name,
                             "phase": "recording",
-                            "progress_done": duration_sim,
-                            "progress_bytes_done": duration_sim * 500_000,
+                            "progress_done": recorded_seconds,
+                            "progress_bytes_done": total_bytes,
                         },
                     )
-                except Exception:
-                    pass
+                    # Check if user requested stop or deleted the target
+                    if prog_res.status_code in (400, 404) or prog_res.json().get("should_stop"):
+                        log.info("stop_signal_received", session_id=session_id)
+                        proc.terminate()
+                        break
+                except Exception as exc:
+                    log.warning("report_progress_failed", error=str(exc))
 
-            # Finish job
+            # 5. Finish recording session cleanly
+            segments = [f for f in os.listdir(sdir) if f.endswith(".ts")]
+            total_bytes = sum(os.path.getsize(os.path.join(sdir, f)) for f in segments)
             await client.post(
                 "/api/v1/nodes/finish-job",
                 json={
                     "session_id": session_id,
                     "node_name": self.node_name,
                     "status": "finished",
-                    "file_size_bytes": duration_sim * 500_000,
-                    "duration_seconds": duration_sim,
+                    "file_size_bytes": total_bytes,
+                    "duration_seconds": recorded_seconds,
                     "resolution": "1080x1920",
                     "storage_key": f"edge/{self.node_name}/{session_id}/index.m3u8",
                     "format": "hls",
-                    "segment_count": max(1, duration_sim // 5),
+                    "segment_count": len(segments),
                 },
             )
-            log.info("recording_job_finished", session_id=session_id)
+            log.info("recording_job_finished", session_id=session_id, duration=recorded_seconds, size_bytes=total_bytes)
         except asyncio.CancelledError:
             log.info("recording_job_cancelled", session_id=session_id)
+            if proc and proc.returncode is None:
+                proc.terminate()
+            segments = [f for f in os.listdir(sdir) if f.endswith(".ts")] if os.path.exists(sdir) else []
+            total_bytes = sum(os.path.getsize(os.path.join(sdir, f)) for f in segments)
             await client.post(
                 "/api/v1/nodes/finish-job",
                 json={
                     "session_id": session_id,
                     "node_name": self.node_name,
                     "status": "finished",
-                    "error_message": "Stopped by user/worker",
+                    "file_size_bytes": total_bytes,
+                    "duration_seconds": recorded_seconds if 'recorded_seconds' in locals() else 0,
+                    "storage_key": f"edge/{self.node_name}/{session_id}/index.m3u8",
+                    "format": "hls",
+                    "segment_count": len(segments),
                 },
             )
         except Exception as exc:
             log.error("recording_job_error", session_id=session_id, error=str(exc))
+            if proc and proc.returncode is None:
+                proc.terminate()
             await client.post(
                 "/api/v1/nodes/finish-job",
                 json={
