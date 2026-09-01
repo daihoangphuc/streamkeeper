@@ -73,15 +73,29 @@ function mapQuery<T>(result: UseQueryResult<T, Error>): AsyncState<T> {
   };
 }
 
+let _globalQueryClient: any = null;
+export function setGlobalQueryClient(qc: any) {
+  _globalQueryClient = qc;
+}
+
+export function invalidateLiveQueries() {
+  if (_globalQueryClient) {
+    void _globalQueryClient.invalidateQueries({ queryKey: ["targets"] });
+    void _globalQueryClient.invalidateQueries({ queryKey: ["recordings"] });
+    void _globalQueryClient.invalidateQueries({ queryKey: ["overview"] });
+    void _globalQueryClient.invalidateQueries({ queryKey: ["worker-nodes"] });
+  }
+}
+
 export function useRepoQuery<T>(key: readonly unknown[], loader: () => Promise<T>): AsyncState<T> {
   const result = useQuery<T, Error>({
     queryKey: key,
     queryFn: loader,
-    // Giữ dữ liệu hợp lệ trong 5s để chuyển tab tức thì (zero latency),
-    // kết hợp SSE live events tự động cập nhật khi có phiên ghi mới.
-    staleTime: 5000,
-    retry: false,
-    refetchOnWindowFocus: false,
+    // Tự động thăm dò và làm mới mỗi 3 giây
+    staleTime: 2000,
+    refetchInterval: 3000,
+    retry: 1,
+    refetchOnWindowFocus: true,
   });
   return mapQuery(result);
 }

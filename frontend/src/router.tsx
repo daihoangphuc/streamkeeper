@@ -2,17 +2,21 @@ import { QueryClient } from "@tanstack/react-query";
 import { createRouter } from "@tanstack/react-router";
 
 import { routeTree } from "./routeTree.gen";
+import { setGlobalQueryClient } from "./lib/queries";
 
 export const getRouter = () => {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: {
-        refetchOnWindowFocus: false,
+        refetchOnWindowFocus: true,
+        refetchInterval: 3000,
         retry: 1,
-        staleTime: 10000,
+        staleTime: 2000,
       },
     },
   });
+
+  setGlobalQueryClient(queryClient);
 
   return createRouter({
     routeTree,

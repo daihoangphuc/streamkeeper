@@ -65,7 +65,8 @@ function ProxiesRoute() {
       if (!res.ok) throw new Error("Failed to load proxies");
       return res.json();
     },
-    refetchInterval: 10000,
+    refetchInterval: 3000,
+    refetchOnWindowFocus: true,
   });
 
   const { data: captchaStatus, refetch: refetchCaptcha, isFetching: isTestingCaptcha } = useQuery({

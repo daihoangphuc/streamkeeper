@@ -62,7 +62,8 @@ function NodesRoute() {
       if (!res.ok) throw new Error("Failed to load worker nodes");
       return res.json();
     },
-    refetchInterval: 5000,
+    refetchInterval: 2500,
+    refetchOnWindowFocus: true,
   });
 
   const updateNodeMutation = useMutation({

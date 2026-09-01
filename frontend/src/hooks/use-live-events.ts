@@ -3,6 +3,7 @@ import { targetsRepository } from "@/lib/repositories";
 import { isMockEnabled, mockConfigStore } from "@/lib/mock/mock-config";
 import { openEventStream, type EventStreamStatus } from "@/lib/events-stream";
 import type { TargetOut } from "@/lib/api-types";
+import { invalidateLiveQueries } from "@/lib/queries";
 
 /**
  * Activity feed.
@@ -292,14 +293,16 @@ async function start() {
 
   closeStream = openEventStream({
     onOpen: () => set({ status: "open", error: null }),
-    onSnapshot: (snapshot) =>
+    onSnapshot: (snapshot) => {
+      invalidateLiveQueries();
       push({
         id: `sse_snapshot_${Date.now()}`,
         at: new Date().toISOString(),
         type: "stream.snapshot",
         target: null,
         message: `snapshot · ${snapshot.sessions.length} sessions · ${snapshot.deleting_recordings.length} deleting`,
-      }),
+      });
+    },
     onFrame: (frame) => {
       // `hello` la frame mo dau backend gui ngay khi mo stream (events.py) chi de
       // day byte dau tien qua proxy; no khong phai mot hoat dong nao ca nen
@@ -307,6 +310,8 @@ async function start() {
       if (frame.type === "hello") return;
       // Tien trinh phai duoc cap nhat ke ca khi feed dang tam dung.
       applyProgressFrame(frame);
+      // Realtime query cache invalidation on any backend activity
+      invalidateLiveQueries();
       if (state.paused) return;
       const event = frameToEvent(frame);
       const live =
