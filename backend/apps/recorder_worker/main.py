@@ -758,6 +758,18 @@ async def recover_orphans(settings, running_session_ids: set[uuid.UUID] | None =
             orphans_recovered_total.labels(outcome="finalized").inc()
             log.info("orphan.finalized", session_id=str(session_id))
         else:
+            # Check if this was a remote Edge Worker session that dropped connection (Auto-Failover)
+            async with session_scope() as session:
+                sess_row = await session.get(RecordingSession, session_id)
+                if sess_row and sess_row.worker_id and sess_row.worker_id != WORKER_ID and not sess_row.stop_requested:
+                    # Re-dispatch to pending so another healthy node or Master can resume recording
+                    sess_row.status = "pending"
+                    sess_row.worker_id = None
+                    sess_row.heartbeat_at = None
+                    sess_row.phase = "failover_reassigned"
+                    log.warning("orphan.auto_failover_redispatch", session_id=str(session_id), dead_worker=sess_row.worker_id)
+                    continue
+
             await _fail_session(session_id, "orphaned: no local segments after crash")
             orphans_recovered_total.labels(outcome="failed").inc()
             log.info("orphan.failed", session_id=str(session_id))

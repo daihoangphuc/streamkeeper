@@ -238,15 +238,72 @@ class EdgeWorkerNode:
             proc = await asyncio.create_subprocess_exec(*cmd)
             log.info("ffmpeg_process_started", session_id=session_id, pid=proc.pid)
 
-            # 4. Supervise FFmpeg and monitor stop requests from Master
+            # 4. Supervise FFmpeg, stream segments in Realtime, and monitor stop requests
             recorded_seconds = 0
-            while proc.returncode is None:
-                await asyncio.sleep(5.0)
-                recorded_seconds += 5
+            uploaded_segments: set[str] = set()
+            thumbnail_key = None
+            total_bytes = 0
 
-                # Read actual segments on disk
-                segments = [f for f in os.listdir(sdir) if f.endswith(".ts")]
-                total_bytes = sum(os.path.getsize(os.path.join(sdir, f)) for f in segments)
+            async def _upload_seg(seg_filename: str) -> bool:
+                nonlocal total_bytes, thumbnail_key
+                seg_file = os.path.join(sdir, seg_filename)
+                if not os.path.exists(seg_file):
+                    return False
+                seg_size = os.path.getsize(seg_file)
+                try:
+                    # If thumbnail not yet extracted, grab from the first segment
+                    if not thumbnail_key:
+                        thumb_file = os.path.join(sdir, "thumb.jpg")
+                        try:
+                            t_proc = await asyncio.create_subprocess_exec(
+                                "ffmpeg", "-y", "-i", seg_file, "-ss", "00:00:01", "-vframes", "1", "-q:v", "2", thumb_file
+                            )
+                            await t_proc.wait()
+                            if os.path.exists(thumb_file):
+                                with open(thumb_file, "rb") as tf:
+                                    await client.post(
+                                        "/api/v1/nodes/upload-segment",
+                                        data={"session_id": session_id, "filename": "thumb.jpg"},
+                                        files={"file": ("thumb.jpg", tf, "image/jpeg")},
+                                        timeout=30.0,
+                                    )
+                                thumbnail_key = f"{session_id}/thumb.jpg"
+                                os.unlink(thumb_file)
+                        except Exception as t_err:
+                            log.warning("thumbnail_error", error=str(t_err))
+
+                    # Upload .ts segment to Master Telegram Storage
+                    with open(seg_file, "rb") as fh:
+                        res = await client.post(
+                            "/api/v1/nodes/upload-segment",
+                            data={"session_id": session_id, "filename": seg_filename},
+                            files={"file": (seg_filename, fh, "video/mp2t")},
+                            timeout=60.0,
+                        )
+                        if res.status_code == 200:
+                            uploaded_segments.add(seg_filename)
+                            total_bytes += seg_size
+                            # Remove uploaded local segment to maintain zero disk footprint
+                            try:
+                                os.unlink(seg_file)
+                            except OSError:
+                                pass
+                            return True
+                except Exception as up_err:
+                    log.warning("realtime_upload_segment_error", seg=seg_filename, error=str(up_err))
+                return False
+
+            while proc.returncode is None:
+                await asyncio.sleep(4.0)
+                recorded_seconds += 4
+
+                # Get all completed segments (all except the last one currently being written by FFmpeg)
+                current_segs = sorted([f for f in os.listdir(sdir) if f.endswith(".ts")])
+                if len(current_segs) > 1:
+                    completed_segs = current_segs[:-1]
+                    for seg in completed_segs:
+                        if seg not in uploaded_segments:
+                            await _upload_seg(seg)
 
                 try:
                     prog_res = await client.post(
@@ -267,47 +324,13 @@ class EdgeWorkerNode:
                 except Exception as exc:
                     log.warning("report_progress_failed", error=str(exc))
 
-            # 5. Upload segments and manifest to Master Telegram Storage
-            segments = [f for f in os.listdir(sdir) if f.endswith(".ts")]
-            total_bytes = sum(os.path.getsize(os.path.join(sdir, f)) for f in segments)
-            log.info("uploading_segments_to_telegram_storage", session_id=session_id, segments_count=len(segments))
+            # 5. FFmpeg finished - flush all remaining segments
+            remaining_segs = sorted([f for f in os.listdir(sdir) if f.endswith(".ts")])
+            for seg in remaining_segs:
+                if seg not in uploaded_segments:
+                    await _upload_seg(seg)
 
-            # 5. Extract thumbnail from first segment if available
-            thumbnail_key = None
-            if segments:
-                thumb_path = os.path.join(sdir, "thumb.jpg")
-                first_seg = os.path.join(sdir, segments[0])
-                try:
-                    thumb_proc = await asyncio.create_subprocess_exec(
-                        "ffmpeg", "-y", "-i", first_seg, "-ss", "00:00:01", "-vframes", "1", "-q:v", "2", thumb_path
-                    )
-                    await thumb_proc.wait()
-                    if os.path.exists(thumb_path):
-                        with open(thumb_path, "rb") as tf:
-                            await client.post(
-                                "/api/v1/nodes/upload-segment",
-                                data={"session_id": session_id, "filename": "thumb.jpg"},
-                                files={"file": ("thumb.jpg", tf, "image/jpeg")},
-                                timeout=30.0,
-                            )
-                        thumbnail_key = f"{session_id}/thumb.jpg"
-                except Exception as th_exc:
-                    log.warning("thumbnail_generation_error", error=str(th_exc))
-
-            # 6. Upload segments and manifest to Master Telegram Storage
-            for seg in segments:
-                seg_path = os.path.join(sdir, seg)
-                try:
-                    with open(seg_path, "rb") as fh:
-                        await client.post(
-                            "/api/v1/nodes/upload-segment",
-                            data={"session_id": session_id, "filename": seg},
-                            files={"file": (seg, fh, "video/mp2t")},
-                            timeout=60.0,
-                        )
-                except Exception as up_exc:
-                    log.warning("upload_segment_error", seg=seg, error=str(up_exc))
-
+            # 6. Upload final playlist manifest
             if os.path.exists(out_m3u8):
                 try:
                     with open(out_m3u8, "r", encoding="utf-8") as fh:
@@ -333,32 +356,30 @@ class EdgeWorkerNode:
                     "storage_key": f"{session_id}/index.m3u8",
                     "thumbnail_key": thumbnail_key,
                     "format": "hls",
-                    "segment_count": len(segments),
+                    "segment_count": len(uploaded_segments),
                 },
             )
-            log.info("recording_job_finished", session_id=session_id, duration=recorded_seconds, size_bytes=total_bytes, thumbnail=bool(thumbnail_key))
+            log.info("recording_job_finished", session_id=session_id, duration=recorded_seconds, size_bytes=total_bytes, segments=len(uploaded_segments), thumbnail=bool(thumbnail_key))
             # Cleanup local scratch files
             shutil.rmtree(sdir, ignore_errors=True)
         except asyncio.CancelledError:
             log.info("recording_job_cancelled", session_id=session_id)
             if proc and proc.returncode is None:
                 proc.terminate()
-            segments = [f for f in os.listdir(sdir) if f.endswith(".ts")] if os.path.exists(sdir) else []
-            total_bytes = sum(os.path.getsize(os.path.join(sdir, f)) for f in segments)
-
-            # Upload existing segments
-            for seg in segments:
-                seg_path = os.path.join(sdir, seg)
-                try:
-                    with open(seg_path, "rb") as fh:
-                        await client.post(
-                            "/api/v1/nodes/upload-segment",
-                            data={"session_id": session_id, "filename": seg},
-                            files={"file": (seg, fh, "video/mp2t")},
-                            timeout=60.0,
-                        )
-                except Exception:
-                    pass
+            remaining_segs = sorted([f for f in os.listdir(sdir) if f.endswith(".ts")]) if os.path.exists(sdir) else []
+            for seg in remaining_segs:
+                if 'uploaded_segments' in locals() and seg not in uploaded_segments:
+                    try:
+                        with open(os.path.join(sdir, seg), "rb") as fh:
+                            await client.post(
+                                "/api/v1/nodes/upload-segment",
+                                data={"session_id": session_id, "filename": seg},
+                                files={"file": (seg, fh, "video/mp2t")},
+                                timeout=30.0,
+                            )
+                        uploaded_segments.add(seg)
+                    except Exception:
+                        pass
 
             if os.path.exists(out_m3u8):
                 try:
@@ -378,11 +399,12 @@ class EdgeWorkerNode:
                     "session_id": session_id,
                     "node_name": self.node_name,
                     "status": "finished",
-                    "file_size_bytes": total_bytes,
+                    "file_size_bytes": total_bytes if 'total_bytes' in locals() else 0,
                     "duration_seconds": recorded_seconds if 'recorded_seconds' in locals() else 0,
                     "storage_key": f"{session_id}/index.m3u8",
+                    "thumbnail_key": thumbnail_key if 'thumbnail_key' in locals() else None,
                     "format": "hls",
-                    "segment_count": len(segments),
+                    "segment_count": len(uploaded_segments) if 'uploaded_segments' in locals() else 0,
                 },
             )
             shutil.rmtree(sdir, ignore_errors=True)

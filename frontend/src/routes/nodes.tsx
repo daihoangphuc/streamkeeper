@@ -51,6 +51,7 @@ function NodesRoute() {
   const lang = useLang();
   const queryClient = useQueryClient();
   const [showSetupModal, setShowSetupModal] = useState(false);
+  const [setupTab, setSetupTab] = useState<"docker" | "hf" | "colab" | "koyeb">("docker");
 
   const { data: nodes = [], isLoading, refetch, isFetching } = useQuery<WorkerNode[]>({
     queryKey: ["worker-nodes"],
@@ -370,107 +371,221 @@ function NodesRoute() {
         )}
       </div>
 
-      {/* Setup Guide Modal */}
+      {/* Multi-Platform Setup Guide Modal */}
       {showSetupModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-          <div className="max-w-2xl w-full rounded-2xl border border-border bg-surface p-6 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Terminal className="h-5 w-5 text-primary" />
-                <h3 className="text-lg font-bold">
-                  {lang === "vi" ? "Hướng dẫn kết nối Edge Worker VPS" : "Deploy Edge Worker on Remote VPS"}
-                </h3>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md">
+          <div className="max-w-3xl w-full rounded-2xl border border-border bg-surface p-6 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="flex items-center justify-between pb-4 border-b border-border">
+              <div className="flex items-center gap-2.5">
+                <div className="rounded-lg bg-primary/10 p-2 text-primary">
+                  <Terminal className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold">
+                    {lang === "vi" ? "Thêm Edge Worker Node Mới" : "Deploy New Edge Worker Node"}
+                  </h3>
+                  <p className="text-xs text-muted-foreground">
+                    {lang === "vi"
+                      ? "Chọn nền tảng máy chủ đám mây miễn phí để kết nối vào cụm ghi hình phân tán"
+                      : "Choose a free cloud platform to attach as a distributed recording worker"}
+                  </p>
+                </div>
               </div>
               <button
                 onClick={() => setShowSetupModal(false)}
-                className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                className="rounded-lg p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
               >
                 ✕
               </button>
             </div>
 
-            <p className="mt-2 text-sm text-muted-foreground">
-              {lang === "vi"
-                ? "Chạy container Docker siêu nhẹ trên bất kỳ VPS nào (chỉ cần cài Docker). Worker sẽ tự kết nối và nhận lệnh ghi hình."
-                : "Run this lightweight Docker container on any remote VPS to start accepting recording tasks automatically."}
-            </p>
-
-            <div className="mt-4 space-y-3">
-              <div className="rounded-lg bg-black/90 p-4 font-mono text-xs text-emerald-400">
-                <div className="flex items-center justify-between pb-2 text-[10px] uppercase text-muted-foreground">
-                  <span>1. Lệnh khởi chạy Edge Worker</span>
-                  <button
-                    onClick={() => {
-                      const cmd = `docker run -d --name streamkeeper-edge \\\n  --restart unless-stopped \\\n  -e MASTER_API_URL="${window.location.origin}" \\\n  -e NODE_NAME="edge-vps-$(hostname)" \\\n  -e NODE_REGION="sg" \\\n  -e MAX_CONCURRENT_SLOTS=10 \\\n  ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest \\\n  python -m apps.edge_worker.main`;
-                      void navigator.clipboard.writeText(cmd);
-                      toast.success(lang === "vi" ? "Đã sao chép lệnh Edge Worker!" : "Copied Edge Worker command!");
-                    }}
-                    className="flex items-center gap-1 text-primary hover:underline"
-                  >
-                    <Copy className="h-3 w-3" /> {lang === "vi" ? "Sao chép" : "Copy"}
-                  </button>
-                </div>
-                <code>
-                  docker run -d --name streamkeeper-edge \<br />
-                  &nbsp;&nbsp;--restart unless-stopped \<br />
-                  &nbsp;&nbsp;-e MASTER_API_URL="{window.location.origin}" \<br />
-                  &nbsp;&nbsp;-e NODE_NAME="edge-vps-$(hostname)" \<br />
-                  &nbsp;&nbsp;-e NODE_REGION="sg" \<br />
-                  &nbsp;&nbsp;-e MAX_CONCURRENT_SLOTS=10 \<br />
-                  &nbsp;&nbsp;ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest \<br />
-                  &nbsp;&nbsp;python -m apps.edge_worker.main
-                </code>
-              </div>
-
-              <div className="rounded-lg bg-black/90 p-4 font-mono text-xs text-cyan-400">
-                <div className="flex items-center justify-between pb-2 text-[10px] uppercase text-muted-foreground">
-                  <span>2. Tự động cập nhật 24/7 (Watchtower - Khuyên dùng)</span>
-                  <button
-                    onClick={() => {
-                      const cmd = `docker run -d \\\n  --name watchtower \\\n  --restart unless-stopped \\\n  -v /var/run/docker.sock:/var/run/docker.sock \\\n  containrrr/watchtower \\\n  --interval 300 \\\n  --cleanup \\\n  streamkeeper-edge`;
-                      void navigator.clipboard.writeText(cmd);
-                      toast.success(lang === "vi" ? "Đã sao chép lệnh Watchtower!" : "Copied Watchtower command!");
-                    }}
-                    className="flex items-center gap-1 text-primary hover:underline"
-                  >
-                    <Copy className="h-3 w-3" /> {lang === "vi" ? "Sao chép" : "Copy"}
-                  </button>
-                </div>
-                <code>
-                  docker run -d \<br />
-                  &nbsp;&nbsp;--name watchtower \<br />
-                  &nbsp;&nbsp;--restart unless-stopped \<br />
-                  &nbsp;&nbsp;-v /var/run/docker.sock:/var/run/docker.sock \<br />
-                  &nbsp;&nbsp;containrrr/watchtower \<br />
-                  &nbsp;&nbsp;--interval 300 \<br />
-                  &nbsp;&nbsp;--cleanup \<br />
-                  &nbsp;&nbsp;streamkeeper-edge
-                </code>
-              </div>
-
-              <div className="rounded-md border border-border/80 bg-surface-2/60 p-3 text-xs text-muted-foreground space-y-1.5">
-                <div className="font-semibold text-foreground">
-                  {lang === "vi" ? "📌 Lưu ý khi triển khai trên VPS phụ:" : "📌 Notes for Remote Deployment:"}
-                </div>
-                <ul className="list-disc list-inside space-y-1 text-[11px] leading-relaxed">
-                  <li>
-                    {lang === "vi"
-                      ? "Watchtower sẽ tự động kiểm tra mỗi 5 phút và tự nâng cấp container máy phụ khi có bản build mới trên GitHub mà không cần gõ lệnh thủ công."
-                      : "Watchtower automatically checks every 5 minutes and updates the edge worker container whenever new images are published."}
-                  </li>
-                  <li>
-                    {lang === "vi"
-                      ? "Bạn có thể thay đổi NODE_REGION (ví dụ: vn, sg, us, jp) để Master tự động phân bổ luồng gần nhất."
-                      : "Change NODE_REGION (e.g. vn, sg, us, jp) for smart geo-distributed routing."}
-                  </li>
-                </ul>
-              </div>
+            {/* Platform Selector Tabs */}
+            <div className="mt-4 flex flex-wrap gap-2 border-b border-border pb-3">
+              {[
+                { id: "docker", label: "🐳 Docker (VPS / Codespaces / PC)", color: "text-blue-400" },
+                { id: "hf", label: "🤗 Hugging Face Spaces (Free 24/7)", color: "text-amber-400" },
+                { id: "colab", label: "🧠 Google Colab & Kaggle (30GB RAM)", color: "text-emerald-400" },
+                { id: "koyeb", label: "⚡ Koyeb & PaaS Cloud", color: "text-purple-400" },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  onClick={() => setSetupTab(tab.id as any)}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
+                    setupTab === tab.id
+                      ? "bg-primary text-primary-foreground shadow-sm"
+                      : "bg-accent/60 text-muted-foreground hover:bg-accent hover:text-foreground"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
             </div>
 
-            <div className="mt-6 flex justify-end">
+            <div className="mt-4 overflow-y-auto space-y-4 pr-1 flex-1">
+              {/* TAB 1: DOCKER */}
+              {setupTab === "docker" && (
+                <div className="space-y-3">
+                  <p className="text-xs text-muted-foreground">
+                    {lang === "vi"
+                      ? "Chạy container Docker chính thức trên bất kỳ máy chủ VPS (Codespaces, DigitalOcean, Oracle, PC ở nhà). Tự động ghi hình và đẩy thẳng về Telegram Storage."
+                      : "Run this lightweight Docker container on any remote host. Recorded streams are sliced and uploaded directly to Telegram."}
+                  </p>
+
+                  <div className="rounded-xl bg-black/90 p-4 font-mono text-xs text-emerald-400 border border-border/40">
+                    <div className="flex items-center justify-between pb-2 text-[10px] uppercase text-muted-foreground">
+                      <span>1. Lệnh khởi chạy Edge Worker</span>
+                      <button
+                        onClick={() => {
+                          const cmd = `docker run -d --name streamkeeper-edge \\\n  --restart unless-stopped \\\n  -e MASTER_API_URL="${window.location.origin}" \\\n  -e NODE_NAME="edge-vps-$(hostname)" \\\n  -e NODE_REGION="sg" \\\n  -e MAX_CONCURRENT_SLOTS=10 \\\n  ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest \\\n  python -m apps.edge_worker.main`;
+                          void navigator.clipboard.writeText(cmd);
+                          toast.success(lang === "vi" ? "Đã sao chép lệnh Edge Worker!" : "Copied Edge Worker command!");
+                        }}
+                        className="flex items-center gap-1 text-primary hover:underline font-bold"
+                      >
+                        <Copy className="h-3.5 w-3.5" /> {lang === "vi" ? "Sao chép 1-Click" : "Copy"}
+                      </button>
+                    </div>
+                    <code className="text-[11px] leading-relaxed block">
+                      docker run -d --name streamkeeper-edge \<br />
+                      &nbsp;&nbsp;--restart unless-stopped \<br />
+                      &nbsp;&nbsp;-e MASTER_API_URL="{window.location.origin}" \<br />
+                      &nbsp;&nbsp;-e NODE_NAME="edge-vps-$(hostname)" \<br />
+                      &nbsp;&nbsp;-e NODE_REGION="sg" \<br />
+                      &nbsp;&nbsp;-e MAX_CONCURRENT_SLOTS=10 \<br />
+                      &nbsp;&nbsp;ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest \<br />
+                      &nbsp;&nbsp;python -m apps.edge_worker.main
+                    </code>
+                  </div>
+
+                  <div className="rounded-xl bg-black/90 p-4 font-mono text-xs text-cyan-400 border border-border/40">
+                    <div className="flex items-center justify-between pb-2 text-[10px] uppercase text-muted-foreground">
+                      <span>2. Tự động cập nhật 24/7 (Watchtower - Khuyên dùng)</span>
+                      <button
+                        onClick={() => {
+                          const cmd = `docker run -d \\\n  --name watchtower \\\n  --restart unless-stopped \\\n  -v /var/run/docker.sock:/var/run/docker.sock \\\n  containrrr/watchtower \\\n  --interval 300 \\\n  --cleanup \\\n  streamkeeper-edge`;
+                          void navigator.clipboard.writeText(cmd);
+                          toast.success(lang === "vi" ? "Đã sao chép lệnh Watchtower!" : "Copied Watchtower command!");
+                        }}
+                        className="flex items-center gap-1 text-primary hover:underline font-bold"
+                      >
+                        <Copy className="h-3.5 w-3.5" /> {lang === "vi" ? "Sao chép" : "Copy"}
+                      </button>
+                    </div>
+                    <code className="text-[11px] leading-relaxed block">
+                      docker run -d \<br />
+                      &nbsp;&nbsp;--name watchtower \<br />
+                      &nbsp;&nbsp;--restart unless-stopped \<br />
+                      &nbsp;&nbsp;-v /var/run/docker.sock:/var/run/docker.sock \<br />
+                      &nbsp;&nbsp;containrrr/watchtower \<br />
+                      &nbsp;&nbsp;--interval 300 \<br />
+                      &nbsp;&nbsp;--cleanup \<br />
+                      &nbsp;&nbsp;streamkeeper-edge
+                    </code>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 2: HUGGING FACE SPACES */}
+              {setupTab === "hf" && (
+                <div className="space-y-3">
+                  <p className="text-xs text-muted-foreground">
+                    {lang === "vi"
+                      ? "Tạo một Space miễn phí trên Hugging Face (chọn Docker SDK). Mỗi Space được miễn phí 2 Core, 16GB RAM chạy 24/7 vĩnh viễn không cần thẻ ngân hàng!"
+                      : "Create a free Docker Space on Hugging Face. Each Space includes 2 CPU, 16GB RAM running 24/7 with zero credit card required."}
+                  </p>
+
+                  <div className="rounded-xl bg-black/90 p-4 font-mono text-xs text-amber-300 border border-border/40">
+                    <div className="flex items-center justify-between pb-2 text-[10px] uppercase text-muted-foreground">
+                      <span>Nội dung file Dockerfile</span>
+                      <button
+                        onClick={() => {
+                          const code = `FROM ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest\n\nENV MASTER_API_URL="${window.location.origin}" \\\n    NODE_NAME="hf-worker-eu" \\\n    NODE_REGION="hf-eu" \\\n    MAX_CONCURRENT_SLOTS=15\n\nCMD ["python", "-m", "apps.edge_worker.main"]`;
+                          void navigator.clipboard.writeText(code);
+                          toast.success(lang === "vi" ? "Đã sao chép Dockerfile cho Hugging Face!" : "Copied Dockerfile!");
+                        }}
+                        className="flex items-center gap-1 text-primary hover:underline font-bold"
+                      >
+                        <Copy className="h-3.5 w-3.5" /> {lang === "vi" ? "Sao chép Dockerfile" : "Copy"}
+                      </button>
+                    </div>
+                    <code className="text-[11px] leading-relaxed block">
+                      FROM ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest<br /><br />
+                      ENV MASTER_API_URL="{window.location.origin}" \<br />
+                      &nbsp;&nbsp;&nbsp;&nbsp;NODE_NAME="hf-worker-eu" \<br />
+                      &nbsp;&nbsp;&nbsp;&nbsp;NODE_REGION="hf-eu" \<br />
+                      &nbsp;&nbsp;&nbsp;&nbsp;MAX_CONCURRENT_SLOTS=15<br /><br />
+                      CMD ["python", "-m", "apps.edge_worker.main"]
+                    </code>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 3: GOOGLE COLAB & KAGGLE */}
+              {setupTab === "colab" && (
+                <div className="space-y-3">
+                  <p className="text-xs text-muted-foreground">
+                    {lang === "vi"
+                      ? "Chạy trên Google Colab hoặc Kaggle Notebook để tận dụng RAM 12GB - 30GB và mạng Google Fiber 1Gbps miễn phí!"
+                      : "Run directly in Google Colab or Kaggle Notebook to leverage 30GB RAM and Google Fiber networking."}
+                  </p>
+
+                  <div className="rounded-xl bg-black/90 p-4 font-mono text-xs text-emerald-300 border border-border/40">
+                    <div className="flex items-center justify-between pb-2 text-[10px] uppercase text-muted-foreground">
+                      <span>Mã Notebook 1-Click (.ipynb)</span>
+                      <button
+                        onClick={() => {
+                          const code = `!pip install httpx psutil\n!git clone --depth 1 https://github.com/daihoangphuc/streamkeeper.git /tmp/sk\n%cd /tmp/sk/backend\n!pip install -e .\nimport os\nos.environ["MASTER_API_URL"] = "${window.location.origin}"\nos.environ["NODE_NAME"] = "colab-worker-fast"\nos.environ["NODE_REGION"] = "us"\nos.environ["MAX_CONCURRENT_SLOTS"] = "20"\n!python -m apps.edge_worker.main`;
+                          void navigator.clipboard.writeText(code);
+                          toast.success(lang === "vi" ? "Đã sao chép mã Colab!" : "Copied Colab code!");
+                        }}
+                        className="flex items-center gap-1 text-primary hover:underline font-bold"
+                      >
+                        <Copy className="h-3.5 w-3.5" /> {lang === "vi" ? "Sao chép mã Colab" : "Copy"}
+                      </button>
+                    </div>
+                    <code className="text-[11px] leading-relaxed block">
+                      !pip install httpx psutil<br />
+                      !git clone --depth 1 https://github.com/daihoangphuc/streamkeeper.git /tmp/sk<br />
+                      %cd /tmp/sk/backend<br />
+                      !pip install -e .<br />
+                      import os<br />
+                      os.environ["MASTER_API_URL"] = "{window.location.origin}"<br />
+                      os.environ["NODE_NAME"] = "colab-worker-fast"<br />
+                      os.environ["MAX_CONCURRENT_SLOTS"] = "20"<br />
+                      !python -m apps.edge_worker.main
+                    </code>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 4: KOYEB / PAAS */}
+              {setupTab === "koyeb" && (
+                <div className="space-y-3">
+                  <p className="text-xs text-muted-foreground">
+                    {lang === "vi"
+                      ? "Triển khai miễn phí 24/7 trên Koyeb, Render hoặc bất kỳ nền tảng PaaS nào hỗ trợ Docker Container."
+                      : "Deploy for free on Koyeb, Render, or any PaaS container platform."}
+                  </p>
+
+                  <div className="rounded-xl border border-border bg-surface-2/70 p-4 text-xs space-y-2">
+                    <div className="font-semibold text-foreground">
+                      {lang === "vi" ? "Cấu hình Service trên Koyeb / Render:" : "Configuration for Koyeb / Render:"}
+                    </div>
+                    <ul className="list-disc list-inside space-y-1 text-muted-foreground text-[11px]">
+                      <li><strong>Image:</strong> <code className="text-primary font-mono">ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest</code></li>
+                      <li><strong>Command / Entrypoint:</strong> <code className="text-primary font-mono">python -m apps.edge_worker.main</code></li>
+                      <li><strong>Environment Variable 1:</strong> <code className="font-mono">MASTER_API_URL={window.location.origin}</code></li>
+                      <li><strong>Environment Variable 2:</strong> <code className="font-mono">MAX_CONCURRENT_SLOTS=10</code></li>
+                    </ul>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="mt-5 flex justify-end border-t border-border pt-3">
               <button
                 onClick={() => setShowSetupModal(false)}
-                className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-accent-foreground hover:bg-accent/80"
+                className="rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-accent-foreground hover:bg-accent/80 transition-colors"
               >
                 {lang === "vi" ? "Đóng" : "Close"}
               </button>
