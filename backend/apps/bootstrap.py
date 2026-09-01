@@ -174,12 +174,30 @@ async def seed_targets() -> None:
         print(f"Successfully seeded {len(TIKTOK_SEEDS)} targets ({added_count} new) for user {user.email}.")
 
 
+async def reset_api_key(email: str) -> None:
+    """Tạo mới hoặc cấp lại API Key cho người dùng."""
+    async with session_scope() as session:
+        user = (await session.execute(select(User).where(User.email == email))).scalar_one_or_none()
+        raw = generate_api_key()
+        if user:
+            user.api_key_hash = hash_api_key(raw)
+            print(f"Successfully reset API key for {email}")
+        else:
+            session.add(User(email=email, api_key_hash=hash_api_key(raw)))
+            print(f"Created user {email}")
+    print("\n🔑 NEW API KEY (Store it safely):")
+    print(raw)
+    print("")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="StreamKeeper bootstrap")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("init-sqlite", help="Idempotently create the SQLite schema")
     create = sub.add_parser("create-user", help="Create a user and print its API key")
     create.add_argument("email")
+    reset_k = sub.add_parser("reset-key", help="Reset and print a new API key for user")
+    reset_k.add_argument("email", nargs="?", default="admin@example.com")
     sub.add_parser("purge-recordings", help="Purge all recording files and sessions (keeps targets & users)")
     sub.add_parser("reset-all", help="Reset all data back to clean state (keeps only users & platforms)")
     sub.add_parser("seed-targets", help="Seed default TikTok targets for the first user")
@@ -188,6 +206,8 @@ def main() -> None:
         asyncio.run(bootstrap_sqlite())
     elif args.command == "create-user":
         asyncio.run(create_user(args.email))
+    elif args.command == "reset-key":
+        asyncio.run(reset_api_key(args.email))
     elif args.command == "purge-recordings":
         asyncio.run(purge_recordings())
     elif args.command == "reset-all":
