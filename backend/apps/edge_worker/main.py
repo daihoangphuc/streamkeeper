@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import os
 import platform
+import shutil
 import signal
 import socket
 import sys
@@ -271,6 +272,29 @@ class EdgeWorkerNode:
             total_bytes = sum(os.path.getsize(os.path.join(sdir, f)) for f in segments)
             log.info("uploading_segments_to_telegram_storage", session_id=session_id, segments_count=len(segments))
 
+            # 5. Extract thumbnail from first segment if available
+            thumbnail_key = None
+            if segments:
+                thumb_path = os.path.join(sdir, "thumb.jpg")
+                first_seg = os.path.join(sdir, segments[0])
+                try:
+                    thumb_proc = await asyncio.create_subprocess_exec(
+                        "ffmpeg", "-y", "-i", first_seg, "-ss", "00:00:01", "-vframes", "1", "-q:v", "2", thumb_path
+                    )
+                    await thumb_proc.wait()
+                    if os.path.exists(thumb_path):
+                        with open(thumb_path, "rb") as tf:
+                            await client.post(
+                                "/api/v1/nodes/upload-segment",
+                                data={"session_id": session_id, "filename": "thumb.jpg"},
+                                files={"file": ("thumb.jpg", tf, "image/jpeg")},
+                                timeout=30.0,
+                            )
+                        thumbnail_key = f"{session_id}/thumb.jpg"
+                except Exception as th_exc:
+                    log.warning("thumbnail_generation_error", error=str(th_exc))
+
+            # 6. Upload segments and manifest to Master Telegram Storage
             for seg in segments:
                 seg_path = os.path.join(sdir, seg)
                 try:
@@ -296,7 +320,7 @@ class EdgeWorkerNode:
                 except Exception as man_exc:
                     log.warning("upload_manifest_error", error=str(man_exc))
 
-            # 6. Finish recording session cleanly
+            # 7. Finish recording session cleanly
             await client.post(
                 "/api/v1/nodes/finish-job",
                 json={
@@ -307,11 +331,12 @@ class EdgeWorkerNode:
                     "duration_seconds": recorded_seconds,
                     "resolution": "1080x1920",
                     "storage_key": f"{session_id}/index.m3u8",
+                    "thumbnail_key": thumbnail_key,
                     "format": "hls",
                     "segment_count": len(segments),
                 },
             )
-            log.info("recording_job_finished", session_id=session_id, duration=recorded_seconds, size_bytes=total_bytes)
+            log.info("recording_job_finished", session_id=session_id, duration=recorded_seconds, size_bytes=total_bytes, thumbnail=bool(thumbnail_key))
             # Cleanup local scratch files
             shutil.rmtree(sdir, ignore_errors=True)
         except asyncio.CancelledError:
