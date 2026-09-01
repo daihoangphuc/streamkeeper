@@ -397,12 +397,12 @@ function NodesRoute() {
             <div className="mt-4 space-y-3">
               <div className="rounded-lg bg-black/90 p-4 font-mono text-xs text-emerald-400">
                 <div className="flex items-center justify-between pb-2 text-[10px] uppercase text-muted-foreground">
-                  <span>docker run command</span>
+                  <span>1. Lệnh khởi chạy Edge Worker</span>
                   <button
                     onClick={() => {
                       const cmd = `docker run -d --name streamkeeper-edge \\\n  --restart unless-stopped \\\n  -e MASTER_API_URL="${window.location.origin}" \\\n  -e NODE_NAME="edge-vps-$(hostname)" \\\n  -e NODE_REGION="sg" \\\n  -e MAX_CONCURRENT_SLOTS=10 \\\n  ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest \\\n  python -m apps.edge_worker.main`;
                       void navigator.clipboard.writeText(cmd);
-                      toast.success(lang === "vi" ? "Đã sao chép lệnh!" : "Copied to clipboard!");
+                      toast.success(lang === "vi" ? "Đã sao chép lệnh Edge Worker!" : "Copied Edge Worker command!");
                     }}
                     className="flex items-center gap-1 text-primary hover:underline"
                   >
@@ -421,6 +421,32 @@ function NodesRoute() {
                 </code>
               </div>
 
+              <div className="rounded-lg bg-black/90 p-4 font-mono text-xs text-cyan-400">
+                <div className="flex items-center justify-between pb-2 text-[10px] uppercase text-muted-foreground">
+                  <span>2. Tự động cập nhật 24/7 (Watchtower - Khuyên dùng)</span>
+                  <button
+                    onClick={() => {
+                      const cmd = `docker run -d \\\n  --name watchtower \\\n  --restart unless-stopped \\\n  -v /var/run/docker.sock:/var/run/docker.sock \\\n  containrrr/watchtower \\\n  --interval 300 \\\n  --cleanup \\\n  streamkeeper-edge`;
+                      void navigator.clipboard.writeText(cmd);
+                      toast.success(lang === "vi" ? "Đã sao chép lệnh Watchtower!" : "Copied Watchtower command!");
+                    }}
+                    className="flex items-center gap-1 text-primary hover:underline"
+                  >
+                    <Copy className="h-3 w-3" /> {lang === "vi" ? "Sao chép" : "Copy"}
+                  </button>
+                </div>
+                <code>
+                  docker run -d \<br />
+                  &nbsp;&nbsp;--name watchtower \<br />
+                  &nbsp;&nbsp;--restart unless-stopped \<br />
+                  &nbsp;&nbsp;-v /var/run/docker.sock:/var/run/docker.sock \<br />
+                  &nbsp;&nbsp;containrrr/watchtower \<br />
+                  &nbsp;&nbsp;--interval 300 \<br />
+                  &nbsp;&nbsp;--cleanup \<br />
+                  &nbsp;&nbsp;streamkeeper-edge
+                </code>
+              </div>
+
               <div className="rounded-md border border-border/80 bg-surface-2/60 p-3 text-xs text-muted-foreground space-y-1.5">
                 <div className="font-semibold text-foreground">
                   {lang === "vi" ? "📌 Lưu ý khi triển khai trên VPS phụ:" : "📌 Notes for Remote Deployment:"}
@@ -428,8 +454,8 @@ function NodesRoute() {
                 <ul className="list-disc list-inside space-y-1 text-[11px] leading-relaxed">
                   <li>
                     {lang === "vi"
-                      ? "Nếu GHCR Package ở chế độ Private: Bạn hãy vào GitHub > Packages > streamkeeper-backend > Package Settings > Chuyển sang Public (hoặc chạy 'docker login ghcr.io' trên VPS phụ trước khi pull)."
-                      : "If GHCR package is Private: Set package visibility to Public on GitHub Packages settings (or run 'docker login ghcr.io' on the remote VPS before pulling)."}
+                      ? "Watchtower sẽ tự động kiểm tra mỗi 5 phút và tự nâng cấp container máy phụ khi có bản build mới trên GitHub mà không cần gõ lệnh thủ công."
+                      : "Watchtower automatically checks every 5 minutes and updates the edge worker container whenever new images are published."}
                   </li>
                   <li>
                     {lang === "vi"

@@ -333,11 +333,19 @@ function GuidePage() {
   edge-worker:
     image: ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest
     command: python -m apps.edge_worker.main
+    restart: unless-stopped
     environment:
       - MASTER_API_URL=https://streamkeeper.phucndh.site
-      - WORKER_AUTH_TOKEN=your_secure_worker_token
       - NODE_NAME=singapore-vps-node-1
-      - MAX_CONCURRENT_SLOTS=5`}
+      - NODE_REGION=sg
+      - MAX_CONCURRENT_SLOTS=10
+
+  watchtower:
+    image: containrrr/watchtower
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: --interval 300 --cleanup edge-worker`}
                   </pre>
                 </div>
 
