@@ -57,6 +57,7 @@ function NodesRoute() {
   const [setupTab, setSetupTab] = useState<"docker" | "hf" | "colab" | "koyeb">("docker");
   const [editingSlotsNodeId, setEditingSlotsNodeId] = useState<string | null>(null);
   const [tempSlotsValue, setTempSlotsValue] = useState<number>(10);
+  const [workerAuthToken, setWorkerAuthToken] = useState("");
 
   const { data: nodes = [], isLoading, refetch, isFetching } = useQuery<WorkerNode[]>({
     queryKey: ["worker-nodes"],
@@ -502,12 +503,34 @@ function NodesRoute() {
                       : "Run this lightweight Docker container on any remote host. Recorded streams are sliced and uploaded directly to Telegram."}
                   </p>
 
+                  {/* Auth Token Input */}
+                  <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 space-y-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-semibold text-amber-400">
+                        🔑 {lang === "vi" ? "WORKER_AUTH_TOKEN (Bắt buộc cho Production)" : "WORKER_AUTH_TOKEN (Required for Production)"}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      {lang === "vi"
+                        ? "Điền token bí mật đã thiết lập trong biến EDGE_NODE_AUTH_SECRET trên Master server. Để trống nếu chạy thử (development)."
+                        : "Enter the secret token matching EDGE_NODE_AUTH_SECRET on the Master server. Leave empty for development/testing."}
+                    </p>
+                    <input
+                      type="password"
+                      placeholder={lang === "vi" ? "Dán token vào đây…" : "Paste your auth token here…"}
+                      value={workerAuthToken}
+                      onChange={(e) => setWorkerAuthToken(e.target.value)}
+                      className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-mono text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                    />
+                  </div>
+
                   <div className="rounded-xl bg-black/90 p-4 font-mono text-xs text-emerald-400 border border-border/40">
                     <div className="flex items-center justify-between pb-2 text-[10px] uppercase text-muted-foreground">
-                      <span>1. Lệnh khởi chạy Edge Worker</span>
+                      <span>1. {lang === "vi" ? "Lệnh khởi chạy Edge Worker" : "Launch Edge Worker"}</span>
                       <button
                         onClick={() => {
-                          const cmd = `docker run -d --name streamkeeper-edge \\\n  --restart unless-stopped \\\n  -e MASTER_API_URL="${window.location.origin}" \\\n  -e NODE_NAME="edge-vps-$(hostname)" \\\n  -e NODE_REGION="sg" \\\n  -e MAX_CONCURRENT_SLOTS=10 \\\n  ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest \\\n  python -m apps.edge_worker.main`;
+                          const tokenLine = workerAuthToken ? `  -e WORKER_AUTH_TOKEN="${workerAuthToken}" \\\n` : "";
+                          const cmd = `docker run -d --name streamkeeper-edge \\\n  --restart unless-stopped \\\n  -e MASTER_API_URL="${window.location.origin}" \\\n  -e NODE_NAME="edge-vps-$(hostname)" \\\n  -e NODE_REGION="sg" \\\n  -e MAX_CONCURRENT_SLOTS=10 \\\n${tokenLine}  ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest \\\n  python -m apps.edge_worker.main`;
                           void navigator.clipboard.writeText(cmd);
                           toast.success(lang === "vi" ? "Đã sao chép lệnh Edge Worker!" : "Copied Edge Worker command!");
                         }}
@@ -523,6 +546,13 @@ function NodesRoute() {
                       &nbsp;&nbsp;-e NODE_NAME="edge-vps-$(hostname)" \<br />
                       &nbsp;&nbsp;-e NODE_REGION="sg" \<br />
                       &nbsp;&nbsp;-e MAX_CONCURRENT_SLOTS=10 \<br />
+                      {workerAuthToken && (
+                        <span className="text-amber-400">
+                          &nbsp;&nbsp;-e WORKER_AUTH_TOKEN="
+                          {"*".repeat(Math.min(workerAuthToken.length, 12))}
+                          {"…"}" \<br />
+                        </span>
+                      )}
                       &nbsp;&nbsp;ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest \<br />
                       &nbsp;&nbsp;python -m apps.edge_worker.main
                     </code>
@@ -530,7 +560,7 @@ function NodesRoute() {
 
                   <div className="rounded-xl bg-black/90 p-4 font-mono text-xs text-cyan-400 border border-border/40">
                     <div className="flex items-center justify-between pb-2 text-[10px] uppercase text-muted-foreground">
-                      <span>2. Tự động cập nhật 24/7 (Watchtower - Khuyên dùng)</span>
+                      <span>2. {lang === "vi" ? "Tự động cập nhật 24/7 (Watchtower - Khuyên dùng)" : "Auto-update 24/7 (Watchtower - Recommended)"}</span>
                       <button
                         onClick={() => {
                           const cmd = `docker run -d \\\n  --name watchtower \\\n  --restart unless-stopped \\\n  -e DOCKER_API_VERSION=1.44 \\\n  -v /var/run/docker.sock:/var/run/docker.sock \\\n  containrrr/watchtower \\\n  --interval 300 \\\n  --cleanup \\\n  streamkeeper-edge`;
