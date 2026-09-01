@@ -60,7 +60,13 @@ class TikTokAdapter(BaseAdapter):
             except Exception as exc:  # noqa: BLE001
                 last_error = exc
                 continue
-        raise TargetNotFoundError(f"could not resolve @{u}: {last_error}")
+        # Fallback: when creator is currently offline, still create a valid ResolvedTarget
+        # so the poller can watch them and trigger recording as soon as they go live!
+        return ResolvedTarget(
+            platform_code="tiktok",
+            external_username=u,
+            room_id=self._room_cache.get(u),
+        )
 
     async def check_live(self, target: ResolvedTarget) -> LiveStatus:
         key = target.external_username

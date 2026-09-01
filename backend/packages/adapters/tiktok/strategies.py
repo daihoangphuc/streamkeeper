@@ -41,9 +41,15 @@ _LIVE_PAGE = "https://www.tiktok.com/@{username}/live"
 # room id appears in a few shapes across the live page HTML / embedded JSON.
 _ROOM_ID_PATTERNS = (
     re.compile(r'"roomId"\s*:\s*"(\d{6,})"'),
+    re.compile(r'"roomId"\s*:\s*(\d{6,})'),
     re.compile(r'"room_id"\s*:\s*"(\d{6,})"'),
     re.compile(r'"room_id"\s*:\s*(\d{6,})'),
     re.compile(r'room_id=(\d{6,})'),
+    re.compile(r'roomId=(\d{6,})'),
+    re.compile(r'"liveRoomId"\s*:\s*"(\d{6,})"'),
+    re.compile(r'"liveRoomId"\s*:\s*(\d{6,})'),
+    re.compile(r'/live/(\d{15,})'),
+    re.compile(r'live\.tiktok\.com/(\d{15,})'),
 )
 
 _QUALITY_MAP = {
@@ -109,10 +115,50 @@ class BaseStrategy:
 
 
 def _extract_room_id(html: str) -> str | None:
+    if not html:
+        return None
+    # 1. Regex patterns across HTML
     for pat in _ROOM_ID_PATTERNS:
         m = pat.search(html)
         if m and m.group(1) not in ("0", ""):
             return m.group(1)
+
+    # 2. Extract from __UNIVERSAL_DATA_FOR_REHYDRATION__ script tag
+    try:
+        script_m = re.search(
+            r'<script\s+id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>(.*?)</script>',
+            html,
+            re.DOTALL,
+        )
+        if script_m:
+            data = json.loads(script_m.group(1))
+            scope = data.get("__DEFAULT_SCOPE__", {}) or {}
+            user_detail = scope.get("webapp.user-detail", {}) or {}
+            live_info = user_detail.get("liveRoom", {}) or user_detail.get("user", {}) or {}
+            room_id = live_info.get("roomId") or live_info.get("room_id")
+            if room_id and str(room_id) not in ("0", ""):
+                return str(room_id)
+            live_detail = scope.get("webapp.live-detail", {}) or {}
+            live_room_info = live_detail.get("liveRoomInfo", {}) or {}
+            room_id = live_room_info.get("roomId") or live_room_info.get("room_id")
+            if room_id and str(room_id) not in ("0", ""):
+                return str(room_id)
+    except Exception:
+        pass
+
+    # 3. Extract from SIGI_STATE script tag
+    try:
+        sigi_m = re.search(r'<script\s+id="SIGI_STATE"[^>]*>(.*?)</script>', html, re.DOTALL)
+        if sigi_m:
+            data = json.loads(sigi_m.group(1))
+            live_room = data.get("LiveRoom", {}) or {}
+            live_info = live_room.get("liveRoomUserInfo", {}) or {}
+            room_id = (live_info.get("user") or {}).get("roomId")
+            if room_id and str(room_id) not in ("0", ""):
+                return str(room_id)
+    except Exception:
+        pass
+
     return None
 
 
@@ -200,10 +246,26 @@ class WebScraperStrategy(BaseStrategy):
                 return str(room_id), (str(user_id) if user_id else None)
         except Exception as exc:  # noqa: BLE001
             log.info("resolve.api_live_miss", username=u, err=str(exc))
+
         # Attempt 2: scrape the live page HTML.
-        html = await self.client.get_text(_LIVE_PAGE.format(username=u))
-        room_id = _extract_room_id(html)
-        return room_id, None
+        try:
+            html = await self.client.get_text(_LIVE_PAGE.format(username=u))
+            room_id = _extract_room_id(html)
+            if room_id:
+                return str(room_id), None
+        except Exception as exc:  # noqa: BLE001
+            log.info("resolve.live_page_miss", username=u, err=str(exc))
+
+        # Attempt 3: scrape user profile page HTML.
+        try:
+            html = await self.client.get_text(f"https://www.tiktok.com/@{u}")
+            room_id = _extract_room_id(html)
+            if room_id:
+                return str(room_id), None
+        except Exception as exc:  # noqa: BLE001
+            log.info("resolve.profile_page_miss", username=u, err=str(exc))
+
+        return None, None
 
     async def resolve(self, username: str) -> ResolvedTarget:
         u = username.lstrip("@")
@@ -219,49 +281,41 @@ class WebScraperStrategy(BaseStrategy):
             room_id=room_id,
         )
 
-    async def _room_id_for(self, target: ResolvedTarget) -> str | None:
-        if target.room_id:
-            return target.room_id
-        room_id, _ = await self._resolve_room_id(target.external_username)
-        return room_id
-
     async def live_status(self, target: ResolvedTarget) -> LiveStatus:
-        room_id = await self._room_id_for(target)
-        if not room_id:
-            # No room id at all -> the account is not live.
+        existing_room_id = target.room_id
+
+        # 1. If we have a cached room_id, check it first
+        if existing_room_id:
+            try:
+                payload = await self.client.get_json(
+                    _WEBCAST_ROOM_INFO, params={"aid": "1988", "room_id": existing_room_id}
+                )
+                status = _parse_live_status(payload, fallback_room_id=existing_room_id)
+                if status.is_live:
+                    return status
+            except Exception as exc:  # noqa: BLE001
+                log.info("live.check_existing_room_failed", room_id=existing_room_id, err=str(exc))
+
+        # 2. If no room_id or existing room has ended, re-resolve for a fresh active live room
+        fresh_room_id, _ = await self._resolve_room_id(target.external_username)
+        if not fresh_room_id:
             log.info(
                 "live.no_room_id",
                 username=target.external_username,
                 has_cookie=bool(self.client.settings.tiktok_cookie_session),
             )
             return LiveStatus(is_live=False)
-        payload = await self.client.get_json(
-            _WEBCAST_ROOM_INFO, params={"aid": "1988", "room_id": room_id}
-        )
-        status = _parse_live_status(payload, fallback_room_id=room_id)
-        if not status.is_live:
-            data = (payload.get("data") or {}) if isinstance(payload, dict) else {}
-            if data.get("status") is None:
-                # room/info answered but refused to describe the room -- seen with
-                # status_code 4003110 (login / region / sub-only gating). This is
-                # NOT the same as "offline". Without this log the poller is
-                # silently blind, which is exactly how this bug stayed hidden.
-                log.warning(
-                    "live.room_info_gated",
-                    username=target.external_username,
-                    room_id=room_id,
-                    status_code=payload.get("status_code"),
-                    has_cookie=bool(self.client.settings.tiktok_cookie_session),
-                    has_proxy=bool(self.client.settings.tiktok_proxy_pool_url),
-                )
-            else:
-                log.info(
-                    "live.offline",
-                    username=target.external_username,
-                    room_id=room_id,
-                    room_status=data.get("status"),
-                )
-        return status
+
+        try:
+            payload = await self.client.get_json(
+                _WEBCAST_ROOM_INFO, params={"aid": "1988", "room_id": fresh_room_id}
+            )
+            status = _parse_live_status(payload, fallback_room_id=fresh_room_id)
+            return status
+        except Exception as exc:  # noqa: BLE001
+            log.info("live.check_fresh_room_failed", room_id=fresh_room_id, err=str(exc))
+            # If room_info fails due to WAF gating but we resolved a valid fresh room_id from HTML/JSON, mark live
+            return LiveStatus(is_live=True, room_id=fresh_room_id)
 
     async def renditions(self, target: ResolvedTarget) -> list[StreamRendition]:
         room_id = await self._room_id_for(target)

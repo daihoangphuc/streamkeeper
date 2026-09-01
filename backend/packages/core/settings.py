@@ -288,7 +288,8 @@ class Settings(BaseSettings):
                 )
             if not 2 <= self.hls_segment_seconds <= 30:
                 raise ValueError("HLS_SEGMENT_SECONDS must be between 2 and 30")
-            if self.hls_max_segment_mb > 18:
+            is_public_api = not self.telegram_api_base or "api.telegram.org" in self.telegram_api_base
+            if is_public_api and self.hls_max_segment_mb > 18:
                 # Clamp rather than refuse: unlike the token/chat id this is a
                 # value we can safely pick ourselves, and a hard failure here
                 # just blocks boot on a default nobody set on purpose.
@@ -296,7 +297,7 @@ class Settings(BaseSettings):
 
                 warnings.warn(
                     f"HLS_MAX_SEGMENT_MB={self.hls_max_segment_mb} is above the 18 MB"
-                    " ceiling required by STORAGE_BACKEND=telegram (Bot API getFile"
+                    " ceiling required by public api.telegram.org (Bot API getFile"
                     " hard-fails above 20 MB); clamping to 18.",
                     stacklevel=2,
                 )
