@@ -19,6 +19,8 @@ import { toast } from "sonner";
 
 import { getLang } from "@/lib/i18n";
 import { apiKeyStore } from "@/lib/api-key-store";
+import { Topbar } from "@/components/app-shell";
+import { Button } from "@/components/ui/button";
 
 export const Route = createFileRoute("/proxies")({
   component: ProxiesRoute,
@@ -156,39 +158,38 @@ function ProxiesRoute() {
   const deadCount = proxies.filter((p) => p.status === "dead").length;
 
   return (
-    <div className="space-y-6 p-6">
-      {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">
-            {lang === "vi" ? "Smart Proxy Pool & Anti-Bot" : "Smart Proxy Pool & Anti-Bot"}
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            {lang === "vi"
-              ? "Hệ thống xoay vòng proxy thông minh, tự động cách ly IP bị 403/429 và giải Captcha"
-              : "Defensive proxy rotation, cooldown isolation on 403/429, and automated Captcha solver"}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => testProxiesMutation.mutate()}
-            disabled={testProxiesMutation.isPending || proxies.length === 0}
-            className="inline-flex items-center gap-2 rounded-md border border-border bg-surface px-3 py-2 text-sm font-medium hover:bg-accent disabled:opacity-50"
-          >
-            <Zap className={`h-4 w-4 text-amber-500 ${testProxiesMutation.isPending ? "animate-spin" : ""}`} />
-            {lang === "vi" ? "Test Ping & Latency" : "Test Ping All"}
-          </button>
-          <button
-            onClick={() => setShowAddModal(true)}
-            className="inline-flex items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground hover:brightness-110"
-          >
-            <Plus className="h-4 w-4" />
-            {lang === "vi" ? "Thêm Proxy" : "Add Proxies"}
-          </button>
-        </div>
-      </div>
+    <>
+      <Topbar
+        title={lang === "vi" ? "Smart Proxy Pool & Anti-Bot" : "Smart Proxy Pool & Anti-Bot"}
+        subtitle={
+          lang === "vi"
+            ? "Hệ thống xoay vòng proxy thông minh, tự động cách ly IP bị 403/429 và giải Captcha"
+            : "Defensive proxy rotation, cooldown isolation on 403/429, and automated Captcha solver"
+        }
+        actions={
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => testProxiesMutation.mutate()}
+              disabled={testProxiesMutation.isPending || proxies.length === 0}
+            >
+              <Zap className={`h-3.5 w-3.5 text-amber-500 ${testProxiesMutation.isPending ? "animate-spin" : ""}`} />{" "}
+              {lang === "vi" ? "Test Ping & Latency" : "Test Ping All"}
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => setShowAddModal(true)}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {lang === "vi" ? "Thêm Proxy" : "Add Proxies"}
+            </Button>
+          </div>
+        }
+      />
 
-      {/* Overview Cards */}
+      <div className="space-y-6 p-4 sm:p-6">
+        {/* Overview Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
           <div className="flex items-center justify-between text-muted-foreground">
@@ -445,6 +446,7 @@ function ProxiesRoute() {
           </div>
         </div>
       )}
-    </div>
+      </div>
+    </>
   );
 }

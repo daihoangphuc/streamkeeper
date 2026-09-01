@@ -22,6 +22,8 @@ import { toast } from "sonner";
 
 import { getLang } from "@/lib/i18n";
 import { apiKeyStore } from "@/lib/api-key-store";
+import { Topbar } from "@/components/app-shell";
+import { Button } from "@/components/ui/button";
 
 export const Route = createFileRoute("/nodes")({
   component: NodesRoute,
@@ -114,39 +116,38 @@ function NodesRoute() {
       : "0";
 
   return (
-    <div className="space-y-6 p-6">
-      {/* Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">
-            {lang === "vi" ? "Hệ thống Worker Phân tán" : "Distributed Edge Nodes"}
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            {lang === "vi"
-              ? "Quản lý và giám sát các máy chủ ghi hình phân tán (Edge Nodes) đa khu vực"
-              : "Manage and monitor distributed stream recording edge nodes across regions"}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => void refetch()}
-            disabled={isFetching}
-            className="inline-flex items-center gap-2 rounded-md border border-border bg-surface px-3 py-2 text-sm font-medium hover:bg-accent disabled:opacity-50"
-          >
-            <RefreshCw className={`h-4 w-4 ${isFetching ? "animate-spin" : ""}`} />
-            {lang === "vi" ? "Làm mới" : "Refresh"}
-          </button>
-          <button
-            onClick={() => setShowSetupModal(true)}
-            className="inline-flex items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground hover:brightness-110"
-          >
-            <Plus className="h-4 w-4" />
-            {lang === "vi" ? "Kết nối Node mới" : "Add Edge Node"}
-          </button>
-        </div>
-      </div>
+    <>
+      <Topbar
+        title={lang === "vi" ? "Hệ thống Worker Phân tán" : "Distributed Edge Nodes"}
+        subtitle={
+          lang === "vi"
+            ? "Quản lý và giám sát các máy chủ ghi hình phân tán (Edge Nodes) đa khu vực"
+            : "Manage and monitor distributed stream recording edge nodes across regions"
+        }
+        actions={
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void refetch()}
+              disabled={isFetching}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} />{" "}
+              {lang === "vi" ? "Làm mới" : "Refresh"}
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => setShowSetupModal(true)}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {lang === "vi" ? "Kết nối Node mới" : "Add Edge Node"}
+            </Button>
+          </div>
+        }
+      />
 
-      {/* Metrics Fleet Overview */}
+      <div className="space-y-6 p-4 sm:p-6">
+        {/* Metrics Fleet Overview */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
           <div className="flex items-center justify-between text-muted-foreground">
@@ -444,6 +445,7 @@ function NodesRoute() {
           </div>
         </div>
       )}
-    </div>
+      </div>
+    </>
   );
 }
