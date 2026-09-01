@@ -369,25 +369,39 @@ async def serve_media_telegram(store: TelegramStorage, key: str, exp: str, sig: 
                     raise HTTPException(status_code=404, detail="Manifest not found in DB")
 
             file_path = await get_or_refresh_file_path(obj, store.client, settings)
-            await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
-            chunks = []
-            partial_path = cache_path + ".partial"
-            try:
-                f = await asyncio.to_thread(open, partial_path, "wb")
-                with f:
-                    async for chunk in store.client.stream_file(file_path):
-                        # Synchronous write is accepted here because chunk size is small (256 KB max)
-                        f.write(chunk)
-                        chunks.append(chunk)
-                await asyncio.to_thread(os.replace, partial_path, cache_path)
-                body = b"".join(chunks).decode("utf-8")
-            except Exception as e:
-                if await asyncio.to_thread(os.path.exists, partial_path):
-                    try:
-                        await asyncio.to_thread(os.remove, partial_path)
-                    except Exception:
-                        pass
-                raise HTTPException(status_code=500, detail=f"Failed to fetch manifest from Telegram: {e}")
+            if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path):
+                def read_file_sync(path):
+                    with open(path, "r", encoding="utf-8") as fh:
+                        return fh.read()
+                body = await asyncio.to_thread(read_file_sync, file_path)
+                try:
+                    await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
+                    def write_file_sync(path, content):
+                        with open(path, "w", encoding="utf-8") as fh:
+                            fh.write(content)
+                    await asyncio.to_thread(write_file_sync, cache_path, body)
+                except Exception:
+                    pass
+            else:
+                await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
+                chunks = []
+                partial_path = cache_path + ".partial"
+                try:
+                    f = await asyncio.to_thread(open, partial_path, "wb")
+                    with f:
+                        async for chunk in store.client.stream_file(file_path):
+                            # Synchronous write is accepted here because chunk size is small (256 KB max)
+                            f.write(chunk)
+                            chunks.append(chunk)
+                    await asyncio.to_thread(os.replace, partial_path, cache_path)
+                    body = b"".join(chunks).decode("utf-8")
+                except Exception as e:
+                    if await asyncio.to_thread(os.path.exists, partial_path):
+                        try:
+                            await asyncio.to_thread(os.remove, partial_path)
+                        except Exception:
+                            pass
+                    raise HTTPException(status_code=500, detail=f"Failed to fetch manifest from Telegram: {e}")
 
         rewritten = _rewrite_manifest(body, exp, sig)
         return Response(
@@ -426,6 +440,17 @@ async def serve_media_telegram(store: TelegramStorage, key: str, exp: str, sig: 
         file_path = await get_or_refresh_file_path(obj, store.client, settings)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to resolve Telegram file path: {e}")
+
+    # Neu file co san tren local disk (tu volume telegram-bot-api), phuc vu truc tiep
+    if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path):
+        headers = {"Accept-Ranges": "bytes", "Cache-Control": "private, max-age=86400, immutable"}
+        if dl:
+            headers["Content-Disposition"] = f'attachment; filename="{os.path.basename(key)}"'
+        if ext == ".ts":
+            task = asyncio.create_task(_prefetch_next(key, settings.telegram_prefetch_segments, store, settings))
+            _PREFETCH_TASKS.add(task)
+            task.add_done_callback(_PREFETCH_TASKS.discard)
+        return FileResponse(file_path, headers=headers, media_type=media_type)
 
     async def response_generator():
         async with _KeyLock(key):

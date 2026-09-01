@@ -302,7 +302,25 @@ class TelegramClient:
         return result["result"]["file_path"]
 
     async def stream_file(self, file_path: str, chunk_size: int = 262144) -> AsyncIterator[bytes]:
-        url = f"{self._api_base}/file/bot{self._token}/{file_path}"
+        # Khi telegram-bot-api chạy ở chế độ --local và share volume, file_path là đường dẫn tuyệt đối
+        # trên ổ đĩa. Đọc trực tiếp từ đĩa giúp 0-latency, không tốn tài nguyên mạng và tránh lỗi 404.
+        if os.path.isabs(file_path) and os.path.exists(file_path):
+            f = await asyncio.to_thread(open, file_path, "rb")
+            try:
+                while True:
+                    chunk = await asyncio.to_thread(f.read, chunk_size)
+                    if not chunk:
+                        break
+                    yield chunk
+            finally:
+                await asyncio.to_thread(f.close)
+            return
+
+        # Khi không có sẵn trên local disk (hoặc dùng remote Bot API), tải qua HTTP.
+        # file_path từ Bot API local có thể có leading slash ("/var/lib/..."),
+        # bắt buộc phải lstrip("/") để tránh double slash ("//var/lib/...") gây 404.
+        clean_path = file_path.lstrip("/")
+        url = f"{self._api_base}/file/bot{self._token}/{clean_path}"
         masked_url = url.replace(self._token, self._mask(self._token))
 
         try:

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
+  Compass,
   Loader2,
   Pause,
   Play,
@@ -481,9 +482,16 @@ function AddTargetDialog({
         <DialogHeader>
           <DialogTitle>Add target</DialogTitle>
           <DialogDescription>
-            POST /api/v1/targets — chỉ nhận platform và username.
+            Nhập trực tiếp username của streamer để thêm ngay vào danh sách theo dõi.
           </DialogDescription>
         </DialogHeader>
+        <div className="rounded-md border border-primary/20 bg-primary/5 p-2.5 text-[11px] text-muted-foreground flex items-center justify-between gap-2">
+          <span>Chưa biết username chính xác? Bạn có thể tìm kiếm theo từ khóa.</span>
+          <Link to="/discovery" className="text-primary hover:underline font-medium shrink-0 flex items-center gap-1" onClick={() => setOpen(false)}>
+            <span>Sang Discovery</span>
+            <Compass className="h-3 w-3" />
+          </Link>
+        </div>
         <div className="space-y-3">
           <div className="space-y-1.5">
             <Label>Platform</Label>

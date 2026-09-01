@@ -12,6 +12,7 @@ import {
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
+  BookOpen,
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -26,6 +27,7 @@ const nav = [
   { to: "/nodes", label: "Edge Nodes", icon: Server },
   { to: "/proxies", label: "Proxies & Anti-Bot", icon: ShieldCheck },
   { to: "/webhooks", label: "Webhooks", icon: Webhook },
+  { to: "/guide", label: "User Guide", icon: BookOpen },
   { to: "/settings", label: "Settings", icon: Settings },
 ] as const;
 

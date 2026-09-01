@@ -1,6 +1,7 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { CheckCircle2, ExternalLink, Loader2, Plus, Search } from "lucide-react";
+import { toast } from "sonner";
 import { Topbar } from "@/components/app-shell";
 import { LiveBadge, PlatformDot } from "@/components/badges";
 import { LoadError } from "@/components/load-error";
@@ -207,6 +208,14 @@ function SuggestionCard({
     try {
       await targetsRepository.create({ platform: p.platform, username: p.username });
       setState("added");
+      toast.success(`Đã thêm @${p.username} vào danh sách theo dõi`, {
+        action: {
+          label: "Xem Targets →",
+          onClick: () => {
+            window.location.href = "/targets";
+          },
+        },
+      });
       onTracked();
     } catch (err) {
       setError(err);

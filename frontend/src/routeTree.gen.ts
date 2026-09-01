@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as DiscoveryRouteImport } from './routes/discovery'
+import { Route as GuideRouteImport } from './routes/guide'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as NodesRouteImport } from './routes/nodes'
 import { Route as ProxiesRouteImport } from './routes/proxies'
@@ -29,6 +30,11 @@ const IndexRoute = IndexRouteImport.update({
 const DiscoveryRoute = DiscoveryRouteImport.update({
   id: '/discovery',
   path: '/discovery',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const GuideRoute = GuideRouteImport.update({
+  id: '/guide',
+  path: '/guide',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -80,6 +86,7 @@ const TargetsIdRoute = TargetsIdRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/discovery': typeof DiscoveryRoute
+  '/guide': typeof GuideRoute
   '/login': typeof LoginRoute
   '/nodes': typeof NodesRoute
   '/proxies': typeof ProxiesRoute
@@ -93,6 +100,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/discovery': typeof DiscoveryRoute
+  '/guide': typeof GuideRoute
   '/login': typeof LoginRoute
   '/nodes': typeof NodesRoute
   '/proxies': typeof ProxiesRoute
@@ -107,6 +115,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/discovery': typeof DiscoveryRoute
+  '/guide': typeof GuideRoute
   '/login': typeof LoginRoute
   '/nodes': typeof NodesRoute
   '/proxies': typeof ProxiesRoute
@@ -122,6 +131,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/discovery'
+    | '/guide'
     | '/login'
     | '/nodes'
     | '/proxies'
@@ -135,6 +145,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/discovery'
+    | '/guide'
     | '/login'
     | '/nodes'
     | '/proxies'
@@ -148,6 +159,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/discovery'
+    | '/guide'
     | '/login'
     | '/nodes'
     | '/proxies'
@@ -162,6 +174,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   DiscoveryRoute: typeof DiscoveryRoute
+  GuideRoute: typeof GuideRoute
   LoginRoute: typeof LoginRoute
   NodesRoute: typeof NodesRoute
   ProxiesRoute: typeof ProxiesRoute
@@ -187,6 +200,13 @@ declare module '@tanstack/react-router' {
       path: '/discovery'
       fullPath: '/discovery'
       preLoaderRoute: typeof DiscoveryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/guide': {
+      id: '/guide'
+      path: '/guide'
+      fullPath: '/guide'
+      preLoaderRoute: typeof GuideRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login': {
@@ -258,6 +278,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   DiscoveryRoute: DiscoveryRoute,
+  GuideRoute: GuideRoute,
   LoginRoute: LoginRoute,
   NodesRoute: NodesRoute,
   ProxiesRoute: ProxiesRoute,

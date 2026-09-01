@@ -117,6 +117,7 @@ services:
       - sqlite_data:/data/streamkeeper
       - ./media:/data/media
       - tg_cache:/data/tg-cache
+      - tg_bot_api_data:/var/lib/telegram-bot-api
     # Tổng mem_limit PHẢI nhỏ hơn RAM vật lý. Cũ: 768+256+96 = 1120MB trên máy
     # 1024MB -- nếu cả ba service cùng chạm trần thì kernel OOM-killer sẽ giết
     # tiến trình lớn nhất (chính là worker đang ghi hình). Mới: 192+512+64 =
@@ -139,6 +140,7 @@ services:
       - scratch:/data/tmp
       - ./media:/data/media
       - tg_cache:/data/tg-cache
+      - tg_bot_api_data:/var/lib/telegram-bot-api
     mem_reservation: ${WORKER_MEM_RESERVATION:-192m}
     mem_limit: ${WORKER_MEM_LIMIT:-512m}
     # 512m là dư dả: 5 phiên x ~40MiB + ~40MiB nền = ~240MiB ở đỉnh.
