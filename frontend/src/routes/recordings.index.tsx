@@ -103,18 +103,20 @@ function useRecordingsPage(params: {
   return useRepoQuery<{ rows: Joined[]; pageLength: number; targets: TargetOut[] }>(
     key,
     async () => {
-      const recordings = await recordingsRepository.list({
-        limit: params.limit,
-        offset: params.offset,
-        target_id: params.targetId ?? undefined,
-        q: params.q.trim() || undefined,
-        date_from: params.from || undefined,
-        date_to: params.to || undefined,
-      });
-      const sessions = await sessionsRepository.getMany([
-        ...new Set(recordings.map((r) => r.session_id)),
+      const [recordings, targets] = await Promise.all([
+        recordingsRepository.list({
+          limit: params.limit,
+          offset: params.offset,
+          target_id: params.targetId ?? undefined,
+          q: params.q.trim() || undefined,
+          date_from: params.from || undefined,
+          date_to: params.to || undefined,
+        }),
+        targetsRepository.list(),
       ]);
-      const targets = await targetsRepository.list();
+
+      const sessionIds = [...new Set(recordings.map((r) => r.session_id))];
+      const sessions = sessionIds.length > 0 ? await sessionsRepository.getMany(sessionIds) : [];
       const sessionById = indexBy(sessions, (s) => s.id);
       const targetById = indexBy(targets, (t) => t.id);
       const rows = recordings.map((recording) => {

@@ -39,6 +39,11 @@ async def main() -> None:
     configure_logging()
     log.info("worker.start_unified")
     try:
+        from packages.db.session import ensure_schema_compatibility
+        await ensure_schema_compatibility()
+    except Exception as exc:
+        log.warning("db.schema_compat_check_failed", error=str(exc))
+    try:
         await asyncio.gather(
             _supervised_loop("poller", poller_run),
             _supervised_loop("recorder", recorder_run),

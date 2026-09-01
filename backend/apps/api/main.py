@@ -33,6 +33,12 @@ is_prod = settings.env == "production"
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     try:
+        from packages.db.session import ensure_schema_compatibility
+        await ensure_schema_compatibility()
+    except Exception as exc:
+        log.warning("db.schema_compat_check_failed", error=str(exc))
+
+    try:
         from apps.api.export_jobs import cleanup_orphan_export_dirs
         count = cleanup_orphan_export_dirs()
         log.info("export.orphan_cleanup", deleted_count=count)

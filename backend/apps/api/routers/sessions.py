@@ -16,6 +16,45 @@ from packages.db.session import get_session
 router = APIRouter(prefix="/api/v1/sessions", tags=["sessions"])
 
 
+@router.get("", response_model=list[SessionOut])
+async def list_sessions_batch(
+    request: Request,
+    ids: str | None = None,
+    target_id: UUID | None = None,
+    limit: int = 100,
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    """Batch fetch sessions by comma-separated IDs or by target_id.
+    
+    Eliminates client-side N+1 roundtrips on Overview/Recordings pages.
+    """
+    stmt = (
+        select(RecordingSession)
+        .join(Target, Target.id == RecordingSession.target_id)
+        .join(UserTarget, UserTarget.target_id == Target.id)
+        .where(UserTarget.user_id == user.id)
+    )
+    if ids:
+        raw_ids = [s.strip() for s in ids.split(",") if s.strip()]
+        valid_uuids = []
+        for raw in raw_ids:
+            try:
+                valid_uuids.append(UUID(raw))
+            except (ValueError, TypeError):
+                continue
+        if valid_uuids:
+            stmt = stmt.where(RecordingSession.id.in_(valid_uuids))
+        else:
+            return []
+    elif target_id:
+        stmt = stmt.where(RecordingSession.target_id == target_id)
+
+    stmt = stmt.order_by(RecordingSession.created_at.desc()).limit(min(limit, 200))
+    rows = (await session.execute(stmt)).scalars().all()
+    return [SessionOut.from_model(r) for r in rows]
+
+
 @router.get("/{session_id}", response_model=SessionOut)
 async def get_session_detail(
     session_id: UUID,

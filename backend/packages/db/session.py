@@ -62,3 +62,20 @@ async def get_session() -> AsyncIterator[AsyncSession]:
     """FastAPI dependency. Routers commit explicitly."""
     async with SessionFactory() as session:
         yield session
+
+
+async def ensure_schema_compatibility() -> None:
+    """Ensure newly added columns and tables exist even on older database files."""
+    async with engine.begin() as conn:
+        def _check(sync_conn):
+            import sqlalchemy
+            inspector = sqlalchemy.inspect(sync_conn)
+            tables = inspector.get_table_names()
+            if "recording_sessions" in tables:
+                cols = [c["name"] for c in inspector.get_columns("recording_sessions")]
+                if "node_region" not in cols:
+                    sync_conn.execute(sqlalchemy.text("ALTER TABLE recording_sessions ADD COLUMN node_region TEXT"))
+            if "worker_nodes" not in tables:
+                from packages.db.models import WorkerNode
+                WorkerNode.__table__.create(sync_conn, checkfirst=True)
+        await conn.run_sync(_check)

@@ -59,22 +59,25 @@ function Overview() {
   } = useLiveEvents();
 
   const state = useRepoQuery<OverviewData>(qk.overview(OVERVIEW_RECORDINGS_LIMIT), async () => {
-    const targets = await targetsRepository.list();
-    const recordings = await recordingsRepository.list({ limit: OVERVIEW_RECORDINGS_LIMIT });
-
-    // There is no "all sessions" endpoint — sessions are fetched per target,
-    // limited to the live ones so the dashboard stays cheap.
-    const liveTargets = targets.filter((t) => t.is_live).slice(0, 8);
-    const sessionLists = await Promise.all(
-      liveTargets.map((t) =>
-        targetsRepository.listSessions(t.id, { limit: 5 }).catch(() => [] as SessionOut[]),
-      ),
-    );
-    const sessions = sessionLists.flat();
-
-    const parentSessions = await sessionsRepository.getMany([
-      ...new Set(recordings.map((r) => r.session_id)),
+    const [targets, recordings] = await Promise.all([
+      targetsRepository.list(),
+      recordingsRepository.list({ limit: OVERVIEW_RECORDINGS_LIMIT }),
     ]);
+
+    // Lấy các sessions của live targets và parent sessions của recordings
+    const liveTargets = targets.filter((t) => t.is_live).slice(0, 8);
+    const sessionIds = [...new Set(recordings.map((r) => r.session_id))];
+
+    const [sessionLists, parentSessions] = await Promise.all([
+      Promise.all(
+        liveTargets.map((t) =>
+          targetsRepository.listSessions(t.id, { limit: 5 }).catch(() => [] as SessionOut[]),
+        ),
+      ),
+      sessionIds.length > 0 ? sessionsRepository.getMany(sessionIds) : Promise.resolve([]),
+    ]);
+
+    const sessions = sessionLists.flat();
     const targetById = indexBy(targets, (t) => t.id);
     const sessionById = indexBy(parentSessions, (s) => s.id);
     const targetByRecording = new Map<string, TargetOut>();

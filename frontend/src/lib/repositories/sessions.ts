@@ -28,9 +28,15 @@ export const sessionsRepository = {
         clone(db.sessions.filter((s) => ids.includes(s.id))),
       );
     }
-    const settled = await Promise.allSettled(
-      ids.map((id) => api.get<SessionOut>(`/api/v1/sessions/${id}`)),
+    const uniqueIds = [...new Set(ids)];
+    const chunkSize = 50;
+    const chunks: string[][] = [];
+    for (let i = 0; i < uniqueIds.length; i += chunkSize) {
+      chunks.push(uniqueIds.slice(i, i + chunkSize));
+    }
+    const results = await Promise.allSettled(
+      chunks.map((chunk) => api.get<SessionOut[]>(`/api/v1/sessions?ids=${encodeURIComponent(chunk.join(","))}`)),
     );
-    return settled.flatMap((result) => (result.status === "fulfilled" ? [result.value.data] : []));
+    return results.flatMap((r) => (r.status === "fulfilled" ? r.value.data : []));
   },
 };

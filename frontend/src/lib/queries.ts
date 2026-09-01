@@ -77,8 +77,9 @@ export function useRepoQuery<T>(key: readonly unknown[], loader: () => Promise<T
   const result = useQuery<T, Error>({
     queryKey: key,
     queryFn: loader,
-    // Loader cua repository da dem ApiError day du ngu canh; khong can retry
-    // them lan thu hai cho 4xx (401/404/409 la loi khong the tu lai).
+    // Giữ dữ liệu hợp lệ trong 5s để chuyển tab tức thì (zero latency),
+    // kết hợp SSE live events tự động cập nhật khi có phiên ghi mới.
+    staleTime: 5000,
     retry: false,
     refetchOnWindowFocus: false,
   });

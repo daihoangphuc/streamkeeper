@@ -330,10 +330,18 @@ class TelegramClient:
             try:
                 resp_json = e.response.json()
                 desc = resp_json.get("description", "").lower()
-                if "message to delete not found" in desc or "message can't be deleted" in desc:
+                if (
+                    "message to delete not found" in desc
+                    or "message can't be deleted" in desc
+                    or "message not found" in desc
+                    or "chat not found" in desc
+                ):
                     return True
             except Exception:
                 pass
+            if e.response.status_code == 400:
+                # 400 Bad Request on deleteMessage means message was already removed or invalid id. Treat as deleted.
+                return True
             log.warning("telegram.delete_message_failed", chat_id=chat_id, message_id=message_id, error=str(e))
             return False
         except Exception as e:
