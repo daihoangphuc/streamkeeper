@@ -24,7 +24,7 @@ _database_url = _database_url_or_error(_settings.database_url)
 _is_sqlite = _database_url.startswith("sqlite+")
 _engine_options = {"future": True}
 if _is_sqlite:
-    _engine_options["connect_args"] = {"timeout": 5}
+    _engine_options["connect_args"] = {"timeout": 30}
 else:
     _engine_options.update(pool_size=_settings.db_pool_size, max_overflow=_settings.db_max_overflow,
                            pool_pre_ping=True, pool_recycle=1800, pool_timeout=30)
@@ -37,7 +37,7 @@ if _is_sqlite:
     def _sqlite_pragmas(dbapi_connection, _connection_record):
         cursor = dbapi_connection.cursor()
         for pragma in ("PRAGMA journal_mode=WAL", "PRAGMA synchronous=NORMAL",
-                       "PRAGMA busy_timeout=5000", "PRAGMA foreign_keys=ON",
+                       "PRAGMA busy_timeout=30000", "PRAGMA foreign_keys=ON",
                        "PRAGMA temp_store=MEMORY", "PRAGMA cache_size=-8192"):
             cursor.execute(pragma)
         cursor.close()

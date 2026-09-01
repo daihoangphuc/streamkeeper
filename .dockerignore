@@ -32,3 +32,13 @@ backend/tests
 # Khong can trong build context cua image caddy.
 frontend/.tanstack
 frontend/.output
+
+# Large documentation & metadata folders not needed in Docker build context
+graphify-out
+brain
+.system_generated
+.github
+*.md
+SKILL.md
+scripts
+

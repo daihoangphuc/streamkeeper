@@ -2,30 +2,35 @@
 FROM python:3.13-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    UV_LINK_MODE=copy
 
 WORKDIR /app
 
-RUN python -m venv /opt/venv
-ENV PATH="/opt/venv/bin:$PATH"
+# Install uv from official image for ultra-fast dependency resolution and installation
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+
+# Create virtual environment with uv
+RUN uv venv /opt/venv
+ENV VIRTUAL_ENV=/opt/venv \
+    PATH="/opt/venv/bin:$PATH"
 
 # Copy pyproject.toml first and create stub packages to cache third-party dependencies installation
 COPY backend/pyproject.toml ./
 RUN mkdir -p apps packages locales && \
     touch apps/__init__.py packages/__init__.py
 
-# By default, installs without S3 support (local-only, minimal image).
-# To enable S3 backend (boto3), replace `pip install .` with `pip install .[s3]`
-RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install .
+# Install dependencies using uv with BuildKit cache
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv pip install --no-cache .
 
 # Copy backend source code and install it without reinstalling dependencies
 COPY backend/ ./
-RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install --no-deps .
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv pip install --no-deps --no-cache .
 
-# Strip pip, setuptools, wheel to keep venv small
-RUN pip uninstall -y pip setuptools wheel
+# Precompile bytecode to optimize container startup time
+RUN python -m compileall -b /opt/venv /app
 
 # Install binutils, copy static ffmpeg/ffprobe and strip them to reduce size
 RUN apt-get update && apt-get install -y --no-install-recommends binutils && rm -rf /var/lib/apt/lists/*
@@ -54,4 +59,5 @@ EXPOSE 8000
 
 # Default entrypoint is the API; compose overrides `command` per service.
 CMD ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-server-header"]
+
 
