@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { KeyRound, Loader2, ShieldCheck, Signal } from "lucide-react";
 import { toast } from "sonner";
@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ThemeToggle } from "@/components/user-menu";
 import { api, describeApiError, isApiBaseUrlConfigured } from "@/lib/api-client";
-import { clearApiKey, getApiKey, setApiKey } from "@/lib/api-key-store";
+import { clearApiKey, getApiKey, setApiKey, apiKeyStore } from "@/lib/api-key-store";
 import { useT } from "@/lib/i18n";
 
 /**
@@ -19,6 +19,14 @@ import { useT } from "@/lib/i18n";
  * thực -> chỉ lưu key khi backend thật sự chấp nhận.
  */
 export const Route = createFileRoute("/login")({
+  beforeLoad: ({ search }) => {
+    const key = apiKeyStore.getSnapshot();
+    const reason = (search as Record<string, string>)?.reason;
+    const redirectUrl = (search as Record<string, string>)?.redirect || "/";
+    if (key && !reason) {
+      throw redirect({ to: redirectUrl });
+    }
+  },
   head: () => ({
     meta: [{ title: "Đăng nhập — StreamKeeper" }, { name: "robots", content: "noindex" }],
   }),
