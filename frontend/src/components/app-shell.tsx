@@ -18,17 +18,18 @@ import {
 import { cn } from "@/lib/utils";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { LangToggle, SidebarLogout, ThemeToggle } from "@/components/user-menu";
+import { useLang } from "@/lib/i18n";
 
-const nav = [
-  { to: "/", label: "Overview", icon: Activity },
-  { to: "/discovery", label: "Discovery", icon: Compass },
-  { to: "/targets", label: "Targets", icon: Radio },
-  { to: "/recordings", label: "Recordings", icon: Film },
-  { to: "/nodes", label: "Edge Nodes", icon: Server },
-  { to: "/proxies", label: "Proxies & Anti-Bot", icon: ShieldCheck },
-  { to: "/webhooks", label: "Webhooks", icon: Webhook },
-  { to: "/guide", label: "User Guide", icon: BookOpen },
-  { to: "/settings", label: "Settings", icon: Settings },
+const navDefinitions = [
+  { to: "/", labelVi: "Tổng quan", labelEn: "Overview", icon: Activity },
+  { to: "/discovery", labelVi: "Khám phá", labelEn: "Discovery", icon: Compass },
+  { to: "/targets", labelVi: "Targets", labelEn: "Targets", icon: Radio },
+  { to: "/recordings", labelVi: "Bản ghi", labelEn: "Recordings", icon: Film },
+  { to: "/nodes", labelVi: "Edge Nodes", labelEn: "Edge Nodes", icon: Server },
+  { to: "/proxies", labelVi: "Proxies & Anti-Bot", labelEn: "Proxies & Anti-Bot", icon: ShieldCheck },
+  { to: "/webhooks", labelVi: "Webhooks", labelEn: "Webhooks", icon: Webhook },
+  { to: "/guide", labelVi: "Hướng dẫn", labelEn: "User Guide", icon: BookOpen },
+  { to: "/settings", labelVi: "Cài đặt", labelEn: "Settings", icon: Settings },
 ] as const;
 
 /** Trạng thái thu gọn sidebar được nhỡ giữa các lần tải trang. */
@@ -43,6 +44,7 @@ function readCollapsed(): boolean {
 }
 
 export function AppSidebar() {
+  const lang = useLang();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const [collapsed, setCollapsed] = useState(readCollapsed);
 
@@ -57,6 +59,12 @@ export function AppSidebar() {
       return next;
     });
   }
+
+  const nav = navDefinitions.map((item) => ({
+    to: item.to,
+    label: lang === "vi" ? item.labelVi : item.labelEn,
+    icon: item.icon,
+  }));
 
   return (
     <aside
@@ -143,11 +151,18 @@ export function AppSidebar() {
  * Without it the console had no way to change page on phones/tablets.
  */
 function MobileNav() {
+  const lang = useLang();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const [open, setOpen] = useState(false);
 
   // Close the drawer whenever navigation happens.
   useEffect(() => setOpen(false), [pathname]);
+
+  const nav = navDefinitions.map((item) => ({
+    to: item.to,
+    label: lang === "vi" ? item.labelVi : item.labelEn,
+    icon: item.icon,
+  }));
 
   return (
     <Sheet open={open} onOpenChange={setOpen}>

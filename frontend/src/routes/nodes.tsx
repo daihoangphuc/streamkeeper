@@ -20,7 +20,7 @@ import {
 import { useState } from "react";
 import { toast } from "sonner";
 
-import { getLang } from "@/lib/i18n";
+import { useLang } from "@/lib/i18n";
 import { apiKeyStore } from "@/lib/api-key-store";
 import { Topbar } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
@@ -48,7 +48,7 @@ interface WorkerNode {
 }
 
 function NodesRoute() {
-  const lang = getLang();
+  const lang = useLang();
   const queryClient = useQueryClient();
   const [showSetupModal, setShowSetupModal] = useState(false);
 

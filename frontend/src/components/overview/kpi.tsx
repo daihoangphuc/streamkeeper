@@ -24,7 +24,7 @@ export function Kpi({
   return (
     <div className="panel relative overflow-hidden p-4">
       <div className="flex items-center justify-between">
-        <span className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+        <span className="font-sans text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
           {label}
         </span>
         <span
@@ -45,7 +45,7 @@ export function TrendStat({ label, value, note }: { label: string; value: string
   return (
     <div className="panel-raised p-3 flex flex-col justify-between min-h-[82px]">
       <div>
-        <div className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground truncate">
+        <div className="font-sans text-[11px] font-semibold uppercase tracking-wider text-muted-foreground truncate">
           {label}
         </div>
         <div className="mt-1 text-lg font-semibold tabular-nums tracking-tight truncate">{value}</div>
@@ -69,7 +69,7 @@ export function PanelHeader({
   return (
     <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-3">
       <div className="min-w-0">
-        <div className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+        <div className="font-sans text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
           {eyebrow}
         </div>
         <div className="truncate text-sm font-semibold">{title}</div>
