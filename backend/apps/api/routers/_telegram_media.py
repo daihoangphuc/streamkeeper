@@ -522,10 +522,12 @@ async def serve_media_telegram(store: TelegramStorage, key: str, exp: str, sig: 
         headers["Content-Length"] = str(obj.size_bytes)
 
     if ext == ".ts":
-        headers["Cache-Control"] = "private, max-age=86400, immutable"
+        headers["Cache-Control"] = "public, max-age=604800, stale-while-revalidate=86400, immutable"
         task = asyncio.create_task(_prefetch_next(key, settings.telegram_prefetch_segments, store, settings))
         _PREFETCH_TASKS.add(task)
         task.add_done_callback(_PREFETCH_TASKS.discard)
+    elif ext in (".jpg", ".webp"):
+        headers["Cache-Control"] = "public, max-age=86400, stale-while-revalidate=86400"
 
     if dl:
         headers["Content-Disposition"] = f'attachment; filename="{os.path.basename(key)}"'
