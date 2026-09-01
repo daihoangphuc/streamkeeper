@@ -124,7 +124,8 @@ TIKTOK_SEEDS = [
 
 
 async def seed_targets() -> None:
-    """Thêm lại toàn bộ các target TikTok vào database và gán cho user đầu tiên."""
+    """Thêm lại toàn bộ các target TikTok vào database và tự động lấy Avatar."""
+    from apps.api.routers.targets import _enrich_profile
     from packages.db.models import Target, UserTarget
 
     async with session_scope() as session:
@@ -147,31 +148,66 @@ async def seed_targets() -> None:
             stmt = select(Target).where(
                 Target.platform_id == platform.id, Target.external_username == handle
             )
-            existing_target = (await session.execute(stmt)).scalar_one_or_none()
-            if existing_target is None:
-                new_target = Target(
+            target = (await session.execute(stmt)).scalar_one_or_none()
+            if target is None:
+                target = Target(
                     platform_id=platform.id,
                     external_username=handle,
                     status="active",
                     quality_pref="source",
                     check_interval_seconds=60,
                 )
-                session.add(new_target)
+                session.add(target)
                 await session.flush()
-                target_id = new_target.id
                 added_count += 1
-            else:
-                target_id = existing_target.id
+
+            if not target.avatar_url or not target.display_name:
+                try:
+                    await _enrich_profile(session, target, platform)
+                except Exception:
+                    pass
 
             user_target_stmt = select(UserTarget).where(
                 UserTarget.user_id == user.id,
-                UserTarget.target_id == target_id,
+                UserTarget.target_id == target.id,
             )
             ut = (await session.execute(user_target_stmt)).scalar_one_or_none()
             if ut is None:
-                session.add(UserTarget(user_id=user.id, target_id=target_id))
+                session.add(UserTarget(user_id=user.id, target_id=target.id))
 
-        print(f"Successfully seeded {len(TIKTOK_SEEDS)} targets ({added_count} new) for user {user.email}.")
+        print(f"Successfully seeded {len(TIKTOK_SEEDS)} targets ({added_count} new) for user {user.email} with real avatars.")
+
+
+async def enrich_all_targets() -> None:
+    """Tự động cào Avatar và Display Name cho toàn bộ Target từ TikTok."""
+    from apps.api.routers.targets import _enrich_profile
+    from packages.db.models import Target
+
+    async with session_scope() as session:
+        platform = (
+            await session.execute(select(Platform).where(Platform.code == "tiktok"))
+        ).scalar_one_or_none()
+        if not platform:
+            print("Platform tiktok not found!")
+            return
+
+        targets = (
+            await session.execute(select(Target).where(Target.platform_id == platform.id))
+        ).scalars().all()
+
+        print(f"Bắt đầu tải Avatar cho {len(targets)} targets...")
+        updated = 0
+        for t in targets:
+            try:
+                changed = await _enrich_profile(session, t, platform)
+                if changed:
+                    updated += 1
+                    print(f"  ✓ Đã cập nhật Avatar cho @{t.external_username} ({t.display_name or ''})")
+                else:
+                    print(f"  - @{t.external_username}: Không có thay đổi")
+            except Exception as e:
+                print(f"  ✗ Lỗi khi lấy avatar cho @{t.external_username}: {e}")
+        print(f"Hoàn tất! Đã cập nhật {updated}/{len(targets)} targets.")
 
 
 async def reset_api_key(email: str) -> None:
@@ -201,6 +237,7 @@ def main() -> None:
     sub.add_parser("purge-recordings", help="Purge all recording files and sessions (keeps targets & users)")
     sub.add_parser("reset-all", help="Reset all data back to clean state (keeps only users & platforms)")
     sub.add_parser("seed-targets", help="Seed default TikTok targets for the first user")
+    sub.add_parser("enrich-targets", help="Enrich avatar and display name for all targets from TikTok")
     args = parser.parse_args()
     if args.command == "init-sqlite":
         asyncio.run(bootstrap_sqlite())
@@ -214,6 +251,8 @@ def main() -> None:
         asyncio.run(reset_all())
     elif args.command == "seed-targets":
         asyncio.run(seed_targets())
+    elif args.command == "enrich-targets":
+        asyncio.run(enrich_all_targets())
 
 
 if __name__ == "__main__":
