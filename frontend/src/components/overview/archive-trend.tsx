@@ -124,11 +124,11 @@ export function ArchiveTrend({ recordings }: { recordings: RecordingOut[] }) {
         <TrendStat label="Tổng thời lượng" value={fmtDuration(totalDuration)} />
         <TrendStat
           label={hoveredDay ? "Đang chọn" : "Ngày cao nhất"}
-          value={activeInfo.bytes > 0 ? activeInfo.label : "—"}
+          value={activeInfo.label}
           note={
             activeInfo.bytes > 0
               ? `${fmtBytes(activeInfo.bytes)} · ${activeInfo.count} bản ghi`
-              : undefined
+              : "0 B · 0 bản ghi"
           }
         />
       </div>
@@ -173,9 +173,9 @@ export function ArchiveTrend({ recordings }: { recordings: RecordingOut[] }) {
                 >
                   {d.bytes > 0 ? (
                     <div
-                      className={`w-full rounded-t-sm bg-gradient-to-t from-primary/30 via-primary/70 to-primary transition-all duration-150 ${
+                      className={`w-full rounded-t-sm bg-gradient-to-t from-primary/30 via-primary/70 to-primary transition-opacity ${
                         isHovered
-                          ? "opacity-100 ring-2 ring-primary ring-offset-1"
+                          ? "opacity-100 ring-2 ring-primary"
                           : "opacity-80 group-hover:opacity-100"
                       }`}
                       style={{ height: `${pct}%` }}
@@ -183,7 +183,7 @@ export function ArchiveTrend({ recordings }: { recordings: RecordingOut[] }) {
                   ) : (
                     <div
                       className={`h-1 w-full rounded-sm bg-border/60 transition-colors ${
-                        isHovered ? "bg-primary/40" : "group-hover:bg-border"
+                        isHovered ? "bg-primary/40 ring-1 ring-primary" : "group-hover:bg-border"
                       }`}
                     />
                   )}

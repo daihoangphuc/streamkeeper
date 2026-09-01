@@ -43,12 +43,16 @@ export function Kpi({
 
 export function TrendStat({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
-    <div className="panel-raised p-3">
-      <div className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-        {label}
+    <div className="panel-raised p-3 flex flex-col justify-between min-h-[82px]">
+      <div>
+        <div className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground truncate">
+          {label}
+        </div>
+        <div className="mt-1 text-lg font-semibold tabular-nums tracking-tight truncate">{value}</div>
       </div>
-      <div className="mt-1 text-lg font-semibold tabular-nums tracking-tight">{value}</div>
-      {note ? <div className="text-[10px] text-muted-foreground">{note}</div> : null}
+      <div className="mt-1 text-[10px] text-muted-foreground min-h-[15px] truncate leading-tight">
+        {note || "\u00A0"}
+      </div>
     </div>
   );
 }
