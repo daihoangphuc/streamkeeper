@@ -16,6 +16,9 @@ import {
   Globe,
   Copy,
   Terminal,
+  Edit2,
+  Check,
+  X,
 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -52,6 +55,8 @@ function NodesRoute() {
   const queryClient = useQueryClient();
   const [showSetupModal, setShowSetupModal] = useState(false);
   const [setupTab, setSetupTab] = useState<"docker" | "hf" | "colab" | "koyeb">("docker");
+  const [editingSlotsNodeId, setEditingSlotsNodeId] = useState<string | null>(null);
+  const [tempSlotsValue, setTempSlotsValue] = useState<number>(10);
 
   const { data: nodes = [], isLoading, refetch, isFetching } = useQuery<WorkerNode[]>({
     queryKey: ["worker-nodes"],
@@ -68,21 +73,36 @@ function NodesRoute() {
   });
 
   const updateNodeMutation = useMutation({
-    mutationFn: async ({ id, status }: { id: string; status: string }) => {
+    mutationFn: async ({
+      id,
+      status,
+      max_slots,
+      region,
+    }: {
+      id: string;
+      status?: string;
+      max_slots?: number;
+      region?: string;
+    }) => {
       const apiKey = apiKeyStore.getSnapshot();
+      const payload: Record<string, any> = {};
+      if (status !== undefined) payload.status = status;
+      if (max_slots !== undefined) payload.max_slots = max_slots;
+      if (region !== undefined) payload.region = region;
+
       const res = await fetch(`/api/v1/nodes/${id}`, {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${apiKey}`,
         },
-        body: JSON.stringify({ status }),
+        body: JSON.stringify(payload),
       });
-      if (!res.ok) throw new Error("Failed to update node status");
+      if (!res.ok) throw new Error("Failed to update node configuration");
       return res.json();
     },
     onSuccess: () => {
-      toast.success(lang === "vi" ? "Đã cập nhật trạng thái Node" : "Node status updated");
+      toast.success(lang === "vi" ? "Đã cập nhật cấu hình Node thành công" : "Node configuration updated");
       void queryClient.invalidateQueries({ queryKey: ["worker-nodes"] });
     },
     onError: (err: Error) => {
@@ -349,12 +369,63 @@ function NodesRoute() {
                 <div className="mt-4 flex items-center justify-between border-t border-border pt-3 text-xs text-muted-foreground">
                   <div className="flex items-center gap-1.5">
                     <Activity className="h-3.5 w-3.5 text-primary" />
-                    <span>
-                      {lang === "vi" ? "Đang ghi:" : "Active slots:"}{" "}
-                      <strong className="text-foreground">
-                        {node.active_slots} / {node.max_slots}
-                      </strong>
-                    </span>
+                    <span>{lang === "vi" ? "Đang ghi:" : "Active slots:"} </span>
+
+                    {editingSlotsNodeId === node.id ? (
+                      <div className="flex items-center gap-1">
+                        <strong className="text-foreground">{node.active_slots} /</strong>
+                        <input
+                          type="number"
+                          min="1"
+                          max="100"
+                          value={tempSlotsValue}
+                          onChange={(e) => setTempSlotsValue(Math.max(1, parseInt(e.target.value) || 1))}
+                          className="w-14 rounded border border-primary/50 bg-background px-1.5 py-0.5 text-xs font-mono font-bold text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                          autoFocus
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              updateNodeMutation.mutate({ id: node.id, max_slots: tempSlotsValue });
+                              setEditingSlotsNodeId(null);
+                            } else if (e.key === "Escape") {
+                              setEditingSlotsNodeId(null);
+                            }
+                          }}
+                        />
+                        <button
+                          onClick={() => {
+                            updateNodeMutation.mutate({ id: node.id, max_slots: tempSlotsValue });
+                            setEditingSlotsNodeId(null);
+                          }}
+                          className="rounded bg-primary/20 p-1 text-primary hover:bg-primary/30 transition-colors"
+                          title={lang === "vi" ? "Lưu" : "Save"}
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          onClick={() => setEditingSlotsNodeId(null)}
+                          className="rounded bg-accent p-1 text-muted-foreground hover:bg-accent/80 transition-colors"
+                          title={lang === "vi" ? "Hủy" : "Cancel"}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="group/slot flex items-center gap-1.5">
+                        <strong className="text-foreground font-mono">
+                          {node.active_slots} / {node.max_slots}
+                        </strong>
+                        <button
+                          onClick={() => {
+                            setEditingSlotsNodeId(node.id);
+                            setTempSlotsValue(node.max_slots);
+                          }}
+                          className="opacity-60 transition-all hover:opacity-100 hover:text-primary rounded p-0.5 hover:bg-accent"
+                          title={lang === "vi" ? "Chỉnh sửa số Slots tối đa" : "Edit Max Slots"}
+                        >
+                          <Edit2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    )}
                   </div>
                   <div className="flex items-center gap-1">
                     <Clock className="h-3.5 w-3.5" />

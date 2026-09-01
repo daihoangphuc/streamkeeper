@@ -188,7 +188,12 @@ async def heartbeat_node(
             pass
 
     await db.commit()
-    return {"status": "ok", "ack_at": now.isoformat()}
+    return {
+        "status": "ok",
+        "ack_at": now.isoformat(),
+        "max_slots": node.max_slots,
+        "node_status": node.status,
+    }
 
 
 @router.post("/claim-job", response_model=dict[str, Any])

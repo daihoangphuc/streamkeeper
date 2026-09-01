@@ -152,7 +152,13 @@ class EdgeWorkerNode:
                     "active_slots": len(self.active_jobs),
                     "active_session_ids": list(self.active_jobs.keys()),
                 }
-                await client.post("/api/v1/nodes/heartbeat", json=payload)
+                res = await client.post("/api/v1/nodes/heartbeat", json=payload)
+                if res.status_code == 200:
+                    hb_data = res.json()
+                    new_slots = hb_data.get("max_slots")
+                    if isinstance(new_slots, int) and new_slots > 0 and self.max_slots != new_slots:
+                        log.info("sync_max_slots_from_master", old_slots=self.max_slots, new_slots=new_slots)
+                        self.max_slots = new_slots
             except Exception as exc:
                 log.warning("heartbeat_failed", error=str(exc))
             await asyncio.sleep(HEARTBEAT_INTERVAL)
