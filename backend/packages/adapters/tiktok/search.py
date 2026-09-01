@@ -257,44 +257,62 @@ class TikTokProfileSearch:
             return []
 
         results: list[ProfileSuggestion] = []
+        is_exact_handle = looks_like_username(handle)
 
-        # 1) Broad search endpoint. Frequently blocked -- never fatal.
-        try:
-            payload = await self.client.get_json(
-                _SEARCH_USER_API,
-                params={
-                    "aid": "1988",
-                    "app_language": "en",
-                    "device_platform": "web_pc",
-                    "from_page": "search",
-                    "keyword": handle,
-                    "cursor": "0",
-                    "count": str(max(limit, 10)),
-                },
-            )
-            results.extend(_parse_search_payload(payload, limit))
-        except Exception as exc:  # noqa: BLE001 - best effort by design
-            log.info("search.api_miss", query=handle, err=str(exc))
+        # 0) Fast path: Cloudflare Worker Edge Resolver (Sub-second response ~200ms)
+        if is_exact_handle:
+            try:
+                worker_data = await self.client.resolve_via_worker(handle)
+                if worker_data and worker_data.get("success"):
+                    sug = _suggestion(
+                        username=handle,
+                        display_name=worker_data.get("nickname") or handle,
+                        avatar_url=worker_data.get("avatar_url"),
+                        room_id=_room_id_of(worker_data.get("room_id")),
+                    )
+                    sug.is_live = bool(worker_data.get("is_live"))
+                    results.append(sug)
+            except Exception as exc:  # noqa: BLE001
+                log.info("search.worker_resolver_miss", query=handle, err=str(exc))
 
-        # 2) Search *page* HTML (anonymous). The JSON search endpoint above is
-        # signature-gated and often answers 403/empty from datacenter IPs, which
-        # silently downgraded the typeahead to exact-handle-only lookups; the
-        # page itself is served to anonymous browsers and carries the same user
-        # list in its embedded JSON.
-        if len(results) < limit:
+        # 1) Search in parallel: Broad search API + Profile lookup if needed
+        async def _fetch_api():
+            try:
+                payload = await self.client.get_json(
+                    _SEARCH_USER_API,
+                    params={
+                        "aid": "1988",
+                        "app_language": "en",
+                        "device_platform": "web_pc",
+                        "from_page": "search",
+                        "keyword": handle,
+                        "cursor": "0",
+                        "count": str(max(limit, 10)),
+                    },
+                )
+                return _parse_search_payload(payload, limit)
+            except Exception as exc:  # noqa: BLE001
+                log.info("search.api_miss", query=handle, err=str(exc))
+                return []
+
+        async def _fetch_profile():
+            if is_exact_handle and not results:
+                return await self.profile(handle)
+            return None
+
+        api_res, profile_res = await asyncio.gather(_fetch_api(), _fetch_profile(), return_exceptions=True)
+        if isinstance(api_res, list) and api_res:
+            results.extend(api_res)
+        if isinstance(profile_res, ProfileSuggestion) and profile_res:
+            results.insert(0, profile_res)
+
+        # 2) Fallback to search HTML page only if we still have nothing
+        if not results and len(results) < limit:
             try:
                 html = await self.client.get_text(_SEARCH_USER_PAGE, params={"q": handle})
                 results.extend(_parse_search_html(html, limit - len(results)))
             except Exception as exc:  # noqa: BLE001 - best effort by design
                 log.info("search.page_miss", query=handle, err=str(exc))
-
-        # 3) Exact-handle profile lookup. This is the path that must work.
-        if looks_like_username(handle) and not any(
-            r.username.lower() == handle.lower() for r in results
-        ):
-            exact = await self.profile(handle)
-            if exact is not None:
-                results.insert(0, exact)
 
         # De-dupe (case-insensitively) and cap.
         seen: set[str] = set()

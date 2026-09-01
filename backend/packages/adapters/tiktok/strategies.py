@@ -301,13 +301,14 @@ class WebScraperStrategy(BaseStrategy):
                 room_id = (
                     str(worker_data.get("room_id"))
                     if worker_data.get("room_id")
-                    else existing_room_id
+                    else None
                 )
                 title = worker_data.get("title") or None
                 if is_live:
-                    return LiveStatus(is_live=True, room_id=room_id, title=title)
-                if not is_live and not room_id:
-                    return LiveStatus(is_live=False)
+                    return LiveStatus(is_live=True, room_id=room_id or existing_room_id, title=title)
+                # If Cloudflare Worker Edge Resolver explicitly reports creator is NOT live,
+                # authoritative answer is OFFLINE. Never fall through to stale cached roomId!
+                return LiveStatus(is_live=False)
         except Exception as exc:  # noqa: BLE001
             log.info(
                 "live.worker_resolver_check_failed",
