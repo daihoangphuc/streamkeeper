@@ -154,7 +154,7 @@ async def seed_targets() -> None:
                     external_username=handle,
                     status="active",
                     quality_pref="source",
-                    check_interval_seconds=10,
+                    check_interval_seconds=60,
                 )
                 session.add(new_target)
                 await session.flush()

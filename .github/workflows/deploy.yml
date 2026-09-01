@@ -211,11 +211,10 @@ jobs:
               fi
 
               docker logout ghcr.io || true
-              # Chỉ xóa các image cũ thuộc StreamKeeper (${IMAGE_REPO}/*), tuyệt đối không đụng tới image của project khác trên VPS:
-              docker images --filter "reference=${IMAGE_REPO}/*" --format "{{.Repository}}:{{.Tag}}" \
-                | grep -v "${IMAGE_TAG}" | grep -v ":latest" \
-                | xargs -r docker rmi 2>/dev/null || true
-              docker image prune -f
+              # Chỉ xóa các image cũ thuộc StreamKeeper, tuyệt đối an toàn và không đụng tới project khác trên VPS:
+              docker images --filter "reference=${IMAGE_REPO}/streamkeeper-backend:*" --filter "reference=${IMAGE_REPO}/streamkeeper-caddy:*" --format "{{.ID}} {{.Tag}}" \
+                | grep -v "${IMAGE_TAG}" | grep -v "latest" | awk '{print $1}' | sort -u \
+                | xargs -r docker rmi -f 2>/dev/null || true
               echo "Deploy completed successfully (tag: ${IMAGE_TAG})."
 
 

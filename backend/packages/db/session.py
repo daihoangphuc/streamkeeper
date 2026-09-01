@@ -78,4 +78,6 @@ async def ensure_schema_compatibility() -> None:
             if "worker_nodes" not in tables:
                 from packages.db.models import WorkerNode
                 WorkerNode.__table__.create(sync_conn, checkfirst=True)
+            if "targets" in tables:
+                sync_conn.execute(sqlalchemy.text("UPDATE targets SET check_interval_seconds = 60 WHERE check_interval_seconds < 60"))
         await conn.run_sync(_check)
