@@ -297,7 +297,7 @@ function NodesRoute() {
                     <div>
                       <div className="flex items-center justify-between text-xs text-muted-foreground">
                         <span>CPU</span>
-                        <span className="font-mono">{node.cpu_usage_pct}%</span>
+                        <span className="font-mono">{node.cpu_usage_pct.toFixed(1)}%</span>
                       </div>
                       <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-accent">
                         <div
@@ -308,7 +308,7 @@ function NodesRoute() {
                               ? "bg-amber-500"
                               : "bg-primary"
                           }`}
-                          style={{ width: `${Math.min(100, node.cpu_usage_pct)}%` }}
+                          style={{ width: `${Math.min(100, Math.max(2, node.cpu_usage_pct))}%` }}
                         />
                       </div>
                     </div>
@@ -316,18 +316,18 @@ function NodesRoute() {
                     <div>
                       <div className="flex items-center justify-between text-xs text-muted-foreground">
                         <span>RAM</span>
-                        <span className="font-mono">{node.memory_usage_pct}%</span>
+                        <span className="font-mono">{node.memory_usage_pct.toFixed(1)}%</span>
                       </div>
                       <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-accent">
                         <div
                           className={`h-full ${
-                            node.memory_usage_pct > 85
+                            node.memory_usage_pct > 80
                               ? "bg-rose-500"
-                              : node.memory_usage_pct > 60
+                              : node.memory_usage_pct > 50
                               ? "bg-amber-500"
-                              : "bg-primary"
+                              : "bg-emerald-500"
                           }`}
-                          style={{ width: `${Math.min(100, node.memory_usage_pct)}%` }}
+                          style={{ width: `${Math.min(100, Math.max(2, node.memory_usage_pct))}%` }}
                         />
                       </div>
                     </div>
@@ -335,13 +335,10 @@ function NodesRoute() {
                     <div>
                       <div className="flex items-center justify-between text-xs text-muted-foreground">
                         <span>Disk Free</span>
-                        <span className="font-mono">{node.disk_free_gb} GB</span>
+                        <span className="font-mono">{node.disk_free_gb.toFixed(1)} GB</span>
                       </div>
                       <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-accent">
-                        <div
-                          className="h-full bg-emerald-500"
-                          style={{ width: `${Math.min(100, node.disk_free_gb * 2)}%` }}
-                        />
+                        <div className="h-full bg-emerald-500" style={{ width: "100%" }} />
                       </div>
                     </div>
                   </div>

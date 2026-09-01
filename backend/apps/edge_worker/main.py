@@ -68,14 +68,51 @@ class EdgeWorkerNode:
         cpu = 0.0
         mem = 0.0
         disk_free = 10.0
+        
+        # 1. Try psutil if available
         if psutil:
             try:
                 cpu = psutil.cpu_percent(interval=None)
                 mem = psutil.virtual_memory().percent
                 disk = psutil.disk_usage(SCRATCH_DIR)
                 disk_free = disk.free / (1024 * 1024 * 1024)  # GB
+                return {"cpu": round(cpu, 1), "mem": round(mem, 1), "disk_free": round(disk_free, 1)}
             except Exception:
                 pass
+                
+        # 2. Pure Python Linux fallback (works in any Docker container without extra dependencies)
+        try:
+            # Memory from /proc/meminfo
+            if os.path.exists("/proc/meminfo"):
+                with open("/proc/meminfo", "r") as f:
+                    mem_data = {}
+                    for line in f:
+                        parts = line.split(":")
+                        if len(parts) == 2:
+                            mem_data[parts[0].strip()] = int(parts[1].split()[0])
+                    total = mem_data.get("MemTotal", 1)
+                    avail = mem_data.get("MemAvailable", total)
+                    mem = max(0.1, round((1.0 - (avail / total)) * 100.0, 1))
+        except Exception:
+            pass
+
+        try:
+            # CPU from load average
+            if hasattr(os, "getloadavg"):
+                load1, _, _ = os.getloadavg()
+                cpu_count = os.cpu_count() or 1
+                cpu = round(min(100.0, (load1 / cpu_count) * 100.0), 1)
+        except Exception:
+            pass
+
+        try:
+            # Disk from shutil
+            import shutil
+            usage = shutil.disk_usage(SCRATCH_DIR)
+            disk_free = round(usage.free / (1024 * 1024 * 1024), 1)
+        except Exception:
+            pass
+
         return {"cpu": round(cpu, 1), "mem": round(mem, 1), "disk_free": round(disk_free, 1)}
 
     async def register(self) -> bool:
