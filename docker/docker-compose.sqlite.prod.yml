@@ -26,3 +26,6 @@ services:
     build: !reset null
     image: ${IMAGE_REPO}/streamkeeper-caddy:${IMAGE_TAG:-latest}
     restart: unless-stopped
+
+  telegram-bot-api:
+    restart: unless-stopped
