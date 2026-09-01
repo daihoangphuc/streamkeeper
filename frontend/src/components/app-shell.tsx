@@ -220,17 +220,17 @@ export function Topbar({
   actions?: React.ReactNode;
 }) {
   return (
-    // h-20 (80px) khớp vủi header sidebar. `shrink-0` là BẮT BUỘC: <main> là flex
-    // column, thiếu nó thì header bị bóp lại còn ~36px ở những trang có nội dung
-    // dài (Targets, Recordings) trong khi trang ngắn (Discovery) vẫn cao 80px.
-    <header className="sticky top-0 z-10 flex min-h-20 shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-background/80 px-5 py-3 backdrop-blur sm:px-8 lg:h-20 lg:flex-nowrap lg:py-0">
-      <MobileNav />
-      <div className="min-w-0 flex-1">
-        <h1 className="truncate text-xl font-semibold leading-tight tracking-tight">{title}</h1>
-        {subtitle && <p className="mt-0.5 truncate text-xs text-muted-foreground">{subtitle}</p>}
+    // h-20 (80px) khớp với header sidebar. `shrink-0` là BẮT BUỘC.
+    // Trên mobile (< lg), hàng 1 là Menu + Title/Subtitle, hàng 2 (w-full) là toàn bộ cụm nút (Lang, Theme, Actions)
+    <header className="sticky top-0 z-10 flex min-h-20 shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border bg-background/80 px-4 py-2.5 backdrop-blur sm:px-8 lg:h-20 lg:flex-nowrap lg:py-0">
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        <MobileNav />
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate text-lg font-semibold leading-tight tracking-tight sm:text-xl">{title}</h1>
+          {subtitle && <p className="mt-0.5 truncate text-[11px] text-muted-foreground sm:text-xs">{subtitle}</p>}
+        </div>
       </div>
-      <div className="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2">
-        {/* Nút sáng/tối đứng đầu, rồi mội đến action riêng của từng trang. */}
+      <div className="flex w-full shrink-0 items-center justify-end gap-1.5 pt-0.5 sm:gap-2 lg:w-auto lg:pt-0">
         <LangToggle />
         <ThemeToggle />
         {actions}
