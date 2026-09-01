@@ -377,7 +377,9 @@ async def update_target(
     target = await _owned_target(session, user, target_id, lang)
     if body.enabled is not None:
         target.status = "active" if body.enabled else "paused"
-        if body.enabled:
+        if not body.enabled:
+            await _request_stop(session, target.id)
+        else:
             # Resuming clears a stale failure streak and stale room id too, so a
             # target that errored out gets a genuinely fresh start.
             target.consecutive_failures = 0
