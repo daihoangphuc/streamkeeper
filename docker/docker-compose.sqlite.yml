@@ -115,6 +115,13 @@ services:
       # --- Don thu muc scratch mo coi ---------------------------------------
       SCRATCH_SWEEP_INTERVAL_SECONDS: ${SCRATCH_SWEEP_INTERVAL_SECONDS:-1800}
       SCRATCH_MAX_AGE_HOURS: ${SCRATCH_MAX_AGE_HOURS:-6}
+      # --- Distributed Edge Worker Auth ------------------------------------
+      # Token bí mật dùng để xác thực các edge node khi đăng ký với Master.
+      # Để trống = open registration (chỉ dùng cho dev/test).
+      # Production: đặt giá trị ngẫu nhiên mạnh ở đây và truyền cùng giá trị
+      # vào WORKER_AUTH_TOKEN trên mỗi edge node container.
+      EDGE_NODE_AUTH_SECRET: ${EDGE_NODE_AUTH_SECRET:-}
+      EDGE_NODE_HEARTBEAT_TIMEOUT_SECONDS: ${EDGE_NODE_HEARTBEAT_TIMEOUT_SECONDS:-45}
     volumes:
       - sqlite_data:/data/streamkeeper
       - ./media:/data/media
