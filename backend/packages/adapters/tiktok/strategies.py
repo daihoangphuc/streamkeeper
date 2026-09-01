@@ -229,9 +229,18 @@ class WebScraperStrategy(BaseStrategy):
     name = "web_scraper"
 
     async def _resolve_room_id(self, username: str) -> tuple[str | None, str | None]:
-        """Return (room_id, external_user_id). Tries the JSON app-live endpoint
-        first, then falls back to scraping the public /live page HTML."""
+        """Return (room_id, external_user_id). Tries the Cloudflare Worker resolver
+        first (if configured), then the JSON app-live endpoint, and falls back to
+        scraping the public /live page HTML."""
         u = username.lstrip("@")
+        # Attempt 0: Cloudflare Worker Edge Resolver (if configured)
+        try:
+            worker_data = await self.client.resolve_via_worker(u)
+            if worker_data and worker_data.get("room_id"):
+                return str(worker_data["room_id"]), None
+        except Exception as exc:  # noqa: BLE001
+            log.info("resolve.worker_resolver_miss", username=u, err=str(exc))
+
         # Attempt 1: app-live user/room JSON endpoint.
         try:
             payload = await self.client.get_json(
@@ -284,6 +293,28 @@ class WebScraperStrategy(BaseStrategy):
     async def live_status(self, target: ResolvedTarget) -> LiveStatus:
         existing_room_id = target.room_id
 
+        # 0. Check Cloudflare Worker Edge Resolver first (if configured)
+        try:
+            worker_data = await self.client.resolve_via_worker(target.external_username)
+            if worker_data and "is_live" in worker_data:
+                is_live = bool(worker_data.get("is_live"))
+                room_id = (
+                    str(worker_data.get("room_id"))
+                    if worker_data.get("room_id")
+                    else existing_room_id
+                )
+                title = worker_data.get("title") or None
+                if is_live:
+                    return LiveStatus(is_live=True, room_id=room_id, title=title)
+                if not is_live and not room_id:
+                    return LiveStatus(is_live=False)
+        except Exception as exc:  # noqa: BLE001
+            log.info(
+                "live.worker_resolver_check_failed",
+                username=target.external_username,
+                err=str(exc),
+            )
+
         # 1. If we have a cached room_id, check it first
         if existing_room_id:
             try:
@@ -326,6 +357,21 @@ class WebScraperStrategy(BaseStrategy):
 
     async def renditions(self, target: ResolvedTarget) -> list[StreamRendition]:
         room_id = await self._room_id_for(target)
+
+        # Check if worker returned a direct stream URL
+        worker_data = await self.client.resolve_via_worker(target.external_username)
+        if worker_data and worker_data.get("stream_url"):
+            direct_url = str(worker_data["stream_url"])
+            protocol = "hls" if ".m3u8" in direct_url else "flv"
+            return [
+                StreamRendition(
+                    quality="source",
+                    protocol=protocol,
+                    url=direct_url,
+                    headers=self.client.stream_headers(),
+                )
+            ]
+
         if not room_id:
             return []
         payload = await self.client.get_json(

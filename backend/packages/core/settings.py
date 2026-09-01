@@ -88,6 +88,7 @@ class Settings(BaseSettings):
     # TikTok adapter & Smart Proxy Pool / Captcha Solver
     tiktok_cookie_session: str = ""
     tiktok_proxy_pool_url: str = ""
+    tiktok_worker_resolver_url: str = ""
     tiktok_managed_api_provider: str = ""
     tiktok_managed_api_key: str = ""
     proxy_pool_strategy: str = "least_used"

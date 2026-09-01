@@ -206,3 +206,28 @@ class TikTokClient:
             if proxy:
                 self.proxy_pool.record_failure(proxy, error_msg=str(exc))
             raise
+
+    async def resolve_via_worker(self, username: str) -> dict | None:
+        """Query Cloudflare Worker Edge Resolver if configured."""
+        worker_url = (self.settings.tiktok_worker_resolver_url or "").strip().rstrip("/")
+        if not worker_url:
+            return None
+        u = username.lstrip("@").strip()
+        target_url = f"{worker_url}/?username={u}"
+        try:
+            async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+                resp = await client.get(target_url)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    if isinstance(data, dict) and data.get("success"):
+                        log.info(
+                            "tiktok.worker_resolver_hit",
+                            username=u,
+                            is_live=data.get("is_live"),
+                            region=data.get("checked_from_region"),
+                        )
+                        return data
+                log.warning("tiktok.worker_resolver_bad_status", username=u, status=resp.status_code)
+        except Exception as exc:
+            log.warning("tiktok.worker_resolver_failed", username=u, error=str(exc))
+        return None
