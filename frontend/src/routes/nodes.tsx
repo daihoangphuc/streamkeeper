@@ -407,7 +407,7 @@ function NodesRoute() {
                   <span>docker run command</span>
                   <button
                     onClick={() => {
-                      const cmd = `docker run -d --name streamkeeper-edge \\\n  -e MASTER_API_URL="${window.location.origin}" \\\n  -e NODE_NAME="edge-vps-$(hostname)" \\\n  -e NODE_REGION="sg" \\\n  -e MAX_CONCURRENT_SLOTS=10 \\\n  streamkeeper-edge-worker:latest`;
+                      const cmd = `docker run -d --name streamkeeper-edge \\\n  --restart unless-stopped \\\n  -e MASTER_API_URL="${window.location.origin}" \\\n  -e NODE_NAME="edge-vps-$(hostname)" \\\n  -e NODE_REGION="sg" \\\n  -e MAX_CONCURRENT_SLOTS=10 \\\n  ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest \\\n  python -m apps.edge_worker.main`;
                       void navigator.clipboard.writeText(cmd);
                       toast.success(lang === "vi" ? "Đã sao chép lệnh!" : "Copied to clipboard!");
                     }}
@@ -418,19 +418,32 @@ function NodesRoute() {
                 </div>
                 <code>
                   docker run -d --name streamkeeper-edge \<br />
+                  &nbsp;&nbsp;--restart unless-stopped \<br />
                   &nbsp;&nbsp;-e MASTER_API_URL="{window.location.origin}" \<br />
                   &nbsp;&nbsp;-e NODE_NAME="edge-vps-$(hostname)" \<br />
                   &nbsp;&nbsp;-e NODE_REGION="sg" \<br />
                   &nbsp;&nbsp;-e MAX_CONCURRENT_SLOTS=10 \<br />
-                  &nbsp;&nbsp;streamkeeper-edge-worker:latest
+                  &nbsp;&nbsp;ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest \<br />
+                  &nbsp;&nbsp;python -m apps.edge_worker.main
                 </code>
               </div>
 
-              <div className="text-xs text-muted-foreground">
-                <strong>{lang === "vi" ? "Lưu ý:" : "Note:"}</strong>{" "}
-                {lang === "vi"
-                  ? "Bạn có thể thay đổi NODE_REGION (ví dụ: vn, us, sg, jp) để hệ thống tự động điều phối target gần nhất."
-                  : "You can change NODE_REGION (e.g. vn, us, sg, jp) for smart geo-routing."}
+              <div className="rounded-md border border-border/80 bg-surface-2/60 p-3 text-xs text-muted-foreground space-y-1.5">
+                <div className="font-semibold text-foreground">
+                  {lang === "vi" ? "📌 Lưu ý khi triển khai trên VPS phụ:" : "📌 Notes for Remote Deployment:"}
+                </div>
+                <ul className="list-disc list-inside space-y-1 text-[11px] leading-relaxed">
+                  <li>
+                    {lang === "vi"
+                      ? "Nếu GHCR Package ở chế độ Private: Bạn hãy vào GitHub > Packages > streamkeeper-backend > Package Settings > Chuyển sang Public (hoặc chạy 'docker login ghcr.io' trên VPS phụ trước khi pull)."
+                      : "If GHCR package is Private: Set package visibility to Public on GitHub Packages settings (or run 'docker login ghcr.io' on the remote VPS before pulling)."}
+                  </li>
+                  <li>
+                    {lang === "vi"
+                      ? "Bạn có thể thay đổi NODE_REGION (ví dụ: vn, sg, us, jp) để Master tự động phân bổ luồng gần nhất."
+                      : "Change NODE_REGION (e.g. vn, sg, us, jp) for smart geo-distributed routing."}
+                  </li>
+                </ul>
               </div>
             </div>
 

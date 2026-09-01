@@ -332,7 +332,7 @@ function GuidePage() {
 {`services:
   edge-worker:
     image: ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest
-    command: python -m apps.worker.main
+    command: python -m apps.edge_worker.main
     environment:
       - MASTER_API_URL=https://streamkeeper.phucndh.site
       - WORKER_AUTH_TOKEN=your_secure_worker_token
