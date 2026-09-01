@@ -237,7 +237,7 @@ diff -u /tmp/sk-measure-before.txt /tmp/sk-measure-after.txt
 Kiểm tra dung lượng đã đẩy lên Telegram:
 
 ```bash
-$COMPOSE exec -T api python - < docker/check_tg.py
+$COMPOSE exec -T api python - < scripts/check_tg.py
 ```
 
 ## Documentation
