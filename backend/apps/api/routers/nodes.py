@@ -7,7 +7,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -288,6 +288,67 @@ async def report_progress(
     )
     await db.commit()
     return {"status": "ok", "should_stop": bool(sess.stop_requested)}
+
+
+@router.post("/upload-segment", response_model=dict[str, Any])
+async def upload_segment(
+    session_id: str = Form(...),
+    filename: str = Form(...),
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Receives a recorded .ts segment from an Edge Node and stores it in Telegram Storage."""
+    try:
+        session_uuid = uuid.UUID(session_id)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid session UUID")
+
+    storage_key = f"{session_id}/{filename}"
+    from packages.storage import get_storage
+    storage = get_storage()
+
+    import tempfile
+    import shutil
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".ts") as tmp:
+        shutil.copyfileobj(file.file, tmp)
+        tmp_path = tmp.name
+
+    try:
+        content_type = "video/mp2t" if filename.endswith(".ts") else "application/octet-stream"
+        res = await storage.upload_file(tmp_path, storage_key, content_type=content_type)
+        return {"status": "ok", "key": storage_key, "size_bytes": res.size_bytes}
+    finally:
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+
+
+@router.post("/upload-manifest", response_model=dict[str, Any])
+async def upload_manifest(
+    session_id: str = Form(...),
+    manifest_content: str = Form(...),
+    db: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Receives the final index.m3u8 manifest from an Edge Node and uploads to Telegram Storage."""
+    try:
+        session_uuid = uuid.UUID(session_id)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid session UUID")
+
+    storage_key = f"{session_id}/index.m3u8"
+    from packages.storage import get_storage
+    storage = get_storage()
+
+    import tempfile
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".m3u8", mode="w", encoding="utf-8") as tmp:
+        tmp.write(manifest_content)
+        tmp_path = tmp.name
+
+    try:
+        res = await storage.upload_file(tmp_path, storage_key, content_type="application/x-mpegURL")
+        return {"status": "ok", "key": storage_key, "size_bytes": res.size_bytes}
+    finally:
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
 
 
 @router.post("/finish-job", response_model=dict[str, Any])

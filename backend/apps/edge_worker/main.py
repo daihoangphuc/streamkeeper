@@ -266,9 +266,37 @@ class EdgeWorkerNode:
                 except Exception as exc:
                     log.warning("report_progress_failed", error=str(exc))
 
-            # 5. Finish recording session cleanly
+            # 5. Upload segments and manifest to Master Telegram Storage
             segments = [f for f in os.listdir(sdir) if f.endswith(".ts")]
             total_bytes = sum(os.path.getsize(os.path.join(sdir, f)) for f in segments)
+            log.info("uploading_segments_to_telegram_storage", session_id=session_id, segments_count=len(segments))
+
+            for seg in segments:
+                seg_path = os.path.join(sdir, seg)
+                try:
+                    with open(seg_path, "rb") as fh:
+                        await client.post(
+                            "/api/v1/nodes/upload-segment",
+                            data={"session_id": session_id, "filename": seg},
+                            files={"file": (seg, fh, "video/mp2t")},
+                            timeout=60.0,
+                        )
+                except Exception as up_exc:
+                    log.warning("upload_segment_error", seg=seg, error=str(up_exc))
+
+            if os.path.exists(out_m3u8):
+                try:
+                    with open(out_m3u8, "r", encoding="utf-8") as fh:
+                        manifest_content = fh.read()
+                    await client.post(
+                        "/api/v1/nodes/upload-manifest",
+                        data={"session_id": session_id, "manifest_content": manifest_content},
+                        timeout=30.0,
+                    )
+                except Exception as man_exc:
+                    log.warning("upload_manifest_error", error=str(man_exc))
+
+            # 6. Finish recording session cleanly
             await client.post(
                 "/api/v1/nodes/finish-job",
                 json={
@@ -278,18 +306,47 @@ class EdgeWorkerNode:
                     "file_size_bytes": total_bytes,
                     "duration_seconds": recorded_seconds,
                     "resolution": "1080x1920",
-                    "storage_key": f"edge/{self.node_name}/{session_id}/index.m3u8",
+                    "storage_key": f"{session_id}/index.m3u8",
                     "format": "hls",
                     "segment_count": len(segments),
                 },
             )
             log.info("recording_job_finished", session_id=session_id, duration=recorded_seconds, size_bytes=total_bytes)
+            # Cleanup local scratch files
+            shutil.rmtree(sdir, ignore_errors=True)
         except asyncio.CancelledError:
             log.info("recording_job_cancelled", session_id=session_id)
             if proc and proc.returncode is None:
                 proc.terminate()
             segments = [f for f in os.listdir(sdir) if f.endswith(".ts")] if os.path.exists(sdir) else []
             total_bytes = sum(os.path.getsize(os.path.join(sdir, f)) for f in segments)
+
+            # Upload existing segments
+            for seg in segments:
+                seg_path = os.path.join(sdir, seg)
+                try:
+                    with open(seg_path, "rb") as fh:
+                        await client.post(
+                            "/api/v1/nodes/upload-segment",
+                            data={"session_id": session_id, "filename": seg},
+                            files={"file": (seg, fh, "video/mp2t")},
+                            timeout=60.0,
+                        )
+                except Exception:
+                    pass
+
+            if os.path.exists(out_m3u8):
+                try:
+                    with open(out_m3u8, "r", encoding="utf-8") as fh:
+                        manifest_content = fh.read()
+                    await client.post(
+                        "/api/v1/nodes/upload-manifest",
+                        data={"session_id": session_id, "manifest_content": manifest_content},
+                        timeout=30.0,
+                    )
+                except Exception:
+                    pass
+
             await client.post(
                 "/api/v1/nodes/finish-job",
                 json={
@@ -298,11 +355,12 @@ class EdgeWorkerNode:
                     "status": "finished",
                     "file_size_bytes": total_bytes,
                     "duration_seconds": recorded_seconds if 'recorded_seconds' in locals() else 0,
-                    "storage_key": f"edge/{self.node_name}/{session_id}/index.m3u8",
+                    "storage_key": f"{session_id}/index.m3u8",
                     "format": "hls",
                     "segment_count": len(segments),
                 },
             )
+            shutil.rmtree(sdir, ignore_errors=True)
         except Exception as exc:
             log.error("recording_job_error", session_id=session_id, error=str(exc))
             if proc and proc.returncode is None:
