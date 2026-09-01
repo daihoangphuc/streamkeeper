@@ -1,5 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { fmtBytes, fmtDuration } from "@/lib/format";
 import type { RecordingOut } from "@/lib/api-types";
 import { TrendStat } from "./kpi";
@@ -240,31 +241,34 @@ export function ArchiveTrend({ recordings }: { recordings: RecordingOut[] }) {
         Tính từ {recordings.length} bản ghi gần nhất · trục phụ tối đa {maxCount} bản ghi/ngày
       </p>
 
-      {/* Floating tooltip — fixed position, không ảnh hưởng layout, không gây giật */}
-      {tooltip && (
-        <div
-          className="pointer-events-none fixed z-50 -translate-x-1/2 -translate-y-full"
-          style={{ left: tooltip.x, top: tooltip.y - 8 }}
-        >
-          <div className="rounded-md border border-primary/30 bg-popover px-3 py-2 font-mono text-xs shadow-lg ring-1 ring-black/5">
-            <div className="mb-1 font-semibold text-foreground">{tooltip.day.dateStr}</div>
-            <div className="space-y-0.5 text-muted-foreground">
-              <div>
-                Dung lượng: <strong className="text-primary">{fmtBytes(tooltip.day.bytes)}</strong>
-              </div>
-              <div>
-                Bản ghi: <strong className="text-signal">{tooltip.day.count}</strong>
-              </div>
-              <div>
-                Thời lượng:{" "}
-                <strong className="text-foreground">{fmtDuration(tooltip.day.duration)}</strong>
+      {/* Floating tooltip — render via React Portal vào document.body để tuyệt đối không ảnh hưởng layout / height của component cha */}
+      {typeof document !== "undefined" &&
+        tooltip &&
+        createPortal(
+          <div
+            className="pointer-events-none fixed z-[9999] -translate-x-1/2 -translate-y-full"
+            style={{ left: tooltip.x, top: tooltip.y - 8 }}
+          >
+            <div className="rounded-md border border-primary/30 bg-popover px-3 py-2 font-mono text-xs shadow-lg ring-1 ring-black/5">
+              <div className="mb-1 font-semibold text-foreground">{tooltip.day.dateStr}</div>
+              <div className="space-y-0.5 text-muted-foreground">
+                <div>
+                  Dung lượng: <strong className="text-primary">{fmtBytes(tooltip.day.bytes)}</strong>
+                </div>
+                <div>
+                  Bản ghi: <strong className="text-signal">{tooltip.day.count}</strong>
+                </div>
+                <div>
+                  Thời lượng:{" "}
+                  <strong className="text-foreground">{fmtDuration(tooltip.day.duration)}</strong>
+                </div>
               </div>
             </div>
-          </div>
-          {/* Mũi tên tooltip */}
-          <div className="mx-auto h-2 w-2 -translate-y-px rotate-45 border-b border-r border-primary/30 bg-popover" />
-        </div>
-      )}
+            {/* Mũi tên tooltip */}
+            <div className="mx-auto h-2 w-2 -translate-y-px rotate-45 border-b border-r border-primary/30 bg-popover" />
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
