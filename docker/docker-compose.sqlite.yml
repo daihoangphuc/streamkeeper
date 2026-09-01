@@ -88,6 +88,7 @@ services:
       # Để trống = truy cập ẩn danh y hệt hành vi cũ, không rủi ro.
       TIKTOK_COOKIE_SESSION: ${TIKTOK_COOKIE_SESSION:-}
       TIKTOK_PROXY_POOL_URL: ${TIKTOK_PROXY_POOL_URL:-}
+      TIKTOK_WORKER_RESOLVER_URL: ${TIKTOK_WORKER_RESOLVER_URL:-}
       # P3 việc số 2 -- thumbnail WebP. Đặt THUMBNAIL_FORMAT=jpg để rollback.
       # Ảnh .jpg cũ không bị chuyển đổi, vẫn hiển thị bình thường.
       THUMBNAIL_FORMAT: ${THUMBNAIL_FORMAT:-webp}
