@@ -712,8 +712,10 @@ async def recover_orphans(settings, running_session_ids: set[uuid.UUID] | None =
         rows = (await session.execute(
             select(RecordingSession).where(
                 RecordingSession.status.in_(("claimed", "recording", "finalizing")),
-                or_(RecordingSession.worker_id.is_(None), RecordingSession.worker_id != WORKER_ID,
-                    RecordingSession.heartbeat_at.is_(None), RecordingSession.heartbeat_at < cutoff),
+                or_(
+                    RecordingSession.heartbeat_at.is_(None),
+                    RecordingSession.heartbeat_at < cutoff,
+                ),
                 ~has_recording_file,
             )
         )).scalars().all()
@@ -727,8 +729,10 @@ async def recover_orphans(settings, running_session_ids: set[uuid.UUID] | None =
                 .where(
                     RecordingSession.id == session_id,
                     RecordingSession.status.in_(("claimed", "recording", "finalizing")),
-                    or_(RecordingSession.worker_id.is_(None), RecordingSession.worker_id != WORKER_ID,
-                        RecordingSession.heartbeat_at.is_(None), RecordingSession.heartbeat_at < cutoff),
+                    or_(
+                        RecordingSession.heartbeat_at.is_(None),
+                        RecordingSession.heartbeat_at < cutoff,
+                    ),
                     ~has_recording_file,
                 )
                 .values(worker_id=WORKER_ID, heartbeat_at=_now())

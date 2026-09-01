@@ -268,6 +268,11 @@ async def report_progress(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid session UUID")
 
     now = datetime.now(UTC)
+    sess_res = await db.execute(select(RecordingSession).where(RecordingSession.id == session_uuid))
+    sess = sess_res.scalar_one_or_none()
+    if not sess or sess.status in ("failed", "completed", "finished", "stopped"):
+        return {"status": "ok", "should_stop": True}
+
     await db.execute(
         update(RecordingSession)
         .where(RecordingSession.id == session_uuid)
@@ -282,7 +287,7 @@ async def report_progress(
         )
     )
     await db.commit()
-    return {"status": "ok"}
+    return {"status": "ok", "should_stop": bool(sess.stop_requested)}
 
 
 @router.post("/finish-job", response_model=dict[str, Any])
