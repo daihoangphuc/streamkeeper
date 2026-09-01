@@ -317,6 +317,13 @@ class WebScraperStrategy(BaseStrategy):
             # If room_info fails due to WAF gating but we resolved a valid fresh room_id from HTML/JSON, mark live
             return LiveStatus(is_live=True, room_id=fresh_room_id)
 
+    async def _room_id_for(self, target: ResolvedTarget) -> str | None:
+        """Return the room_id to use for renditions: prefer cached, fall back to fresh resolve."""
+        if target.room_id:
+            return target.room_id
+        room_id, _ = await self._resolve_room_id(target.external_username)
+        return room_id
+
     async def renditions(self, target: ResolvedTarget) -> list[StreamRendition]:
         room_id = await self._room_id_for(target)
         if not room_id:

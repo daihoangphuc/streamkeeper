@@ -82,17 +82,47 @@ async def create_user(email: str) -> None:
     print(raw)
 
 
+async def purge_recordings() -> None:
+    """Xóa sạch toàn bộ dữ liệu recordings cũ (sessions, files, telegram objects).
+    Giữ nguyên users, platforms, targets."""
+    async with engine.begin() as conn:
+        await conn.execute(sqlalchemy.text("DELETE FROM recording_files;"))
+        await conn.execute(sqlalchemy.text("DELETE FROM recording_sessions;"))
+        await conn.execute(sqlalchemy.text("DELETE FROM telegram_objects;"))
+        print("Successfully purged all recording_files, recording_sessions, and telegram_objects.")
+
+
+async def reset_all() -> None:
+    """Reset toàn bộ dữ liệu về như mới: xóa recordings, telegram objects, targets, nodes.
+    Chỉ giữ lại users (API key) và platforms."""
+    async with engine.begin() as conn:
+        await conn.execute(sqlalchemy.text("DELETE FROM recording_files;"))
+        await conn.execute(sqlalchemy.text("DELETE FROM recording_sessions;"))
+        await conn.execute(sqlalchemy.text("DELETE FROM telegram_objects;"))
+        await conn.execute(sqlalchemy.text("DELETE FROM user_targets;"))
+        await conn.execute(sqlalchemy.text("DELETE FROM targets;"))
+        await conn.execute(sqlalchemy.text("DELETE FROM webhooks;"))
+        await conn.execute(sqlalchemy.text("DELETE FROM worker_nodes;"))
+        print("Successfully reset all data (kept users & platforms).")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="StreamKeeper bootstrap")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("init-sqlite", help="Idempotently create the SQLite schema")
     create = sub.add_parser("create-user", help="Create a user and print its API key")
     create.add_argument("email")
+    sub.add_parser("purge-recordings", help="Purge all recording files and sessions (keeps targets & users)")
+    sub.add_parser("reset-all", help="Reset all data back to clean state (keeps only users & platforms)")
     args = parser.parse_args()
     if args.command == "init-sqlite":
         asyncio.run(bootstrap_sqlite())
     elif args.command == "create-user":
         asyncio.run(create_user(args.email))
+    elif args.command == "purge-recordings":
+        asyncio.run(purge_recordings())
+    elif args.command == "reset-all":
+        asyncio.run(reset_all())
 
 
 if __name__ == "__main__":
