@@ -82,7 +82,7 @@ async def _authenticate_ticket(uid: str, exp: str, sig: str) -> User | None:
         return await session.get(User, ticket_user)
 
 
-@router.post("/ticket", response_model=EventsTicketOut)
+@router.api_route("/ticket", methods=["GET", "POST"], response_model=EventsTicketOut)
 async def create_event_ticket(user: User = Depends(get_current_user)):
     """Mint ticket ngan han cho EventSource (khong the gui Authorization header).
 

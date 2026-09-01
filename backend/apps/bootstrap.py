@@ -106,6 +106,74 @@ async def reset_all() -> None:
         print("Successfully reset all data (kept users & platforms).")
 
 
+TIKTOK_SEEDS = [
+    "baoboipham18",
+    "loantrinh9",
+    "lylybaodoi.040705",
+    "kurominty",
+    "dianajournal",
+    "dianajathang",
+    "cilla.py",
+    "berena_2106",
+    "gai36_banthuoclao",
+    "inipinanana",
+    "_n.bzang19__",
+    "anndii125",
+    "nhat.nguyen3040",
+]
+
+
+async def seed_targets() -> None:
+    """Thêm lại toàn bộ các target TikTok vào database và gán cho user đầu tiên."""
+    from packages.db.models import Target, UserTarget
+
+    async with session_scope() as session:
+        platform = (
+            await session.execute(select(Platform).where(Platform.code == "tiktok"))
+        ).scalar_one_or_none()
+        if not platform:
+            print("Platform tiktok not found!")
+            return
+
+        user = (
+            await session.execute(select(User).order_by(User.created_at.asc()).limit(1))
+        ).scalar_one_or_none()
+        if not user:
+            print("No user found in database! Please create a user first.")
+            return
+
+        added_count = 0
+        for handle in TIKTOK_SEEDS:
+            stmt = select(Target).where(
+                Target.platform_id == platform.id, Target.external_username == handle
+            )
+            existing_target = (await session.execute(stmt)).scalar_one_or_none()
+            if existing_target is None:
+                new_target = Target(
+                    platform_id=platform.id,
+                    external_username=handle,
+                    status="active",
+                    quality_pref="source",
+                    check_interval_seconds=10,
+                )
+                session.add(new_target)
+                await session.flush()
+                target_id = new_target.id
+                added_count += 1
+            else:
+                target_id = existing_target.id
+
+            user_target_stmt = select(UserTarget).where(
+                UserTarget.user_id == user.id,
+                UserTarget.target_id == target_id,
+            )
+            ut = (await session.execute(user_target_stmt)).scalar_one_or_none()
+            if ut is None:
+                session.add(UserTarget(user_id=user.id, target_id=target_id))
+
+        print(f"Successfully seeded {len(TIKTOK_SEEDS)} targets ({added_count} new) for user {user.email}.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="StreamKeeper bootstrap")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -114,6 +182,7 @@ def main() -> None:
     create.add_argument("email")
     sub.add_parser("purge-recordings", help="Purge all recording files and sessions (keeps targets & users)")
     sub.add_parser("reset-all", help="Reset all data back to clean state (keeps only users & platforms)")
+    sub.add_parser("seed-targets", help="Seed default TikTok targets for the first user")
     args = parser.parse_args()
     if args.command == "init-sqlite":
         asyncio.run(bootstrap_sqlite())
@@ -123,6 +192,8 @@ def main() -> None:
         asyncio.run(purge_recordings())
     elif args.command == "reset-all":
         asyncio.run(reset_all())
+    elif args.command == "seed-targets":
+        asyncio.run(seed_targets())
 
 
 if __name__ == "__main__":
