@@ -160,12 +160,8 @@ function ProxiesRoute() {
   return (
     <>
       <Topbar
-        title={lang === "vi" ? "Smart Proxy Pool & Anti-Bot" : "Smart Proxy Pool & Anti-Bot"}
-        subtitle={
-          lang === "vi"
-            ? "Hệ thống xoay vòng proxy thông minh, tự động cách ly IP bị 403/429 và giải Captcha"
-            : "Defensive proxy rotation, cooldown isolation on 403/429, and automated Captcha solver"
-        }
+        title="Proxies & Anti-Bot"
+        subtitle={`${proxies.length} proxies · ${healthyCount} healthy · ${cooldownCount} cooldown · ${deadCount} dead`}
         actions={
           <div className="flex items-center gap-2">
             <Button
@@ -175,14 +171,14 @@ function ProxiesRoute() {
               disabled={testProxiesMutation.isPending || proxies.length === 0}
             >
               <Zap className={`h-3.5 w-3.5 text-amber-500 ${testProxiesMutation.isPending ? "animate-spin" : ""}`} />{" "}
-              {lang === "vi" ? "Test Ping & Latency" : "Test Ping All"}
+              {lang === "vi" ? "Test Ping" : "Test Ping"}
             </Button>
             <Button
               size="sm"
               onClick={() => setShowAddModal(true)}
             >
               <Plus className="h-3.5 w-3.5" />
-              {lang === "vi" ? "Thêm Proxy" : "Add Proxies"}
+              {lang === "vi" ? "Thêm Proxy" : "Add Proxy"}
             </Button>
           </div>
         }

@@ -129,7 +129,7 @@ const dict = {
     "page.settings.runtimeHint":
       "Storage backend, chat lượng mặc định, chu kỳ kiểm tra, ngôn ngữ và thông báo được cấu hình bằng biến môi trường của backend, không sửa được từ UI.",
     "page.discovery.title": "Khám phá",
-    "page.discovery.subtitle": "GET /api/v1/discovery/search",
+    "page.discovery.subtitle": "Tìm kiếm và theo dõi creator đa nền tảng",
     "page.discovery.heading": "Tìm creator để ghi hình.",
     "page.discovery.description":
       "Tìm theo handle trên các adapter đã bật. Kết quả được cache và đánh dấu cache tag.",
@@ -261,7 +261,7 @@ const dict = {
     "page.settings.runtimeHint":
       "Storage backend, default throughput, check interval, language and notifications are configured via backend environment variables; they cannot be edited from the UI.",
     "page.discovery.title": "Discovery",
-    "page.discovery.subtitle": "GET /api/v1/discovery/search",
+    "page.discovery.subtitle": "Search and track creators across platforms",
     "page.discovery.heading": "Find creators to record.",
     "page.discovery.description":
       "Search by handle across the enabled platform adapters. Cached results are marked with the cache tag.",

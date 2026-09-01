@@ -240,7 +240,7 @@ function Recordings() {
             ? tr("page.recordings.loading")
             : state.error
               ? tr("common.error")
-              : `${pageLength} bản ghi · offset ${offset} · GET /api/v1/recordings`
+              : `${pageLength} bản ghi · offset ${offset}`
         }
         actions={
           <div className="flex items-center gap-2">

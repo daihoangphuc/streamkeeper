@@ -175,7 +175,7 @@ function RecordingDetail() {
       <>
         <Topbar
           title={tr("page.recording.title")}
-          subtitle="GET /api/v1/recordings/{recording_id}"
+          subtitle="Thông tin bản ghi"
         />
         <div className="p-6">
           <div className="panel">

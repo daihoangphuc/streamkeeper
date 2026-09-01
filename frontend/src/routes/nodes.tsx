@@ -118,12 +118,8 @@ function NodesRoute() {
   return (
     <>
       <Topbar
-        title={lang === "vi" ? "Hệ thống Worker Phân tán" : "Distributed Edge Nodes"}
-        subtitle={
-          lang === "vi"
-            ? "Quản lý và giám sát các máy chủ ghi hình phân tán (Edge Nodes) đa khu vực"
-            : "Manage and monitor distributed stream recording edge nodes across regions"
-        }
+        title="Edge Nodes"
+        subtitle={`${nodes.length} nodes · ${onlineNodes.length} online · ${activeSlots}/${totalSlots} slots`}
         actions={
           <div className="flex items-center gap-2">
             <Button
@@ -140,7 +136,7 @@ function NodesRoute() {
               onClick={() => setShowSetupModal(true)}
             >
               <Plus className="h-3.5 w-3.5" />
-              {lang === "vi" ? "Kết nối Node mới" : "Add Edge Node"}
+              {lang === "vi" ? "Kết nối Node" : "Add Node"}
             </Button>
           </div>
         }

@@ -118,7 +118,7 @@ function Targets() {
     ? "Loading targets…"
     : targetsState.error
       ? "Could not load targets"
-      : `${targets.length} targets · ${liveCount} live · trang ${safePage + 1}/${pageCount} · GET /api/v1/targets`;
+      : `${targets.length} targets · ${liveCount} live · trang ${safePage + 1}/${pageCount}`;
 
   return (
     <>

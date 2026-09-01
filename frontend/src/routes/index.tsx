@@ -333,7 +333,7 @@ function Overview() {
               </div>
             ) : (
               <div className="border-b border-border bg-surface-2/40 px-5 py-2 font-mono text-[10px] text-muted-foreground">
-                SSE {streamStatus} — GET /api/v1/events/stream
+                Luồng sự kiện thời gian thực · SSE {streamStatus}
               </div>
             )}
             <ol className="relative max-h-[420px] space-y-3 overflow-y-auto px-5 pb-5 pt-3">

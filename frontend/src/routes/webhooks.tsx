@@ -70,7 +70,7 @@ function Webhooks() {
         subtitle={
           webhooksState.error
             ? tr("common.error")
-            : `${webhooks.length} endpoints · GET /api/v1/webhooks`
+            : `${webhooks.length} endpoints · ${webhooks.filter((w) => w.is_active).length} active`
         }
         actions={
           <div className="flex items-center gap-2">

@@ -95,7 +95,7 @@ function TargetDetail() {
   if (targetState.error || !target) {
     return (
       <>
-        <Topbar title={tr("page.target.title")} subtitle="GET /api/v1/targets/{target_id}" />
+        <Topbar title={tr("page.target.title")} subtitle="Thông tin target" />
         <div className="p-6">
           <div className="panel">
             <LoadError error={targetState.error} onRetry={targetState.refetch} />
@@ -247,7 +247,7 @@ function TargetDetail() {
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
           <section className="panel">
             <div className="border-b border-border px-5 py-3">
-              <PanelHeader kicker="sessions" title="GET /api/v1/targets/{id}/sessions" />
+              <PanelHeader kicker="sessions" title="Phiên ghi hình gần đây" />
             </div>
             {sessionsState.initialLoading ? (
               <RowSkeleton rows={4} />
@@ -282,7 +282,7 @@ function TargetDetail() {
 
           <section className="panel">
             <div className="border-b border-border px-5 py-3">
-              <PanelHeader kicker="recordings" title="GET /api/v1/recordings?target_id" />
+              <PanelHeader kicker="recordings" title="Danh sách bản ghi" />
             </div>
             {recordingsState.initialLoading ? (
               <RowSkeleton rows={3} />
