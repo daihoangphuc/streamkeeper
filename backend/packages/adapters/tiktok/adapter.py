@@ -77,8 +77,10 @@ class TikTokAdapter(BaseAdapter):
             try:
                 status = await strat.live_status(target)
                 self._breaker.record_success(key)
-                if status.room_id:
+                if status.is_live and status.room_id:
                     self._room_cache[key] = status.room_id
+                elif not status.is_live:
+                    self._room_cache.pop(key, None)
                 return status
             except NotImplementedError:
                 continue
