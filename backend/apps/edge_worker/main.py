@@ -623,41 +623,49 @@ class EdgeWorkerNode:
                     await client.post(
                         "/api/v1/nodes/upload-manifest",
                         data={"session_id": session_id, "manifest_content": manifest_content},
-                        timeout=30.0,
+                        timeout=15.0,
                     )
                 except Exception:
                     pass
 
             has_data = ('uploaded_segments' in locals() and len(uploaded_segments) > 0 and 'total_bytes' in locals() and total_bytes > 0)
-            await client.post(
-                "/api/v1/nodes/finish-job",
-                json={
-                    "session_id": session_id,
-                    "node_name": self.node_name,
-                    "status": "finished" if has_data else "failed",
-                    "file_size_bytes": total_bytes if 'total_bytes' in locals() else 0,
-                    "duration_seconds": recorded_seconds if 'recorded_seconds' in locals() else 0,
-                    "storage_key": f"{session_id}/index.m3u8" if has_data else None,
-                    "thumbnail_key": thumbnail_key if 'thumbnail_key' in locals() else None,
-                    "format": "hls" if has_data else None,
-                    "segment_count": len(uploaded_segments) if 'uploaded_segments' in locals() else 0,
-                    "error_message": None if has_data else "Cancelled before segments captured",
-                },
-            )
+            try:
+                await client.post(
+                    "/api/v1/nodes/finish-job",
+                    json={
+                        "session_id": session_id,
+                        "node_name": self.node_name,
+                        "status": "finished" if has_data else "failed",
+                        "file_size_bytes": total_bytes if 'total_bytes' in locals() else 0,
+                        "duration_seconds": recorded_seconds if 'recorded_seconds' in locals() else 0,
+                        "storage_key": f"{session_id}/index.m3u8" if has_data else None,
+                        "thumbnail_key": thumbnail_key if 'thumbnail_key' in locals() else None,
+                        "format": "hls" if has_data else None,
+                        "segment_count": len(uploaded_segments) if 'uploaded_segments' in locals() else 0,
+                        "error_message": None if has_data else "Cancelled before segments captured",
+                    },
+                    timeout=15.0,
+                )
+            except Exception as f_err:
+                log.warning("finish_job_report_failed", session_id=session_id, error=str(f_err))
             shutil.rmtree(sdir, ignore_errors=True)
         except Exception as exc:
             log.error("recording_job_error", session_id=session_id, error=str(exc))
             if proc and proc.returncode is None:
                 proc.terminate()
-            await client.post(
-                "/api/v1/nodes/finish-job",
-                json={
-                    "session_id": session_id,
-                    "node_name": self.node_name,
-                    "status": "failed",
-                    "error_message": str(exc),
-                },
-            )
+            try:
+                await client.post(
+                    "/api/v1/nodes/finish-job",
+                    json={
+                        "session_id": session_id,
+                        "node_name": self.node_name,
+                        "status": "failed",
+                        "error_message": str(exc),
+                    },
+                    timeout=15.0,
+                )
+            except Exception:
+                pass
 
     async def run(self) -> None:
         log.info("starting_edge_worker_daemon", node=self.node_name, region=self.region, master=self.master_url)
@@ -678,6 +686,20 @@ class EdgeWorkerNode:
         except asyncio.CancelledError:
             log.info("edge_worker_shutting_down")
         finally:
+            # Cancel polling loops first
+            heartbeat_task.cancel()
+            claim_task.cancel()
+            await asyncio.gather(heartbeat_task, claim_task, return_exceptions=True)
+
+            # Allow all active recording and export jobs to finalize and report before closing client
+            if self.active_jobs:
+                log.info("waiting_for_active_jobs_to_finalize", count=len(self.active_jobs))
+                for job_task in list(self.active_jobs.values()):
+                    if not job_task.done():
+                        job_task.cancel()
+                await asyncio.gather(*self.active_jobs.values(), return_exceptions=True)
+
+            # Safely close HTTP client after all jobs have finished reporting
             if self._client and not self._client.is_closed:
                 await self._client.aclose()
 
@@ -687,10 +709,12 @@ def main() -> None:
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
 
+    run_task: asyncio.Task | None = None
+
     def _stop() -> None:
         worker.is_running = False
-        for t in asyncio.all_tasks(loop):
-            t.cancel()
+        if run_task and not run_task.done():
+            run_task.cancel()
 
     for sig in (signal.SIGINT, signal.SIGTERM):
         try:
@@ -699,8 +723,9 @@ def main() -> None:
             pass
 
     try:
-        loop.run_until_complete(worker.run())
-    except KeyboardInterrupt:
+        run_task = loop.create_task(worker.run())
+        loop.run_until_complete(run_task)
+    except (KeyboardInterrupt, asyncio.CancelledError):
         pass
     finally:
         loop.close()
