@@ -61,6 +61,7 @@ class Target(Base):
     check_interval_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
     last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_live_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    is_live: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     consecutive_failures: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     # Mapped to the DB column "metadata" (which is reserved on the SQLAlchemy class).
     metadata_json: Mapped[dict] = mapped_column("metadata", JSON().with_variant(JSONB, "postgresql"), nullable=False, default=dict)

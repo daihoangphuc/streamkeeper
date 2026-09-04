@@ -140,6 +140,16 @@ async def _snapshot(user_id: UUID):
         return (await session.execute(stmt)).all()
 
 
+async def _live_targets_snapshot(user_id: UUID) -> set[UUID]:
+    """Cac target thuoc ve user dang co is_live=True trong bang targets."""
+    async with session_scope() as session:
+        stmt = (
+            select(Target.id)
+            .join(UserTarget, UserTarget.target_id == Target.id)
+            .where(UserTarget.user_id == user_id, Target.is_live.is_(True))
+        )
+        return set((await session.execute(stmt)).scalars().all())
+
 
 async def _deleting_snapshot(user_id: UUID):
     """Recordings currently in 'deleting' state belonging to this user."""
@@ -248,7 +258,13 @@ class SSEBroadcaster:
                         },
                     )
 
-                    new_live: set[UUID] = set()
+                    try:
+                        db_live_targets = await _live_targets_snapshot(user_id)
+                    except Exception as exc:  # noqa: BLE001
+                        log.warning("sse.live_snapshot_failed", user_id=str(user_id), err=str(exc))
+                        db_live_targets = set()
+
+                    new_live: set[UUID] = set(db_live_targets)
                     new_status: dict[UUID, str] = {}
                     transitions: list[dict] = []
                     progress: list[dict] = []

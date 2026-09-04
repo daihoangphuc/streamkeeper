@@ -454,11 +454,15 @@ async def test_recorder_shutdown_full_queue_orphan_recovery(tmp_path: Path, monk
     async with factory() as session:
         rec = await session.get(RecordingSession, session_id)
         assert rec.status == "finalizing"
+        rec.heartbeat_at = datetime.now(UTC) - timedelta(seconds=200)
+        await session.commit()
 
-    # Startup orphan recovery re-enqueues the finalizing session
     enqueue_calls = []
     real_mock_queue = AsyncMock()
-    real_mock_queue.put_unique.side_effect = lambda *args: enqueue_calls.append(args[-1])
+    async def _mock_put(*args):
+        enqueue_calls.append(args[-1])
+        return True
+    real_mock_queue.put_unique.side_effect = _mock_put
     monkeypatch.setattr("apps.worker.queue.finalize_queue", real_mock_queue)
 
     await recorder_main.recover_orphans(settings)

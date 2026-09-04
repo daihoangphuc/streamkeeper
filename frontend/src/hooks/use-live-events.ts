@@ -317,7 +317,7 @@ async function start() {
       const live =
         event.type === "target.went_live"
           ? true
-          : event.type.endsWith("completed")
+          : event.type === "target.went_offline"
             ? false
             : undefined;
       push(event, live);

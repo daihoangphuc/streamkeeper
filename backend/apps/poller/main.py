@@ -69,13 +69,13 @@ async def _flush_checks(results: list[tuple[object, bool]]) -> None:
             await session.execute(
                 update(Target)
                 .where(Target.id.in_(offline_ids))
-                .values(last_checked_at=now, consecutive_failures=0)
+                .values(is_live=False, last_checked_at=now, consecutive_failures=0)
             )
         if live_ids:
             await session.execute(
                 update(Target)
                 .where(Target.id.in_(live_ids))
-                .values(last_checked_at=now, last_live_at=now, consecutive_failures=0)
+                .values(is_live=True, last_checked_at=now, last_live_at=now, consecutive_failures=0)
             )
 
 
@@ -127,7 +127,7 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
         watched = exists().where(UserTarget.target_id == Target.id)
         targets = (
             await session.execute(
-                select(Target).where(Target.status == "active", watched)
+                select(Target).where(Target.status.in_(("active", "paused")), watched)
             )
         ).scalars().all()
         active_ids = set(
@@ -174,7 +174,10 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
                 platform=platform_code, result="live" if status.is_live else "offline"
             ).inc()
             checks.append((target.id, status.is_live))
-            if status.is_live and target.id not in active_ids:
+            # Chi tu dong mo recording session khi target dang "active".
+            # Neu target dang "paused" (nguoi dung tam dung), he thong van theo doi
+            # dung trang thai live thuc te nhung khong tu y mo session ghi hinh.
+            if status.is_live and target.status == "active" and target.id not in active_ids:
                 to_open.append((target.id, status.room_id))
 
     due = [t for t in targets if _is_due(t, now)]

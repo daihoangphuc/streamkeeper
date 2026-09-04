@@ -59,7 +59,8 @@ class TargetOut(BaseModel):
     avatar_url: str | None = None
 
     @classmethod
-    def from_model(cls, target, platform_code: str, is_live: bool = False) -> "TargetOut":
+    def from_model(cls, target, platform_code: str, is_live: bool | None = None) -> "TargetOut":
+        live_flag = bool(getattr(target, "is_live", False)) if is_live is None else bool(is_live)
         return cls(
             id=target.id,
             platform=platform_code,
@@ -69,7 +70,7 @@ class TargetOut(BaseModel):
             check_interval_seconds=target.check_interval_seconds,
             last_checked_at=target.last_checked_at,
             last_live_at=target.last_live_at,
-            is_live=is_live,
+            is_live=live_flag,
             display_name=getattr(target, "display_name", None),
             avatar_url=getattr(target, "avatar_url", None),
         )

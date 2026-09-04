@@ -83,14 +83,20 @@ def _clean_metadata(target: Target) -> dict:
 
 
 async def _live_target_ids(session: AsyncSession) -> set[UUID]:
-    rows = (
+    """Tap hop target_id dang live: co is_live=True trong bang targets HOAC dang co phien ghi hinh hoat dong."""
+    session_target_ids = (
         await session.execute(
             select(RecordingSession.target_id).where(
                 RecordingSession.status.in_(_ACTIVE_SESSION_STATES)
             )
         )
     ).scalars().all()
-    return set(rows)
+    db_live_ids = (
+        await session.execute(
+            select(Target.id).where(Target.is_live.is_(True))
+        )
+    ).scalars().all()
+    return set(session_target_ids) | set(db_live_ids)
 
 
 async def _get_platform(session: AsyncSession, code: str, lang: str) -> Platform:
@@ -313,7 +319,8 @@ async def create_target(
         # Lay avatar that ngay luc them target, dung nguon nhu trang /discovery.
         await _enrich_profile(session, target, platform)
     await session.commit()
-    return TargetOut.from_model(target, platform.code)
+    live_ids = await _live_target_ids(session)
+    return TargetOut.from_model(target, platform.code, target.id in live_ids)
 
 
 @router.post("/{target_id}/refresh-profile", response_model=TargetOut)
@@ -389,7 +396,8 @@ async def update_target(
     if body.check_interval_seconds is not None:
         target.check_interval_seconds = body.check_interval_seconds
     await session.commit()
-    return TargetOut.from_model(target, target.platform.code)
+    live_ids = await _live_target_ids(session)
+    return TargetOut.from_model(target, target.platform.code, target.id in live_ids)
 
 
 @router.delete("/{target_id}", response_model=TargetDeleteOut)
