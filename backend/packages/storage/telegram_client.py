@@ -40,8 +40,8 @@ class TelegramClient:
         self._max_retries = settings.telegram_max_retries
         self._request_timeout = settings.telegram_request_timeout
 
-        # VPS-friendly connection limits
-        limits = httpx.Limits(max_connections=4, max_keepalive_connections=2)
+        # Optimized connection limits for parallel prefetch & export
+        limits = httpx.Limits(max_connections=16, max_keepalive_connections=8)
         self._client = httpx.AsyncClient(timeout=self._request_timeout, limits=limits)
 
         # Rate limiters

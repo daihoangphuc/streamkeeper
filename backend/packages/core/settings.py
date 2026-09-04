@@ -76,9 +76,8 @@ class Settings(BaseSettings):
     # Keep low: each prefetch is an outbound HTTPS transfer on a 1-core box.
     telegram_prefetch_segments: int = 3
     # Export MP4: so segment tai song song tu Telegram truoc khi chay ffmpeg.
-    # stream_file KHONG di qua _wait_for_rate_limit va httpx cho phep 4 ket
-    # noi, nen 3 la muc vua du de bao hoa duong truyen ma khong lam doi CPU.
-    export_prewarm_concurrency: int = 3
+    # Nang len 6 de toi uu hoa toc do tai song song ma khong gay qua tai.
+    export_prewarm_concurrency: int = 6
     # Giu file MP4 da dung lai lau hon: bam Download lan hai la tai ngay.
     export_cache_ttl_seconds: int = 3600
     # Don thu muc scratch mo coi (phien da xong nhung thu muc con sot).

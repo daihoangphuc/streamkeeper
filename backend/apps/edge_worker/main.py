@@ -171,11 +171,31 @@ class EdgeWorkerNode:
             await asyncio.sleep(HEARTBEAT_INTERVAL)
 
     async def claim_and_run_loop(self) -> None:
-        """Periodically polls master API to claim pending recording sessions."""
+        """Periodically polls master API to claim pending recording sessions and export jobs."""
         client = self._get_client()
         while self.is_running:
             available_slots = self.max_slots - len(self.active_jobs)
             if available_slots > 0:
+                # 1. First priority: check for distributed export jobs (fast remuxing)
+                try:
+                    exp_res = await client.post(
+                        "/api/v1/nodes/claim-export-job",
+                        json={"node_name": self.node_name},
+                    )
+                    if exp_res.status_code == 200:
+                        exp_data = exp_res.json()
+                        if exp_data.get("has_job") and "job" in exp_data:
+                            job_info = exp_data["job"]
+                            export_id = f"export-{job_info['job_id']}"
+                            log.info("claimed_export_job", job_id=job_info["job_id"])
+                            task = asyncio.create_task(self.run_export_job(job_info))
+                            self.active_jobs[export_id] = task
+                            task.add_done_callback(lambda t, eid=export_id: self.active_jobs.pop(eid, None))
+                            continue
+                except Exception as exc:
+                    log.debug("claim_export_poll_error", error=str(exc))
+
+                # 2. Second priority: check for pending live recording jobs
                 try:
                     res = await client.post(
                         "/api/v1/nodes/claim-job",
@@ -197,6 +217,99 @@ class EdgeWorkerNode:
                 except Exception as exc:
                     log.warning("claim_job_poll_error", error=str(exc))
             await asyncio.sleep(CLAIM_POLL_INTERVAL)
+
+    async def run_export_job(self, job_data: dict[str, Any]) -> None:
+        """Executes distributed MP4 remuxing on the edge worker node."""
+        job_id = job_data["job_id"]
+        playlist_path = job_data["playlist_url"]
+        if playlist_path.startswith("/"):
+            playlist_url = f"{self.master_url}{playlist_path}"
+        else:
+            playlist_url = playlist_path
+
+        client = self._get_client()
+        log.info("starting_distributed_export_job", job_id=job_id, playlist_url=playlist_url)
+
+        edir = os.path.join(SCRATCH_DIR, f"export-{job_id}")
+        os.makedirs(edir, exist_ok=True)
+        out_mp4 = os.path.join(edir, f"recording-{job_id}.mp4")
+
+        try:
+            # 1. Report initial progress
+            await client.post(
+                "/api/v1/nodes/report-export-progress",
+                json={"job_id": job_id, "percent": 5.0, "phase": "remuxing"},
+            )
+
+            # 2. Run FFmpeg remux directly from playlist
+            cmd = [
+                "ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "warning",
+                "-protocol_whitelist", "file,http,https,tcp,tls,crypto",
+                "-i", playlist_url,
+                "-c:v", "copy",
+                "-c:a", "copy", "-bsf:a", "aac_adtstoasc",
+                "-movflags", "+faststart",
+                "-threads", "0",
+                "-max_muxing_queue_size", "4096",
+                "-f", "mp4",
+                out_mp4,
+            ]
+            proc = await asyncio.create_subprocess_exec(*cmd)
+            await proc.wait()
+
+            if proc.returncode != 0 or not os.path.exists(out_mp4):
+                # Fallback: re-encode audio if copy failed
+                cmd_fallback = [
+                    "ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "warning",
+                    "-protocol_whitelist", "file,http,https,tcp,tls,crypto",
+                    "-i", playlist_url,
+                    "-c:v", "copy",
+                    "-c:a", "aac", "-b:a", "128k",
+                    "-movflags", "+faststart",
+                    "-threads", "0",
+                    "-f", "mp4",
+                    out_mp4,
+                ]
+                proc = await asyncio.create_subprocess_exec(*cmd_fallback)
+                await proc.wait()
+
+            if proc.returncode != 0 or not os.path.exists(out_mp4):
+                raise RuntimeError(f"FFmpeg export exited with code {proc.returncode}")
+
+            file_size = os.path.getsize(out_mp4)
+
+            # 3. Report near-done
+            await client.post(
+                "/api/v1/nodes/report-export-progress",
+                json={"job_id": job_id, "percent": 95.0, "phase": "uploading"},
+            )
+
+            # 4. Upload finished MP4 back to Master
+            log.info("uploading_exported_mp4_to_master", job_id=job_id, size_bytes=file_size)
+            with open(out_mp4, "rb") as fh:
+                res = await client.post(
+                    "/api/v1/nodes/upload-export-file",
+                    data={"job_id": job_id},
+                    files={"file": (f"{job_id}.mp4", fh, "video/mp4")},
+                    timeout=600.0,
+                )
+            if res.status_code != 200:
+                raise RuntimeError(f"Master rejected uploaded export: {res.text}")
+
+            log.info("distributed_export_job_completed", job_id=job_id)
+
+        except Exception as exc:
+            log.error("distributed_export_job_failed", job_id=job_id, error=str(exc))
+            try:
+                await client.post(
+                    "/api/v1/nodes/fail-export-job",
+                    json={"job_id": job_id, "error": str(exc)},
+                )
+            except Exception:
+                pass
+        finally:
+            if os.path.exists(edir):
+                shutil.rmtree(edir, ignore_errors=True)
 
     async def run_recording_job(self, session_data: dict[str, Any]) -> None:
         """Executes the real FFmpeg recording lifecycle for one session."""

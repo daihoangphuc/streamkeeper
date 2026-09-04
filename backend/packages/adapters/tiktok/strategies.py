@@ -169,11 +169,21 @@ def _parse_live_status(payload: dict, fallback_room_id: str | None = None) -> Li
     is_live = status_code == 2
     owner = data.get("owner", {}) or {}
     room_id = str(data.get("id")) if data.get("id") else fallback_room_id
+
+    avatar_url = None
+    avatar_thumb = owner.get("avatar_thumb", {}) or {}
+    if isinstance(avatar_thumb, dict) and avatar_thumb.get("url_list"):
+        avatar_url = avatar_thumb["url_list"][0]
+    elif isinstance(owner.get("avatar_medium"), dict) and owner["avatar_medium"].get("url_list"):
+        avatar_url = owner["avatar_medium"]["url_list"][0]
+
     return LiveStatus(
         is_live=is_live,
         room_id=room_id,
         title=data.get("title") or None,
-        viewer_count=data.get("user_count") or owner.get("follow_info", {}).get("follower_count"),
+        viewer_count=data.get("user_count") or (owner.get("follow_info", {}) or {}).get("follower_count"),
+        display_name=owner.get("nickname") or None,
+        avatar_url=avatar_url,
     )
 
 

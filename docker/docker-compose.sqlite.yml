@@ -106,10 +106,9 @@ services:
       # liet ke o day nen khong bao gio toi duoc container.
       TELEGRAM_MIN_API_INTERVAL: ${TELEGRAM_MIN_API_INTERVAL:-0.05}
       DEFAULT_LANGUAGE: ${DEFAULT_LANGUAGE:-en}
-      # --- Export MP4 ------------------------------------------------------
-      # So segment tai song song ve cache truoc khi remux. 3 la can bang giua
-      # toc do va so ket noi mo cung luc (httpx.Limits max_connections=4).
-      EXPORT_PREWARM_CONCURRENCY: ${EXPORT_PREWARM_CONCURRENCY:-3}
+      # So segment tai song song ve cache truoc khi remux. 6 la muc toi uu giup
+      # tang toc do xuat MP4 gap 2-3 lan ma van an toan cho VPS.
+      EXPORT_PREWARM_CONCURRENCY: ${EXPORT_PREWARM_CONCURRENCY:-6}
       # Giu file mp4 da remux bao lau de bam Download lan hai khong phai cho.
       EXPORT_CACHE_TTL_SECONDS: ${EXPORT_CACHE_TTL_SECONDS:-3600}
       # --- Don thu muc scratch mo coi ---------------------------------------

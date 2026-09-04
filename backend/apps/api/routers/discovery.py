@@ -149,8 +149,8 @@ async def _confirm_live(adapter, suggestions: list, limit: int) -> None:
         return
 
     async def one(item) -> None:
-        # If item was already confirmed live by fast resolver, keep it
-        if item.is_live:
+        # If item was already confirmed live and already has avatar, skip
+        if item.is_live and item.avatar_url:
             return
         try:
             status = await asyncio.wait_for(
@@ -166,6 +166,10 @@ async def _confirm_live(adapter, suggestions: list, limit: int) -> None:
             item.is_live = bool(status.is_live)
             if status.room_id:
                 item.room_id = status.room_id
+            if status.avatar_url and not item.avatar_url:
+                item.avatar_url = status.avatar_url
+            if status.display_name and (not item.display_name or item.display_name == item.username):
+                item.display_name = status.display_name
         except Exception as exc:  # noqa: BLE001 - typeahead must never 500
             log.info("discovery.live_check_failed", username=item.username, err=str(exc))
 

@@ -300,18 +300,28 @@ class TikTokProfileSearch:
                 return []
 
         async def _fetch_profile():
-            if is_exact_handle and not results:
-                try:
-                    return await asyncio.wait_for(self.profile(handle), timeout=2.5)
-                except Exception:
-                    return None
+            if is_exact_handle:
+                needs_avatar = not results or not results[0].avatar_url
+                if needs_avatar:
+                    try:
+                        return await asyncio.wait_for(self.profile(handle), timeout=2.5)
+                    except Exception:
+                        return None
             return None
 
         api_res, profile_res = await asyncio.gather(_fetch_api(), _fetch_profile(), return_exceptions=True)
         if isinstance(api_res, list) and api_res:
             results.extend(api_res)
         if isinstance(profile_res, ProfileSuggestion) and profile_res:
-            results.insert(0, profile_res)
+            if results and results[0].username.lower() == profile_res.username.lower():
+                if not results[0].avatar_url:
+                    results[0].avatar_url = profile_res.avatar_url
+                if not results[0].display_name or results[0].display_name == results[0].username:
+                    results[0].display_name = profile_res.display_name
+                if not results[0].follower_count:
+                    results[0].follower_count = profile_res.follower_count
+            else:
+                results.insert(0, profile_res)
 
         # 2) Fallback to search HTML page only if we still have nothing
         if not results and len(results) < limit:

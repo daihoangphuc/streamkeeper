@@ -48,6 +48,8 @@ class ExportJob:
     # rac chi nhin vao file_path thi thu muc cua mot job DANG CHAY khong
     # he duoc bao ve -- no chi song nho hang rao tuoi 900 giay.
     work_dir: str | None = None
+    playlist_url: str | None = None
+    worker_id: str | None = None
 
 class ExportJobRegistry:
     def __init__(self) -> None:
@@ -77,6 +79,17 @@ class ExportJobRegistry:
 
     def get(self, job_id: str) -> ExportJob | None:
         return self.jobs.get(job_id)
+
+    def get_pending_export(self) -> ExportJob | None:
+        """Trả về export job đang chờ xử lý và chưa có worker nào nhận."""
+        candidates = [
+            j for j in self.jobs.values()
+            if j.state == "queued" and j.playlist_url and not j.worker_id
+        ]
+        if not candidates:
+            return None
+        candidates.sort(key=lambda j: j.sequence)
+        return candidates[0]
 
     def queue_position(self, job_id: str) -> int:
         job = self.get(job_id)

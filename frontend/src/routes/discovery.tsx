@@ -4,6 +4,7 @@ import { CheckCircle2, ExternalLink, Loader2, Plus, Search } from "lucide-react"
 import { toast } from "sonner";
 import { Topbar } from "@/components/app-shell";
 import { LiveBadge, PlatformDot } from "@/components/badges";
+import { TargetAvatar } from "@/components/target-avatar";
 import { LoadError } from "@/components/load-error";
 import { describeApiError } from "@/lib/api-client";
 import { API_LIMITS, type ProfileSearchOut, type ProfileSuggestionOut } from "@/lib/api-types";
@@ -226,24 +227,13 @@ function SuggestionCard({
   return (
     <div className="panel flex flex-col gap-3 p-4 transition hover:border-primary/40">
       <div className="flex items-center gap-3">
-        <div className="relative">
-          {/* avatar_url is nullable in ProfileSuggestionOut — fall back to a monogram. */}
-          {p.avatar_url ? (
-            <img
-              src={p.avatar_url}
-              alt=""
-              loading="lazy"
-              className="h-12 w-12 rounded-full object-cover"
-            />
-          ) : (
-            <div className="grid h-12 w-12 place-items-center rounded-full bg-surface-2 font-mono text-xs uppercase text-muted-foreground">
-              {p.username.slice(0, 2)}
-            </div>
-          )}
-          {p.is_live && (
-            <span className="pulse-live absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-surface bg-live" />
-          )}
-        </div>
+        <TargetAvatar
+          username={p.username}
+          displayName={p.display_name}
+          avatarUrl={p.avatar_url}
+          live={p.is_live}
+          size={48}
+        />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <span className="truncate text-sm font-semibold">{p.display_name ?? p.username}</span>

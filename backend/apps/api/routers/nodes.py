@@ -4,6 +4,9 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+import shutil
+import tempfile
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -14,6 +17,7 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import get_current_user, hash_api_key
+from apps.api.export_jobs import export_jobs
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
 from packages.db.models import RecordingFile, RecordingSession, Target, User, WorkerNode
@@ -71,6 +75,22 @@ class FinishJobRequest(BaseModel):
     thumbnail_key: str | None = None
     format: str = "hls"
     segment_count: int = 0
+
+
+class ExportJobClaimRequest(BaseModel):
+    node_name: str
+
+
+class ExportProgressRequest(BaseModel):
+    job_id: str
+    percent: float = 0.0
+    out_time_seconds: float = 0.0
+    phase: str = "remuxing"
+
+
+class ExportFailRequest(BaseModel):
+    job_id: str
+    error: str = "export failed on edge worker"
 
 
 class NodeResponse(BaseModel):
@@ -418,6 +438,86 @@ async def finish_job(
         db.add(file_rec)
 
     await db.commit()
+    return {"status": "ok"}
+
+
+# Distributed Export Processing Endpoints
+@router.post("/claim-export-job", response_model=dict[str, Any])
+async def claim_export_job(
+    req: ExportJobClaimRequest,
+    db: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Allows an Edge Worker Node to claim an in-flight export remuxing job."""
+    res = await db.execute(select(WorkerNode).where(WorkerNode.node_name == req.node_name))
+    node = res.scalar_one_or_none()
+    if node and node.status in ("paused", "draining", "offline"):
+        return {"has_job": False, "reason": f"node is {node.status}"}
+
+    job = export_jobs.get_pending_export()
+    if not job or not job.playlist_url:
+        return {"has_job": False}
+
+    job.worker_id = req.node_name
+    job.state = "running"
+    job.phase = "remuxing"
+    job.updated_at = time.monotonic()
+    log.info("export.claimed_by_node", job_id=job.job_id, node_name=req.node_name)
+
+    return {
+        "has_job": True,
+        "job": {
+            "job_id": job.job_id,
+            "recording_id": str(job.recording_id),
+            "playlist_url": job.playlist_url,
+            "duration_seconds": job.duration_seconds,
+        },
+    }
+
+
+@router.post("/report-export-progress", response_model=dict[str, Any])
+async def report_export_progress(
+    req: ExportProgressRequest,
+) -> dict[str, Any]:
+    job = export_jobs.get(req.job_id)
+    if job:
+        if req.out_time_seconds > 0:
+            export_jobs.set_progress(req.job_id, req.out_time_seconds)
+        elif req.percent > 0:
+            job.percent = min(max(req.percent, 0.0), 99.9)
+            job.phase = req.phase
+            job.updated_at = time.monotonic()
+    return {"status": "ok"}
+
+
+@router.post("/upload-export-file", response_model=dict[str, Any])
+async def upload_export_file(
+    job_id: str = Form(...),
+    file: UploadFile = File(...),
+) -> dict[str, Any]:
+    """Receives completed remuxed MP4 from an Edge Node."""
+    job = export_jobs.get(job_id)
+    if not job:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+
+    tmp_root = tempfile.gettempdir()
+    tmp_dir = tempfile.mkdtemp(prefix="sk-export-", dir=tmp_root)
+    export_jobs.set_work_dir(job_id, tmp_dir)
+    out_path = os.path.join(tmp_dir, f"recording-{job.recording_id}.mp4")
+
+    with open(out_path, "wb") as fh:
+        shutil.copyfileobj(file.file, fh)
+
+    file_size = os.path.getsize(out_path)
+    export_jobs.set_done(job_id, out_path, file_size)
+    log.info("distributed_export_received", job_id=job_id, size_bytes=file_size)
+    return {"status": "ok", "size_bytes": file_size}
+
+
+@router.post("/fail-export-job", response_model=dict[str, Any])
+async def fail_export_job(
+    req: ExportFailRequest,
+) -> dict[str, Any]:
+    export_jobs.set_failed(req.job_id, req.error)
     return {"status": "ok"}
 
 

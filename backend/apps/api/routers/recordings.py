@@ -100,6 +100,8 @@ def _export_ffmpeg_args(playlist: str, out_path: str, copy_audio: bool = True) -
         "-c:v", "copy",
         *audio_args,
         "-movflags", "+faststart",
+        "-threads", "0",
+        "-max_muxing_queue_size", "4096",
         "-f", "mp4",
         out_path,
     ]
@@ -376,9 +378,24 @@ async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, fil
                 return
             signed = await storage.presign_prefix(storage_key)
             playlist = f"http://127.0.0.1:{get_settings().api_internal_port}{signed}"
-            # Keo truoc moi segment ve cache dia, chay song song. Neu bo qua
-            # buoc nay ffmpeg se tu keo tung cai mot theo thu tu playlist va
-            # do tre mang bi cong don theo so segment.
+
+            # Đăng ký playlist_url để Edge Worker Nodes có thể claim và gánh tải thay Master
+            job = export_jobs.get(job_id)
+            if job:
+                job.playlist_url = signed
+
+            # Chờ tối đa 4 giây để xem có Edge Worker rảnh tay claim job này không
+            for _ in range(8):
+                await asyncio.sleep(0.5)
+                job = export_jobs.get(job_id)
+                if not job or job.state == "failed":
+                    return
+                if job.worker_id:
+                    # Edge Worker đã nhận job! Server chính thoát ra, không tốn CPU/RAM
+                    log.info("export.dispatched_to_edge_node", job_id=job_id, worker_id=job.worker_id)
+                    return
+
+            # Nếu không có Edge Worker nào claim -> Fallback xử lý tại chỗ trên Master Server
             try:
                 from apps.api.routers._telegram_media import warm_export_cache
 

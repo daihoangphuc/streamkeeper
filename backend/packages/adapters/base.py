@@ -38,6 +38,8 @@ class LiveStatus(BaseModel):
     title: str | None = None
     viewer_count: int | None = None
     started_at: datetime | None = None
+    display_name: str | None = None
+    avatar_url: str | None = None
 
 
 class ProfileSuggestion(BaseModel):
