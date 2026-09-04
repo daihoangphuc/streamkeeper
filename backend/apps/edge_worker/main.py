@@ -138,8 +138,17 @@ class EdgeWorkerNode:
                     node_name=self.node_name,
                     hint="WORKER_AUTH_TOKEN does not match EDGE_NODE_AUTH_SECRET or a valid User API Key on Master",
                 )
+            elif res.status_code in (502, 503, 504):
+                log.warning(
+                    "edge_node_register_waiting_for_master",
+                    status_code=res.status_code,
+                    message="Master server is deploying or temporarily unreachable behind reverse proxy",
+                )
             else:
-                log.error("edge_node_register_failed", status_code=res.status_code, body=res.text)
+                # Avoid dumping raw HTML error pages into JSON logs
+                is_html = res.text.strip().startswith("<") or "html" in res.headers.get("content-type", "").lower()
+                detail = f"HTTP {res.status_code} ({res.reason_phrase})" if is_html else res.text[:200]
+                log.error("edge_node_register_failed", status_code=res.status_code, detail=detail)
             return False
         except Exception as exc:
             log.error("edge_node_register_connection_error", error=str(exc))
@@ -468,7 +477,10 @@ class EdgeWorkerNode:
                         thumb_file = os.path.join(sdir, "thumb.jpg")
                         try:
                             t_proc = await asyncio.create_subprocess_exec(
-                                "ffmpeg", "-y", "-i", seg_file, "-ss", "00:00:01", "-frames:v", "1", "-update", "1", "-q:v", "2", thumb_file
+                                "ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "error",
+                                "-i", seg_file, "-ss", "00:00:01", "-frames:v", "1", "-update", "1", "-q:v", "2", thumb_file,
+                                stdout=asyncio.subprocess.DEVNULL,
+                                stderr=asyncio.subprocess.DEVNULL,
                             )
                             await t_proc.wait()
                             if os.path.exists(thumb_file):

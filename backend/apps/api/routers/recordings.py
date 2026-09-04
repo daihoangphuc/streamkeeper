@@ -140,7 +140,6 @@ def _owned_stmt(user: User):
         .where(
             UserTarget.user_id == user.id,
             RecordingFile.state != "deleted",
-            RecordingFile.file_size_bytes > 0,
         )
     )
 
@@ -168,7 +167,7 @@ async def list_recordings(
 ):
     """Loc tu tren BE thay vi chi loc 1 trang o client: q khop storage_key HOAC
     username; date_from/date_to la ngay (YYYY-MM-DD, gioi du lieu UTC)."""
-    stmt = _owned_stmt(user)
+    stmt = _owned_stmt(user).where(RecordingFile.file_size_bytes > 0)
     if target_id is not None:
         stmt = stmt.where(Target.id == target_id)
     if q:
