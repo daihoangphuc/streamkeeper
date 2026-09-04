@@ -383,9 +383,19 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             else:
                 # Khong con segment nao tren dia (moi thu da luu tru xong).
                 # Thieu thumbnail khong duoc phep lam hong ban ghi.
+                # Dict phai co day du cac khoa ma RecordingFile doc o cuoi
+                # luong (resolution, video_codec, audio_codec); thieu khoa o
+                # day thi KeyError ngay truoc khi commit, bay gio every
+                # streaming-upload session deu bi danh dau "failed" thay vi
+                # hoan tat voi metadata rong.
                 log.warning("finalize.no_local_segment_for_probe", session_id=str(session_id))
                 thumb, thumb_key, thumb_type, thumb_ok = ("", "", "", False)
-                probe = {"duration": 0.0, "width": None, "height": None}
+                probe = {
+                    "duration": 0.0,
+                    "resolution": None,
+                    "video_codec": None,
+                    "audio_codec": None,
+                }
 
             if duration <= 0:
                 # Playlist had no usable #EXTINF -- fall back to probing.

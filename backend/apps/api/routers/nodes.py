@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth import get_current_user, hash_api_key
+from apps.api.auth import get_current_user
 from apps.api.export_jobs import export_jobs
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
@@ -118,23 +118,37 @@ class NodeUpdateRequest(BaseModel):
     region: str | None = None
 
 
+_open_registration_warned = False
+
+
 async def _verify_node_auth(token: str | None, db: AsyncSession) -> bool:
+    global _open_registration_warned
     expected = (get_settings().edge_node_auth_secret or "").strip()
     clean_token = (token or "").strip()
 
-    # 1. Matching configured EDGE_NODE_AUTH_SECRET
+    # 1. Matching configured EDGE_NODE_AUTH_SECRET (Khuyen nghi cho production)
     if expected and clean_token and hmac.compare_digest(clean_token, expected):
         return True
 
-    # 2. Matching valid User API Key (e.g. sk_...)
+    # 2. Fallback tuong thich: Matching valid User API Key (e.g. sk_...)
+    # Giup dam bao 100% khong gay loi cho cac edge node dang dung API key
+    # hoac khi nguoi dung cau hinh node bang API key cua tai khoan.
     if clean_token:
+        from apps.api.auth import hash_api_key
         key_hash = hash_api_key(clean_token)
         user_res = await db.execute(select(User.id).where(User.api_key_hash == key_hash))
         if user_res.scalar_one_or_none() is not None:
             return True
 
-    # 3. If no secret configured on master, allow open registration (development / default)
+    # 3. Chua cau hinh secret (dev / lam mau): cho phep dang ky mo, nhung canh
+    # bao roang mot lan de nhac nho cau hinh EDGE_NODE_AUTH_SECRET tren production.
     if not expected:
+        if not _open_registration_warned:
+            log.warning(
+                "node_auth_open_registration",
+                hint="EDGE_NODE_AUTH_SECRET is not set; any node can register and claim jobs. Set it in production.",
+            )
+            _open_registration_warned = True
         return True
 
     return False
@@ -233,13 +247,19 @@ async def heartbeat_node(
     if node.status == "offline":
         node.status = "online"
 
-    # Also touch heartbeat for active sessions on this node
+    # Also touch heartbeat for active sessions on this node. Chi cham nhung
+    # session ma CHINH node nay giu: neu cham moi session id bat ky ma node
+    # gui len thi mot node loi (hoac bi lua) co the giu session cua node khac
+    # song vinh vien va vo hieu hoa co che orphan recovery.
     if req.active_session_ids:
         try:
             valid_uuids = [uuid.UUID(sid) for sid in req.active_session_ids]
             await db.execute(
                 update(RecordingSession)
-                .where(RecordingSession.id.in_(valid_uuids))
+                .where(
+                    RecordingSession.id.in_(valid_uuids),
+                    RecordingSession.worker_id == req.node_name,
+                )
                 .values(heartbeat_at=now)
             )
         except Exception:
@@ -309,14 +329,26 @@ async def claim_job_for_node(
     stream_candidates: list[dict[str, Any]] = []
     if target and target.external_username:
         try:
-            from packages.adapters.tiktok.adapter import TikTokAdapter
             from packages.adapters.base import ResolvedTarget
-            adapter = TikTokAdapter()
+
             resolved = ResolvedTarget(
                 platform_code=target.platform.code if target.platform else "tiktok",
                 external_username=target.external_username,
                 room_id=row.room_external_id,
             )
+            # Tai su dung adapter tu registry dung chung (discovery) thay vi
+            # tao moi TikTokAdapter cho MOI lan claim: moi instance tu khoi
+            # tao httpx pool rieng roi bi vut bo ma khong ai close -> ro ri
+            # socket tren master khi co nhieu edge worker poll lien tuc.
+            adapter = None
+            if target.platform is not None:
+                from apps.api.routers.discovery import get_adapter
+
+                adapter = await get_adapter(db, target.platform)
+            if adapter is None:
+                from packages.adapters.tiktok.adapter import TikTokAdapter
+
+                adapter = TikTokAdapter()
             renditions = await asyncio.wait_for(adapter.get_stream_renditions(resolved), timeout=6.0)
             for r in renditions:
                 stream_candidates.append({
@@ -404,7 +436,9 @@ async def upload_segment(
     import tempfile
     import shutil
     with tempfile.NamedTemporaryFile(delete=False, suffix=".ts") as tmp:
-        shutil.copyfileobj(file.file, tmp)
+        # copyfileobj la IO dong bo: voi segment hang chuc MB, chay truc tiep
+        # tren event loop se chan moi request khac cua API trong suot lan doc.
+        await asyncio.to_thread(shutil.copyfileobj, file.file, tmp)
         tmp_path = tmp.name
 
     try:
@@ -571,8 +605,10 @@ async def upload_export_file(
     export_jobs.set_work_dir(job_id, tmp_dir)
     out_path = os.path.join(tmp_dir, f"recording-{job.recording_id}.mp4")
 
+    # Ghi file MP4 (co the hang GB) bang IO dong se chan event loop cua API:
+    # day xuong thread pool giong nhu upload-segment.
     with open(out_path, "wb") as fh:
-        shutil.copyfileobj(file.file, fh)
+        await asyncio.to_thread(shutil.copyfileobj, file.file, fh)
 
     file_size = os.path.getsize(out_path)
     export_jobs.set_done(job_id, out_path, file_size)

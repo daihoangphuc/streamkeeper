@@ -83,13 +83,28 @@ async def create_user(email: str) -> None:
 
 
 async def purge_recordings() -> None:
-    """Xóa sạch toàn bộ dữ liệu recordings cũ (sessions, files, telegram objects).
-    Giữ nguyên users, platforms, targets."""
+    """Xóa toàn bộ dữ liệu recordings (sessions, files, telegram objects).
+    Giữ nguyên users, platforms, targets.
+
+    Không DELETE thẳng recording_files: row DB xóa xong thì các object thật
+    (segment .ts, manifest, thumbnail trên Telegram/S3/local) không còn ai
+    trỏ tới nữa và rò rỉ vĩnh viễn trên storage. Thay vào đó, flip state sang
+    "deleting" -- đúng contract mà DELETE /recordings/{id} và delete sweeper
+    của unified worker đang dùng -- nên object trên storage cũng được dọn.
+    Cần unified worker đang chạy để hoàn tất việc dọn (nếu chưa có worker,
+    các row ở lại state=deleting và sweeper sẽ xử lý ở lần chạy sau).
+    """
     async with engine.begin() as conn:
-        await conn.execute(sqlalchemy.text("DELETE FROM recording_files;"))
-        await conn.execute(sqlalchemy.text("DELETE FROM recording_sessions;"))
-        await conn.execute(sqlalchemy.text("DELETE FROM telegram_objects;"))
-        print("Successfully purged all recording_files, recording_sessions, and telegram_objects.")
+        await conn.execute(sqlalchemy.text(
+            "UPDATE recording_files SET state = 'deleting', delete_progress_done = 0, delete_error = NULL "
+            "WHERE state != 'deleted'"
+        ))
+        await conn.execute(sqlalchemy.text(
+            "UPDATE recording_sessions SET status = 'failed', phase = 'failed', "
+            "error_message = 'purged by operator', ended_at = CURRENT_TIMESTAMP "
+            "WHERE status IN ('pending', 'claimed', 'recording', 'finalizing')"
+        ))
+        print("Marked all recording files for deletion (worker sweeper will purge storage objects).")
 
 
 async def reset_all() -> None:

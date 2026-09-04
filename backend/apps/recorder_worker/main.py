@@ -721,7 +721,21 @@ async def recover_orphans(settings, running_session_ids: set[uuid.UUID] | None =
         )).scalars().all()
         ids = [row.id for row in rows if row.id not in running_session_ids]
     for session_id in ids:
+        dead_worker_id: str | None = None
+        was_stop_requested = False
+        was_failover_phase = False
         async with session_scope() as session:
+            # Doc nguoi so huu GOC TRUOC khi claim: neu doc sau thi worker_id
+            # da bi ghi đe bang WORKER_ID cua chinh minh va nhanh auto-failover
+            # (worker_id != WORKER_ID) tro thanh dead code -- moi phien edge
+            # worker bi lat se bi danh dau "failed" thay vi duoc ghi lai de
+            # ghi tiep. Dat lai "failover_reassigned" de mot lan lat khong bi
+            # ghi lai vo han neu khong node nao nhan duoc job.
+            prior = await session.get(RecordingSession, session_id)
+            if prior is not None:
+                dead_worker_id = prior.worker_id
+                was_stop_requested = bool(prior.stop_requested)
+                was_failover_phase = prior.phase == "failover_reassigned"
             # Conditional ownership prevents two sweeps from finalizing the
             # same row. A fresh heartbeat makes it invisible to later sweeps.
             claimed = await session.execute(
@@ -757,28 +771,33 @@ async def recover_orphans(settings, running_session_ids: set[uuid.UUID] | None =
             await _enqueue_finalize(settings, session_id)
             orphans_recovered_total.labels(outcome="finalized").inc()
             log.info("orphan.finalized", session_id=str(session_id))
-        else:
+            continue
+        if (
+            dead_worker_id
+            and dead_worker_id != WORKER_ID
+            and not was_stop_requested
+            and not was_failover_phase
+        ):
             # Check if this was a remote Edge Worker session that dropped connection (Auto-Failover)
+            # Re-dispatch to pending ONCE so another healthy node or Master can resume recording
             async with session_scope() as session:
                 sess_row = await session.get(RecordingSession, session_id)
-                if (
-                    sess_row
-                    and sess_row.worker_id
-                    and sess_row.worker_id != WORKER_ID
-                    and not sess_row.stop_requested
-                    and sess_row.phase != "failover_reassigned"
-                ):
-                    # Re-dispatch to pending ONCE so another healthy node or Master can resume recording
+                if sess_row is not None:
                     sess_row.status = "pending"
                     sess_row.worker_id = None
                     sess_row.heartbeat_at = None
                     sess_row.phase = "failover_reassigned"
-                    log.warning("orphan.auto_failover_redispatch", session_id=str(session_id), dead_worker=sess_row.worker_id)
-                    continue
+            orphans_recovered_total.labels(outcome="redispatched").inc()
+            log.warning(
+                "orphan.auto_failover_redispatch",
+                session_id=str(session_id),
+                dead_worker=dead_worker_id,
+            )
+            continue
 
-            await _fail_session(session_id, "orphaned: no local segments after crash")
-            orphans_recovered_total.labels(outcome="failed").inc()
-            log.info("orphan.failed", session_id=str(session_id))
+        await _fail_session(session_id, "orphaned: no local segments after crash")
+        orphans_recovered_total.labels(outcome="failed").inc()
+        log.info("orphan.failed", session_id=str(session_id))
 
 
 async def run() -> None:

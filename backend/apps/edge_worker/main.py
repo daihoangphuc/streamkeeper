@@ -38,6 +38,10 @@ MAX_CONCURRENT_SLOTS = int(os.environ.get("MAX_CONCURRENT_SLOTS", "5"))
 SCRATCH_DIR = os.environ.get("SCRATCH_DIR", "/tmp/streamkeeper-edge")
 HEARTBEAT_INTERVAL = int(os.environ.get("HEARTBEAT_INTERVAL", "10"))
 CLAIM_POLL_INTERVAL = float(os.environ.get("CLAIM_POLL_INTERVAL", "1.5"))
+# URL cua Cloudflare Worker resolver (tuy chon). Phai dat qua env thay vi hardcode
+# mot URL ca nhan: URL ca nan co the bi tat/doi bat ky luc nao lam ca fleet mat
+# duong fallback, va khong the tat rieng tren tung node.
+RESOLVER_URL = os.environ.get("TIKTOK_WORKER_RESOLVER_URL", "").strip()
 
 
 class EdgeWorkerNode:
@@ -394,9 +398,9 @@ class EdgeWorkerNode:
                 except Exception as w_err:
                     log.debug("direct_webcast_info_error", error=str(w_err))
 
-            # C. Cloudflare Worker Edge Resolver fallback
-            if not candidates:
-                resolver_url = f"https://tiktok-resolver.nguyendaihoangphuc24.workers.dev/?username={username}"
+            # C. Cloudflare Worker Edge Resolver fallback (chi khi cau hinh)
+            if not candidates and RESOLVER_URL:
+                resolver_url = f"{RESOLVER_URL.rstrip('/')}/?username={username}"
                 try:
                     res = await client.get(resolver_url, timeout=15.0)
                     if res.status_code == 200:
@@ -543,6 +547,14 @@ class EdgeWorkerNode:
                     if prog_res.status_code in (400, 404) or prog_res.json().get("should_stop"):
                         log.info("stop_signal_received", session_id=session_id)
                         proc.terminate()
+                        # Cho tien trinh tha hat ngay: khong wait thi
+                        # returncode van la None (zombie tren Linux) va phan
+                        # bao cao finish-job ben duoi doc sai trang thai.
+                        try:
+                            await asyncio.wait_for(proc.wait(), timeout=10.0)
+                        except asyncio.TimeoutError:
+                            proc.kill()
+                            await proc.wait()
                         break
                 except Exception as exc:
                     log.warning("report_progress_failed", error=str(exc))
@@ -601,54 +613,69 @@ class EdgeWorkerNode:
             log.info("recording_job_cancelled", session_id=session_id)
             if proc and proc.returncode is None:
                 proc.terminate()
-            remaining_segs = sorted([f for f in os.listdir(sdir) if f.endswith(".ts")]) if os.path.exists(sdir) else []
-            for seg in remaining_segs:
-                if 'uploaded_segments' in locals() and seg not in uploaded_segments:
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=5.0)
+                except Exception:
+                    proc.kill()
                     try:
-                        with open(os.path.join(sdir, seg), "rb") as fh:
-                            await client.post(
-                                "/api/v1/nodes/upload-segment",
-                                data={"session_id": session_id, "filename": seg},
-                                files={"file": (seg, fh, "video/mp2t")},
-                                timeout=30.0,
-                            )
-                        uploaded_segments.add(seg)
+                        await proc.wait()
                     except Exception:
                         pass
 
-            if os.path.exists(out_m3u8):
+            async def _cleanup_and_finish() -> None:
+                remaining_segs = sorted([f for f in os.listdir(sdir) if f.endswith(".ts")]) if os.path.exists(sdir) else []
+                for seg in remaining_segs:
+                    if 'uploaded_segments' in locals() and seg not in uploaded_segments:
+                        try:
+                            with open(os.path.join(sdir, seg), "rb") as fh:
+                                await client.post(
+                                    "/api/v1/nodes/upload-segment",
+                                    data={"session_id": session_id, "filename": seg},
+                                    files={"file": (seg, fh, "video/mp2t")},
+                                    timeout=30.0,
+                                )
+                            uploaded_segments.add(seg)
+                        except Exception:
+                            pass
+
+                if os.path.exists(out_m3u8):
+                    try:
+                        with open(out_m3u8, "r", encoding="utf-8") as fh:
+                            manifest_content = fh.read()
+                        await client.post(
+                            "/api/v1/nodes/upload-manifest",
+                            data={"session_id": session_id, "manifest_content": manifest_content},
+                            timeout=15.0,
+                        )
+                    except Exception:
+                        pass
+
+                has_data = ('uploaded_segments' in locals() and len(uploaded_segments) > 0 and 'total_bytes' in locals() and total_bytes > 0)
                 try:
-                    with open(out_m3u8, "r", encoding="utf-8") as fh:
-                        manifest_content = fh.read()
                     await client.post(
-                        "/api/v1/nodes/upload-manifest",
-                        data={"session_id": session_id, "manifest_content": manifest_content},
+                        "/api/v1/nodes/finish-job",
+                        json={
+                            "session_id": session_id,
+                            "node_name": self.node_name,
+                            "status": "finished" if has_data else "failed",
+                            "file_size_bytes": total_bytes if 'total_bytes' in locals() else 0,
+                            "duration_seconds": recorded_seconds if 'recorded_seconds' in locals() else 0,
+                            "storage_key": f"{session_id}/index.m3u8" if has_data else None,
+                            "thumbnail_key": thumbnail_key if 'thumbnail_key' in locals() else None,
+                            "format": "hls" if has_data else None,
+                            "segment_count": len(uploaded_segments) if 'uploaded_segments' in locals() else 0,
+                            "error_message": None if has_data else "Cancelled before segments captured",
+                        },
                         timeout=15.0,
                     )
-                except Exception:
-                    pass
+                except Exception as f_err:
+                    log.warning("finish_job_report_failed", session_id=session_id, error=str(f_err))
+                shutil.rmtree(sdir, ignore_errors=True)
 
-            has_data = ('uploaded_segments' in locals() and len(uploaded_segments) > 0 and 'total_bytes' in locals() and total_bytes > 0)
             try:
-                await client.post(
-                    "/api/v1/nodes/finish-job",
-                    json={
-                        "session_id": session_id,
-                        "node_name": self.node_name,
-                        "status": "finished" if has_data else "failed",
-                        "file_size_bytes": total_bytes if 'total_bytes' in locals() else 0,
-                        "duration_seconds": recorded_seconds if 'recorded_seconds' in locals() else 0,
-                        "storage_key": f"{session_id}/index.m3u8" if has_data else None,
-                        "thumbnail_key": thumbnail_key if 'thumbnail_key' in locals() else None,
-                        "format": "hls" if has_data else None,
-                        "segment_count": len(uploaded_segments) if 'uploaded_segments' in locals() else 0,
-                        "error_message": None if has_data else "Cancelled before segments captured",
-                    },
-                    timeout=15.0,
-                )
-            except Exception as f_err:
-                log.warning("finish_job_report_failed", session_id=session_id, error=str(f_err))
-            shutil.rmtree(sdir, ignore_errors=True)
+                await asyncio.shield(_cleanup_and_finish())
+            except Exception as c_err:
+                log.warning("cancel_cleanup_failed", session_id=session_id, error=str(c_err))
         except Exception as exc:
             log.error("recording_job_error", session_id=session_id, error=str(exc))
             if proc and proc.returncode is None:

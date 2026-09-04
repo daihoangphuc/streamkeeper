@@ -7,6 +7,8 @@ full deployment).
 """
 from __future__ import annotations
 
+import time
+
 from packages.adapters.base import (
     AdapterError,
     BaseAdapter,
@@ -33,11 +35,36 @@ log = get_logger("tiktok.adapter")
 class TikTokAdapter(BaseAdapter):
     platform_code = "tiktok"
 
+    # TTL cho room_id cache: room id chi dung trong mot phien live; giu mai mot
+    # room cu khien phien sau do resolve tre (room da chet) va cache phinh
+    # khong gioi han theo so target tung xem. 30 phut la du cho mot phien live
+    # dai, va du ngan de room het han khong con anh huong.
+    _ROOM_CACHE_TTL_SECONDS = 1800.0
+    _ROOM_CACHE_MAX_ENTRIES = 1024
+
     def __init__(self) -> None:
         self.settings = get_settings()
         self.client = TikTokClient(self.settings)
         self._breaker = CircuitBreaker(threshold=self.settings.poller_circuit_breaker_threshold)
-        self._room_cache: dict[str, str] = {}
+        self._room_cache: dict[str, tuple[str, float]] = {}
+
+    def _room_cache_get(self, username: str) -> str | None:
+        entry = self._room_cache.get(username)
+        if entry is None:
+            return None
+        room_id, stored_at = entry
+        if time.monotonic() - stored_at > self._ROOM_CACHE_TTL_SECONDS:
+            self._room_cache.pop(username, None)
+            return None
+        return room_id
+
+    def _room_cache_set(self, username: str, room_id: str) -> None:
+        if len(self._room_cache) >= self._ROOM_CACHE_MAX_ENTRIES:
+            # Xoa nhanh nua cu nhat theo thoi diem luu; cache nay chi la
+            # duong tat resolve, khong phai du lieu nghiep vu.
+            for key, _ in sorted(self._room_cache.items(), key=lambda kv: kv[1][1])[: self._ROOM_CACHE_MAX_ENTRIES // 4]:
+                self._room_cache.pop(key, None)
+        self._room_cache[username] = (room_id, time.monotonic())
         # Typeahead search for the Add-a-target form. Isolated in search.py so
         # the (inherently brittle) scraping of TikTok's search/profile surfaces
         # never mixes with the recording-critical live-check path.
@@ -54,8 +81,9 @@ class TikTokAdapter(BaseAdapter):
         for strat in self._strategies:
             try:
                 resolved = await strat.resolve(u)
-                if u in self._room_cache:
-                    resolved.room_id = self._room_cache[u]
+                cached = self._room_cache_get(u)
+                if cached:
+                    resolved.room_id = cached
                 return resolved
             except Exception as exc:  # noqa: BLE001
                 last_error = exc
@@ -65,7 +93,7 @@ class TikTokAdapter(BaseAdapter):
         return ResolvedTarget(
             platform_code="tiktok",
             external_username=u,
-            room_id=self._room_cache.get(u),
+            room_id=self._room_cache_get(u),
         )
 
     async def check_live(self, target: ResolvedTarget) -> LiveStatus:
@@ -78,7 +106,7 @@ class TikTokAdapter(BaseAdapter):
                 status = await strat.live_status(target)
                 self._breaker.record_success(key)
                 if status.is_live and status.room_id:
-                    self._room_cache[key] = status.room_id
+                    self._room_cache_set(key, status.room_id)
                 return status
             except NotImplementedError:
                 continue
@@ -117,8 +145,8 @@ class TikTokAdapter(BaseAdapter):
             log.info("search.failed", query=query, err=str(exc))
             return []
         for item in results:
-            if item.room_id:
-                self._room_cache.setdefault(item.username, item.room_id)
+            if item.room_id and self._room_cache_get(item.username) is None:
+                self._room_cache_set(item.username, item.room_id)
         return results
 
     async def close(self) -> None:
