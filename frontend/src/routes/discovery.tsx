@@ -1,6 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
-import { CheckCircle2, ExternalLink, Loader2, Plus, Search } from "lucide-react";
+import { useEffect, useState } from "react";
+import { CheckCircle2, ExternalLink, Loader2, Plus, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { Topbar } from "@/components/app-shell";
 import { LiveBadge, PlatformDot } from "@/components/badges";
@@ -46,24 +46,33 @@ const SEARCH_LIMIT = API_LIMITS.discoveryLimit.max;
 function Discovery() {
   const tr = useT();
   const [q, setQ] = useState("");
+  const [debouncedQ, setDebouncedQ] = useState("");
   const [platform, setPlatform] = useState("tiktok");
-  // Only a committed search hits the API — not every keystroke.
-  const [submitted, setSubmitted] = useState<{ q: string; platform: string; nonce: number } | null>(
-    null,
-  );
 
   const platformsState = usePlatforms();
   const targetsState = useTargets();
+
+  // Debounce query 250ms de tim kiem realtime tu dong khi nguoi dung go
+  useEffect(() => {
+    const trimmed = q.trim().slice(0, API_LIMITS.discoveryQueryMaxLength);
+    const timer = setTimeout(() => {
+      setDebouncedQ(trimmed);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [q]);
+
+  const activeQuery = debouncedQ.length >= 2 ? debouncedQ : "";
+
   const searchState = useAsyncData<ProfileSearchOut | null>(
     async () =>
-      submitted && submitted.q
+      activeQuery
         ? discoveryRepository.search({
-            q: submitted.q,
-            platform: submitted.platform,
+            q: activeQuery,
+            platform,
             limit: SEARCH_LIMIT,
           })
         : null,
-    [submitted?.q, submitted?.platform, submitted?.nonce],
+    [activeQuery, platform],
   );
 
   const result = searchState.data;
@@ -73,11 +82,7 @@ function Discovery() {
   function runSearch() {
     const trimmed = q.trim().slice(0, API_LIMITS.discoveryQueryMaxLength);
     if (!trimmed) return;
-    setSubmitted({
-      q: trimmed,
-      platform,
-      nonce: Date.now(),
-    });
+    setDebouncedQ(trimmed);
   }
 
   return (
@@ -123,41 +128,65 @@ function Discovery() {
                       if (e.key === "Enter") runSearch();
                     }}
                     placeholder={tr("page.discovery.inputPlaceholder")}
-                    className="h-10 bg-surface pl-9 font-mono"
+                    className="h-10 bg-surface pl-9 pr-9 font-mono"
                     aria-label="Discovery query"
                   />
+                  {searchState.loading ? (
+                    <Loader2 className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-primary" />
+                  ) : q ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQ("");
+                        setDebouncedQ("");
+                      }}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                      aria-label="Clear query"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  ) : null}
                 </div>
                 <Button
                   size="lg"
                   className="h-10 w-full sm:w-auto"
                   onClick={runSearch}
-                  disabled={(searchState.loading && !!submitted) || !q.trim()}
+                  disabled={searchState.loading || !q.trim()}
                 >
-                  {searchState.loading && submitted ? (
+                  {searchState.loading ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : null}
+                  ) : (
+                    <Search className="h-4 w-4" />
+                  )}
                   {tr("page.discovery.search")}
                 </Button>
               </div>
               {result ? (
-                <div className="mt-2 flex items-center justify-end font-mono text-[10px]">
-                  {result.cached ? (
-                    <span className="text-success">✓ {tr("page.discovery.cached")}</span>
-                  ) : null}
-                  {result.supported ? null : (
-                    <span className="text-destructive">
-                      {tr("page.discovery.platformUnsupported")}
-                    </span>
-                  )}
+                <div className="mt-2 flex items-center justify-between font-mono text-[10px]">
+                  <span className="text-muted-foreground">
+                    {result.results?.length ?? 0} kết quả gợi ý
+                  </span>
+                  <div>
+                    {result.cached ? (
+                      <span className="text-success">✓ {tr("page.discovery.cached")}</span>
+                    ) : null}
+                    {result.supported ? null : (
+                      <span className="text-destructive">
+                        {tr("page.discovery.platformUnsupported")}
+                      </span>
+                    )}
+                  </div>
                 </div>
               ) : null}
             </div>
           </div>
         </section>
 
-        {!submitted ? (
+        {!activeQuery ? (
           <div className="panel p-14 text-center text-sm text-muted-foreground">
-            {tr("page.discovery.empty")}
+            {q.trim().length === 1
+              ? "Nhập tối thiểu 2 ký tự để tìm kiếm..."
+              : tr("page.discovery.empty")}
           </div>
         ) : searchState.loading && !result ? (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
@@ -171,18 +200,27 @@ function Discovery() {
           </div>
         ) : !result || !result.results || result.results.length === 0 ? (
           <div className="panel p-14 text-center text-sm text-muted-foreground">
-            {tr("page.discovery.notFound").replace("{q}", submitted.q)}
+            {tr("page.discovery.notFound").replace("{q}", activeQuery)}
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {(result.results ?? []).map((p) => (
-              <SuggestionCard
-                key={`${p.platform}:${p.username}`}
-                suggestion={p}
-                tracked={tracked.has(`${p.platform}:${p.username}`)}
-                onTracked={targetsState.refetch}
-              />
-            ))}
+          <div className="space-y-4">
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span>
+                Tìm thấy{" "}
+                <strong className="text-foreground">{result.results.length}</strong> kết quả
+                cho "{activeQuery}"
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              {(result.results ?? []).map((p) => (
+                <SuggestionCard
+                  key={`${p.platform}:${p.username}`}
+                  suggestion={p}
+                  tracked={tracked.has(`${p.platform}:${p.username}`)}
+                  onTracked={targetsState.refetch}
+                />
+              ))}
+            </div>
           </div>
         )}
       </div>

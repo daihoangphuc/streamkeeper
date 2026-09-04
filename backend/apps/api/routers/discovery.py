@@ -23,7 +23,7 @@ import importlib
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import get_current_user
@@ -32,7 +32,7 @@ from packages.adapters.registry import AdapterRegistry
 from packages.core.i18n import t
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
-from packages.db.models import Platform, User
+from packages.db.models import Platform, Target, User
 from packages.db.session import get_session
 
 router = APIRouter(prefix="/api/v1/discovery", tags=["discovery"])
@@ -244,13 +244,69 @@ async def search_profiles(
         results = await asyncio.shield(task)
     except (TimeoutError, asyncio.TimeoutError):
         log.info("discovery.timeout", platform=platform, query=query)
-        return ProfileSearchOut(query=query, platform=platform, supported=True, results=[])
+        results = []
     except Exception as exc:  # noqa: BLE001 - typeahead must never 500
         log.warning("discovery.failed", platform=platform, query=query, err=str(exc))
-        return ProfileSearchOut(query=query, platform=platform, supported=True, results=[])
+        results = []
     finally:
         if _inflight.get(key) is task and task.done():
             _inflight.pop(key, None)
+
+    # Bổ sung tìm kiếm trong DB targets (khớp tiền tố hoặc chứa từ khóa)
+    try:
+        db_targets = (
+            await session.execute(
+                select(Target)
+                .join(Platform, Target.platform_id == Platform.id)
+                .where(
+                    Platform.code == platform,
+                    or_(
+                        Target.external_username.ilike(f"%{query}%"),
+                        Target.display_name.ilike(f"%{query}%"),
+                    ),
+                )
+                .limit(max_results)
+            )
+        ).scalars().all()
+
+        if db_targets:
+            seen_usernames = {r.username.lower() for r in results}
+            db_items: list[ProfileSuggestionOut] = []
+            for dt in db_targets:
+                u_lower = dt.external_username.lower()
+                if u_lower not in seen_usernames:
+                    seen_usernames.add(u_lower)
+                    db_items.append(
+                        ProfileSuggestionOut(
+                            platform=platform,
+                            username=dt.external_username,
+                            display_name=dt.display_name,
+                            avatar_url=dt.avatar_url,
+                            follower_count=None,
+                            is_live=bool(dt.is_live),
+                            room_id=None,
+                            profile_url=(
+                                f"https://www.tiktok.com/@{dt.external_username}"
+                                if platform == "tiktok"
+                                else None
+                            ),
+                            verified=False,
+                        )
+                    )
+            if db_items:
+                results = db_items + results
+                # Sắp xếp ưu tiên: đang Live -> bắt đầu bằng query -> follower -> tên
+                results.sort(
+                    key=lambda i: (
+                        not i.is_live,
+                        not i.username.lower().startswith(query.lower()),
+                        -(i.follower_count or 0),
+                        i.username.lower(),
+                    )
+                )
+                results = results[:max_results]
+    except Exception as exc:  # noqa: BLE001
+        log.warning("discovery.db_search_failed", err=str(exc))
 
     _cache_put(key, results)
     return ProfileSearchOut(query=query, platform=platform, supported=True, results=results)

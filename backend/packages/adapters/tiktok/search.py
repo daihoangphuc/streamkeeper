@@ -30,6 +30,7 @@ from packages.core.logging import get_logger
 log = get_logger("tiktok.search")
 
 _SEARCH_USER_API = "https://www.tiktok.com/api/search/user/full/"
+_SEARCH_PREVIEW_API = "https://www.tiktok.com/api/search/general/preview/"
 # Trang kết quả tìm kiếm dạng HTML — phục vụ trình duyệt ẩn danh, chứa cùng
 # danh sách user trong JSON nhúng, nên là phương án dự phòng khi API JSON bị chặn.
 _SEARCH_USER_PAGE = "https://www.tiktok.com/search/user"
@@ -309,7 +310,41 @@ class TikTokProfileSearch:
                         return None
             return None
 
-        api_res, profile_res = await asyncio.gather(_fetch_api(), _fetch_profile(), return_exceptions=True)
+        async def _fetch_preview():
+            try:
+                data = await asyncio.wait_for(
+                    self.client.get_json(
+                        _SEARCH_PREVIEW_API,
+                        params={"keyword": handle},
+                        with_cookie=False,
+                    ),
+                    timeout=2.5,
+                )
+                items: list[ProfileSuggestion] = []
+                seen_candidates: set[str] = set()
+                for entry in (data.get("sug_list") or []):
+                    raw_content = (entry.get("content") or "").strip()
+                    if not raw_content:
+                        continue
+                    # Tạo candidate username bỏ khoảng trắng và ký tự đặc biệt
+                    c1 = re.sub(r"[^A-Za-z0-9._]", "", raw_content.replace(" ", "")).lower()
+                    if looks_like_username(c1) and c1 not in seen_candidates:
+                        seen_candidates.add(c1)
+                        items.append(_suggestion(username=c1, display_name=raw_content))
+                    words = raw_content.split()
+                    if len(words) > 1:
+                        c2 = re.sub(r"[^A-Za-z0-9._]", "", words[0]).lower()
+                        if looks_like_username(c2) and c2 not in seen_candidates:
+                            seen_candidates.add(c2)
+                            items.append(_suggestion(username=c2, display_name=raw_content))
+                return items
+            except Exception as exc:  # noqa: BLE001
+                log.info("search.preview_miss", query=handle, err=str(exc))
+                return []
+
+        api_res, profile_res, preview_res = await asyncio.gather(
+            _fetch_api(), _fetch_profile(), _fetch_preview(), return_exceptions=True
+        )
         if isinstance(api_res, list) and api_res:
             results.extend(api_res)
         if isinstance(profile_res, ProfileSuggestion) and profile_res:
@@ -322,6 +357,8 @@ class TikTokProfileSearch:
                     results[0].follower_count = profile_res.follower_count
             else:
                 results.insert(0, profile_res)
+        if isinstance(preview_res, list) and preview_res:
+            results.extend(preview_res)
 
         # 2) Fallback to search HTML page only if we still have nothing
         if not results and len(results) < limit:
