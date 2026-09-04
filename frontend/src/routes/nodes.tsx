@@ -28,6 +28,7 @@ import { useLang } from "@/lib/i18n";
 import { apiKeyStore } from "@/lib/api-key-store";
 import { api, describeApiError } from "@/lib/api-client";
 import { Topbar } from "@/components/app-shell";
+import { KpiCard } from "@/components/kpi-card";
 import { Button } from "@/components/ui/button";
 
 export const Route = createFileRoute("/nodes")({
@@ -184,54 +185,35 @@ function NodesRoute() {
 
       <div className="space-y-6 p-4 sm:p-6">
         {/* Metrics Fleet Overview */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
-            <div className="flex items-center justify-between text-muted-foreground">
-              <span className="text-xs font-semibold uppercase tracking-wider">
-                {lang === "vi" ? "Node Đang Online" : "Online Nodes"}
-              </span>
-              <Server className="h-5 w-5 text-emerald-500" />
-            </div>
-            <div className="mt-2 text-3xl font-extrabold">
-              {onlineNodes.length}{" "}
-              <span className="text-sm font-normal text-muted-foreground">/ {nodes.length}</span>
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
-            <div className="flex items-center justify-between text-muted-foreground">
-              <span className="text-xs font-semibold uppercase tracking-wider">
-                {lang === "vi" ? "Luồng Ghi Đồng Thời" : "Active Stream Slots"}
-              </span>
-              <Activity className="h-5 w-5 text-blue-500" />
-            </div>
-            <div className="mt-2 text-3xl font-extrabold">
-              {activeSlots}{" "}
-              <span className="text-sm font-normal text-muted-foreground">/ {totalSlots}</span>
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
-            <div className="flex items-center justify-between text-muted-foreground">
-              <span className="text-xs font-semibold uppercase tracking-wider">
-                {lang === "vi" ? "Tải CPU Trung Bình" : "Avg Fleet CPU"}
-              </span>
-              <Cpu className="h-5 w-5 text-amber-500" />
-            </div>
-            <div className="mt-2 text-3xl font-extrabold">{avgCpu}%</div>
-          </div>
-
-          <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
-            <div className="flex items-center justify-between text-muted-foreground">
-              <span className="text-xs font-semibold uppercase tracking-wider">
-                {lang === "vi" ? "Khu Vực Phủ Sóng" : "Active Regions"}
-              </span>
-              <Globe className="h-5 w-5 text-purple-500" />
-            </div>
-            <div className="mt-2 text-3xl font-extrabold">
-              {new Set(nodes.map((n) => n.region)).size}
-            </div>
-          </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <KpiCard
+            label={lang === "vi" ? "Node Đang Online" : "Online Nodes"}
+            icon={<Server className="h-4 w-4" />}
+            value={onlineNodes.length}
+            note={`${lang === "vi" ? "trên tổng số" : "out of"} ${nodes.length} nodes`}
+            accent="success"
+          />
+          <KpiCard
+            label={lang === "vi" ? "Luồng Ghi Đồng Thời" : "Active Stream Slots"}
+            icon={<Activity className="h-4 w-4" />}
+            value={activeSlots}
+            note={`${lang === "vi" ? "trên tổng số" : "out of"} ${totalSlots} slots`}
+            accent="record"
+          />
+          <KpiCard
+            label={lang === "vi" ? "Tải CPU Trung Bình" : "Avg Fleet CPU"}
+            icon={<Cpu className="h-4 w-4" />}
+            value={`${avgCpu}%`}
+            note={lang === "vi" ? "toàn bộ node online" : "across active nodes"}
+            accent="warn"
+          />
+          <KpiCard
+            label={lang === "vi" ? "Khu Vực Phủ Sóng" : "Active Regions"}
+            icon={<Globe className="h-4 w-4" />}
+            value={new Set(nodes.map((n) => n.region)).size}
+            note={lang === "vi" ? "khu vực địa lý" : "geographic regions"}
+            accent="signal"
+          />
         </div>
 
         {/* Node Cards List */}

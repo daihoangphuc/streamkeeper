@@ -34,7 +34,7 @@ function Settings() {
     <>
       <Topbar title={tr("page.settings.title")} subtitle={tr("page.settings.subtitle")} />
 
-      <div className="mx-auto max-w-4xl space-y-6 p-6">
+      <div className="mx-auto max-w-4xl space-y-6 p-4 sm:p-6">
         <Section
           eyebrow="auth"
           title={tr("page.settings.apiTitle")}

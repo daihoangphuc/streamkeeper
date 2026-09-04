@@ -284,7 +284,7 @@ function Recordings() {
         }
       />
 
-      <div className="space-y-4 p-6">
+      <div className="space-y-6 p-4 sm:p-6">
         {/* Bo loc: tu khoa · target (server-side) · khoang ngày · số dòng mỗi trang */}
         <section className="panel flex flex-wrap items-end gap-3 p-4">
           <div className="relative min-w-[220px] flex-1">

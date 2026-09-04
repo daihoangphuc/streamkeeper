@@ -90,7 +90,7 @@ function Discovery() {
     <>
       <Topbar title={tr("page.discovery.title")} subtitle={tr("page.discovery.subtitle")} />
 
-      <div className="space-y-6 p-6">
+      <div className="space-y-6 p-4 sm:p-6">
         <section className="panel grid-lines relative overflow-hidden">
           <div className="absolute inset-0 bg-gradient-to-br from-primary/5 via-transparent to-live/5" />
           <div className="relative p-5 sm:p-8">

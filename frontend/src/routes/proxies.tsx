@@ -19,6 +19,7 @@ import { toast } from "sonner";
 import { useLang } from "@/lib/i18n";
 import { api, describeApiError } from "@/lib/api-client";
 import { Topbar } from "@/components/app-shell";
+import { KpiCard } from "@/components/kpi-card";
 import { Button } from "@/components/ui/button";
 
 export const Route = createFileRoute("/proxies")({
@@ -163,71 +164,47 @@ function ProxiesRoute() {
 
       <div className="space-y-6 p-4 sm:p-6">
         {/* Overview Cards */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
-            <div className="flex items-center justify-between text-muted-foreground">
-              <span className="text-xs font-semibold uppercase tracking-wider">
-                {lang === "vi" ? "Tổng Proxy Trong Pool" : "Total Proxies"}
-              </span>
-              <Layers className="h-5 w-5 text-blue-500" />
-            </div>
-            <div className="mt-2 text-3xl font-extrabold">{data?.total_count || 0}</div>
-          </div>
-
-          <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
-            <div className="flex items-center justify-between text-muted-foreground">
-              <span className="text-xs font-semibold uppercase tracking-wider">
-                {lang === "vi" ? "Hoạt Động Tốt" : "Healthy & Available"}
-              </span>
-              <CheckCircle2 className="h-5 w-5 text-emerald-500" />
-            </div>
-            <div className="mt-2 text-3xl font-extrabold text-emerald-500">{healthyCount}</div>
-          </div>
-
-          <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
-            <div className="flex items-center justify-between text-muted-foreground">
-              <span className="text-xs font-semibold uppercase tracking-wider">
-                {lang === "vi" ? "Đang Cooldown (403/429)" : "In Cooldown"}
-              </span>
-              <AlertTriangle className="h-5 w-5 text-amber-500" />
-            </div>
-            <div className="mt-2 text-3xl font-extrabold text-amber-500">{cooldownCount}</div>
-          </div>
-
-          {/* Captcha Solver Card */}
-          <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
-            <div className="flex items-center justify-between text-muted-foreground">
-              <span className="text-xs font-semibold uppercase tracking-wider">
-                {lang === "vi" ? "Captcha Solver" : "Captcha Solver"}
-              </span>
-              <Sparkles className="h-5 w-5 text-purple-500" />
-            </div>
-            <div className="mt-2 flex items-center justify-between">
-              <div>
-                <div className="text-lg font-bold">
-                  {captchaStatus?.status === "active"
-                    ? `${captchaStatus.provider}`
-                    : lang === "vi"
-                      ? "Chưa bật"
-                      : "Inactive"}
-                </div>
-                <div className="text-xs text-muted-foreground">
-                  {captchaStatus?.status === "active"
-                    ? `Balance: $${captchaStatus.balance_usd}`
-                    : lang === "vi"
-                      ? "Cấu hình trong .env"
-                      : "Configure in .env"}
-                </div>
-              </div>
-              <button
-                onClick={() => void refetchCaptcha()}
-                disabled={isTestingCaptcha}
-                className="rounded p-1.5 text-muted-foreground hover:bg-accent"
-              >
-                <RefreshCw className={`h-4 w-4 ${isTestingCaptcha ? "animate-spin" : ""}`} />
-              </button>
-            </div>
-          </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <KpiCard
+            label={lang === "vi" ? "Tổng Proxy Trong Pool" : "Total Proxies"}
+            icon={<Layers className="h-4 w-4" />}
+            value={data?.total_count || 0}
+            note={lang === "vi" ? "proxy trong danh sách" : "configured proxies"}
+            accent="signal"
+          />
+          <KpiCard
+            label={lang === "vi" ? "Hoạt Động Tốt" : "Healthy & Available"}
+            icon={<CheckCircle2 className="h-4 w-4" />}
+            value={healthyCount}
+            note={lang === "vi" ? "sẵn sàng định tuyến" : "ready for scraping"}
+            accent="success"
+          />
+          <KpiCard
+            label={lang === "vi" ? "Đang Cooldown (403/429)" : "In Cooldown"}
+            icon={<AlertTriangle className="h-4 w-4" />}
+            value={cooldownCount}
+            note={lang === "vi" ? "tạm dừng xoay vòng" : "backed off temporarily"}
+            accent="warn"
+          />
+          <KpiCard
+            label={lang === "vi" ? "Captcha Solver" : "Captcha Solver"}
+            icon={<Sparkles className="h-4 w-4" />}
+            value={
+              captchaStatus?.status === "active"
+                ? captchaStatus.provider
+                : lang === "vi"
+                  ? "Chưa bật"
+                  : "Inactive"
+            }
+            note={
+              captchaStatus?.status === "active"
+                ? `Balance: $${captchaStatus.balance_usd}`
+                : lang === "vi"
+                  ? "Cấu hình trong .env"
+                  : "Configure in .env"
+            }
+            accent="primary"
+          />
         </div>
 
         {/* Proxy List Table */}

@@ -386,3 +386,83 @@
 main > * {
   min-width: 0;
 }
+
+/* ------------------------------------------------------------------ *
+ * Unified Typography & Page Layout Tokens (Design System)
+ * Đảm bảo 100% tất cả các trang (hiện tại và trang mới sau này)
+ * luôn đồng bộ tuyệt đối về font chữ, cỡ chữ, line-height và lề padding.
+ * ------------------------------------------------------------------ */
+
+@utility page-container {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem; /* space-y-6 */
+  padding: 1rem;
+  @media (min-width: 640px) {
+    padding: 1.5rem;
+  }
+}
+
+@utility page-header-title {
+  font-size: 1.125rem;
+  line-height: 1.25;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  @media (min-width: 640px) {
+    font-size: 1.25rem;
+  }
+}
+
+@utility page-header-subtitle {
+  font-size: 0.6875rem; /* 11px */
+  color: var(--color-muted-foreground);
+  margin-top: 0.125rem;
+  @media (min-width: 640px) {
+    font-size: 0.75rem; /* 12px */
+  }
+}
+
+@utility section-heading {
+  font-size: 0.9375rem; /* 15px */
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--color-foreground);
+  @media (min-width: 640px) {
+    font-size: 1rem; /* 16px */
+  }
+}
+
+@utility section-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 0.625rem; /* 10px */
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--color-muted-foreground);
+}
+
+@utility metric-label {
+  font-family: var(--font-sans);
+  font-size: 0.6875rem; /* 11px */
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--color-muted-foreground);
+}
+
+@utility metric-value {
+  font-size: 1.5rem; /* 24px */
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em;
+  color: var(--color-foreground);
+  @media (min-width: 640px) {
+    font-size: 1.875rem; /* 30px */
+  }
+}
+
+@utility metric-note {
+  font-size: 0.6875rem; /* 11px */
+  color: var(--color-muted-foreground);
+}
+

@@ -88,7 +88,7 @@ function Webhooks() {
         }
       />
 
-      <div className="space-y-4 p-6">
+      <div className="space-y-6 p-4 sm:p-6">
         <section className="panel overflow-hidden">
           {webhooksState.initialLoading ? (
             <div className="space-y-3 p-5">

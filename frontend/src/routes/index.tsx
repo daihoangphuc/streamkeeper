@@ -103,7 +103,7 @@ function Overview() {
   return (
     <>
       <Topbar
-        title="Overview"
+        title={tr("app.overview")}
         subtitle={state.error ? tr("common.error") : tr("overview.subtitle")}
         actions={
           <>
@@ -118,7 +118,7 @@ function Overview() {
         }
       />
 
-      <div className="space-y-6 p-6">
+      <div className="space-y-6 p-4 sm:p-6">
         {state.error ? (
           <div className="panel">
             <LoadError error={state.error} onRetry={state.refetch} />
