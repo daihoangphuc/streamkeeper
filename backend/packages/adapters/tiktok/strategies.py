@@ -294,6 +294,11 @@ class WebScraperStrategy(BaseStrategy):
         existing_room_id = target.room_id
 
         # 0. Check Cloudflare Worker Edge Resolver first (if configured)
+        #    IMPORTANT: Worker is authoritative only for is_live=True (fast path).
+        #    Worker "offline" can be a false negative (edge location variance,
+        #    DNS propagation, transient network errors), so we MUST fall through
+        #    to the webcast room/info API to confirm offline definitively.
+        worker_room_id: str | None = None
         try:
             worker_data = await self.client.resolve_via_worker(target.external_username)
             if worker_data and "is_live" in worker_data:
@@ -305,10 +310,12 @@ class WebScraperStrategy(BaseStrategy):
                 )
                 title = worker_data.get("title") or None
                 if is_live:
+                    # Worker confirms LIVE -> trust immediately (fast path)
                     return LiveStatus(is_live=True, room_id=room_id or existing_room_id, title=title)
-                # If Cloudflare Worker Edge Resolver explicitly reports creator is NOT live,
-                # authoritative answer is OFFLINE. Never fall through to stale cached roomId!
-                return LiveStatus(is_live=False)
+                # Worker says offline -> remember its room_id if any, but DO NOT
+                # return offline yet. Fall through to webcast API for confirmation.
+                if room_id:
+                    worker_room_id = room_id
         except Exception as exc:  # noqa: BLE001
             log.info(
                 "live.worker_resolver_check_failed",
@@ -316,7 +323,8 @@ class WebScraperStrategy(BaseStrategy):
                 err=str(exc),
             )
 
-        # 1. If we have a cached room_id, check it first
+        # 1. If we have a cached room_id, check it via webcast room/info API
+        #    This is the most reliable source of truth for live status.
         if existing_room_id:
             try:
                 payload = await self.client.get_json(
@@ -327,6 +335,18 @@ class WebScraperStrategy(BaseStrategy):
                     return status
             except Exception as exc:  # noqa: BLE001
                 log.info("live.check_existing_room_failed", room_id=existing_room_id, err=str(exc))
+
+        # 1b. Try worker's room_id if different from existing
+        if worker_room_id and worker_room_id != existing_room_id:
+            try:
+                payload = await self.client.get_json(
+                    _WEBCAST_ROOM_INFO, params={"aid": "1988", "room_id": worker_room_id}
+                )
+                status = _parse_live_status(payload, fallback_room_id=worker_room_id)
+                if status.is_live:
+                    return status
+            except Exception as exc:  # noqa: BLE001
+                log.info("live.check_worker_room_failed", room_id=worker_room_id, err=str(exc))
 
         # 2. If no room_id or existing room has ended, re-resolve for a fresh active live room
         fresh_room_id, _ = await self._resolve_room_id(target.external_username)

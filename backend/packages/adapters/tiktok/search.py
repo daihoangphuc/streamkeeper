@@ -19,6 +19,7 @@ a new adapter, not a change here or in the API/UI.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 
