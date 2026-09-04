@@ -10,13 +10,17 @@ session directory, because a recording is a manifest plus hundreds of segments.
 """
 from __future__ import annotations
 
+import hmac
 import os
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 
+from packages.core.logging import get_logger
 from packages.core.settings import get_settings
 from packages.storage import get_storage
+
+log = get_logger(__name__)
 
 router = APIRouter(prefix="/media", tags=["media"])
 
@@ -53,32 +57,41 @@ def _rewrite_manifest(text: str, exp: str, sig: str) -> str:
 @router.get("/{key:path}", include_in_schema=False)
 async def serve_media(
     key: str,
-    exp: str = Query(...),
-    sig: str = Query(...),
+    exp: str | None = Query(None),
+    sig: str | None = Query(None),
     dl: int = Query(0),
     p: int = Query(0),
+    x_node_auth: str | None = Header(None),
+    node_token: str | None = Query(None),
 ):
     settings = get_settings()
     store = get_storage(settings)
-    # p=1 -> prefix grant (HLS). Otherwise the classic per-file signature.
-    # Both backends sign with the exact same HMAC message (see
-    # packages/storage/signing.py), so a link minted before a backend switch
-    # still verifies.
-    authorized = (
-        store.verify_prefix(key, exp, sig) if p else store.verify(key, exp, sig, bool(dl))
-    )
-    if not authorized:
-        raise HTTPException(status_code=403, detail="invalid or expired link")
+    clean_key = key.lstrip("/")
+
+    token = (x_node_auth or node_token or "").strip()
+    expected_token = (settings.edge_node_auth_secret or "").strip()
+    is_node_authorized = bool(expected_token and token and hmac.compare_digest(token, expected_token))
+
+    if not is_node_authorized:
+        if not exp or not sig:
+            log.warning("media.access_denied_missing_signature", key=clean_key)
+            raise HTTPException(status_code=403, detail="invalid or expired link")
+        authorized = (
+            store.verify_prefix(clean_key, exp, sig) if p else store.verify(clean_key, exp, sig, bool(dl))
+        )
+        if not authorized:
+            log.warning("media.access_denied_invalid_signature", key=clean_key, exp=exp, p=p)
+            raise HTTPException(status_code=403, detail="invalid or expired link")
 
     if not getattr(store, "supports_local_path", True):
         # Telegram backend: nothing is on this disk. The manifest is rebuilt from
         # the database and each segment is streamed through from Telegram, with a
         # bounded LRU disk cache in front of it.
         from apps.api.routers._telegram_media import serve_media_telegram
-        return await serve_media_telegram(store, key, exp, sig, dl, p)
+        return await serve_media_telegram(store, clean_key, exp or "", sig or "", dl, p)
 
     try:
-        path = store.resolve(key)
+        path = store.resolve(clean_key)
     except ValueError:
         raise HTTPException(status_code=400, detail="bad key")
     if not os.path.isfile(path):

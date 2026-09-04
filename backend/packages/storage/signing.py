@@ -41,7 +41,8 @@ class SignedUrlMixin:
     @staticmethod
     def prefix_of(key: str) -> str:
         """Directory part of a storage key, with no leading/trailing slash."""
-        return key.rsplit("/", 1)[0] if "/" in key else ""
+        clean = key.strip("/")
+        return clean.rsplit("/", 1)[0] if "/" in clean else ""
 
     async def presign_prefix(self, key: str, expires_in: int | None = None) -> str:
         """Signed URL for `key` that also authorizes every sibling under its

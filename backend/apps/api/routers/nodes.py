@@ -463,12 +463,16 @@ async def claim_export_job(
     job.updated_at = time.monotonic()
     log.info("export.claimed_by_node", job_id=job.job_id, node_name=req.node_name)
 
+    playlist_url = job.playlist_url
+    if playlist_url.startswith("/media/"):
+        playlist_url = f"/api/v1{playlist_url}"
+
     return {
         "has_job": True,
         "job": {
             "job_id": job.job_id,
             "recording_id": str(job.recording_id),
-            "playlist_url": job.playlist_url,
+            "playlist_url": playlist_url,
             "duration_seconds": job.duration_seconds,
         },
     }

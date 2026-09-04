@@ -222,6 +222,8 @@ class EdgeWorkerNode:
         """Executes distributed MP4 remuxing on the edge worker node."""
         job_id = job_data["job_id"]
         playlist_path = job_data["playlist_url"]
+        if playlist_path.startswith("/media/"):
+            playlist_path = f"/api/v1{playlist_path}"
         if playlist_path.startswith("/"):
             playlist_url = f"{self.master_url}{playlist_path}"
         else:
@@ -242,9 +244,17 @@ class EdgeWorkerNode:
             )
 
             # 2. Run FFmpeg remux directly from playlist
+            headers_str = f"x-node-auth: {self.token}\r\n" if self.token else ""
+            ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+
             cmd = [
                 "ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "warning",
                 "-protocol_whitelist", "file,http,https,tcp,tls,crypto",
+                "-user_agent", ua,
+            ]
+            if headers_str:
+                cmd.extend(["-headers", headers_str])
+            cmd.extend([
                 "-i", playlist_url,
                 "-c:v", "copy",
                 "-c:a", "copy", "-bsf:a", "aac_adtstoasc",
@@ -253,7 +263,7 @@ class EdgeWorkerNode:
                 "-max_muxing_queue_size", "4096",
                 "-f", "mp4",
                 out_mp4,
-            ]
+            ])
             proc = await asyncio.create_subprocess_exec(*cmd)
             await proc.wait()
 
@@ -262,6 +272,11 @@ class EdgeWorkerNode:
                 cmd_fallback = [
                     "ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "warning",
                     "-protocol_whitelist", "file,http,https,tcp,tls,crypto",
+                    "-user_agent", ua,
+                ]
+                if headers_str:
+                    cmd_fallback.extend(["-headers", headers_str])
+                cmd_fallback.extend([
                     "-i", playlist_url,
                     "-c:v", "copy",
                     "-c:a", "aac", "-b:a", "128k",
@@ -269,7 +284,7 @@ class EdgeWorkerNode:
                     "-threads", "0",
                     "-f", "mp4",
                     out_mp4,
-                ]
+                ])
                 proc = await asyncio.create_subprocess_exec(*cmd_fallback)
                 await proc.wait()
 
