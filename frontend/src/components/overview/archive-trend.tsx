@@ -253,7 +253,8 @@ export function ArchiveTrend({ recordings }: { recordings: RecordingOut[] }) {
               <div className="mb-1 font-semibold text-foreground">{tooltip.day.dateStr}</div>
               <div className="space-y-0.5 text-muted-foreground">
                 <div>
-                  Dung lượng: <strong className="text-primary">{fmtBytes(tooltip.day.bytes)}</strong>
+                  Dung lượng:{" "}
+                  <strong className="text-primary">{fmtBytes(tooltip.day.bytes)}</strong>
                 </div>
                 <div>
                   Bản ghi: <strong className="text-signal">{tooltip.day.count}</strong>

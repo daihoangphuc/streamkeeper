@@ -445,6 +445,7 @@ function AddTargetDialog({
   const [error, setError] = useState<unknown>(null);
 
   async function submit() {
+    if (submitting) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -487,7 +488,11 @@ function AddTargetDialog({
         </DialogHeader>
         <div className="rounded-md border border-primary/20 bg-primary/5 p-2.5 text-[11px] text-muted-foreground flex items-center justify-between gap-2">
           <span>Chưa biết username chính xác? Bạn có thể tìm kiếm theo từ khóa.</span>
-          <Link to="/discovery" className="text-primary hover:underline font-medium shrink-0 flex items-center gap-1" onClick={() => setOpen(false)}>
+          <Link
+            to="/discovery"
+            className="text-primary hover:underline font-medium shrink-0 flex items-center gap-1"
+            onClick={() => setOpen(false)}
+          >
             <span>Sang Discovery</span>
             <Compass className="h-3 w-3" />
           </Link>

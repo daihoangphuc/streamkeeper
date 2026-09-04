@@ -12,7 +12,12 @@
  * API tra ve giu DUNG shape cua useAsyncData (data/error/loading/initialLoading/
  * refetch) de route chi doi dong import, khong phai doi toan bo JSX.
  */
-import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import {
+  type QueryClient,
+  useQuery,
+  useQueryClient,
+  type UseQueryResult,
+} from "@tanstack/react-query";
 
 /* ----------------------------- query keys -------------------------------- */
 
@@ -73,8 +78,8 @@ function mapQuery<T>(result: UseQueryResult<T, Error>): AsyncState<T> {
   };
 }
 
-let _globalQueryClient: any = null;
-export function setGlobalQueryClient(qc: any) {
+let _globalQueryClient: QueryClient | null = null;
+export function setGlobalQueryClient(qc: QueryClient) {
   _globalQueryClient = qc;
 }
 
@@ -91,9 +96,8 @@ export function useRepoQuery<T>(key: readonly unknown[], loader: () => Promise<T
   const result = useQuery<T, Error>({
     queryKey: key,
     queryFn: loader,
-    // Tự động thăm dò và làm mới mỗi 3 giây
-    staleTime: 2000,
-    refetchInterval: 3000,
+    // Realtime invalidation được điều phối bởi SSE stream (invalidateLiveQueries)
+    staleTime: 5000,
     retry: 1,
     refetchOnWindowFocus: true,
   });

@@ -51,7 +51,7 @@ export function UploadProgressBar({
           <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
         )}
         <span className={cn(failed && "text-destructive")}>{label}</span>
-        <span className="tabular-nums">{progress.percent.toFixed(0)}%</span>
+        <span className="tabular-nums">{(progress.percent ?? 0).toFixed(0)}%</span>
         {!compact ? (
           <>
             {progress.total > 0 ? (
@@ -105,7 +105,7 @@ export function DeleteProgressBar({
               ? "Đã xoá xong"
               : "Đang xoá trên storage"}
         </span>
-        <span className="tabular-nums">{progress.percent.toFixed(0)}%</span>
+        <span className="tabular-nums">{(progress.percent ?? 0).toFixed(0)}%</span>
         {progress.total > 0 ? (
           <span className="tabular-nums">
             {progress.done}/{progress.total}

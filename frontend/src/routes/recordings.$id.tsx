@@ -65,7 +65,7 @@ function RecordingDetail() {
   const deleteProgress = useDeleteProgress(id);
 
   async function remove() {
-    if (!recording) return;
+    if (!recording || busy !== null) return;
     setBusy("delete");
     setActionError(null);
     try {
@@ -109,7 +109,7 @@ function RecordingDetail() {
    * mac, nen nguoi dung tuong la app treo.
    */
   async function startExport() {
-    if (!recording) return;
+    if (!recording || busy !== null) return;
     setBusy("export");
     setActionError(null);
     try {
@@ -173,10 +173,7 @@ function RecordingDetail() {
   if (state.error || !recording) {
     return (
       <>
-        <Topbar
-          title={tr("page.recording.title")}
-          subtitle="Thông tin bản ghi"
-        />
+        <Topbar title={tr("page.recording.title")} subtitle="Thông tin bản ghi" />
         <div className="p-6">
           <div className="panel">
             <LoadError error={state.error} onRetry={state.refetch} />

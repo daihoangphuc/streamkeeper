@@ -230,6 +230,7 @@ function NewWebhookDialog({ targets, onCreated }: { targets: TargetOut[]; onCrea
   }
 
   async function submit() {
+    if (submitting) return;
     setSubmitting(true);
     setError(null);
     try {

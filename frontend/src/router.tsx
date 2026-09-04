@@ -9,9 +9,8 @@ export const getRouter = () => {
     defaultOptions: {
       queries: {
         refetchOnWindowFocus: true,
-        refetchInterval: 3000,
         retry: 1,
-        staleTime: 2000,
+        staleTime: 5000,
       },
     },
   });

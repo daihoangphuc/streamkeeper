@@ -71,7 +71,8 @@ const content = {
       heartbeatDesc:
         "Mỗi 10 giây, Edge Node gửi nhịp tim báo cáo CPU/RAM và dung lượng đĩa còn trống về Master. Nếu 1 Node bị sập, Master tự động chuyển luồng ghi hình sang Node khác.",
       dockerTitle: "Hướng dẫn chạy thêm 1 Edge Node mới",
-      dockerDesc: "Trên bất kỳ máy chủ Linux/VPS nào khác, bạn chỉ cần tạo file docker-compose.yml với cấu hình sau:",
+      dockerDesc:
+        "Trên bất kỳ máy chủ Linux/VPS nào khác, bạn chỉ cần tạo file docker-compose.yml với cấu hình sau:",
       btnManage: "Quản lý Edge Nodes ngay",
     },
     proxies: {
@@ -81,11 +82,14 @@ const content = {
       whatIsDesc:
         "TikTok áp dụng cơ chế bảo mật rất nghiêm ngặt (WAF & Rate Limiting). Nếu server của bạn kiểm tra live status liên tục bằng 1 địa chỉ IP duy nhất, IP đó sẽ bị dính lỗi HTTP 429 Too Many Requests hoặc bắt giải Captcha.",
       p1Title: "1. Rotating Proxy Pool",
-      p1Desc: "StreamKeeper tự động xoay vòng IP từ danh sách Proxy (HTTP, HTTPS, SOCKS5) cho từng lượt quét polling.",
+      p1Desc:
+        "StreamKeeper tự động xoay vòng IP từ danh sách Proxy (HTTP, HTTPS, SOCKS5) cho từng lượt quét polling.",
       p2Title: "2. Cookie & Mobile Headers",
-      p2Desc: "Hệ thống tự động giả lập User-Agent của ứng dụng TikTok Mobile và Web Player chuẩn để tránh bị phát hiện bot.",
+      p2Desc:
+        "Hệ thống tự động giả lập User-Agent của ứng dụng TikTok Mobile và Web Player chuẩn để tránh bị phát hiện bot.",
       p3Title: "3. Health Check & Quarantine",
-      p3Desc: "Các Proxy bị hỏng hoặc bị TikTok tạm chặn IP sẽ bị đưa vào danh sách cách ly (Quarantine) để tự động phục hồi sau.",
+      p3Desc:
+        "Các Proxy bị hỏng hoặc bị TikTok tạm chặn IP sẽ bị đưa vào danh sách cách ly (Quarantine) để tự động phục hồi sau.",
       formatTitle: "Định dạng Proxy hỗ trợ",
       formatDesc1: "# Định dạng 1: HTTP / HTTPS Proxy có xác thực",
       formatDesc2: "# Định dạng 2: SOCKS5 Proxy",
@@ -112,18 +116,25 @@ const content = {
       desc: "Hiểu rõ mục đích sử dụng & tối ưu hóa quy trình làm việc trên giao diện",
       discoveryTitle: "Trang Discovery (/discovery)",
       discoveryPurpose: "Mục đích: Tìm kiếm & Khám phá",
-      discoveryWhen: "Khi nào nên dùng: Khi bạn chưa có username chính xác, muốn tìm kiếm streamer theo từ khóa (VD: diana, dance, gaming).",
-      discoveryFunc: "Chức năng chính: Tra cứu thông tin profile TikTok, số lượng follower, bio, avatar và kiểm tra xem streamer đó có đang live hay không.",
-      discoveryAction: "Hành động: Bấm nút + Track trên kết quả tìm kiếm để đưa streamer đó vào danh sách theo dõi tự động.",
+      discoveryWhen:
+        "Khi nào nên dùng: Khi bạn chưa có username chính xác, muốn tìm kiếm streamer theo từ khóa (VD: diana, dance, gaming).",
+      discoveryFunc:
+        "Chức năng chính: Tra cứu thông tin profile TikTok, số lượng follower, bio, avatar và kiểm tra xem streamer đó có đang live hay không.",
+      discoveryAction:
+        "Hành động: Bấm nút + Track trên kết quả tìm kiếm để đưa streamer đó vào danh sách theo dõi tự động.",
       discoveryBtn: "Đến trang Discovery",
       targetsTitle: "Trang Targets (/targets)",
       targetsPurpose: "Mục đích: Quản lý & Giám sát Watchlist",
-      targetsWhen: "Khi nào nên dùng: Khi bạn đã có sẵn username chính xác (VD: @loantrinh9) hoặc cần quản lý danh sách kênh đã lưu.",
-      targetsFunc: "Chức năng chính: Xem danh sách các kênh đang theo dõi, trạng thái phát sóng Live/Offline, chất lượng ghi hình (source, 1080p), bật/tắt tạm dừng ghi hình.",
-      targetsAction: "Hành động: Thêm nhanh Target bằng Dialog + Thêm Target hoặc quản lý xóa/tạm dừng các target hiện có.",
+      targetsWhen:
+        "Khi nào nên dùng: Khi bạn đã có sẵn username chính xác (VD: @loantrinh9) hoặc cần quản lý danh sách kênh đã lưu.",
+      targetsFunc:
+        "Chức năng chính: Xem danh sách các kênh đang theo dõi, trạng thái phát sóng Live/Offline, chất lượng ghi hình (source, 1080p), bật/tắt tạm dừng ghi hình.",
+      targetsAction:
+        "Hành động: Thêm nhanh Target bằng Dialog + Thêm Target hoặc quản lý xóa/tạm dừng các target hiện có.",
       targetsBtn: "Đến trang Targets",
       tipTitle: "Mẹo quy trình chuẩn:",
-      tipDesc: "Nếu bạn muốn tìm kênh hot mới ➔ Dùng Discovery. Nếu bạn đã có danh sách ID streamer từ trước ➔ Vào trực tiếp Targets và bấm + Thêm Target để nhập hàng loạt cực nhanh!",
+      tipDesc:
+        "Nếu bạn muốn tìm kênh hot mới ➔ Dùng Discovery. Nếu bạn đã có danh sách ID streamer từ trước ➔ Vào trực tiếp Targets và bấm + Thêm Target để nhập hàng loạt cực nhanh!",
     },
   },
   en: {
@@ -158,7 +169,8 @@ const content = {
       heartbeatDesc:
         "Every 10 seconds, Edge Nodes send CPU, RAM, and disk telemetry to Master. If a node drops offline, Master automatically redirects active streams to healthy nodes.",
       dockerTitle: "Deploying a New Edge Node",
-      dockerDesc: "On any Linux VPS, simply create a docker-compose.yml file with the following configuration:",
+      dockerDesc:
+        "On any Linux VPS, simply create a docker-compose.yml file with the following configuration:",
       btnManage: "Manage Edge Nodes",
     },
     proxies: {
@@ -168,11 +180,14 @@ const content = {
       whatIsDesc:
         "TikTok enforces strict WAF and rate limiting policies. If your server repeatedly checks live statuses from a single datacenter IP, it will encounter HTTP 429 Too Many Requests or Captchas.",
       p1Title: "1. Rotating Proxy Pool",
-      p1Desc: "StreamKeeper automatically rotates through your Proxy list (HTTP, HTTPS, SOCKS5) for each polling cycle.",
+      p1Desc:
+        "StreamKeeper automatically rotates through your Proxy list (HTTP, HTTPS, SOCKS5) for each polling cycle.",
       p2Title: "2. Cookies & Mobile Headers",
-      p2Desc: "Simulates native TikTok Mobile app and Web Player User-Agents to avoid automated bot fingerprinting.",
+      p2Desc:
+        "Simulates native TikTok Mobile app and Web Player User-Agents to avoid automated bot fingerprinting.",
       p3Title: "3. Health Check & Quarantine",
-      p3Desc: "Unhealthy or banned proxies are automatically quarantined and restored once cooldown expires.",
+      p3Desc:
+        "Unhealthy or banned proxies are automatically quarantined and restored once cooldown expires.",
       formatTitle: "Supported Proxy Formats",
       formatDesc1: "# Format 1: Authenticated HTTP / HTTPS Proxy",
       formatDesc2: "# Format 2: SOCKS5 Proxy",
@@ -199,18 +214,25 @@ const content = {
       desc: "Understand the core differences and optimize your day-to-day workflow",
       discoveryTitle: "Discovery Page (/discovery)",
       discoveryPurpose: "Purpose: Exploration & Search",
-      discoveryWhen: "When to use: When you do not know the exact username and want to search creators by keywords (e.g. diana, gaming, dance).",
-      discoveryFunc: "Core features: Inspect TikTok profiles, follower counts, bios, avatars, and live status verification.",
-      discoveryAction: "Action: Click + Track on search results to immediately add the creator to your watchlist.",
+      discoveryWhen:
+        "When to use: When you do not know the exact username and want to search creators by keywords (e.g. diana, gaming, dance).",
+      discoveryFunc:
+        "Core features: Inspect TikTok profiles, follower counts, bios, avatars, and live status verification.",
+      discoveryAction:
+        "Action: Click + Track on search results to immediately add the creator to your watchlist.",
       discoveryBtn: "Go to Discovery",
       targetsTitle: "Targets Page (/targets)",
       targetsPurpose: "Purpose: Watchlist Management & Monitoring",
-      targetsWhen: "When to use: When you already have the exact username (e.g. @loantrinh9) or need to manage saved targets.",
-      targetsFunc: "Core features: View monitored channels, live/offline broadcast states, quality preferences (source, 1080p), and pause/resume controls.",
-      targetsAction: "Action: Quickly add targets via the + Add Target dialog or manage existing entries.",
+      targetsWhen:
+        "When to use: When you already have the exact username (e.g. @loantrinh9) or need to manage saved targets.",
+      targetsFunc:
+        "Core features: View monitored channels, live/offline broadcast states, quality preferences (source, 1080p), and pause/resume controls.",
+      targetsAction:
+        "Action: Quickly add targets via the + Add Target dialog or manage existing entries.",
       targetsBtn: "Go to Targets",
       tipTitle: "Pro Tip:",
-      tipDesc: "Use Discovery to explore trending creators. Use Targets directly with + Add Target to batch-register known creator handles in seconds!",
+      tipDesc:
+        "Use Discovery to explore trending creators. Use Targets directly with + Add Target to batch-register known creator handles in seconds!",
     },
   },
 };
@@ -242,21 +264,27 @@ function GuidePage() {
               <div className="flex items-start gap-3 rounded-lg border border-border/60 bg-surface/50 p-3">
                 <Activity className="h-5 w-5 text-primary shrink-0 mt-0.5" />
                 <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-foreground">{t.feat1Title}</h4>
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-foreground">
+                    {t.feat1Title}
+                  </h4>
                   <p className="text-xs text-muted-foreground">{t.feat1Desc}</p>
                 </div>
               </div>
               <div className="flex items-start gap-3 rounded-lg border border-border/60 bg-surface/50 p-3">
                 <Globe className="h-5 w-5 text-emerald-500 shrink-0 mt-0.5" />
                 <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-foreground">{t.feat2Title}</h4>
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-foreground">
+                    {t.feat2Title}
+                  </h4>
                   <p className="text-xs text-muted-foreground">{t.feat2Desc}</p>
                 </div>
               </div>
               <div className="flex items-start gap-3 rounded-lg border border-border/60 bg-surface/50 p-3">
                 <Cpu className="h-5 w-5 text-purple-500 shrink-0 mt-0.5" />
                 <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-foreground">{t.feat3Title}</h4>
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-foreground">
+                    {t.feat3Title}
+                  </h4>
                   <p className="text-xs text-muted-foreground">{t.feat3Desc}</p>
                 </div>
               </div>
@@ -267,19 +295,31 @@ function GuidePage() {
         {/* Tabs Điều Hướng */}
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4 sm:space-y-6">
           <TabsList className="grid grid-cols-2 sm:grid-cols-4 w-full h-auto p-1 bg-surface border border-border gap-1">
-            <TabsTrigger value="nodes" className="py-2 sm:py-2.5 px-2 text-xs sm:text-sm flex items-center justify-center gap-1.5">
+            <TabsTrigger
+              value="nodes"
+              className="py-2 sm:py-2.5 px-2 text-xs sm:text-sm flex items-center justify-center gap-1.5"
+            >
               <Server className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
               <span className="truncate">{t.tabs.nodes}</span>
             </TabsTrigger>
-            <TabsTrigger value="proxies" className="py-2 sm:py-2.5 px-2 text-xs sm:text-sm flex items-center justify-center gap-1.5">
+            <TabsTrigger
+              value="proxies"
+              className="py-2 sm:py-2.5 px-2 text-xs sm:text-sm flex items-center justify-center gap-1.5"
+            >
               <ShieldCheck className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
               <span className="truncate">{t.tabs.proxies}</span>
             </TabsTrigger>
-            <TabsTrigger value="webhooks" className="py-2 sm:py-2.5 px-2 text-xs sm:text-sm flex items-center justify-center gap-1.5">
+            <TabsTrigger
+              value="webhooks"
+              className="py-2 sm:py-2.5 px-2 text-xs sm:text-sm flex items-center justify-center gap-1.5"
+            >
               <WebhookIcon className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
               <span className="truncate">{t.tabs.webhooks}</span>
             </TabsTrigger>
-            <TabsTrigger value="workflow" className="py-2 sm:py-2.5 px-2 text-xs sm:text-sm flex items-center justify-center gap-1.5">
+            <TabsTrigger
+              value="workflow"
+              className="py-2 sm:py-2.5 px-2 text-xs sm:text-sm flex items-center justify-center gap-1.5"
+            >
               <Compass className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
               <span className="truncate">{t.tabs.workflow}</span>
             </TabsTrigger>
@@ -310,16 +350,22 @@ function GuidePage() {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
                   <div className="rounded-lg border border-border bg-surface/30 p-3 sm:p-4 space-y-2">
                     <h4 className="font-medium text-foreground flex items-center gap-2 text-xs sm:text-sm">
-                      <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" /> {t.nodes.allocTitle}
+                      <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />{" "}
+                      {t.nodes.allocTitle}
                     </h4>
-                    <p className="text-xs text-muted-foreground leading-relaxed">{t.nodes.allocDesc}</p>
+                    <p className="text-xs text-muted-foreground leading-relaxed">
+                      {t.nodes.allocDesc}
+                    </p>
                   </div>
 
                   <div className="rounded-lg border border-border bg-surface/30 p-3 sm:p-4 space-y-2">
                     <h4 className="font-medium text-foreground flex items-center gap-2 text-xs sm:text-sm">
-                      <RefreshCw className="h-4 w-4 text-blue-500 shrink-0" /> {t.nodes.heartbeatTitle}
+                      <RefreshCw className="h-4 w-4 text-blue-500 shrink-0" />{" "}
+                      {t.nodes.heartbeatTitle}
                     </h4>
-                    <p className="text-xs text-muted-foreground leading-relaxed">{t.nodes.heartbeatDesc}</p>
+                    <p className="text-xs text-muted-foreground leading-relaxed">
+                      {t.nodes.heartbeatDesc}
+                    </p>
                   </div>
                 </div>
 
@@ -329,7 +375,7 @@ function GuidePage() {
                   </h3>
                   <p className="text-xs text-muted-foreground">{t.nodes.dockerDesc}</p>
                   <pre className="p-3 sm:p-4 rounded-lg bg-black/90 font-mono text-[11px] sm:text-xs text-emerald-400 overflow-x-auto border border-border leading-relaxed whitespace-pre">
-{`services:
+                    {`services:
   edge-worker:
     image: ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest
     command: python -m apps.edge_worker.main
@@ -373,7 +419,9 @@ function GuidePage() {
                   </div>
                   <div>
                     <CardTitle className="text-lg sm:text-xl">{t.proxies.title}</CardTitle>
-                    <CardDescription className="text-xs sm:text-sm">{t.proxies.desc}</CardDescription>
+                    <CardDescription className="text-xs sm:text-sm">
+                      {t.proxies.desc}
+                    </CardDescription>
                   </div>
                 </div>
               </CardHeader>
@@ -387,17 +435,23 @@ function GuidePage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4">
                   <div className="rounded-lg border border-border bg-surface/30 p-3 sm:p-4 space-y-1 sm:space-y-2">
-                    <h4 className="font-medium text-foreground text-xs uppercase tracking-wider">{t.proxies.p1Title}</h4>
+                    <h4 className="font-medium text-foreground text-xs uppercase tracking-wider">
+                      {t.proxies.p1Title}
+                    </h4>
                     <p className="text-xs text-muted-foreground">{t.proxies.p1Desc}</p>
                   </div>
 
                   <div className="rounded-lg border border-border bg-surface/30 p-3 sm:p-4 space-y-1 sm:space-y-2">
-                    <h4 className="font-medium text-foreground text-xs uppercase tracking-wider">{t.proxies.p2Title}</h4>
+                    <h4 className="font-medium text-foreground text-xs uppercase tracking-wider">
+                      {t.proxies.p2Title}
+                    </h4>
                     <p className="text-xs text-muted-foreground">{t.proxies.p2Desc}</p>
                   </div>
 
                   <div className="rounded-lg border border-border bg-surface/30 p-3 sm:p-4 space-y-1 sm:space-y-2">
-                    <h4 className="font-medium text-foreground text-xs uppercase tracking-wider">{t.proxies.p3Title}</h4>
+                    <h4 className="font-medium text-foreground text-xs uppercase tracking-wider">
+                      {t.proxies.p3Title}
+                    </h4>
                     <p className="text-xs text-muted-foreground">{t.proxies.p3Desc}</p>
                   </div>
                 </div>
@@ -408,7 +462,9 @@ function GuidePage() {
                   </h3>
                   <div className="rounded-lg border border-border bg-surface p-3 sm:p-4 space-y-2 font-mono text-xs overflow-x-auto">
                     <p className="text-muted-foreground">{t.proxies.formatDesc1}</p>
-                    <p className="text-emerald-400 break-all">http://username:password@103.1.2.3:8080</p>
+                    <p className="text-emerald-400 break-all">
+                      http://username:password@103.1.2.3:8080
+                    </p>
                     <p className="text-muted-foreground pt-1">{t.proxies.formatDesc2}</p>
                     <p className="text-emerald-400 break-all">socks5://103.1.2.3:1080</p>
                   </div>
@@ -436,7 +492,9 @@ function GuidePage() {
                   </div>
                   <div>
                     <CardTitle className="text-lg sm:text-xl">{t.webhooks.title}</CardTitle>
-                    <CardDescription className="text-xs sm:text-sm">{t.webhooks.desc}</CardDescription>
+                    <CardDescription className="text-xs sm:text-sm">
+                      {t.webhooks.desc}
+                    </CardDescription>
                   </div>
                 </div>
               </CardHeader>
@@ -452,19 +510,39 @@ function GuidePage() {
                   <h4 className="font-medium text-foreground">{t.webhooks.eventsTitle}</h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
                     <div className="p-3 rounded-lg border border-border bg-surface/40">
-                      <Badge variant="outline" className="mb-1 font-mono text-[10px] text-emerald-500 border-emerald-500/30">live.started</Badge>
+                      <Badge
+                        variant="outline"
+                        className="mb-1 font-mono text-[10px] text-emerald-500 border-emerald-500/30"
+                      >
+                        live.started
+                      </Badge>
                       <p className="text-xs text-muted-foreground">{t.webhooks.evLiveStarted}</p>
                     </div>
                     <div className="p-3 rounded-lg border border-border bg-surface/40">
-                      <Badge variant="outline" className="mb-1 font-mono text-[10px] text-blue-500 border-blue-500/30">recording.completed</Badge>
+                      <Badge
+                        variant="outline"
+                        className="mb-1 font-mono text-[10px] text-blue-500 border-blue-500/30"
+                      >
+                        recording.completed
+                      </Badge>
                       <p className="text-xs text-muted-foreground">{t.webhooks.evRecCompleted}</p>
                     </div>
                     <div className="p-3 rounded-lg border border-border bg-surface/40">
-                      <Badge variant="outline" className="mb-1 font-mono text-[10px] text-amber-500 border-amber-500/30">recording.failed</Badge>
+                      <Badge
+                        variant="outline"
+                        className="mb-1 font-mono text-[10px] text-amber-500 border-amber-500/30"
+                      >
+                        recording.failed
+                      </Badge>
                       <p className="text-xs text-muted-foreground">{t.webhooks.evRecFailed}</p>
                     </div>
                     <div className="p-3 rounded-lg border border-border bg-surface/40">
-                      <Badge variant="outline" className="mb-1 font-mono text-[10px] text-purple-500 border-purple-500/30">target.status_changed</Badge>
+                      <Badge
+                        variant="outline"
+                        className="mb-1 font-mono text-[10px] text-purple-500 border-purple-500/30"
+                      >
+                        target.status_changed
+                      </Badge>
                       <p className="text-xs text-muted-foreground">{t.webhooks.evStatusChanged}</p>
                     </div>
                   </div>
@@ -499,7 +577,9 @@ function GuidePage() {
                   </div>
                   <div>
                     <CardTitle className="text-lg sm:text-xl">{t.workflow.title}</CardTitle>
-                    <CardDescription className="text-xs sm:text-sm">{t.workflow.desc}</CardDescription>
+                    <CardDescription className="text-xs sm:text-sm">
+                      {t.workflow.desc}
+                    </CardDescription>
                   </div>
                 </div>
               </CardHeader>
@@ -511,7 +591,9 @@ function GuidePage() {
                       <Compass className="h-4 w-4 sm:h-5 sm:w-5" />
                       <span>{t.workflow.discoveryTitle}</span>
                     </div>
-                    <Badge variant="secondary" className="font-normal">{t.workflow.discoveryPurpose}</Badge>
+                    <Badge variant="secondary" className="font-normal">
+                      {t.workflow.discoveryPurpose}
+                    </Badge>
                     <ul className="space-y-2 text-xs text-muted-foreground leading-relaxed list-disc list-inside">
                       <li>{t.workflow.discoveryWhen}</li>
                       <li>{t.workflow.discoveryFunc}</li>
@@ -531,7 +613,9 @@ function GuidePage() {
                       <Radio className="h-4 w-4 sm:h-5 sm:w-5" />
                       <span>{t.workflow.targetsTitle}</span>
                     </div>
-                    <Badge variant="secondary" className="font-normal">{t.workflow.targetsPurpose}</Badge>
+                    <Badge variant="secondary" className="font-normal">
+                      {t.workflow.targetsPurpose}
+                    </Badge>
                     <ul className="space-y-2 text-xs text-muted-foreground leading-relaxed list-disc list-inside">
                       <li>{t.workflow.targetsWhen}</li>
                       <li>{t.workflow.targetsFunc}</li>

@@ -48,7 +48,9 @@ export function TrendStat({ label, value, note }: { label: string; value: string
         <div className="font-sans text-[11px] font-semibold uppercase tracking-wider text-muted-foreground truncate">
           {label}
         </div>
-        <div className="mt-1 text-lg font-semibold tabular-nums tracking-tight truncate">{value}</div>
+        <div className="mt-1 text-lg font-semibold tabular-nums tracking-tight truncate">
+          {value}
+        </div>
       </div>
       <div className="mt-1 text-[10px] text-muted-foreground min-h-[15px] truncate leading-tight">
         {note || "\u00A0"}

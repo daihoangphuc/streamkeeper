@@ -153,7 +153,7 @@ export const recordingsRepository = {
           query: { redirect: false },
           suppressUnauthorizedRedirect: true,
         });
-        const url = typeof res.data?.url === "string" ? res.data.url : null;
+        const url = typeof res.data?.url === "string" ? apiUrl(res.data.url) : null;
         thumbnailUrlCache.set(id, url);
         return url;
       } catch {

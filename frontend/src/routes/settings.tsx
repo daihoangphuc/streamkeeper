@@ -1,12 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useState, useSyncExternalStore } from "react";
-import {
-  Key,
-  Loader2,
-  CheckCircle2,
-  AlertTriangle,
-  PlugZap,
-} from "lucide-react";
+import { Key, Loader2, CheckCircle2, AlertTriangle, PlugZap } from "lucide-react";
 import { Topbar } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,7 +9,6 @@ import { apiKeyStore, clearApiKey, maskApiKey, setApiKey } from "@/lib/api-key-s
 import { describeApiError, getApiBaseUrl, isApiBaseUrlConfigured } from "@/lib/api-client";
 import { fetchHealthz, fetchMetrics, fetchReadyz, type ProbeResult } from "@/lib/health-api";
 import { useT } from "@/lib/i18n";
-
 
 export const Route = createFileRoute("/settings")({
   head: () => ({

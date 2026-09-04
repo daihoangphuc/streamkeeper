@@ -26,7 +26,12 @@ const navDefinitions = [
   { to: "/targets", labelVi: "Targets", labelEn: "Targets", icon: Radio },
   { to: "/recordings", labelVi: "Bản ghi", labelEn: "Recordings", icon: Film },
   { to: "/nodes", labelVi: "Edge Nodes", labelEn: "Edge Nodes", icon: Server },
-  { to: "/proxies", labelVi: "Proxies & Anti-Bot", labelEn: "Proxies & Anti-Bot", icon: ShieldCheck },
+  {
+    to: "/proxies",
+    labelVi: "Proxies & Anti-Bot",
+    labelEn: "Proxies & Anti-Bot",
+    icon: ShieldCheck,
+  },
   { to: "/webhooks", labelVi: "Webhooks", labelEn: "Webhooks", icon: Webhook },
   { to: "/guide", labelVi: "Hướng dẫn", labelEn: "User Guide", icon: BookOpen },
   { to: "/settings", labelVi: "Cài đặt", labelEn: "Settings", icon: Settings },
@@ -226,8 +231,14 @@ export function Topbar({
       <div className="flex min-w-0 flex-1 items-center gap-3">
         <MobileNav />
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-lg font-semibold leading-tight tracking-tight sm:text-xl">{title}</h1>
-          {subtitle && <p className="mt-0.5 truncate text-[11px] text-muted-foreground sm:text-xs">{subtitle}</p>}
+          <h1 className="truncate text-lg font-semibold leading-tight tracking-tight sm:text-xl">
+            {title}
+          </h1>
+          {subtitle && (
+            <p className="mt-0.5 truncate text-[11px] text-muted-foreground sm:text-xs">
+              {subtitle}
+            </p>
+          )}
         </div>
       </div>
       <div className="flex w-full shrink-0 items-center justify-end gap-1.5 pt-0.5 sm:gap-2 lg:w-auto lg:pt-0">

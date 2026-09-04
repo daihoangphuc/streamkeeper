@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { CheckCircle2, ExternalLink, Loader2, Plus, Search } from "lucide-react";
 import { toast } from "sonner";
@@ -199,6 +199,7 @@ function SuggestionCard({
   tracked: boolean;
   onTracked: () => void;
 }) {
+  const navigate = useNavigate();
   const [state, setState] = useState<"idle" | "adding" | "added">("idle");
   const [error, setError] = useState<unknown>(null);
   const isTracked = tracked || state === "added";
@@ -213,7 +214,7 @@ function SuggestionCard({
         action: {
           label: "Xem Targets →",
           onClick: () => {
-            window.location.href = "/targets";
+            void navigate({ to: "/targets" });
           },
         },
       });

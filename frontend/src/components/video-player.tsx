@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { api, describeApiError } from "@/lib/api-client";
+import { api, apiUrl, describeApiError } from "@/lib/api-client";
 
 type PlaybackSource = { url: string; format: string };
 
@@ -45,7 +45,7 @@ export function RecordingPlayer({
         const res = await api.get<PlaybackSource>(`/api/v1/recordings/${recordingId}/playback`);
         if (cancelled) return;
         if (!res.data?.url) throw new Error("backend khong tra ve url");
-        setSource({ url: res.data.url, format: res.data.format ?? "mp4" });
+        setSource({ url: apiUrl(res.data.url), format: res.data.format ?? "mp4" });
       } catch (err) {
         if (cancelled) return;
         const described = describeApiError(err);
@@ -65,50 +65,49 @@ export function RecordingPlayer({
     const video = videoRef.current;
     if (!video || !source) return;
 
-    const isHls = source.format === "hls" || source.url.includes(".m3u8");
-    if (!isHls) {
-      video.src = source.url;
-      return;
-    }
-
-    // Safari/iOS phat HLS natively, khong can them thu vien.
-    if (video.canPlayType("application/vnd.apple.mpegurl")) {
-      video.src = source.url;
-      return;
-    }
-
     let destroyed = false;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let hls: any = null;
 
-    void (async () => {
-      try {
-        const mod = await import("hls.js");
-        const Hls = mod.default;
-        if (destroyed) return;
-        if (!Hls.isSupported()) {
-          setError("Trinh duyet nay khong ho tro phat HLS.");
-          return;
+    const isHls = source.format === "hls" || source.url.includes(".m3u8");
+    if (!isHls || video.canPlayType("application/vnd.apple.mpegurl")) {
+      // Phat truc tiep MP4 hoac Safari/iOS native HLS
+      video.src = source.url;
+    } else {
+      void (async () => {
+        try {
+          const mod = await import("hls.js");
+          const Hls = mod.default;
+          if (destroyed) return;
+          if (!Hls.isSupported()) {
+            setError("Trinh duyet nay khong ho tro phat HLS.");
+            return;
+          }
+          hls = new Hls({
+            // Segment nam tren Telegram, doi lau hon mac dinh mot chut.
+            manifestLoadingTimeOut: 20_000,
+            fragLoadingTimeOut: 60_000,
+            maxBufferLength: 30,
+          });
+          hls.on(Hls.Events.ERROR, (_evt: unknown, data: { fatal?: boolean; details?: string }) => {
+            if (data?.fatal) setError(`Loi phat HLS: ${data.details ?? "unknown"}`);
+          });
+          hls.loadSource(source.url);
+          hls.attachMedia(video);
+        } catch {
+          if (!destroyed) setError("Khong nap duoc hls.js (chay `npm install` sau khi cap nhat).");
         }
-        hls = new Hls({
-          // Segment nam tren Telegram, doi lau hon mac dinh mot chut.
-          manifestLoadingTimeOut: 20_000,
-          fragLoadingTimeOut: 60_000,
-          maxBufferLength: 30,
-        });
-        hls.on(Hls.Events.ERROR, (_evt: unknown, data: { fatal?: boolean; details?: string }) => {
-          if (data?.fatal) setError(`Loi phat HLS: ${data.details ?? "unknown"}`);
-        });
-        hls.loadSource(source.url);
-        hls.attachMedia(video);
-      } catch {
-        if (!destroyed) setError("Khong nap duoc hls.js (chay `npm install` sau khi cap nhat).");
-      }
-    })();
+      })();
+    }
 
     return () => {
       destroyed = true;
-      if (hls) hls.destroy();
+      if (hls) {
+        hls.destroy();
+      }
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
     };
   }, [source]);
 

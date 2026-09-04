@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  Link,
   Outlet,
   createRootRouteWithContext,
   redirect,
@@ -28,12 +29,12 @@ function NotFoundComponent() {
         <p className="mt-2 text-sm text-muted-foreground">
           This route doesn't exist on the console.
         </p>
-        <a
-          href="/"
+        <Link
+          to="/"
           className="mt-6 inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:brightness-110"
         >
           Return to overview
-        </a>
+        </Link>
       </div>
     </div>
   );
@@ -60,12 +61,12 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
           >
             Retry
           </button>
-          <a
-            href="/"
+          <Link
+            to="/"
             className="inline-flex items-center justify-center rounded-md border border-border bg-surface px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent"
           >
             Overview
-          </a>
+          </Link>
         </div>
       </div>
     </div>

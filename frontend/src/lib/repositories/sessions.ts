@@ -35,7 +35,9 @@ export const sessionsRepository = {
       chunks.push(uniqueIds.slice(i, i + chunkSize));
     }
     const results = await Promise.allSettled(
-      chunks.map((chunk) => api.get<SessionOut[]>(`/api/v1/sessions?ids=${encodeURIComponent(chunk.join(","))}`)),
+      chunks.map((chunk) =>
+        api.get<SessionOut[]>(`/api/v1/sessions?ids=${encodeURIComponent(chunk.join(","))}`),
+      ),
     );
     return results.flatMap((r) => (r.status === "fulfilled" ? r.value.data : []));
   },

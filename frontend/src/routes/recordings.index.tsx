@@ -138,6 +138,16 @@ function Recordings() {
   const [offset, setOffset] = useState(0);
   const [view, setView] = useState<"grid" | "list">("grid");
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+
+  // Debounce tìm kiếm 300ms tránh spam API và race condition
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(query);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+
   const [targetId, setTargetId] = useState<string | null>(null);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -145,7 +155,7 @@ function Recordings() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
-  const state = useRecordingsPage({ limit, offset, targetId, q: query, from, to });
+  const state = useRecordingsPage({ limit, offset, targetId, q: debouncedQuery, from, to });
   const deleteProgress = useDeleteProgressMap();
 
   const rows = state.data?.rows ?? [];
@@ -157,7 +167,7 @@ function Recordings() {
   useEffect(() => {
     setOffset(0);
     setSelected(new Set());
-  }, [limit, targetId, query, from, to]);
+  }, [limit, targetId, debouncedQuery, from, to]);
 
   // Filter q/ngay da lam o BE (list loader) — FE khong con loc lai 1 trang.
   const filtered = rows;

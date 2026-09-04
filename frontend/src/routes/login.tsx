@@ -54,6 +54,7 @@ function Login() {
 
   async function submit(e?: React.FormEvent) {
     e?.preventDefault();
+    if (submitting) return;
     const value = key.trim();
     if (!value) return;
     setSubmitting(true);

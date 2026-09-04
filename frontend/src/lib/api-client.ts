@@ -35,7 +35,9 @@ export function getApiBaseUrl(): string {
 
 export function isApiBaseUrlConfigured(): boolean {
   const raw = import.meta.env.VITE_API_BASE_URL as string | undefined;
-  return !!raw && raw.trim() !== "";
+  // Trong production (chạy sau Caddy reverse proxy cùng origin), URL tương đối là mặc định hợp lệ.
+  if (import.meta.env.PROD) return true;
+  return raw !== undefined && raw.trim() !== "";
 }
 
 /* -------------------------------------------------------------------------- */
