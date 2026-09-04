@@ -352,8 +352,6 @@ async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, fil
     tmp_dir = None
     success = False
     try:
-        export_jobs.set_running(job_id)
-
         # 3. Kiểm tra đĩa
         tmp_root = tempfile.gettempdir()
         try:
@@ -383,19 +381,22 @@ async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, fil
             job = export_jobs.get(job_id)
             if job:
                 job.playlist_url = signed
+                job.phase = "waiting_worker"
 
-            # Chờ tối đa 4 giây để xem có Edge Worker rảnh tay claim job này không
-            for _ in range(8):
+            # Chờ tối đa 8 giây để xem có Edge Worker rảnh tay claim job này không
+            for _ in range(16):
                 await asyncio.sleep(0.5)
                 job = export_jobs.get(job_id)
                 if not job or job.state == "failed":
                     return
                 if job.worker_id:
-                    # Edge Worker đã nhận job! Server chính thoát ra, không tốn CPU/RAM
+                    # Edge Worker đã nhận job! Server chính giải phóng slot và không tốn CPU/RAM
                     log.info("export.dispatched_to_edge_node", job_id=job_id, worker_id=job.worker_id)
                     return
 
             # Nếu không có Edge Worker nào claim -> Fallback xử lý tại chỗ trên Master Server
+            export_jobs.set_running(job_id)
+            log.info("export.fallback_local_processing", job_id=job_id)
             try:
                 from apps.api.routers._telegram_media import warm_export_cache
 

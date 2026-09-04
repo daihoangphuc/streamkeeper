@@ -37,7 +37,7 @@ NODE_REGION = os.environ.get("NODE_REGION", "default")
 MAX_CONCURRENT_SLOTS = int(os.environ.get("MAX_CONCURRENT_SLOTS", "5"))
 SCRATCH_DIR = os.environ.get("SCRATCH_DIR", "/tmp/streamkeeper-edge")
 HEARTBEAT_INTERVAL = int(os.environ.get("HEARTBEAT_INTERVAL", "10"))
-CLAIM_POLL_INTERVAL = float(os.environ.get("CLAIM_POLL_INTERVAL", "3.0"))
+CLAIM_POLL_INTERVAL = float(os.environ.get("CLAIM_POLL_INTERVAL", "1.5"))
 
 
 class EdgeWorkerNode:

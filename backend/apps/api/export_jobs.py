@@ -84,7 +84,7 @@ class ExportJobRegistry:
         """Trả về export job đang chờ xử lý và chưa có worker nào nhận."""
         candidates = [
             j for j in self.jobs.values()
-            if j.state == "queued" and j.playlist_url and not j.worker_id
+            if j.playlist_url and not j.worker_id and j.state in ("queued", "running") and j.phase not in ("remuxing", "done", "failed")
         ]
         if not candidates:
             return None
