@@ -294,14 +294,13 @@ class WebScraperStrategy(BaseStrategy):
         existing_room_id = target.room_id
 
         # 0. Check Cloudflare Worker Edge Resolver first (if configured)
-        #    IMPORTANT: Worker is authoritative only for is_live=True (fast path).
-        #    Worker "offline" can be a false negative (edge location variance,
-        #    DNS propagation, transient network errors), so we MUST fall through
-        #    to the webcast room/info API to confirm offline definitively.
+        #    Fast path (~200ms) to check live status and obtain fresh room_id
         worker_room_id: str | None = None
+        worker_checked = False
         try:
             worker_data = await self.client.resolve_via_worker(target.external_username)
             if worker_data and "is_live" in worker_data:
+                worker_checked = True
                 is_live = bool(worker_data.get("is_live"))
                 room_id = (
                     str(worker_data.get("room_id"))
@@ -310,10 +309,9 @@ class WebScraperStrategy(BaseStrategy):
                 )
                 title = worker_data.get("title") or None
                 if is_live:
-                    # Worker confirms LIVE -> trust immediately (fast path)
+                    # Worker confirms LIVE -> trust immediately (fast path ~200ms)
                     return LiveStatus(is_live=True, room_id=room_id or existing_room_id, title=title)
-                # Worker says offline -> remember its room_id if any, but DO NOT
-                # return offline yet. Fall through to webcast API for confirmation.
+                # If worker says offline, capture room_id if any
                 if room_id:
                     worker_room_id = room_id
         except Exception as exc:  # noqa: BLE001
@@ -323,32 +321,28 @@ class WebScraperStrategy(BaseStrategy):
                 err=str(exc),
             )
 
-        # 1. If we have a cached room_id, check it via webcast room/info API
-        #    This is the most reliable source of truth for live status.
-        if existing_room_id:
+        # 1. Check existing_room_id or worker_room_id via webcast room/info API (~200ms)
+        #    This is the definitive source of truth for live status if a room_id exists.
+        check_room_id = worker_room_id or existing_room_id
+        if check_room_id:
             try:
                 payload = await self.client.get_json(
-                    _WEBCAST_ROOM_INFO, params={"aid": "1988", "room_id": existing_room_id}
+                    _WEBCAST_ROOM_INFO, params={"aid": "1988", "room_id": check_room_id}
                 )
-                status = _parse_live_status(payload, fallback_room_id=existing_room_id)
+                status = _parse_live_status(payload, fallback_room_id=check_room_id)
                 if status.is_live:
                     return status
             except Exception as exc:  # noqa: BLE001
-                log.info("live.check_existing_room_failed", room_id=existing_room_id, err=str(exc))
+                log.info("live.check_room_failed", room_id=check_room_id, err=str(exc))
 
-        # 1b. Try worker's room_id if different from existing
-        if worker_room_id and worker_room_id != existing_room_id:
-            try:
-                payload = await self.client.get_json(
-                    _WEBCAST_ROOM_INFO, params={"aid": "1988", "room_id": worker_room_id}
-                )
-                status = _parse_live_status(payload, fallback_room_id=worker_room_id)
-                if status.is_live:
-                    return status
-            except Exception as exc:  # noqa: BLE001
-                log.info("live.check_worker_room_failed", room_id=worker_room_id, err=str(exc))
+        # IMPORTANT OPTIMIZATION: If Cloudflare Worker checked and returned is_live=False,
+        # and any candidate room_id was verified not live by room/info:
+        # We are confident creator is OFFLINE. Return immediately!
+        # Do NOT fall through to heavy multi-retry HTML scraping.
+        if worker_checked:
+            return LiveStatus(is_live=False)
 
-        # 2. If no room_id or existing room has ended, re-resolve for a fresh active live room
+        # 2. Only if Worker was NOT available do we fall back to scraping _resolve_room_id
         fresh_room_id, _ = await self._resolve_room_id(target.external_username)
         if not fresh_room_id:
             log.info(

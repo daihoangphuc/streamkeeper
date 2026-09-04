@@ -31,7 +31,7 @@ log = get_logger("edge_worker")
 
 # Configuration from Environment Variables
 MASTER_API_URL = os.environ.get("MASTER_API_URL", "http://localhost:9000").rstrip("/")
-WORKER_AUTH_TOKEN = os.environ.get("WORKER_AUTH_TOKEN", "")
+WORKER_AUTH_TOKEN = os.environ.get("WORKER_AUTH_TOKEN", "").strip()
 NODE_NAME = os.environ.get("NODE_NAME") or f"edge-{socket.gethostname()}-{uuid.uuid4().hex[:6]}"
 NODE_REGION = os.environ.get("NODE_REGION", "default")
 MAX_CONCURRENT_SLOTS = int(os.environ.get("MAX_CONCURRENT_SLOTS", "5"))
@@ -132,7 +132,14 @@ class EdgeWorkerNode:
             if res.status_code == 200:
                 log.info("edge_node_registered_success", node_name=self.node_name, master=self.master_url)
                 return True
-            log.error("edge_node_register_failed", status_code=res.status_code, body=res.text)
+            if res.status_code == 401:
+                log.error(
+                    "edge_node_auth_unauthorized",
+                    node_name=self.node_name,
+                    hint="WORKER_AUTH_TOKEN does not match EDGE_NODE_AUTH_SECRET or a valid User API Key on Master",
+                )
+            else:
+                log.error("edge_node_register_failed", status_code=res.status_code, body=res.text)
             return False
         except Exception as exc:
             log.error("edge_node_register_connection_error", error=str(exc))

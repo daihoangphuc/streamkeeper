@@ -279,17 +279,20 @@ class TikTokProfileSearch:
         # 1) Search in parallel: Broad search API + Profile lookup if needed
         async def _fetch_api():
             try:
-                payload = await self.client.get_json(
-                    _SEARCH_USER_API,
-                    params={
-                        "aid": "1988",
-                        "app_language": "en",
-                        "device_platform": "web_pc",
-                        "from_page": "search",
-                        "keyword": handle,
-                        "cursor": "0",
-                        "count": str(max(limit, 10)),
-                    },
+                payload = await asyncio.wait_for(
+                    self.client.get_json(
+                        _SEARCH_USER_API,
+                        params={
+                            "aid": "1988",
+                            "app_language": "en",
+                            "device_platform": "web_pc",
+                            "from_page": "search",
+                            "keyword": handle,
+                            "cursor": "0",
+                            "count": str(max(limit, 10)),
+                        },
+                    ),
+                    timeout=2.5,
                 )
                 return _parse_search_payload(payload, limit)
             except Exception as exc:  # noqa: BLE001
@@ -298,7 +301,10 @@ class TikTokProfileSearch:
 
         async def _fetch_profile():
             if is_exact_handle and not results:
-                return await self.profile(handle)
+                try:
+                    return await asyncio.wait_for(self.profile(handle), timeout=2.5)
+                except Exception:
+                    return None
             return None
 
         api_res, profile_res = await asyncio.gather(_fetch_api(), _fetch_profile(), return_exceptions=True)
@@ -310,7 +316,10 @@ class TikTokProfileSearch:
         # 2) Fallback to search HTML page only if we still have nothing
         if not results and len(results) < limit:
             try:
-                html = await self.client.get_text(_SEARCH_USER_PAGE, params={"q": handle})
+                html = await asyncio.wait_for(
+                    self.client.get_text(_SEARCH_USER_PAGE, params={"q": handle}),
+                    timeout=2.5,
+                )
                 results.extend(_parse_search_html(html, limit - len(results)))
             except Exception as exc:  # noqa: BLE001 - best effort by design
                 log.info("search.page_miss", query=handle, err=str(exc))

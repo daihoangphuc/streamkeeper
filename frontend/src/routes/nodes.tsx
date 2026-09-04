@@ -19,8 +19,10 @@ import {
   Edit2,
   Check,
   X,
+  Eye,
+  EyeOff,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { toast } from "sonner";
 
 import { useLang } from "@/lib/i18n";
@@ -58,6 +60,31 @@ function NodesRoute() {
   const [editingSlotsNodeId, setEditingSlotsNodeId] = useState<string | null>(null);
   const [tempSlotsValue, setTempSlotsValue] = useState<number>(10);
   const [workerAuthToken, setWorkerAuthToken] = useState("");
+  const [showPlainToken, setShowPlainToken] = useState(false);
+
+  const { data: authSecretData } = useQuery<{ auth_token: string; is_configured: boolean }>({
+    queryKey: ["node-auth-secret"],
+    queryFn: async () => {
+      const apiKey = apiKeyStore.getSnapshot();
+      const res = await fetch("/api/v1/nodes/auth-secret", {
+        headers: { Authorization: `Bearer ${apiKey}` },
+      });
+      if (!res.ok) return { auth_token: "", is_configured: false };
+      return res.json();
+    },
+    staleTime: 60000,
+  });
+
+  useEffect(() => {
+    if (authSecretData?.auth_token) {
+      setWorkerAuthToken(authSecretData.auth_token);
+    } else if (!workerAuthToken) {
+      const userApiKey = apiKeyStore.getSnapshot();
+      if (userApiKey) {
+        setWorkerAuthToken(userApiKey);
+      }
+    }
+  }, [authSecretData]);
 
   const { data: nodes = [], isLoading, refetch, isFetching } = useQuery<WorkerNode[]>({
     queryKey: ["worker-nodes"],
@@ -505,23 +532,33 @@ function NodesRoute() {
 
                   {/* Auth Token Input */}
                   <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 space-y-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center justify-between">
                       <span className="text-xs font-semibold text-amber-400">
-                        🔑 {lang === "vi" ? "WORKER_AUTH_TOKEN (Bắt buộc cho Production)" : "WORKER_AUTH_TOKEN (Required for Production)"}
+                        🔑 {lang === "vi" ? "WORKER_AUTH_TOKEN (Đã tự động điền)" : "WORKER_AUTH_TOKEN (Auto-detected)"}
                       </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowPlainToken(!showPlainToken)}
+                        className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
+                      >
+                        {showPlainToken ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                        <span>{showPlainToken ? (lang === "vi" ? "Ẩn token" : "Hide") : (lang === "vi" ? "Hiện token" : "Show")}</span>
+                      </button>
                     </div>
                     <p className="text-[11px] text-muted-foreground">
                       {lang === "vi"
-                        ? "Điền token bí mật đã thiết lập trong biến EDGE_NODE_AUTH_SECRET trên Master server. Để trống nếu chạy thử (development)."
-                        : "Enter the secret token matching EDGE_NODE_AUTH_SECRET on the Master server. Leave empty for development/testing."}
+                        ? "Hệ thống tự động phát hiện mã bí mật từ Master. Bạn có thể dùng EDGE_NODE_AUTH_SECRET hoặc API Key (sk_...) của tài khoản."
+                        : "Auto-filled from server configuration. Accepts either EDGE_NODE_AUTH_SECRET or your user API Key (sk_...)."}
                     </p>
-                    <input
-                      type="password"
-                      placeholder={lang === "vi" ? "Dán token vào đây…" : "Paste your auth token here…"}
-                      value={workerAuthToken}
-                      onChange={(e) => setWorkerAuthToken(e.target.value)}
-                      className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-mono text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-                    />
+                    <div className="relative">
+                      <input
+                        type={showPlainToken ? "text" : "password"}
+                        placeholder={lang === "vi" ? "Dán token vào đây…" : "Paste your auth token here…"}
+                        value={workerAuthToken}
+                        onChange={(e) => setWorkerAuthToken(e.target.value)}
+                        className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-mono text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                      />
+                    </div>
                   </div>
 
                   <div className="rounded-xl bg-black/90 p-4 font-mono text-xs text-emerald-400 border border-border/40">
@@ -529,8 +566,9 @@ function NodesRoute() {
                       <span>1. {lang === "vi" ? "Lệnh khởi chạy Edge Worker" : "Launch Edge Worker"}</span>
                       <button
                         onClick={() => {
-                          const tokenLine = workerAuthToken ? `  -e WORKER_AUTH_TOKEN="${workerAuthToken}" \\\n` : "";
-                          const cmd = `docker run -d --name streamkeeper-edge \\\n  --restart unless-stopped \\\n  -e MASTER_API_URL="${window.location.origin}" \\\n  -e NODE_NAME="edge-vps-$(hostname)" \\\n  -e NODE_REGION="sg" \\\n  -e MAX_CONCURRENT_SLOTS=10 \\\n${tokenLine}  ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest \\\n  python -m apps.edge_worker.main`;
+                          const cleanToken = workerAuthToken.trim();
+                          const tokenLine = cleanToken ? `  -e WORKER_AUTH_TOKEN="${cleanToken}" \\\n` : "";
+                          const cmd = `docker rm -f streamkeeper-edge 2>/dev/null || true\ndocker run -d --name streamkeeper-edge \\\n  --restart unless-stopped \\\n  -e MASTER_API_URL="${window.location.origin}" \\\n  -e NODE_NAME="edge-vps-$(hostname)" \\\n  -e NODE_REGION="sg" \\\n  -e MAX_CONCURRENT_SLOTS=10 \\\n${tokenLine}  ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest \\\n  python -m apps.edge_worker.main`;
                           void navigator.clipboard.writeText(cmd);
                           toast.success(lang === "vi" ? "Đã sao chép lệnh Edge Worker!" : "Copied Edge Worker command!");
                         }}
@@ -539,18 +577,21 @@ function NodesRoute() {
                         <Copy className="h-3.5 w-3.5" /> {lang === "vi" ? "Sao chép 1-Click" : "Copy"}
                       </button>
                     </div>
-                    <code className="text-[11px] leading-relaxed block">
+                    <code className="text-[11px] leading-relaxed block select-all">
+                      docker rm -f streamkeeper-edge 2&gt;/dev/null || true<br />
                       docker run -d --name streamkeeper-edge \<br />
                       &nbsp;&nbsp;--restart unless-stopped \<br />
                       &nbsp;&nbsp;-e MASTER_API_URL="{window.location.origin}" \<br />
                       &nbsp;&nbsp;-e NODE_NAME="edge-vps-$(hostname)" \<br />
                       &nbsp;&nbsp;-e NODE_REGION="sg" \<br />
                       &nbsp;&nbsp;-e MAX_CONCURRENT_SLOTS=10 \<br />
-                      {workerAuthToken && (
+                      {workerAuthToken.trim() && (
                         <span className="text-amber-400">
                           &nbsp;&nbsp;-e WORKER_AUTH_TOKEN="
-                          {"*".repeat(Math.min(workerAuthToken.length, 12))}
-                          {"…"}" \<br />
+                          {showPlainToken
+                            ? workerAuthToken.trim()
+                            : `${workerAuthToken.trim().slice(0, 8)}...${workerAuthToken.trim().slice(-6)}`}
+                          " \<br />
                         </span>
                       )}
                       &nbsp;&nbsp;ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest \<br />
@@ -601,7 +642,9 @@ function NodesRoute() {
                       <span>Nội dung file Dockerfile</span>
                       <button
                         onClick={() => {
-                          const code = `FROM ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest\n\nENV MASTER_API_URL="${window.location.origin}" \\\n    NODE_NAME="hf-worker-eu" \\\n    NODE_REGION="hf-eu" \\\n    MAX_CONCURRENT_SLOTS=15\n\nCMD ["python", "-m", "apps.edge_worker.main"]`;
+                          const cleanToken = workerAuthToken.trim();
+                          const tokenEnv = cleanToken ? `    WORKER_AUTH_TOKEN="${cleanToken}" \\\n` : "";
+                          const code = `FROM ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest\n\nENV MASTER_API_URL="${window.location.origin}" \\\n${tokenEnv}    NODE_NAME="hf-worker-eu" \\\n    NODE_REGION="hf-eu" \\\n    MAX_CONCURRENT_SLOTS=15\n\nCMD ["python", "-m", "apps.edge_worker.main"]`;
                           void navigator.clipboard.writeText(code);
                           toast.success(lang === "vi" ? "Đã sao chép Dockerfile cho Hugging Face!" : "Copied Dockerfile!");
                         }}
@@ -613,6 +656,11 @@ function NodesRoute() {
                     <code className="text-[11px] leading-relaxed block">
                       FROM ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest<br /><br />
                       ENV MASTER_API_URL="{window.location.origin}" \<br />
+                      {workerAuthToken.trim() && (
+                        <>
+                          &nbsp;&nbsp;&nbsp;&nbsp;WORKER_AUTH_TOKEN="{showPlainToken ? workerAuthToken.trim() : `${workerAuthToken.trim().slice(0, 8)}...`}" \<br />
+                        </>
+                      )}
                       &nbsp;&nbsp;&nbsp;&nbsp;NODE_NAME="hf-worker-eu" \<br />
                       &nbsp;&nbsp;&nbsp;&nbsp;NODE_REGION="hf-eu" \<br />
                       &nbsp;&nbsp;&nbsp;&nbsp;MAX_CONCURRENT_SLOTS=15<br /><br />
@@ -636,7 +684,9 @@ function NodesRoute() {
                       <span>Mã Notebook 1-Click (.ipynb)</span>
                       <button
                         onClick={() => {
-                          const code = `!pip install httpx psutil\n!git clone --depth 1 https://github.com/daihoangphuc/streamkeeper.git /tmp/sk\n%cd /tmp/sk/backend\n!pip install -e .\nimport os\nos.environ["MASTER_API_URL"] = "${window.location.origin}"\nos.environ["NODE_NAME"] = "colab-worker-fast"\nos.environ["NODE_REGION"] = "us"\nos.environ["MAX_CONCURRENT_SLOTS"] = "20"\n!python -m apps.edge_worker.main`;
+                          const cleanToken = workerAuthToken.trim();
+                          const tokenLine = cleanToken ? `os.environ["WORKER_AUTH_TOKEN"] = "${cleanToken}"\n` : "";
+                          const code = `!pip install httpx psutil\n!git clone --depth 1 https://github.com/daihoangphuc/streamkeeper.git /tmp/sk\n%cd /tmp/sk/backend\n!pip install -e .\nimport os\nos.environ["MASTER_API_URL"] = "${window.location.origin}"\n${tokenLine}os.environ["NODE_NAME"] = "colab-worker-fast"\nos.environ["NODE_REGION"] = "us"\nos.environ["MAX_CONCURRENT_SLOTS"] = "20"\n!python -m apps.edge_worker.main`;
                           void navigator.clipboard.writeText(code);
                           toast.success(lang === "vi" ? "Đã sao chép mã Colab!" : "Copied Colab code!");
                         }}
@@ -652,7 +702,13 @@ function NodesRoute() {
                       !pip install -e .<br />
                       import os<br />
                       os.environ["MASTER_API_URL"] = "{window.location.origin}"<br />
+                      {workerAuthToken.trim() && (
+                        <>
+                          os.environ["WORKER_AUTH_TOKEN"] = "{showPlainToken ? workerAuthToken.trim() : `${workerAuthToken.trim().slice(0, 8)}...`}"<br />
+                        </>
+                      )}
                       os.environ["NODE_NAME"] = "colab-worker-fast"<br />
+                      os.environ["NODE_REGION"] = "us"<br />
                       os.environ["MAX_CONCURRENT_SLOTS"] = "20"<br />
                       !python -m apps.edge_worker.main
                     </code>
@@ -678,6 +734,9 @@ function NodesRoute() {
                       <li><strong>Command / Entrypoint:</strong> <code className="text-primary font-mono">python -m apps.edge_worker.main</code></li>
                       <li><strong>Environment Variable 1:</strong> <code className="font-mono">MASTER_API_URL={window.location.origin}</code></li>
                       <li><strong>Environment Variable 2:</strong> <code className="font-mono">MAX_CONCURRENT_SLOTS=10</code></li>
+                      {workerAuthToken.trim() && (
+                        <li><strong>Environment Variable 3:</strong> <code className="font-mono">WORKER_AUTH_TOKEN={showPlainToken ? workerAuthToken.trim() : `${workerAuthToken.trim().slice(0, 8)}...`}</code></li>
+                      )}
                     </ul>
                   </div>
                 </div>

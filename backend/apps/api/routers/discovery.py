@@ -149,13 +149,19 @@ async def _confirm_live(adapter, suggestions: list, limit: int) -> None:
         return
 
     async def one(item) -> None:
+        # If item was already confirmed live by fast resolver, keep it
+        if item.is_live:
+            return
         try:
-            status = await adapter.check_live(
-                ResolvedTarget(
-                    platform_code=item.platform,
-                    external_username=item.username,
-                    room_id=item.room_id,
-                )
+            status = await asyncio.wait_for(
+                adapter.check_live(
+                    ResolvedTarget(
+                        platform_code=item.platform,
+                        external_username=item.username,
+                        room_id=item.room_id,
+                    )
+                ),
+                timeout=2.0,
             )
             item.is_live = bool(status.is_live)
             if status.room_id:

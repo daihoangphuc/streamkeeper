@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth import get_current_user
+from apps.api.auth import get_current_user, hash_api_key
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
 from packages.db.models import RecordingFile, RecordingSession, Target, User, WorkerNode
@@ -97,14 +97,38 @@ class NodeUpdateRequest(BaseModel):
     region: str | None = None
 
 
-def _verify_node_auth(token: str | None) -> bool:
-    expected = get_settings().edge_node_auth_secret
-    if not expected:
-        # If no secret configured, open registration (development / default)
+async def _verify_node_auth(token: str | None, db: AsyncSession) -> bool:
+    expected = (get_settings().edge_node_auth_secret or "").strip()
+    clean_token = (token or "").strip()
+
+    # 1. Matching configured EDGE_NODE_AUTH_SECRET
+    if expected and clean_token and hmac.compare_digest(clean_token, expected):
         return True
-    if not token:
-        return False
-    return hmac.compare_digest(token, expected)
+
+    # 2. Matching valid User API Key (e.g. sk_...)
+    if clean_token:
+        key_hash = hash_api_key(clean_token)
+        user_res = await db.execute(select(User.id).where(User.api_key_hash == key_hash))
+        if user_res.scalar_one_or_none() is not None:
+            return True
+
+    # 3. If no secret configured on master, allow open registration (development / default)
+    if not expected:
+        return True
+
+    return False
+
+
+@router.get("/auth-secret", response_model=dict[str, Any])
+async def get_node_auth_secret(
+    user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Returns the configured node auth secret for authenticated admin UI."""
+    secret = (get_settings().edge_node_auth_secret or "").strip()
+    return {
+        "auth_token": secret,
+        "is_configured": bool(secret),
+    }
 
 
 @router.post("/register", response_model=dict[str, Any])
@@ -115,7 +139,8 @@ async def register_node(
 ) -> dict[str, Any]:
     """Registers or re-authenticates an Edge Worker Node."""
     token = req.auth_token or x_node_auth
-    if not _verify_node_auth(token):
+    if not await _verify_node_auth(token, db):
+        log.warning("node_register_unauthorized", node_name=req.node_name, token_provided=bool(token))
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid node auth token")
 
     now = datetime.now(UTC)
