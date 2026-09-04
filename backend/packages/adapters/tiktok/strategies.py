@@ -320,7 +320,11 @@ class WebScraperStrategy(BaseStrategy):
                 stream_url = worker_data.get("stream_url")
                 if is_live and stream_url:
                     # Worker confirms LIVE with playable stream URL -> trust immediately (fast path ~200ms)
-                    return LiveStatus(is_live=True, room_id=room_id or existing_room_id, title=title)
+                    return LiveStatus(
+                        is_live=True,
+                        room_id=room_id or existing_room_id,
+                        title=worker_data.get("title") or None,
+                    )
                 # If worker has is_live=True but NO stream_url (e.g. stream ended or stale cache),
                 # capture room_id and fall through to verify with official webcast room/info API
                 if room_id:
@@ -347,10 +351,16 @@ class WebScraperStrategy(BaseStrategy):
                 log.info("live.check_room_failed", room_id=check_room_id, err=str(exc))
 
         # IMPORTANT OPTIMIZATION: If Cloudflare Worker checked and returned is_live=False,
-        # and any candidate room_id was verified not live by room/info:
-        # We are confident creator is OFFLINE. Return immediately!
-        # Do NOT fall through to heavy multi-retry HTML scraping.
-        if worker_checked:
+        # and we have no existing room_id to cross-verify with, trust the worker immediately.
+        # Do NOT fall through to heavy multi-retry HTML scraping in this case.
+        # However, if an existing_room_id was already checked via room/info (above) and still
+        # returned not-live, the worker and room/info agree -> safely return offline.
+        if worker_checked and not existing_room_id:
+            # Worker confirmed offline and we have no prior room_id to doubt it -> trust
+            return LiveStatus(is_live=False)
+        if worker_checked and existing_room_id:
+            # Both worker AND room/info (checked above) agree: not live -> offline
+            # No need for an expensive fresh HTML scrape
             return LiveStatus(is_live=False)
 
         # 2. Only if Worker was NOT available do we fall back to scraping _resolve_room_id
@@ -386,6 +396,7 @@ class WebScraperStrategy(BaseStrategy):
 
         renditions: list[StreamRendition] = []
         stream_headers = self.client.stream_headers()
+        payload: dict = {}
 
         # 1. Query webcast room/info if room_id is available (authoritative source for FLV and HLS)
         if room_id:
@@ -427,15 +438,15 @@ class WebScraperStrategy(BaseStrategy):
         except Exception as exc:  # noqa: BLE001
             log.info("renditions.worker_check_failed", username=target.external_username, err=str(exc))
         if not renditions:
-            # room/info returned 200 but with no playable FLV/HLS URLs. Log the
-            # shape so we can tell "TikTok stripped the stream URLs" (IP/cookie
-            # gating) apart from "our parser missed a new field".
+            # Neither room/info nor the worker resolver returned any playable URL.
+            # Log the last payload shape so we can distinguish IP/cookie gating
+            # from a parser miss (payload is always a dict, guaranteed by init above).
             data = (payload.get("data") or {}) if isinstance(payload, dict) else {}
             stream = data.get("stream_url", {}) or {}
             log.warning(
-                "renditions.empty",
+                "renditions.no_candidates",
                 room_id=room_id,
-                status=data.get("status"),
+                status=data.get("status") if payload else "no_room_id",
                 data_keys=sorted(data.keys())[:25],
                 stream_keys=sorted(stream.keys())[:25],
                 has_cookie=bool(self.client.settings.tiktok_cookie_session),
