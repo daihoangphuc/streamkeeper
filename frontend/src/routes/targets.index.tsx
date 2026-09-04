@@ -264,12 +264,13 @@ function TargetRow({ target, onChanged }: { target: TargetOut; onChanged: () => 
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const paused = target.status === "paused";
+  const isError = target.status === "error";
 
   async function toggleEnabled() {
     setBusy("toggle");
     setError(null);
     try {
-      await targetsRepository.update(target.id, { enabled: paused });
+      await targetsRepository.update(target.id, { enabled: paused || isError });
       onChanged();
     } catch (err) {
       setError(err);
@@ -374,13 +375,16 @@ function TargetRow({ target, onChanged }: { target: TargetOut; onChanged: () => 
           <button
             onClick={toggleEnabled}
             disabled={busy !== null}
-            aria-label={paused ? "Resume target" : "Pause target"}
+            aria-label={paused ? "Resume target" : isError ? "Retry target" : "Pause target"}
+            title={paused ? "Tiếp tục theo dõi" : isError ? "Thử lại target (xoá lỗi)" : "Tạm dừng"}
             className="touch-44 grid h-7 w-7 place-items-center rounded border border-border text-muted-foreground transition hover:bg-accent hover:text-foreground disabled:opacity-50"
           >
             {busy === "toggle" ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : paused ? (
               <Play className="h-3.5 w-3.5" />
+            ) : isError ? (
+              <RefreshCw className="h-3.5 w-3.5 text-amber-500" />
             ) : (
               <Pause className="h-3.5 w-3.5" />
             )}

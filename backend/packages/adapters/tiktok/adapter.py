@@ -47,6 +47,15 @@ class TikTokAdapter(BaseAdapter):
         self.client = TikTokClient(self.settings)
         self._breaker = CircuitBreaker(threshold=self.settings.poller_circuit_breaker_threshold)
         self._room_cache: dict[str, tuple[str, float]] = {}
+        # Typeahead search for the Add-a-target form. Isolated in search.py so
+        # the (inherently brittle) scraping of TikTok's search/profile surfaces
+        # never mixes with the recording-critical live-check path.
+        self._profile_search = TikTokProfileSearch(self.client)
+
+        # Build the fallback chain; managed provider only if configured.
+        self._strategies = [WebScraperStrategy(self.client), MobileApiStrategy(self.client)]
+        if self.settings.tiktok_managed_api_provider:
+            self._strategies.append(ManagedProviderStrategy(self.client))
 
     def _room_cache_get(self, username: str) -> str | None:
         entry = self._room_cache.get(username)
@@ -65,15 +74,6 @@ class TikTokAdapter(BaseAdapter):
             for key, _ in sorted(self._room_cache.items(), key=lambda kv: kv[1][1])[: self._ROOM_CACHE_MAX_ENTRIES // 4]:
                 self._room_cache.pop(key, None)
         self._room_cache[username] = (room_id, time.monotonic())
-        # Typeahead search for the Add-a-target form. Isolated in search.py so
-        # the (inherently brittle) scraping of TikTok's search/profile surfaces
-        # never mixes with the recording-critical live-check path.
-        self._profile_search = TikTokProfileSearch(self.client)
-
-        # Build the fallback chain; managed provider only if configured.
-        self._strategies = [WebScraperStrategy(self.client), MobileApiStrategy(self.client)]
-        if self.settings.tiktok_managed_api_provider:
-            self._strategies.append(ManagedProviderStrategy(self.client))
 
     async def resolve_target(self, username: str) -> ResolvedTarget:
         u = username.lstrip("@")

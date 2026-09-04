@@ -8,7 +8,7 @@ import asyncio
 import random
 from datetime import UTC, datetime
 
-from sqlalchemy import exists, select, update
+from sqlalchemy import case, exists, select, update
 from sqlalchemy.exc import IntegrityError
 
 from packages.adapters.base import AdapterError, ResolvedTarget
@@ -58,6 +58,9 @@ async def _flush_checks(results: list[tuple[object, bool]]) -> None:
     BEGIN/COMMIT + mot fsync WAL. Voi 9 target o nhip 10s do la ~78.000
     transaction/ngay chi de cap nhat mot cot timestamp. Gom lai con 2 UPDATE cho
     ca chu ky (mot cho nhom live, mot cho nhom offline).
+
+    Khi check thanh cong (du live hay offline), neu target truoc do bi loi tam
+    thoi (status == 'error') thi tu dong hoi sinh (self-heal) ve 'active'.
     """
     if not results:
         return
@@ -69,13 +72,24 @@ async def _flush_checks(results: list[tuple[object, bool]]) -> None:
             await session.execute(
                 update(Target)
                 .where(Target.id.in_(offline_ids))
-                .values(is_live=False, last_checked_at=now, consecutive_failures=0)
+                .values(
+                    is_live=False,
+                    last_checked_at=now,
+                    consecutive_failures=0,
+                    status=case((Target.status == "error", "active"), else_=Target.status),
+                )
             )
         if live_ids:
             await session.execute(
                 update(Target)
                 .where(Target.id.in_(live_ids))
-                .values(is_live=True, last_checked_at=now, last_live_at=now, consecutive_failures=0)
+                .values(
+                    is_live=True,
+                    last_checked_at=now,
+                    last_live_at=now,
+                    consecutive_failures=0,
+                    status=case((Target.status == "error", "active"), else_=Target.status),
+                )
             )
 
 
@@ -86,9 +100,9 @@ async def _record_failure(target_id, message: str, threshold: int) -> None:
             return
         target.consecutive_failures += 1
         target.last_checked_at = _now()
-        if target.consecutive_failures >= threshold:
+        target.metadata_json = {**(target.metadata_json or {}), "last_error": message}
+        if target.consecutive_failures >= threshold and target.status != "paused":
             target.status = "error"
-            target.metadata_json = {**(target.metadata_json or {}), "last_error": message}
 
 
 async def _open_session(target_id, room_id: str | None) -> bool:
@@ -127,7 +141,7 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
         watched = exists().where(UserTarget.target_id == Target.id)
         targets = (
             await session.execute(
-                select(Target).where(Target.status.in_(("active", "paused")), watched)
+                select(Target).where(Target.status.in_(("active", "paused", "error")), watched)
             )
         ).scalars().all()
         active_ids = set(
@@ -174,10 +188,11 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
                 platform=platform_code, result="live" if status.is_live else "offline"
             ).inc()
             checks.append((target.id, status.is_live))
-            # Chi tu dong mo recording session khi target dang "active".
+            # Chi tu dong mo recording session khi target dang "active" hoac "error"
+            # (vi sau chu ky nay target "error" da check thanh cong se duoc tu phuc hoi ve "active").
             # Neu target dang "paused" (nguoi dung tam dung), he thong van theo doi
             # dung trang thai live thuc te nhung khong tu y mo session ghi hinh.
-            if status.is_live and target.status == "active" and target.id not in active_ids:
+            if status.is_live and target.status in ("active", "error") and target.id not in active_ids:
                 to_open.append((target.id, status.room_id))
 
     due = [t for t in targets if _is_due(t, now)]
