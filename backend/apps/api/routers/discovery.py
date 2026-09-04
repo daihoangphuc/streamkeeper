@@ -295,18 +295,25 @@ async def search_profiles(
                     )
             if db_items:
                 results = db_items + results
-                # Sắp xếp ưu tiên: đang Live -> bắt đầu bằng query -> follower -> tên
-                results.sort(
-                    key=lambda i: (
-                        not i.is_live,
-                        not i.username.lower().startswith(query.lower()),
-                        -(i.follower_count or 0),
-                        i.username.lower(),
-                    )
-                )
-                results = results[:max_results]
     except Exception as exc:  # noqa: BLE001
         log.warning("discovery.db_search_failed", err=str(exc))
+
+    # Sắp xếp ưu tiên kết quả giống nhất:
+    # 1. Đang phát sóng trực tiếp (is_live - cốt lõi của streamkeeper)
+    # 2. Bắt đầu bằng từ khóa (prefix match)
+    # 3. Trùng khớp hoàn toàn username
+    # 4. Lượng follower cao hơn
+    # 5. Tên theo thứ tự bảng chữ cái
+    results.sort(
+        key=lambda i: (
+            not i.is_live,
+            not i.username.lower().startswith(query.lower()),
+            i.username.lower() != query.lower(),
+            -(i.follower_count or 0),
+            i.username.lower(),
+        )
+    )
+    results = results[:max_results]
 
     _cache_put(key, results)
     return ProfileSearchOut(query=query, platform=platform, supported=True, results=results)

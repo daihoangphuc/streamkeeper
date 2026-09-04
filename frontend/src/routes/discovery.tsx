@@ -41,7 +41,8 @@ export const Route = createFileRoute("/discovery")({
   component: Discovery,
 });
 
-const SEARCH_LIMIT = API_LIMITS.discoveryLimit.max;
+// Giới hạn 5 kết quả giống nhất để tối ưu tốc độ realtime typeahead
+const SEARCH_LIMIT = 5;
 
 function Discovery() {
   const tr = useT();

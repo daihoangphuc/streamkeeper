@@ -323,6 +323,8 @@ class TikTokProfileSearch:
                 items: list[ProfileSuggestion] = []
                 seen_candidates: set[str] = set()
                 for entry in (data.get("sug_list") or []):
+                    if len(items) >= limit:
+                        break
                     raw_content = (entry.get("content") or "").strip()
                     if not raw_content:
                         continue
@@ -331,6 +333,8 @@ class TikTokProfileSearch:
                     if looks_like_username(c1) and c1 not in seen_candidates:
                         seen_candidates.add(c1)
                         items.append(_suggestion(username=c1, display_name=raw_content))
+                    if len(items) >= limit:
+                        break
                     words = raw_content.split()
                     if len(words) > 1:
                         c2 = re.sub(r"[^A-Za-z0-9._]", "", words[0]).lower()
