@@ -61,8 +61,9 @@ function ProxiesRoute() {
       const res = await api.get<ProxyPoolResponse>("/api/v1/proxies");
       return res.data;
     },
-    refetchInterval: 5000,
-    refetchOnWindowFocus: true,
+    refetchInterval: 15000,
+    refetchOnWindowFocus: false,
+    staleTime: 10000,
   });
 
   const {
@@ -79,6 +80,8 @@ function ProxiesRoute() {
         return { status: "not_configured", message: "Failed to test" };
       }
     },
+    staleTime: 60000,
+    refetchOnWindowFocus: false,
   });
 
   const testProxiesMutation = useMutation({

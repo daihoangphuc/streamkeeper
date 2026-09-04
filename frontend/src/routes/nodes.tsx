@@ -105,8 +105,9 @@ function NodesRoute() {
       const res = await api.get<WorkerNode[]>("/api/v1/nodes");
       return res.data;
     },
-    refetchInterval: 5000,
-    refetchOnWindowFocus: true,
+    refetchInterval: 15000,
+    refetchOnWindowFocus: false,
+    staleTime: 10000,
   });
 
   const updateNodeMutation = useMutation({

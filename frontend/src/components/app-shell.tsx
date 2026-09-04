@@ -98,6 +98,7 @@ export function AppSidebar() {
             <Link
               key={to}
               to={to}
+              preload="intent"
               title={collapsed ? label : undefined}
               className={cn(
                 "flex items-center gap-3 rounded-md py-2 text-sm transition-colors",
@@ -190,6 +191,8 @@ function MobileNav() {
               <Link
                 key={to}
                 to={to}
+                preload="intent"
+                onClick={() => setOpen(false)}
                 className={cn(
                   "flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors",
                   active

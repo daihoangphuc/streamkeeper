@@ -83,23 +83,34 @@ export function setGlobalQueryClient(qc: QueryClient) {
   _globalQueryClient = qc;
 }
 
-export function invalidateLiveQueries() {
-  if (_globalQueryClient) {
-    void _globalQueryClient.invalidateQueries({ queryKey: ["targets"] });
-    void _globalQueryClient.invalidateQueries({ queryKey: ["recordings"] });
-    void _globalQueryClient.invalidateQueries({ queryKey: ["overview"] });
-    void _globalQueryClient.invalidateQueries({ queryKey: ["worker-nodes"] });
-  }
+let _invalidationTimer: ReturnType<typeof setTimeout> | null = null;
+const _pendingKeys = new Set<string>();
+
+export function invalidateLiveQueries(keys?: string[]) {
+  if (!_globalQueryClient) return;
+  const targetKeys = keys ?? ["targets", "recordings", "overview", "worker-nodes"];
+  targetKeys.forEach((k) => _pendingKeys.add(k));
+
+  if (_invalidationTimer !== null) clearTimeout(_invalidationTimer);
+  _invalidationTimer = setTimeout(() => {
+    if (!_globalQueryClient) return;
+    _pendingKeys.forEach((key) => {
+      void _globalQueryClient!.invalidateQueries({ queryKey: [key] });
+    });
+    _pendingKeys.clear();
+    _invalidationTimer = null;
+  }, 600);
 }
 
 export function useRepoQuery<T>(key: readonly unknown[], loader: () => Promise<T>): AsyncState<T> {
   const result = useQuery<T, Error>({
     queryKey: key,
     queryFn: loader,
-    // Realtime invalidation được điều phối bởi SSE stream (invalidateLiveQueries)
-    staleTime: 5000,
+    // Realtime invalidation duoc dieu phoi boi SSE stream qua invalidateLiveQueries
+    staleTime: 30000,
+    gcTime: 600000,
     retry: 1,
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: false,
   });
   return mapQuery(result);
 }

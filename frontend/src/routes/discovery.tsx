@@ -7,9 +7,9 @@ import { LiveBadge, PlatformDot } from "@/components/badges";
 import { TargetAvatar } from "@/components/target-avatar";
 import { LoadError } from "@/components/load-error";
 import { describeApiError } from "@/lib/api-client";
+import { useQuery } from "@tanstack/react-query";
 import { API_LIMITS, type ProfileSearchOut, type ProfileSuggestionOut } from "@/lib/api-types";
 import { discoveryRepository, targetsRepository } from "@/lib/repositories";
-import { useAsyncData } from "@/hooks/use-async-data";
 import { usePlatforms, useTargets } from "@/lib/queries";
 import { fmtNumber } from "@/lib/format";
 import { Input } from "@/components/ui/input";
@@ -64,17 +64,27 @@ function Discovery() {
 
   const activeQuery = debouncedQ.length >= 2 ? debouncedQ : "";
 
-  const searchState = useAsyncData<ProfileSearchOut | null>(
-    async () =>
-      activeQuery
-        ? discoveryRepository.search({
-            q: activeQuery,
-            platform,
-            limit: SEARCH_LIMIT,
-          })
-        : null,
-    [activeQuery, platform],
-  );
+  const searchQuery = useQuery<ProfileSearchOut | null>({
+    queryKey: ["discovery-search", activeQuery, platform],
+    queryFn: async () => {
+      if (!activeQuery) return null;
+      return discoveryRepository.search({
+        q: activeQuery,
+        platform,
+        limit: SEARCH_LIMIT,
+      });
+    },
+    enabled: Boolean(activeQuery),
+    staleTime: 60000,
+    gcTime: 300000,
+  });
+
+  const searchState = {
+    data: searchQuery.data ?? null,
+    loading: searchQuery.isFetching,
+    error: searchQuery.error,
+    refetch: () => void searchQuery.refetch(),
+  };
 
   const result = searchState.data;
   const enabledPlatforms = (platformsState.data ?? []).filter((p) => p.is_enabled);

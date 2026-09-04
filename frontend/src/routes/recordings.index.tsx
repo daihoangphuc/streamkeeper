@@ -76,12 +76,19 @@ type Joined = {
   target: TargetOut | null;
 };
 
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+
+const _sessionCache = new Map<string, SessionOut>();
+let _cachedTargets: TargetOut[] | null = null;
+let _cachedTargetsAt = 0;
+
 /**
  * GET /api/v1/recordings tra ve mang tho, khong kem target, nen trang tu join
  * recordings -> sessions -> targets qua cac repository.
  *
- * Backend chi ho tro loc theo target_id + limit/offset; loc theo ngay va tu
- * khoa duoc lam o client tren du lieu cua trang hien tai (khong bia them API).
+ * Tối ưu hóa:
+ * - Cache targets 60s và cache sessions đã lấy để phân trang tức thì.
+ * - keepPreviousData để chuyển trang êm ái, không giật màn hình (zero layout shift).
  */
 function useRecordingsPage(params: {
   limit: number;
@@ -100,9 +107,20 @@ function useRecordingsPage(params: {
     params.from,
     params.to,
   ];
-  return useRepoQuery<{ rows: Joined[]; pageLength: number; targets: TargetOut[] }>(
-    key,
-    async () => {
+
+  const query = useQuery<{ rows: Joined[]; pageLength: number; targets: TargetOut[] }>({
+    queryKey: key,
+    queryFn: async () => {
+      const now = Date.now();
+      const fetchTargets =
+        !_cachedTargets || now - _cachedTargetsAt > 60000
+          ? targetsRepository.list().then((t) => {
+              _cachedTargets = t;
+              _cachedTargetsAt = now;
+              return t;
+            })
+          : Promise.resolve(_cachedTargets);
+
       const [recordings, targets] = await Promise.all([
         recordingsRepository.list({
           limit: params.limit,
@@ -112,15 +130,19 @@ function useRecordingsPage(params: {
           date_from: params.from || undefined,
           date_to: params.to || undefined,
         }),
-        targetsRepository.list(),
+        fetchTargets,
       ]);
 
       const sessionIds = [...new Set(recordings.map((r) => r.session_id))];
-      const sessions = sessionIds.length > 0 ? await sessionsRepository.getMany(sessionIds) : [];
-      const sessionById = indexBy(sessions, (s) => s.id);
+      const missingSessionIds = sessionIds.filter((id) => !_sessionCache.has(id));
+      if (missingSessionIds.length > 0) {
+        const fetched = await sessionsRepository.getMany(missingSessionIds);
+        for (const s of fetched) _sessionCache.set(s.id, s);
+      }
+
       const targetById = indexBy(targets, (t) => t.id);
       const rows = recordings.map((recording) => {
-        const session = sessionById.get(recording.session_id) ?? null;
+        const session = _sessionCache.get(recording.session_id) ?? null;
         return {
           recording,
           session,
@@ -129,7 +151,17 @@ function useRecordingsPage(params: {
       });
       return { rows, pageLength: recordings.length, targets };
     },
-  );
+    placeholderData: keepPreviousData,
+    staleTime: 30000,
+  });
+
+  return {
+    data: query.data ?? null,
+    error: query.error ?? null,
+    loading: query.isFetching,
+    initialLoading: query.isPending && query.data === undefined,
+    refetch: () => void query.refetch(),
+  };
 }
 
 function Recordings() {

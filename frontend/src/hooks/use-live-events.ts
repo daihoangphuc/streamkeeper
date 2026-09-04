@@ -310,8 +310,22 @@ async function start() {
       if (frame.type === "hello") return;
       // Tien trinh phai duoc cap nhat ke ca khi feed dang tam dung.
       applyProgressFrame(frame);
-      // Realtime query cache invalidation on any backend activity
-      invalidateLiveQueries();
+
+      // Chi invalidate query cache khi co thay doi trang thai thuc su
+      // (tuyet doi khong invalidate tren progress frames vi tan suat cao gay nghen mang & lag UI).
+      const fType = String(frame.type || "");
+      if (fType === "target.went_live" || fType === "target.went_offline") {
+        invalidateLiveQueries(["targets", "overview"]);
+      } else if (fType.startsWith("session.")) {
+        if (fType === "session.started" || fType === "session.completed" || fType === "session.failed") {
+          invalidateLiveQueries(["targets", "overview", "recordings"]);
+        }
+      } else if (fType.startsWith("recording.")) {
+        if (fType === "recording.completed" || fType === "recording.deleted" || fType === "recording.finished") {
+          invalidateLiveQueries(["recordings", "overview"]);
+        }
+      }
+
       if (state.paused) return;
       const event = frameToEvent(frame);
       const live =
