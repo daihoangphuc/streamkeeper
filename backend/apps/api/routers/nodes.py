@@ -139,6 +139,16 @@ async def _verify_node_auth(token: str | None, db: AsyncSession) -> bool:
     return False
 
 
+async def require_node_auth(
+    x_node_auth: str | None = Header(None),
+    db: AsyncSession = Depends(get_session),
+) -> None:
+    """FastAPI dependency enforcing edge worker node authentication."""
+    if not await _verify_node_auth(x_node_auth, db):
+        log.warning("node_auth_unauthorized", token_provided=bool(x_node_auth))
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid node auth token")
+
+
 @router.get("/auth-secret", response_model=dict[str, Any])
 async def get_node_auth_secret(
     user: User = Depends(get_current_user),
@@ -204,6 +214,7 @@ async def register_node(
 @router.post("/heartbeat", response_model=dict[str, Any])
 async def heartbeat_node(
     req: NodeHeartbeatRequest,
+    _auth: None = Depends(require_node_auth),
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Receives periodic telemetry (CPU, RAM, Disk, Active slots) from an edge worker."""
@@ -245,6 +256,7 @@ async def heartbeat_node(
 @router.post("/claim-job", response_model=dict[str, Any])
 async def claim_job_for_node(
     req: ClaimJobRequest,
+    _auth: None = Depends(require_node_auth),
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Allows an Edge Worker to atomically claim the oldest pending recording session."""
@@ -310,6 +322,7 @@ async def claim_job_for_node(
 @router.post("/report-progress", response_model=dict[str, Any])
 async def report_progress(
     req: ProgressReportRequest,
+    _auth: None = Depends(require_node_auth),
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Updates live progress metrics for a session handled by an edge node."""
@@ -346,6 +359,7 @@ async def upload_segment(
     session_id: str = Form(...),
     filename: str = Form(...),
     file: UploadFile = File(...),
+    _auth: None = Depends(require_node_auth),
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Receives a recorded .ts segment from an Edge Node and stores it in Telegram Storage."""
@@ -377,6 +391,7 @@ async def upload_segment(
 async def upload_manifest(
     session_id: str = Form(...),
     manifest_content: str = Form(...),
+    _auth: None = Depends(require_node_auth),
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Receives the final index.m3u8 manifest from an Edge Node and uploads to Telegram Storage."""
@@ -405,6 +420,7 @@ async def upload_manifest(
 @router.post("/finish-job", response_model=dict[str, Any])
 async def finish_job(
     req: FinishJobRequest,
+    _auth: None = Depends(require_node_auth),
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Marks a session as finished or failed and creates RecordingFile record."""
@@ -445,6 +461,7 @@ async def finish_job(
 @router.post("/claim-export-job", response_model=dict[str, Any])
 async def claim_export_job(
     req: ExportJobClaimRequest,
+    _auth: None = Depends(require_node_auth),
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Allows an Edge Worker Node to claim an in-flight export remuxing job."""
@@ -481,6 +498,7 @@ async def claim_export_job(
 @router.post("/report-export-progress", response_model=dict[str, Any])
 async def report_export_progress(
     req: ExportProgressRequest,
+    _auth: None = Depends(require_node_auth),
 ) -> dict[str, Any]:
     job = export_jobs.get(req.job_id)
     if job:
@@ -497,6 +515,7 @@ async def report_export_progress(
 async def upload_export_file(
     job_id: str = Form(...),
     file: UploadFile = File(...),
+    _auth: None = Depends(require_node_auth),
 ) -> dict[str, Any]:
     """Receives completed remuxed MP4 from an Edge Node."""
     job = export_jobs.get(job_id)
@@ -520,6 +539,7 @@ async def upload_export_file(
 @router.post("/fail-export-job", response_model=dict[str, Any])
 async def fail_export_job(
     req: ExportFailRequest,
+    _auth: None = Depends(require_node_auth),
 ) -> dict[str, Any]:
     export_jobs.set_failed(req.job_id, req.error)
     return {"status": "ok"}

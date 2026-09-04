@@ -253,7 +253,9 @@ class TelegramStorage(SignedUrlMixin):
 
         return await self._upload_single(path, key, content_type, size=size, sha=sha)
 
-    async def _split_oversized_segment(self, path: str, key: str, content_type: str, sha_orig: str) -> UploadResult:
+    async def _split_oversized_segment(
+        self, path: str, key: str, content_type: str, sha_orig: str | None = None
+    ) -> UploadResult:
         size = await asyncio.to_thread(os.path.getsize, path)
         duration = await _get_duration(path)
 

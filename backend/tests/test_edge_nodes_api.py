@@ -192,3 +192,43 @@ def test_proxies_api_endpoints():
     cap_resp = client.post("/api/v1/captcha/test", headers=auth_headers)
     assert cap_resp.status_code == 200
     assert "status" in cap_resp.json()
+
+
+def test_edge_node_auth_enforcement(monkeypatch):
+    """Verifies that when EDGE_NODE_AUTH_SECRET is set, unauthenticated node requests are rejected with 401."""
+    from packages.core.settings import get_settings
+    monkeypatch.setattr(get_settings(), "edge_node_auth_secret", "super-secret-edge-token")
+
+    client = TestClient(app)
+
+    # 1. Unauthenticated heartbeat should return 401
+    hb_unauth = client.post(
+        "/api/v1/nodes/heartbeat",
+        json={"node_name": "test-vps-sg-01"},
+    )
+    assert hb_unauth.status_code == 401
+    assert hb_unauth.json()["detail"] == "Invalid node auth token"
+
+    # 2. Authenticated heartbeat with x-node-auth should succeed
+    hb_auth = client.post(
+        "/api/v1/nodes/heartbeat",
+        headers={"x-node-auth": "super-secret-edge-token"},
+        json={"node_name": "test-vps-sg-01"},
+    )
+    assert hb_auth.status_code == 200
+
+    # 3. Unauthenticated claim-job should return 401
+    claim_unauth = client.post(
+        "/api/v1/nodes/claim-job",
+        json={"node_name": "test-vps-sg-01"},
+    )
+    assert claim_unauth.status_code == 401
+
+    # 4. Authenticated claim-job should succeed
+    claim_auth = client.post(
+        "/api/v1/nodes/claim-job",
+        headers={"x-node-auth": "super-secret-edge-token"},
+        json={"node_name": "test-vps-sg-01"},
+    )
+    assert claim_auth.status_code == 200
+

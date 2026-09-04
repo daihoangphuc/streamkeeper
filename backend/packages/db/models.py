@@ -13,6 +13,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -212,9 +213,9 @@ class WorkerNode(Base):
     region: Mapped[str] = mapped_column(Text, nullable=False, default="default", server_default="default")
     max_slots: Mapped[int] = mapped_column(Integer, nullable=False, default=5, server_default="5")
     active_slots: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
-    cpu_usage_pct: Mapped[float] = mapped_column(Integer, nullable=False, default=0, server_default="0")
-    memory_usage_pct: Mapped[float] = mapped_column(Integer, nullable=False, default=0, server_default="0")
-    disk_free_gb: Mapped[float] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    cpu_usage_pct: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, server_default="0")
+    memory_usage_pct: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, server_default="0")
+    disk_free_gb: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, server_default="0")
     status: Mapped[str] = mapped_column(Text, nullable=False, default="online", server_default="online")
     auth_token_hash: Mapped[str | None] = mapped_column(Text)
     version: Mapped[str | None] = mapped_column(Text)

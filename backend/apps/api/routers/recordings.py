@@ -48,6 +48,9 @@ _export_slot = asyncio.Semaphore(1)
 # Short TTL because the link is used immediately, within one click.
 _EXPORT_TTL_SECONDS = 300
 
+# Strong reference set to prevent Python GC from reaping running background export tasks
+_ACTIVE_EXPORT_TASKS: set[asyncio.Task[Any]] = set()
+
 
 def _export_sign(recording_id: str, exp: int) -> str:
     secret = (get_settings().secret_key or "change-me").encode("utf-8")
@@ -497,9 +500,11 @@ async def create_export_job(
             }
 
     job = export_jobs.create(recording_id, user.id, row.duration_seconds)
-    asyncio.create_task(
+    task = asyncio.create_task(
         _run_export_job(job.job_id, recording_id, row.storage_key, row.file_size_bytes)
     )
+    _ACTIVE_EXPORT_TASKS.add(task)
+    task.add_done_callback(_ACTIVE_EXPORT_TASKS.discard)
     return {
         "job_id": job.job_id,
         "state": "queued",
