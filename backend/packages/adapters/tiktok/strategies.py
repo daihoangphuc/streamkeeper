@@ -317,11 +317,12 @@ class WebScraperStrategy(BaseStrategy):
                     if worker_data.get("room_id")
                     else None
                 )
-                title = worker_data.get("title") or None
-                if is_live:
-                    # Worker confirms LIVE -> trust immediately (fast path ~200ms)
+                stream_url = worker_data.get("stream_url")
+                if is_live and stream_url:
+                    # Worker confirms LIVE with playable stream URL -> trust immediately (fast path ~200ms)
                     return LiveStatus(is_live=True, room_id=room_id or existing_room_id, title=title)
-                # If worker says offline, capture room_id if any
+                # If worker has is_live=True but NO stream_url (e.g. stream ended or stale cache),
+                # capture room_id and fall through to verify with official webcast room/info API
                 if room_id:
                     worker_room_id = room_id
         except Exception as exc:  # noqa: BLE001

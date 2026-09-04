@@ -391,6 +391,7 @@ async def update_target(
             # target that errored out gets a genuinely fresh start.
             target.consecutive_failures = 0
             target.metadata_json = _clean_metadata(target)
+            target.last_checked_at = None
     if body.quality_pref is not None:
         target.quality_pref = body.quality_pref.value
     if body.check_interval_seconds is not None:
