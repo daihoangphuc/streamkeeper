@@ -330,8 +330,9 @@ class EdgeWorkerNode:
         """Executes the real FFmpeg recording lifecycle for one session."""
         session_id = session_data["id"]
         username = session_data.get("external_username", "unknown")
+        room_id = session_data.get("room_id")
         client = self._get_client()
-        log.info("starting_recording_job", session_id=session_id, target=username)
+        log.info("starting_recording_job", session_id=session_id, target=username, room_id=room_id)
 
         sdir = os.path.join(SCRATCH_DIR, session_id)
         os.makedirs(sdir, exist_ok=True)
@@ -351,36 +352,106 @@ class EdgeWorkerNode:
                 },
             )
 
-            # 2. Get live stream URL from TikTok resolver
-            resolver_url = f"https://tiktok-resolver.nguyendaihoangphuc24.workers.dev/?username={username}"
-            stream_url = None
-            try:
-                res = await client.get(resolver_url, timeout=15.0)
-                if res.status_code == 200:
-                    stream_url = res.json().get("stream_url")
-            except Exception as exc:
-                log.warning("resolve_stream_url_error", error=str(exc))
+            # 2. Build candidate stream URLs: Master candidate list -> Direct Webcast API -> Cloudflare Worker
+            candidates: list[dict[str, Any]] = []
 
-            if not stream_url:
-                raise RuntimeError(f"Could not resolve live stream URL for @{username}")
+            # A. Candidates provided directly by Master Control Plane
+            if session_data.get("stream_urls"):
+                for entry in session_data["stream_urls"]:
+                    if isinstance(entry, dict) and entry.get("url"):
+                        candidates.append(entry)
+            elif session_data.get("stream_url"):
+                candidates.append({"url": session_data["stream_url"], "protocol": "hls" if ".m3u8" in session_data["stream_url"] else "flv"})
 
-            # 3. Launch real FFmpeg process
-            cmd = [
-                "ffmpeg", "-y", "-loglevel", "warning",
-                "-headers", "User-Agent: Mozilla/5.0\r\nReferer: https://www.tiktok.com/\r\n",
-                "-i", stream_url,
-                "-c", "copy",
-                "-f", "hls",
-                "-hls_time", "3",
-                "-hls_list_size", "0",
-                "-hls_segment_filename", os.path.join(sdir, "seg_%05d.ts"),
-                out_m3u8,
-            ]
-            proc = await asyncio.create_subprocess_exec(*cmd)
-            log.info("ffmpeg_process_started", session_id=session_id, pid=proc.pid)
+            # B. Direct TikTok Webcast room/info query (if room_id exists)
+            if not candidates and room_id:
+                try:
+                    res = await client.get(
+                        f"https://webcast.tiktok.com/webcast/room/info/?aid=1988&room_id={room_id}",
+                        headers={
+                            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+                            "Referer": "https://www.tiktok.com/",
+                        },
+                        timeout=10.0,
+                    )
+                    if res.status_code == 200:
+                        stream_data = (res.json().get("data") or {}).get("stream_url") or {}
+                        # Prefer FLV streams (immune to segment drop and 404 EOF gating)
+                        for flv_url in (stream_data.get("flv_pull_url") or {}).values():
+                            if flv_url:
+                                candidates.append({"url": flv_url, "protocol": "flv"})
+                        if stream_data.get("hls_pull_url"):
+                            candidates.append({"url": stream_data["hls_pull_url"], "protocol": "hls"})
+                except Exception as w_err:
+                    log.debug("direct_webcast_info_error", error=str(w_err))
+
+            # C. Cloudflare Worker Edge Resolver fallback
+            if not candidates:
+                resolver_url = f"https://tiktok-resolver.nguyendaihoangphuc24.workers.dev/?username={username}"
+                try:
+                    res = await client.get(resolver_url, timeout=15.0)
+                    if res.status_code == 200:
+                        worker_stream_url = res.json().get("stream_url")
+                        if worker_stream_url:
+                            candidates.append({
+                                "url": worker_stream_url,
+                                "protocol": "hls" if ".m3u8" in worker_stream_url else "flv",
+                            })
+                except Exception as exc:
+                    log.warning("resolve_stream_url_error", error=str(exc))
+
+            if not candidates:
+                raise RuntimeError(f"Could not resolve any live stream URL for @{username}")
+
+            # Prioritize FLV over HLS for rock-solid zero-404 ingestion
+            candidates.sort(key=lambda c: 0 if c.get("protocol") == "flv" or ".flv" in c.get("url", "") else 1)
+            log.info("stream_candidates_ready", session_id=session_id, count=len(candidates))
+
+            # 3. Launch FFmpeg process, trying candidates if one fails on startup
+            ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+            ref = "https://www.tiktok.com/"
+            headers_str = f"User-Agent: {ua}\r\nReferer: {ref}\r\n"
+
+            chosen_candidate = None
+            for idx, cand in enumerate(candidates, start=1):
+                stream_url = cand["url"]
+                is_hls = cand.get("protocol") == "hls" or ".m3u8" in stream_url
+                cmd = [
+                    "ffmpeg", "-y", "-loglevel", "warning",
+                    "-user_agent", ua,
+                    "-referer", ref,
+                    "-headers", headers_str,
+                    "-rw_timeout", "15000000",
+                    "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "10",
+                ]
+                if not is_hls:
+                    cmd.extend(["-reconnect_at_eof", "1"])
+                cmd.extend([
+                    "-i", stream_url,
+                    "-c", "copy",
+                    "-f", "hls",
+                    "-hls_time", "3",
+                    "-hls_list_size", "0",
+                    "-hls_segment_filename", os.path.join(sdir, "seg_%05d.ts"),
+                    out_m3u8,
+                ])
+                proc = await asyncio.create_subprocess_exec(*cmd)
+                log.info("ffmpeg_process_started", session_id=session_id, pid=proc.pid, attempt=idx, protocol=cand.get("protocol"))
+
+                # Give FFmpeg 4 seconds to probe if stream works or immediately fails (e.g. 404 Not Found)
+                await asyncio.sleep(4.0)
+                if proc.returncode is not None and proc.returncode != 0 and len([f for f in os.listdir(sdir) if f.endswith(".ts")]) == 0:
+                    log.warning("candidate_failed_early", attempt=idx, url=stream_url[:70], exit_code=proc.returncode)
+                    proc = None
+                    continue
+                chosen_candidate = cand
+                break
+
+            if proc is None or (proc.returncode is not None and len([f for f in os.listdir(sdir) if f.endswith(".ts")]) == 0):
+                raise RuntimeError(f"All {len(candidates)} stream candidates failed to produce video segments")
 
             # 4. Supervise FFmpeg, stream segments in Realtime, and monitor stop requests
-            recorded_seconds = 0
+            recorded_seconds = 4
             uploaded_segments: set[str] = set()
             thumbnail_key = None
             total_bytes = 0
@@ -392,12 +463,12 @@ class EdgeWorkerNode:
                     return False
                 seg_size = os.path.getsize(seg_file)
                 try:
-                    # If thumbnail not yet extracted, grab from the first segment
+                    # If thumbnail not yet extracted, grab from the first segment with -update 1
                     if not thumbnail_key:
                         thumb_file = os.path.join(sdir, "thumb.jpg")
                         try:
                             t_proc = await asyncio.create_subprocess_exec(
-                                "ffmpeg", "-y", "-i", seg_file, "-ss", "00:00:01", "-vframes", "1", "-q:v", "2", thumb_file
+                                "ffmpeg", "-y", "-i", seg_file, "-ss", "00:00:01", "-frames:v", "1", "-update", "1", "-q:v", "2", thumb_file
                             )
                             await t_proc.wait()
                             if os.path.exists(thumb_file):
@@ -424,7 +495,6 @@ class EdgeWorkerNode:
                         if res.status_code == 200:
                             uploaded_segments.add(seg_filename)
                             total_bytes += seg_size
-                            # Remove uploaded local segment to maintain zero disk footprint
                             try:
                                 os.unlink(seg_file)
                             except OSError:
@@ -484,23 +554,35 @@ class EdgeWorkerNode:
                 except Exception as man_exc:
                     log.warning("upload_manifest_error", error=str(man_exc))
 
-            # 7. Finish recording session cleanly
-            await client.post(
-                "/api/v1/nodes/finish-job",
-                json={
-                    "session_id": session_id,
-                    "node_name": self.node_name,
-                    "status": "finished",
-                    "file_size_bytes": total_bytes,
-                    "duration_seconds": recorded_seconds,
-                    "resolution": "1080x1920",
-                    "storage_key": f"{session_id}/index.m3u8",
-                    "thumbnail_key": thumbnail_key,
-                    "format": "hls",
-                    "segment_count": len(uploaded_segments),
-                },
-            )
-            log.info("recording_job_finished", session_id=session_id, duration=recorded_seconds, size_bytes=total_bytes, segments=len(uploaded_segments), thumbnail=bool(thumbnail_key))
+            # 7. Finish recording session: GUARD AGAINST 0 BYTES / EMPTY CAPTURE
+            if len(uploaded_segments) == 0 or total_bytes == 0:
+                log.warning("recording_produced_zero_bytes", session_id=session_id)
+                await client.post(
+                    "/api/v1/nodes/finish-job",
+                    json={
+                        "session_id": session_id,
+                        "node_name": self.node_name,
+                        "status": "failed",
+                        "error_message": f"FFmpeg exited with code {proc.returncode if proc else 'unknown'}; 0 segments captured",
+                    },
+                )
+            else:
+                await client.post(
+                    "/api/v1/nodes/finish-job",
+                    json={
+                        "session_id": session_id,
+                        "node_name": self.node_name,
+                        "status": "finished",
+                        "file_size_bytes": total_bytes,
+                        "duration_seconds": recorded_seconds,
+                        "resolution": "1080x1920",
+                        "storage_key": f"{session_id}/index.m3u8",
+                        "thumbnail_key": thumbnail_key,
+                        "format": "hls",
+                        "segment_count": len(uploaded_segments),
+                    },
+                )
+                log.info("recording_job_finished", session_id=session_id, duration=recorded_seconds, size_bytes=total_bytes, segments=len(uploaded_segments), thumbnail=bool(thumbnail_key))
             # Cleanup local scratch files
             shutil.rmtree(sdir, ignore_errors=True)
         except asyncio.CancelledError:
@@ -534,18 +616,20 @@ class EdgeWorkerNode:
                 except Exception:
                     pass
 
+            has_data = ('uploaded_segments' in locals() and len(uploaded_segments) > 0 and 'total_bytes' in locals() and total_bytes > 0)
             await client.post(
                 "/api/v1/nodes/finish-job",
                 json={
                     "session_id": session_id,
                     "node_name": self.node_name,
-                    "status": "finished",
+                    "status": "finished" if has_data else "failed",
                     "file_size_bytes": total_bytes if 'total_bytes' in locals() else 0,
                     "duration_seconds": recorded_seconds if 'recorded_seconds' in locals() else 0,
-                    "storage_key": f"{session_id}/index.m3u8",
+                    "storage_key": f"{session_id}/index.m3u8" if has_data else None,
                     "thumbnail_key": thumbnail_key if 'thumbnail_key' in locals() else None,
-                    "format": "hls",
+                    "format": "hls" if has_data else None,
                     "segment_count": len(uploaded_segments) if 'uploaded_segments' in locals() else 0,
+                    "error_message": None if has_data else "Cancelled before segments captured",
                 },
             )
             shutil.rmtree(sdir, ignore_errors=True)

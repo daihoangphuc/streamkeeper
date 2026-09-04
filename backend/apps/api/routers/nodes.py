@@ -304,6 +304,32 @@ async def claim_job_for_node(
     target_res = await db.execute(select(Target).where(Target.id == row.target_id))
     target = target_res.scalar_one_or_none()
 
+    # Pre-resolve stream candidate renditions (FLV / HLS with valid signatures)
+    stream_candidates: list[dict[str, Any]] = []
+    if target and target.external_username:
+        try:
+            from packages.adapters.tiktok.adapter import TikTokAdapter
+            from packages.adapters.base import ResolvedTarget
+            adapter = TikTokAdapter()
+            resolved = ResolvedTarget(
+                platform_code=target.platform.code if target.platform else "tiktok",
+                external_username=target.external_username,
+                room_id=row.room_external_id,
+            )
+            renditions = await asyncio.wait_for(adapter.get_stream_renditions(resolved), timeout=6.0)
+            for r in renditions:
+                stream_candidates.append({
+                    "quality": r.quality,
+                    "protocol": getattr(r, "protocol", "flv" if ".flv" in r.url else "hls"),
+                    "url": r.url,
+                    "headers": r.headers or {
+                        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+                        "Referer": "https://www.tiktok.com/",
+                    },
+                })
+        except Exception as exc:
+            log.warning("claim_job.renditions_resolve_failed", error=str(exc))
+
     await db.commit()
 
     return {
@@ -315,6 +341,8 @@ async def claim_job_for_node(
             "platform": target.platform.code if target and target.platform else "tiktok",
             "quality_pref": target.quality_pref if target else "source",
             "room_id": row.room_external_id,
+            "stream_urls": stream_candidates,
+            "stream_url": stream_candidates[0]["url"] if stream_candidates else None,
         },
     }
 
@@ -435,11 +463,26 @@ async def finish_job(
     if not sess:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
 
-    sess.status = req.status
-    sess.ended_at = now
-    sess.error_message = req.error_message
+    effective_status = req.status
+    error_msg = req.error_message
 
-    if req.status == "finished" and req.storage_key:
+    # GUARD: A session that captured 0 bytes or 0 segments is a failure, NOT a finished recording
+    if effective_status == "finished":
+        if (req.file_size_bytes or 0) <= 0 or (req.segment_count or 0) <= 0:
+            effective_status = "failed"
+            error_msg = error_msg or "Recording ended with 0 bytes or 0 segments"
+            log.warning(
+                "finish_job.zero_byte_session_rejected",
+                session_id=req.session_id,
+                size=req.file_size_bytes,
+                segments=req.segment_count,
+            )
+
+    sess.status = effective_status
+    sess.ended_at = now
+    sess.error_message = error_msg
+
+    if effective_status == "finished" and req.storage_key:
         file_rec = RecordingFile(
             session_id=session_uuid,
             storage_key=req.storage_key,
@@ -454,7 +497,7 @@ async def finish_job(
         db.add(file_rec)
 
     await db.commit()
-    return {"status": "ok"}
+    return {"status": "ok", "final_status": effective_status}
 
 
 # Distributed Export Processing Endpoints

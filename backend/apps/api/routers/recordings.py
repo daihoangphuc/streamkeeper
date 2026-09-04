@@ -13,7 +13,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, RedirectResponse
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import get_current_user
@@ -140,6 +140,7 @@ def _owned_stmt(user: User):
         .where(
             UserTarget.user_id == user.id,
             RecordingFile.state != "deleted",
+            RecordingFile.file_size_bytes > 0,
         )
     )
 
@@ -571,4 +572,43 @@ async def export_download(
         media_type="video/mp4",
         filename=f"{recording_id}.mp4",
     )
+
+
+@router.post("/cleanup-empty", response_model=dict)
+async def cleanup_empty_recordings(
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
+) -> dict:
+    """Purges ghost 0-byte or <= 5s recording files and updates orphan sessions."""
+    # 1. Find all 0-byte recording files owned by user's targets
+    stmt = (
+        select(RecordingFile.id, RecordingFile.session_id)
+        .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+        .join(Target, Target.id == RecordingSession.target_id)
+        .join(UserTarget, UserTarget.target_id == Target.id)
+        .where(
+            UserTarget.user_id == user.id,
+            or_(
+                RecordingFile.file_size_bytes <= 0,
+                RecordingFile.file_size_bytes.is_(None),
+                RecordingFile.duration_seconds <= 5,
+            ),
+        )
+    )
+    rows = (await session.execute(stmt)).all()
+    file_ids = [r[0] for r in rows]
+    sess_ids = list({r[1] for r in rows if r[1]})
+
+    if file_ids:
+        await session.execute(delete(RecordingFile).where(RecordingFile.id.in_(file_ids)))
+    if sess_ids:
+        await session.execute(
+            update(RecordingSession)
+            .where(RecordingSession.id.in_(sess_ids), RecordingSession.status == "finished")
+            .values(status="failed", error_message="Cleaned up: 0 bytes captured")
+        )
+    await session.commit()
+    log.info("recordings.empty_cleaned", deleted_files=len(file_ids), updated_sessions=len(sess_ids))
+    return {"status": "ok", "deleted_files": len(file_ids), "updated_sessions": len(sess_ids)}
+
 

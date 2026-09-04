@@ -383,26 +383,48 @@ class WebScraperStrategy(BaseStrategy):
     async def renditions(self, target: ResolvedTarget) -> list[StreamRendition]:
         room_id = await self._room_id_for(target)
 
-        # Check if worker returned a direct stream URL
-        worker_data = await self.client.resolve_via_worker(target.external_username)
-        if worker_data and worker_data.get("stream_url"):
-            direct_url = str(worker_data["stream_url"])
-            protocol = "hls" if ".m3u8" in direct_url else "flv"
-            return [
-                StreamRendition(
-                    quality="source",
-                    protocol=protocol,
-                    url=direct_url,
-                    headers=self.client.stream_headers(),
-                )
-            ]
+        renditions: list[StreamRendition] = []
+        stream_headers = self.client.stream_headers()
 
-        if not room_id:
-            return []
-        payload = await self.client.get_json(
-            _WEBCAST_ROOM_INFO, params={"aid": "1988", "room_id": room_id}
-        )
-        renditions = _parse_renditions(payload)
+        # 1. Query webcast room/info if room_id is available (authoritative source for FLV and HLS)
+        if room_id:
+            try:
+                payload = await self.client.get_json(
+                    _WEBCAST_ROOM_INFO, params={"aid": "1988", "room_id": room_id}
+                )
+                renditions = _parse_renditions(payload)
+                if not renditions:
+                    data = (payload.get("data") or {}) if isinstance(payload, dict) else {}
+                    stream = data.get("stream_url", {}) or {}
+                    log.warning(
+                        "renditions.empty",
+                        room_id=room_id,
+                        status=data.get("status"),
+                        data_keys=sorted(data.keys())[:25],
+                        stream_keys=sorted(stream.keys())[:25],
+                        has_cookie=bool(self.client.settings.tiktok_cookie_session),
+                        has_proxy=bool(self.client.settings.tiktok_proxy_pool_url),
+                    )
+            except Exception as exc:  # noqa: BLE001
+                log.warning("renditions.webcast_fetch_failed", room_id=room_id, err=str(exc))
+
+        # 2. Check if worker returned a direct stream URL (candidate or fallback)
+        try:
+            worker_data = await self.client.resolve_via_worker(target.external_username)
+            if worker_data and worker_data.get("stream_url"):
+                direct_url = str(worker_data["stream_url"]).strip()
+                if direct_url and not any(r.url == direct_url for r in renditions):
+                    protocol = "hls" if ".m3u8" in direct_url else "flv"
+                    # If we have no renditions, put as primary; if we already have FLV, put worker as candidate
+                    worker_rendition = StreamRendition(
+                        quality="source",
+                        protocol=protocol,
+                        url=direct_url,
+                        headers=stream_headers,
+                    )
+                    renditions.append(worker_rendition)
+        except Exception as exc:  # noqa: BLE001
+            log.info("renditions.worker_check_failed", username=target.external_username, err=str(exc))
         if not renditions:
             # room/info returned 200 but with no playable FLV/HLS URLs. Log the
             # shape so we can tell "TikTok stripped the stream URLs" (IP/cookie
