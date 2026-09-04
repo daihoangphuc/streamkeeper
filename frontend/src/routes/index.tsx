@@ -9,7 +9,7 @@ import { fmtAgo, fmtBytes, fmtDuration, fmtTime } from "@/lib/format";
 import type { RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
 import { api } from "@/lib/api-client";
 import { recordingsRepository, sessionsRepository, targetsRepository } from "@/lib/repositories";
-import { qk, useRepoQuery } from "@/lib/queries";
+import { getGlobalQueryClient, qk, useRepoQuery } from "@/lib/queries";
 import { useT } from "@/lib/i18n";
 import { indexBy, storageKeyLabel } from "@/lib/recording-display";
 import { Button } from "@/components/ui/button";
@@ -60,15 +60,23 @@ function Overview() {
   } = useLiveEvents();
 
   const state = useRepoQuery<OverviewData>(qk.overview(OVERVIEW_RECORDINGS_LIMIT), async () => {
-    // 3 request song song gon gang thay vi 14 waterfall requests
+    const qc = getGlobalQueryClient();
+    const cachedTargets = qc?.getQueryData<TargetOut[]>(qk.targets());
+
+    // 3 request song song, tan dung targets cache neu da co san
     const [targets, recordings, recentSessions] = await Promise.all([
-      targetsRepository.list(),
+      cachedTargets && cachedTargets.length > 0 ? Promise.resolve(cachedTargets) : targetsRepository.list(),
       recordingsRepository.list({ limit: OVERVIEW_RECORDINGS_LIMIT }),
       api
         .get<SessionOut[]>("/api/v1/sessions", { query: { limit: 50 } })
         .then((res) => res.data)
         .catch(() => [] as SessionOut[]),
     ]);
+
+    // Luu targets vao cache dung key qk.targets() de khi user click sang tab Targets la co ngay lap tuc 0ms
+    if (qc && (!cachedTargets || cachedTargets.length === 0)) {
+      qc.setQueryData(qk.targets(), targets);
+    }
 
     // Kiem tra neu co session nao cua recordings con thieu trong recentSessions thi bo sung
     const knownSessionMap = new Map(recentSessions.map((s) => [s.id, s]));

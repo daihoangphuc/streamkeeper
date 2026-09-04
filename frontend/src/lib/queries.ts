@@ -82,6 +82,9 @@ let _globalQueryClient: QueryClient | null = null;
 export function setGlobalQueryClient(qc: QueryClient) {
   _globalQueryClient = qc;
 }
+export function getGlobalQueryClient(): QueryClient | null {
+  return _globalQueryClient;
+}
 
 let _invalidationTimer: ReturnType<typeof setTimeout> | null = null;
 const _pendingKeys = new Set<string>();

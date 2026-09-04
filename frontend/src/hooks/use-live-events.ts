@@ -2,8 +2,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { targetsRepository } from "@/lib/repositories";
 import { isMockEnabled, mockConfigStore } from "@/lib/mock/mock-config";
 import { openEventStream, type EventStreamStatus } from "@/lib/events-stream";
-import type { TargetOut } from "@/lib/api-types";
-import { invalidateLiveQueries } from "@/lib/queries";
+import { getGlobalQueryClient, invalidateLiveQueries, qk } from "@/lib/queries";
 
 /**
  * Activity feed.
@@ -279,10 +278,17 @@ async function start() {
   currentMode = mode;
   set({ events: [], simulated: mode === "mock", status: "connecting", error: null });
 
-  try {
-    knownTargets = await targetsRepository.list();
-  } catch {
-    knownTargets = [];
+  const qc = getGlobalQueryClient();
+  const cached = qc?.getQueryData<TargetOut[]>(qk.targets());
+  if (cached && cached.length > 0) {
+    knownTargets = cached;
+  } else {
+    // Lấy bất đồng bộ, không chặn luồng kết nối SSE
+    void targetsRepository.list().then((res) => {
+      knownTargets = res;
+    }).catch(() => {
+      knownTargets = [];
+    });
   }
 
   if (mode === "mock") {

@@ -23,7 +23,7 @@ import { fmtAgo, fmtBytes, fmtDuration } from "@/lib/format";
 import { describeApiError } from "@/lib/api-client";
 import type { RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
 import { recordingsRepository, sessionsRepository, targetsRepository } from "@/lib/repositories";
-import { useRepoQuery } from "@/lib/queries";
+import { getGlobalQueryClient, qk, useRepoQuery } from "@/lib/queries";
 import { indexBy, isDeleting, storageKeyLabel } from "@/lib/recording-display";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -111,15 +111,20 @@ function useRecordingsPage(params: {
   const query = useQuery<{ rows: Joined[]; pageLength: number; targets: TargetOut[] }>({
     queryKey: key,
     queryFn: async () => {
+      const qc = getGlobalQueryClient();
+      const qcTargets = qc?.getQueryData<TargetOut[]>(qk.targets());
       const now = Date.now();
       const fetchTargets =
-        !_cachedTargets || now - _cachedTargetsAt > 60000
-          ? targetsRepository.list().then((t) => {
-              _cachedTargets = t;
-              _cachedTargetsAt = now;
-              return t;
-            })
-          : Promise.resolve(_cachedTargets);
+        qcTargets && qcTargets.length > 0
+          ? Promise.resolve(qcTargets)
+          : !_cachedTargets || now - _cachedTargetsAt > 60000
+            ? targetsRepository.list().then((t) => {
+                _cachedTargets = t;
+                _cachedTargetsAt = now;
+                qc?.setQueryData(qk.targets(), t);
+                return t;
+              })
+            : Promise.resolve(_cachedTargets);
 
       const [recordings, targets] = await Promise.all([
         recordingsRepository.list({

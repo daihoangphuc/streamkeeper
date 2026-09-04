@@ -106,11 +106,18 @@ export function useHealth(pollMs: number = DEFAULT_POLL_MS) {
 
   useEffect(() => {
     if (suspended) return;
-    void refresh();
-    if (!pollMs) return () => inflight.current?.abort();
-    const id = setInterval(() => void refresh(), pollMs);
+    let intervalId: ReturnType<typeof setInterval> | null = null;
+    // Delay lần gọi đầu tiên 2.5 giây để nhường toàn bộ băng thông mạng cho dữ liệu chính của trang.
+    const initialTimer = setTimeout(() => {
+      void refresh();
+      if (pollMs) {
+        intervalId = setInterval(() => void refresh(), pollMs);
+      }
+    }, 2500);
+
     return () => {
-      clearInterval(id);
+      clearTimeout(initialTimer);
+      if (intervalId !== null) clearInterval(intervalId);
       inflight.current?.abort();
     };
   }, [refresh, pollMs, suspended]);

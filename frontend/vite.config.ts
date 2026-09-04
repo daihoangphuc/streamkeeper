@@ -76,6 +76,7 @@ export default defineConfig(({ mode }) => {
             if (file.includes("/node_modules/@radix-ui/")) return "radix-ui";
             if (file.includes("/node_modules/lucide-react/")) return "icons";
             if (file.includes("/node_modules/date-fns/")) return "date-fns";
+            if (file.includes("/node_modules/sonner/")) return "sonner";
             if (file.includes("/node_modules/hls.js/")) return "hls";
           },
         },
