@@ -61,6 +61,9 @@ function NodesRoute() {
   const [tempSlotsValue, setTempSlotsValue] = useState<number>(10);
   const [workerAuthToken, setWorkerAuthToken] = useState("");
   const [showPlainToken, setShowPlainToken] = useState(false);
+  const [customNodeName, setCustomNodeName] = useState("");
+  const [customNodeRegion, setCustomNodeRegion] = useState("sg");
+  const [customMaxSlots, setCustomMaxSlots] = useState(10);
 
   const { data: authSecretData } = useQuery<{ auth_token: string; is_configured: boolean }>({
     queryKey: ["node-auth-secret"],
@@ -561,6 +564,47 @@ function NodesRoute() {
                     </div>
                   </div>
 
+                  {/* Tùy chỉnh Node (Tên, Khu vực, Slots) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-xl border border-border/60 bg-surface-2/40 p-3">
+                    <div className="sm:col-span-1 space-y-1">
+                      <label className="text-[11px] font-semibold text-muted-foreground flex items-center gap-1">
+                        🖥️ {lang === "vi" ? "Tên Node (Tùy chọn)" : "Node Name"}
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="edge-vps-$(hostname)-$(date +%H%M%S)"
+                        value={customNodeName}
+                        onChange={(e) => setCustomNodeName(e.target.value)}
+                        className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-mono text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-primary"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-semibold text-muted-foreground flex items-center gap-1">
+                        🌐 {lang === "vi" ? "Khu vực (Region)" : "Region"}
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="sg"
+                        value={customNodeRegion}
+                        onChange={(e) => setCustomNodeRegion(e.target.value)}
+                        className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-mono text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-primary"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-semibold text-muted-foreground flex items-center gap-1">
+                        ⚡ {lang === "vi" ? "Số luồng (Slots)" : "Max Slots"}
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={50}
+                        value={customMaxSlots}
+                        onChange={(e) => setCustomMaxSlots(Number(e.target.value) || 10)}
+                        className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-mono text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-primary"
+                      />
+                    </div>
+                  </div>
+
                   <div className="rounded-xl bg-black/90 p-4 font-mono text-xs text-emerald-400 border border-border/40">
                     <div className="flex items-center justify-between pb-2 text-[10px] uppercase text-muted-foreground">
                       <span>1. {lang === "vi" ? "Lệnh khởi chạy Edge Worker" : "Launch Edge Worker"}</span>
@@ -568,7 +612,12 @@ function NodesRoute() {
                         onClick={() => {
                           const cleanToken = workerAuthToken.trim();
                           const tokenLine = cleanToken ? `  -e WORKER_AUTH_TOKEN="${cleanToken}" \\\n` : "";
-                          const cmd = `docker rm -f streamkeeper-edge 2>/dev/null || true\ndocker run -d --name streamkeeper-edge \\\n  --restart unless-stopped \\\n  -e MASTER_API_URL="${window.location.origin}" \\\n  -e NODE_NAME="edge-vps-$(hostname)" \\\n  -e NODE_REGION="sg" \\\n  -e MAX_CONCURRENT_SLOTS=10 \\\n${tokenLine}  ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest \\\n  python -m apps.edge_worker.main`;
+                          const nodeNameArg = customNodeName.trim()
+                            ? `"${customNodeName.trim()}"`
+                            : `"edge-vps-$(hostname)-$(date +%H%M%S)"`;
+                          const regionArg = customNodeRegion.trim() || "sg";
+                          const slotsArg = customMaxSlots > 0 ? customMaxSlots : 10;
+                          const cmd = `docker rm -f streamkeeper-edge 2>/dev/null || true\ndocker run -d --name streamkeeper-edge \\\n  --restart unless-stopped \\\n  -e MASTER_API_URL="${window.location.origin}" \\\n  -e NODE_NAME=${nodeNameArg} \\\n  -e NODE_REGION="${regionArg}" \\\n  -e MAX_CONCURRENT_SLOTS=${slotsArg} \\\n${tokenLine}  ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest \\\n  python -m apps.edge_worker.main`;
                           void navigator.clipboard.writeText(cmd);
                           toast.success(lang === "vi" ? "Đã sao chép lệnh Edge Worker!" : "Copied Edge Worker command!");
                         }}
@@ -582,9 +631,9 @@ function NodesRoute() {
                       docker run -d --name streamkeeper-edge \<br />
                       &nbsp;&nbsp;--restart unless-stopped \<br />
                       &nbsp;&nbsp;-e MASTER_API_URL="{window.location.origin}" \<br />
-                      &nbsp;&nbsp;-e NODE_NAME="edge-vps-$(hostname)" \<br />
-                      &nbsp;&nbsp;-e NODE_REGION="sg" \<br />
-                      &nbsp;&nbsp;-e MAX_CONCURRENT_SLOTS=10 \<br />
+                      &nbsp;&nbsp;-e NODE_NAME={customNodeName.trim() ? `"${customNodeName.trim()}"` : '"edge-vps-$(hostname)-$(date +%H%M%S)"'} \<br />
+                      &nbsp;&nbsp;-e NODE_REGION="{customNodeRegion.trim() || "sg"}" \<br />
+                      &nbsp;&nbsp;-e MAX_CONCURRENT_SLOTS={customMaxSlots > 0 ? customMaxSlots : 10} \<br />
                       {workerAuthToken.trim() && (
                         <span className="text-amber-400">
                           &nbsp;&nbsp;-e WORKER_AUTH_TOKEN="
@@ -644,7 +693,10 @@ function NodesRoute() {
                         onClick={() => {
                           const cleanToken = workerAuthToken.trim();
                           const tokenEnv = cleanToken ? `    WORKER_AUTH_TOKEN="${cleanToken}" \\\n` : "";
-                          const code = `FROM ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest\n\nENV MASTER_API_URL="${window.location.origin}" \\\n${tokenEnv}    NODE_NAME="hf-worker-eu" \\\n    NODE_REGION="hf-eu" \\\n    MAX_CONCURRENT_SLOTS=15\n\nCMD ["python", "-m", "apps.edge_worker.main"]`;
+                          const hfNodeName = customNodeName.trim() || `hf-worker-${Math.random().toString(36).substring(2, 6)}`;
+                          const hfRegion = customNodeRegion.trim() || "hf-eu";
+                          const hfSlots = customMaxSlots > 0 ? customMaxSlots : 15;
+                          const code = `FROM ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest\n\nENV MASTER_API_URL="${window.location.origin}" \\\n${tokenEnv}    NODE_NAME="${hfNodeName}" \\\n    NODE_REGION="${hfRegion}" \\\n    MAX_CONCURRENT_SLOTS=${hfSlots}\n\nCMD ["python", "-m", "apps.edge_worker.main"]`;
                           void navigator.clipboard.writeText(code);
                           toast.success(lang === "vi" ? "Đã sao chép Dockerfile cho Hugging Face!" : "Copied Dockerfile!");
                         }}
@@ -684,9 +736,10 @@ function NodesRoute() {
                       <span>Mã Notebook 1-Click (.ipynb)</span>
                       <button
                         onClick={() => {
-                          const cleanToken = workerAuthToken.trim();
-                          const tokenLine = cleanToken ? `os.environ["WORKER_AUTH_TOKEN"] = "${cleanToken}"\n` : "";
-                          const code = `!pip install httpx psutil\n!git clone --depth 1 https://github.com/daihoangphuc/streamkeeper.git /tmp/sk\n%cd /tmp/sk/backend\n!pip install -e .\nimport os\nos.environ["MASTER_API_URL"] = "${window.location.origin}"\n${tokenLine}os.environ["NODE_NAME"] = "colab-worker-fast"\nos.environ["NODE_REGION"] = "us"\nos.environ["MAX_CONCURRENT_SLOTS"] = "20"\n!python -m apps.edge_worker.main`;
+                          const nodeName = customNodeName.trim() || "colab-worker";
+                          const region = customNodeRegion.trim() || "us";
+                          const slots = customMaxSlots > 0 ? customMaxSlots : 20;
+                          const code = `!pip install httpx psutil\n!git clone --depth 1 https://github.com/daihoangphuc/streamkeeper.git /tmp/sk\n%cd /tmp/sk/backend\n!pip install -e .\nimport os, time\nos.environ["MASTER_API_URL"] = "${window.location.origin}"\n${tokenLine}os.environ["NODE_NAME"] = f"${nodeName}-{int(time.time())%10000}"\nos.environ["NODE_REGION"] = "${region}"\nos.environ["MAX_CONCURRENT_SLOTS"] = "${slots}"\n!python -m apps.edge_worker.main`;
                           void navigator.clipboard.writeText(code);
                           toast.success(lang === "vi" ? "Đã sao chép mã Colab!" : "Copied Colab code!");
                         }}
