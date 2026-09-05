@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import time
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
@@ -23,6 +24,12 @@ log = get_logger(__name__)
 _prefetch_semaphore = asyncio.Semaphore(2)
 _evict_counter = 0
 _evict_lock = asyncio.Lock()
+# Throttle theo thời gian: mỗi lần chạy là MỘT lượt os.walk toàn bộ thư mục
+# cache (hàng nghìn file trên đĩa nhỏ). Cờ "mỗi 50 lần ghi" không đủ — trong
+# lúc xem/prefetch dồn dập 50 lần ghi tới chỉ sau vài giây. Không cho chạy
+# thường hơn 60 giây một lần; sẵn có counter 50 vẫn là điều kiện cần.
+_EVICTION_MIN_INTERVAL_SECONDS = 60.0
+_last_evict_at = 0.0
 _PREFETCH_TASKS: set[asyncio.Task] = set()
 _PREFETCH_RE = re.compile(r"^seg_(\d{5})(?:_p(\d{2}))?\.ts$")
 
@@ -139,11 +146,14 @@ def _evict_cache_sync(cache_dir: str, max_gb: float):
 
 
 async def _evict_cache_if_needed(cache_dir: str, max_gb: float):
-    global _evict_counter
+    global _evict_counter, _last_evict_at
     async with _evict_lock:
         _evict_counter += 1
         if _evict_counter % 50 != 0 and _evict_counter != 1:
             return
+        if time.monotonic() - _last_evict_at < _EVICTION_MIN_INTERVAL_SECONDS:
+            return
+        _last_evict_at = time.monotonic()
         await asyncio.to_thread(_evict_cache_sync, cache_dir, max_gb)
 
 

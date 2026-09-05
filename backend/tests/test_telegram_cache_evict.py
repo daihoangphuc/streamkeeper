@@ -14,6 +14,9 @@ async def test_telegram_cache_evict():
         # so the first call (_evict_counter becomes 1) runs.
         import apps.api.routers._telegram_media as media_module
         media_module._evict_counter = 0
+        # Reset both thresholds so this call is guaranteed to run the sweep
+        # regardless of what other tests in the same process evicted before.
+        media_module._last_evict_at = 0.0
 
         # Create files
         # Limit we will set: 200 bytes
