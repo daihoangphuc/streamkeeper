@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import hmac
 import os
 import shutil
@@ -192,11 +193,24 @@ async def require_node_auth(
 async def get_node_auth_secret(
     user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Returns the configured node auth secret for authenticated admin UI."""
+    """Trả về DẤU VÂN TAY của node auth secret — KHÔNG trả secret plain text.
+
+    Trước đây endpoint trả full EDGE_NODE_AUTH_SECRET cho mọi Bearer API key
+    hợp lệ, tức là bất kỳ ai có API key cũng sao chép được bí mật chia sẻ của
+    cả fleet edge node ra khỏi server. Console UI chỉ cần hai thứ: (1) biết
+    secret đã cấu hình chưa, (2) kiểm tra token người dùng dán vào có khớp
+    không — cả hai đều đáp ứng được bằng fingerprint SHA-256 (12 hex đầu) mà
+    không cần lộ secret. `auth_token` giờ chỉ là bản masked để hiển thị.
+    """
     secret = (get_settings().edge_node_auth_secret or "").strip()
+    if not secret:
+        return {"auth_token": "", "fingerprint": "", "is_configured": False}
+    fingerprint = hashlib.sha256(secret.encode("utf-8")).hexdigest()[:12]
+    masked = f"{secret[:4]}…" if len(secret) > 8 else "•" * len(secret)
     return {
-        "auth_token": secret,
-        "is_configured": bool(secret),
+        "auth_token": masked,
+        "fingerprint": fingerprint,
+        "is_configured": True,
     }
 
 

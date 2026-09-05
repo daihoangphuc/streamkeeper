@@ -71,33 +71,69 @@ function NodesRoute() {
   const [customNodeRegion, setCustomNodeRegion] = useState("");
   const [customMaxSlots, setCustomMaxSlots] = useState(10);
 
-  const { data: authSecretData } = useQuery<{ auth_token: string; is_configured: boolean }>({
+  const { data: authSecretData } = useQuery<{
+    auth_token: string;
+    fingerprint: string;
+    is_configured: boolean;
+  }>({
     queryKey: ["node-auth-secret"],
     queryFn: async () => {
       try {
-        const res = await api.get<{ auth_token: string; is_configured: boolean }>(
-          "/api/v1/nodes/auth-secret",
-        );
+        const res = await api.get<{
+          auth_token: string;
+          fingerprint: string;
+          is_configured: boolean;
+        }>("/api/v1/nodes/auth-secret");
         return res.data;
       } catch {
-        return { auth_token: "", is_configured: false };
+        return { auth_token: "", fingerprint: "", is_configured: false };
       }
     },
     staleTime: 60000,
   });
 
+  const [typedMatchesSecret, setTypedMatchesSecret] = useState<boolean | null>(null);
+
+  // Master KHÔNG còn trả secret plain text (chỉ masked + fingerprint), nên
+  // không thể (và không được) tự điền secret vào ô token. Fallback duy nhất:
+  // khi master chưa cấu hình secret, node có thể dùng chính API key (sk_...)
+  // của tài khoản làm token — backend chấp nhận cả hai.
   useEffect(() => {
+    if (authSecretData?.is_configured) return;
     setWorkerAuthToken((current) => {
-      if (authSecretData?.auth_token) {
-        return authSecretData.auth_token;
-      }
-      if (!current) {
-        const userApiKey = apiKeyStore.getSnapshot();
-        if (userApiKey) return userApiKey;
-      }
-      return current;
+      if (current) return current;
+      const userApiKey = apiKeyStore.getSnapshot();
+      return userApiKey ?? current;
     });
   }, [authSecretData]);
+
+  // So khớp token người dùng dán vào với fingerprint SHA-256 (12 hex đầu) do
+  // master trả về. crypto.subtle cần secure context (https/localhost); nếu
+  // không khả dụng thì bỏ qua việc cảnh báo thay vì báo sai.
+  useEffect(() => {
+    const token = workerAuthToken.trim();
+    const fingerprint = authSecretData?.fingerprint;
+    if (!token || !fingerprint || !crypto?.subtle) {
+      setTypedMatchesSecret(null);
+      return;
+    }
+    let cancelled = false;
+    void crypto.subtle
+      .digest("SHA-256", new TextEncoder().encode(token))
+      .then((buf) => {
+        if (cancelled) return;
+        const hex = Array.from(new Uint8Array(buf))
+          .map((b) => b.toString(16).padStart(2, "0"))
+          .join("");
+        setTypedMatchesSecret(hex.startsWith(fingerprint));
+      })
+      .catch(() => {
+        if (!cancelled) setTypedMatchesSecret(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [workerAuthToken, authSecretData]);
 
   const {
     data: nodes = [],
@@ -639,8 +675,8 @@ function NodesRoute() {
                         <span className="text-xs font-semibold text-amber-400">
                           🔑{" "}
                           {lang === "vi"
-                            ? "WORKER_AUTH_TOKEN (Đã tự động điền)"
-                            : "WORKER_AUTH_TOKEN (Auto-detected)"}
+                            ? "WORKER_AUTH_TOKEN (dán từ env của Master)"
+                            : "WORKER_AUTH_TOKEN (paste from Master env)"}
                         </span>
                         <button
                           type="button"
@@ -665,8 +701,8 @@ function NodesRoute() {
                       </div>
                       <p className="text-[11px] text-muted-foreground">
                         {lang === "vi"
-                          ? "Hệ thống tự động phát hiện mã bí mật từ Master. Bạn có thể dùng EDGE_NODE_AUTH_SECRET hoặc API Key (sk_...) của tài khoản."
-                          : "Auto-filled from server configuration. Accepts either EDGE_NODE_AUTH_SECRET or your user API Key (sk_...)."}
+                          ? "Master không trả secret dạng plain text (chỉ trả fingerprint SHA-256 để đối chiếu). Dán EDGE_NODE_AUTH_SECRET từ env của Master, hoặc dùng API Key (sk_...) của tài khoản."
+                          : "The Master never returns the secret in plain text (only a SHA-256 fingerprint to compare against). Paste EDGE_NODE_AUTH_SECRET from the Master's env, or use your account API Key (sk_...)."}
                       </p>
                       <div className="relative">
                         <input
@@ -681,7 +717,7 @@ function NodesRoute() {
                       </div>
                       {workerAuthToken.trim() &&
                         authSecretData?.is_configured &&
-                        workerAuthToken.trim() !== authSecretData.auth_token &&
+                        typedMatchesSecret === false &&
                         !workerAuthToken.trim().startsWith("sk_") && (
                           <p className="text-[11px] font-medium text-amber-500">
                             {lang === "vi"
