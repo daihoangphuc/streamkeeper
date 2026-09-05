@@ -25,25 +25,29 @@ from packages.core.settings import Settings, get_settings
 if TYPE_CHECKING:
     from packages.storage.base import Storage
 
-_STORAGE_INSTANCES: dict[int, tuple[weakref.ReferenceType, "Storage"]] = {}
+_STORAGE_INSTANCES: dict[tuple[int, str], tuple[weakref.ReferenceType, "Storage"]] = {}
 
 
-def _cached_instance(settings: Settings, build):
-    """Return a cached backend for this exact Settings object, or build one.
+def _cached_instance(settings: Settings, backend: str, build):
+    """Return a cached backend for this (Settings object, backend) pair, or build one.
 
-    Keyed on id(settings) but verified via weakref to prevent CPython id reuse;
-    dead references are pruned so the cache cannot leak memory.
+    Keyed on (id(settings), backend) but verified via weakref to prevent CPython
+    id reuse; dead references are pruned so the cache cannot leak memory. The
+    backend MUST be part of the key: callers may flip ``settings.storage_backend``
+    on a live Settings instance (tests do exactly that), and the pre-cache
+    contract re-resolved the backend class on every call.
     """
     dead_keys = [k for k, (r, _) in _STORAGE_INSTANCES.items() if r() is None]
     for k in dead_keys:
         _STORAGE_INSTANCES.pop(k, None)
 
-    ref_obj, cached = _STORAGE_INSTANCES.get(id(settings), (None, None))
+    key = (id(settings), backend)
+    ref_obj, cached = _STORAGE_INSTANCES.get(key, (None, None))
     if ref_obj is not None and ref_obj() is settings:
         return cached
 
     cached = build()
-    _STORAGE_INSTANCES[id(settings)] = (weakref.ref(settings), cached)
+    _STORAGE_INSTANCES[key] = (weakref.ref(settings), cached)
     return cached
 
 
@@ -55,11 +59,11 @@ def get_storage(settings: Settings | None = None) -> "Storage":
     if backend == "s3":
         from packages.storage.s3 import ObjectStorage
 
-        return _cached_instance(settings, lambda: ObjectStorage(settings))
+        return _cached_instance(settings, backend, lambda: ObjectStorage(settings))
     if backend == "telegram":
         from packages.storage.telegram import TelegramStorage
 
-        return _cached_instance(settings, lambda: TelegramStorage(settings))
+        return _cached_instance(settings, backend, lambda: TelegramStorage(settings))
     from packages.storage.local import LocalStorage
 
-    return _cached_instance(settings, lambda: LocalStorage(settings))
+    return _cached_instance(settings, backend, lambda: LocalStorage(settings))
