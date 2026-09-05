@@ -35,6 +35,7 @@ from packages.core.settings import get_settings
 from packages.db.models import RecordingFile, RecordingSession, Target, TelegramObject
 from packages.db.session import session_scope
 from packages.storage import get_storage
+from packages.storage.telegram_client import TelegramFloodWaitError
 
 log = get_logger("postprocess")
 
@@ -623,6 +624,31 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             await asyncio.to_thread(shutil.rmtree, sdir, True)
         else:
             log.warning("finalize.scratch_retained", session_id=str(session_id), reason="archive_incomplete")
+    except TelegramFloodWaitError as exc:
+        # Telegram dang flood-limit tai khoan bot (co the keo dai hang gio):
+        # day la TAM DUNG, khong phai mot lan thu that bai — khong tang attempt,
+        # khong danh dau failed. Nha lease va lich thu lai; sau khi nut lu cat,
+        # luot thu tiep se upload phan con thieu (idempotent retry) nhu binh thuong.
+        log.warning(
+            "finalize.flood_wait_paused",
+            session_id=str(session_id),
+            retry_after=int(exc.retry_after),
+            attempt=attempt,
+        )
+        await release_finalize_lease(
+            session_id, f"telegram flood wait ({int(exc.retry_after)}s)"
+        )
+        delay = min(
+            max(
+                exc.retry_after,
+                float(getattr(settings, "finalize_retry_delay_seconds", 30.0)),
+            ),
+            600.0,
+        )
+        schedule_finalize_retry(session_id, delay, attempt)
+        recordings_finished_total.labels(
+            platform=platform_code, result="retry_scheduled"
+        ).inc()
     except Exception as exc:  # noqa: BLE001
         # exc_info giu lai toan bo cause chain: truoc day chi co str(exc) nen
         # nguyen nhan goc cua dung mot loi can debug nhat he thong bi mat.

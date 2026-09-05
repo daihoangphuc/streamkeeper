@@ -18,6 +18,19 @@ class TelegramFileTooBigError(Exception):
     pass
 
 
+class TelegramFloodWaitError(Exception):
+    """Raised when sendDocument exhausts retries while Telegram keeps answering 429.
+
+    `retry_after` is the remaining seconds Telegram asked us to wait. Callers
+    (finalize) treat this as a PAUSE, not a failure attempt: flood waits can
+    last hours and the bot account recovers on its own.
+    """
+
+    def __init__(self, message: str, retry_after: float) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
 # Helper to check if deleteMessages method is unsupported by Bot API server.
 # Do NOT use raw substring "not found" because Telegram returns "message to delete not found"
 # when a message is missing, which is a message-level error, not a method-level error.
@@ -206,6 +219,7 @@ class TelegramClient:
         expected_size = await asyncio.to_thread(os.path.getsize, file_path)
 
         last_exc: Exception | None = None
+        last_retry_after: float | None = None
         for attempt in range(1, self._max_retries + 1):
             await self._wait_for_rate_limit(is_heavy=True)
             try:
@@ -233,6 +247,7 @@ class TelegramClient:
                         )
                     except Exception:
                         pass
+                    last_retry_after = retry_after
                     log.warning(
                         "telegram.rate_limit",
                         url=masked_url,
@@ -288,6 +303,14 @@ class TelegramClient:
                 last_exc = exc
                 await asyncio.sleep(backoff[min(attempt - 1, len(backoff) - 1)])
 
+        # Het so lan thu: neu nguyen nhan cuoi cung van la 429 thi day la FLOOD
+        # WAIT cua tai khoan bot (co the keo dai hang gio) — nem loi rieng de
+        # caller (finalize) tam dung thay vi dem nhu mot lan that bai.
+        if last_retry_after is not None:
+            raise TelegramFloodWaitError(
+                f"sendDocument flood-limited (retry_after={last_retry_after:.0f}s)",
+                retry_after=last_retry_after,
+            )
         raise last_exc or RuntimeError(f"sendDocument exhausted retries for {filename}")
 
     async def get_file_path(self, file_id: str) -> str:
