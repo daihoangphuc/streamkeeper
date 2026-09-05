@@ -677,6 +677,16 @@ function NodesRoute() {
                           className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-mono text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
                         />
                       </div>
+                      {workerAuthToken.trim() &&
+                        authSecretData?.is_configured &&
+                        workerAuthToken.trim() !== authSecretData.auth_token &&
+                        !workerAuthToken.trim().startsWith("sk_") && (
+                          <p className="text-[11px] font-medium text-amber-500">
+                            {lang === "vi"
+                              ? "⚠️ Token này không khớp EDGE_NODE_AUTH_SECRET hiện tại của Master và không phải API Key (sk_...). Node sẽ bị từ chối đăng ký (401) — trừ khi bạn đã set EDGE_NODE_AUTH_SECRET trên Master đúng bằng giá trị này."
+                              : "⚠️ This token matches neither the Master's current EDGE_NODE_AUTH_SECRET nor a user API Key (sk_...). The node will be rejected (401) — unless you set EDGE_NODE_AUTH_SECRET on the Master to exactly this value."}
+                          </p>
+                        )}
                     </div>
 
                     {/* Tùy chỉnh Node (Tên, Khu vực, Slots) */}
