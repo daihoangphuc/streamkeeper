@@ -437,9 +437,16 @@ class EdgeWorkerNode:
                     "active_slots": len(self.active_jobs),
                     "active_session_ids": list(self.active_jobs.keys()),
                 }
-                # Gửi kèm system_info định kỳ mỗi 6 nhịp (khoảng 60s) hoặc nhịp đầu
+                # Gửi kèm system_info định kỳ mỗi 6 nhịp (khoảng 60s) hoặc nhịp đầu.
+                # get_hardware_system_info chạy I/O ĐỒNG BỘ tốn tới ~8s (urllib geo
+                # detect 1+2.5+2.5s + subprocess ffmpeg -version 2s): chạy thẳng
+                # trong coroutine này sẽ chặn event loop của edge worker — nơi
+                # ffmpeg supervision và các upload segment đang sống — mỗi phút
+                # một lần. Đẩy xuống thread để loop luôn thoáng.
                 if hb_tick % 6 == 0:
-                    payload["system_info"] = self.get_hardware_system_info()
+                    payload["system_info"] = await asyncio.to_thread(
+                        self.get_hardware_system_info
+                    )
                 hb_tick += 1
 
                 res = await client.post("/api/v1/nodes/heartbeat", json=payload)
