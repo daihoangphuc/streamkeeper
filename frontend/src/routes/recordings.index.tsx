@@ -79,6 +79,17 @@ type Joined = {
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
 const _sessionCache = new Map<string, SessionOut>();
+// Trần FIFO: cache này chỉ tồn tại để join recordings -> target khi phân trang.
+// Không giới hạn thì nó lớn dần theo mọi session id từng thấy trong đời tab.
+const _SESSION_CACHE_MAX = 500;
+
+function cacheSession(s: SessionOut) {
+  if (!_sessionCache.has(s.id) && _sessionCache.size >= _SESSION_CACHE_MAX) {
+    const oldest = _sessionCache.keys().next().value;
+    if (oldest !== undefined) _sessionCache.delete(oldest);
+  }
+  _sessionCache.set(s.id, s);
+}
 let _cachedTargets: TargetOut[] | null = null;
 let _cachedTargetsAt = 0;
 
@@ -142,7 +153,7 @@ function useRecordingsPage(params: {
       const missingSessionIds = sessionIds.filter((id) => !_sessionCache.has(id));
       if (missingSessionIds.length > 0) {
         const fetched = await sessionsRepository.getMany(missingSessionIds);
-        for (const s of fetched) _sessionCache.set(s.id, s);
+        for (const s of fetched) cacheSession(s);
       }
 
       const targetById = indexBy(targets, (t) => t.id);
