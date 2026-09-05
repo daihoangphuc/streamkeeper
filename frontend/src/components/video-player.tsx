@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { api, apiUrl, describeApiError } from "@/lib/api-client";
+import { recordingsRepository } from "@/lib/repositories";
 
 type PlaybackSource = { url: string; format: string };
 
@@ -30,17 +31,27 @@ export function RecordingPlayer({
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [source, setSource] = useState<PlaybackSource | null>(null);
+  const [posterUrl, setPosterUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // B1: xin URL phat.
+  // B1: xin URL phat. Thumbnail xin SONG SONG (khong doi playback) de man
+  // hinh co hinh anh ngay, thay vi den thui trong khi cho manifest + segment
+  // dau tien ve tu Telegram.
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
     setSource(null);
+    setPosterUrl(null);
 
     void (async () => {
+      void recordingsRepository
+        .thumbnailUrl(recordingId)
+        .then((thumb) => {
+          if (!cancelled && thumb) setPosterUrl(thumb);
+        })
+        .catch(() => {});
       try {
         const res = await api.get<PlaybackSource>(`/api/v1/recordings/${recordingId}/playback`);
         if (cancelled) return;
@@ -87,7 +98,15 @@ export function RecordingPlayer({
             // Segment nam tren Telegram, doi lau hon mac dinh mot chut.
             manifestLoadingTimeOut: 20_000,
             fragLoadingTimeOut: 60_000,
-            maxBufferLength: 30,
+            // Buffer dai hon de khi mang giat (Telegram laggard) may van con
+            // video de phat; backBuffer nho giun bo nho. startFragPrefetch cho
+            // tai fragment ke tiep ngay khi fragment hien tai bat dau phat.
+            maxBufferLength: 60,
+            maxMaxBufferLength: 120,
+            backBufferLength: 30,
+            startFragPrefetch: true,
+            // Tranh bi ABR ha level vi do cham dau tien khi moi stream.
+            abrEwmaDefaultEstimate: 1_500_000,
           });
           hls.on(Hls.Events.ERROR, (_evt: unknown, data: { fatal?: boolean; details?: string }) => {
             if (data?.fatal) setError(`Loi phat HLS: ${data.details ?? "unknown"}`);
@@ -117,8 +136,8 @@ export function RecordingPlayer({
         ref={videoRef}
         controls
         playsInline
-        preload="metadata"
-        poster={poster ?? undefined}
+        preload="auto"
+        poster={poster ?? posterUrl ?? undefined}
         className="h-full w-full bg-black"
       />
 

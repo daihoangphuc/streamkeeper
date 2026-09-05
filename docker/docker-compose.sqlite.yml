@@ -101,7 +101,7 @@ services:
       TELEGRAM_CACHE_DIR: /data/tg-cache
       TELEGRAM_CACHE_MAX_GB: 2.0
       TELEGRAM_MIN_UPLOAD_INTERVAL: 1.2
-      TELEGRAM_PREFETCH_SEGMENTS: 3
+      TELEGRAM_PREFETCH_SEGMENTS: ${TELEGRAM_PREFETCH_SEGMENTS:-6}
       # Nhip goi Bot API. Truoc day bien nay nam trong .env nhung KHONG duoc
       # liet ke o day nen khong bao gio toi duoc container.
       TELEGRAM_MIN_API_INTERVAL: ${TELEGRAM_MIN_API_INTERVAL:-0.05}
