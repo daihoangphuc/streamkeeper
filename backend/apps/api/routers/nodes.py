@@ -452,18 +452,22 @@ async def report_progress(
     if not sess or sess.status in ("failed", "completed", "finished", "stopped"):
         return {"status": "ok", "should_stop": True}
 
+    # Edge worker bao progress dau tien = ffmpeg da thuc su ghi: nang "claimed"
+    # len "recording" de trang thai phan anh that (truoc day session do edge
+    # ghi nam o "claimed" suot ca buong ghi nen UI tinh "Dang ghi" thieu).
+    values: dict[str, Any] = {
+        "phase": req.phase,
+        "progress_done": req.progress_done,
+        "progress_total": req.progress_total,
+        "progress_bytes_done": req.progress_bytes_done,
+        "progress_bytes_total": req.progress_bytes_total,
+        "progress_updated_at": now,
+        "heartbeat_at": now,
+    }
+    if sess.status == "claimed":
+        values["status"] = "recording"
     await db.execute(
-        update(RecordingSession)
-        .where(RecordingSession.id == session_uuid)
-        .values(
-            phase=req.phase,
-            progress_done=req.progress_done,
-            progress_total=req.progress_total,
-            progress_bytes_done=req.progress_bytes_done,
-            progress_bytes_total=req.progress_bytes_total,
-            progress_updated_at=now,
-            heartbeat_at=now,
-        )
+        update(RecordingSession).where(RecordingSession.id == session_uuid).values(**values)
     )
     await db.commit()
     return {"status": "ok", "should_stop": bool(sess.stop_requested)}
