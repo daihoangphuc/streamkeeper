@@ -382,6 +382,7 @@ function GuidePage() {
     restart: unless-stopped
     environment:
       - MASTER_API_URL=https://streamkeeper.phucndh.site
+      - WORKER_AUTH_TOKEN=sk_your_token_here
       - NODE_NAME=singapore-vps-node-1
       - NODE_REGION=sg
       - MAX_CONCURRENT_SLOTS=10
@@ -393,7 +394,7 @@ function GuidePage() {
       - DOCKER_API_VERSION=1.44
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-    command: --interval 300 --cleanup edge-worker`}
+    command: --interval 300 --cleanup --include-restarting edge-worker`}
                   </pre>
                 </div>
 
