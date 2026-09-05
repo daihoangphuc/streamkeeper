@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import weakref
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -46,7 +47,11 @@ _ACTIVE_SESSION_STATES = ["pending", "claimed", "recording", "finalizing"]
 #
 # Tuan tu hoa o day khien ba cu bam thanh ba transaction NOI TIEP nhau, moi cai
 # chi mat vai mili giay.
-_stop_locks: dict[UUID, asyncio.Lock] = {}
+# WeakValueDictionary: một Lock chỉ sống khi còn coroutine nào đang giữ tham
+# chiếu tới nó (frame của caller trong `async with _stop_lock(...)` giữ lock
+# tới khi thoát). Dict thường tích lũy một Lock cho MỌI target từng bị Stop
+# trong đời process API — nhỏ nhưng không bao giờ được giải phóng.
+_stop_locks: weakref.WeakValueDictionary[UUID, asyncio.Lock] = weakref.WeakValueDictionary()
 
 
 def _stop_lock(target_id: UUID) -> asyncio.Lock:
