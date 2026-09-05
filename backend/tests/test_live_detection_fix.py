@@ -8,8 +8,9 @@ Bug #4: UnboundLocalError 'payload' trong WebScraperStrategy.renditions()
 """
 from __future__ import annotations
 
-import pytest
 from unittest.mock import AsyncMock, MagicMock
+
+import pytest
 
 from packages.adapters.base import ResolvedTarget
 from packages.adapters.tiktok.strategies import WebScraperStrategy

@@ -26,7 +26,7 @@ async def list_sessions_batch(
     user: User = Depends(get_current_user),
 ):
     """Batch fetch sessions by comma-separated IDs or by target_id.
-    
+
     Eliminates client-side N+1 roundtrips on Overview/Recordings pages.
     """
     stmt = (

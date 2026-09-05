@@ -4,6 +4,7 @@ from __future__ import annotations
 import contextvars
 import logging
 import os
+import re
 
 import structlog
 
@@ -32,7 +33,6 @@ def _resolve_level() -> int:
     return getattr(logging, raw)
 
 
-import re
 
 _SENSITIVE_KEY_NAMES = frozenset(
     {"api_key", "secret", "token", "password", "authorization", "cookie", "secret_key"}

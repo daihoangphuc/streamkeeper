@@ -60,14 +60,14 @@ async def build_registry() -> AdapterRegistry:
 
 async def claim_session(session) -> uuid.UUID | None:
     """Claims a pending recording session with Edge-First Priority.
-    
+
     When one or more remote Edge Worker Nodes are Online and have available slots,
     the Master Worker grants an 8-second grace window to allow Edge Nodes to claim first.
     If no Edge Node claims the job within 8 seconds (or if all Edge Nodes are busy/offline),
     the Master Worker immediately claims the session as a fallback safety net.
     """
     now = _now()
-    
+
     # Check if there are active online edge worker nodes with free slots
     edge_cutoff = now - timedelta(seconds=35)
     edge_nodes_count = (

@@ -479,7 +479,8 @@ async def upload_segment(
 ) -> dict[str, Any]:
     """Receives a recorded .ts segment from an Edge Node and stores it in Telegram Storage."""
     try:
-        session_uuid = uuid.UUID(session_id)
+        # Chi validate: session_id phai la UUID hop le, gia tri khong dung tiep.
+        uuid.UUID(session_id)
     except ValueError:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid session UUID")
 
@@ -487,8 +488,8 @@ async def upload_segment(
     from packages.storage import get_storage
     storage = get_storage()
 
-    import tempfile
     import shutil
+    import tempfile
     with tempfile.NamedTemporaryFile(delete=False, suffix=".ts") as tmp:
         # copyfileobj la IO dong bo: voi segment hang chuc MB, chay truc tiep
         # tren event loop se chan moi request khac cua API trong suot lan doc.
@@ -513,7 +514,8 @@ async def upload_manifest(
 ) -> dict[str, Any]:
     """Receives the final index.m3u8 manifest from an Edge Node and uploads to Telegram Storage."""
     try:
-        session_uuid = uuid.UUID(session_id)
+        # Chi validate: session_id phai la UUID hop le, gia tri khong dung tiep.
+        uuid.UUID(session_id)
     except ValueError:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid session UUID")
 

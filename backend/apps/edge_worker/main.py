@@ -89,7 +89,7 @@ class EdgeWorkerNode:
         cpu = 0.0
         mem = 0.0
         disk_free = 10.0
-        
+
         # 1. Try psutil if available
         if psutil:
             try:
@@ -100,7 +100,7 @@ class EdgeWorkerNode:
                 return {"cpu": round(cpu, 1), "mem": round(mem, 1), "disk_free": round(disk_free, 1)}
             except Exception:
                 pass
-                
+
         # 2. Pure Python Linux fallback (works in any Docker container without extra dependencies)
         try:
             # Memory from /proc/meminfo
@@ -138,8 +138,8 @@ class EdgeWorkerNode:
 
     def _detect_geo(self) -> dict[str, Any]:
         """Auto-detects public IP, ISP, country and city safely."""
-        import urllib.request
         import json
+        import urllib.request
 
         # 1. Try GCP metadata if running on Google Cloud
         try:
@@ -702,7 +702,6 @@ class EdgeWorkerNode:
             ref = "https://www.tiktok.com/"
             headers_str = f"User-Agent: {ua}\r\nReferer: {ref}\r\n"
 
-            chosen_candidate = None
             for idx, cand in enumerate(candidates, start=1):
                 stream_url = cand["url"]
                 is_hls = cand.get("protocol") == "hls" or ".m3u8" in stream_url
@@ -734,7 +733,6 @@ class EdgeWorkerNode:
                     log.warning("candidate_failed_early", attempt=idx, url=stream_url[:70], exit_code=proc.returncode)
                     proc = None
                     continue
-                chosen_candidate = cand
                 break
 
             if proc is None or (proc.returncode is not None and len([f for f in os.listdir(sdir) if f.endswith(".ts")]) == 0):

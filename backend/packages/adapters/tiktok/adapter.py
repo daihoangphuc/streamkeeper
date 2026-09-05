@@ -76,7 +76,6 @@ class TikTokAdapter(BaseAdapter):
 
     async def resolve_target(self, username: str) -> ResolvedTarget:
         u = username.lstrip("@")
-        last_error: Exception | None = None
         for strat in self._strategies:
             try:
                 resolved = await strat.resolve(u)
@@ -84,8 +83,7 @@ class TikTokAdapter(BaseAdapter):
                 if cached:
                     resolved.room_id = cached
                 return resolved
-            except Exception as exc:  # noqa: BLE001
-                last_error = exc
+            except Exception:  # noqa: BLE001
                 continue
         # Fallback: when creator is currently offline, still create a valid ResolvedTarget
         # so the poller can watch them and trigger recording as soon as they go live!
