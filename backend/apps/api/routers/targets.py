@@ -87,12 +87,19 @@ def _clean_metadata(target: Target) -> dict:
     return meta
 
 
+# Trang thai lam target hien vong "LIVE" tren UI. Mot session "finalizing"
+# nghia la stream DA TAT va footage dang upload len archive — khong duoc tinh
+# nhu live: truoc day 3 target co session ket "finalizing" (bot bi Telegram
+# flood) van sang vong LIVE ca dem trong khi TikTok khong con live.
+_LIVE_DISPLAY_STATES = ["pending", "claimed", "recording"]
+
+
 async def _live_target_ids(session: AsyncSession) -> set[UUID]:
     """Tap hop target_id dang live: co is_live=True trong bang targets HOAC dang co phien ghi hinh hoat dong."""
     session_target_ids = (
         await session.execute(
             select(RecordingSession.target_id).where(
-                RecordingSession.status.in_(_ACTIVE_SESSION_STATES)
+                RecordingSession.status.in_(_LIVE_DISPLAY_STATES)
             )
         )
     ).scalars().all()

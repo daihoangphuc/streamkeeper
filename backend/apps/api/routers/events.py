@@ -289,9 +289,13 @@ class SSEBroadcaster:
                             deleting_exists = True
                         new_status[sid] = status
                         if status in _ACTIVE_STATES:
-                            new_live.add(tid)
                             active_sessions.add(sid)
                             active_any = True
+                            # "finalizing" = stream da tat, footage dang upload:
+                            # khong duoc tinh nhu live (gui sai target.went_live
+                            # va giu override LIVE tren UI mai mai).
+                            if status in ("pending", "claimed", "recording"):
+                                new_live.add(tid)
 
                         if status == "recording" and started_at is not None:
                             # SQLite tra ve datetime khong co tzinfo; Postgres thi co.
