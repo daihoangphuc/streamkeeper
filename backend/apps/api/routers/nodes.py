@@ -21,7 +21,7 @@ from apps.api.auth import get_current_user
 from apps.api.export_jobs import export_jobs
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
-from packages.db.models import RecordingFile, RecordingSession, Target, User, WorkerNode
+from packages.db.models import Platform, RecordingFile, RecordingSession, Target, User, WorkerNode
 from packages.db.session import get_session
 
 log = get_logger("api.nodes")
@@ -110,6 +110,27 @@ class NodeResponse(BaseModel):
     version: str | None
     last_heartbeat_at: datetime | None
     created_at: datetime
+    updated_at: datetime | None = None
+
+
+class NodeActiveSessionItem(BaseModel):
+    session_id: str
+    target_id: str | None = None
+    target_username: str | None = None
+    platform_code: str | None = None
+    status: str
+    phase: str | None = None
+    started_at: datetime | None = None
+    duration_seconds: int | None = None
+    progress_done: int = 0
+    progress_total: int = 0
+    progress_bytes_done: int = 0
+
+
+class NodeDetailResponse(NodeResponse):
+    active_sessions: list[NodeActiveSessionItem] = Field(default_factory=list)
+    recent_completed_count: int = 0
+    env_config: dict[str, Any] = Field(default_factory=dict)
 
 
 class NodeUpdateRequest(BaseModel):
@@ -672,9 +693,120 @@ async def list_nodes(
                 version=n.version,
                 last_heartbeat_at=last_hb,
                 created_at=n.created_at,
+                updated_at=n.updated_at,
             )
         )
     return result
+
+
+@router.get("/{node_id}", response_model=NodeDetailResponse)
+async def get_node_detail(
+    node_id: str,
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_session),
+) -> NodeDetailResponse:
+    """Returns full configuration, resource telemetry, and active workloads for a specific Edge Node."""
+    try:
+        node_uuid = uuid.UUID(node_id)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid node UUID")
+
+    res = await db.execute(select(WorkerNode).where(WorkerNode.id == node_uuid))
+    node = res.scalar_one_or_none()
+    if not node:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Node not found")
+
+    now = datetime.now(UTC)
+    timeout_threshold = now - timedelta(seconds=get_settings().edge_node_heartbeat_timeout_seconds)
+
+    last_hb = node.last_heartbeat_at
+    if last_hb is not None and last_hb.tzinfo is None:
+        last_hb = last_hb.replace(tzinfo=UTC)
+    is_online = bool(last_hb and last_hb >= timeout_threshold)
+
+    # Fetch active sessions currently assigned/running on this node
+    sessions_stmt = (
+        select(RecordingSession, Target, Platform)
+        .outerjoin(Target, RecordingSession.target_id == Target.id)
+        .outerjoin(Platform, Target.platform_id == Platform.id)
+        .where(
+            RecordingSession.worker_id == node.node_name,
+            RecordingSession.status.in_(["claimed", "recording", "finalizing", "processing"]),
+        )
+        .order_by(RecordingSession.created_at.desc())
+    )
+    sess_rows = (await db.execute(sessions_stmt)).all()
+
+    active_items: list[NodeActiveSessionItem] = []
+    for s_row in sess_rows:
+        sess: RecordingSession = s_row[0]
+        target: Target | None = s_row[1]
+        platform: Platform | None = s_row[2]
+
+        started_time = sess.started_at
+        if started_time is not None and started_time.tzinfo is None:
+            started_time = started_time.replace(tzinfo=UTC)
+
+        duration = None
+        if started_time:
+            duration = max(0, int((now - started_time).total_seconds()))
+
+        platform_code = platform.code if platform else (target.platform.code if target and target.platform else None)
+
+        active_items.append(
+            NodeActiveSessionItem(
+                session_id=str(sess.id),
+                target_id=str(target.id) if target else None,
+                target_username=target.external_username if target else None,
+                platform_code=platform_code,
+                status=sess.status,
+                phase=sess.phase,
+                started_at=started_time,
+                duration_seconds=duration,
+                progress_done=sess.progress_done,
+                progress_total=sess.progress_total,
+                progress_bytes_done=sess.progress_bytes_done,
+            )
+        )
+
+    # Count recent completed sessions on this node
+    completed_stmt = select(func.count(RecordingSession.id)).where(
+        RecordingSession.worker_id == node.node_name,
+        RecordingSession.status == "finished",
+    )
+    completed_count = (await db.execute(completed_stmt)).scalar() or 0
+
+    settings = get_settings()
+    env_config = {
+        "NODE_NAME": node.node_name,
+        "NODE_REGION": node.region,
+        "MAX_CONCURRENT_SLOTS": node.max_slots,
+        "HEARTBEAT_INTERVAL": 10,
+        "SCRATCH_DIR": "/tmp/streamkeeper-edge",
+        "EDGE_NODE_AUTH_CONFIGURED": bool(settings.edge_node_auth_secret),
+    }
+
+    return NodeDetailResponse(
+        id=str(node.id),
+        node_name=node.node_name,
+        hostname=node.hostname,
+        ip_address=node.ip_address,
+        region=node.region,
+        max_slots=node.max_slots,
+        active_slots=node.active_slots,
+        cpu_usage_pct=float(node.cpu_usage_pct),
+        memory_usage_pct=float(node.memory_usage_pct),
+        disk_free_gb=float(node.disk_free_gb),
+        status=node.status if is_online else "offline",
+        is_online=is_online,
+        version=node.version,
+        last_heartbeat_at=last_hb,
+        created_at=node.created_at,
+        updated_at=node.updated_at,
+        active_sessions=active_items,
+        recent_completed_count=completed_count,
+        env_config=env_config,
+    )
 
 
 @router.patch("/{node_id}", response_model=dict[str, Any])

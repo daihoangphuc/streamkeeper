@@ -232,3 +232,88 @@ def test_edge_node_auth_enforcement(monkeypatch):
     )
     assert claim_auth.status_code == 200
 
+
+def test_get_node_detail_and_workload():
+    client = TestClient(app)
+    auth_headers = {"Authorization": "Bearer test-key-123"}
+
+    # 1. Register a dedicated node
+    node_name = "test-node-detail-vps"
+    reg_resp = client.post(
+        "/api/v1/nodes/register",
+        json={
+            "node_name": node_name,
+            "hostname": "vps-detail.example.com",
+            "ip_address": "192.168.1.50",
+            "region": "us",
+            "max_slots": 8,
+            "version": "1.2.0",
+        },
+    )
+    assert reg_resp.status_code == 200
+    node_id = reg_resp.json()["node_id"]
+
+    # 2. Get detail of node with no active sessions
+    detail_resp = client.get(f"/api/v1/nodes/{node_id}", headers=auth_headers)
+    assert detail_resp.status_code == 200
+    detail = detail_resp.json()
+    assert detail["id"] == node_id
+    assert detail["node_name"] == node_name
+    assert detail["hostname"] == "vps-detail.example.com"
+    assert detail["ip_address"] == "192.168.1.50"
+    assert detail["region"] == "us"
+    assert detail["max_slots"] == 8
+    assert detail["version"] == "1.2.0"
+    assert detail["is_online"] is True
+    assert "env_config" in detail
+    assert detail["env_config"]["NODE_NAME"] == node_name
+    assert detail["env_config"]["MAX_CONCURRENT_SLOTS"] == 8
+    assert detail["active_sessions"] == []
+
+    # 3. Create an active recording session assigned to this node
+    async def _add_active_session():
+        async with session_scope() as session:
+            target = Target(
+                external_username="creator_detail_test",
+                platform_id=1,
+                status="active",
+                quality_pref="source",
+            )
+            session.add(target)
+            await session.flush()
+
+            sess = RecordingSession(
+                target_id=target.id,
+                status="recording",
+                worker_id=node_name,
+                node_region="us",
+                phase="recording",
+                progress_done=50,
+                progress_total=100,
+                progress_bytes_done=1048576,
+            )
+            session.add(sess)
+            await session.flush()
+            return str(sess.id)
+
+    sess_id = asyncio.run(_add_active_session())
+
+    # 4. Fetch node detail again and verify active session is included
+    detail_resp2 = client.get(f"/api/v1/nodes/{node_id}", headers=auth_headers)
+    assert detail_resp2.status_code == 200
+    detail2 = detail_resp2.json()
+    assert len(detail2["active_sessions"]) >= 1
+    found_sess = next((s for s in detail2["active_sessions"] if s["session_id"] == sess_id), None)
+    assert found_sess is not None
+    assert found_sess["target_username"] == "creator_detail_test"
+    assert found_sess["status"] == "recording"
+    assert found_sess["progress_bytes_done"] == 1048576
+
+    # 5. Invalid UUID and Not Found checks
+    bad_uuid_resp = client.get("/api/v1/nodes/not-a-uuid", headers=auth_headers)
+    assert bad_uuid_resp.status_code == 400
+
+    not_found_resp = client.get(f"/api/v1/nodes/{uuid.uuid4()}", headers=auth_headers)
+    assert not_found_resp.status_code == 404
+
+

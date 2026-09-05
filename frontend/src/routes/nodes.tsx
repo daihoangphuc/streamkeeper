@@ -20,6 +20,7 @@ import {
   X,
   Eye,
   EyeOff,
+  SlidersHorizontal,
 } from "lucide-react";
 import { useState, useEffect } from "react";
 import { toast } from "sonner";
@@ -30,6 +31,7 @@ import { api, describeApiError } from "@/lib/api-client";
 import { Topbar } from "@/components/app-shell";
 import { KpiCard } from "@/components/kpi-card";
 import { Button } from "@/components/ui/button";
+import { NodeDetailModal } from "@/components/node-detail-modal";
 
 export const Route = createFileRoute("/nodes")({
   component: NodesRoute,
@@ -51,12 +53,14 @@ interface WorkerNode {
   version: string | null;
   last_heartbeat_at: string | null;
   created_at: string;
+  updated_at?: string | null;
 }
 
 function NodesRoute() {
   const lang = useLang();
   const queryClient = useQueryClient();
   const [showSetupModal, setShowSetupModal] = useState(false);
+  const [selectedDetailNode, setSelectedDetailNode] = useState<WorkerNode | null>(null);
   const [setupTab, setSetupTab] = useState<"docker" | "hf" | "colab" | "koyeb">("docker");
   const [editingSlotsNodeId, setEditingSlotsNodeId] = useState<string | null>(null);
   const [tempSlotsValue, setTempSlotsValue] = useState<number>(10);
@@ -260,7 +264,13 @@ function NodesRoute() {
                     <div className="flex items-start justify-between">
                       <div>
                         <div className="flex items-center gap-2">
-                          <span className="font-semibold text-foreground">{node.node_name}</span>
+                          <button
+                            onClick={() => setSelectedDetailNode(node)}
+                            className="font-semibold text-foreground hover:text-primary transition-colors text-left"
+                            title={lang === "vi" ? "Xem full cấu hình" : "View full configuration"}
+                          >
+                            {node.node_name}
+                          </button>
                           <span
                             className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${
                               node.is_online
@@ -290,6 +300,17 @@ function NodesRoute() {
                       </div>
 
                       <div className="flex items-center gap-1">
+                        <button
+                          onClick={() => setSelectedDetailNode(node)}
+                          title={
+                            lang === "vi"
+                              ? "Xem full cấu hình & chi tiết node"
+                              : "View full node configuration"
+                          }
+                          className="rounded p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+                        >
+                          <SlidersHorizontal className="h-4 w-4" />
+                        </button>
                         {node.status === "online" ? (
                           <button
                             onClick={() =>
@@ -919,6 +940,15 @@ function NodesRoute() {
             </div>
           </div>
         )}
+
+        {/* Full Node Configuration Modal */}
+        <NodeDetailModal
+          nodeId={selectedDetailNode?.id ?? null}
+          initialNode={selectedDetailNode}
+          isOpen={selectedDetailNode !== null}
+          onClose={() => setSelectedDetailNode(null)}
+          workerAuthToken={workerAuthToken}
+        />
       </div>
     </>
   );
