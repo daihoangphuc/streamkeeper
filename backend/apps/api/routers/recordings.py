@@ -347,18 +347,28 @@ async def _run_export_ffmpeg(job_id: str, args: list[str]):
 
 async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, file_size_bytes: int | None) -> None:
     acquired = False
-    try:
-        await _export_slot.acquire()
-        # Chi dat flag SAU khi acquire thanh cong. Neu task bi cancel trong
-        # luc dang cho slot, CancelledError (BaseException) nhay qua khoi
-        # except Exception o duoi; khong co flag thi finally van release() mot
-        # semaphore chua duoc acquire -> bien dem tran len va cuoi cung HAI
-        # export chay dong thoi (mat dang ho RAM tren VPS 1GB).
+
+    async def _acquire_export_slot() -> bool:
+        """Chiem slot remux DUNG TRUOC khi bat dau viec nang (warm cache/ffmpeg).
+
+        Slot KHONG duoc giu trong cua so 8s cho edge worker claim: export duoc
+        edge nhan khong ton CPU/RAM local, giu slot qua buoc cho chi lam cac
+        export fallback khac phai hanh vai giay vo ly. Flag `acquired` dat SAU
+        khi acquire thanh cong: neu task bi cancel trong luc dang cho slot,
+        CancelledError (BaseException) nhay qua khoi except o duoi; khong co
+        flag thi finally van release() mot semaphore chua duoc acquire -> bien
+        dem tran va cuoi cung HAI export chay dong thoi (mat dang ho RAM tren
+        VPS 1GB).
+        """
+        nonlocal acquired
+        try:
+            await _export_slot.acquire()
+        except Exception as exc:
+            log.error("export.job_failed", job_id=job_id, recording_id=str(recording_id), error=str(exc))
+            export_jobs.set_failed(job_id, str(exc))
+            return False
         acquired = True
-    except Exception as exc:
-        log.error("export.job_failed", job_id=job_id, recording_id=str(recording_id), error=str(exc))
-        export_jobs.set_failed(job_id, str(exc))
-        return
+        return True
 
     tmp_dir = None
     success = False
@@ -394,7 +404,8 @@ async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, fil
                 job.playlist_url = signed
                 job.phase = "waiting_worker"
 
-            # Chờ tối đa 8 giây để xem có Edge Worker rảnh tay claim job này không
+            # Chờ tối đa 8 giây để xem có Edge Worker rảnh tay claim job này không.
+            # Không giữ _export_slot trong thời gian này (xem _acquire_export_slot).
             for _ in range(16):
                 await asyncio.sleep(0.5)
                 job = export_jobs.get(job_id)
@@ -406,6 +417,8 @@ async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, fil
                     return
 
             # Nếu không có Edge Worker nào claim -> Fallback xử lý tại chỗ trên Master Server
+            if not await _acquire_export_slot():
+                return
             export_jobs.set_running(job_id)
             log.info("export.fallback_local_processing", job_id=job_id)
             try:
@@ -421,6 +434,11 @@ async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, fil
                 )
             except Exception as exc:  # noqa: BLE001
                 log.warning("export.warm_skipped", job_id=job_id, error=str(exc))
+
+        # Nhánh local-storage không đi qua bước cho edge claim, giữ slot tại đây
+        # trước khi ghi file; nhánh Telegram đã giữ slot từ pha warm cache rồi.
+        if not acquired and not await _acquire_export_slot():
+            return
 
         tmp_dir = tempfile.mkdtemp(prefix="sk-export-", dir=tmp_root)
         # Dang ky ngay, truoc khi ffmpeg chay. Ke tu day
