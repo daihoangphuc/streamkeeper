@@ -31,7 +31,7 @@ import { api, describeApiError } from "@/lib/api-client";
 import { Topbar } from "@/components/app-shell";
 import { KpiCard } from "@/components/kpi-card";
 import { Button } from "@/components/ui/button";
-import { NodeDetailModal } from "@/components/node-detail-modal";
+import { NodeDetailModal, type NodeSystemInfo, getRegionBadge } from "@/components/node-detail-modal";
 
 export const Route = createFileRoute("/nodes")({
   component: NodesRoute,
@@ -54,6 +54,7 @@ interface WorkerNode {
   last_heartbeat_at: string | null;
   created_at: string;
   updated_at?: string | null;
+  system_info?: NodeSystemInfo;
 }
 
 function NodesRoute() {
@@ -288,15 +289,83 @@ function NodesRoute() {
                               </>
                             )}
                           </span>
-                          <span className="rounded bg-accent px-1.5 py-0.5 text-[10px] font-semibold uppercase text-accent-foreground">
-                            {node.region}
-                          </span>
+                          {(() => {
+                            const reg = getRegionBadge(node.region);
+                            return (
+                              <span className="inline-flex items-center gap-1 rounded bg-accent px-2 py-0.5 text-[11px] font-mono font-bold uppercase text-accent-foreground border border-border/50">
+                                <span>{reg.flag}</span>
+                                <span>{reg.label}</span>
+                              </span>
+                            );
+                          })()}
+                          {node.system_info?.os?.cloud_provider && (
+                            <span className="hidden sm:inline-flex rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary border border-primary/20">
+                              {node.system_info.os.cloud_provider}
+                            </span>
+                          )}
                         </div>
-                        <p className="mt-0.5 text-xs text-muted-foreground">
-                          {node.hostname || "unknown-host"}{" "}
-                          {node.ip_address ? `(${node.ip_address})` : ""} &bull; v
-                          {node.version || "1.0.0"}
+                        <p className="mt-0.5 text-xs text-muted-foreground flex items-center gap-1.5 flex-wrap">
+                          <span>{node.hostname || "unknown-host"}</span>
+                          {node.ip_address && (
+                            <>
+                              <span>&bull;</span>
+                              <span className="font-mono text-foreground font-medium">{node.ip_address}</span>
+                            </>
+                          )}
+                          <span>&bull;</span>
+                          <span className="font-mono">v{node.version || "1.0.0"}</span>
                         </p>
+
+                        {/* Real-time Hardware Specs Overview */}
+                        {node.system_info && (
+                          <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+                            {node.system_info.cpu?.model && (
+                              <span
+                                className="inline-flex items-center gap-1 rounded bg-accent/70 px-2 py-0.5 text-foreground border border-border/50 font-semibold"
+                                title={node.system_info.cpu.model}
+                              >
+                                <Cpu className="h-3 w-3 text-primary" />
+                                <span className="truncate max-w-[170px]">
+                                  {node.system_info.cpu.model.replace(" Processor", "").replace("64-Core", "").trim()} ({node.system_info.cpu.cores || 2}C)
+                                </span>
+                              </span>
+                            )}
+                            {node.system_info.memory?.total_gb && (
+                              <span className="inline-flex items-center gap-1 rounded bg-accent/70 px-2 py-0.5 text-foreground border border-border/50">
+                                <span>RAM:</span>
+                                <strong className="text-emerald-500 font-bold">{node.system_info.memory.total_gb}G</strong>
+                                {node.system_info.memory.swap_total_gb ? (
+                                  <span className="text-muted-foreground text-[10px]">
+                                    (+{node.system_info.memory.swap_total_gb}G Swap)
+                                  </span>
+                                ) : null}
+                              </span>
+                            )}
+                            {node.system_info.disk?.total_gb && (
+                              <span className="inline-flex items-center gap-1 rounded bg-accent/70 px-2 py-0.5 text-foreground border border-border/50">
+                                <span>Disk:</span>
+                                <strong className="text-blue-400 font-bold">{node.system_info.disk.total_gb}G</strong>
+                                <span className="text-muted-foreground text-[10px]">
+                                  (trống {node.system_info.disk.free_gb}G)
+                                </span>
+                              </span>
+                            )}
+                            {node.system_info.os?.host_os && (
+                              <span
+                                className="hidden md:inline-flex items-center gap-1 rounded bg-accent/70 px-2 py-0.5 text-muted-foreground border border-border/50"
+                                title={node.system_info.os.distro}
+                              >
+                                <span className="truncate max-w-[140px]">{node.system_info.os.host_os}</span>
+                              </span>
+                            )}
+                            {node.system_info.runtime?.uptime_human && (
+                              <span className="inline-flex items-center gap-1 rounded bg-primary/10 px-2 py-0.5 text-primary border border-primary/20 font-bold">
+                                <Clock className="h-2.5 w-2.5" />
+                                {node.system_info.runtime.uptime_human}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-1">

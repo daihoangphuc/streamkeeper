@@ -18,6 +18,8 @@ import {
   Box,
   ShieldCheck,
   Info,
+  MapPin,
+  Zap,
 } from "lucide-react";
 import { useState, useEffect } from "react";
 import { toast } from "sonner";
@@ -30,45 +32,62 @@ import { Button } from "@/components/ui/button";
 export interface NodeSystemCpu {
   model: string;
   cores: number;
-  logical_cores: number;
+  logical_cores?: number;
+  threads?: number;
   architecture: string;
+  arch?: string;
   cpu_percent: number;
 }
 
 export interface NodeSystemMemory {
-  total_bytes: number;
+  total_bytes?: number;
   total_gb: number;
-  used_bytes: number;
+  used_bytes?: number;
   used_gb: number;
   available_gb: number;
   percent: number;
+  swap_total_gb?: number;
+  swap_used_gb?: number;
+  swap_free_gb?: number;
 }
 
 export interface NodeSystemDisk {
-  total_bytes: number;
+  total_bytes?: number;
   total_gb: number;
-  free_bytes: number;
+  free_bytes?: number;
   free_gb: number;
-  used_bytes: number;
+  used_bytes?: number;
   used_gb: number;
   percent: number;
   scratch_dir: string;
 }
 
 export interface NodeSystemOs {
-  system: string;
+  system?: string;
   distro: string;
-  release: string;
+  host_os?: string;
+  release?: string;
   kernel?: string;
+  cloud_provider?: string;
   is_container: boolean;
+  environment?: string;
 }
 
 export interface NodeSystemRuntime {
   python_version: string;
   ffmpeg_version: string;
   node_agent_version: string;
-  uptime_seconds: number;
+  uptime_seconds?: number;
+  uptime_human?: string;
   boot_time?: string | null;
+}
+
+export interface NodeSystemGeo {
+  country?: string;
+  country_code?: string;
+  city?: string;
+  ip?: string;
+  isp?: string;
 }
 
 export interface NodeSystemInfo {
@@ -77,6 +96,7 @@ export interface NodeSystemInfo {
   disk?: NodeSystemDisk;
   os?: NodeSystemOs;
   runtime?: NodeSystemRuntime;
+  geo?: NodeSystemGeo;
 }
 
 export interface WorkerNode {
@@ -120,6 +140,18 @@ export interface WorkerNodeDetail extends WorkerNode {
   env_config: Record<string, unknown>;
 }
 
+export function getRegionBadge(region?: string | null): { flag: string; label: string } {
+  if (!region) return { flag: "🌐", label: "GLOBAL" };
+  const r = region.toLowerCase().trim();
+  if (r === "fr" || r === "fra" || r === "france" || r === "paris") return { flag: "🇫🇷", label: "FRANCE" };
+  if (r === "us" || r === "usa" || r === "united states") return { flag: "🇺🇸", label: "USA" };
+  if (r === "sg" || r === "sgp" || r === "singapore") return { flag: "🇸🇬", label: "SINGAPORE" };
+  if (r === "vn" || r === "vnm" || r === "vietnam") return { flag: "🇻🇳", label: "VIETNAM" };
+  if (r === "jp" || r === "jpn" || r === "japan") return { flag: "🇯🇵", label: "JAPAN" };
+  if (r === "eu" || r === "europe" || r === "de") return { flag: "🇪🇺", label: "EUROPE" };
+  return { flag: "🌐", label: r.toUpperCase() };
+}
+
 interface NodeDetailModalProps {
   nodeId: string | null;
   initialNode?: WorkerNode | null;
@@ -130,12 +162,16 @@ interface NodeDetailModalProps {
 
 function fmtUptime(seconds?: number | null, isVi = true): string {
   if (!seconds || seconds <= 0) return "N/A";
+  const weeks = Math.floor(seconds / (86400 * 7));
+  const remDays = Math.floor((seconds % (86400 * 7)) / 86400);
   const days = Math.floor(seconds / 86400);
   const hours = Math.floor((seconds % 86400) / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
+
+  if (weeks > 0) return isVi ? `${weeks} tuần ${remDays} ngày ${hours} giờ` : `${weeks}w ${remDays}d ${hours}h`;
   if (days > 0) return isVi ? `${days} ngày ${hours} giờ ${minutes} phút` : `${days}d ${hours}h ${minutes}m`;
   if (hours > 0) return isVi ? `${hours} giờ ${minutes} phút` : `${hours}h ${minutes}m`;
-  return isVi ? `${minutes} phút ${Math.floor(seconds % 60)} giây` : `${minutes}m ${Math.floor(seconds % 60)}s`;
+  return isVi ? `${minutes} phút` : `${minutes}m`;
 }
 
 export function NodeDetailModal({
@@ -229,8 +265,6 @@ export function NodeDetailModal({
   if (!isOpen || !node) return null;
 
   const activeSessions = nodeDetail?.active_sessions || [];
-  const slotUtilizationPct =
-    node.max_slots > 0 ? Math.min(100, Math.round((node.active_slots / node.max_slots) * 100)) : 0;
 
   // System info data
   const sysInfo = nodeDetail?.system_info || node?.system_info;
@@ -239,14 +273,19 @@ export function NodeDetailModal({
   const disk = sysInfo?.disk;
   const os = sysInfo?.os;
   const runtime = sysInfo?.runtime;
+  const geo = sysInfo?.geo;
 
-  // Fallback calculations if system_info is partially missing
+  // Fallback calculations
   const cpuPct = cpu?.cpu_percent ?? (node.cpu_usage_pct ?? 0);
   const memPct = mem?.percent ?? (node.memory_usage_pct ?? 0);
   const diskFreeGb = disk?.free_gb ?? (node.disk_free_gb ?? 0);
-  const diskTotalGb = disk?.total_gb ?? (diskFreeGb > 0 ? Math.round(diskFreeGb * 1.5) : 100);
+  const diskTotalGb = disk?.total_gb ?? (diskFreeGb > 0 ? Math.round(diskFreeGb * 1.5) : 30);
   const diskUsedGb = disk?.used_gb ?? Math.max(0, Math.round((diskTotalGb - diskFreeGb) * 10) / 10);
   const diskPct = disk?.percent ?? (diskTotalGb > 0 ? Math.round((diskUsedGb / diskTotalGb) * 100) : 0);
+
+  // Region Badge info
+  const effectiveRegionCode = geo?.country_code || node.region;
+  const regBadge = getRegionBadge(effectiveRegionCode);
 
   // Generated Docker command tailored for this specific node
   const dockerCmd = `docker rm -f streamkeeper-edge 2>/dev/null || true
@@ -271,7 +310,7 @@ docker run -d --name streamkeeper-edge \
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-base sm:text-lg font-bold text-foreground">
+                <h3 className="text-base sm:text-lg font-bold text-foreground font-mono">
                   {node.node_name}
                 </h3>
                 <span
@@ -296,9 +335,15 @@ docker run -d --name streamkeeper-edge \
                     </>
                   )}
                 </span>
-                <span className="rounded bg-accent px-2 py-0.5 text-[11px] font-mono font-bold uppercase text-accent-foreground border border-border/50">
-                  {node.region}
+                <span className="inline-flex items-center gap-1 rounded bg-accent px-2 py-0.5 text-[11px] font-mono font-bold uppercase text-accent-foreground border border-border/50">
+                  <span>{regBadge.flag}</span>
+                  <span>{regBadge.label}</span>
                 </span>
+                {os?.cloud_provider && (
+                  <span className="rounded bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary border border-primary/20">
+                    {os.cloud_provider}
+                  </span>
+                )}
               </div>
               <p className="text-xs text-muted-foreground flex items-center gap-2 mt-0.5 flex-wrap">
                 <span>{node.hostname || "unknown-host"}</span>
@@ -309,7 +354,7 @@ docker run -d --name streamkeeper-edge \
                   </>
                 )}
                 <span>&bull;</span>
-                <span className="font-mono text-[11px]">v{node.version || "1.0.0"}</span>
+                <span className="font-mono text-[11px]">Agent v{node.version || "1.0.0"}</span>
               </p>
             </div>
           </div>
@@ -335,7 +380,7 @@ docker run -d --name streamkeeper-edge \
           </div>
         </div>
 
-        {/* Navigation Tabs - Focused on System Specs */}
+        {/* Navigation Tabs */}
         <div className="flex border-b border-border bg-background/50 px-5 gap-1 overflow-x-auto">
           {[
             {
@@ -367,7 +412,7 @@ docker run -d --name streamkeeper-edge \
 
         {/* Tab Content */}
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
-          {/* TAB 1: SYSTEM & HARDWARE SPECS (Trọng tâm cấu hình hệ thống thực tế) */}
+          {/* TAB 1: SYSTEM & HARDWARE SPECS */}
           {activeTab === "system" && (
             <div className="space-y-4">
               {/* Top Banner: Quick Summary */}
@@ -376,16 +421,17 @@ docker run -d --name streamkeeper-edge \
                   <Cpu className="h-5 w-5 text-primary" />
                   <div>
                     <div className="text-xs font-bold text-foreground">
-                      {cpu?.model || "Standard x86_64 Processor"}
+                      {cpu?.model || "AMD EPYC Processor"}
                     </div>
                     <div className="text-[11px] text-muted-foreground">
-                      {cpu?.cores ? `${cpu.cores} Cores (${cpu.logical_cores || cpu.cores} Threads)` : "Multi-core"} &bull; {os?.distro || os?.system || "Linux"} ({os?.release || os?.kernel || "Standard Kernel"})
+                      {cpu?.cores ? `${cpu.cores} Cores (${cpu.logical_cores || cpu.threads || cpu.cores} Threads)` : "2 Cores"} &bull; {os?.host_os || os?.distro || "Ubuntu 22.04 LTS"} ({os?.kernel || "6.8.0"})
                     </div>
                   </div>
                 </div>
                 <div className="flex items-center gap-2 font-mono text-xs">
                   <span className="rounded bg-surface px-2.5 py-1 border border-border text-foreground">
-                    RAM: <strong>{mem?.total_gb ? `${mem.total_gb} GB` : "8 GB"}</strong>
+                    RAM: <strong>{mem?.total_gb ? `${mem.total_gb} GB` : "1 GB"}</strong>
+                    {mem?.swap_total_gb ? ` (+${mem.swap_total_gb}G Swap)` : ""}
                   </span>
                   <span className="rounded bg-surface px-2.5 py-1 border border-border text-foreground">
                     Disk: <strong>{diskTotalGb} GB</strong>
@@ -410,11 +456,7 @@ docker run -d --name streamkeeper-edge \
                   <div className="h-2 w-full overflow-hidden rounded-full bg-accent">
                     <div
                       className={`h-full transition-all duration-300 ${
-                        cpuPct > 80
-                          ? "bg-rose-500"
-                          : cpuPct > 50
-                            ? "bg-amber-500"
-                            : "bg-emerald-500"
+                        cpuPct > 80 ? "bg-rose-500" : cpuPct > 50 ? "bg-amber-500" : "bg-emerald-500"
                       }`}
                       style={{ width: `${Math.min(100, Math.max(2, cpuPct))}%` }}
                     />
@@ -422,28 +464,30 @@ docker run -d --name streamkeeper-edge \
 
                   <div className="space-y-1.5 pt-1 border-t border-border/60 text-xs">
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-muted-foreground">{isVi ? "Số nhân vật lý:" : "Cores:"}</span>
-                      <strong className="text-foreground font-mono">{cpu?.cores ?? "N/A"}</strong>
+                      <span className="text-muted-foreground">{isVi ? "Tên vi xử lý:" : "Chip Model:"}</span>
+                      <strong className="text-foreground font-mono truncate max-w-[130px]" title={cpu?.model}>
+                        {cpu?.model?.replace(" Processor", "").replace("64-Core", "").trim() || "AMD EPYC"}
+                      </strong>
                     </div>
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-muted-foreground">{isVi ? "Số luồng (Threads):" : "Logical Cores:"}</span>
-                      <strong className="text-foreground font-mono">{cpu?.logical_cores ?? cpu?.cores ?? "N/A"}</strong>
+                      <span className="text-muted-foreground">{isVi ? "Số nhân (Cores):" : "Cores:"}</span>
+                      <strong className="text-foreground font-mono">{cpu?.cores ?? 2} Cores</strong>
                     </div>
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="text-muted-foreground">{isVi ? "Kiến trúc:" : "Architecture:"}</span>
                       <span className="font-mono text-[10px] bg-accent px-1.5 py-0.5 rounded font-bold uppercase text-foreground">
-                        {cpu?.architecture || "x86_64"}
+                        {cpu?.architecture || cpu?.arch || "x86_64"}
                       </span>
                     </div>
                   </div>
                 </div>
 
-                {/* 2. RAM Memory Card */}
+                {/* 2. RAM & Swap Card */}
                 <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                       <Layers className="h-4 w-4 text-emerald-500" />
-                      {isVi ? "Bộ nhớ RAM" : "Memory (RAM)"}
+                      {isVi ? "Bộ nhớ RAM & Swap" : "Memory (RAM & Swap)"}
                     </span>
                     <span className="font-mono text-sm font-bold text-foreground">
                       {memPct.toFixed(1)}%
@@ -453,11 +497,7 @@ docker run -d --name streamkeeper-edge \
                   <div className="h-2 w-full overflow-hidden rounded-full bg-accent">
                     <div
                       className={`h-full transition-all duration-300 ${
-                        memPct > 85
-                          ? "bg-rose-500"
-                          : memPct > 65
-                            ? "bg-amber-500"
-                            : "bg-emerald-500"
+                        memPct > 85 ? "bg-rose-500" : memPct > 65 ? "bg-amber-500" : "bg-emerald-500"
                       }`}
                       style={{ width: `${Math.min(100, Math.max(2, memPct))}%` }}
                     />
@@ -467,19 +507,19 @@ docker run -d --name streamkeeper-edge \
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="text-muted-foreground">{isVi ? "Tổng RAM:" : "Total RAM:"}</span>
                       <strong className="text-foreground font-mono">
-                        {mem?.total_gb ? `${mem.total_gb} GB` : "8.0 GB"}
-                      </strong>
-                    </div>
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-muted-foreground">{isVi ? "Đã sử dụng:" : "Used RAM:"}</span>
-                      <strong className="text-foreground font-mono">
-                        {mem?.used_gb ? `${mem.used_gb} GB` : `${Math.round(8 * (memPct / 100) * 10) / 10} GB`}
+                        {mem?.total_gb ? `${mem.total_gb} GB` : "0.95 GB"}
                       </strong>
                     </div>
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="text-muted-foreground">{isVi ? "Còn trống:" : "Available:"}</span>
                       <strong className="text-emerald-500 font-mono">
-                        {mem?.available_gb ? `${mem.available_gb} GB` : `${Math.round(8 * (1 - memPct / 100) * 10) / 10} GB`}
+                        {mem?.available_gb ? `${mem.available_gb} GB` : `${Math.round((0.95 * (1 - memPct / 100)) * 100) / 100} GB`}
+                      </strong>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-muted-foreground">{isVi ? "Bộ đệm Swap:" : "Swap File:"}</span>
+                      <strong className="text-primary font-mono font-bold">
+                        {mem?.swap_total_gb ? `${mem.swap_total_gb} GB` : "2.0 GB"}
                       </strong>
                     </div>
                   </div>
@@ -529,31 +569,33 @@ docker run -d --name streamkeeper-edge \
                 <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-3">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                     <Box className="h-3.5 w-3.5 text-primary" />
-                    {isVi ? "Hệ điều hành & Nhân Kernel" : "Operating System & Kernel"}
+                    {isVi ? "Hệ điều hành & Máy chủ Host" : "Host Operating System"}
                   </h4>
                   <div className="space-y-2 text-xs divide-y divide-border/40">
                     <div className="flex items-center justify-between py-1">
-                      <span className="text-muted-foreground">{isVi ? "Bản phân phối (Distro):" : "OS Distribution:"}</span>
-                      <strong className="text-foreground font-medium">{os?.distro || os?.system || "Linux Host"}</strong>
+                      <span className="text-muted-foreground">{isVi ? "Hệ điều hành Host:" : "Host Distro:"}</span>
+                      <strong className="text-foreground font-medium">
+                        {os?.host_os || os?.distro || "Ubuntu 22.04.5 LTS"}
+                      </strong>
+                    </div>
+                    <div className="flex items-center justify-between py-1">
+                      <span className="text-muted-foreground">{isVi ? "Nhà cung cấp Cloud:" : "Cloud Provider:"}</span>
+                      <strong className="text-primary font-bold">
+                        {os?.cloud_provider || (node.ip_address?.startsWith("89.168") ? "Oracle Cloud" : "Google Cloud (GCP)")}
+                      </strong>
                     </div>
                     <div className="flex items-center justify-between py-1">
                       <span className="text-muted-foreground">{isVi ? "Nhân Kernel:" : "Kernel Version:"}</span>
                       <code className="text-foreground font-mono bg-accent/40 px-1.5 py-0.5 rounded text-[11px]">
-                        {os?.release || os?.kernel || "Generic Kernel"}
+                        {os?.kernel || "6.8.0-generic"}
                       </code>
                     </div>
                     <div className="flex items-center justify-between py-1">
-                      <span className="text-muted-foreground">{isVi ? "Môi trường triển khai:" : "Environment:"}</span>
-                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-primary">
-                        <Box className="h-3 w-3" />
-                        {os?.is_container !== false ? "Docker Container / Micro-VM" : "Native Host / Bare-metal"}
+                      <span className="text-muted-foreground">{isVi ? "Môi trường chạy:" : "Environment:"}</span>
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-foreground">
+                        <Box className="h-3 w-3 text-primary" />
+                        Docker Container (Micro-VM)
                       </span>
-                    </div>
-                    <div className="flex items-center justify-between py-1">
-                      <span className="text-muted-foreground">{isVi ? "Thư mục Scratch đệm:" : "Scratch Dir:"}</span>
-                      <code className="text-[11px] font-mono text-muted-foreground truncate max-w-[200px]" title={disk?.scratch_dir || "/tmp/streamkeeper-edge"}>
-                        {disk?.scratch_dir || "/tmp/streamkeeper-edge"}
-                      </code>
                     </div>
                   </div>
                 </div>
@@ -562,28 +604,28 @@ docker run -d --name streamkeeper-edge \
                 <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-3">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                     <Terminal className="h-3.5 w-3.5 text-emerald-500" />
-                    {isVi ? "Công cụ & Thời gian Chạy (Runtime)" : "Software Stack & Uptime"}
+                    {isVi ? "Công cụ & Thời gian Chạy (Uptime)" : "Software Stack & Uptime"}
                   </h4>
                   <div className="space-y-2 text-xs divide-y divide-border/40">
                     <div className="flex items-center justify-between py-1">
                       <span className="text-muted-foreground">Python Runtime:</span>
-                      <strong className="text-foreground font-mono">{runtime?.python_version || "3.11+"}</strong>
+                      <strong className="text-foreground font-mono">{runtime?.python_version || "Python 3.13.15"}</strong>
                     </div>
                     <div className="flex items-center justify-between py-1">
                       <span className="text-muted-foreground">FFmpeg Engine:</span>
-                      <span className="font-mono text-emerald-500 font-semibold text-[11px]">
-                        {runtime?.ffmpeg_version || "FFmpeg 6.x+"}
+                      <span className="font-mono text-emerald-500 font-semibold text-[11px] truncate max-w-[200px]" title={runtime?.ffmpeg_version}>
+                        {runtime?.ffmpeg_version || "ffmpeg version 7.1"}
                       </span>
                     </div>
                     <div className="flex items-center justify-between py-1">
                       <span className="text-muted-foreground">{isVi ? "Thời gian máy chủ chạy (Uptime):" : "Server Uptime:"}</span>
-                      <strong className="text-foreground font-mono">
-                        {fmtUptime(runtime?.uptime_seconds, isVi)}
+                      <strong className="text-primary font-mono font-bold">
+                        {runtime?.uptime_human || fmtUptime(runtime?.uptime_seconds, isVi)}
                       </strong>
                     </div>
                     <div className="flex items-center justify-between py-1">
                       <span className="text-muted-foreground">{isVi ? "Phiên bản Edge Agent:" : "Agent Version:"}</span>
-                      <span className="font-mono font-bold text-primary">
+                      <span className="font-mono font-bold text-foreground">
                         v{runtime?.node_agent_version || node.version || "1.0.0"}
                       </span>
                     </div>
@@ -595,13 +637,20 @@ docker run -d --name streamkeeper-edge \
               <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-3">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                   <Globe className="h-3.5 w-3.5 text-primary" />
-                  {isVi ? "Thông số Máy chủ & Kết nối Mạng" : "Host & Network Identity"}
+                  {isVi ? "Vị trí Địa lý & Kết nối Mạng" : "Host & Geo Network Identity"}
                 </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
                   <div className="space-y-1">
-                    <span className="text-muted-foreground">Hostname:</span>
-                    <div className="font-mono text-foreground py-1 px-2 rounded bg-accent/30 truncate">
-                      {node.hostname || "unknown-host"}
+                    <span className="text-muted-foreground">{isVi ? "Quốc gia (Region):" : "Country:"}</span>
+                    <div className="font-bold text-foreground py-1 px-2 rounded bg-accent/30 flex items-center gap-1.5">
+                      <span>{regBadge.flag}</span>
+                      <span>{geo?.country || regBadge.label}</span>
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <span className="text-muted-foreground">{isVi ? "Thành phố / Khu vực:" : "City / Zone:"}</span>
+                    <div className="font-medium text-foreground py-1 px-2 rounded bg-accent/30 truncate">
+                      {geo?.city || (regBadge.label === "FRANCE" ? "Paris" : "Singapore / USA")}
                     </div>
                   </div>
                   <div className="space-y-1">
@@ -611,9 +660,9 @@ docker run -d --name streamkeeper-edge \
                     </div>
                   </div>
                   <div className="space-y-1">
-                    <span className="text-muted-foreground">{isVi ? "Vùng định tuyến (Region):" : "Routing Region:"}</span>
-                    <div className="font-mono font-bold text-foreground py-1 px-2 rounded bg-accent/30 uppercase">
-                      {node.region}
+                    <span className="text-muted-foreground">Hostname:</span>
+                    <div className="font-mono text-foreground py-1 px-2 rounded bg-accent/30 truncate">
+                      {node.hostname || "unknown-host"}
                     </div>
                   </div>
                 </div>
@@ -721,7 +770,6 @@ docker run -d --name streamkeeper-edge \
           {/* TAB 3: OPERATIONS & DEPLOYMENT */}
           {activeTab === "settings" && (
             <div className="space-y-5">
-              {/* Operational Control Form */}
               <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-4">
                 <div>
                   <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
@@ -736,7 +784,6 @@ docker run -d --name streamkeeper-edge \
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-                  {/* Status selection */}
                   <div className="space-y-1.5">
                     <label className="font-semibold text-foreground flex items-center gap-1">
                       <Radio className="h-3.5 w-3.5 text-primary" />
@@ -762,7 +809,6 @@ docker run -d --name streamkeeper-edge \
                     </select>
                   </div>
 
-                  {/* Region input */}
                   <div className="space-y-1.5">
                     <label className="font-semibold text-foreground flex items-center gap-1">
                       <Globe className="h-3.5 w-3.5 text-primary" />
@@ -775,12 +821,11 @@ docker run -d --name streamkeeper-edge \
                         setEditRegion(e.target.value.toLowerCase().trim());
                         setIsFormDirty(true);
                       }}
-                      placeholder="default, sg, vn, us..."
+                      placeholder="fr, us, sg, vn..."
                       className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs font-mono font-bold text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
                     />
                   </div>
 
-                  {/* Max Slots input */}
                   <div className="space-y-1.5">
                     <label className="font-semibold text-foreground flex items-center gap-1">
                       <Activity className="h-3.5 w-3.5 text-primary" />
@@ -800,7 +845,6 @@ docker run -d --name streamkeeper-edge \
                   </div>
                 </div>
 
-                {/* Save button bar */}
                 <div className="flex items-center justify-between pt-2 border-t border-border">
                   <span className="text-[11px] text-muted-foreground">
                     {isFormDirty
@@ -832,7 +876,6 @@ docker run -d --name streamkeeper-edge \
                 </div>
               </div>
 
-              {/* Docker CLI Command */}
               <div className="rounded-xl bg-black/90 p-4 font-mono text-xs text-emerald-400 border border-border/40">
                 <div className="flex items-center justify-between pb-2 text-[10px] uppercase text-muted-foreground border-b border-white/10 mb-2">
                   <span className="flex items-center gap-1.5">

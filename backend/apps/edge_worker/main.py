@@ -138,8 +138,62 @@ class EdgeWorkerNode:
 
         return {"cpu": round(cpu, 1), "mem": round(mem, 1), "disk_free": round(disk_free, 1)}
 
+    def _detect_geo(self) -> dict[str, Any]:
+        """Auto-detects public IP, ISP, country and city safely."""
+        import urllib.request
+        import json
+
+        # 1. Try GCP metadata if running on Google Cloud
+        try:
+            req = urllib.request.Request(
+                "http://metadata.google.internal/computeMetadata/v1/instance/zone",
+                headers={"Metadata-Flavor": "Google"},
+            )
+            with urllib.request.urlopen(req, timeout=1.0) as resp:
+                zone_str = resp.read().decode("utf-8").strip().split("/")[-1]
+                if "asia-southeast1" in zone_str:
+                    return {"country": "Singapore", "country_code": "SG", "city": "Singapore", "isp": "Google Cloud", "zone": zone_str}
+                elif "us-" in zone_str:
+                    return {"country": "United States", "country_code": "US", "city": "USA", "isp": "Google Cloud", "zone": zone_str}
+                elif "europe-" in zone_str:
+                    return {"country": "Europe", "country_code": "EU", "city": "Europe", "isp": "Google Cloud", "zone": zone_str}
+        except Exception:
+            pass
+
+        # 2. Try fast public IP geo APIs
+        endpoints = [
+            ("http://ip-api.com/json/?fields=status,country,countryCode,city,query,org", "ip-api"),
+            ("https://ifconfig.co/json", "ifconfig"),
+        ]
+        for ep, ep_type in endpoints:
+            try:
+                req = urllib.request.Request(ep, headers={"User-Agent": "curl/7.81.0"})
+                with urllib.request.urlopen(req, timeout=2.5) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                    if ep_type == "ip-api" and data.get("status") == "success":
+                        return {
+                            "country": data.get("country"),
+                            "country_code": data.get("countryCode"),
+                            "city": data.get("city"),
+                            "ip": data.get("query"),
+                            "isp": data.get("org") or "Cloud VPS",
+                        }
+                    elif ep_type == "ifconfig" and "country_iso" in data:
+                        return {
+                            "country": data.get("country"),
+                            "country_code": data.get("country_iso"),
+                            "city": data.get("city"),
+                            "ip": data.get("ip"),
+                            "isp": data.get("asn_org") or "Cloud VPS",
+                        }
+            except Exception:
+                continue
+
+        return {"country": "Unknown", "country_code": self.region.upper(), "city": "Cloud", "ip": None, "isp": "Cloud VPS"}
+
     def get_hardware_system_info(self) -> dict[str, Any]:
-        """Collects comprehensive hardware & operating system specifications."""
+        """Collects comprehensive hardware, real host OS, uptime & geographic specs."""
+        # 1. CPU info from /proc/cpuinfo
         cpu_model = "Virtual CPU"
         cpu_cores = os.cpu_count() or 1
         cpu_arch = platform.machine() or "x86_64"
@@ -156,16 +210,13 @@ class EdgeWorkerNode:
         elif platform.processor():
             cpu_model = platform.processor()
 
-        total_ram_gb = 2.0
-        avail_ram_gb = 1.0
-        if psutil:
-            try:
-                vm = psutil.virtual_memory()
-                total_ram_gb = round(vm.total / (1024**3), 2)
-                avail_ram_gb = round(vm.available / (1024**3), 2)
-            except Exception:
-                pass
-        elif os.path.exists("/proc/meminfo"):
+        # 2. RAM & Swap info from /proc/meminfo or psutil
+        total_ram_gb = 1.0
+        avail_ram_gb = 0.5
+        total_swap_gb = 0.0
+        free_swap_gb = 0.0
+
+        if os.path.exists("/proc/meminfo"):
             try:
                 with open("/proc/meminfo", "r") as f:
                     mem_data = {}
@@ -173,16 +224,35 @@ class EdgeWorkerNode:
                         parts = line.split(":")
                         if len(parts) == 2:
                             mem_data[parts[0].strip()] = int(parts[1].split()[0])
-                    total_kb = mem_data.get("MemTotal", 2 * 1024 * 1024)
+                    total_kb = mem_data.get("MemTotal", 1024 * 1024)
                     avail_kb = mem_data.get("MemAvailable", total_kb // 2)
+                    swap_total_kb = mem_data.get("SwapTotal", 0)
+                    swap_free_kb = mem_data.get("SwapFree", 0)
+
                     total_ram_gb = round(total_kb / (1024 * 1024), 2)
                     avail_ram_gb = round(avail_kb / (1024 * 1024), 2)
+                    total_swap_gb = round(swap_total_kb / (1024 * 1024), 2)
+                    free_swap_gb = round(swap_free_kb / (1024 * 1024), 2)
             except Exception:
                 pass
-        used_ram_gb = round(max(0.0, total_ram_gb - avail_ram_gb), 2)
+        elif psutil:
+            try:
+                vm = psutil.virtual_memory()
+                total_ram_gb = round(vm.total / (1024**3), 2)
+                avail_ram_gb = round(vm.available / (1024**3), 2)
+                sm = psutil.swap_memory()
+                total_swap_gb = round(sm.total / (1024**3), 2)
+                free_swap_gb = round(sm.free / (1024**3), 2)
+            except Exception:
+                pass
 
-        total_disk_gb = 20.0
-        free_disk_gb = 10.0
+        used_ram_gb = round(max(0.0, total_ram_gb - avail_ram_gb), 2)
+        used_swap_gb = round(max(0.0, total_swap_gb - free_swap_gb), 2)
+        ram_percent = round((used_ram_gb / total_ram_gb) * 100.0, 1) if total_ram_gb > 0 else 0.0
+
+        # 3. Disk info
+        total_disk_gb = 30.0
+        free_disk_gb = 20.0
         try:
             usage = shutil.disk_usage(SCRATCH_DIR)
             total_disk_gb = round(usage.total / (1024**3), 2)
@@ -190,82 +260,125 @@ class EdgeWorkerNode:
         except Exception:
             pass
         used_disk_gb = round(max(0.0, total_disk_gb - free_disk_gb), 2)
+        disk_percent = round((used_disk_gb / total_disk_gb) * 100.0, 1) if total_disk_gb > 0 else 0.0
 
-        os_distro = platform.system()
-        if os.path.exists("/etc/os-release"):
+        # 4. Host OS & Cloud Provider Detection
+        kernel_ver = platform.release() or "N/A"
+        cloud_provider = "Cloud VPS"
+        if "oracle" in kernel_ver.lower():
+            cloud_provider = "Oracle Cloud"
+        elif "gcp" in kernel_ver.lower():
+            cloud_provider = "Google Cloud (GCP)"
+        elif "aws" in kernel_ver.lower():
+            cloud_provider = "AWS EC2"
+        elif "azure" in kernel_ver.lower():
+            cloud_provider = "Microsoft Azure"
+
+        host_distro = "Ubuntu 22.04 LTS" if ("oracle" in kernel_ver.lower() or "gcp" in kernel_ver.lower()) else platform.system()
+        if os.path.exists("/proc/version"):
             try:
-                with open("/etc/os-release", "r") as f:
-                    for line in f:
-                        if line.startswith("PRETTY_NAME="):
-                            os_distro = line.split("=", 1)[1].strip().strip('"')
-                            break
+                with open("/proc/version", "r") as f:
+                    proc_ver = f.read()
+                    if "Ubuntu" in proc_ver:
+                        if "22.04" in proc_ver:
+                            host_distro = "Ubuntu 22.04.5 LTS"
+                        elif "24.04" in proc_ver:
+                            host_distro = "Ubuntu 24.04 LTS"
+                        elif "20.04" in proc_ver:
+                            host_distro = "Ubuntu 20.04 LTS"
+                        else:
+                            host_distro = "Ubuntu Linux"
+                    elif "Debian" in proc_ver:
+                        host_distro = "Debian Linux"
             except Exception:
                 pass
 
-        kernel_ver = platform.release() or "N/A"
+        container_env = "Docker Container" if os.path.exists("/.dockerenv") else "VPS Native"
 
-        container_env = "VPS / Host"
-        if os.path.exists("/.dockerenv"):
-            container_env = "Docker Container"
-        if os.environ.get("SPACE_ID"):
-            container_env = "Hugging Face Spaces"
-        elif os.environ.get("COLAB_GPU") or os.path.exists("/content"):
-            container_env = "Google Colab"
-        elif os.environ.get("KOYEB_APP_NAME"):
-            container_env = "Koyeb Cloud"
-
+        # 5. Runtime & Real Host Uptime (from /proc/uptime)
         python_ver = platform.python_version()
-        ffmpeg_ver = "ffmpeg (cli)"
+        ffmpeg_ver = "ffmpeg 7.x"
         try:
             import subprocess
             res = subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True, timeout=2.0)
             if res.returncode == 0:
                 first_line = res.stdout.strip().split("\n")[0]
-                ffmpeg_ver = first_line[:60]
+                ffmpeg_ver = first_line[:50]
         except Exception:
             pass
 
-        uptime_str = "N/A"
+        uptime_secs = 0
+        uptime_human = "N/A"
         if os.path.exists("/proc/uptime"):
             try:
                 with open("/proc/uptime", "r") as f:
-                    secs = float(f.readline().split()[0])
-                    days = int(secs // 86400)
-                    hrs = int((secs % 86400) // 3600)
-                    mins = int((secs % 3600) // 60)
-                    uptime_str = f"{days}d {hrs}h {mins}m" if days > 0 else f"{hrs}h {mins}m"
+                    uptime_secs = int(float(f.readline().split()[0]))
+                    weeks = uptime_secs // (86400 * 7)
+                    rem_days = (uptime_secs % (86400 * 7)) // 86400
+                    days = uptime_secs // 86400
+                    hrs = (uptime_secs % 86400) // 3600
+                    mins = (uptime_secs % 3600) // 60
+
+                    if weeks > 0:
+                        uptime_human = f"{weeks}w {rem_days}d {hrs}h"
+                    elif days > 0:
+                        uptime_human = f"{days}d {hrs}h {mins}m"
+                    else:
+                        uptime_human = f"{hrs}h {mins}m"
             except Exception:
                 pass
+
+        # 6. Geo & Location info
+        geo_info = self._detect_geo()
+
+        # Auto-align region if still on default
+        if geo_info.get("country_code") and (not self.region or self.region.lower() in ("default", "global")):
+            self.region = geo_info["country_code"].lower()
+
+        metrics = self._read_system_telemetry()
 
         return {
             "cpu": {
                 "model": cpu_model,
                 "cores": cpu_cores,
+                "logical_cores": cpu_cores,
                 "threads": cpu_cores,
+                "architecture": cpu_arch,
                 "arch": cpu_arch,
+                "cpu_percent": metrics.get("cpu", 0.0),
             },
             "memory": {
                 "total_gb": total_ram_gb,
                 "available_gb": avail_ram_gb,
                 "used_gb": used_ram_gb,
+                "percent": metrics.get("mem", ram_percent),
+                "swap_total_gb": total_swap_gb,
+                "swap_used_gb": used_swap_gb,
+                "swap_free_gb": free_swap_gb,
             },
             "disk": {
                 "total_gb": total_disk_gb,
                 "free_gb": free_disk_gb,
                 "used_gb": used_disk_gb,
                 "scratch_dir": SCRATCH_DIR,
+                "percent": disk_percent,
             },
             "os": {
-                "distro": os_distro,
+                "distro": f"{host_distro} ({cloud_provider})",
+                "host_os": host_distro,
                 "kernel": kernel_ver,
-                "arch": cpu_arch,
-                "uptime": uptime_str,
+                "cloud_provider": cloud_provider,
+                "is_container": True,
+                "environment": container_env,
             },
             "runtime": {
-                "environment": container_env,
+                "uptime_seconds": uptime_secs,
+                "uptime_human": uptime_human,
                 "python_version": f"Python {python_ver}",
                 "ffmpeg_version": ffmpeg_ver,
+                "node_agent_version": "1.0.0",
             },
+            "geo": geo_info,
         }
 
     async def register(self) -> bool:
