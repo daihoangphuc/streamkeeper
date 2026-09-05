@@ -677,9 +677,18 @@ def test_sqlite_path_from_url_extra_cases() -> None:
     assert _sqlite_path_from_url("sqlite+aiosqlite://") == ""
 
 
+def _latest_revision_from_versions_dir() -> str:
+    """Revision moi nhat theo ten file trong versions/ (id zero-pad nen max
+    lexicographic dung luon). Them migration moi khong phai sua test."""
+    from pathlib import Path
+
+    versions_dir = Path(__file__).resolve().parents[1] / "packages" / "db" / "migrations" / "versions"
+    return max(p.name.split("_", 1)[0] for p in versions_dir.glob("0*.py"))
+
+
 def test_alembic_head_revision_matches_versions_dir() -> None:
     from apps.bootstrap import _alembic_head_revision
-    assert _alembic_head_revision() == "0014"
+    assert _alembic_head_revision() == _latest_revision_from_versions_dir()
 
 
 def test_stamp_alembic_head_if_empty_inserts_head(tmp_path) -> None:
@@ -691,11 +700,11 @@ def test_stamp_alembic_head_if_empty_inserts_head(tmp_path) -> None:
     engine = sqlalchemy.create_engine(f"sqlite:///{db_file}")
     with engine.begin() as conn:
         res = _stamp_alembic_head_if_empty(conn)
-        assert res == "0014"
+        assert res == _latest_revision_from_versions_dir()
 
         rows = conn.execute(sqlalchemy.text("SELECT version_num FROM alembic_version")).fetchall()
         assert len(rows) == 1
-        assert rows[0][0] == "0014"
+        assert rows[0][0] == _latest_revision_from_versions_dir()
 
 
 def test_stamp_alembic_head_if_empty_is_idempotent(tmp_path) -> None:
