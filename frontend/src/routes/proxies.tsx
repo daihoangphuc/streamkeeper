@@ -66,11 +66,7 @@ function ProxiesRoute() {
     staleTime: 10000,
   });
 
-  const {
-    data: captchaStatus,
-    refetch: refetchCaptcha,
-    isFetching: isTestingCaptcha,
-  } = useQuery({
+  const { data: captchaStatus } = useQuery({
     queryKey: ["captcha-status"],
     queryFn: async () => {
       try {
@@ -194,7 +190,7 @@ function ProxiesRoute() {
             icon={<Sparkles className="h-4 w-4" />}
             value={
               captchaStatus?.status === "active"
-                ? captchaStatus.provider
+                ? String(captchaStatus.provider ?? "")
                 : lang === "vi"
                   ? "Chưa bật"
                   : "Inactive"

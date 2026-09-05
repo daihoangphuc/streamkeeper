@@ -1,7 +1,9 @@
 import { useEffect, useSyncExternalStore } from "react";
+import type { TargetOut } from "@/lib/api-types";
 import { targetsRepository } from "@/lib/repositories";
 import { isMockEnabled, mockConfigStore } from "@/lib/mock/mock-config";
 import { openEventStream, type EventStreamStatus } from "@/lib/events-stream";
+import { apiKeyStore, getApiKey } from "@/lib/api-key-store";
 import { getGlobalQueryClient, invalidateLiveQueries, qk } from "@/lib/queries";
 
 /**
@@ -271,7 +273,17 @@ function teardown() {
 
 async function start() {
   if (typeof window === "undefined") return;
-  const mode: "mock" | "live" = isMockEnabled() ? "mock" : "live";
+  // Khi mat API key (logout, 401) phai DON stream cu: neu de no chay tiep thi
+  // khi ticket het han, vong reconnect se goi /events/ticket không key -> 401
+  // -> unauthorizedHandler force-reload chinh trang login dang mo. Sau khi
+  // nguoi dung nhap key lai, useEffect chay lai (dep theo apiKey) va ket noi.
+  const mode: "mock" | "live" | null = isMockEnabled() ? "mock" : "live";
+  if (mode === "live" && !getApiKey()) {
+    teardown();
+    currentMode = null;
+    set({ status: "disabled", error: null });
+    return;
+  }
   if (mode === currentMode) return;
 
   teardown();
@@ -361,10 +373,18 @@ export function useLiveEvents() {
     mockConfigStore.getSnapshot,
     mockConfigStore.getServerSnapshot,
   );
+  // Theo doi API key: logout phai dong SSE stream, login lai phai mo tro lai.
+  // Truoc day effect chi phu thuoc mock.enabled nen stream cu van song sau
+  // logout va tu 401-reload trang login (xem comment trong start()).
+  const apiKey = useSyncExternalStore(
+    apiKeyStore.subscribe,
+    apiKeyStore.getSnapshot,
+    apiKeyStore.getServerSnapshot,
+  );
 
   useEffect(() => {
     void start();
-  }, [mock.enabled]);
+  }, [mock.enabled, apiKey]);
 
   return {
     events: snap.events,

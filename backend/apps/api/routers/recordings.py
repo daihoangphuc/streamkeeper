@@ -9,6 +9,7 @@ import shutil
 import tempfile
 import time
 from datetime import datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -345,8 +346,15 @@ async def _run_export_ffmpeg(job_id: str, args: list[str]):
 
 
 async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, file_size_bytes: int | None) -> None:
+    acquired = False
     try:
         await _export_slot.acquire()
+        # Chi dat flag SAU khi acquire thanh cong. Neu task bi cancel trong
+        # luc dang cho slot, CancelledError (BaseException) nhay qua khoi
+        # except Exception o duoi; khong co flag thi finally van release() mot
+        # semaphore chua duoc acquire -> bien dem tran len va cuoi cung HAI
+        # export chay dong thoi (mat dang ho RAM tren VPS 1GB).
+        acquired = True
     except Exception as exc:
         log.error("export.job_failed", job_id=job_id, recording_id=str(recording_id), error=str(exc))
         export_jobs.set_failed(job_id, str(exc))
@@ -461,7 +469,8 @@ async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, fil
         log.error("export.job_failed", job_id=job_id, recording_id=str(recording_id), error=str(exc))
         export_jobs.set_failed(job_id, str(exc))
     finally:
-        _export_slot.release()
+        if acquired:
+            _export_slot.release()
         if not success and tmp_dir and os.path.exists(tmp_dir):
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
@@ -603,7 +612,15 @@ async def cleanup_empty_recordings(
     if sess_ids:
         await session.execute(
             update(RecordingSession)
-            .where(RecordingSession.id.in_(sess_ids), RecordingSession.status == "finished")
+            # "finished" la trang thai success ma edge worker ghi qua
+            # /nodes/finish-job; "completed" la trang thai ma finalize cua
+            # master worker ghi. Ghost recording co the den tu ca hai duong
+            # nen phai quet ca hai trang thai, neu khong phien "completed"
+            # bi xoa file se nam mai trong Session History ma khong co ban ghi.
+            .where(
+                RecordingSession.id.in_(sess_ids),
+                RecordingSession.status.in_(("finished", "completed")),
+            )
             .values(status="failed", error_message="Cleaned up: 0 bytes captured")
         )
     await session.commit()

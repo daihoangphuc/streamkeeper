@@ -803,6 +803,10 @@ function NodesRoute() {
                         <span>Mã Notebook 1-Click (.ipynb)</span>
                         <button
                           onClick={() => {
+                            const cleanToken = workerAuthToken.trim();
+                            const tokenLine = cleanToken
+                              ? `os.environ["WORKER_AUTH_TOKEN"] = "${cleanToken}"\n`
+                              : "";
                             const nodeName = customNodeName.trim() || "colab-worker";
                             const region = customNodeRegion.trim() || "us";
                             const slots = customMaxSlots > 0 ? customMaxSlots : 20;

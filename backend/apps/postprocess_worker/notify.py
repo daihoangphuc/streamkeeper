@@ -5,6 +5,7 @@ translates the same event payload to their message format.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import ipaddress
@@ -72,7 +73,11 @@ async def dispatch_event(event_type: str, target_id, payload: dict) -> None:
         for hook in hooks:
             if event_type not in (hook.event_types or []):
                 continue
-            if not _is_safe_url(hook.url):
+            # getaddrinfo la DNS dong bo co the treo vai giay khi resolver
+            # cham: chay truc tiep trong ham async nay se chan toan bo event
+            # loop cua worker (cung dang giu heartbeat recorder va ffmpeg
+            # supervision). Day xuong thread de loop luon thoang.
+            if not await asyncio.to_thread(_is_safe_url, hook.url):
                 log.warning("notify.blocked_unsafe_url", url=hook.url)
                 continue
             headers = {

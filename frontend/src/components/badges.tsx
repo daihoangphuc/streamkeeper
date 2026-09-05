@@ -82,6 +82,14 @@ export function LiveBadge({ live, className }: { live: boolean; className?: stri
 const STATUS_STYLES: Record<string, string> = {
   idle: "border-border bg-surface-2 text-muted-foreground",
   paused: "border-border bg-surface-2 text-muted-foreground",
+  // Trang thai non-active cua recording session (tranh roi vao fallback xam).
+  pending: "border-border bg-surface-2 text-muted-foreground",
+  claimed: "border-signal/40 bg-signal/10 text-signal",
+  finalizing: "border-signal/40 bg-signal/10 text-signal",
+  // "finished" la terminal success ma edge worker ghi qua /nodes/finish-job
+  // (khac voi "completed" cua master finalize) — phai hien mau thanh cong.
+  finished: "border-success/40 bg-success/10 text-success",
+  orphaned: "border-warn/40 bg-warn/10 text-warn",
   recording: "border-record/40 bg-record/10 text-record",
   // `warn` is not a defined design token — use `signal` for in-between states.
   stopping: "border-signal/40 bg-signal/10 text-signal",

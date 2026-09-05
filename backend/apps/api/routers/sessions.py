@@ -50,7 +50,9 @@ async def list_sessions_batch(
     elif target_id:
         stmt = stmt.where(RecordingSession.target_id == target_id)
 
-    stmt = stmt.order_by(RecordingSession.created_at.desc()).limit(min(limit, 200))
+    # Clamp de chan gia tri am: SQLite coi LIMIT am la "khong gioi han", nen
+    # limit=-1 truoc day tra toan bo session cua user thay vi bao loi.
+    stmt = stmt.order_by(RecordingSession.created_at.desc()).limit(max(1, min(limit, 200)))
     rows = (await session.execute(stmt)).scalars().all()
     return [SessionOut.from_model(r) for r in rows]
 

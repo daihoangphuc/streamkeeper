@@ -118,7 +118,11 @@ function Targets() {
     ? "Loading targets…"
     : targetsState.error
       ? "Could not load targets"
-      : `${targets.length} targets · ${liveCount} live · trang ${safePage + 1}/${pageCount}`;
+      : tr("targets.subtitlePage")
+          .replace("{total}", String(targets.length))
+          .replace("{live}", String(liveCount))
+          .replace("{p}", String(safePage + 1))
+          .replace("{pages}", String(pageCount));
 
   return (
     <>
@@ -258,6 +262,7 @@ function Targets() {
 }
 
 function TargetRow({ target, onChanged }: { target: TargetOut; onChanged: () => void }) {
+  const tr = useT();
   const live = useIsLive(target);
   const upload = useUploadProgress(target.id);
   const [busy, setBusy] = useState<"toggle" | "delete" | null>(null);
@@ -284,8 +289,10 @@ function TargetRow({ target, onChanged }: { target: TargetOut; onChanged: () => 
     setError(null);
     try {
       const result = await targetsRepository.remove(target.id);
-      toast.success(`Đã xoá @${target.username}`, {
-        description: `${result.stopped_sessions?.length ?? 0} session dừng · ${result.deleting_recordings?.length ?? 0} bản ghi đang xoá`,
+      toast.success(tr("target.deletedToast").replace("{username}", target.username), {
+        description: tr("target.deletedToastDesc")
+          .replace("{sessions}", String(result.stopped_sessions?.length ?? 0))
+          .replace("{recordings}", String(result.deleting_recordings?.length ?? 0)),
       });
       setConfirmOpen(false);
       onChanged();
@@ -302,9 +309,9 @@ function TargetRow({ target, onChanged }: { target: TargetOut; onChanged: () => 
         <ConfirmDialog
           open={confirmOpen}
           onOpenChange={setConfirmOpen}
-          title={`Xoá target @${target.username}?`}
-          description="Session đang chạy sẽ bị dừng và các bản ghi liên quan sẽ được đưa vào hàng đợi xoá. Thao tác không hoàn tác được."
-          confirmLabel="Xoá target"
+          title={tr("page.target.deleteTitle").replace("{username}", target.username)}
+          description={tr("page.target.deleteDescription")}
+          confirmLabel={tr("page.target.deleteConfirm")}
           destructive
           loading={busy === "delete"}
           onConfirm={() => void remove()}

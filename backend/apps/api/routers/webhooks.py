@@ -1,6 +1,7 @@
 """Webhooks CRUD (spec FR10)."""
 from __future__ import annotations
 
+import asyncio
 import secrets
 from uuid import UUID
 
@@ -27,7 +28,9 @@ async def create_webhook(
     user: User = Depends(get_current_user),
 ):
     url_str = str(body.url)
-    if not _is_safe_url(url_str):
+    # getaddrinfo la I/O dong bo (DNS): day xuong thread de khong chan event
+    # loop cua API khi resolver cham hoac treo.
+    if not await asyncio.to_thread(_is_safe_url, url_str):
         raise HTTPException(
             status_code=422,
             detail=t("error.unsafe_webhook_url", request.state.lang),

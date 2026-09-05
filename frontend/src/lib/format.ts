@@ -1,4 +1,7 @@
 import { formatDistanceToNowStrict } from "date-fns";
+import { enUS } from "date-fns/locale/en-US";
+import { vi } from "date-fns/locale/vi";
+import { getLang } from "@/lib/i18n";
 
 export function fmtBytes(n: number | null | undefined): string {
   if (!n) return "0 B";
@@ -31,7 +34,12 @@ export function fmtNumber(n: number | null | undefined): string {
 
 export function fmtAgo(iso: string): string {
   try {
-    return formatDistanceToNowStrict(new Date(iso), { addSuffix: true });
+    // Khoang thoi gian phai theo dung ngon ngu dang chon: truoc day luon dung
+    // locale mac dinh (English) nen UI tieng Viet hien "5 minutes ago".
+    return formatDistanceToNowStrict(new Date(iso), {
+      addSuffix: true,
+      locale: getLang() === "vi" ? vi : enUS,
+    });
   } catch {
     return iso;
   }

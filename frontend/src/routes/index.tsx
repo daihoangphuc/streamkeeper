@@ -160,7 +160,7 @@ function Overview() {
             label={tr("overview.archive")}
             value={state.initialLoading ? "—" : fmtBytes(pageStorage)}
             accent="signal"
-            note={`${recordings.length} bản ghi · ${fmtDuration(pageDuration)}`}
+            note={tr("overview.archiveNote").replace("{n}", String(recordings.length)).replace("{d}", fmtDuration(pageDuration))}
           />
           <Kpi
             icon={<Film className="h-4 w-4" />}
@@ -339,7 +339,7 @@ function Overview() {
             />
             {simulated ? (
               <div className="border-b border-border bg-surface-2/40 px-5 py-2 font-mono text-[10px] text-muted-foreground">
-                simulated feed — đang bật mock API
+                {tr("overview.simulatedFeed")}
               </div>
             ) : streamError ? (
               <div className="border-b border-border bg-destructive/10 px-5 py-2 font-mono text-[10px] text-destructive">
@@ -347,7 +347,7 @@ function Overview() {
               </div>
             ) : (
               <div className="border-b border-border bg-surface-2/40 px-5 py-2 font-mono text-[10px] text-muted-foreground">
-                Luồng sự kiện thời gian thực · SSE {streamStatus}
+                {tr("overview.streamLive").replace("{status}", streamStatus)}
               </div>
             )}
             <ol className="relative max-h-[420px] space-y-3 overflow-y-auto px-5 pb-5 pt-3">

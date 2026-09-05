@@ -353,7 +353,7 @@ function RecordingDetail() {
                 </Link>
               ) : (
                 <div className="mt-3 text-xs text-muted-foreground">
-                  Không xác định được target.
+                  {tr("target.unknownTarget")}
                 </div>
               )}
               {session ? (

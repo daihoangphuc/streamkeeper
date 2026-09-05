@@ -290,12 +290,25 @@ async def _probe_duration(path: str, timeout: float = 10.0) -> float:
         "-of", "default=noprint_wrappers=1:nokey=1",
         path,
     ]
+    proc = None
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
         )
         out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
     except (asyncio.TimeoutError, FileNotFoundError, OSError):
+        # Khong kill thi tien trinh ffprobe bi treo van song va ngam CPU den
+        # khi no tu ket thuc -- moi lan salvage goi ham nay mot lan cho moi
+        # segment .tmp, nen mot o dia cham co de lai hang loat ffprobe mo coi.
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            try:
+                await proc.wait()
+            except Exception:  # noqa: BLE001
+                pass
         return 0.0
     try:
         return float(out.decode().strip())
@@ -499,6 +512,7 @@ async def verify_stream_flowing(
         url,
     ]
     host = urlsplit(url).netloc or "?"
+    proc = None
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
@@ -506,6 +520,18 @@ async def verify_stream_flowing(
         )
         out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
     except asyncio.TimeoutError:
+        # Kill thay vi bo ffprobe chay tiep: -rw_timeout chi ap dung cho I/O
+        # da mo, khong chan truong hop DNS/treo connect, nen tien trinh co
+        # the song lau hon cua so verify va ngam tai CPU tren VPS 1 nhan.
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            try:
+                await proc.wait()
+            except Exception:  # noqa: BLE001
+                pass
         log.warning("verify.timeout", host=host, timeout=timeout, has_headers=bool(headers))
         return False
     except FileNotFoundError as exc:

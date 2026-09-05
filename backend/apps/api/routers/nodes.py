@@ -253,15 +253,26 @@ async def heartbeat_node(
     # song vinh vien va vo hieu hoa co che orphan recovery.
     if req.active_session_ids:
         try:
-            valid_uuids = [uuid.UUID(sid) for sid in req.active_session_ids]
-            await db.execute(
-                update(RecordingSession)
-                .where(
-                    RecordingSession.id.in_(valid_uuids),
-                    RecordingSession.worker_id == req.node_name,
+            # Parse tung id MOT MIENG: mot id khong phai UUID (vi du key
+            # "export-<hex>" cua export job ma edge worker day cung trong
+            # active_jobs) truoc day lam ca list parse fail va toan bo phien
+            # ghi hinh cua node khong duoc cham heartbeat -> master coi chung
+            # la orphan trong khi node van dang ghi.
+            valid_uuids = []
+            for sid in req.active_session_ids:
+                try:
+                    valid_uuids.append(uuid.UUID(sid))
+                except (ValueError, AttributeError, TypeError):
+                    continue
+            if valid_uuids:
+                await db.execute(
+                    update(RecordingSession)
+                    .where(
+                        RecordingSession.id.in_(valid_uuids),
+                        RecordingSession.worker_id == req.node_name,
+                    )
+                    .values(heartbeat_at=now)
                 )
-                .values(heartbeat_at=now)
-            )
         except Exception:
             pass
 

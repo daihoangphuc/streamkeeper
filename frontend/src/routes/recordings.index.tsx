@@ -23,7 +23,7 @@ import { fmtAgo, fmtBytes, fmtDuration } from "@/lib/format";
 import { describeApiError } from "@/lib/api-client";
 import type { RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
 import { recordingsRepository, sessionsRepository, targetsRepository } from "@/lib/repositories";
-import { getGlobalQueryClient, qk, useRepoQuery } from "@/lib/queries";
+import { getGlobalQueryClient, qk } from "@/lib/queries";
 import { indexBy, isDeleting, storageKeyLabel } from "@/lib/recording-display";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -287,7 +287,7 @@ function Recordings() {
             ? tr("page.recordings.loading")
             : state.error
               ? tr("common.error")
-              : `${pageLength} bản ghi · offset ${offset}`
+              : tr("recordings.subtitle").replace("{n}", String(pageLength)).replace("{o}", String(offset))
         }
         actions={
           <div className="flex items-center gap-2">
@@ -349,7 +349,7 @@ function Recordings() {
                 <SelectValue placeholder={tr("page.recordings.allTargets")} />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value={ALL}>Tất cả target</SelectItem>
+                <SelectItem value={ALL}>{tr("recordings.allTargets")}</SelectItem>
                 {targets.map((t) => (
                   <SelectItem key={t.id} value={t.id}>
                     @{t.username}
@@ -361,7 +361,7 @@ function Recordings() {
 
           <div>
             <label className="mb-1 block font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-              từ ngày
+              {tr("recordings.fromDate")}
             </label>
             <Input
               type="date"
@@ -374,7 +374,7 @@ function Recordings() {
 
           <div>
             <label className="mb-1 block font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-              đến ngày
+              {tr("recordings.toDate")}
             </label>
             <Input
               type="date"
@@ -387,7 +387,7 @@ function Recordings() {
 
           <div className="w-[120px]">
             <label className="mb-1 block font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-              mỗi trang
+              {tr("recordings.perPage")}
             </label>
             <Select value={String(limit)} onValueChange={(v) => setLimit(Number(v))}>
               <SelectTrigger className="bg-surface">
@@ -414,7 +414,7 @@ function Recordings() {
                 setTargetId(null);
               }}
             >
-              <X className="h-3.5 w-3.5" /> Xoá bộ lọc
+              <X className="h-3.5 w-3.5" /> {tr("recordings.clearFilters")}
             </Button>
           ) : null}
         </section>
@@ -427,12 +427,12 @@ function Recordings() {
               onCheckedChange={toggleAll}
               disabled={visibleIds.length === 0}
             />
-            Chọn tất cả ({visibleIds.length})
+            {tr("recordings.selectAll").replace("{n}", String(visibleIds.length))}
           </label>
           {selected.size > 0 ? (
             <>
               <span className="font-mono text-[11px] text-muted-foreground">
-                đã chọn {selected.size}
+                {tr("recordings.selected").replace("{n}", String(selected.size))}
               </span>
               <Button
                 size="sm"
@@ -446,10 +446,10 @@ function Recordings() {
                 ) : (
                   <Trash2 className="h-3.5 w-3.5" />
                 )}
-                Xoá {selected.size} bản ghi
+                {tr("recordings.deleteN").replace("{n}", String(selected.size))}
               </Button>
               <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
-                Bỏ chọn
+                {tr("recordings.deselect")}
               </Button>
             </>
           ) : null}
@@ -468,8 +468,8 @@ function Recordings() {
         ) : filtered.length === 0 ? (
           <div className="panel p-14 text-center text-sm text-muted-foreground">
             {rows.length === 0
-              ? "Chưa có bản ghi nào ở trang này."
-              : "Không có bản ghi nào khớp bộ lọc hiện tại."}
+              ? tr("recordings.emptyPage")
+              : tr("recordings.emptyFiltered")}
           </div>
         ) : view === "grid" ? (
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -522,7 +522,7 @@ function Recordings() {
                         </div>
                         <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
                           {row.target ? <PlatformDot platform={row.target.platform} /> : null}
-                          {row.target ? `@${row.target.username}` : "target không xác định"}
+                          {row.target ? `@${row.target.username}` : tr("recordings.targetUnknown")}
                         </div>
                       </Link>
                       <div className={LIST_CELL}>
@@ -605,6 +605,7 @@ function RecordingCard({
     error: string | null;
   } | null;
 }) {
+  const tr = useT();
   const r = row.recording;
   return (
     <div
@@ -649,7 +650,7 @@ function RecordingCard({
         <div className="flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
           {row.target ? <PlatformDot platform={row.target.platform} /> : null}
           <span className="truncate">
-            {row.target ? `@${row.target.username}` : "target không xác định"}
+            {row.target ? `@${row.target.username}` : tr("recordings.targetUnknown")}
           </span>
         </div>
         <div className="font-mono text-[11px] text-muted-foreground">

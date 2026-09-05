@@ -172,11 +172,21 @@ async def _fail_session(session_id, message: str) -> None:
 async def _heartbeat_loop(session_id, interval: int) -> None:
     while True:
         await asyncio.sleep(interval)
-        async with session_scope() as session:
-            await session.execute(
-                update(RecordingSession)
-                .where(RecordingSession.id == session_id)
-                .values(heartbeat_at=_now())
+        # Try/except giup task heartbeat song sot mot loi DB tam thoi
+        # (vi du SQLite busy): neu de exception nen task thi heartbeat
+        # tu chet lang le va session chi con nuoc doi cuoi la heartbeat
+        # cu cung -- van duoc orphan sweeper bao ve qua running set, nhung
+        # moi lan sau do deu phai dua vao co che do thay vi cap nhat truc tiep.
+        try:
+            async with session_scope() as session:
+                await session.execute(
+                    update(RecordingSession)
+                    .where(RecordingSession.id == session_id)
+                    .values(heartbeat_at=_now())
+                )
+        except Exception as exc:  # noqa: BLE001
+            log.warning(
+                "session.heartbeat_failed", session_id=str(session_id), err=str(exc)
             )
 
 

@@ -65,9 +65,11 @@ function TargetDetail() {
         sessionsState.refetch();
       } else {
         const result = await targetsRepository.remove(target.id);
-        toast.success(`Đã xoá @${target.username}`, {
-          description: `${result.stopped_sessions?.length ?? 0} session dừng · ${result.deleting_recordings?.length ?? 0} bản ghi đang xoá`,
-        });
+      toast.success(tr("target.deletedToast").replace("{username}", target.username), {
+        description: tr("target.deletedToastDesc")
+          .replace("{sessions}", String(result.stopped_sessions?.length ?? 0))
+          .replace("{recordings}", String(result.deleting_recordings?.length ?? 0)),
+      });
         setConfirmOpen(false);
         void navigate({ to: "/targets" });
         return;
@@ -95,7 +97,7 @@ function TargetDetail() {
   if (targetState.error || !target) {
     return (
       <>
-        <Topbar title={tr("page.target.title")} subtitle="Thông tin target" />
+        <Topbar title={tr("page.target.title")} subtitle={tr("target.infoSubtitle")} />
         <div className="p-6">
           <div className="panel">
             <LoadError error={targetState.error} onRetry={targetState.refetch} />
@@ -247,7 +249,7 @@ function TargetDetail() {
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
           <section className="panel">
             <div className="border-b border-border px-5 py-3">
-              <PanelHeader kicker="sessions" title="Phiên ghi hình gần đây" />
+              <PanelHeader kicker="sessions" title={tr("target.recentSessions")} />
             </div>
             {sessionsState.initialLoading ? (
               <RowSkeleton rows={4} />
@@ -255,7 +257,7 @@ function TargetDetail() {
               <LoadError error={sessionsState.error} onRetry={sessionsState.refetch} />
             ) : sessions.length === 0 ? (
               <div className="p-10 text-center text-sm text-muted-foreground">
-                Chưa có session nào.
+                {tr("target.noSessions")}
               </div>
             ) : (
               <div className="divide-y divide-border">
@@ -265,7 +267,7 @@ function TargetDetail() {
                     <div className="min-w-0 flex-1">
                       <div className="truncate font-mono text-xs">{s.id}</div>
                       <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">
-                        {s.started_at ? fmtAgo(s.started_at) : "chưa bắt đầu"}
+                        {s.started_at ? fmtAgo(s.started_at) : tr("target.notStarted")}
                         {s.ended_at ? ` → ${fmtTime(s.ended_at)}` : ""} · {s.quality ?? "—"}
                       </div>
                       {s.error_message ? (
@@ -282,7 +284,7 @@ function TargetDetail() {
 
           <section className="panel">
             <div className="border-b border-border px-5 py-3">
-              <PanelHeader kicker="recordings" title="Danh sách bản ghi" />
+              <PanelHeader kicker="recordings" title={tr("target.recordingsList")} />
             </div>
             {recordingsState.initialLoading ? (
               <RowSkeleton rows={3} />
@@ -290,7 +292,7 @@ function TargetDetail() {
               <LoadError error={recordingsState.error} onRetry={recordingsState.refetch} />
             ) : recordings.length === 0 ? (
               <div className="p-10 text-center text-sm text-muted-foreground">
-                Chưa có bản ghi nào.
+                {tr("target.noRecordings")}
               </div>
             ) : (
               <div className="divide-y divide-border">

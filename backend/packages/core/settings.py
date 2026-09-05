@@ -272,6 +272,15 @@ class Settings(BaseSettings):
         if self.recorder_max_rendition_attempts < 1:
             raise ValueError("RECORDER_MAX_RENDITION_ATTEMPTS must be >= 1")
         backend = (self.storage_backend or "local").strip().lower()
+        # Fail-fast khi giá trị STORAGE_BACKEND không thuộc danh sách backend
+        # mà get_storage() hiểu được. Truoc day mot gia tri go sai (vi du
+        # "lokal") chi duoc roi vao nhanh fallback LocalStorage trong
+        # packages/storage/__init__.py -- ung dung chay sai lang le: ban ghi
+        # nam tren dia local trong khi nguoi van hanh tuong no da len Telegram.
+        if backend not in ("local", "s3", "telegram"):
+            raise ValueError(
+                f"STORAGE_BACKEND must be one of 'local', 's3', 'telegram', got {self.storage_backend!r}"
+            )
         self.storage_backend = backend
         if backend == "telegram":
             if not self.telegram_bot_token:
