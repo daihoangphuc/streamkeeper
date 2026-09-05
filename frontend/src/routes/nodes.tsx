@@ -68,7 +68,7 @@ function NodesRoute() {
   const [workerAuthToken, setWorkerAuthToken] = useState("");
   const [showPlainToken, setShowPlainToken] = useState(false);
   const [customNodeName, setCustomNodeName] = useState("");
-  const [customNodeRegion, setCustomNodeRegion] = useState("sg");
+  const [customNodeRegion, setCustomNodeRegion] = useState("");
   const [customMaxSlots, setCustomMaxSlots] = useState(10);
 
   const { data: authSecretData } = useQuery<{ auth_token: string; is_configured: boolean }>({
@@ -290,7 +290,9 @@ function NodesRoute() {
                             )}
                           </span>
                           {(() => {
-                            const reg = getRegionBadge(node.region);
+                            const reg = getRegionBadge(
+                              node.system_info?.geo?.country_code || node.region,
+                            );
                             return (
                               <span className="inline-flex items-center gap-1 rounded bg-accent px-2 py-0.5 text-[11px] font-mono font-bold uppercase text-accent-foreground border border-border/50">
                                 <span>{reg.flag}</span>
@@ -709,7 +711,7 @@ function NodesRoute() {
                         </label>
                         <input
                           type="text"
-                          placeholder="sg"
+                          placeholder="auto (tự detect)"
                           value={customNodeRegion}
                           onChange={(e) => setCustomNodeRegion(e.target.value)}
                           className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-mono text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-primary"
@@ -744,9 +746,9 @@ function NodesRoute() {
                             const nodeNameArg = customNodeName.trim()
                               ? `"${customNodeName.trim()}"`
                               : `"edge-vps-$(hostname)-$(date +%H%M%S)"`;
-                            const regionArg = customNodeRegion.trim() || "sg";
+                            const regionArg = customNodeRegion.trim() || "default";
                             const slotsArg = customMaxSlots > 0 ? customMaxSlots : 10;
-                            const cmd = `docker rm -f streamkeeper-edge 2>/dev/null || true\ndocker pull ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest\ndocker run -d --name streamkeeper-edge \\\n  --restart unless-stopped \\\n  -e MASTER_API_URL="${window.location.origin}" \\\n  -e NODE_NAME=${nodeNameArg} \\\n  -e NODE_REGION="${regionArg}" \\\n  -e MAX_CONCURRENT_SLOTS=${slotsArg} \\\n${tokenLine}  ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest \\\n  python -m apps.edge_worker.main`;
+                            const cmd = `docker rm -f streamkeeper-edge 2>/dev/null || true\ndocker pull ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest\ndocker run -d --name streamkeeper-edge \\\n  --restart unless-stopped \\\n  -e MASTER_API_URL="${window.location.origin}" \\\n  -e NODE_NAME=${nodeNameArg} \\\n  -e NODE_REGION="${regionArg}" \\\n  -e MAX_CONCURRENT_SLOTS=${slotsArg} \\\n${tokenLine}  ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest \\\n  python -m apps.edge_worker.main\ndocker logs -f streamkeeper-edge`;
                             void navigator.clipboard.writeText(cmd);
                             toast.success(
                               lang === "vi"
@@ -773,7 +775,7 @@ function NodesRoute() {
                           ? `"${customNodeName.trim()}"`
                           : '"edge-vps-$(hostname)-$(date +%H%M%S)"'}{" "}
                         \<br />
-                        &nbsp;&nbsp;-e NODE_REGION="{customNodeRegion.trim() || "sg"}" \<br />
+                        &nbsp;&nbsp;-e NODE_REGION="{customNodeRegion.trim() || "default"}" \<br />
                         &nbsp;&nbsp;-e MAX_CONCURRENT_SLOTS=
                         {customMaxSlots > 0 ? customMaxSlots : 10} \<br />
                         {workerAuthToken.trim() && (
@@ -788,6 +790,8 @@ function NodesRoute() {
                         &nbsp;&nbsp;ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest \
                         <br />
                         &nbsp;&nbsp;python -m apps.edge_worker.main
+                        <br />
+                        docker logs -f streamkeeper-edge
                       </code>
                     </div>
 

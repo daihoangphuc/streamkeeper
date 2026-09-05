@@ -382,6 +382,10 @@ class EdgeWorkerNode:
     async def register(self) -> bool:
         """Registers node with Master Control Plane."""
         client = self._get_client()
+        # Thu thap system_info TRUOC khi dung payload: ham nay co the tu-align
+        # self.region theo geo detect (khi region la "default"/"global"), nen
+        # phai chay truoc de region gui di la gia tri da align.
+        system_info = self.get_hardware_system_info()
         payload = {
             "node_name": self.node_name,
             "hostname": socket.gethostname(),
@@ -389,7 +393,7 @@ class EdgeWorkerNode:
             "max_slots": self.max_slots,
             "version": "1.0.0",
             "auth_token": self.token,
-            "system_info": self.get_hardware_system_info(),
+            "system_info": system_info,
         }
         try:
             res = await client.post("/api/v1/nodes/register", json=payload)
