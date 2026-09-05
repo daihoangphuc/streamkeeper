@@ -17,11 +17,3 @@ class SubprocessTimeoutError(PostprocessError, RuntimeError):
 
 class SubprocessFailedError(PostprocessError, RuntimeError):
     """Subprocess ket thuc voi returncode khac 0."""
-
-
-class SubprocessMissingBinaryError(SubprocessFailedError):
-    """Binary khong ton tai (vi du ffprobe khong duoc cai)."""
-
-
-class MediaMissingError(PostprocessError):
-    """File media can xu ly khong con tren dia."""

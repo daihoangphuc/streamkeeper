@@ -16,10 +16,6 @@ import {
   CheckCircle2,
   X,
   Box,
-  ShieldCheck,
-  Info,
-  MapPin,
-  Zap,
 } from "lucide-react";
 import { useState, useEffect } from "react";
 import { toast } from "sonner";

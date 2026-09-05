@@ -1,6 +1,4 @@
 """Tests for Smart Proxy Pool Manager & Health tracking."""
-import time
-import pytest
 from packages.core.proxy_manager import (
     ProxyEntry,
     ProxyStatus,

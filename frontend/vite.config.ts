@@ -70,9 +70,6 @@ export default defineConfig(({ mode }) => {
               return "react-core";
             }
             if (file.includes("/node_modules/@tanstack/")) return "tanstack";
-            if (file.includes("/node_modules/recharts/") || file.includes("/node_modules/d3-")) {
-              return "charts";
-            }
             if (file.includes("/node_modules/@radix-ui/")) return "radix-ui";
             if (file.includes("/node_modules/lucide-react/")) return "icons";
             if (file.includes("/node_modules/date-fns/")) return "date-fns";

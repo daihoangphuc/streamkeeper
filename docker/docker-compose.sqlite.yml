@@ -109,8 +109,6 @@ services:
       # So segment tai song song ve cache truoc khi remux. 6 la muc toi uu giup
       # tang toc do xuat MP4 gap 2-3 lan ma van an toan cho VPS.
       EXPORT_PREWARM_CONCURRENCY: ${EXPORT_PREWARM_CONCURRENCY:-6}
-      # Giu file mp4 da remux bao lau de bam Download lan hai khong phai cho.
-      EXPORT_CACHE_TTL_SECONDS: ${EXPORT_CACHE_TTL_SECONDS:-3600}
       # --- Don thu muc scratch mo coi ---------------------------------------
       SCRATCH_SWEEP_INTERVAL_SECONDS: ${SCRATCH_SWEEP_INTERVAL_SECONDS:-1800}
       SCRATCH_MAX_AGE_HOURS: ${SCRATCH_MAX_AGE_HOURS:-6}

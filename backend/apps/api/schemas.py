@@ -160,12 +160,6 @@ class RecordingOut(BaseModel):
         return cls.from_model(f, thumbnail_url=thumb_url)
 
 
-class DetailOut(BaseModel):
-    """Envelope don gian cho cac thao tac chi tra ve mot thong bao."""
-
-    detail: str
-
-
 class RecordingDeleteOut(BaseModel):
     """Ket qua DELETE /recordings/{id}: xoa la ASYNC (202), state=deleting."""
 

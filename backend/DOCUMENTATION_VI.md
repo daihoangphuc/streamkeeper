@@ -98,7 +98,6 @@ DB: recording "completed"  ──▶  webhook (tùy chọn)
 | `TIKTOK_COOKIE_SESSION` | (rỗng) | Cookie `sessionid` của TikTok — nên đặt để ổn định. |
 | `TIKTOK_PROXY_POOL_URL` | (rỗng) | Danh sách proxy (phân tách bằng dấu phẩy), chọn ngẫu nhiên. |
 | `TIKTOK_MANAGED_API_PROVIDER` | (rỗng) | Nhà cung cấp API ký/chống bot có phí (tùy chọn). |
-| `TIKTOK_MANAGED_API_KEY` | (rỗng) | Khóa cho provider trên. |
 | `RECORDER_MAX_CONCURRENT_SESSIONS` | `20` | Số session ghi song song tối đa mỗi worker. |
 | `RECORDER_LOCAL_SCRATCH_DIR` | `/data/tmp` | Thư mục tạm ghi `.mkv`. |
 | `RECORDER_MIN_FREE_DISK_GB` | `10` | Ngưỡng đĩa trống tối thiểu. |

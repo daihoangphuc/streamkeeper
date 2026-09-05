@@ -89,21 +89,3 @@ export async function fetchMetrics(signal?: AbortSignal): Promise<MetricsResult>
   };
 }
 
-/**
- * Look up a single Prometheus sample by exact metric name.
- * Returns undefined when the metric is absent — we never guess metric names,
- * the caller must pass one confirmed against the live /metrics output.
- */
-export function readMetricSample(metricsText: string, metricName: string): number | undefined {
-  for (const line of metricsText.split("\n")) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
-    const spaceIdx = trimmed.lastIndexOf(" ");
-    if (spaceIdx < 0) continue;
-    const name = trimmed.slice(0, spaceIdx).split("{")[0];
-    if (name !== metricName) continue;
-    const value = Number(trimmed.slice(spaceIdx + 1));
-    if (Number.isFinite(value)) return value;
-  }
-  return undefined;
-}

@@ -33,53 +33,6 @@ export const DEFAULT_MOCK_CONFIG: MockConfig = {
   forceNetworkError: false,
 };
 
-export const MOCK_PRESETS = {
-  fast: {
-    minLatencyMs: 0,
-    maxLatencyMs: 80,
-    errorRate: 0,
-    forceStatus: null,
-    forceNetworkError: false,
-  },
-  realistic: {
-    minLatencyMs: 250,
-    maxLatencyMs: 900,
-    errorRate: 0,
-    forceStatus: null,
-    forceNetworkError: false,
-  },
-  slow: {
-    minLatencyMs: 1500,
-    maxLatencyMs: 4000,
-    errorRate: 0,
-    forceStatus: null,
-    forceNetworkError: false,
-  },
-  flaky: {
-    minLatencyMs: 300,
-    maxLatencyMs: 1600,
-    errorRate: 0.35,
-    forceStatus: null,
-    forceNetworkError: false,
-  },
-  offline: {
-    minLatencyMs: 100,
-    maxLatencyMs: 400,
-    errorRate: 0,
-    forceStatus: null,
-    forceNetworkError: true,
-  },
-  unauthorized: {
-    minLatencyMs: 150,
-    maxLatencyMs: 400,
-    errorRate: 0,
-    forceStatus: 401,
-    forceNetworkError: false,
-  },
-} satisfies Record<string, Omit<MockConfig, "enabled">>;
-
-export type MockPresetName = keyof typeof MOCK_PRESETS;
-
 function sanitize(config: MockConfig): MockConfig {
   const min = Math.max(0, Math.round(config.minLatencyMs) || 0);
   const max = Math.max(min, Math.round(config.maxLatencyMs) || min);
@@ -107,32 +60,8 @@ function read(): MockConfig {
 let current: MockConfig = read();
 const listeners = new Set<() => void>();
 
-function commit(next: MockConfig) {
-  current = sanitize(next);
-  if (typeof window !== "undefined") {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(current));
-    } catch {
-      // Storage can be unavailable (private mode) — keep the in-memory value.
-    }
-  }
-  listeners.forEach((l) => l());
-}
-
 export function getMockConfig(): MockConfig {
   return current;
-}
-
-export function setMockConfig(patch: Partial<MockConfig>): void {
-  commit({ ...current, ...patch });
-}
-
-export function applyMockPreset(name: MockPresetName): void {
-  commit({ ...current, ...MOCK_PRESETS[name] });
-}
-
-export function resetMockConfig(): void {
-  commit(DEFAULT_MOCK_CONFIG);
 }
 
 export function isMockEnabled(): boolean {

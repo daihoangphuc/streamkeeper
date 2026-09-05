@@ -21,10 +21,6 @@ class TargetNotFoundError(AdapterError):
     """The username does not exist / cannot be resolved."""
 
 
-class TargetUnavailableError(AdapterError):
-    """Target exists but is banned / private / blocked."""
-
-
 class ResolvedTarget(BaseModel):
     platform_code: str
     external_username: str

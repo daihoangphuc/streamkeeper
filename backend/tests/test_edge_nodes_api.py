@@ -3,14 +3,13 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
 
 from apps.api.auth import hash_api_key
 from apps.api.main import app
-from packages.db.models import Base, Platform, RecordingSession, Target, User, WorkerNode
+from packages.db.models import Base, Platform, RecordingSession, Target, User
 from packages.db.session import engine, session_scope
 
 

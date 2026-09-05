@@ -12,8 +12,6 @@ import platform
 import shutil
 import signal
 import socket
-import sys
-import time
 import uuid
 from typing import Any
 
@@ -335,7 +333,7 @@ class EdgeWorkerNode:
         if geo_info.get("country_code") and (not self.region or self.region.lower() in ("default", "global")):
             self.region = geo_info["country_code"].lower()
 
-        metrics = self._read_system_telemetry()
+        metrics = self.get_system_telemetry()
 
         return {
             "cpu": {

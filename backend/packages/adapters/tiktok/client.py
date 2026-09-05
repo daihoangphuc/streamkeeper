@@ -7,7 +7,6 @@ keep it replaceable.
 """
 from __future__ import annotations
 
-import random
 import time
 
 import httpx

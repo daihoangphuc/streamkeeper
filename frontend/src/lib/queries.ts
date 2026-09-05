@@ -15,7 +15,6 @@
 import {
   type QueryClient,
   useQuery,
-  useQueryClient,
   type UseQueryResult,
 } from "@tanstack/react-query";
 
@@ -33,24 +32,6 @@ export const qk = {
   overview: (recentLimit: number) => ["overview", recentLimit] as const,
   recordingBundle: (id: string) => ["recording-bundle", id] as const,
 };
-
-/* --------------------------- invalidation -------------------------------- */
-
-export function useInvalidation() {
-  const qc = useQueryClient();
-  return {
-    /** Huy cache cua mot nhom key bat ky; cac hook dung lai se tu fetch lai. */
-    invalidate: (...keys: unknown[][]) => {
-      for (const key of keys) void qc.invalidateQueries({ queryKey: key });
-    },
-    targets: () => void qc.invalidateQueries({ queryKey: ["targets"] }),
-    recordings: () => void qc.invalidateQueries({ queryKey: ["recordings"] }),
-    webhooks: () => void qc.invalidateQueries({ queryKey: ["webhooks"] }),
-    platforms: () => void qc.invalidateQueries({ queryKey: ["platforms"] }),
-    recordingBundle: (id: string) =>
-      void qc.invalidateQueries({ queryKey: ["recording-bundle", id] }),
-  };
-}
 
 /* ------------------------------ hooks ------------------------------------ */
 
@@ -122,14 +103,11 @@ export function useRepoQuery<T>(key: readonly unknown[], loader: () => Promise<T
 
 import {
   platformsRepository,
-  recordingsRepository,
   targetsRepository,
   webhooksRepository,
 } from "@/lib/repositories";
 import type {
   PlatformOut,
-  RecordingListQuery,
-  RecordingOut,
   TargetOut,
   WebhookOut,
 } from "@/lib/api-types";
@@ -144,14 +122,4 @@ export function usePlatforms() {
 
 export function useWebhooks() {
   return useRepoQuery<WebhookOut[]>(qk.webhooks(), () => webhooksRepository.list());
-}
-
-export function useTargetSessions(targetId: string, limit?: number) {
-  return useRepoQuery(qk.targetSessions(targetId, limit), () =>
-    targetsRepository.listSessions(targetId, { limit }),
-  );
-}
-
-export function useRecordings(query: RecordingListQuery = {}) {
-  return useRepoQuery<RecordingOut[]>(qk.recordings(query), () => recordingsRepository.list(query));
 }

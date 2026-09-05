@@ -16,7 +16,6 @@ from packages.adapters.base import (
     ProfileSuggestion,
     ResolvedTarget,
     StreamRendition,
-    TargetNotFoundError,
 )
 from packages.adapters.tiktok.client import TikTokClient
 from packages.adapters.tiktok.search import TikTokProfileSearch

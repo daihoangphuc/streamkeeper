@@ -177,10 +177,6 @@ def segment_names(out_dir: str) -> list[str]:
 
 
 
-def count_segments(out_dir: str) -> int:
-    return len(segment_names(out_dir))
-
-
 def playlist_segment_names(out_dir: str) -> list[str]:
     """Segment ten trong index.m3u8 -- nguon su that DUY NHAT ve nhung gi da ghi.
 

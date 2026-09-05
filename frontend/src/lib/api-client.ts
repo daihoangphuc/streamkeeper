@@ -185,11 +185,6 @@ function defaultUnauthorizedHandler() {
 
 let unauthorizedHandler: UnauthorizedHandler = defaultUnauthorizedHandler;
 
-/** Override where the user is sent after a 401 (used by the key screen itself). */
-export function setUnauthorizedHandler(handler: UnauthorizedHandler | null) {
-  unauthorizedHandler = handler ?? defaultUnauthorizedHandler;
-}
-
 /* -------------------------------------------------------------------------- */
 /* Request                                                                     */
 /* -------------------------------------------------------------------------- */

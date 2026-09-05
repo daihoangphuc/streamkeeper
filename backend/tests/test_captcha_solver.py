@@ -1,11 +1,8 @@
 """Tests for Captcha Solver provider interfaces."""
-import pytest
 from packages.core.captcha_solver import (
-    BaseCaptchaSolver,
     CapSolverProvider,
     CustomWebhookSolver,
     TwoCaptchaProvider,
-    get_captcha_solver,
 )
 
 

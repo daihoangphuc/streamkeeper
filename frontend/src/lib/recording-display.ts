@@ -42,13 +42,3 @@ export function indexBy<T>(items: T[], key: (item: T) => string): Map<string, T>
   for (const item of items) map.set(key(item), item);
   return map;
 }
-
-export function resolveTargetForRecording<TTarget extends { id: string }>(
-  recording: RecordingOut,
-  sessions: Map<string, { id: string; target_id: string }>,
-  targets: Map<string, TTarget>,
-): TTarget | null {
-  const session = sessions.get(recording.session_id);
-  if (!session) return null;
-  return targets.get(session.target_id) ?? null;
-}

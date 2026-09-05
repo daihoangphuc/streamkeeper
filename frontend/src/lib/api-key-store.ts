@@ -75,10 +75,6 @@ export function clearApiKey() {
   emit();
 }
 
-export function hasApiKey(): boolean {
-  return getApiKey() !== null;
-}
-
 /** Masked form for display. Never render the raw key. */
 export function maskApiKey(key: string | null): string {
   if (!key) return "—";

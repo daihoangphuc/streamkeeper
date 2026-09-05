@@ -78,8 +78,6 @@ class Settings(BaseSettings):
     # Export MP4: so segment tai song song tu Telegram truoc khi chay ffmpeg.
     # Nang len 6 de toi uu hoa toc do tai song song ma khong gay qua tai.
     export_prewarm_concurrency: int = 6
-    # Giu file MP4 da dung lai lau hon: bam Download lan hai la tai ngay.
-    export_cache_ttl_seconds: int = 3600
     # Don thu muc scratch mo coi (phien da xong nhung thu muc con sot).
     scratch_sweep_interval_seconds: int = 1800
     scratch_max_age_hours: float = 6.0
@@ -89,10 +87,8 @@ class Settings(BaseSettings):
     tiktok_proxy_pool_url: str = ""
     tiktok_worker_resolver_url: str = ""
     tiktok_managed_api_provider: str = ""
-    tiktok_managed_api_key: str = ""
     proxy_pool_strategy: str = "least_used"
     proxy_cooldown_seconds: float = 300.0
-    proxy_health_check_interval_seconds: float = 600.0
     captcha_solver_provider: str = "none"
     captcha_solver_api_key: str = ""
     captcha_solver_webhook_url: str = ""
@@ -236,9 +232,6 @@ class Settings(BaseSettings):
     export_gc_interval_seconds: float = 60.0
     # Chong phinh file -wal khi co reader dai (SSE giu session lau).
     sqlite_maintenance_interval_seconds: int = 21600
-    # Muc log. Dat WARNING khi chay on dinh: moi dong log la mot write syscall
-    # tren box dang nghen I/O, va recorder log ~8 dong JSON moi lan respawn.
-    log_level: str = "INFO"
 
     @model_validator(mode="after")
     def _require_strong_secret(self) -> Settings:
