@@ -736,7 +736,7 @@ function NodesRoute() {
                               : `"edge-vps-$(hostname)-$(date +%H%M%S)"`;
                             const regionArg = customNodeRegion.trim() || "sg";
                             const slotsArg = customMaxSlots > 0 ? customMaxSlots : 10;
-                            const cmd = `docker rm -f streamkeeper-edge 2>/dev/null || true\ndocker run -d --name streamkeeper-edge \\\n  --restart unless-stopped \\\n  -e MASTER_API_URL="${window.location.origin}" \\\n  -e NODE_NAME=${nodeNameArg} \\\n  -e NODE_REGION="${regionArg}" \\\n  -e MAX_CONCURRENT_SLOTS=${slotsArg} \\\n${tokenLine}  ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest \\\n  python -m apps.edge_worker.main`;
+                            const cmd = `docker rm -f streamkeeper-edge 2>/dev/null || true\ndocker pull ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest\ndocker run -d --name streamkeeper-edge \\\n  --restart unless-stopped \\\n  -e MASTER_API_URL="${window.location.origin}" \\\n  -e NODE_NAME=${nodeNameArg} \\\n  -e NODE_REGION="${regionArg}" \\\n  -e MAX_CONCURRENT_SLOTS=${slotsArg} \\\n${tokenLine}  ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest \\\n  python -m apps.edge_worker.main`;
                             void navigator.clipboard.writeText(cmd);
                             toast.success(
                               lang === "vi"
@@ -752,6 +752,8 @@ function NodesRoute() {
                       </div>
                       <code className="text-[11px] leading-relaxed block select-all">
                         docker rm -f streamkeeper-edge 2&gt;/dev/null || true
+                        <br />
+                        docker pull ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest
                         <br />
                         docker run -d --name streamkeeper-edge \<br />
                         &nbsp;&nbsp;--restart unless-stopped \<br />
