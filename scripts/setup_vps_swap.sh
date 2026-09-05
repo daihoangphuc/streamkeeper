@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# StreamKeeper - VPS Swap & Kernel Optimization Script
+# Giúp tạo bộ nhớ đệm ảo Swap 2GB trên VPS 1GB RAM và tinh chỉnh hạt nhân Linux
+# chống tràn RAM (OOM) khi xử lý video livestream / FFmpeg.
+# ==============================================================================
+
+set -euo pipefail
+
+echo "========================================================"
+echo "  STREAMKEEPER - CẤU HÌNH SWAP & TỐI ƯU VPS LINUX       "
+echo "========================================================"
+
+if [ "$EUID" -ne 0 ]; then
+  echo "❌ Vui lòng chạy lệnh với quyền sudo hoặc root!"
+  echo "Ví dụ: sudo bash $0"
+  exit 1
+fi
+
+SWAP_SIZE="${1:-2G}"
+SWAP_PATH="/swapfile"
+
+CURRENT_SWAP=$(free -m | awk '/Swap:/ {print $2}')
+echo "ℹ️ Dung lượng Swap hiện tại: ${CURRENT_SWAP} MB"
+
+if [ "${CURRENT_SWAP}" -ge 1024 ]; then
+  echo "✅ VPS đã có ít nhất 1GB Swap (${CURRENT_SWAP} MB). Không cần tạo mới!"
+else
+  echo "⚙️ Đang tiến hành tạo ${SWAP_SIZE} Swap tại ${SWAP_PATH}..."
+  swapoff "${SWAP_PATH}" 2>/dev/null || true
+
+  if ! fallocate -l "${SWAP_SIZE}" "${SWAP_PATH}" 2>/dev/null; then
+    echo "⚠️ fallocate không khả dụng, chuyển sang dùng dd (vui lòng chờ vài giây)..."
+    dd if=/dev/zero of="${SWAP_PATH}" bs=1M count=2048 status=progress
+  fi
+
+  chmod 600 "${SWAP_PATH}"
+  mkswap "${SWAP_PATH}"
+  swapon "${SWAP_PATH}"
+
+  if ! grep -q "${SWAP_PATH}" /etc/fstab; then
+    echo "${SWAP_PATH} none swap sw 0 0" >> /etc/fstab
+    echo "✅ Đã thêm ${SWAP_PATH} vào /etc/fstab để tự kích hoạt khi khởi động lại VPS."
+  fi
+fi
+
+echo "⚙️ Đang tối ưu thông số kernel Linux..."
+sysctl vm.swappiness=10
+sysctl vm.vfs_cache_pressure=50
+
+if ! grep -q "vm.swappiness" /etc/sysctl.conf; then
+  echo "vm.swappiness=10" >> /etc/sysctl.conf
+else
+  sed -i 's/^vm.swappiness=.*/vm.swappiness=10/' /etc/sysctl.conf
+fi
+
+if ! grep -q "vm.vfs_cache_pressure" /etc/sysctl.conf; then
+  echo "vm.vfs_cache_pressure=50" >> /etc/sysctl.conf
+else
+  sed -i 's/^vm.vfs_cache_pressure=.*/vm.vfs_cache_pressure=50/' /etc/sysctl.conf
+fi
+
+echo ""
+echo "========================================================"
+echo "🎉 HOÀN TẤT TỐI ƯU VPS! THÔNG TIN TÀI NGUYÊN HIỆN TẠI: "
+echo "========================================================"
+free -h
+echo ""
+echo "✅ VPS của bạn đã được bảo vệ an toàn khỏi lỗi Out-Of-Memory (OOM)!"

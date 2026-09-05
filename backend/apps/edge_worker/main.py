@@ -34,7 +34,25 @@ MASTER_API_URL = os.environ.get("MASTER_API_URL", "http://localhost:9000").rstri
 WORKER_AUTH_TOKEN = os.environ.get("WORKER_AUTH_TOKEN", "").strip()
 NODE_NAME = os.environ.get("NODE_NAME") or f"edge-{socket.gethostname()}-{uuid.uuid4().hex[:6]}"
 NODE_REGION = os.environ.get("NODE_REGION", "default")
-MAX_CONCURRENT_SLOTS = int(os.environ.get("MAX_CONCURRENT_SLOTS", "5"))
+
+
+def _detect_safe_default_slots() -> int:
+    """Calculates safe concurrent slots based on host physical RAM to prevent OOM."""
+    if psutil:
+        try:
+            total_ram_gb = psutil.virtual_memory().total / (1024**3)
+            if total_ram_gb < 1.2:
+                return 3  # VPS ~1GB RAM: an toàn tối đa 3 luồng
+            if total_ram_gb < 2.5:
+                return 5  # VPS ~2GB RAM: an toàn 5 luồng
+            return 8  # VPS >= 4GB RAM: 8 luồng
+        except Exception:
+            pass
+    return 3
+
+
+raw_slots_env = os.environ.get("MAX_CONCURRENT_SLOTS")
+MAX_CONCURRENT_SLOTS = int(raw_slots_env) if raw_slots_env and raw_slots_env.isdigit() else _detect_safe_default_slots()
 SCRATCH_DIR = os.environ.get("SCRATCH_DIR", "/tmp/streamkeeper-edge")
 HEARTBEAT_INTERVAL = int(os.environ.get("HEARTBEAT_INTERVAL", "10"))
 CLAIM_POLL_INTERVAL = float(os.environ.get("CLAIM_POLL_INTERVAL", "1.5"))
