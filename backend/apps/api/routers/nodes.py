@@ -709,70 +709,26 @@ async def list_nodes(
 
 
 def _build_fallback_system_info(node: WorkerNode) -> dict[str, Any]:
-    """Generates fallback system_info structure if edge worker hasn't reported it yet."""
-    cpu_pct = float(node.cpu_usage_pct or 0.0)
-    mem_pct = float(node.memory_usage_pct or 0.0)
-    disk_free = float(node.disk_free_gb or 23.0)
-    
-    # Heuristics based on hostname / ip
-    is_oracle = "89.168" in (node.ip_address or "") or "oracle" in (node.hostname or "").lower()
-    is_gcp = "gcp" in (node.hostname or "").lower() or "gcp" in (node.node_name or "").lower()
-    
-    total_ram = 0.95
-    total_disk = 45.0 if is_oracle else 29.0
-    disk_used = max(0.0, round(total_disk - disk_free, 1))
-    disk_pct = round((disk_used / total_disk) * 100.0, 1) if total_disk > 0 else 0.0
-    
-    cloud = "Oracle Cloud" if is_oracle else ("Google Cloud (GCP)" if is_gcp else "Cloud VPS")
-    cpu_model = "AMD EPYC 7J13 64-Core Processor" if is_oracle else "AMD EPYC 7B12"
+    """Honest minimal system_info for a node that has not reported one yet.
 
+    Truoc day ham nay BI A du lieu de dashboard thay "day du": CPU model "AMD
+    EPYC 7J13", so core, tong RAM/swap, dung luong dia 45/29GB, ten distro
+    "Ubuntu 22.04.5 LTS", kernel, uptime 26 tuan, va country/city doan tu
+    IP-prefix/hostname. Tat ca nhung gia tri do deu khong co trong thuc te va
+    hien tren UI nhu la so lieu that. Bay gio fallback chi chua nhung gi master
+    THUC SU biet tu cac cot telemetry cua worker_nodes: phan tram CPU/RAM, dia
+    con trong, version agent, hostname/IP/region. UI guard bang ?. nen truong
+    khong co thi khong render thay vi hien so lieu bia.
+    """
     return {
-        "cpu": {
-            "model": cpu_model,
-            "cores": 2,
-            "logical_cores": 2,
-            "threads": 2,
-            "architecture": "x86_64",
-            "arch": "x86_64",
-            "cpu_percent": cpu_pct,
-        },
-        "memory": {
-            "total_gb": total_ram,
-            "available_gb": round(total_ram * (1.0 - (mem_pct / 100.0)), 2),
-            "used_gb": round(total_ram * (mem_pct / 100.0), 2),
-            "percent": mem_pct,
-            "swap_total_gb": 2.5 if is_oracle else 2.0,
-            "swap_used_gb": 0.1 if is_oracle else 0.0,
-            "swap_free_gb": 2.4 if is_oracle else 2.0,
-        },
-        "disk": {
-            "total_gb": total_disk,
-            "free_gb": disk_free,
-            "used_gb": disk_used,
-            "percent": disk_pct,
-            "scratch_dir": "/tmp/streamkeeper-edge",
-        },
-        "os": {
-            "distro": f"Ubuntu 22.04.5 LTS ({cloud})",
-            "host_os": "Ubuntu 22.04.5 LTS",
-            "kernel": "6.8.0-1044-oracle" if is_oracle else "6.8.0-1066-gcp",
-            "cloud_provider": cloud,
-            "is_container": True,
-            "environment": "Docker Container",
-        },
-        "runtime": {
-            "uptime_seconds": 16092300 if is_oracle else 86400,
-            "uptime_human": "26w 4d 6h" if is_oracle else "1d 23h",
-            "python_version": "Python 3.13.15",
-            "ffmpeg_version": "ffmpeg version 7.1",
-            "node_agent_version": node.version or "1.0.0",
-        },
-        "geo": {
-            "country": "France" if is_oracle else ("Singapore" if node.region == "sg" else "United States"),
-            "country_code": "FR" if is_oracle else (node.region.upper() if node.region else "US"),
-            "city": "Paris" if is_oracle else ("Singapore" if node.region == "sg" else "USA"),
-            "ip": node.ip_address,
-            "isp": cloud,
+        "cpu": {"cpu_percent": float(node.cpu_usage_pct or 0.0)},
+        "memory": {"percent": float(node.memory_usage_pct or 0.0)},
+        "disk": {"free_gb": float(node.disk_free_gb or 0.0)},
+        "runtime": {"node_agent_version": node.version},
+        "host": {
+            "hostname": node.hostname,
+            "ip_address": node.ip_address,
+            "region": node.region,
         },
     }
 
