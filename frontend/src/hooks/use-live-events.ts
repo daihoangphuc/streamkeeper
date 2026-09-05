@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { TargetOut } from "@/lib/api-types";
 import { targetsRepository } from "@/lib/repositories";
 import { isMockEnabled, mockConfigStore } from "@/lib/mock/mock-config";
@@ -398,44 +398,45 @@ export function useLiveEvents() {
   };
 }
 
+/**
+ * Các hook dưới đây dùng slice-specific getSnapshot thay vì trả về cả `state`.
+ *
+ * useSyncExternalStore chỉ re-render khi giá trị getSnapshot đổi (Object.is).
+ * Nếu trả cả `state` thì MỌI frame SSE (kể cả upload_progress của target khác
+ * hay một event mới vào feed) đều làm re-render mọi component đang dùng hook —
+ * mỗi hàng trong /targets gọi useIsLive + useUploadProgress nên một stream dài
+ * phát progress 2s/lần là cả danh sách vẽ lại liên tục. Trả đúng slice (một
+ * boolean, hoặc entry của đúng target/recording đó — entry giữ nguyên tham
+ * chiếu khi các slice khác được cập nhật) thì hàng nào thay đổi hàng đó mới vẽ.
+ */
+
 /** Tien trinh upload dang chay cua mot target (null neu khong co). */
 export function useUploadProgress(targetId: string | null | undefined): UploadProgress | null {
-  const snap = useSyncExternalStore(
-    subscribe,
-    () => state,
-    () => state,
+  const getSlice = useCallback(
+    () => (targetId ? state.uploadProgressByTarget[targetId] ?? null : null),
+    [targetId],
   );
-  if (!targetId) return null;
-  return snap.uploadProgressByTarget[targetId] ?? null;
+  return useSyncExternalStore(subscribe, getSlice, getSlice);
 }
 
 /** Tien trinh xoa dang chay cua mot recording (null neu khong co). */
 export function useDeleteProgress(recordingId: string | null | undefined): DeleteProgress | null {
-  const snap = useSyncExternalStore(
-    subscribe,
-    () => state,
-    () => state,
+  const getSlice = useCallback(
+    () => (recordingId ? state.deleteProgressByRecording[recordingId] ?? null : null),
+    [recordingId],
   );
-  if (!recordingId) return null;
-  return snap.deleteProgressByRecording[recordingId] ?? null;
+  return useSyncExternalStore(subscribe, getSlice, getSlice);
 }
 
 /** Toan bo map tien trinh xoa — dung cho danh sach /recordings. */
 export function useDeleteProgressMap(): Record<string, DeleteProgress> {
-  const snap = useSyncExternalStore(
-    subscribe,
-    () => state,
-    () => state,
-  );
-  return snap.deleteProgressByRecording;
+  const getSlice = useCallback(() => state.deleteProgressByRecording, []);
+  return useSyncExternalStore(subscribe, getSlice, getSlice);
 }
 
 /** Applies any live override on top of the target's own `is_live` flag. */
 export function useIsLive(t: { id: string; is_live: boolean }) {
-  const snap = useSyncExternalStore(
-    subscribe,
-    () => state,
-    () => state,
-  );
-  return snap.liveOverrides[t.id] ?? t.is_live;
+  const { id, is_live } = t;
+  const getSlice = useCallback(() => state.liveOverrides[id] ?? is_live, [id, is_live]);
+  return useSyncExternalStore(subscribe, getSlice, getSlice);
 }
