@@ -108,15 +108,19 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
                         # nguong stale cua key queue: bao cao hoat dong moi vong.
                         finalize_queue.touch("delete_recording", str(rec_uuid))
                         async with session_scope() as session:
-                            done_count = 0
-                            chunk_size = 500
-                            for i in range(0, len(target_ids), chunk_size):
-                                chunk = target_ids[i : i + chunk_size]
-                                stmt_cnt = select(func.count(TelegramObject.id)).where(
-                                    TelegramObject.id.in_(chunk),
-                                    TelegramObject.state == "deleted"
-                                )
-                                done_count += (await session.execute(stmt_cnt)).scalar() or 0
+                            # Dem theo prefix trong MOT query: toan bo object cua
+                            # ban ghi (segment + manifest + thumbnail) nam cung
+                            # thu muc {prefix}/% va chi muc unique tren
+                            # storage_key phuc vu truc tiep LIKE tien to.
+                            # Truoc day la ceil(n/500) query IN() moi 2s trong
+                            # suot luc xoa mot ban ghi 1800 segment. Bien kien:
+                            # target_ids khong rong thi prefix khong rong (Step 1
+                            # chi chon tg_objects khi prefix ton tai).
+                            stmt_cnt = select(func.count(TelegramObject.id)).where(
+                                TelegramObject.storage_key.like(f"{prefix}/%"),
+                                TelegramObject.state == "deleted",
+                            )
+                            done_count = (await session.execute(stmt_cnt)).scalar() or 0
 
                         if done_count - last_written_done >= DELETE_PROGRESS_MIN_DELTA:
                             async with session_scope() as session:
