@@ -129,6 +129,9 @@ class RecordingSession(Base):
             postgresql_where=text("status IN ('pending', 'claimed', 'recording', 'finalizing')"),
             sqlite_where=text("status IN ('pending', 'claimed', 'recording', 'finalizing')"),
         ),
+        # Hot lookups by owning worker: node detail active-session list and the
+        # per-node finished count in apps/api/routers/nodes.py.
+        Index("idx_recording_sessions_worker_id", "worker_id"),
     )
 
 
