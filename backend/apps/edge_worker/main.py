@@ -12,6 +12,7 @@ import platform
 import shutil
 import signal
 import socket
+import time
 import uuid
 from typing import Any
 
@@ -760,6 +761,12 @@ class EdgeWorkerNode:
             uploaded_segments: set[str] = set()
             thumbnail_key = None
             total_bytes = 0
+            # Watchdog: ffmpeg co the ket reconnect vao mot URL da chet (404/TLS)
+            # mai mai ma khong sinh segment nao — truoc day job do giu slot vinh
+            # vien. Khong co segment moi trong 90s thi tat proc de session ket
+            # thuc ro rang (poller se mo session moi neu stream con live).
+            last_seg_count = -1
+            last_seg_progress = time.monotonic()
 
             async def _upload_seg(seg_filename: str) -> bool:
                 nonlocal total_bytes, thumbnail_key
@@ -818,6 +825,26 @@ class EdgeWorkerNode:
 
                 # Get all completed segments (all except the last one currently being written by FFmpeg)
                 current_segs = sorted([f for f in os.listdir(sdir) if f.endswith(".ts")])
+
+                # No-data watchdog: khong co segment moi trong 90s = luong chet.
+                if len(current_segs) > last_seg_count:
+                    last_seg_count = len(current_segs)
+                    last_seg_progress = time.monotonic()
+                elif time.monotonic() - last_seg_progress > 90.0:
+                    log.warning(
+                        "ffmpeg_no_data_watchdog",
+                        session_id=session_id,
+                        no_data_seconds=90.0,
+                        segments_so_far=last_seg_count,
+                    )
+                    proc.terminate()
+                    try:
+                        await asyncio.wait_for(proc.wait(), timeout=10.0)
+                    except asyncio.TimeoutError:
+                        proc.kill()
+                        await proc.wait()
+                    break
+
                 if len(current_segs) > 1:
                     completed_segs = current_segs[:-1]
                     for seg in completed_segs:
