@@ -6,6 +6,16 @@ MP4 with a thumbnail and metadata, stored in S3-compatible object storage, and
 exposed through a documented REST API. Adding a second platform is one adapter
 module + one `platforms` row (see `ADAPTER_GUIDE.md`).
 
+> **Deployment reality check (2026-09):** the *production* stack today is
+> `docker/docker-compose.sqlite.yml` + `docker-compose.sqlite.prod.yml` —
+> **SQLite (WAL) + Telegram cold storage + ONE unified worker** that runs the
+> poller, recorder, post-process and maintenance loops in a single process,
+> plus optional remote Edge Worker nodes. The Postgres/Redis/Garage/2×recorder
+> topology shown in the mermaid diagram below is the original design the
+> recorder code still supports (its `FOR UPDATE SKIP LOCKED` branch), not what
+> is currently deployed. `DOCUMENTATION_VI.md` section 1 describes that older
+> layout as well.
+
 The API and the small status page are bilingual: **English / Vietnamese**,
 selectable per request via `?lang=en` / `?lang=vi`, the `Accept-Language`
 header, or the `DEFAULT_LANGUAGE` env var.

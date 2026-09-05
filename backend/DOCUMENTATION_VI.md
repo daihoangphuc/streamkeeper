@@ -2,6 +2,14 @@
 
 > Trình ghi hình tự động livestream đa nền tảng, **ưu tiên TikTok**. Thêm một creator bằng username; khi họ lên sóng, hệ thống tự ghi trọn buổi ra file MP4 seek được (kèm thumbnail + metadata), lưu vào thư mục cục bộ hoặc object storage S3, và expose qua REST API. Thêm nền tảng mới = **1 adapter module + 1 dòng trong bảng `platforms`**, không đụng vào core.
 
+> **Lưu ý thực tế triển khai (2026-09):** stack production hiện tại là
+> `docker/docker-compose.sqlite.yml` + `.sqlite.prod.yml` — **SQLite (WAL) +
+> Telegram cold storage + MỘT unified worker** chạy poller, recorder,
+> post-process và các vòng bảo trì trong cùng một process, cùng các Edge Worker
+> node từ xa (tùy chọn). Kiến trúc PostgreSQL/Redis/Garage/2× recorder-worker
+> mô tả ở mục 1 dưới đây là thiết kế gốc mà code recorder vẫn hỗ trợ (nhánh
+> `FOR UPDATE SKIP LOCKED`), không phải cấu hình đang chạy thực tế.
+
 Tài liệu này bổ sung cho `README.md` (tiếng Anh) và tập trung vào **vận hành, triển khai, cấu hình và khắc phục sự cố** thực tế.
 
 ---
