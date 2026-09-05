@@ -54,6 +54,23 @@ MAX_CONCURRENT_SLOTS = int(raw_slots_env) if raw_slots_env and raw_slots_env.isd
 SCRATCH_DIR = os.environ.get("SCRATCH_DIR", "/tmp/streamkeeper-edge")
 HEARTBEAT_INTERVAL = int(os.environ.get("HEARTBEAT_INTERVAL", "10"))
 CLAIM_POLL_INTERVAL = float(os.environ.get("CLAIM_POLL_INTERVAL", "1.5"))
+
+
+# Do dai segment HLS ghi tren edge node (giay, khep 2-30). Truoc day cung 3
+# giay: mot stream 2h tao ra ~2400 segment = ~2400 tin Telegram thay vi ~360
+# voi segment 20s, trong khi archive playback tu Telegram khong huong loi ich
+# nao tu segment nho. Mac dinh 20 giong backend master; cung ten bien
+# HLS_SEGMENT_SECONDS de cau hinh dong nhat giua master va edge.
+def _edge_hls_segment_seconds() -> int:
+    raw = os.environ.get("HLS_SEGMENT_SECONDS", "").strip()
+    try:
+        val = int(raw)
+    except ValueError:
+        return 20
+    return max(2, min(30, val))
+
+
+EDGE_HLS_SEGMENT_SECONDS = _edge_hls_segment_seconds()
 # URL cua Cloudflare Worker resolver (tuy chon). Phai dat qua env thay vi hardcode
 # mot URL ca nhan: URL ca nan co the bi tat/doi bat ky luc nao lam ca fleet mat
 # duong fallback, va khong the tat rieng tren tung node.
@@ -719,7 +736,7 @@ class EdgeWorkerNode:
                     "-i", stream_url,
                     "-c", "copy",
                     "-f", "hls",
-                    "-hls_time", "3",
+                    "-hls_time", str(EDGE_HLS_SEGMENT_SECONDS),
                     "-hls_list_size", "0",
                     "-hls_segment_filename", os.path.join(sdir, "seg_%05d.ts"),
                     out_m3u8,
