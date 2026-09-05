@@ -876,7 +876,9 @@ class EdgeWorkerNode:
                         "status": "finished",
                         "file_size_bytes": total_bytes,
                         "duration_seconds": recorded_seconds,
-                        "resolution": "1080x1920",
+                        # Khong bia resolution: truoc day gui cung "1080x1920"
+                        # cho moi ban ghi ke ca audio-only/720p. De None thi UI
+                        # hien "--" (that) thay vi so lieu sai.
                         "storage_key": f"{session_id}/index.m3u8",
                         "thumbnail_key": thumbnail_key,
                         "format": "hls",
