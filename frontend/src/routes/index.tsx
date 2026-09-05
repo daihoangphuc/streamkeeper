@@ -406,7 +406,11 @@ function Overview() {
                 >
                   <div className="scanline relative aspect-video overflow-hidden bg-black">
                     <div className="h-full w-full transition group-hover:scale-105">
-                      <RecordingThumb recordingId={r.id} thumbnailKey={r.thumbnail_key} />
+                      <RecordingThumb
+                        recordingId={r.id}
+                        thumbnailKey={r.thumbnail_key}
+                        thumbnailUrl={r.thumbnail_url}
+                      />
                     </div>
                     <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/80 to-transparent px-2 py-1.5 font-mono text-[10px]">
                       <span className="uppercase text-primary">{r.format}</span>

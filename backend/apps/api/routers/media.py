@@ -116,7 +116,7 @@ async def serve_media(
         # Segments are immutable once written -- enable public CDN caching for instant video seeking.
         headers["Cache-Control"] = "public, max-age=604800, stale-while-revalidate=86400, immutable"
     elif ext in (".jpg", ".webp"):
-        headers["Cache-Control"] = "public, max-age=86400, stale-while-revalidate=86400"
+        headers["Cache-Control"] = "public, max-age=604800, stale-while-revalidate=86400, immutable"
     if dl:
         headers["Content-Disposition"] = f'attachment; filename="{os.path.basename(key)}"'
     return FileResponse(path, headers=headers, media_type=media_type)

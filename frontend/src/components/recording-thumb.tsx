@@ -3,28 +3,25 @@ import { Film } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { mockConfigStore } from "@/lib/mock/mock-config";
 import { recordingsRepository } from "@/lib/repositories";
+import { apiUrl } from "@/lib/api-client";
 
 /**
- * Thumbnail cua mot ban ghi.
- *
- * Vi sao truoc day khong hien: src tro thang vao
- * `GET /api/v1/recordings/{id}/thumbnail`, ma endpoint nay yeu cau header
- * `Authorization: Bearer <api key>`. The <img> cua trinh duyet khong bao gio
- * gui header do -> 401 -> onError -> placeholder. Ban FE cu hien duoc vi no
- * dung URL /media/... da ky san.
- *
- * Cach lam dung: goi endpoint voi `?redirect=false` qua api client (co Bearer),
- * nhan lai {"url": "/media/...?exp=&sig="} la link cong khai da ky, roi moi
- * dat vao <img src>. Repository cache lai theo id.
+ * Thumbnail của một bản ghi với kỹ thuật tối ưu hóa hiện đại:
+ * 1. Zero-delay: Nếu backend đã trả sẵn `thumbnailUrl`, nạp trực tiếp vào <img> không cần chờ API.
+ * 2. Skeleton Shimmer Placeholder: Hiển thị hiệu ứng shimmer mượt mà khi ảnh đang nạp.
+ * 3. Lazy loading & decoding="async": Trình duyệt chỉ nạp các thumbnail trong viewport, không nghẽn mạng.
+ * 4. Fallback tự động qua repository nếu URL ký hết hạn.
  */
 export function RecordingThumb({
   recordingId,
   thumbnailKey,
+  thumbnailUrl,
   className,
   label = "no thumbnail",
 }: {
   recordingId: string;
   thumbnailKey: string | null | undefined;
+  thumbnailUrl?: string | null;
   className?: string;
   label?: string;
 }) {
@@ -33,7 +30,10 @@ export function RecordingThumb({
     mockConfigStore.getSnapshot,
     mockConfigStore.getServerSnapshot,
   );
-  const [src, setSrc] = useState<string | null>(null);
+
+  const initialSrc = thumbnailUrl ? apiUrl(thumbnailUrl) : null;
+  const [src, setSrc] = useState<string | null>(initialSrc);
+  const [isLoaded, setIsLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
 
   const canLoad = !!thumbnailKey && !mock.enabled;
@@ -41,9 +41,21 @@ export function RecordingThumb({
   useEffect(() => {
     let cancelled = false;
     setFailed(false);
-    setSrc(null);
-    if (!canLoad) return;
 
+    if (!canLoad) {
+      setSrc(null);
+      setIsLoaded(false);
+      return;
+    }
+
+    // Nếu đã có thumbnailUrl trực tiếp từ API list, dùng ngay lập tức không cần fetch phụ
+    if (thumbnailUrl) {
+      const resolved = apiUrl(thumbnailUrl);
+      setSrc(resolved);
+      return;
+    }
+
+    // Fallback: Gọi repository lấy URL ký nếu recording chưa có sẵn link
     void recordingsRepository.thumbnailUrl(recordingId).then((url) => {
       if (cancelled) return;
       if (url) setSrc(url);
@@ -53,50 +65,60 @@ export function RecordingThumb({
     return () => {
       cancelled = true;
     };
-  }, [recordingId, canLoad]);
-
-  if (canLoad && src && !failed) {
-    return (
-      <img
-        src={src}
-        alt=""
-        loading="lazy"
-        decoding="async"
-        referrerPolicy="no-referrer"
-        onError={() => {
-          // Chu ky co the het han -> bo cache va thu lai mot lan.
-          recordingsRepository.forgetThumbnail(recordingId);
-          setFailed(true);
-        }}
-        className={cn("h-full w-full object-cover", className)}
-      />
-    );
-  }
+  }, [recordingId, canLoad, thumbnailUrl]);
 
   return (
     <div
       className={cn(
-        "flex h-full w-full flex-col items-center justify-center gap-1 bg-surface-2 text-muted-foreground",
+        "relative flex h-full w-full items-center justify-center overflow-hidden bg-surface-2",
         className,
       )}
-      title={
-        thumbnailKey
-          ? mock.enabled
-            ? "thumbnail có trên backend — hiển thị khi tắt mock"
-            : failed
-              ? "không lấy được URL ký cho thumbnail"
-              : "đang tải thumbnail…"
-          : "thumbnail_key = null"
-      }
     >
-      {canLoad && !failed ? (
-        <div className="h-4 w-4 animate-pulse rounded-sm bg-muted-foreground/30" />
-      ) : (
-        <Film className="h-4 w-4 opacity-60" />
+      {/* 1. Hiệu ứng Skeleton Shimmer khi ảnh đang nạp */}
+      {canLoad && !isLoaded && !failed && (
+        <div className="absolute inset-0 animate-pulse bg-gradient-to-r from-muted/20 via-muted/40 to-muted/20" />
       )}
-      <span className="font-mono text-[9px] uppercase tracking-wider">
-        {thumbnailKey ? (mock.enabled ? "mock" : failed ? label : "loading") : label}
-      </span>
+
+      {/* 2. Thẻ <img> chính thức với lazy loading và transition fade-in mượt mà */}
+      {canLoad && src && !failed ? (
+        <img
+          src={src}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onLoad={() => setIsLoaded(true)}
+          onError={() => {
+            recordingsRepository.forgetThumbnail(recordingId);
+            setFailed(true);
+          }}
+          className={cn(
+            "h-full w-full object-cover transition-opacity duration-300",
+            isLoaded ? "opacity-100" : "opacity-0",
+          )}
+        />
+      ) : null}
+
+      {/* 3. Placeholder khi không có thumbnail hoặc tải thất bại */}
+      {(!canLoad || failed) && (
+        <div
+          className="flex h-full w-full flex-col items-center justify-center gap-1 text-muted-foreground"
+          title={
+            thumbnailKey
+              ? mock.enabled
+                ? "thumbnail có trên backend — hiển thị khi tắt mock"
+                : failed
+                  ? "không tải được thumbnail"
+                  : "đang tải thumbnail…"
+              : "thumbnail_key = null"
+          }
+        >
+          <Film className="h-4 w-4 opacity-60" />
+          <span className="font-mono text-[9px] uppercase tracking-wider">
+            {thumbnailKey ? (mock.enabled ? "mock" : failed ? label : "loading") : label}
+          </span>
+        </div>
+      )}
     </div>
   );
 }

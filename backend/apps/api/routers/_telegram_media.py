@@ -536,7 +536,7 @@ async def serve_media_telegram(store: TelegramStorage, key: str, exp: str, sig: 
         _PREFETCH_TASKS.add(task)
         task.add_done_callback(_PREFETCH_TASKS.discard)
     elif ext in (".jpg", ".webp"):
-        headers["Cache-Control"] = "public, max-age=86400, stale-while-revalidate=86400"
+        headers["Cache-Control"] = "public, max-age=604800, stale-while-revalidate=86400, immutable"
 
     if dl:
         headers["Content-Disposition"] = f'attachment; filename="{os.path.basename(key)}"'

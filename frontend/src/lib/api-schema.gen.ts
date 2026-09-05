@@ -584,6 +584,8 @@ export interface components {
       storage_key: string;
       /** Thumbnail Key */
       thumbnail_key?: string | null;
+      /** Thumbnail Url */
+      thumbnail_url?: string | null;
       /** File Size Bytes */
       file_size_bytes?: number | null;
       /** Duration Seconds */

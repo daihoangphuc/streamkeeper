@@ -621,7 +621,11 @@ function RecordingCard({
           className="scanline relative block aspect-video overflow-hidden bg-black"
         >
           <div className="h-full w-full transition duration-500 group-hover:scale-105">
-            <RecordingThumb recordingId={r.id} thumbnailKey={r.thumbnail_key} />
+            <RecordingThumb
+              recordingId={r.id}
+              thumbnailKey={r.thumbnail_key}
+              thumbnailUrl={r.thumbnail_url}
+            />
           </div>
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/80 to-transparent" />
           <span className="absolute left-2 top-2 rounded bg-black/70 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-primary backdrop-blur">

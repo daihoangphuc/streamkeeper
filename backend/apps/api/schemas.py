@@ -111,6 +111,7 @@ class RecordingOut(BaseModel):
     session_id: UUID
     storage_key: str
     thumbnail_key: str | None = None
+    thumbnail_url: str | None = None
     file_size_bytes: int | None = None
     duration_seconds: int | None = None
     resolution: str | None = None
@@ -125,13 +126,14 @@ class RecordingOut(BaseModel):
     created_at: UtcDatetime
 
     @classmethod
-    def from_model(cls, f) -> "RecordingOut":
+    def from_model(cls, f, thumbnail_url: str | None = None) -> "RecordingOut":
         from packages.core.settings import get_settings
         return cls(
             id=f.id,
             session_id=f.session_id,
             storage_key=f.storage_key,
             thumbnail_key=f.thumbnail_key,
+            thumbnail_url=thumbnail_url,
             file_size_bytes=f.file_size_bytes,
             duration_seconds=f.duration_seconds,
             resolution=f.resolution,
@@ -145,6 +147,17 @@ class RecordingOut(BaseModel):
             delete_error=getattr(f, "delete_error", None),
             created_at=f.created_at,
         )
+
+    @classmethod
+    async def from_model_async(cls, f) -> "RecordingOut":
+        from packages.storage import get_storage
+        thumb_url = None
+        if f.thumbnail_key:
+            try:
+                thumb_url = await get_storage().presign_download(f.thumbnail_key)
+            except Exception:
+                pass
+        return cls.from_model(f, thumbnail_url=thumb_url)
 
 
 class DetailOut(BaseModel):

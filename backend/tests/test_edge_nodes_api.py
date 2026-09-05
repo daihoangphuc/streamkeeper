@@ -269,6 +269,12 @@ def test_get_node_detail_and_workload():
     assert detail["env_config"]["NODE_NAME"] == node_name
     assert detail["env_config"]["MAX_CONCURRENT_SLOTS"] == 8
     assert detail["active_sessions"] == []
+    assert "system_info" in detail
+    assert "cpu" in detail["system_info"]
+    assert "memory" in detail["system_info"]
+    assert "disk" in detail["system_info"]
+    assert "os" in detail["system_info"]
+    assert "runtime" in detail["system_info"]
 
     # 3. Create an active recording session assigned to this node
     async def _add_active_session():

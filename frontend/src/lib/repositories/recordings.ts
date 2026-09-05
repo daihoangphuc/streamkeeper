@@ -37,7 +37,7 @@ export const recordingsRepository = {
         return clone(rows.slice(offset, offset + limit));
       });
     }
-    return (
+    const result = (
       await api.get<RecordingOut[]>("/api/v1/recordings", {
         // Filter q/date lam o BE: truoc day FE chi loc trong 50 dong vua tai
         // nen search theo username/storage_key khong thay ban ghi o trang khac.
@@ -51,6 +51,12 @@ export const recordingsRepository = {
         },
       })
     ).data;
+    for (const r of result) {
+      if (r.thumbnail_url) {
+        thumbnailUrlCache.set(r.id, apiUrl(r.thumbnail_url));
+      }
+    }
+    return result;
   },
 
   async get(id: string): Promise<RecordingOut> {
@@ -62,7 +68,11 @@ export const recordingsRepository = {
         return clone(found);
       });
     }
-    return (await api.get<RecordingOut>(`/api/v1/recordings/${id}`)).data;
+    const item = (await api.get<RecordingOut>(`/api/v1/recordings/${id}`)).data;
+    if (item.thumbnail_url) {
+      thumbnailUrlCache.set(item.id, apiUrl(item.thumbnail_url));
+    }
+    return item;
   },
 
   /** DELETE returns 202 — deletion is asynchronous on the backend. */

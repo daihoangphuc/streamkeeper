@@ -120,6 +120,136 @@ class EdgeWorkerNode:
 
         return {"cpu": round(cpu, 1), "mem": round(mem, 1), "disk_free": round(disk_free, 1)}
 
+    def get_hardware_system_info(self) -> dict[str, Any]:
+        """Collects comprehensive hardware & operating system specifications."""
+        cpu_model = "Virtual CPU"
+        cpu_cores = os.cpu_count() or 1
+        cpu_arch = platform.machine() or "x86_64"
+
+        if os.path.exists("/proc/cpuinfo"):
+            try:
+                with open("/proc/cpuinfo", "r", encoding="utf-8", errors="ignore") as f:
+                    for line in f:
+                        if line.strip().startswith("model name"):
+                            cpu_model = line.split(":", 1)[1].strip()
+                            break
+            except Exception:
+                pass
+        elif platform.processor():
+            cpu_model = platform.processor()
+
+        total_ram_gb = 2.0
+        avail_ram_gb = 1.0
+        if psutil:
+            try:
+                vm = psutil.virtual_memory()
+                total_ram_gb = round(vm.total / (1024**3), 2)
+                avail_ram_gb = round(vm.available / (1024**3), 2)
+            except Exception:
+                pass
+        elif os.path.exists("/proc/meminfo"):
+            try:
+                with open("/proc/meminfo", "r") as f:
+                    mem_data = {}
+                    for line in f:
+                        parts = line.split(":")
+                        if len(parts) == 2:
+                            mem_data[parts[0].strip()] = int(parts[1].split()[0])
+                    total_kb = mem_data.get("MemTotal", 2 * 1024 * 1024)
+                    avail_kb = mem_data.get("MemAvailable", total_kb // 2)
+                    total_ram_gb = round(total_kb / (1024 * 1024), 2)
+                    avail_ram_gb = round(avail_kb / (1024 * 1024), 2)
+            except Exception:
+                pass
+        used_ram_gb = round(max(0.0, total_ram_gb - avail_ram_gb), 2)
+
+        total_disk_gb = 20.0
+        free_disk_gb = 10.0
+        try:
+            usage = shutil.disk_usage(SCRATCH_DIR)
+            total_disk_gb = round(usage.total / (1024**3), 2)
+            free_disk_gb = round(usage.free / (1024**3), 2)
+        except Exception:
+            pass
+        used_disk_gb = round(max(0.0, total_disk_gb - free_disk_gb), 2)
+
+        os_distro = platform.system()
+        if os.path.exists("/etc/os-release"):
+            try:
+                with open("/etc/os-release", "r") as f:
+                    for line in f:
+                        if line.startswith("PRETTY_NAME="):
+                            os_distro = line.split("=", 1)[1].strip().strip('"')
+                            break
+            except Exception:
+                pass
+
+        kernel_ver = platform.release() or "N/A"
+
+        container_env = "VPS / Host"
+        if os.path.exists("/.dockerenv"):
+            container_env = "Docker Container"
+        if os.environ.get("SPACE_ID"):
+            container_env = "Hugging Face Spaces"
+        elif os.environ.get("COLAB_GPU") or os.path.exists("/content"):
+            container_env = "Google Colab"
+        elif os.environ.get("KOYEB_APP_NAME"):
+            container_env = "Koyeb Cloud"
+
+        python_ver = platform.python_version()
+        ffmpeg_ver = "ffmpeg (cli)"
+        try:
+            import subprocess
+            res = subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True, timeout=2.0)
+            if res.returncode == 0:
+                first_line = res.stdout.strip().split("\n")[0]
+                ffmpeg_ver = first_line[:60]
+        except Exception:
+            pass
+
+        uptime_str = "N/A"
+        if os.path.exists("/proc/uptime"):
+            try:
+                with open("/proc/uptime", "r") as f:
+                    secs = float(f.readline().split()[0])
+                    days = int(secs // 86400)
+                    hrs = int((secs % 86400) // 3600)
+                    mins = int((secs % 3600) // 60)
+                    uptime_str = f"{days}d {hrs}h {mins}m" if days > 0 else f"{hrs}h {mins}m"
+            except Exception:
+                pass
+
+        return {
+            "cpu": {
+                "model": cpu_model,
+                "cores": cpu_cores,
+                "threads": cpu_cores,
+                "arch": cpu_arch,
+            },
+            "memory": {
+                "total_gb": total_ram_gb,
+                "available_gb": avail_ram_gb,
+                "used_gb": used_ram_gb,
+            },
+            "disk": {
+                "total_gb": total_disk_gb,
+                "free_gb": free_disk_gb,
+                "used_gb": used_disk_gb,
+                "scratch_dir": SCRATCH_DIR,
+            },
+            "os": {
+                "distro": os_distro,
+                "kernel": kernel_ver,
+                "arch": cpu_arch,
+                "uptime": uptime_str,
+            },
+            "runtime": {
+                "environment": container_env,
+                "python_version": f"Python {python_ver}",
+                "ffmpeg_version": ffmpeg_ver,
+            },
+        }
+
     async def register(self) -> bool:
         """Registers node with Master Control Plane."""
         client = self._get_client()
@@ -130,6 +260,7 @@ class EdgeWorkerNode:
             "max_slots": self.max_slots,
             "version": "1.0.0",
             "auth_token": self.token,
+            "system_info": self.get_hardware_system_info(),
         }
         try:
             res = await client.post("/api/v1/nodes/register", json=payload)
@@ -161,6 +292,7 @@ class EdgeWorkerNode:
     async def heartbeat_loop(self) -> None:
         """Continuously reports CPU, RAM, Disk and active session IDs."""
         client = self._get_client()
+        hb_tick = 0
         while self.is_running:
             try:
                 telemetry = self.get_system_telemetry()
@@ -172,6 +304,11 @@ class EdgeWorkerNode:
                     "active_slots": len(self.active_jobs),
                     "active_session_ids": list(self.active_jobs.keys()),
                 }
+                # Gửi kèm system_info định kỳ mỗi 6 nhịp (khoảng 60s) hoặc nhịp đầu
+                if hb_tick % 6 == 0:
+                    payload["system_info"] = self.get_hardware_system_info()
+                hb_tick += 1
+
                 res = await client.post("/api/v1/nodes/heartbeat", json=payload)
                 if res.status_code == 200:
                     hb_data = res.json()

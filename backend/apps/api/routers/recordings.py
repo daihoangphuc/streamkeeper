@@ -193,7 +193,7 @@ async def list_recordings(
     stmt = stmt.order_by(RecordingFile.created_at.desc()).limit(limit).offset(offset)
     rows = (await session.execute(stmt)).scalars().all()
 
-    return [RecordingOut.from_model(f) for f in rows]
+    return await asyncio.gather(*(RecordingOut.from_model_async(f) for f in rows))
 
 
 @router.get("/{recording_id}", response_model=RecordingOut)
@@ -204,7 +204,7 @@ async def get_recording(
     user: User = Depends(get_current_user),
 ):
     row = await _owned_recording(session, user, recording_id, request.state.lang)
-    return RecordingOut.from_model(row)
+    return await RecordingOut.from_model_async(row)
 
 
 @router.get("/{recording_id}/playback", response_model=PlaybackOut)

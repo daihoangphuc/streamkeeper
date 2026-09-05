@@ -304,7 +304,12 @@ function TargetDetail() {
                     className="flex items-center gap-3 px-5 py-3 transition hover:bg-surface-2/40"
                   >
                     <div className="h-10 w-16 shrink-0 overflow-hidden rounded bg-black">
-                      <RecordingThumb recordingId={r.id} thumbnailKey={r.thumbnail_key} label="" />
+                      <RecordingThumb
+                        recordingId={r.id}
+                        thumbnailKey={r.thumbnail_key}
+                        thumbnailUrl={r.thumbnail_url}
+                        label=""
+                      />
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-xs font-medium">
