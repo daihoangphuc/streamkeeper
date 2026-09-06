@@ -15,6 +15,7 @@ import type {
   TargetOut,
   WebhookOut,
 } from "@/lib/api-types";
+import type { NodeSystemInfo, WorkerNodeWithInfo } from "@/lib/api-types";
 
 /** Deterministic UUID-shaped ids so links stay stable across reloads. */
 export function uuid(kind: string, index: number): string {
@@ -34,6 +35,8 @@ export function uuid(kind: string, index: number): string {
 const iso = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
 const day = (minutesAgo: number) =>
   new Date(Date.now() - minutesAgo * 60_000).toISOString().slice(0, 10);
+/** Deep copy cho seed object để db.nodes không alias vào seed array. */
+const deepCopy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
 export const mockPlatforms: PlatformOut[] = [
   { code: "tiktok", display_name: "TikTok", is_enabled: true },
@@ -180,6 +183,121 @@ export const mockWebhooks: WebhookOut[] = [
   },
 ];
 
+/** system_info "đầy đủ" của một node online — shape khớp edge worker thật. */
+const NODE1_SYSTEM_INFO: NodeSystemInfo = {
+  cpu: {
+    model: "AMD EPYC 7J13 64-Core Processor",
+    cores: 2,
+    logical_cores: 2,
+    threads: 2,
+    architecture: "x86_64",
+    arch: "x86_64",
+    cpu_percent: 18.4,
+  },
+  memory: {
+    total_gb: 3.82,
+    used_gb: 1.9,
+    available_gb: 1.92,
+    percent: 49.7,
+    swap_total_gb: 2.0,
+    swap_used_gb: 0.1,
+    swap_free_gb: 1.9,
+  },
+  disk: {
+    total_gb: 29.5,
+    free_gb: 12.3,
+    used_gb: 17.2,
+    percent: 58.3,
+    scratch_dir: "/tmp/streamkeeper-edge",
+  },
+  os: {
+    distro: "Ubuntu 22.04.5 LTS (Oracle Cloud)",
+    host_os: "Ubuntu 22.04.5 LTS",
+    kernel: "5.15.0-1077-oracle",
+    cloud_provider: "Oracle Cloud",
+    is_container: true,
+    environment: "Docker Container",
+  },
+  runtime: {
+    python_version: "Python 3.13.5",
+    ffmpeg_version: "ffmpeg version 7.1.1",
+    node_agent_version: "1.0.0",
+    uptime_seconds: 1_209_600,
+    uptime_human: "2w 0d 0h",
+  },
+  geo: {
+    country: "Singapore",
+    country_code: "SG",
+    city: "Singapore",
+    ip: "129.151.12.4",
+    isp: "Oracle Cloud",
+  },
+};
+
+/**
+ * Tên node trùng `worker_id` của mockSessions (worker-1..3) để detail modal
+ * liệt kê đúng active sessions — referential integrity như phần còn lại.
+ */
+export const mockNodes: WorkerNodeWithInfo[] = [
+  {
+    id: uuid("node", 0),
+    node_name: "worker-1",
+    hostname: "vps-sg-01",
+    ip_address: "129.151.12.4",
+    region: "sg",
+    max_slots: 5,
+    active_slots: 1,
+    cpu_usage_pct: 18.4,
+    memory_usage_pct: 49.7,
+    disk_free_gb: 12.3,
+    status: "online",
+    is_online: true,
+    version: "1.0.0",
+    last_heartbeat_at: iso(0.2),
+    created_at: iso(60 * 24 * 21),
+    updated_at: iso(0.2),
+    system_info: deepCopy(NODE1_SYSTEM_INFO),
+  },
+  {
+    id: uuid("node", 1),
+    node_name: "worker-2",
+    hostname: "hf-worker-eu",
+    ip_address: "18.192.44.10",
+    region: "de",
+    max_slots: 3,
+    active_slots: 1,
+    cpu_usage_pct: 42.1,
+    memory_usage_pct: 61.5,
+    disk_free_gb: 7.8,
+    status: "paused",
+    is_online: true,
+    version: "1.0.0",
+    last_heartbeat_at: iso(0.3),
+    created_at: iso(60 * 24 * 9),
+    updated_at: iso(2),
+    system_info: { disk: { total_gb: 49, free_gb: 7.8, percent: 84.1 } },
+  },
+  {
+    id: uuid("node", 2),
+    node_name: "worker-3",
+    hostname: "colab-fast",
+    ip_address: "34.125.8.92",
+    region: "us",
+    max_slots: 8,
+    active_slots: 0,
+    cpu_usage_pct: 0,
+    memory_usage_pct: 0,
+    disk_free_gb: 0,
+    status: "offline",
+    is_online: false,
+    version: "1.0.0",
+    last_heartbeat_at: iso(95),
+    created_at: iso(60 * 24 * 3),
+    updated_at: iso(95),
+    system_info: undefined,
+  },
+];
+
 export const mockSuggestions: ProfileSuggestionOut[] = [
   {
     platform: "tiktok",
@@ -246,6 +364,7 @@ export const db = {
   recordings: [...mockRecordings],
   webhooks: [...mockWebhooks],
   suggestions: [...mockSuggestions],
+  nodes: [...mockNodes],
 };
 
 export function assertReferentialIntegrity(): void {

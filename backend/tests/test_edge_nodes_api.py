@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from apps.api.auth import hash_api_key
 from apps.api.main import app
+from packages.core.settings import get_settings
 from packages.db.models import Base, Platform, RecordingSession, Target, User
 from packages.db.session import engine, session_scope
 
@@ -47,7 +48,10 @@ def setup_db():
     yield
 
 
-def test_edge_node_lifecycle_and_claim_job():
+def test_edge_node_lifecycle_and_claim_job(monkeypatch):
+    # Registration moi la fail-closed; cac test lifecycle nay mo hanh lang
+    # dev (khong token) de tap trung kiem tra luong claim/heartbeat.
+    monkeypatch.setattr(get_settings(), "edge_node_allow_open_registration", True)
     client = TestClient(app)
     auth_headers = {"Authorization": "Bearer test-key-123"}
 
@@ -232,7 +236,8 @@ def test_edge_node_auth_enforcement(monkeypatch):
     assert claim_auth.status_code == 200
 
 
-def test_get_node_detail_and_workload():
+def test_get_node_detail_and_workload(monkeypatch):
+    monkeypatch.setattr(get_settings(), "edge_node_allow_open_registration", True)
     client = TestClient(app)
     auth_headers = {"Authorization": "Bearer test-key-123"}
 
@@ -323,5 +328,173 @@ def test_get_node_detail_and_workload():
 
     not_found_resp = client.get(f"/api/v1/nodes/{uuid.uuid4()}", headers=auth_headers)
     assert not_found_resp.status_code == 404
+
+
+def test_open_registration_disabled_by_default(monkeypatch):
+    """Không có secret và không bật flag dev => registration/heartbeat bị 401."""
+    monkeypatch.setattr(get_settings(), "edge_node_auth_secret", "")
+    monkeypatch.setattr(get_settings(), "edge_node_allow_open_registration", False)
+    client = TestClient(app)
+
+    reg = client.post("/api/v1/nodes/register", json={"node_name": f"ghost-{uuid.uuid4().hex[:6]}"})
+    assert reg.status_code == 401
+
+    # Bật flag dev/lab thì mở lại hành lang không token.
+    monkeypatch.setattr(get_settings(), "edge_node_allow_open_registration", True)
+    reg2 = client.post(
+        "/api/v1/nodes/register",
+        json={"node_name": f"ghost-open-{uuid.uuid4().hex[:6]}"},
+    )
+    assert reg2.status_code == 200
+
+
+def test_claim_job_rejects_unregistered_node(monkeypatch):
+    """Node đã bị xóa (hoặc chưa từng đăng ký) không được nhận job."""
+    monkeypatch.setattr(get_settings(), "edge_node_allow_open_registration", True)
+    client = TestClient(app)
+
+    resp = client.post(
+        "/api/v1/nodes/claim-job",
+        json={"node_name": f"ghost-claim-{uuid.uuid4().hex[:6]}", "region": "sg"},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["has_job"] is False
+    assert data["reason"] == "node not registered"
+
+
+def test_upload_segment_filename_whitelist_and_unknown_session(monkeypatch):
+    """Filename phải thuộc whitelist (chặn path traversal); session phải tồn tại."""
+    monkeypatch.setattr(get_settings(), "edge_node_allow_open_registration", True)
+    client = TestClient(app)
+
+    bad = client.post(
+        "/api/v1/nodes/upload-segment",
+        data={"session_id": str(uuid.uuid4()), "filename": "../evil.ts"},
+        files={"file": ("evil.ts", b"x", "video/mp2t")},
+    )
+    assert bad.status_code == 400
+
+    missing = client.post(
+        "/api/v1/nodes/upload-segment",
+        data={"session_id": str(uuid.uuid4()), "filename": "seg_00001.ts"},
+        files={"file": ("seg_00001.ts", b"x", "video/mp2t")},
+    )
+    assert missing.status_code == 404
+
+
+def test_register_preserves_admin_config_and_validates_patch(monkeypatch):
+    """Re-register không được ghi đè max_slots/region mà admin đã PATCH."""
+    monkeypatch.setattr(get_settings(), "edge_node_allow_open_registration", True)
+    client = TestClient(app)
+    auth_headers = {"Authorization": "Bearer test-key-123"}
+    node_name = f"preserve-config-{uuid.uuid4().hex[:6]}"
+
+    reg = client.post(
+        "/api/v1/nodes/register",
+        json={"node_name": node_name, "region": "sg", "max_slots": 5},
+    )
+    assert reg.status_code == 200
+    node_id = reg.json()["node_id"]
+
+    patch = client.patch(
+        f"/api/v1/nodes/{node_id}", headers=auth_headers, json={"max_slots": 9, "region": "fr"}
+    )
+    assert patch.status_code == 200
+
+    # PATCH phải validate enum status + biên max_slots.
+    bad_patch = client.patch(
+        f"/api/v1/nodes/{node_id}", headers=auth_headers, json={"status": "banana"}
+    )
+    assert bad_patch.status_code == 422
+    bad_slots = client.patch(
+        f"/api/v1/nodes/{node_id}", headers=auth_headers, json={"max_slots": 0}
+    )
+    assert bad_slots.status_code == 422
+
+    # Worker re-register với env khác -> giữ nguyên config admin.
+    reg2 = client.post(
+        "/api/v1/nodes/register",
+        json={"node_name": node_name, "region": "us", "max_slots": 20},
+    )
+    assert reg2.status_code == 200
+
+    lst = client.get("/api/v1/nodes", headers=auth_headers)
+    node = next(n for n in lst.json() if n["node_name"] == node_name)
+    assert node["max_slots"] == 9
+    assert node["region"] == "fr"
+
+
+def test_progress_and_finish_job_respect_ownership(monkeypatch):
+    """Node khác không được ghi progress hay finalize session của node đang giữ."""
+    monkeypatch.setattr(get_settings(), "edge_node_allow_open_registration", True)
+    client = TestClient(app)
+    owner = f"own-a-{uuid.uuid4().hex[:6]}"
+    other = f"own-b-{uuid.uuid4().hex[:6]}"
+
+    for name in (owner, other):
+        r = client.post("/api/v1/nodes/register", json={"node_name": name, "region": "sg"})
+        assert r.status_code == 200
+
+    async def _add_owned_session():
+        async with session_scope() as session:
+            target = Target(
+                external_username="creator_ownership",
+                platform_id=1,
+                status="active",
+                quality_pref="source",
+            )
+            session.add(target)
+            await session.flush()
+            sess = RecordingSession(
+                target_id=target.id,
+                status="recording",
+                worker_id=owner,
+            )
+            session.add(sess)
+            await session.flush()
+            return str(sess.id)
+
+    sess_id = asyncio.run(_add_owned_session())
+
+    # Node khác report progress -> phải nhận lệnh stop.
+    prog_other = client.post(
+        "/api/v1/nodes/report-progress",
+        json={"session_id": sess_id, "node_name": other, "phase": "recording", "progress_done": 1},
+    )
+    assert prog_other.status_code == 200
+    assert prog_other.json()["should_stop"] is True
+
+    # Chủ sở hữu report progress -> tiếp tục bình thường.
+    prog_owner = client.post(
+        "/api/v1/nodes/report-progress",
+        json={"session_id": sess_id, "node_name": owner, "phase": "recording", "progress_done": 2},
+    )
+    assert prog_owner.json()["should_stop"] is False
+
+    # Node khác finish-job -> bị bỏ qua, không đụng session.
+    fin_other = client.post(
+        "/api/v1/nodes/finish-job",
+        json={"session_id": sess_id, "node_name": other, "status": "finished"},
+    )
+    assert fin_other.status_code == 200
+    assert fin_other.json()["status"] == "ignored"
+
+    # Chủ sở hữu finish-job -> final bình thường.
+    fin_owner = client.post(
+        "/api/v1/nodes/finish-job",
+        json={
+            "session_id": sess_id,
+            "node_name": owner,
+            "status": "finished",
+            "file_size_bytes": 2048,
+            "duration_seconds": 60,
+            "storage_key": f"{sess_id}/index.m3u8",
+            "format": "hls",
+            "segment_count": 2,
+        },
+    )
+    assert fin_owner.status_code == 200
+    assert fin_owner.json() == {"status": "ok", "final_status": "finished"}
 
 

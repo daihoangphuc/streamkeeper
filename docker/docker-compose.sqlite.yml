@@ -114,10 +114,14 @@ services:
       SCRATCH_MAX_AGE_HOURS: ${SCRATCH_MAX_AGE_HOURS:-6}
       # --- Distributed Edge Worker Auth ------------------------------------
       # Token bí mật dùng để xác thực các edge node khi đăng ký với Master.
-      # Để trống = open registration (chỉ dùng cho dev/test).
+      # FAIL-CLOSED: để trống thì node không token bị TỪ CHỈI (không còn
+      # open registration tự động).
       # Production: đặt giá trị ngẫu nhiên mạnh ở đây và truyền cùng giá trị
       # vào WORKER_AUTH_TOKEN trên mỗi edge node container.
+      # Dev/lab cô lập: đặt EDGE_NODE_ALLOW_OPEN_REGISTRATION=true để cho phép
+      # node không token đăng ký.
       EDGE_NODE_AUTH_SECRET: ${EDGE_NODE_AUTH_SECRET:-}
+      EDGE_NODE_ALLOW_OPEN_REGISTRATION: ${EDGE_NODE_ALLOW_OPEN_REGISTRATION:-false}
       EDGE_NODE_HEARTBEAT_TIMEOUT_SECONDS: ${EDGE_NODE_HEARTBEAT_TIMEOUT_SECONDS:-45}
     volumes:
       - sqlite_data:/data/streamkeeper

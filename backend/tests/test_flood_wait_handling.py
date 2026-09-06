@@ -145,10 +145,35 @@ def test_upload_segment_returns_429_with_retry_after(monkeypatch, _db_with_user)
     fake_storage = SimpleNamespace(upload_file=_raise)
     monkeypatch.setattr("packages.storage.get_storage", lambda *a, **k: fake_storage)
 
+    # Endpoint upload-segment yeu cau session ton tai: upload vao UUID tuy y
+    # khong lien quan phien nao gio bi tu choi 404 truoc khi cham storage.
+    async def _make_session():
+        from packages.db.models import RecordingSession, Target
+
+        async with session_scope() as session:
+            target = Target(
+                external_username="creator_flood_test",
+                platform_id=1,
+                status="active",
+                quality_pref="source",
+            )
+            session.add(target)
+            await session.flush()
+            sess = RecordingSession(
+                target_id=target.id,
+                status="recording",
+                worker_id="flood-node",
+            )
+            session.add(sess)
+            await session.flush()
+            return str(sess.id)
+
+    sess_id = asyncio.run(_make_session())
+
     client = TestClient(app)
     resp = client.post(
         "/api/v1/nodes/upload-segment",
-        data={"session_id": str(uuid.uuid4()), "filename": "seg_00000.ts"},
+        data={"session_id": sess_id, "filename": "seg_00000.ts"},
         files={"file": ("seg_00000.ts", b"z" * 64, "video/mp2t")},
         headers={"x-node-auth": "flood-test-key-456"},
     )

@@ -12,3 +12,4 @@ export { recordingsRepository } from "./recordings";
 export { webhooksRepository } from "./webhooks";
 export { platformsRepository } from "./platforms";
 export { discoveryRepository } from "./discovery";
+export { nodesRepository } from "./nodes";

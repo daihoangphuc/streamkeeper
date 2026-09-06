@@ -528,6 +528,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/nodes/refresh-stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Stream For Node
+         * @description Cấp lại danh sách stream URL CHO MOT SESSION DANG GHI cua chinh node nay.
+         *
+         *     Edge worker dung endpoint nay de respawn ffmpeg NGOAI cung mot session khi
+         *     CDN ngat luong: thay vi ket thuc session (ban ghi bi vue thanh manh ~2 phut
+         *     + hở giua cac manh), node xin URL moi va ghi tiep voi so segment tiep tuc.
+         *     Tra ve kem `is_live` de node biet luong da ket thuc that su hay chi gap tran.
+         */
+        post: operations["refresh_stream_for_node_api_v1_nodes_refresh_stream_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/nodes/report-progress": {
         parameters: {
             query?: never;
@@ -843,11 +868,6 @@ export interface components {
             node_name: string;
             /** Region */
             region?: string | null;
-            /**
-             * Available Slots
-             * @default 1
-             */
-            available_slots: number;
         };
         /** DeleteProxyRequest */
         DeleteProxyRequest: {
@@ -1183,7 +1203,7 @@ export interface components {
         /** NodeUpdateRequest */
         NodeUpdateRequest: {
             /** Status */
-            status?: string | null;
+            status?: ("online" | "paused" | "draining") | null;
             /** Max Slots */
             max_slots?: number | null;
             /** Region */
@@ -1391,6 +1411,13 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** RefreshStreamRequest */
+        RefreshStreamRequest: {
+            /** Node Name */
+            node_name: string;
+            /** Session Id */
+            session_id: string;
         };
         /** SessionOut */
         SessionOut: {
@@ -2626,6 +2653,43 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ClaimJobRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_stream_for_node_api_v1_nodes_refresh_stream_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-node-auth"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RefreshStreamRequest"];
             };
         };
         responses: {

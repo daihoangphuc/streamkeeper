@@ -5,12 +5,13 @@ import asyncio
 import hashlib
 import hmac
 import os
+import re
 import shutil
 import tempfile
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field
@@ -34,6 +35,12 @@ _DEFAULT_STREAM_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
     "Referer": "https://www.tiktok.com/",
 }
+
+# Ten file ma edge worker duoc phep day qua upload-segment. storage_key gom
+# filename TRUC TIEP vao key tren storage, nen ten tuy y (vi du
+# "../../<session-khac>/index.m3u8") cho phep ghi de du lieu cua session khac.
+# Whitelist nay vua chan path traversal, vua la contract ro rang voi worker.
+_SEG_FILENAME_RE = re.compile(r"^(seg_\d{5}\.ts|thumb\.jpg)$")
 
 
 def _renditions_to_candidates(renditions) -> list[dict[str, Any]]:
@@ -74,7 +81,6 @@ class NodeHeartbeatRequest(BaseModel):
 class ClaimJobRequest(BaseModel):
     node_name: str
     region: str | None = None
-    available_slots: int = 1
 
 
 class RefreshStreamRequest(BaseModel):
@@ -164,9 +170,11 @@ class NodeDetailResponse(NodeResponse):
 
 
 class NodeUpdateRequest(BaseModel):
-    status: str | None = None  # online, paused, draining
-    max_slots: int | None = None
-    region: str | None = None
+    # Literal thay vi str tu do: gia tri lai ("banana") thi khong khop bat ky
+    # nhanh nao trong cac check `status in (...)` va behave nhu online ngam.
+    status: Literal["online", "paused", "draining"] | None = None
+    max_slots: int | None = Field(default=None, ge=1, le=100)
+    region: str | None = Field(default=None, min_length=1, max_length=32)
 
 
 _open_registration_warned = False
@@ -191,16 +199,32 @@ async def _verify_node_auth(token: str | None, db: AsyncSession) -> bool:
         if user_res.scalar_one_or_none() is not None:
             return True
 
-    # 3. Chua cau hinh secret (dev / lam mau): cho phep dang ky mo, nhung canh
-    # bao roang mot lan de nhac nho cau hinh EDGE_NODE_AUTH_SECRET tren production.
+    # 3. Khong co secret: FAIL-CLOSED — tu choi mac dinh. Truoc day day la
+    # "dang ky mo" (fail-open): tren deployment public, bat ky ai cung register
+    # node, claim job va upload du lieu tuy y vao Telegram storage. Gio chi mo
+    # khi nguoi van hanh BAT co EDGE_NODE_ALLOW_OPEN_REGISTRATION=true
+    # (moi truong dev/lab da cach ly).
     if not expected:
-        if not _open_registration_warned:
-            log.warning(
-                "node_auth_open_registration",
-                hint="EDGE_NODE_AUTH_SECRET is not set; any node can register and claim jobs. Set it in production.",
-            )
-            _open_registration_warned = True
-        return True
+        if get_settings().edge_node_allow_open_registration:
+            if not _open_registration_warned:
+                log.warning(
+                    "node_auth_open_registration",
+                    hint=(
+                        "EDGE_NODE_ALLOW_OPEN_REGISTRATION is enabled; any node can register and "
+                        "claim jobs. Only use this on isolated dev/lab environments."
+                    ),
+                )
+                _open_registration_warned = True
+            return True
+        log.warning(
+            "node_auth_closed_no_secret",
+            hint=(
+                "EDGE_NODE_AUTH_SECRET is not set and open registration is disabled; node "
+                "requests are rejected. Set EDGE_NODE_AUTH_SECRET (production) or "
+                "EDGE_NODE_ALLOW_OPEN_REGISTRATION=true (dev/lab)."
+            ),
+        )
+        return False
 
     return False
 
@@ -259,11 +283,14 @@ async def register_node(
     if node:
         node.hostname = req.hostname or node.hostname
         node.ip_address = req.ip_address or node.ip_address
-        node.region = req.region or node.region
-        node.max_slots = req.max_slots or node.max_slots
         node.version = req.version or node.version
         if req.system_info:
             node.system_info = req.system_info
+        # max_slots/region la config do admin kiem soat tu UI (PATCH) va duoc
+        # edge worker tu dong sync lai qua heartbeat (max_slots). Ghi de bang
+        # env cua worker moi lan node restart lam mat cau hinh admin da chinh,
+        # nen chi dat 2 gia tri nay khi node DUOC TAO MOI; muon doi tren node
+        # da co: dung PATCH, hoac xoa node roi cho no dang ky lai.
         node.status = "online"
         node.last_heartbeat_at = now
         node.updated_at = now
@@ -362,10 +389,14 @@ async def claim_job_for_node(
 ) -> dict[str, Any]:
     """Allows an Edge Worker to atomically claim the oldest pending recording session."""
     now = datetime.now(UTC)
-    # Check node status
+    # Node PHAI da dang ky. Truoc day check la `if node and node.status in (...)`:
+    # khi admin da xoa node (row khong ton tai) thi check bi bo qua va node "ma"
+    # van nhan duoc job trong khi heartbeat cua no da bi 404.
     res = await db.execute(select(WorkerNode).where(WorkerNode.node_name == req.node_name))
     node = res.scalar_one_or_none()
-    if node and node.status in ("paused", "draining", "offline"):
+    if node is None:
+        return {"has_job": False, "reason": "node not registered"}
+    if node.status in ("paused", "draining", "offline"):
         return {"has_job": False, "reason": f"node is {node.status}"}
 
     query = select(RecordingSession).where(
@@ -382,7 +413,12 @@ async def claim_job_for_node(
     if not row:
         return {"has_job": False}
 
-    # Atomically claim
+    # Atomically claim, roi COMMIT NGAY truoc khi goi network: update nam trong
+    # transaction ma resolve renditions co the mat 6s+ (timeout wait_for) — giu
+    # row lock + 1 connection cua pool suot cua so do, va tren SQLite thi giu
+    # write lock cua ca DB lam nghet moi request ghi khac cua API. Claim da tu
+    # nguyen nho guard `status == "pending"` trong UPDATE, khong can phai commit
+    # cung renditions.
     session_id = row.id
     update_res = await db.execute(
         update(RecordingSession)
@@ -399,9 +435,11 @@ async def claim_job_for_node(
         )
     )
     if update_res.rowcount == 0:
+        await db.rollback()
         return {"has_job": False}
+    await db.commit()
 
-    # Fetch Target details
+    # Fetch Target details (doc nhanh, ngoai transaction claim da commit)
     target_res = await db.execute(select(Target).where(Target.id == row.target_id))
     target = target_res.scalar_one_or_none()
 
@@ -433,8 +471,6 @@ async def claim_job_for_node(
             stream_candidates = _renditions_to_candidates(renditions)
         except Exception as exc:
             log.warning("claim_job.renditions_resolve_failed", error=str(exc))
-
-    await db.commit()
 
     return {
         "has_job": True,
@@ -536,6 +572,18 @@ async def report_progress(
     if not sess or sess.status in ("failed", "completed", "finished", "stopped"):
         return {"status": "ok", "should_stop": True}
 
+    # Ownership: session khong con thuoc node goi (worker_id khac, hoac da bi
+    # clear sau auto-failover) thi bao node DUNG LAI thay vi cho no ghi de
+    # progress/heartbeat cua node dang that su giu session.
+    if sess.worker_id != req.node_name:
+        log.info(
+            "report_progress_not_owner",
+            session_id=req.session_id,
+            owner=sess.worker_id,
+            reporter=req.node_name,
+        )
+        return {"status": "ok", "should_stop": True}
+
     # Edge worker bao progress dau tien = ffmpeg da thuc su ghi: nang "claimed"
     # len "recording" de trang thai phan anh that (truoc day session do edge
     # ghi nam o "claimed" suot ca buong ghi nen UI tinh "Dang ghi" thieu).
@@ -571,6 +619,19 @@ async def upload_segment(
         uuid.UUID(session_id)
     except ValueError:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid session UUID")
+
+    if not _SEG_FILENAME_RE.match(filename):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid segment filename")
+
+    # Session phai ton tai: chan day segment vao key UUID tuy y khong lien quan
+    # den bat ky phien ghi nao. (Ownership theo node khong kiem tra o day vi
+    # request khong mang node_name — bo sung nho cap nhat wire protocol edge
+    # worker, tranh lam vo uploads cua fleet cu trong luc rollout.)
+    sess_res = await db.execute(
+        select(RecordingSession.id).where(RecordingSession.id == uuid.UUID(session_id))
+    )
+    if sess_res.scalar_one_or_none() is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
 
     storage_key = f"{session_id}/{filename}"
     from packages.storage import get_storage
@@ -620,6 +681,14 @@ async def upload_manifest(
     except ValueError:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid session UUID")
 
+    # Doi xung voi upload-segment: manifest chi nhan duoc khi session that su
+    # ton tai (retained flush sau flood van hop le vi session khong bi xoa).
+    sess_res = await db.execute(
+        select(RecordingSession.id).where(RecordingSession.id == uuid.UUID(session_id))
+    )
+    if sess_res.scalar_one_or_none() is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+
     storage_key = f"{session_id}/index.m3u8"
     from packages.storage import get_storage
     storage = get_storage()
@@ -664,6 +733,28 @@ async def finish_job(
     sess = session_res.scalar_one_or_none()
     if not sess:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+
+    # Ownership guard: session dang duoc node KHAC ghi truc tiep (worker_id khac
+    # va van active — vi du node cu goi finish-job sau khi auto-failover da
+    # redispatch session) thi KHONG cho node cu finalize: neu khong, no danh
+    # dau finished + tao RecordingFile cua no de len ban ghi dang chay cua node
+    # moi. Tra 200 "ignored" (chu khong 4xx) de flow flush retained ben edge
+    # xem nhu xong va don sach scratch trong yen thay vi retry vo han. KHONG
+    # chan khi worker_id la None (session vua duoc redispatch ve pending: node
+    # cu tra footage that da ghi duoc — nguoi finish dau tien thang) va KHONG
+    # chan trang thai terminal vi retained flush can chuyen failed -> finished.
+    if (
+        sess.worker_id
+        and sess.worker_id != req.node_name
+        and sess.status in ("claimed", "recording", "finalizing", "processing")
+    ):
+        log.warning(
+            "finish_job.ownership_rejected",
+            session_id=req.session_id,
+            owner=sess.worker_id,
+            reporter=req.node_name,
+        )
+        return {"status": "ignored", "final_status": sess.status}
 
     effective_status = req.status
     error_msg = req.error_message
@@ -712,7 +803,9 @@ async def claim_export_job(
     """Allows an Edge Worker Node to claim an in-flight export remuxing job."""
     res = await db.execute(select(WorkerNode).where(WorkerNode.node_name == req.node_name))
     node = res.scalar_one_or_none()
-    if node and node.status in ("paused", "draining", "offline"):
+    if node is None:
+        return {"has_job": False, "reason": "node not registered"}
+    if node.status in ("paused", "draining", "offline"):
         return {"has_job": False, "reason": f"node is {node.status}"}
 
     job = export_jobs.get_pending_export()

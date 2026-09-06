@@ -27,35 +27,20 @@ import { toast } from "sonner";
 
 import { useLang } from "@/lib/i18n";
 import { apiKeyStore } from "@/lib/api-key-store";
-import { api, describeApiError } from "@/lib/api-client";
+import { describeApiError } from "@/lib/api-client";
+import { nodesRepository } from "@/lib/repositories";
+import type { WorkerNodeWithInfo } from "@/lib/api-types";
 import { Topbar } from "@/components/app-shell";
 import { KpiCard } from "@/components/kpi-card";
 import { Button } from "@/components/ui/button";
-import { NodeDetailModal, type NodeSystemInfo, getRegionBadge } from "@/components/node-detail-modal";
+import { ConfirmDialog } from "@/components/confirm-dialog";
+import { NodeDetailModal, getRegionBadge } from "@/components/node-detail-modal";
 
 export const Route = createFileRoute("/nodes")({
   component: NodesRoute,
 });
 
-interface WorkerNode {
-  id: string;
-  node_name: string;
-  hostname: string | null;
-  ip_address: string | null;
-  region: string;
-  max_slots: number;
-  active_slots: number;
-  cpu_usage_pct: number | null;
-  memory_usage_pct: number | null;
-  disk_free_gb: number | null;
-  status: string;
-  is_online: boolean;
-  version: string | null;
-  last_heartbeat_at: string | null;
-  created_at: string;
-  updated_at?: string | null;
-  system_info?: NodeSystemInfo;
-}
+type WorkerNode = WorkerNodeWithInfo;
 
 function NodesRoute() {
   const lang = useLang();
@@ -70,6 +55,7 @@ function NodesRoute() {
   const [customNodeName, setCustomNodeName] = useState("");
   const [customNodeRegion, setCustomNodeRegion] = useState("");
   const [customMaxSlots, setCustomMaxSlots] = useState(10);
+  const [nodeToDelete, setNodeToDelete] = useState<WorkerNode | null>(null);
 
   const { data: authSecretData } = useQuery<{
     auth_token: string;
@@ -79,12 +65,7 @@ function NodesRoute() {
     queryKey: ["node-auth-secret"],
     queryFn: async () => {
       try {
-        const res = await api.get<{
-          auth_token: string;
-          fingerprint: string;
-          is_configured: boolean;
-        }>("/api/v1/nodes/auth-secret");
-        return res.data;
+        return await nodesRepository.authSecret();
       } catch {
         return { auth_token: "", fingerprint: "", is_configured: false };
       }
@@ -143,8 +124,7 @@ function NodesRoute() {
   } = useQuery<WorkerNode[]>({
     queryKey: ["worker-nodes"],
     queryFn: async () => {
-      const res = await api.get<WorkerNode[]>("/api/v1/nodes");
-      return res.data;
+      return nodesRepository.list();
     },
     refetchInterval: 15000,
     refetchOnWindowFocus: false,
@@ -168,8 +148,7 @@ function NodesRoute() {
       if (max_slots !== undefined) payload.max_slots = max_slots;
       if (region !== undefined) payload.region = region;
 
-      const res = await api.patch<Record<string, unknown>>(`/api/v1/nodes/${id}`, payload);
-      return res.data;
+      return nodesRepository.update(id, payload);
     },
     onSuccess: () => {
       toast.success(
@@ -184,8 +163,7 @@ function NodesRoute() {
 
   const deleteNodeMutation = useMutation({
     mutationFn: async (id: string) => {
-      const res = await api.delete<Record<string, unknown>>(`/api/v1/nodes/${id}`);
-      return res.data;
+      return nodesRepository.remove(id);
     },
     onSuccess: () => {
       toast.success(lang === "vi" ? "Đã xóa Node" : "Node deleted");
@@ -308,23 +286,37 @@ function NodesRoute() {
                           >
                             {node.node_name}
                           </button>
-                          <span
-                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${
-                              node.is_online
-                                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                                : "bg-rose-500/10 text-rose-600 dark:text-rose-400"
-                            }`}
-                          >
-                            {node.is_online ? (
-                              <>
+                          {(() => {
+                            // is_online chỉ nói heartbeat còn tươi; trạng thái
+                            // vận hành (paused/draining) do admin đặt cần được
+                            // hiển thị riêng thay vì đội lốt "Online".
+                            if (!node.is_online) {
+                              return (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/10 px-2 py-0.5 text-xs font-medium text-rose-600 dark:text-rose-400">
+                                  <XCircle className="h-3 w-3" /> Offline
+                                </span>
+                              );
+                            }
+                            if (node.status === "paused" || node.status === "draining") {
+                              return (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-600 dark:text-amber-400">
+                                  <PauseCircle className="h-3 w-3" />
+                                  {node.status === "paused"
+                                    ? lang === "vi"
+                                      ? "Tạm dừng"
+                                      : "Paused"
+                                    : lang === "vi"
+                                      ? "Đang drain"
+                                      : "Draining"}
+                                </span>
+                              );
+                            }
+                            return (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">
                                 <CheckCircle2 className="h-3 w-3" /> Online
-                              </>
-                            ) : (
-                              <>
-                                <XCircle className="h-3 w-3" /> Offline
-                              </>
-                            )}
-                          </span>
+                              </span>
+                            );
+                          })()}
                           {(() => {
                             const reg = getRegionBadge(
                               node.system_info?.geo?.country_code || node.region,
@@ -347,7 +339,9 @@ function NodesRoute() {
                           {node.ip_address && (
                             <>
                               <span>&bull;</span>
-                              <span className="font-mono text-foreground font-medium">{node.ip_address}</span>
+                              <span className="font-mono text-foreground font-medium">
+                                {node.ip_address}
+                              </span>
                             </>
                           )}
                           <span>&bull;</span>
@@ -364,14 +358,20 @@ function NodesRoute() {
                               >
                                 <Cpu className="h-3 w-3 text-primary" />
                                 <span className="truncate max-w-[170px]">
-                                  {node.system_info.cpu.model.replace(" Processor", "").replace("64-Core", "").trim()} ({node.system_info.cpu.cores || 2}C)
+                                  {node.system_info.cpu.model
+                                    .replace(" Processor", "")
+                                    .replace("64-Core", "")
+                                    .trim()}{" "}
+                                  ({node.system_info.cpu.cores || 2}C)
                                 </span>
                               </span>
                             )}
                             {node.system_info.memory?.total_gb && (
                               <span className="inline-flex items-center gap-1 rounded bg-accent/70 px-2 py-0.5 text-foreground border border-border/50">
                                 <span>RAM:</span>
-                                <strong className="text-emerald-500 font-bold">{node.system_info.memory.total_gb}G</strong>
+                                <strong className="text-emerald-500 font-bold">
+                                  {node.system_info.memory.total_gb}G
+                                </strong>
                                 {node.system_info.memory.swap_total_gb ? (
                                   <span className="text-muted-foreground text-[10px]">
                                     (+{node.system_info.memory.swap_total_gb}G Swap)
@@ -382,7 +382,9 @@ function NodesRoute() {
                             {node.system_info.disk?.total_gb && (
                               <span className="inline-flex items-center gap-1 rounded bg-accent/70 px-2 py-0.5 text-foreground border border-border/50">
                                 <span>Disk:</span>
-                                <strong className="text-blue-400 font-bold">{node.system_info.disk.total_gb}G</strong>
+                                <strong className="text-blue-400 font-bold">
+                                  {node.system_info.disk.total_gb}G
+                                </strong>
                                 <span className="text-muted-foreground text-[10px]">
                                   (trống {node.system_info.disk.free_gb}G)
                                 </span>
@@ -393,7 +395,9 @@ function NodesRoute() {
                                 className="hidden md:inline-flex items-center gap-1 rounded bg-accent/70 px-2 py-0.5 text-muted-foreground border border-border/50"
                                 title={node.system_info.os.distro}
                               >
-                                <span className="truncate max-w-[140px]">{node.system_info.os.host_os}</span>
+                                <span className="truncate max-w-[140px]">
+                                  {node.system_info.os.host_os}
+                                </span>
                               </span>
                             )}
                             {node.system_info.runtime?.uptime_human && (
@@ -440,15 +444,7 @@ function NodesRoute() {
                           </button>
                         )}
                         <button
-                          onClick={() => {
-                            if (
-                              confirm(
-                                lang === "vi" ? "Xác nhận xóa node này?" : "Delete this node?",
-                              )
-                            ) {
-                              deleteNodeMutation.mutate(node.id);
-                            }
-                          }}
+                          onClick={() => setNodeToDelete(node)}
                           className="rounded p-1.5 text-muted-foreground hover:bg-rose-500/10 hover:text-rose-500"
                         >
                           <Trash2 className="h-4 w-4" />
@@ -507,10 +503,24 @@ function NodesRoute() {
                           <span>Disk Free</span>
                           <span className="font-mono">
                             {(node.disk_free_gb ?? 0).toFixed(1)} GB
+                            {node.system_info?.disk?.total_gb
+                              ? ` / ${node.system_info.disk.total_gb} GB`
+                              : ""}
                           </span>
                         </div>
                         <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-accent">
-                          <div className="h-full bg-emerald-500" style={{ width: "100%" }} />
+                          {/* Fill theo % đã dùng khi worker có báo total disk;
+                              không có total thì để nền rỗng thay vì full giả. */}
+                          {node.system_info?.disk?.percent !== undefined && (
+                            <div
+                              className={`h-full ${
+                                node.system_info.disk.percent > 85 ? "bg-rose-500" : "bg-blue-500"
+                              }`}
+                              style={{
+                                width: `${Math.min(100, Math.max(2, node.system_info.disk.percent))}%`,
+                              }}
+                            />
+                          )}
                         </div>
                       </div>
                     </div>
@@ -701,8 +711,8 @@ function NodesRoute() {
                       </div>
                       <p className="text-[11px] text-muted-foreground">
                         {lang === "vi"
-                          ? "Master không trả secret dạng plain text (chỉ trả fingerprint SHA-256 để đối chiếu). Dán EDGE_NODE_AUTH_SECRET từ env của Master, hoặc dùng API Key (sk_...) của tài khoản."
-                          : "The Master never returns the secret in plain text (only a SHA-256 fingerprint to compare against). Paste EDGE_NODE_AUTH_SECRET from the Master's env, or use your account API Key (sk_...)."}
+                          ? "Master không trả secret dạng plain text (chỉ trả fingerprint SHA-256 để đối chiếu). Dán EDGE_NODE_AUTH_SECRET từ env của Master, hoặc dùng API Key (sk_...) của tài khoản. Master chưa cấu hình secret thì node KHÔNG token sẽ bị từ chối (fail-closed) — trừ khi bật EDGE_NODE_ALLOW_OPEN_REGISTRATION trên Master."
+                          : "The Master never returns the secret in plain text (only a SHA-256 fingerprint to compare against). Paste EDGE_NODE_AUTH_SECRET from the Master's env, or use your account API Key (sk_...). Without a configured secret, a tokenless node is rejected (fail-closed) — unless EDGE_NODE_ALLOW_OPEN_REGISTRATION is enabled on the Master."}
                       </p>
                       <div className="relative">
                         <input
@@ -1062,6 +1072,33 @@ function NodesRoute() {
             </div>
           </div>
         )}
+
+        {/* Confirm delete (thay window.confirm: cùng hệ dialog của app) */}
+        <ConfirmDialog
+          open={nodeToDelete !== null}
+          onOpenChange={(open) => {
+            if (!open) setNodeToDelete(null);
+          }}
+          title={lang === "vi" ? "Xóa Edge Node này?" : "Delete this Edge Node?"}
+          description={
+            nodeToDelete
+              ? lang === "vi"
+                ? `Node "${nodeToDelete.node_name}" sẽ bị gỡ khỏi fleet. Node đang chạy sẽ tự đăng ký lại khi restart.`
+                : `Node "${nodeToDelete.node_name}" will be removed from the fleet. A running node re-registers on restart.`
+              : undefined
+          }
+          confirmLabel={lang === "vi" ? "Xóa" : "Delete"}
+          cancelLabel={lang === "vi" ? "Huỷ" : "Cancel"}
+          destructive
+          loading={deleteNodeMutation.isPending}
+          onConfirm={() => {
+            if (!nodeToDelete) return;
+            deleteNodeMutation.mutate(nodeToDelete.id, {
+              onSuccess: () => setNodeToDelete(null),
+              onSettled: () => setNodeToDelete(null),
+            });
+          }}
+        />
 
         {/* Full Node Configuration Modal */}
         <NodeDetailModal

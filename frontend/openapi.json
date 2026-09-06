@@ -2038,6 +2038,68 @@
         }
       }
     },
+    "/api/v1/nodes/refresh-stream": {
+      "post": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "Refresh Stream For Node",
+        "description": "Cấp lại danh sách stream URL CHO MOT SESSION DANG GHI cua chinh node nay.\n\nEdge worker dung endpoint nay de respawn ffmpeg NGOAI cung mot session khi\nCDN ngat luong: thay vi ket thuc session (ban ghi bi vue thanh manh ~2 phut\n+ hở giua cac manh), node xin URL moi va ghi tiep voi so segment tiep tuc.\nTra ve kem `is_live` de node biet luong da ket thuc that su hay chi gap tran.",
+        "operationId": "refresh_stream_for_node_api_v1_nodes_refresh_stream_post",
+        "parameters": [
+          {
+            "name": "x-node-auth",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Node-Auth"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshStreamRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Refresh Stream For Node Api V1 Nodes Refresh Stream Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/nodes/report-progress": {
       "post": {
         "tags": [
@@ -3174,11 +3236,6 @@
               }
             ],
             "title": "Region"
-          },
-          "available_slots": {
-            "type": "integer",
-            "title": "Available Slots",
-            "default": 1
           }
         },
         "type": "object",
@@ -4039,7 +4096,12 @@
           "status": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "enum": [
+                  "online",
+                  "paused",
+                  "draining"
+                ]
               },
               {
                 "type": "null"
@@ -4050,7 +4112,9 @@
           "max_slots": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 1.0
               },
               {
                 "type": "null"
@@ -4061,7 +4125,9 @@
           "region": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 32,
+                "minLength": 1
               },
               {
                 "type": "null"
@@ -4499,6 +4565,24 @@
           "created_at"
         ],
         "title": "RecordingOut"
+      },
+      "RefreshStreamRequest": {
+        "properties": {
+          "node_name": {
+            "type": "string",
+            "title": "Node Name"
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "node_name",
+          "session_id"
+        ],
+        "title": "RefreshStreamRequest"
       },
       "SessionOut": {
         "properties": {

@@ -35,6 +35,96 @@ export type PlaybackOut = Schemas["PlaybackOut"];
 export type MediaUrlOut = Schemas["MediaUrlOut"];
 export type EventsTicketOut = Schemas["EventsTicketOut"];
 
+/* -------------------------- edge nodes (/nodes) --------------------------- */
+
+export type WorkerNodeOut = Schemas["NodeResponse"];
+export type WorkerNodeDetailOut = Schemas["NodeDetailResponse"];
+export type NodeActiveSessionOut = Schemas["NodeActiveSessionItem"];
+export type NodeUpdate = Schemas["NodeUpdateRequest"];
+
+/** `GET /api/v1/nodes/auth-secret` trả `dict[str, Any]` — giữ tay ở FE. */
+export type NodeAuthSecretOut = {
+  auth_token: string;
+  fingerprint: string;
+  is_configured: boolean;
+};
+
+/**
+ * Ngoại lệ giữ tay (đồng bộ với file chính): `system_info` trên BE là
+ * `dict[str, Any]` nên codegen chỉ thấy `unknown`. Shape dưới đây là contract
+ * thực tế do edge worker đẩy lên (apps/edge_worker/main.py) — chỉ TRUY CẬP
+ * tuỳ chọn bằng `?.`, không giả định field nào bắt buộc phải có.
+ */
+export interface NodeSystemCpu {
+  model?: string;
+  cores?: number;
+  logical_cores?: number;
+  threads?: number;
+  architecture?: string;
+  arch?: string;
+  cpu_percent?: number;
+}
+
+export interface NodeSystemMemory {
+  total_gb?: number;
+  used_gb?: number;
+  available_gb?: number;
+  percent?: number;
+  swap_total_gb?: number;
+  swap_used_gb?: number;
+  swap_free_gb?: number;
+}
+
+export interface NodeSystemDisk {
+  total_gb?: number;
+  free_gb?: number;
+  used_gb?: number;
+  percent?: number;
+  scratch_dir?: string;
+}
+
+export interface NodeSystemOs {
+  distro?: string;
+  host_os?: string;
+  kernel?: string;
+  cloud_provider?: string;
+  is_container?: boolean;
+  environment?: string;
+}
+
+export interface NodeSystemRuntime {
+  python_version?: string;
+  ffmpeg_version?: string;
+  node_agent_version?: string;
+  uptime_seconds?: number;
+  uptime_human?: string;
+}
+
+export interface NodeSystemGeo {
+  country?: string;
+  country_code?: string;
+  city?: string;
+  ip?: string;
+  isp?: string;
+}
+
+export interface NodeSystemInfo {
+  cpu?: NodeSystemCpu;
+  memory?: NodeSystemMemory;
+  disk?: NodeSystemDisk;
+  os?: NodeSystemOs;
+  runtime?: NodeSystemRuntime;
+  geo?: NodeSystemGeo;
+}
+
+/** `system_info` dạng có kiểu; BE luôn trả ít nhất fallback telemetry. */
+export type WorkerNodeWithInfo = Omit<WorkerNodeOut, "system_info"> & {
+  system_info?: NodeSystemInfo;
+};
+export type WorkerNodeDetailWithInfo = Omit<WorkerNodeDetailOut, "system_info"> & {
+  system_info?: NodeSystemInfo;
+};
+
 /** Doc references `QualityPref` — sinh tu dung enum cua BE. */
 export type QualityPref = Schemas["QualityPref"];
 /** Doc references `EventType` — sinh tu dung enum cua BE. */

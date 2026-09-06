@@ -743,7 +743,6 @@ class EdgeWorkerNode:
                         json={
                             "node_name": self.node_name,
                             "region": self.region,
-                            "available_slots": available_slots,
                         },
                     )
                     if res.status_code == 200:
