@@ -7,7 +7,7 @@ import { LiveBadge, PlatformDot } from "@/components/badges";
 import { TargetAvatar } from "@/components/target-avatar";
 import { LoadError } from "@/components/load-error";
 import { describeApiError } from "@/lib/api-client";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { API_LIMITS, type ProfileSearchOut, type ProfileSuggestionOut } from "@/lib/api-types";
 import { discoveryRepository, targetsRepository } from "@/lib/repositories";
 import { usePlatforms, useTargets } from "@/lib/queries";
@@ -75,6 +75,10 @@ function Discovery() {
       });
     },
     enabled: Boolean(activeQuery),
+    // While the next keystroke batch searches, keep the previous result list on
+    // screen (with the spinner) instead of flashing skeletons — typeahead must
+    // feel continuous even when a fresh uncached query takes a moment.
+    placeholderData: keepPreviousData,
     staleTime: 60000,
     gcTime: 300000,
   });

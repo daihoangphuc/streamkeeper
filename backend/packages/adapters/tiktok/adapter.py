@@ -113,6 +113,32 @@ class TikTokAdapter(BaseAdapter):
         self._breaker.record_failure(key)
         raise AdapterError(f"check_live failed for {key}: {last_error}")
 
+    async def check_live_fast(self, target: ResolvedTarget) -> LiveStatus:
+        """Typeahead-grade live check: first strategy's JSON-only path.
+
+        The full :meth:`check_live` chain can scrape two HTML pages per user and
+        then replay everything through the (identical) alternate strategy; for
+        search-result decoration that latency is pure waste, so this stops at
+        the cheap JSON endpoints and answers "not live" when inconclusive.
+        """
+        for strat in self._strategies:
+            fast = getattr(strat, "live_status_fast", None)
+            if fast is None:
+                continue
+            try:
+                return await fast(target)
+            except NotImplementedError:
+                continue
+            except Exception as exc:  # noqa: BLE001 - a hint must never raise
+                log.info(
+                    "tiktok.check_live_fast_failed",
+                    username=target.external_username,
+                    strategy=strat.name,
+                    err=str(exc),
+                )
+                return LiveStatus(is_live=False)
+        return LiveStatus(is_live=False)
+
     async def get_stream_renditions(self, target: ResolvedTarget) -> list[StreamRendition]:
         last_error: Exception | None = None
         for strat in self._strategies:

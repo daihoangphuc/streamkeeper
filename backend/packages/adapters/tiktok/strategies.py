@@ -384,6 +384,45 @@ class WebScraperStrategy(BaseStrategy):
             # If room_info fails due to WAF gating but we resolved a valid fresh room_id from HTML/JSON, mark live
             return LiveStatus(is_live=True, room_id=fresh_room_id)
 
+    async def live_status_fast(self, target: ResolvedTarget) -> LiveStatus:
+        """JSON-only live confirmation for typeahead, one or two requests.
+
+        The full :meth:`live_status` walks a strategy chain that can scrape two
+        heavy HTML pages (the /live page and the profile) and then repeats the
+        whole walk through the alternate strategy -- per search result. For the
+        search dropdown that is seconds of latency to decorate a list the user
+        is about to replace by typing. Here: webcast room/info when a room id
+        is already known, otherwise one app-live call to find it; anything
+        inconclusive answers "not live" (the poller re-checks authoritatively
+        once the target is actually added).
+        """
+        room_id = target.room_id
+        if not room_id:
+            try:
+                payload = await self.client.get_json_once(
+                    _API_LIVE_ROOM,
+                    params={"aid": "1988", "sourceType": "54", "uniqueId": target.external_username},
+                )
+            except Exception as exc:  # noqa: BLE001 - typeahead must never 500
+                log.info("live_fast.api_live_miss", username=target.external_username, err=str(exc))
+                return LiveStatus(is_live=False)
+            data = (payload.get("data") or {}) if isinstance(payload, dict) else {}
+            raw = (data.get("user") or {}).get("roomId") or (data.get("liveRoom") or {}).get("roomId")
+            room_id = str(raw) if raw and str(raw) not in ("0", "") else None
+            if not room_id:
+                # No room at all: definitively offline, no second request needed.
+                return LiveStatus(is_live=False)
+        try:
+            payload = await self.client.get_json_once(
+                _WEBCAST_ROOM_INFO, params={"aid": "1988", "room_id": room_id}
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.info("live_fast.room_info_miss", room_id=room_id, err=str(exc))
+            # Unverifiable room id: report offline rather than gamble on a false
+            # LIVE -- is_live here reorders search results, it never starts a recording.
+            return LiveStatus(is_live=False, room_id=room_id)
+        return _parse_live_status(payload, fallback_room_id=room_id)
+
     async def _room_id_for(self, target: ResolvedTarget) -> str | None:
         """Return the room_id to use for renditions: prefer cached, fall back to fresh resolve."""
         if target.room_id:

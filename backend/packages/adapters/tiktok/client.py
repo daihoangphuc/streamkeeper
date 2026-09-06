@@ -125,15 +125,14 @@ class TikTokClient:
             headers["Cookie"] = cookie
         return headers
 
-    @retry(
-        retry=retry_if_exception_type(RateLimited),
-        wait=wait_exponential_jitter(initial=1, max=30),
-        stop=stop_after_attempt(4),
-        reraise=True,
-    )
-    async def get_json(
-        self, url: str, params: dict | None = None, with_cookie: bool = True
-    ) -> dict:
+    async def _send(
+        self, url: str, params: dict | None, with_cookie: bool, *, as_json: bool
+    ) -> dict | str:
+        """One HTTP attempt with block detection and proxy bookkeeping, no retry.
+
+        Shared by the retrying (poller/recorder) and single-shot (typeahead)
+        entry points below, which differ only in whether 403/429 is retried.
+        """
         proxy = self._proxy()
         client = self._get_client(proxy, with_cookie)
         if with_cookie:
@@ -158,7 +157,7 @@ class TikTokClient:
             resp.raise_for_status()
             if proxy:
                 self.proxy_pool.record_success(proxy, latency_ms=latency_ms)
-            return resp.json()
+            return resp.json() if as_json else resp.text
         except RateLimited:
             raise
         except Exception as exc:
@@ -172,39 +171,42 @@ class TikTokClient:
         stop=stop_after_attempt(4),
         reraise=True,
     )
+    async def get_json(
+        self, url: str, params: dict | None = None, with_cookie: bool = True
+    ) -> dict:
+        return await self._send(url, params, with_cookie, as_json=True)
+
+    @retry(
+        retry=retry_if_exception_type(RateLimited),
+        wait=wait_exponential_jitter(initial=1, max=30),
+        stop=stop_after_attempt(4),
+        reraise=True,
+    )
     async def get_text(
         self, url: str, params: dict | None = None, with_cookie: bool = False
     ) -> str:
         """Fetch a page as text (used to scrape the room id out of the live page
         HTML when the JSON room endpoint is unavailable)."""
-        proxy = self._proxy()
-        client = self._get_client(proxy, with_cookie)
-        if with_cookie:
-            client.cookies.clear()
-        t0 = time.perf_counter()
-        try:
-            resp = await client.get(url, params=params)
-            latency_ms = (time.perf_counter() - t0) * 1000.0
-            if resp.status_code in (403, 429):
-                if proxy:
-                    self.proxy_pool.record_failure(proxy, status_code=resp.status_code)
-                log.warning(
-                    "tiktok.blocked",
-                    status=resp.status_code,
-                    proxied=bool(proxy),
-                    with_cookie=with_cookie,
-                )
-                raise RateLimited(f"status={resp.status_code}")
-            resp.raise_for_status()
-            if proxy:
-                self.proxy_pool.record_success(proxy, latency_ms=latency_ms)
-            return resp.text
-        except RateLimited:
-            raise
-        except Exception as exc:
-            if proxy:
-                self.proxy_pool.record_failure(proxy, error_msg=str(exc))
-            raise
+        return await self._send(url, params, with_cookie, as_json=False)
+
+    async def get_json_once(
+        self, url: str, params: dict | None = None, with_cookie: bool = True
+    ) -> dict:
+        """Single-attempt JSON fetch: no 403/429 retry, no backoff.
+
+        Typeahead must use this variant. Each search source lives inside a ~2.5s
+        ``asyncio.wait_for`` budget, so the retrying ``get_json`` (4 attempts,
+        1-4s waits) turns one blocked source into a guaranteed budget burn with
+        nothing to show; the search layer adds its own per-source breaker
+        instead, which fails fast *and* stops re-asking a dead source.
+        """
+        return await self._send(url, params, with_cookie, as_json=True)
+
+    async def get_text_once(
+        self, url: str, params: dict | None = None, with_cookie: bool = False
+    ) -> str:
+        """Single-attempt text fetch; see :meth:`get_json_once`."""
+        return await self._send(url, params, with_cookie, as_json=False)
 
     async def resolve_via_worker(self, username: str, timeout: float = 10.0) -> dict | None:
         """Query Cloudflare Worker Edge Resolver if configured.

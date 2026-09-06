@@ -1,0 +1,190 @@
+"""Latency-critical mechanics behind the discovery typeahead.
+
+The user-facing complaint was "typing in /discovery takes forever": every fresh
+prefix re-ran the full multi-source search with the retrying HTTP client (a
+blocked source burned its whole 2.5s budget on 403 backoff), then re-scraped
+heavy HTML pages per result to confirm live status. These tests pin the three
+behaviours that keep the pipeline fast:
+
+* single-shot client calls never retry a block;
+* a source that keeps failing is skipped (breaker) instead of re-asked;
+* the fast live check stays on JSON endpoints — no HTML scraping.
+"""
+import asyncio
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from packages.adapters.base import ResolvedTarget
+from packages.adapters.tiktok.client import RateLimited, TikTokClient
+from packages.adapters.tiktok.search import TikTokProfileSearch
+from packages.adapters.tiktok.strategies import WebScraperStrategy
+
+
+def _client() -> TikTokClient:
+    client = TikTokClient.__new__(TikTokClient)
+    client.settings = MagicMock(tiktok_worker_resolver_url="", tiktok_cookie_session="")
+    client.proxy_pool = MagicMock(get_proxy=MagicMock(return_value=None))
+    client.captcha_solver = MagicMock()
+    client._clients = {}
+    return client
+
+
+# --- single-shot calls: a block must cost one attempt, not a retry storm -----
+
+
+@pytest.mark.asyncio
+async def test_get_json_once_does_not_retry_rate_limited() -> None:
+    client = _client()
+    inner = AsyncMock(
+        side_effect=RateLimited("status=403"),
+    )
+    client._send = inner
+
+    with pytest.raises(RateLimited):
+        await client.get_json_once("https://x")
+
+    assert inner.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_get_json_once_does_not_retry_http_errors() -> None:
+    """A non-JSON soft-block page (200 + HTML) must also be a single attempt."""
+    client = _client()
+    inner = AsyncMock(side_effect=ValueError("not json"))
+    client._send = inner
+
+    with pytest.raises(ValueError):
+        await client.get_json_once("https://x")
+
+    assert inner.await_count == 1
+
+
+# --- per-source breaker: a dead source is skipped, not re-asked --------------
+
+
+@pytest.mark.asyncio
+async def test_breaker_skips_source_after_repeated_failures() -> None:
+    """After 3 consecutive failures the search API is parked: the next searches
+    answer from the remaining sources without touching it again."""
+    client = _client()
+    calls = {"api": 0}
+
+    async def fake_send(url, params=None, with_cookie=True, *, as_json=True):
+        if "search/user/full" in url:
+            calls["api"] += 1
+            raise RateLimited("status=403")
+        if "search/general/preview" in url:
+            return {"sug_list": [{"content": "someuser live"}]}
+        raise AssertionError(f"unexpected url {url}")
+
+    client.get_json_once = fake_send
+    client.get_text_once = AsyncMock(side_effect=AssertionError("page fallback not expected"))
+    search = TikTokProfileSearch(client)
+
+    for _ in range(3):
+        results = await search.search("nonexistent_handle_xyz", limit=5)
+        assert results, "preview suggestions must still come through"
+
+    assert calls["api"] == 3, "the blocked API is asked exactly once per failure"
+    for _ in range(5):
+        results = await search.search("another_handle_xyz", limit=5)
+        assert results
+
+    assert calls["api"] == 3, "breaker open -> the dead source is not re-asked"
+
+
+@pytest.mark.asyncio
+async def test_breaker_recovers_after_success() -> None:
+    """One success resets the failure count: an intermittently flaky source is
+    never parked just because it failed a few times between hits."""
+    client = _client()
+    search = TikTokProfileSearch(client)
+
+    for _ in range(2):
+        search._breaker.record_failure("search_api")
+    search._breaker.record_success("search_api")
+    for _ in range(2):
+        search._breaker.record_failure("search_api")
+
+    assert not search._breaker.is_open("search_api")
+
+
+@pytest.mark.asyncio
+async def test_worker_resolver_runs_inside_the_parallel_batch() -> None:
+    """The worker edge-resolver must not be awaited serially before the other
+    sources: a slow worker must not add its latency to the batch."""
+    client = _client()
+    client.settings.tiktok_worker_resolver_url = "https://worker.example"
+
+    async def fake_send(url, params=None, with_cookie=True, *, as_json=True):
+        raise RateLimited("status=403")
+
+    client.get_json_once = fake_send
+    client.get_text_once = fake_send
+
+    async def slow_worker(username, timeout=10.0):
+        await asyncio.sleep(0.05)
+        return {
+            "success": True,
+            "nickname": "Worker",
+            "avatar_url": "http://a",
+            "room_id": "123",
+            "is_live": True,
+        }
+
+    client.resolve_via_worker = slow_worker
+    search = TikTokProfileSearch(client)
+
+    results = await search.search("someuser", limit=5)
+    assert results[0].username == "someuser"
+    assert results[0].is_live is True
+
+
+# --- fast live check: JSON endpoints only ------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_live_status_fast_known_room_asks_room_info_only() -> None:
+    client = _client()
+
+    async def fake_send(url, params=None, with_cookie=True, *, as_json=True):
+        assert "webcast" in url and params.get("room_id") == "42"
+        return {"data": {"status": 2, "id": "42", "owner": {"nickname": "Live Now"}}}
+
+    client.get_json_once = fake_send
+    client.get_text = AsyncMock(side_effect=AssertionError("full check must not run"))
+    client.get_text_once = AsyncMock(side_effect=AssertionError("no HTML scraping here"))
+
+    strat = WebScraperStrategy(client)
+    status = await strat.live_status_fast(
+        ResolvedTarget(platform_code="tiktok", external_username="u", room_id="42")
+    )
+
+    assert status.is_live is True
+    assert status.room_id == "42"
+    assert status.display_name == "Live Now"
+
+
+@pytest.mark.asyncio
+async def test_live_status_fast_resolves_room_then_checks() -> None:
+    client = _client()
+    urls: list[str] = []
+
+    async def fake_send(url, params=None, with_cookie=True, *, as_json=True):
+        urls.append(url)
+        if "api-live" in url:
+            return {"data": {"user": {"roomId": "77"}}}
+        return {"data": {"status": 4, "id": "77"}}
+
+    client.get_json_once = fake_send
+    client.get_text_once = AsyncMock(side_effect=AssertionError("no HTML scraping here"))
+
+    strat = WebScraperStrategy(client)
+    status = await strat.live_status_fast(
+        ResolvedTarget(platform_code="tiktok", external_username="u")
+    )
+
+    assert status.is_live is False
+    assert status.room_id == "77"
+    assert len(urls) == 2

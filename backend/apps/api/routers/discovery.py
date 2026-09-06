@@ -139,11 +139,15 @@ async def _confirm_live(adapter, suggestions: list, limit: int) -> None:
 
     A room id on a profile is stale as often as not (TikTok keeps the last one
     after the stream ends), so it is only used as an ordering hint; the truth
-    comes from the adapter's own live check. Failures leave is_live=False rather
-    than failing the request.
+    comes from the adapter's own live check. Adapters may offer a cheaper
+    ``check_live_fast`` (JSON-only, no HTML scraping) — for typeahead that is
+    exactly the right trade, and it keeps this stage from adding seconds to
+    every keystroke batch. Failures leave is_live=False rather than failing
+    the request.
     """
     from packages.adapters.base import ResolvedTarget
 
+    check = getattr(adapter, "check_live_fast", None) or adapter.check_live
     head = suggestions[: max(0, limit)]
     if not head:
         return
@@ -154,7 +158,7 @@ async def _confirm_live(adapter, suggestions: list, limit: int) -> None:
             return
         try:
             status = await asyncio.wait_for(
-                adapter.check_live(
+                check(
                     ResolvedTarget(
                         platform_code=item.platform,
                         external_username=item.username,

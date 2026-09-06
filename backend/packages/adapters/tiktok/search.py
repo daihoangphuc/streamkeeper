@@ -6,12 +6,19 @@ TikTok has no documented public search API. Everything below is best-effort and
 ordered from "cheap and broad" to "narrow but reliable", because the failure mode
 we must avoid is an empty dropdown for a username that clearly exists:
 
+  0. the Cloudflare Worker edge resolver (exact handles, when configured) --
+     sub-second, and run inside the same parallel batch as everything else;
   1. the web search endpoint (``/api/search/user/full/``) -- returns many
      matches, but is signature-gated and answers 403/empty for a lot of IPs;
   2. the profile page of the *exact* string typed -- one request, works without
      any signature, and is the path that always resolves a real @username;
-  3. the app-live room endpoint -- already used by the poller; it confirms a
+  3. the general search preview suggestions and, as a last resort, the
+     ``/search/user`` HTML page -- already used by the poller; it confirms a
      ``room_id`` (and therefore live status) without the webcast call.
+
+All sources fire in ONE parallel batch with single-shot HTTP calls and a small
+per-source breaker, so a blocked/dead source costs one round trip the first
+three times and nothing afterwards.
 
 Everything TikTok-shaped stays inside this package: callers only ever see the
 platform-neutral ``ProfileSuggestion`` model, so adding YouTube/Twitch later is
@@ -25,6 +32,7 @@ import re
 
 from packages.adapters.base import ProfileSuggestion
 from packages.adapters.tiktok.client import TikTokClient
+from packages.adapters.tiktok.strategies import CircuitBreaker
 from packages.core.logging import get_logger
 
 log = get_logger("tiktok.search")
@@ -248,48 +256,68 @@ def _parse_search_html(html: str, limit: int) -> list[ProfileSuggestion]:
 
 
 class TikTokProfileSearch:
-    """Search + exact-profile lookup over a shared :class:`TikTokClient`."""
+    """Search + exact-profile lookup over a shared :class:`TikTokClient`.
+
+    Latency contract (typeahead is latency-bound): every source runs in one
+    parallel batch with a per-source ``asyncio.wait_for`` cap and uses the
+    client's single-shot methods — the retrying ``get_json``/``get_text`` would
+    burn a whole source budget on 403 backoff with nothing to show. A source
+    that keeps failing is parked by a small breaker (``_SOURCE_*`` below) so a
+    blocked IP stops paying for it on every keystroke batch.
+    """
+
+    _SOURCE_BREAKER_THRESHOLD = 3
+    _SOURCE_BREAKER_COOLDOWN_SECONDS = 90.0
 
     def __init__(self, client: TikTokClient) -> None:
         self.client = client
+        self._breaker = CircuitBreaker(
+            threshold=self._SOURCE_BREAKER_THRESHOLD,
+            cooldown_seconds=self._SOURCE_BREAKER_COOLDOWN_SECONDS,
+        )
 
     async def search(self, query: str, limit: int = 8) -> list[ProfileSuggestion]:
         handle = normalize_query(query)
         if not handle:
             return []
 
-        results: list[ProfileSuggestion] = []
         is_exact_handle = looks_like_username(handle)
         # Per-source hit counts for one summary line at the end: an upstream
         # soft-block answers 200 with empty payloads, which logs nothing on its
-        # own, so this is the only breadcrumb a total blackout leaves.
-        counts = {"worker": 0, "api": 0, "profile": 0, "preview": 0, "page": 0}
+        # own, so this is the only breadcrumb a total blackout leaves. "skipped"
+        # counts sources parked by the breaker.
+        counts = {"worker": 0, "api": 0, "profile": 0, "preview": 0, "page": 0, "skipped": 0}
 
-        # 0) Fast path: Cloudflare Worker Edge Resolver (Sub-second response ~200ms)
-        if is_exact_handle:
+        # One parallel batch: worker edge-resolver (exact handles, when
+        # configured), broad search API, exact-profile lookup, preview
+        # suggestions. Each branch caps itself and answers []/None on failure,
+        # so the batch finishes at the speed of the healthiest source.
+        async def _fetch_worker() -> ProfileSuggestion | None:
+            if not is_exact_handle:
+                return None
             try:
-                # Cung ngan sach 2.5s nhu cac nguon khac: de mac dinh 10s thi
-                # worker cham mot minh co the trung cong Budget 8s
-                # (discovery_request_timeout) cua ca buoc search o API.
                 worker_data = await self.client.resolve_via_worker(handle, timeout=2.5)
-                if worker_data and worker_data.get("success"):
-                    sug = _suggestion(
-                        username=handle,
-                        display_name=worker_data.get("nickname") or handle,
-                        avatar_url=worker_data.get("avatar_url"),
-                        room_id=_room_id_of(worker_data.get("room_id")),
-                    )
-                    sug.is_live = bool(worker_data.get("is_live"))
-                    results.append(sug)
-                    counts["worker"] = 1
             except Exception as exc:  # noqa: BLE001
                 log.info("search.worker_resolver_miss", query=handle, err=str(exc))
+                return None
+            if not (worker_data and worker_data.get("success")):
+                return None
+            sug = _suggestion(
+                username=handle,
+                display_name=worker_data.get("nickname") or handle,
+                avatar_url=worker_data.get("avatar_url"),
+                room_id=_room_id_of(worker_data.get("room_id")),
+            )
+            sug.is_live = bool(worker_data.get("is_live"))
+            return sug
 
-        # 1) Search in parallel: Broad search API + Profile lookup if needed
-        async def _fetch_api():
+        async def _fetch_api() -> list[ProfileSuggestion]:
+            if self._breaker.is_open("search_api"):
+                counts["skipped"] += 1
+                return []
             try:
                 payload = await asyncio.wait_for(
-                    self.client.get_json(
+                    self.client.get_json_once(
                         _SEARCH_USER_API,
                         params={
                             "aid": "1988",
@@ -303,60 +331,74 @@ class TikTokProfileSearch:
                     ),
                     timeout=2.5,
                 )
-                return _parse_search_payload(payload, limit)
             except Exception as exc:  # noqa: BLE001
+                self._breaker.record_failure("search_api")
                 log.info("search.api_miss", query=handle, err=str(exc))
                 return []
+            items = _parse_search_payload(payload, limit)
+            if items:
+                self._breaker.record_success("search_api")
+            return items
 
-        async def _fetch_profile():
-            if is_exact_handle:
-                needs_avatar = not results or not results[0].avatar_url
-                if needs_avatar:
-                    try:
-                        return await asyncio.wait_for(self.profile(handle), timeout=2.5)
-                    except Exception:
-                        return None
-            return None
+        async def _fetch_profile() -> ProfileSuggestion | None:
+            if not is_exact_handle:
+                return None
+            try:
+                return await asyncio.wait_for(self.profile(handle), timeout=2.5)
+            except Exception:  # noqa: BLE001
+                return None
 
-        async def _fetch_preview():
+        async def _fetch_preview() -> list[ProfileSuggestion]:
+            if self._breaker.is_open("search_preview"):
+                counts["skipped"] += 1
+                return []
             try:
                 data = await asyncio.wait_for(
-                    self.client.get_json(
+                    self.client.get_json_once(
                         _SEARCH_PREVIEW_API,
                         params={"keyword": handle},
                         with_cookie=False,
                     ),
                     timeout=2.5,
                 )
-                items: list[ProfileSuggestion] = []
-                seen_candidates: set[str] = set()
-                for entry in (data.get("sug_list") or []):
-                    if len(items) >= limit:
-                        break
-                    raw_content = (entry.get("content") or "").strip()
-                    if not raw_content:
-                        continue
-                    # Tạo candidate username bỏ khoảng trắng và ký tự đặc biệt
-                    c1 = re.sub(r"[^A-Za-z0-9._]", "", raw_content.replace(" ", "")).lower()
-                    if looks_like_username(c1) and c1 not in seen_candidates:
-                        seen_candidates.add(c1)
-                        items.append(_suggestion(username=c1, display_name=raw_content))
-                    if len(items) >= limit:
-                        break
-                    words = raw_content.split()
-                    if len(words) > 1:
-                        c2 = re.sub(r"[^A-Za-z0-9._]", "", words[0]).lower()
-                        if looks_like_username(c2) and c2 not in seen_candidates:
-                            seen_candidates.add(c2)
-                            items.append(_suggestion(username=c2, display_name=raw_content))
-                return items
             except Exception as exc:  # noqa: BLE001
+                self._breaker.record_failure("search_preview")
                 log.info("search.preview_miss", query=handle, err=str(exc))
                 return []
+            items: list[ProfileSuggestion] = []
+            seen_candidates: set[str] = set()
+            for entry in (data.get("sug_list") or []):
+                if len(items) >= limit:
+                    break
+                raw_content = (entry.get("content") or "").strip()
+                if not raw_content:
+                    continue
+                # Tạo candidate username bỏ khoảng trắng và ký tự đặc biệt
+                c1 = re.sub(r"[^A-Za-z0-9._]", "", raw_content.replace(" ", "")).lower()
+                if looks_like_username(c1) and c1 not in seen_candidates:
+                    seen_candidates.add(c1)
+                    items.append(_suggestion(username=c1, display_name=raw_content))
+                if len(items) >= limit:
+                    break
+                words = raw_content.split()
+                if len(words) > 1:
+                    c2 = re.sub(r"[^A-Za-z0-9._]", "", words[0]).lower()
+                    if looks_like_username(c2) and c2 not in seen_candidates:
+                        seen_candidates.add(c2)
+                        items.append(_suggestion(username=c2, display_name=raw_content))
+            if items:
+                self._breaker.record_success("search_preview")
+            return items
 
-        api_res, profile_res, preview_res = await asyncio.gather(
-            _fetch_api(), _fetch_profile(), _fetch_preview(), return_exceptions=True
+        worker_res, api_res, profile_res, preview_res = await asyncio.gather(
+            _fetch_worker(), _fetch_api(), _fetch_profile(), _fetch_preview(),
+            return_exceptions=True,
         )
+
+        results: list[ProfileSuggestion] = []
+        if isinstance(worker_res, ProfileSuggestion):
+            results.append(worker_res)
+            counts["worker"] = 1
         if isinstance(api_res, list) and api_res:
             results.extend(api_res)
             counts["api"] = len(api_res)
@@ -375,18 +417,25 @@ class TikTokProfileSearch:
             results.extend(preview_res)
             counts["preview"] = len(preview_res)
 
-        # 2) Fallback to search HTML page only if we still have nothing
-        if not results and len(results) < limit:
-            try:
-                html = await asyncio.wait_for(
-                    self.client.get_text(_SEARCH_USER_PAGE, params={"q": handle}),
-                    timeout=2.5,
-                )
-                page_items = _parse_search_html(html, limit - len(results))
-                results.extend(page_items)
-                counts["page"] = len(page_items)
-            except Exception as exc:  # noqa: BLE001 - best effort by design
-                log.info("search.page_miss", query=handle, err=str(exc))
+        # Fallback to the search HTML page only if we still have nothing (and
+        # the page source itself is not parked by the breaker).
+        if not results:
+            if self._breaker.is_open("search_page"):
+                counts["skipped"] += 1
+            else:
+                try:
+                    html = await asyncio.wait_for(
+                        self.client.get_text_once(_SEARCH_USER_PAGE, params={"q": handle}),
+                        timeout=2.5,
+                    )
+                    page_items = _parse_search_html(html, limit)
+                    if page_items:
+                        self._breaker.record_success("search_page")
+                    results.extend(page_items)
+                    counts["page"] = len(page_items)
+                except Exception as exc:  # noqa: BLE001 - best effort by design
+                    self._breaker.record_failure("search_page")
+                    log.info("search.page_miss", query=handle, err=str(exc))
 
         # De-dupe (case-insensitively) and cap.
         seen: set[str] = set()
@@ -409,11 +458,17 @@ class TikTokProfileSearch:
             return None
 
         suggestion: ProfileSuggestion | None = None
-        try:
-            html = await self.client.get_text(_PROFILE_PAGE.format(username=handle))
-            suggestion = _parse_profile_html(html)
-        except Exception as exc:  # noqa: BLE001
-            log.info("search.profile_miss", username=handle, err=str(exc))
+        if self._breaker.is_open("profile_page"):
+            log.debug("search.profile_page_skipped", username=handle)
+        else:
+            try:
+                html = await self.client.get_text_once(_PROFILE_PAGE.format(username=handle))
+                suggestion = _parse_profile_html(html)
+                if suggestion is not None:
+                    self._breaker.record_success("profile_page")
+            except Exception as exc:  # noqa: BLE001
+                self._breaker.record_failure("profile_page")
+                log.info("search.profile_miss", username=handle, err=str(exc))
 
         # Fall back to the app-live endpoint: it still gives us a nickname,
         # avatar and room id even when the profile HTML is behind a captcha.
@@ -422,18 +477,23 @@ class TikTokProfileSearch:
         return suggestion
 
     async def _from_api_live(self, handle: str) -> ProfileSuggestion | None:
+        if self._breaker.is_open("api_live"):
+            log.debug("search.api_live_skipped", username=handle)
+            return None
         try:
-            payload = await self.client.get_json(
+            payload = await self.client.get_json_once(
                 _API_LIVE_ROOM,
                 params={"aid": "1988", "sourceType": "54", "uniqueId": handle},
             )
         except Exception as exc:  # noqa: BLE001
+            self._breaker.record_failure("api_live")
             log.info("search.api_live_miss", username=handle, err=str(exc))
             return None
         data = (payload.get("data") or {}) if isinstance(payload, dict) else {}
         user = data.get("user") or {}
         if not user:
             return None
+        self._breaker.record_success("api_live")
         return _suggestion(
             username=str(user.get("uniqueId") or handle),
             display_name=user.get("nickname"),

@@ -94,6 +94,17 @@ class BaseAdapter:
     async def check_live(self, target: ResolvedTarget) -> LiveStatus:  # pragma: no cover
         raise NotImplementedError
 
+    async def check_live_fast(self, target: ResolvedTarget) -> LiveStatus:
+        """Cheaper, best-effort live check for typeahead search results.
+
+        The default is simply the full check; adapters whose full check is
+        expensive (multi-request scraping chains) override this with a
+        JSON-only variant. Used only to reorder/dress search suggestions —
+        never for recording decisions — so inconclusive answers may report
+        ``is_live=False``.
+        """
+        return await self.check_live(target)
+
     async def get_stream_renditions(self, target: ResolvedTarget) -> list[StreamRendition]:  # pragma: no cover
         raise NotImplementedError
 
