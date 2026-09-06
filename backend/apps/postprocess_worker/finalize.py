@@ -629,6 +629,44 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
         # day la TAM DUNG, khong phai mot lan thu that bai — khong tang attempt,
         # khong danh dau failed. Nha lease va lich thu lai; sau khi nut lu cat,
         # luot thu tiep se upload phan con thieu (idempotent retry) nhu binh thuong.
+        #
+        # Tran cua viec pause vo han: mot session o trang thai "finalizing"
+        # giu target qua partial unique index — poller se KHONG mo session moi
+        # cho target do. Neu flood keo dai qua lau (session da ket thuc ghi tu
+        # nhieu gio), tu bo session de nha target; cac segment da tren storage
+        # con lai do reconcile co co hoi do lai tu scratch.
+        async with session_scope() as session:
+            rec_row = await session.get(RecordingSession, session_id)
+            ended_at = rec_row.ended_at if rec_row is not None else None
+        finalizing_for_hours = (
+            (datetime.now(UTC) - ended_at.replace(tzinfo=UTC)).total_seconds() / 3600.0
+            if ended_at is not None
+            else 0.0
+        )
+        give_up_hours = float(
+            getattr(settings, "finalize_max_finalizing_hours", 12.0)
+        )
+        if finalizing_for_hours >= give_up_hours:
+            log.error(
+                "finalize.flood_wait_give_up",
+                session_id=str(session_id),
+                finalizing_for_hours=round(finalizing_for_hours, 1),
+                retry_after=int(exc.retry_after),
+            )
+            await fail_session(
+                session_id,
+                f"telegram flood wait exceeded {give_up_hours:.0f}h finalize window;"
+                " partial segments already on storage, target released for new sessions",
+            )
+            recordings_finished_total.labels(
+                platform=platform_code, result="failed"
+            ).inc()
+            await dispatch_event(
+                EventType.RECORDING_FAILED.value,
+                target_id,
+                {"session_id": str(session_id), "error": "telegram flood wait finalize timeout"},
+            )
+            return
         log.warning(
             "finalize.flood_wait_paused",
             session_id=str(session_id),

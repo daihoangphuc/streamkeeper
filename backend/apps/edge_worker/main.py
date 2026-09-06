@@ -7,6 +7,7 @@ and reports realtime heartbeat telemetry & progress.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import platform
 import shutil
@@ -77,6 +78,227 @@ EDGE_HLS_SEGMENT_SECONDS = _edge_hls_segment_seconds()
 # duong fallback, va khong the tat rieng tren tung node.
 RESOLVER_URL = os.environ.get("TIKTOK_WORKER_RESOLVER_URL", "").strip()
 
+# Telegram flood wait tra ve retry_after co the dai hang gio (429 tu Bot API).
+# Edge worker phai NGHI upload dung nhip Telegram chi dinh trong khi ffmpeg van
+# ghi tiep: segment tich tren scratch va duoc flush lai khi nut lu het. Bam
+# upload ngay khi dang bi limit chi lang phi bang thong va keo dai gioi han.
+_FLOOD_MAX_RESPECT_SECONDS = 3600.0
+_FLOOD_DEFAULT_PAUSE_SECONDS = 300.0
+_RETAINED_MAX_AGE_SECONDS = 24 * 3600.0
+
+
+async def _post_segment(
+    client: httpx.AsyncClient, session_id: str, seg_path: str, seg_filename: str
+) -> tuple[str, float]:
+    """Upload 1 segment ve master. Tra ``(outcome, retry_after)``.
+
+    outcome: ``"ok"`` | ``"flood"`` | ``"fail"``. ``"flood"`` kem theo
+    retry_after (giay) do master chi dinh tu loi TelegramFloodWaitError —
+    caller phai nghi dung nhip do thay vi gui lai: moi lan 429 ma day lai body
+    la mot lan upload that vat va co the keo dai them gioi han tai khoan bot.
+    """
+    try:
+        with open(seg_path, "rb") as fh:
+            res = await client.post(
+                "/api/v1/nodes/upload-segment",
+                data={"session_id": session_id, "filename": seg_filename},
+                files={"file": (seg_filename, fh, "video/mp2t")},
+                timeout=60.0,
+            )
+    except Exception:
+        return "fail", 0.0
+    if res.status_code == 200:
+        return "ok", 0.0
+    if res.status_code == 429:
+        retry_after = 0.0
+        try:
+            detail = res.json().get("detail") or {}
+            if isinstance(detail, dict):
+                retry_after = float(detail.get("retry_after") or 0.0)
+        except Exception:
+            pass
+        if retry_after <= 0:
+            # Master chua nang cap (tra 429 kieu khac) hoac body khong doc duoc:
+            # nghi mac dinh 5 phut thay vi bam lien tuc.
+            retry_after = _FLOOD_DEFAULT_PAUSE_SECONDS
+        return "flood", retry_after
+    return "fail", 0.0
+
+
+def _write_retained_marker(
+    sdir: str,
+    session_id: str,
+    node_name: str,
+    *,
+    uploaded: dict[str, int],
+    duration_seconds: int,
+    thumbnail_key: str | None,
+    reason: str,
+) -> None:
+    """Ghi marker ``retained.json`` cho mot thu muc footage giu lai tren node.
+
+    Sweeper doc marker nay de flush lai session khi Telegram thoat flood:
+    upload cac segment chua xong, upload manifest, roi goi finish-job
+    "finished" de tao RecordingFile. ``segments`` la {ten_file: size} cua
+    NHUNG segment DA upload thanh cong (file da bi unlink khoi scratch) —
+    giu size de cong don file_size_bytes chinh xac thay vi do lai.
+    """
+    marker = {
+        "session_id": str(session_id),
+        "node_name": node_name,
+        "reason": reason,
+        "created_at": time.time(),
+        "duration_seconds": int(duration_seconds),
+        "thumbnail_key": thumbnail_key,
+        "manifest_uploaded": False,
+        "segments": dict(uploaded or {}),
+    }
+    tmp = os.path.join(sdir, "retained.json.tmp")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(marker, fh)
+    os.replace(tmp, os.path.join(sdir, "retained.json"))
+
+
+def _load_retained_marker(sdir: str) -> dict[str, Any] | None:
+    path = os.path.join(sdir, "retained.json")
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            marker = json.load(fh)
+        if not isinstance(marker, dict) or not marker.get("session_id"):
+            return None
+        uuid.UUID(str(marker["session_id"]))
+        return marker
+    except Exception:  # noqa: BLE001 - marker hong thi bo qua, khong chams job khac
+        return None
+
+
+async def _flush_retained_dir(
+    client: httpx.AsyncClient, node_name: str, sdir: str
+) -> tuple[bool, float]:
+    """Thu hoan tat mot session retained: upload phan con thiet + finish-job.
+
+    Tra ``(done, retry_after)``. ``done=True`` nghia da finish-job thanh cong
+    (caller goi rmtree); ``done=False`` kem theo so giay nen thu lai neu la
+    flood (0.0 = loi khac, thu lai chu ky sau).
+    """
+    marker = _load_retained_marker(sdir)
+    if marker is None:
+        return False, 0.0
+    session_id = str(marker["session_id"])
+    segments_done: dict[str, int] = dict(marker.get("segments") or {})
+
+    local_segs = sorted(f for f in os.listdir(sdir) if f.endswith(".ts")) if os.path.isdir(sdir) else []
+    for seg in local_segs:
+        if seg in segments_done:
+            continue
+        seg_path = os.path.join(sdir, seg)
+        try:
+            seg_size = os.path.getsize(seg_path)
+        except OSError:
+            continue
+        outcome, retry_after = await _post_segment(client, session_id, seg_path, seg)
+        if outcome == "ok":
+            segments_done[seg] = seg_size
+            try:
+                os.unlink(seg_path)
+            except OSError:
+                pass
+            marker["segments"] = segments_done
+            _write_retained_marker(
+                sdir, session_id, node_name,
+                uploaded=segments_done,
+                duration_seconds=int(marker.get("duration_seconds") or 0),
+                thumbnail_key=marker.get("thumbnail_key"),
+                reason=str(marker.get("reason") or "telegram flood wait"),
+            )
+        elif outcome == "flood":
+            return False, retry_after
+        # "fail": de chu ky sau thu lai, khong ghi de marker
+
+    # segments_done gom ca segment DA upload tu truoc (file khong con tren
+    # dia), nen dieu kien dung la: khong con segment nao tren dia nam ngoai
+    # danh sach da upload.
+    if any(seg not in segments_done for seg in local_segs):
+        return False, 0.0
+
+    # Moi segment tren dia da upload xong — day manifest cuoi cung, ro rang
+    # index.m3u8 phai di sau cung (chinh la diem kien lam ban ghi "ton tai").
+    playlist = os.path.join(sdir, "index.m3u8")
+    if not marker.get("manifest_uploaded"):
+        if not os.path.isfile(playlist):
+            # Khong co manifest tren dia VA chua tung upload duoc: khong cach
+            # nao bien segment thanh ban ghi duoc. Chot failed ro rang thay vi
+            # giu marker cho sweeper thu mai mai; segment da tren Telegram van
+            # con row TelegramObject de trace thu cong neu can.
+            log.error("retained_manifest_missing", session_id=session_id)
+            try:
+                await client.post(
+                    "/api/v1/nodes/finish-job",
+                    json={
+                        "session_id": session_id,
+                        "node_name": node_name,
+                        "status": "failed",
+                        "error_message": "retained flush aborted: index.m3u8 missing on node scratch",
+                    },
+                    timeout=30.0,
+                )
+            except Exception:
+                pass
+            return True, 0.0
+        try:
+            with open(playlist, "r", encoding="utf-8") as fh:
+                manifest_content = fh.read()
+            res = await client.post(
+                "/api/v1/nodes/upload-manifest",
+                data={"session_id": session_id, "manifest_content": manifest_content},
+                timeout=30.0,
+            )
+        except Exception:
+            return False, 0.0
+        if res.status_code == 429:
+            try:
+                detail = res.json().get("detail") or {}
+                retry_after = float(detail.get("retry_after") or 0.0) if isinstance(detail, dict) else 0.0
+            except Exception:
+                retry_after = 0.0
+            return False, retry_after
+        if res.status_code != 200:
+            return False, 0.0
+        marker["manifest_uploaded"] = True
+
+    total_bytes = sum(segments_done.values())
+    try:
+        res = await client.post(
+            "/api/v1/nodes/finish-job",
+            json={
+                "session_id": session_id,
+                "node_name": node_name,
+                "status": "finished",
+                "file_size_bytes": total_bytes,
+                "duration_seconds": int(marker.get("duration_seconds") or 0),
+                "storage_key": f"{session_id}/index.m3u8",
+                "thumbnail_key": marker.get("thumbnail_key"),
+                "format": "hls",
+                "segment_count": len(segments_done),
+            },
+            timeout=30.0,
+        )
+    except Exception:
+        return False, 0.0
+    if res.status_code == 429:
+        try:
+            detail = res.json().get("detail") or {}
+            retry_after = float(detail.get("retry_after") or 0.0) if isinstance(detail, dict) else 0.0
+        except Exception:
+            retry_after = 0.0
+        return False, retry_after
+    if res.status_code == 200:
+        log.info("retained_session_flushed", session_id=session_id, segments=len(segments_done), size_bytes=total_bytes)
+        return True, 0.0
+    return False, 0.0
+
 
 class EdgeWorkerNode:
     def __init__(self) -> None:
@@ -88,6 +310,9 @@ class EdgeWorkerNode:
         self.active_jobs: dict[str, asyncio.Task] = {}
         self.is_running = True
         self._client: httpx.AsyncClient | None = None
+        # Cua so flood wait dung chung cho sweeper (monotonic), goi boi cac
+        # job ghi hinh khi chung cham 429 tu master.
+        self._sweeper_flood_until = 0.0
 
         os.makedirs(SCRATCH_DIR, exist_ok=True)
 
@@ -759,8 +984,14 @@ class EdgeWorkerNode:
             # 4. Supervise FFmpeg, stream segments in Realtime, and monitor stop requests
             recorded_seconds = 4
             uploaded_segments: set[str] = set()
+            # name -> size cua tung segment DA upload: sweeper can de cong don
+            # file_size_bytes khi flush phan retained sau nay.
+            uploaded_sizes: dict[str, int] = {}
             thumbnail_key = None
             total_bytes = 0
+            # Monotonic timestamp: den thoi diem nay moi duoc thu upload lai.
+            # 0 = khong co flood; khi Telegram tra 429 thi duoc push tuong lai.
+            flood_until = 0.0
             # Watchdog: ffmpeg co the ket reconnect vao mot URL da chet (404/TLS)
             # mai mai ma khong sinh segment nao — truoc day job do giu slot vinh
             # vien. Khong co segment moi trong 90s thi tat proc de session ket
@@ -769,9 +1000,13 @@ class EdgeWorkerNode:
             last_seg_progress = time.monotonic()
 
             async def _upload_seg(seg_filename: str) -> bool:
-                nonlocal total_bytes, thumbnail_key
+                nonlocal total_bytes, thumbnail_key, flood_until
                 seg_file = os.path.join(sdir, seg_filename)
                 if not os.path.exists(seg_file):
+                    return False
+                # Dang trong cua so flood wait: khong gui bat cu gi, cho ffmpeg
+                # ghi tiep. Segment con tren dia se duoc don o chu ky sau.
+                if time.monotonic() < flood_until:
                     return False
                 seg_size = os.path.getsize(seg_file)
                 try:
@@ -800,21 +1035,27 @@ class EdgeWorkerNode:
                             log.warning("thumbnail_error", error=str(t_err))
 
                     # Upload .ts segment to Master Telegram Storage
-                    with open(seg_file, "rb") as fh:
-                        res = await client.post(
-                            "/api/v1/nodes/upload-segment",
-                            data={"session_id": session_id, "filename": seg_filename},
-                            files={"file": (seg_filename, fh, "video/mp2t")},
-                            timeout=60.0,
+                    outcome, retry_after = await _post_segment(client, session_id, seg_file, seg_filename)
+                    if outcome == "ok":
+                        uploaded_segments.add(seg_filename)
+                        uploaded_sizes[seg_filename] = seg_size
+                        total_bytes += seg_size
+                        try:
+                            os.unlink(seg_file)
+                        except OSError:
+                            pass
+                        return True
+                    if outcome == "flood":
+                        pause = min(retry_after, _FLOOD_MAX_RESPECT_SECONDS)
+                        flood_until = time.monotonic() + pause
+                        log.warning(
+                            "upload_paused_flood_wait",
+                            session_id=session_id,
+                            seg=seg_filename,
+                            pause_seconds=round(pause, 1),
                         )
-                        if res.status_code == 200:
-                            uploaded_segments.add(seg_filename)
-                            total_bytes += seg_size
-                            try:
-                                os.unlink(seg_file)
-                            except OSError:
-                                pass
-                            return True
+                    else:
+                        log.warning("realtime_upload_segment_error", seg=seg_filename)
                 except Exception as up_err:
                     log.warning("realtime_upload_segment_error", seg=seg_filename, error=str(up_err))
                 return False
@@ -898,7 +1139,46 @@ class EdgeWorkerNode:
                     log.warning("upload_manifest_error", error=str(man_exc))
 
             # 7. Finish recording session: GUARD AGAINST 0 BYTES / EMPTY CAPTURE
+            local_segs = sorted(f for f in os.listdir(sdir) if f.endswith(".ts")) if os.path.isdir(sdir) else []
             if len(uploaded_segments) == 0 or total_bytes == 0:
+                if local_segs:
+                    # FFmpeg DA ghi duoc du lieu nhung chong upload dang do
+                    # Telegram flood wait. Xoa scratch tai day la MAT SACH
+                    # footage vinh vien — truoc day session failed 0 bytes va
+                    # rmtree bien ca buong ghi thanh khoi. Giu nguyen thu muc +
+                    # ghi marker: sweeper se flush lai khi Telegram thoat
+                    # flood, sau do goi finish-job "finished" de tao RecordingFile.
+                    _write_retained_marker(
+                        sdir,
+                        session_id,
+                        self.node_name,
+                        uploaded=dict(uploaded_sizes),
+                        duration_seconds=recorded_seconds,
+                        thumbnail_key=thumbnail_key,
+                        reason="telegram flood wait",
+                    )
+                    log.warning(
+                        "recording_footage_retained",
+                        session_id=session_id,
+                        segments=len(local_segs),
+                        bytes=sum(os.path.getsize(os.path.join(sdir, f)) for f in local_segs),
+                    )
+                    try:
+                        await client.post(
+                            "/api/v1/nodes/finish-job",
+                            json={
+                                "session_id": session_id,
+                                "node_name": self.node_name,
+                                "status": "failed",
+                                "error_message": (
+                                    f"telegram flood wait: {len(local_segs)} segments retained on"
+                                    " node scratch, will be uploaded automatically"
+                                ),
+                            },
+                        )
+                    except Exception as f_err:
+                        log.warning("finish_job_report_failed", session_id=session_id, error=str(f_err))
+                    return
                 log.warning("recording_produced_zero_bytes", session_id=session_id)
                 await client.post(
                     "/api/v1/nodes/finish-job",
@@ -944,20 +1224,24 @@ class EdgeWorkerNode:
                         pass
 
             async def _cleanup_and_finish() -> None:
+                nonlocal flood_until
                 remaining_segs = sorted([f for f in os.listdir(sdir) if f.endswith(".ts")]) if os.path.exists(sdir) else []
                 for seg in remaining_segs:
                     if 'uploaded_segments' in locals() and seg not in uploaded_segments:
-                        try:
-                            with open(os.path.join(sdir, seg), "rb") as fh:
-                                await client.post(
-                                    "/api/v1/nodes/upload-segment",
-                                    data={"session_id": session_id, "filename": seg},
-                                    files={"file": (seg, fh, "video/mp2t")},
-                                    timeout=30.0,
-                                )
+                        seg_path = os.path.join(sdir, seg)
+                        if time.monotonic() < flood_until:
+                            break  # dang flood: phan con lai de sweeper don
+                        outcome, retry_after = await _post_segment(client, session_id, seg_path, seg)
+                        if outcome == "ok":
                             uploaded_segments.add(seg)
-                        except Exception:
-                            pass
+                            uploaded_sizes[seg] = os.path.getsize(seg_path)
+                            try:
+                                os.unlink(seg_path)
+                            except OSError:
+                                pass
+                        elif outcome == "flood":
+                            flood_until = time.monotonic() + min(retry_after, _FLOOD_MAX_RESPECT_SECONDS)
+                            break
 
                 if os.path.exists(out_m3u8):
                     try:
@@ -991,6 +1275,27 @@ class EdgeWorkerNode:
                     )
                 except Exception as f_err:
                     log.warning("finish_job_report_failed", session_id=session_id, error=str(f_err))
+                # Dang flood va ffmpeg da ghi duoc segment: giu nguyen scratch
+                # (marker cho sweeper) thay vi rmtree mat sach footage.
+                local_segs_now = (
+                    sorted(f for f in os.listdir(sdir) if f.endswith(".ts"))
+                    if os.path.exists(sdir)
+                    else []
+                )
+                if not has_data and local_segs_now and time.monotonic() < flood_until:
+                    _write_retained_marker(
+                        sdir,
+                        session_id,
+                        self.node_name,
+                        uploaded=dict(uploaded_sizes) if 'uploaded_sizes' in locals() else {},
+                        duration_seconds=recorded_seconds if 'recorded_seconds' in locals() else 0,
+                        thumbnail_key=thumbnail_key if 'thumbnail_key' in locals() else None,
+                        reason="telegram flood wait (cancelled)",
+                    )
+                    log.warning(
+                        "recording_footage_retained", session_id=session_id, segments=len(local_segs_now)
+                    )
+                    return
                 shutil.rmtree(sdir, ignore_errors=True)
 
             try:
@@ -1014,6 +1319,79 @@ class EdgeWorkerNode:
                 )
             except Exception:
                 pass
+            # Duong loi chung khong biet dang flood hay khong: neu van con
+            # cua so flood va co segment tren dia thi giu lai cho sweeper,
+            # nguoc lai don sach de scratch khong tich rac vo chu.
+            try:
+                local_segs_err = (
+                    sorted(f for f in os.listdir(sdir) if f.endswith(".ts"))
+                    if os.path.isdir(sdir)
+                    else []
+                )
+                if local_segs_err and time.monotonic() < flood_until:
+                    _write_retained_marker(
+                        sdir,
+                        session_id,
+                        self.node_name,
+                        uploaded=dict(uploaded_sizes),
+                        duration_seconds=recorded_seconds,
+                        thumbnail_key=thumbnail_key,
+                        reason="telegram flood wait (job error)",
+                    )
+                else:
+                    shutil.rmtree(sdir, ignore_errors=True)
+            except Exception:  # noqa: BLE001
+                pass
+
+    async def retained_sweeper_loop(self) -> None:
+        """Don lai cac session bi giu lai tren scratch khi Telegram flood wait.
+
+        Muc dich: khong mat footage. Khi flood ket thuc, moi thu muc co
+        ``retained.json`` duoc upload phan con thiet roi finish-job "finished"
+        (RecordingFile duoc tao tre hon kha nang cao — UI se hien ban ghi sau
+        khi flush xong). Thu muc qua 24h van khong flush duoc bi lua bo de
+        dia khong tran, kem log DE LOI nho.
+        """
+        while self.is_running:
+            await asyncio.sleep(120.0)
+            if time.monotonic() < self._sweeper_flood_until:
+                continue
+            try:
+                entries = await asyncio.to_thread(os.listdir, SCRATCH_DIR)
+            except OSError:
+                continue
+            for name in entries:
+                sdir = os.path.join(SCRATCH_DIR, name)
+                marker = _load_retained_marker(sdir) if os.path.isdir(sdir) else None
+                if marker is None:
+                    continue
+                try:
+                    age = time.time() - float(marker.get("created_at") or 0.0)
+                except (TypeError, ValueError):
+                    age = 0.0
+                if age > _RETAINED_MAX_AGE_SECONDS:
+                    log.error(
+                        "retained_session_abandoned",
+                        session_id=str(marker.get("session_id")),
+                        age_hours=round(age / 3600.0, 1),
+                        reason="older than 24h without successful flush; disk reclaim",
+                    )
+                    shutil.rmtree(sdir, ignore_errors=True)
+                    continue
+                done, retry_after = await _flush_retained_dir(
+                    self._get_client(), self.node_name, sdir
+                )
+                if done:
+                    await asyncio.to_thread(shutil.rmtree, sdir, True)
+                elif retry_after > 0:
+                    pause = min(retry_after, _FLOOD_MAX_RESPECT_SECONDS)
+                    self._sweeper_flood_until = time.monotonic() + pause
+                    log.warning(
+                        "retained_flush_paused_flood",
+                        session_id=str(marker.get("session_id")),
+                        pause_seconds=round(pause, 1),
+                    )
+                    break  # dang flood: dung quet, doi chu ky sau
 
     async def run(self) -> None:
         log.info("starting_edge_worker_daemon", node=self.node_name, region=self.region, master=self.master_url)
@@ -1028,16 +1406,18 @@ class EdgeWorkerNode:
         # 2. Run background loops
         heartbeat_task = asyncio.create_task(self.heartbeat_loop())
         claim_task = asyncio.create_task(self.claim_and_run_loop())
+        sweeper_task = asyncio.create_task(self.retained_sweeper_loop())
 
         try:
-            await asyncio.gather(heartbeat_task, claim_task)
+            await asyncio.gather(heartbeat_task, claim_task, sweeper_task)
         except asyncio.CancelledError:
             log.info("edge_worker_shutting_down")
         finally:
             # Cancel polling loops first
             heartbeat_task.cancel()
             claim_task.cancel()
-            await asyncio.gather(heartbeat_task, claim_task, return_exceptions=True)
+            sweeper_task.cancel()
+            await asyncio.gather(heartbeat_task, claim_task, sweeper_task, return_exceptions=True)
 
             # Allow all active recording and export jobs to finalize and report before closing client
             if self.active_jobs:

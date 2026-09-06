@@ -254,6 +254,17 @@ class TelegramClient:
                         retry_after=retry_after,
                         attempt=attempt,
                     )
+                    # Flood wait dai (con > mot chu ky nghi cua retry loop) la
+                    # gioi han cap TAI KHOAN: ngu 60s roi gui lai ca file chi
+                    # de nhan them 429 — voi retry_after hang nghin giay thi
+                    # 5 lan thu = 5 lan upload That vat + 5 phut treo moi cuoc
+                    # goi, trong khi ket qua khong doi. Dam lai ngay cho caller
+                    # (finalize pause, API tra 429 cho edge) quyet dinh nghi.
+                    if retry_after > 60.0:
+                        raise TelegramFloodWaitError(
+                            f"sendDocument flood-limited (retry_after={retry_after:.0f}s)",
+                            retry_after=retry_after,
+                        )
                     await asyncio.sleep(min(retry_after, 60.0))
                     last_exc = RuntimeError(f"429 rate limited (retry_after={retry_after})")
                     continue

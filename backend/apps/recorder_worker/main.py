@@ -26,6 +26,7 @@ from packages.core.metrics import (
 from packages.core.settings import get_settings
 from packages.db.models import Platform, RecordingFile, RecordingSession, Target, WorkerNode
 from packages.db.session import session_scope
+from packages.storage.telegram_client import TelegramFloodWaitError
 
 WORKER_ID = os.environ.get("WORKER_ID") or f"recorder-{uuid.uuid4().hex[:8]}"
 log = get_logger("recorder")
@@ -273,6 +274,18 @@ async def _stream_upload_loop(settings, sdir: str, base: str, session_id) -> Non
                         pass
         except asyncio.CancelledError:
             raise
+        except TelegramFloodWaitError as exc:
+            # Bot dang bi flood-limit: bam lai sau 5s chi lam keo dai gioi han
+            # cua Telegram (moi lan 429 la mot lan poke them). Nghi dung nhip
+            # Telegram chi dinh (tron 1h) roi thu lai; segment van nguyen tren
+            # scratch va reconcile/finalize se don phan con lai.
+            pause = min(float(exc.retry_after or 0.0) or 300.0, 3600.0)
+            log.warning(
+                "stream_upload.flood_paused",
+                session_id=str(session_id),
+                pause_seconds=round(pause, 1),
+            )
+            await asyncio.sleep(pause)
         except Exception as exc:  # noqa: BLE001
             # Khong bao gio duoc lam gay phien ghi: finalize se don not phan con
             # lai, va telegram_reconcile_loop la luoi an toan cuoi cung.

@@ -218,6 +218,11 @@ class Settings(BaseSettings):
     # khoang nay = worker da chet giua luot thu lai -> reconcile dua lai vao
     # hang doi. Phai > finalize_retry_delay_seconds.
     finalize_retry_stale_seconds: float = 300.0
+    # Tran cho viec pause vo han khi Telegram flood-limit: mot session da o
+    # trang thai "finalizing" qua so gio nay (tinh tu ended_at) se bi danh dau
+    # failed de nha target — neu khong, partial unique index chan poller mo
+    # session moi cho target do suot thoi gian flood (co the hang chuc gio).
+    finalize_max_finalizing_hours: float = 12.0
     # Khoa dedup cua FinalizeQueue duoc "touch" moi lan progress duoc ghi; chi
     # tu nhien (cho phep re-enqueue) khi KHONG co hoat dong nao trong khoang nay.
     # 3600 truoc day la hang so cung: mot stream dai hon 1h bi key het han

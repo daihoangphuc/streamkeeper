@@ -23,6 +23,7 @@ from packages.core.logging import get_logger
 from packages.core.settings import get_settings
 from packages.db.models import Platform, RecordingFile, RecordingSession, Target, User, WorkerNode
 from packages.db.session import get_session
+from packages.storage.telegram_client import TelegramFloodWaitError
 
 log = get_logger("api.nodes")
 router = APIRouter(prefix="/api/v1/nodes", tags=["nodes"])
@@ -504,6 +505,19 @@ async def upload_segment(
         content_type = "video/mp2t" if filename.endswith(".ts") else "application/octet-stream"
         res = await storage.upload_file(tmp_path, storage_key, content_type=content_type)
         return {"status": "ok", "key": storage_key, "size_bytes": res.size_bytes}
+    except TelegramFloodWaitError as exc:
+        # Bot Telegram dang bi flood-limit (co the keo dai hang gio). Tra 429
+        # co retry_after de EDGE WORKER nghi upload dung nhip Telegram chi
+        # dinh thay vi doi 500 roi retry danh nhau lien tuc.
+        log.warning(
+            "upload_segment.flood_wait",
+            session_id=session_id,
+            retry_after=int(exc.retry_after),
+        )
+        raise HTTPException(
+            status_code=429,
+            detail={"status": "flood_wait", "retry_after": int(exc.retry_after)},
+        )
     finally:
         if os.path.exists(tmp_path):
             os.unlink(tmp_path)
@@ -535,6 +549,16 @@ async def upload_manifest(
     try:
         res = await storage.upload_file(tmp_path, storage_key, content_type="application/x-mpegURL")
         return {"status": "ok", "key": storage_key, "size_bytes": res.size_bytes}
+    except TelegramFloodWaitError as exc:
+        log.warning(
+            "upload_manifest.flood_wait",
+            session_id=session_id,
+            retry_after=int(exc.retry_after),
+        )
+        raise HTTPException(
+            status_code=429,
+            detail={"status": "flood_wait", "retry_after": int(exc.retry_after)},
+        )
     finally:
         if os.path.exists(tmp_path):
             os.unlink(tmp_path)
