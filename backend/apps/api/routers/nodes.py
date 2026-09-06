@@ -28,6 +28,26 @@ from packages.storage.telegram_client import TelegramFloodWaitError
 log = get_logger("api.nodes")
 router = APIRouter(prefix="/api/v1/nodes", tags=["nodes"])
 
+# Headers mac dinh cho luong pull stream tren edge node — dung chung boi
+# claim-job va refresh-stream de ca hai duong resolve ra cungmot dang payload.
+_DEFAULT_STREAM_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    "Referer": "https://www.tiktok.com/",
+}
+
+
+def _renditions_to_candidates(renditions) -> list[dict[str, Any]]:
+    """Map StreamRendition tu adapter sang payload candidate cho edge worker."""
+    out: list[dict[str, Any]] = []
+    for r in renditions:
+        out.append({
+            "quality": r.quality,
+            "protocol": getattr(r, "protocol", "flv" if ".flv" in r.url else "hls"),
+            "url": r.url,
+            "headers": r.headers or _DEFAULT_STREAM_HEADERS,
+        })
+    return out
+
 
 # Schemas
 class NodeRegisterRequest(BaseModel):
@@ -55,6 +75,11 @@ class ClaimJobRequest(BaseModel):
     node_name: str
     region: str | None = None
     available_slots: int = 1
+
+
+class RefreshStreamRequest(BaseModel):
+    node_name: str
+    session_id: str
 
 
 class ProgressReportRequest(BaseModel):
@@ -405,16 +430,7 @@ async def claim_job_for_node(
 
                 adapter = TikTokAdapter()
             renditions = await asyncio.wait_for(adapter.get_stream_renditions(resolved), timeout=6.0)
-            for r in renditions:
-                stream_candidates.append({
-                    "quality": r.quality,
-                    "protocol": getattr(r, "protocol", "flv" if ".flv" in r.url else "hls"),
-                    "url": r.url,
-                    "headers": r.headers or {
-                        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-                        "Referer": "https://www.tiktok.com/",
-                    },
-                })
+            stream_candidates = _renditions_to_candidates(renditions)
         except Exception as exc:
             log.warning("claim_job.renditions_resolve_failed", error=str(exc))
 
@@ -433,6 +449,73 @@ async def claim_job_for_node(
             "stream_url": stream_candidates[0]["url"] if stream_candidates else None,
         },
     }
+
+
+@router.post("/refresh-stream", response_model=dict[str, Any])
+async def refresh_stream_for_node(
+    req: RefreshStreamRequest,
+    _auth: None = Depends(require_node_auth),
+    db: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Cấp lại danh sách stream URL CHO MOT SESSION DANG GHI cua chinh node nay.
+
+    Edge worker dung endpoint nay de respawn ffmpeg NGOAI cung mot session khi
+    CDN ngat luong: thay vi ket thuc session (ban ghi bi vue thanh manh ~2 phut
+    + hở giua cac manh), node xin URL moi va ghi tiep voi so segment tiep tuc.
+    Tra ve kem `is_live` de node biet luong da ket thuc that su hay chi gap tran.
+    """
+    try:
+        session_uuid = uuid.UUID(req.session_id)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid session UUID")
+
+    sess_res = await db.execute(select(RecordingSession).where(RecordingSession.id == session_uuid))
+    sess = sess_res.scalar_one_or_none()
+    if not sess or sess.status not in ("claimed", "recording") or (
+        sess.worker_id and sess.worker_id != req.node_name
+    ):
+        # Session khong ton tai / khong con ghi / khong phai cua node nay:
+        # bao node dung lai thay vi cap URL cho job ma.
+        return {"candidates": [], "is_live": False}
+
+    target_res = await db.execute(select(Target).where(Target.id == sess.target_id))
+    target = target_res.scalar_one_or_none()
+    if target is None or target.platform is None:
+        return {"candidates": [], "is_live": False}
+
+    from packages.adapters.base import ResolvedTarget
+
+    resolved = ResolvedTarget(
+        platform_code=target.platform.code,
+        external_username=target.external_username,
+        external_user_id=target.external_user_id,
+        room_id=sess.room_external_id or (target.metadata_json or {}).get("room_id"),
+    )
+    from apps.api.routers.discovery import get_adapter
+
+    adapter = await get_adapter(db, target.platform)
+    if adapter is None:
+        from packages.adapters.tiktok.adapter import TikTokAdapter
+
+        adapter = TikTokAdapter()
+
+    candidates: list[dict[str, Any]] = []
+    try:
+        renditions = await asyncio.wait_for(adapter.get_stream_renditions(resolved), timeout=6.0)
+        candidates = _renditions_to_candidates(renditions)
+    except Exception as exc:
+        log.warning("refresh_stream.renditions_failed", session_id=req.session_id, error=str(exc))
+
+    is_live: bool | None = None
+    try:
+        live_status = await asyncio.wait_for(adapter.check_live(resolved), timeout=10.0)
+        is_live = bool(live_status.is_live)
+    except Exception as exc:
+        # Khong xac dinh duoc live status (TikTok block tam thoi): de None de
+        # node tu quyet dinh theo cap failed_spawns cua no.
+        log.info("refresh_stream.live_check_failed", session_id=req.session_id, err=str(exc))
+
+    return {"candidates": candidates, "is_live": is_live}
 
 
 @router.post("/report-progress", response_model=dict[str, Any])

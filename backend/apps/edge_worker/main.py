@@ -10,6 +10,7 @@ import asyncio
 import json
 import os
 import platform
+import re
 import shutil
 import signal
 import socket
@@ -85,6 +86,13 @@ RESOLVER_URL = os.environ.get("TIKTOK_WORKER_RESOLVER_URL", "").strip()
 _FLOOD_MAX_RESPECT_SECONDS = 3600.0
 _FLOOD_DEFAULT_PAUSE_SECONDS = 300.0
 _RETAINED_MAX_AGE_SECONDS = 24 * 3600.0
+
+# Ten segment HLS do ffmpeg sinh ra: seg_00000.ts ... So thu tu nay la chot
+# de respawn tiep tuc danh so (start_number) ma khong de chong ten file.
+_SEG_RE = re.compile(r"^seg_(\d{5})\.ts$")
+# Tran so lan spawn lien tiep khong sinh duoc segment nao: stream da chet that
+# (khac voi stall co phan — spawn van ra segment thi duoc respawn vo han).
+_MAX_FAILED_SPAWNS = 6
 
 
 async def _post_segment(
@@ -934,54 +942,26 @@ class EdgeWorkerNode:
                     log.warning("resolve_stream_url_error", error=str(exc))
 
             if not candidates:
-                raise RuntimeError(f"Could not resolve any live stream URL for @{username}")
+                # Khong raise: van di vao vong spawn ben duoi — refresh-stream
+                # co the cap URL sau vai giay (resolve that bai tai thoi diem
+                # claim thuong chi la tam thoi, khong phai live da ket thuc).
+                log.warning("initial_candidates_empty", session_id=session_id, target=username)
 
             # Prioritize FLV over HLS for rock-solid zero-404 ingestion
             candidates.sort(key=lambda c: 0 if c.get("protocol") == "flv" or ".flv" in c.get("url", "") else 1)
             log.info("stream_candidates_ready", session_id=session_id, count=len(candidates))
 
-            # 3. Launch FFmpeg process, trying candidates if one fails on startup
+            # 3+4. Vong spawn/supervise co RESPAWN: khi CDN ngat luong giua live
+            # (404/IO error — quan sat that: live chay ~2 phut la dut), thay vi
+            # ket thuc session (ban ghi bi vue thanh manh ngan + hở giua cac
+            # manh), edge xin master cap URL moi (refresh-stream) va spawn lai
+            # ffmpeg NGOAI CUNG session voi so segment tiep tuc; playlist
+            # append_list + discont_start nen player van phat lien mạch.
+            # Ket thuc session khi: stop_requested, master bao is_live=False,
+            # hoac _MAX_FAILED_SPAWNS lan spawn lien tiep khong ra segment.
             ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
             ref = "https://www.tiktok.com/"
             headers_str = f"User-Agent: {ua}\r\nReferer: {ref}\r\n"
-
-            for idx, cand in enumerate(candidates, start=1):
-                stream_url = cand["url"]
-                is_hls = cand.get("protocol") == "hls" or ".m3u8" in stream_url
-                cmd = [
-                    "ffmpeg", "-y", "-loglevel", "warning",
-                    "-user_agent", ua,
-                    "-referer", ref,
-                    "-headers", headers_str,
-                    "-rw_timeout", "15000000",
-                    "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "10",
-                ]
-                if not is_hls:
-                    cmd.extend(["-reconnect_at_eof", "1"])
-                cmd.extend([
-                    "-i", stream_url,
-                    "-c", "copy",
-                    "-f", "hls",
-                    "-hls_time", str(EDGE_HLS_SEGMENT_SECONDS),
-                    "-hls_list_size", "0",
-                    "-hls_segment_filename", os.path.join(sdir, "seg_%05d.ts"),
-                    out_m3u8,
-                ])
-                proc = await asyncio.create_subprocess_exec(*cmd)
-                log.info("ffmpeg_process_started", session_id=session_id, pid=proc.pid, attempt=idx, protocol=cand.get("protocol"))
-
-                # Give FFmpeg 4 seconds to probe if stream works or immediately fails (e.g. 404 Not Found)
-                await asyncio.sleep(4.0)
-                if proc.returncode is not None and proc.returncode != 0 and len([f for f in os.listdir(sdir) if f.endswith(".ts")]) == 0:
-                    log.warning("candidate_failed_early", attempt=idx, url=stream_url[:70], exit_code=proc.returncode)
-                    proc = None
-                    continue
-                break
-
-            if proc is None or (proc.returncode is not None and len([f for f in os.listdir(sdir) if f.endswith(".ts")]) == 0):
-                raise RuntimeError(f"All {len(candidates)} stream candidates failed to produce video segments")
-
-            # 4. Supervise FFmpeg, stream segments in Realtime, and monitor stop requests
             recorded_seconds = 4
             uploaded_segments: set[str] = set()
             # name -> size cua tung segment DA upload: sweeper can de cong don
@@ -992,12 +972,38 @@ class EdgeWorkerNode:
             # Monotonic timestamp: den thoi diem nay moi duoc thu upload lai.
             # 0 = khong co flood; khi Telegram tra 429 thi duoc push tuong lai.
             flood_until = 0.0
-            # Watchdog: ffmpeg co the ket reconnect vao mot URL da chet (404/TLS)
-            # mai mai ma khong sinh segment nao — truoc day job do giu slot vinh
-            # vien. Khong co segment moi trong 90s thi tat proc de session ket
-            # thuc ro rang (poller se mo session moi neu stream con live).
-            last_seg_count = -1
-            last_seg_progress = time.monotonic()
+            failed_urls: set[str] = set()
+            known_segs: set[str] = set()
+            next_start = 0
+            failed_spawns = 0
+            respawns = 0
+            stopped = False
+            proc = None
+
+            def _disk_segs() -> list[str]:
+                try:
+                    return sorted(f for f in os.listdir(sdir) if _SEG_RE.match(f))
+                except OSError:
+                    return []
+
+            async def _refresh_candidates() -> tuple[list[dict[str, Any]] | None, bool | None]:
+                """Xin master cap lai stream URL + live status cho session dang ghi."""
+                try:
+                    res = await client.post(
+                        "/api/v1/nodes/refresh-stream",
+                        json={"node_name": self.node_name, "session_id": session_id},
+                        timeout=20.0,
+                    )
+                except Exception as exc:
+                    log.warning("refresh_stream_error", session_id=session_id, error=str(exc))
+                    return None, None
+                if res.status_code != 200:
+                    log.warning("refresh_stream_rejected", session_id=session_id, status=res.status_code)
+                    return None, None
+                data = res.json()
+                cands = [c for c in (data.get("candidates") or []) if isinstance(c, dict) and c.get("url")]
+                live = data.get("is_live")
+                return cands, (bool(live) if live is not None else None)
 
             async def _upload_seg(seg_filename: str) -> bool:
                 nonlocal total_bytes, thumbnail_key, flood_until
@@ -1060,64 +1066,169 @@ class EdgeWorkerNode:
                     log.warning("realtime_upload_segment_error", seg=seg_filename, error=str(up_err))
                 return False
 
-            while proc.returncode is None:
+            while True:
+                usable = [c for c in candidates if c["url"] not in failed_urls]
+                if not usable:
+                    refreshed, is_live_now = await _refresh_candidates()
+                    if is_live_now is False:
+                        log.info("live_ended_by_master", session_id=session_id, respawns=respawns)
+                        break
+                    if refreshed:
+                        candidates = refreshed
+                        usable = [c for c in refreshed if c["url"] not in failed_urls]
+                    if not usable:
+                        log.warning("no_usable_stream_candidates", session_id=session_id, respawns=respawns)
+                        break
+
+                cand = usable[0]
+                stream_url = cand["url"]
+                is_hls = cand.get("protocol") == "hls" or ".m3u8" in stream_url
+                seg_flags = "append_list+omit_endlist+independent_segments+temp_file"
+                if next_start > 0:
+                    # Respawn: danh dau DISCONTINUITY de player khong vo timeline
+                    seg_flags += "+discont_start"
+                cmd = [
+                    # KHONG -y: -y co the ep output playlist mo o che độ truncate
+                    # va lam mat cac segment cua cac lan spawn truoc khi dung
+                    # append_list (supervisor cua recorder master — ban da kiem
+                    # chung trong production — cung khong dung -y).
+                    "ffmpeg", "-nostdin", "-loglevel", "warning",
+                    "-user_agent", ua,
+                    "-referer", ref,
+                    "-headers", headers_str,
+                    "-rw_timeout", "15000000",
+                    "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "10",
+                ]
+                if not is_hls:
+                    cmd.extend(["-reconnect_at_eof", "1"])
+                cmd.extend([
+                    "-i", stream_url,
+                    "-c", "copy",
+                    "-f", "hls",
+                    "-hls_time", str(EDGE_HLS_SEGMENT_SECONDS),
+                    "-hls_list_size", "0",
+                    "-hls_segment_type", "mpegts",
+                    "-hls_flags", seg_flags,
+                    "-hls_start_number_source", "generic",
+                    "-start_number", str(next_start),
+                    "-hls_segment_filename", os.path.join(sdir, "seg_%05d.ts"),
+                    out_m3u8,
+                ])
+                proc = await asyncio.create_subprocess_exec(*cmd)
+                spawn_known = set(known_segs)
+                log.info(
+                    "ffmpeg_process_started",
+                    session_id=session_id,
+                    pid=proc.pid,
+                    attempt=respawns + 1,
+                    protocol=cand.get("protocol"),
+                    start_number=next_start,
+                )
+
+                # Cho FFmpeg 4 giay probe: chet som + chua co segment nao = URL chet
                 await asyncio.sleep(4.0)
-                recorded_seconds += 4
+                disk_segs = _disk_segs()
+                if proc.returncode is not None and proc.returncode != 0 and not disk_segs:
+                    log.warning("candidate_failed_early", url=stream_url[:70], exit_code=proc.returncode)
+                    failed_urls.add(stream_url)
+                    failed_spawns += 1
+                    if failed_spawns >= _MAX_FAILED_SPAWNS:
+                        log.warning("spawn_fail_cap_reached", session_id=session_id)
+                        break
+                    continue
 
-                # Get all completed segments (all except the last one currently being written by FFmpeg)
-                current_segs = sorted([f for f in os.listdir(sdir) if f.endswith(".ts")])
+                last_seg_count = len(disk_segs)
+                last_seg_progress = time.monotonic()
+                while proc.returncode is None:
+                    await asyncio.sleep(4.0)
+                    recorded_seconds += 4
 
-                # No-data watchdog: khong co segment moi trong 90s = luong chet.
-                if len(current_segs) > last_seg_count:
-                    last_seg_count = len(current_segs)
-                    last_seg_progress = time.monotonic()
-                elif time.monotonic() - last_seg_progress > 90.0:
-                    log.warning(
-                        "ffmpeg_no_data_watchdog",
-                        session_id=session_id,
-                        no_data_seconds=90.0,
-                        segments_so_far=last_seg_count,
-                    )
-                    proc.terminate()
-                    try:
-                        await asyncio.wait_for(proc.wait(), timeout=10.0)
-                    except asyncio.TimeoutError:
-                        proc.kill()
-                        await proc.wait()
-                    break
+                    disk_segs = _disk_segs()
+                    for f in disk_segs:
+                        known_segs.add(f)
+                        m = _SEG_RE.match(f)
+                        if m:
+                            next_start = max(next_start, int(m.group(1)) + 1)
 
-                if len(current_segs) > 1:
-                    completed_segs = current_segs[:-1]
-                    for seg in completed_segs:
-                        if seg not in uploaded_segments:
-                            await _upload_seg(seg)
-
-                try:
-                    prog_res = await client.post(
-                        "/api/v1/nodes/report-progress",
-                        json={
-                            "session_id": session_id,
-                            "node_name": self.node_name,
-                            "phase": "recording",
-                            "progress_done": recorded_seconds,
-                            "progress_bytes_done": total_bytes,
-                        },
-                    )
-                    # Check if user requested stop or deleted the target
-                    if prog_res.status_code in (400, 404) or prog_res.json().get("should_stop"):
-                        log.info("stop_signal_received", session_id=session_id)
+                    # No-data watchdog: khong co segment moi trong 90s = luong chet.
+                    if len(disk_segs) > last_seg_count:
+                        last_seg_count = len(disk_segs)
+                        last_seg_progress = time.monotonic()
+                    elif time.monotonic() - last_seg_progress > 90.0:
+                        log.warning(
+                            "ffmpeg_no_data_watchdog",
+                            session_id=session_id,
+                            no_data_seconds=90.0,
+                            segments_so_far=last_seg_count,
+                        )
                         proc.terminate()
-                        # Cho tien trinh tha hat ngay: khong wait thi
-                        # returncode van la None (zombie tren Linux) va phan
-                        # bao cao finish-job ben duoi doc sai trang thai.
                         try:
                             await asyncio.wait_for(proc.wait(), timeout=10.0)
                         except asyncio.TimeoutError:
                             proc.kill()
                             await proc.wait()
                         break
-                except Exception as exc:
-                    log.warning("report_progress_failed", error=str(exc))
+
+                    # Voi hls_flags temp_file, moi file .ts tren dia la HOAN CHINH
+                    # va bat bien (ffmpeg ghi .tmp roi moi rename) — upload ngay.
+                    for seg in disk_segs:
+                        if seg not in uploaded_segments:
+                            await _upload_seg(seg)
+
+                    try:
+                        prog_res = await client.post(
+                            "/api/v1/nodes/report-progress",
+                            json={
+                                "session_id": session_id,
+                                "node_name": self.node_name,
+                                "phase": "recording",
+                                "progress_done": recorded_seconds,
+                                "progress_bytes_done": total_bytes,
+                            },
+                        )
+                        # Check if user requested stop or deleted the target
+                        if prog_res.status_code in (400, 404) or prog_res.json().get("should_stop"):
+                            log.info("stop_signal_received", session_id=session_id)
+                            stopped = True
+                            proc.terminate()
+                            # Cho tien trinh tha hat ngay: khong wait thi
+                            # returncode van la None (zombie tren Linux) va phan
+                            # bao cao finish-job ben duoi doc sai trang thai.
+                            try:
+                                await asyncio.wait_for(proc.wait(), timeout=10.0)
+                            except asyncio.TimeoutError:
+                                proc.kill()
+                                await proc.wait()
+                            break
+                    except Exception as exc:
+                        log.warning("report_progress_failed", error=str(exc))
+
+                # Spawn vua roi co sinh duoc segment moi khong?
+                new_count = len(known_segs - spawn_known)
+                if new_count > 0:
+                    failed_spawns = 0
+                else:
+                    failed_spawns += 1
+                    failed_urls.add(stream_url)
+                if stopped:
+                    break
+                if failed_spawns >= _MAX_FAILED_SPAWNS:
+                    log.warning(
+                        "spawn_fail_cap_reached",
+                        session_id=session_id,
+                        failed_spawns=failed_spawns,
+                    )
+                    break
+
+                # Respawn: cap lai URL tu master (dong thoi biet live con khong)
+                respawns += 1
+                refreshed, is_live_now = await _refresh_candidates()
+                if is_live_now is False:
+                    log.info("live_ended_by_master", session_id=session_id, respawns=respawns)
+                    break
+                if refreshed:
+                    candidates = refreshed
+                await asyncio.sleep(3.0)
 
             # 5. FFmpeg finished - flush all remaining segments
             remaining_segs = sorted([f for f in os.listdir(sdir) if f.endswith(".ts")])
