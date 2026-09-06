@@ -144,6 +144,61 @@ async def test_adapter_failure_degrades_to_empty_list(monkeypatch) -> None:
 
     assert res.results == []
     assert res.supported is True
+    # The UI must be able to tell "search failed" apart from "no such user".
+    assert res.degraded is True
+
+
+@pytest.mark.asyncio
+async def test_adapter_failure_is_not_cached(monkeypatch) -> None:
+    """A failed search must not poison the cache: the same query immediately
+    after must reach the adapter again (cached=False), never the stored empty
+    answer — otherwise one transient failure reads as "user does not exist"
+    for the whole TTL."""
+    await _setup_db()
+    code, user_id = await _seed()
+
+    from packages.adapters.dummy.adapter import DummyAdapter
+
+    async def boom(self, query, limit=8):
+        raise RuntimeError("platform on fire")
+
+    monkeypatch.setattr(DummyAdapter, "search_profiles", boom)
+
+    async with session_scope() as session:
+        user = await _user(session, user_id)
+        first = await discovery.search_profiles(DummyRequest(), "erin", code, None, session, user)
+        second = await discovery.search_profiles(DummyRequest(), "erin", code, None, session, user)
+
+    assert first.cached is False and first.degraded is True
+    assert second.cached is False and second.degraded is True
+
+
+@pytest.mark.asyncio
+async def test_empty_successful_search_is_not_cached(monkeypatch) -> None:
+    """An upstream that answers 200 with an empty payload (soft-block) looks
+    like a successful search returning []; that must not be cached either, or
+    the query stays pinned empty for the whole TTL."""
+    await _setup_db()
+    code, user_id = await _seed()
+
+    from packages.adapters.dummy.adapter import DummyAdapter
+
+    async def empty(self, query, limit=8):
+        return []
+
+    monkeypatch.setattr(DummyAdapter, "search_profiles", empty)
+
+    async with session_scope() as session:
+        user = await _user(session, user_id)
+        first = await discovery.search_profiles(
+            DummyRequest(), "norris", code, None, session, user
+        )
+        second = await discovery.search_profiles(
+            DummyRequest(), "norris", code, None, session, user
+        )
+
+    assert first.results == [] and first.degraded is False
+    assert second.cached is False
 
 
 # --- HTML search-page parsing (fallback that restores substring search) ------

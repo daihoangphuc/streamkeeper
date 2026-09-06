@@ -240,8 +240,10 @@ async def search_profiles(
             )
         )
         _inflight[key] = task
+    search_ok = False
     try:
         results = await asyncio.shield(task)
+        search_ok = True
     except (TimeoutError, asyncio.TimeoutError):
         log.info("discovery.timeout", platform=platform, query=query)
         results = []
@@ -315,5 +317,13 @@ async def search_profiles(
     )
     results = results[:max_results]
 
-    _cache_put(key, results)
-    return ProfileSearchOut(query=query, platform=platform, supported=True, results=results)
+    # Only healthy, non-empty answers are cached. An empty answer from a failed
+    # or timed-out search — or from an upstream that answered 200 with no data —
+    # is transient; caching it for the full TTL turns "search is broken right
+    # now" into "this user does not exist". Re-running the search is cheap and
+    # identical concurrent queries are already collapsed by _inflight.
+    if search_ok and results:
+        _cache_put(key, results)
+    return ProfileSearchOut(
+        query=query, platform=platform, supported=True, degraded=not search_ok, results=results
+    )

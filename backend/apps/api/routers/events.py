@@ -82,8 +82,7 @@ async def _authenticate_ticket(uid: str, exp: str, sig: str) -> User | None:
         return await session.get(User, ticket_user)
 
 
-@router.api_route("/ticket", methods=["GET", "POST"], response_model=EventsTicketOut)
-async def create_event_ticket(user: User = Depends(get_current_user)):
+async def _mint_event_ticket(user: User):
     """Mint ticket ngan han cho EventSource (khong the gui Authorization header).
 
     URL tra ve da chua uid+exp+sig san sang cho EventSource. TTL ngan: ticket
@@ -96,6 +95,19 @@ async def create_event_ticket(user: User = Depends(get_current_user)):
         "url": f"/api/v1/events/stream?uid={user.id}&exp={exp}&sig={sig}",
         "expires_at": exp,
     }
+
+
+# Hai method phai la hai route rieng: mot api_route(methods=[...]) duy nhat
+# khong co operation_id thi FastAPI sinh trung operation ID cho ca hai,
+# lam vo openapi codegen ben frontend.
+@router.get("/ticket", response_model=EventsTicketOut)
+async def get_event_ticket(user: User = Depends(get_current_user)):
+    return await _mint_event_ticket(user)
+
+
+@router.post("/ticket", response_model=EventsTicketOut)
+async def create_event_ticket(user: User = Depends(get_current_user)):
+    return await _mint_event_ticket(user)
 
 
 async def _snapshot(user_id: UUID):

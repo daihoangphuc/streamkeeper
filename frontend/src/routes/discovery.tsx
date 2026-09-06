@@ -178,6 +178,9 @@ function Discovery() {
                     {result.results?.length ?? 0} kết quả gợi ý
                   </span>
                   <div>
+                    {result.degraded ? (
+                      <span className="text-warn">⚠ {tr("page.discovery.degraded")}</span>
+                    ) : null}
                     {result.cached ? (
                       <span className="text-success">✓ {tr("page.discovery.cached")}</span>
                     ) : null}
@@ -210,9 +213,18 @@ function Discovery() {
             <LoadError error={searchState.error} onRetry={searchState.refetch} />
           </div>
         ) : !result || !result.results || result.results.length === 0 ? (
-          <div className="panel p-14 text-center text-sm text-muted-foreground">
-            {tr("page.discovery.notFound").replace("{q}", activeQuery)}
-          </div>
+          result?.degraded ? (
+            <div className="panel flex flex-col items-center gap-3 p-14 text-center">
+              <p className="text-sm text-warn">{tr("page.discovery.degradedHint")}</p>
+              <Button variant="outline" size="sm" onClick={searchState.refetch}>
+                {tr("common.retry")}
+              </Button>
+            </div>
+          ) : (
+            <div className="panel p-14 text-center text-sm text-muted-foreground">
+              {tr("page.discovery.notFound").replace("{q}", activeQuery)}
+            </div>
+          )
         ) : (
           <div className="space-y-4">
             <div className="flex items-center justify-between text-xs text-muted-foreground">

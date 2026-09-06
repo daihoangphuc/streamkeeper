@@ -40,6 +40,7 @@ export const discoveryRepository = {
           platform,
           supported: known.is_enabled,
           cached: term.length > 0 && term.length % 2 === 0,
+          degraded: false,
           results: clone(results),
         };
       });

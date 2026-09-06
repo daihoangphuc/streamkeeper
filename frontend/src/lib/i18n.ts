@@ -139,6 +139,9 @@ const dict = {
     "page.discovery.search": "Tìm kiếm",
     "page.discovery.platformUnsupported": "platform không hỗ trợ",
     "page.discovery.cached": "đã cache",
+    "page.discovery.degraded": "lỗi tạm thời",
+    "page.discovery.degradedHint":
+      "Nguồn tìm kiếm đang gặp sự cố tạm thời (bị giới hạn hoặc chậm) — kết quả có thể thiếu. Vui lòng thử lại.",
     "page.targets.title": "Targets",
     "page.targets.subtitle": "Loading targets…",
     "page.targets.filterPlaceholder": "Lọc theo username hoặc tên…",
@@ -300,6 +303,9 @@ const dict = {
     "page.discovery.search": "Search",
     "page.discovery.platformUnsupported": "platform unsupported",
     "page.discovery.cached": "cached",
+    "page.discovery.degraded": "temporary failure",
+    "page.discovery.degradedHint":
+      "The search sources are temporarily failing (rate-limited or slow) — results may be incomplete. Please try again.",
     "page.targets.title": "Targets",
     "page.targets.subtitle": "Loading targets…",
     "page.targets.filterPlaceholder": "Filter by username or name…",

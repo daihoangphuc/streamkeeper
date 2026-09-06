@@ -280,13 +280,17 @@ class ProfileSearchOut(BaseModel):
 
     `supported=False` means "this platform's adapter cannot search" (not an
     error): the form falls back to plain manual entry. `cached=True` means the
-    answer came from the short-lived server cache.
+    answer came from the short-lived server cache. `degraded=True` means the
+    platform search itself failed or timed out — the list may be incomplete and
+    was not cached, so the UI should offer a retry instead of claiming the
+    profile does not exist.
     """
 
     query: str
     platform: str
     supported: bool = True
     cached: bool = False
+    degraded: bool = False
     results: list[ProfileSuggestionOut] = Field(default_factory=list)
 
 

@@ -8,7 +8,9 @@
   "paths": {
     "/api/v1/platforms": {
       "get": {
-        "tags": ["platforms"],
+        "tags": [
+          "platforms"
+        ],
         "summary": "List Platforms",
         "operationId": "list_platforms_api_v1_platforms_get",
         "parameters": [
@@ -59,7 +61,9 @@
     },
     "/api/v1/discovery/search": {
       "get": {
-        "tags": ["discovery"],
+        "tags": [
+          "discovery"
+        ],
         "summary": "Search Profiles",
         "operationId": "search_profiles_api_v1_discovery_search_get",
         "parameters": [
@@ -147,7 +151,9 @@
     },
     "/api/v1/targets": {
       "post": {
-        "tags": ["targets"],
+        "tags": [
+          "targets"
+        ],
         "summary": "Create Target",
         "operationId": "create_target_api_v1_targets_post",
         "parameters": [
@@ -202,7 +208,9 @@
         }
       },
       "get": {
-        "tags": ["targets"],
+        "tags": [
+          "targets"
+        ],
         "summary": "List Targets",
         "operationId": "list_targets_api_v1_targets_get",
         "parameters": [
@@ -253,7 +261,9 @@
     },
     "/api/v1/targets/{target_id}/refresh-profile": {
       "post": {
-        "tags": ["targets"],
+        "tags": [
+          "targets"
+        ],
         "summary": "Refresh Target Profile",
         "description": "Lay lai avatar/ten hien thi cho mot target da co san.\n\nCan thiet cho cac target duoc them TRUOC khi backend biet luu avatar, va\ncho truong hop TikTok doi anh dai dien.",
         "operationId": "refresh_target_profile_api_v1_targets__target_id__refresh_profile_post",
@@ -311,7 +321,9 @@
     },
     "/api/v1/targets/{target_id}": {
       "get": {
-        "tags": ["targets"],
+        "tags": [
+          "targets"
+        ],
         "summary": "Get Target",
         "operationId": "get_target_api_v1_targets__target_id__get",
         "parameters": [
@@ -366,7 +378,9 @@
         }
       },
       "patch": {
-        "tags": ["targets"],
+        "tags": [
+          "targets"
+        ],
         "summary": "Update Target",
         "operationId": "update_target_api_v1_targets__target_id__patch",
         "parameters": [
@@ -431,7 +445,9 @@
         }
       },
       "delete": {
-        "tags": ["targets"],
+        "tags": [
+          "targets"
+        ],
         "summary": "Delete Target",
         "description": "Stop watching a target -- and really remove it.\n\nFour things happen, in order:\n\n1. any in-flight recording is asked to stop cleanly (footage is kept);\n2. this user's link to the target is removed;\n3. if nobody else watches it, the target row is deleted outright, or -- when\n   recordings still reference it -- wiped and archived.\n\n4. every recording of that target is marked for deletion, which is also what\n   removes its segments from Telegram.\n\nDeleting a target deletes its footage with it: the segments live in Telegram,\nso leaving the rows behind would leak storage that is no longer reachable\nfrom the UI. Recordings are only touched when *nobody else* watches the\ntarget. No target state survives either, so adding the same username again\nstarts from scratch instead of resurrecting a Paused row.",
         "operationId": "delete_target_api_v1_targets__target_id__delete",
@@ -489,7 +505,9 @@
     },
     "/api/v1/targets/{target_id}/sessions": {
       "get": {
-        "tags": ["targets"],
+        "tags": [
+          "targets"
+        ],
         "summary": "List Target Sessions",
         "operationId": "list_target_sessions_api_v1_targets__target_id__sessions_get",
         "parameters": [
@@ -550,7 +568,9 @@
     },
     "/api/v1/targets/{target_id}/stop": {
       "post": {
-        "tags": ["targets"],
+        "tags": [
+          "targets"
+        ],
         "summary": "Stop Target Recording",
         "description": "Manually stop any in-progress recording for this target *now* and keep the\nfootage captured so far -- no need to wait for the streamer to go offline.\n\nThe target is also paused so the poller does not immediately open a fresh\nsession for the still-live stream; re-enable the target to resume monitoring.",
         "operationId": "stop_target_recording_api_v1_targets__target_id__stop_post",
@@ -606,9 +626,108 @@
         }
       }
     },
+    "/api/v1/sessions": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "List Sessions Batch",
+        "description": "Batch fetch sessions by comma-separated IDs or by target_id.\n\nEliminates client-side N+1 roundtrips on Overview/Recordings pages.",
+        "operationId": "list_sessions_batch_api_v1_sessions_get",
+        "parameters": [
+          {
+            "name": "ids",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ids"
+            }
+          },
+          {
+            "name": "target_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 100,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SessionOut"
+                  },
+                  "title": "Response List Sessions Batch Api V1 Sessions Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/sessions/{session_id}": {
       "get": {
-        "tags": ["sessions"],
+        "tags": [
+          "sessions"
+        ],
         "summary": "Get Session Detail",
         "operationId": "get_session_detail_api_v1_sessions__session_id__get",
         "parameters": [
@@ -665,8 +784,11 @@
     },
     "/api/v1/recordings": {
       "get": {
-        "tags": ["recordings"],
+        "tags": [
+          "recordings"
+        ],
         "summary": "List Recordings",
+        "description": "Loc tu tren BE thay vi chi loc 1 trang o client: q khop storage_key HOAC\nusername; date_from/date_to la ngay (YYYY-MM-DD, gioi du lieu UTC).",
         "operationId": "list_recordings_api_v1_recordings_get",
         "parameters": [
           {
@@ -707,6 +829,57 @@
               "minimum": 0,
               "default": 0,
               "title": "Offset"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 80
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "name": "date_from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Date From"
+            }
+          },
+          {
+            "name": "date_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Date To"
             }
           },
           {
@@ -756,7 +929,9 @@
     },
     "/api/v1/recordings/{recording_id}": {
       "get": {
-        "tags": ["recordings"],
+        "tags": [
+          "recordings"
+        ],
         "summary": "Get Recording",
         "operationId": "get_recording_api_v1_recordings__recording_id__get",
         "parameters": [
@@ -811,7 +986,9 @@
         }
       },
       "delete": {
-        "tags": ["recordings"],
+        "tags": [
+          "recordings"
+        ],
         "summary": "Delete Recording",
         "operationId": "delete_recording_api_v1_recordings__recording_id__delete",
         "parameters": [
@@ -868,7 +1045,9 @@
     },
     "/api/v1/recordings/{recording_id}/playback": {
       "get": {
-        "tags": ["recordings"],
+        "tags": [
+          "recordings"
+        ],
         "summary": "Playback Recording",
         "description": "URL the player should load, plus the media kind so the SPA knows whether\nto hand it to hls.js or straight to <video src>.\n\nHLS needs a prefix-scoped signature: one grant that also covers the hundreds\nof .ts segments sitting next to the manifest.",
         "operationId": "playback_recording_api_v1_recordings__recording_id__playback_get",
@@ -926,7 +1105,9 @@
     },
     "/api/v1/recordings/{recording_id}/download": {
       "get": {
-        "tags": ["recordings"],
+        "tags": [
+          "recordings"
+        ],
         "summary": "Download Recording",
         "operationId": "download_recording_api_v1_recordings__recording_id__download_get",
         "parameters": [
@@ -993,7 +1174,9 @@
     },
     "/api/v1/recordings/{recording_id}/thumbnail": {
       "get": {
-        "tags": ["recordings"],
+        "tags": [
+          "recordings"
+        ],
         "summary": "Thumbnail Recording",
         "operationId": "thumbnail_recording_api_v1_recordings__recording_id__thumbnail_get",
         "parameters": [
@@ -1060,7 +1243,9 @@
     },
     "/api/v1/recordings/{recording_id}/export-jobs": {
       "post": {
-        "tags": ["recordings"],
+        "tags": [
+          "recordings"
+        ],
         "summary": "Create Export Job",
         "operationId": "create_export_job_api_v1_recordings__recording_id__export_jobs_post",
         "parameters": [
@@ -1117,7 +1302,9 @@
     },
     "/api/v1/recordings/export-jobs/{job_id}": {
       "get": {
-        "tags": ["recordings"],
+        "tags": [
+          "recordings"
+        ],
         "summary": "Get Export Job",
         "operationId": "get_export_job_api_v1_recordings_export_jobs__job_id__get",
         "parameters": [
@@ -1173,7 +1360,9 @@
     },
     "/api/v1/recordings/{recording_id}/export-download": {
       "get": {
-        "tags": ["recordings"],
+        "tags": [
+          "recordings"
+        ],
         "summary": "Export Download",
         "operationId": "export_download_api_v1_recordings__recording_id__export_download_get",
         "parameters": [
@@ -1237,9 +1426,63 @@
         }
       }
     },
+    "/api/v1/recordings/cleanup-empty": {
+      "post": {
+        "tags": [
+          "recordings"
+        ],
+        "summary": "Cleanup Empty Recordings",
+        "description": "Purges ghost 0-byte or <= 5s recording files and updates orphan sessions.",
+        "operationId": "cleanup_empty_recordings_api_v1_recordings_cleanup_empty_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Cleanup Empty Recordings Api V1 Recordings Cleanup Empty Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/webhooks": {
       "post": {
-        "tags": ["webhooks"],
+        "tags": [
+          "webhooks"
+        ],
         "summary": "Create Webhook",
         "operationId": "create_webhook_api_v1_webhooks_post",
         "parameters": [
@@ -1294,7 +1537,9 @@
         }
       },
       "get": {
-        "tags": ["webhooks"],
+        "tags": [
+          "webhooks"
+        ],
         "summary": "List Webhooks",
         "operationId": "list_webhooks_api_v1_webhooks_get",
         "parameters": [
@@ -1345,7 +1590,9 @@
     },
     "/api/v1/webhooks/{webhook_id}": {
       "delete": {
-        "tags": ["webhooks"],
+        "tags": [
+          "webhooks"
+        ],
         "summary": "Delete Webhook",
         "operationId": "delete_webhook_api_v1_webhooks__webhook_id__delete",
         "parameters": [
@@ -1399,10 +1646,58 @@
       }
     },
     "/api/v1/events/ticket": {
+      "get": {
+        "tags": [
+          "events"
+        ],
+        "summary": "Get Event Ticket",
+        "operationId": "get_event_ticket_api_v1_events_ticket_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventsTicketOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
       "post": {
-        "tags": ["events"],
+        "tags": [
+          "events"
+        ],
         "summary": "Create Event Ticket",
-        "description": "Mint ticket ngan han cho EventSource (khong the gui Authorization header).\n\nURL tra ve da chua uid+exp+sig san sang cho EventSource. TTL ngan: ticket\nbi roi vao log proxy cung khong con gia tri sau vai phut, va khong bao gio\nla api key dai han.",
         "operationId": "create_event_ticket_api_v1_events_ticket_post",
         "parameters": [
           {
@@ -1448,7 +1743,9 @@
     },
     "/api/v1/events/stream": {
       "get": {
-        "tags": ["events"],
+        "tags": [
+          "events"
+        ],
         "summary": "Stream",
         "description": "Forward DB-derived live events to the browser as Server-Sent Events.\n\nXac thuc bang ticket HMAC ngan han (uid+exp+sig) thay vi api key raw trong\nURL: api key dai han khong bao gio roi vao log cua proxy/CDN.",
         "operationId": "stream_api_v1_events_stream_get",
@@ -1502,13 +1799,1415 @@
           }
         }
       }
+    },
+    "/api/v1/nodes/auth-secret": {
+      "get": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "Get Node Auth Secret",
+        "description": "Trả về DẤU VÂN TAY của node auth secret — KHÔNG trả secret plain text.\n\nTrước đây endpoint trả full EDGE_NODE_AUTH_SECRET cho mọi Bearer API key\nhợp lệ, tức là bất kỳ ai có API key cũng sao chép được bí mật chia sẻ của\ncả fleet edge node ra khỏi server. Console UI chỉ cần hai thứ: (1) biết\nsecret đã cấu hình chưa, (2) kiểm tra token người dùng dán vào có khớp\nkhông — cả hai đều đáp ứng được bằng fingerprint SHA-256 (12 hex đầu) mà\nkhông cần lộ secret. `auth_token` giờ chỉ là bản masked để hiển thị.",
+        "operationId": "get_node_auth_secret_api_v1_nodes_auth_secret_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Node Auth Secret Api V1 Nodes Auth Secret Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/register": {
+      "post": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "Register Node",
+        "description": "Registers or re-authenticates an Edge Worker Node.",
+        "operationId": "register_node_api_v1_nodes_register_post",
+        "parameters": [
+          {
+            "name": "x-node-auth",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Node-Auth"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeRegisterRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Register Node Api V1 Nodes Register Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/heartbeat": {
+      "post": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "Heartbeat Node",
+        "description": "Receives periodic telemetry (CPU, RAM, Disk, Active slots) from an edge worker.",
+        "operationId": "heartbeat_node_api_v1_nodes_heartbeat_post",
+        "parameters": [
+          {
+            "name": "x-node-auth",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Node-Auth"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeHeartbeatRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Heartbeat Node Api V1 Nodes Heartbeat Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/claim-job": {
+      "post": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "Claim Job For Node",
+        "description": "Allows an Edge Worker to atomically claim the oldest pending recording session.",
+        "operationId": "claim_job_for_node_api_v1_nodes_claim_job_post",
+        "parameters": [
+          {
+            "name": "x-node-auth",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Node-Auth"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimJobRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Claim Job For Node Api V1 Nodes Claim Job Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/report-progress": {
+      "post": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "Report Progress",
+        "description": "Updates live progress metrics for a session handled by an edge node.",
+        "operationId": "report_progress_api_v1_nodes_report_progress_post",
+        "parameters": [
+          {
+            "name": "x-node-auth",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Node-Auth"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProgressReportRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Report Progress Api V1 Nodes Report Progress Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/upload-segment": {
+      "post": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "Upload Segment",
+        "description": "Receives a recorded .ts segment from an Edge Node and stores it in Telegram Storage.",
+        "operationId": "upload_segment_api_v1_nodes_upload_segment_post",
+        "parameters": [
+          {
+            "name": "x-node-auth",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Node-Auth"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_segment_api_v1_nodes_upload_segment_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Upload Segment Api V1 Nodes Upload Segment Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/upload-manifest": {
+      "post": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "Upload Manifest",
+        "description": "Receives the final index.m3u8 manifest from an Edge Node and uploads to Telegram Storage.",
+        "operationId": "upload_manifest_api_v1_nodes_upload_manifest_post",
+        "parameters": [
+          {
+            "name": "x-node-auth",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Node-Auth"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_manifest_api_v1_nodes_upload_manifest_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Upload Manifest Api V1 Nodes Upload Manifest Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/finish-job": {
+      "post": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "Finish Job",
+        "description": "Marks a session as finished or failed and creates RecordingFile record.",
+        "operationId": "finish_job_api_v1_nodes_finish_job_post",
+        "parameters": [
+          {
+            "name": "x-node-auth",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Node-Auth"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinishJobRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Finish Job Api V1 Nodes Finish Job Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/claim-export-job": {
+      "post": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "Claim Export Job",
+        "description": "Allows an Edge Worker Node to claim an in-flight export remuxing job.",
+        "operationId": "claim_export_job_api_v1_nodes_claim_export_job_post",
+        "parameters": [
+          {
+            "name": "x-node-auth",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Node-Auth"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportJobClaimRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Claim Export Job Api V1 Nodes Claim Export Job Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/report-export-progress": {
+      "post": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "Report Export Progress",
+        "operationId": "report_export_progress_api_v1_nodes_report_export_progress_post",
+        "parameters": [
+          {
+            "name": "x-node-auth",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Node-Auth"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportProgressRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Report Export Progress Api V1 Nodes Report Export Progress Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/upload-export-file": {
+      "post": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "Upload Export File",
+        "description": "Receives completed remuxed MP4 from an Edge Node.",
+        "operationId": "upload_export_file_api_v1_nodes_upload_export_file_post",
+        "parameters": [
+          {
+            "name": "x-node-auth",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Node-Auth"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_export_file_api_v1_nodes_upload_export_file_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Upload Export File Api V1 Nodes Upload Export File Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/fail-export-job": {
+      "post": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "Fail Export Job",
+        "operationId": "fail_export_job_api_v1_nodes_fail_export_job_post",
+        "parameters": [
+          {
+            "name": "x-node-auth",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Node-Auth"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportFailRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Fail Export Job Api V1 Nodes Fail Export Job Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nodes": {
+      "get": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "List Nodes",
+        "description": "Lists all registered Edge Worker Nodes with online status and telemetry.",
+        "operationId": "list_nodes_api_v1_nodes_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/NodeResponse"
+                  },
+                  "title": "Response List Nodes Api V1 Nodes Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/{node_id}": {
+      "get": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "Get Node Detail",
+        "description": "Returns full configuration, resource telemetry, and active workloads for a specific Edge Node.",
+        "operationId": "get_node_detail_api_v1_nodes__node_id__get",
+        "parameters": [
+          {
+            "name": "node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Node Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeDetailResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "Update Node",
+        "description": "Updates edge node configuration or control state (pause/drain/resume).",
+        "operationId": "update_node_api_v1_nodes__node_id__patch",
+        "parameters": [
+          {
+            "name": "node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Node Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Update Node Api V1 Nodes  Node Id  Patch"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "Delete Node",
+        "description": "Deletes an Edge Worker Node from the fleet.",
+        "operationId": "delete_node_api_v1_nodes__node_id__delete",
+        "parameters": [
+          {
+            "name": "node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Node Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Delete Node Api V1 Nodes  Node Id  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/proxies": {
+      "get": {
+        "tags": [
+          "proxies"
+        ],
+        "summary": "List Proxies",
+        "description": "Lists all proxies in the Smart Proxy Pool with real-time health stats.",
+        "operationId": "list_proxies_api_v1_proxies_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response List Proxies Api V1 Proxies Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "proxies"
+        ],
+        "summary": "Add Proxies",
+        "description": "Adds one or multiple proxies to the pool.",
+        "operationId": "add_proxies_api_v1_proxies_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddProxyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Add Proxies Api V1 Proxies Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "proxies"
+        ],
+        "summary": "Remove Proxy",
+        "description": "Removes a proxy from the pool.",
+        "operationId": "remove_proxy_api_v1_proxies_delete",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteProxyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Remove Proxy Api V1 Proxies Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/proxies/test": {
+      "post": {
+        "tags": [
+          "proxies"
+        ],
+        "summary": "Test All Proxies",
+        "description": "Asynchronously tests connectivity and measures ping latency for all proxies in the pool.",
+        "operationId": "test_all_proxies_api_v1_proxies_test_post",
+        "parameters": [
+          {
+            "name": "test_url",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Target test URL",
+              "default": "https://httpbin.org/ip",
+              "title": "Test Url"
+            },
+            "description": "Target test URL"
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProxyTestResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/captcha/test": {
+      "post": {
+        "tags": [
+          "proxies"
+        ],
+        "summary": "Test Captcha Solver",
+        "description": "Tests the configured Captcha Solver provider and returns balance status.",
+        "operationId": "test_captcha_solver_api_v1_captcha_test_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Test Captcha Solver Api V1 Captcha Test Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "AddProxyRequest": {
+        "properties": {
+          "proxies": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Proxies",
+            "description": "List of proxy URLs (http://, socks5://, etc.)"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tags"
+          }
+        },
+        "type": "object",
+        "required": [
+          "proxies"
+        ],
+        "title": "AddProxyRequest"
+      },
+      "Body_upload_export_file_api_v1_nodes_upload_export_file_post": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "title": "Job Id"
+          },
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "file"
+        ],
+        "title": "Body_upload_export_file_api_v1_nodes_upload_export_file_post"
+      },
+      "Body_upload_manifest_api_v1_nodes_upload_manifest_post": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "manifest_content": {
+            "type": "string",
+            "title": "Manifest Content"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "manifest_content"
+        ],
+        "title": "Body_upload_manifest_api_v1_nodes_upload_manifest_post"
+      },
+      "Body_upload_segment_api_v1_nodes_upload_segment_post": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "filename",
+          "file"
+        ],
+        "title": "Body_upload_segment_api_v1_nodes_upload_segment_post"
+      },
+      "ClaimJobRequest": {
+        "properties": {
+          "node_name": {
+            "type": "string",
+            "title": "Node Name"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          },
+          "available_slots": {
+            "type": "integer",
+            "title": "Available Slots",
+            "default": 1
+          }
+        },
+        "type": "object",
+        "required": [
+          "node_name"
+        ],
+        "title": "ClaimJobRequest"
+      },
+      "DeleteProxyRequest": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "title": "DeleteProxyRequest"
+      },
       "EventType": {
         "type": "string",
-        "enum": ["recording.started", "recording.finished", "recording.failed", "target.error"],
+        "enum": [
+          "recording.started",
+          "recording.finished",
+          "recording.failed",
+          "target.error"
+        ],
         "title": "EventType"
       },
       "EventsTicketOut": {
@@ -1523,9 +3222,43 @@
           }
         },
         "type": "object",
-        "required": ["url", "expires_at"],
+        "required": [
+          "url",
+          "expires_at"
+        ],
         "title": "EventsTicketOut",
         "description": "Ticket HMAC ngan han cho EventSource (thay cho api key raw trong URL)."
+      },
+      "ExportFailRequest": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "title": "Job Id"
+          },
+          "error": {
+            "type": "string",
+            "title": "Error",
+            "default": "export failed on edge worker"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id"
+        ],
+        "title": "ExportFailRequest"
+      },
+      "ExportJobClaimRequest": {
+        "properties": {
+          "node_name": {
+            "type": "string",
+            "title": "Node Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "node_name"
+        ],
+        "title": "ExportJobClaimRequest"
       },
       "ExportJobOut": {
         "properties": {
@@ -1631,9 +3364,139 @@
           }
         },
         "type": "object",
-        "required": ["job_id", "state"],
+        "required": [
+          "job_id",
+          "state"
+        ],
         "title": "ExportJobOut",
         "description": "Job remux HLS -> MP4. POST tra ve tap con; GET tra ve day du."
+      },
+      "ExportProgressRequest": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "title": "Job Id"
+          },
+          "percent": {
+            "type": "number",
+            "title": "Percent",
+            "default": 0.0
+          },
+          "out_time_seconds": {
+            "type": "number",
+            "title": "Out Time Seconds",
+            "default": 0.0
+          },
+          "phase": {
+            "type": "string",
+            "title": "Phase",
+            "default": "remuxing"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id"
+        ],
+        "title": "ExportProgressRequest"
+      },
+      "FinishJobRequest": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "node_name": {
+            "type": "string",
+            "title": "Node Name"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "default": "finished"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "file_size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Size Bytes"
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds"
+          },
+          "resolution": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution"
+          },
+          "storage_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Key"
+          },
+          "thumbnail_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumbnail Key"
+          },
+          "format": {
+            "type": "string",
+            "title": "Format",
+            "default": "hls"
+          },
+          "segment_count": {
+            "type": "integer",
+            "title": "Segment Count",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "node_name"
+        ],
+        "title": "FinishJobRequest"
       },
       "HTTPValidationError": {
         "properties": {
@@ -1656,9 +3519,559 @@
           }
         },
         "type": "object",
-        "required": ["url"],
+        "required": [
+          "url"
+        ],
         "title": "MediaUrlOut",
         "description": "URL da ky tra ve dang JSON khi client khong the nhan 302 (fetch)."
+      },
+      "NodeActiveSessionItem": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "target_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Id"
+          },
+          "target_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Username"
+          },
+          "platform_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform Code"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "phase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds"
+          },
+          "progress_done": {
+            "type": "integer",
+            "title": "Progress Done",
+            "default": 0
+          },
+          "progress_total": {
+            "type": "integer",
+            "title": "Progress Total",
+            "default": 0
+          },
+          "progress_bytes_done": {
+            "type": "integer",
+            "title": "Progress Bytes Done",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "status"
+        ],
+        "title": "NodeActiveSessionItem"
+      },
+      "NodeDetailResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "node_name": {
+            "type": "string",
+            "title": "Node Name"
+          },
+          "hostname": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hostname"
+          },
+          "ip_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ip Address"
+          },
+          "region": {
+            "type": "string",
+            "title": "Region"
+          },
+          "max_slots": {
+            "type": "integer",
+            "title": "Max Slots"
+          },
+          "active_slots": {
+            "type": "integer",
+            "title": "Active Slots"
+          },
+          "cpu_usage_pct": {
+            "type": "number",
+            "title": "Cpu Usage Pct"
+          },
+          "memory_usage_pct": {
+            "type": "number",
+            "title": "Memory Usage Pct"
+          },
+          "disk_free_gb": {
+            "type": "number",
+            "title": "Disk Free Gb"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "is_online": {
+            "type": "boolean",
+            "title": "Is Online"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "last_heartbeat_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Heartbeat At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "system_info": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "System Info"
+          },
+          "active_sessions": {
+            "items": {
+              "$ref": "#/components/schemas/NodeActiveSessionItem"
+            },
+            "type": "array",
+            "title": "Active Sessions"
+          },
+          "recent_completed_count": {
+            "type": "integer",
+            "title": "Recent Completed Count",
+            "default": 0
+          },
+          "env_config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Env Config"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "node_name",
+          "hostname",
+          "ip_address",
+          "region",
+          "max_slots",
+          "active_slots",
+          "cpu_usage_pct",
+          "memory_usage_pct",
+          "disk_free_gb",
+          "status",
+          "is_online",
+          "version",
+          "last_heartbeat_at",
+          "created_at"
+        ],
+        "title": "NodeDetailResponse"
+      },
+      "NodeHeartbeatRequest": {
+        "properties": {
+          "node_name": {
+            "type": "string",
+            "title": "Node Name"
+          },
+          "cpu_usage_pct": {
+            "type": "number",
+            "title": "Cpu Usage Pct",
+            "default": 0.0
+          },
+          "memory_usage_pct": {
+            "type": "number",
+            "title": "Memory Usage Pct",
+            "default": 0.0
+          },
+          "disk_free_gb": {
+            "type": "number",
+            "title": "Disk Free Gb",
+            "default": 0.0
+          },
+          "active_slots": {
+            "type": "integer",
+            "title": "Active Slots",
+            "default": 0
+          },
+          "active_session_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Active Session Ids"
+          },
+          "system_info": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "System Info"
+          }
+        },
+        "type": "object",
+        "required": [
+          "node_name"
+        ],
+        "title": "NodeHeartbeatRequest"
+      },
+      "NodeRegisterRequest": {
+        "properties": {
+          "node_name": {
+            "type": "string",
+            "title": "Node Name"
+          },
+          "hostname": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hostname"
+          },
+          "ip_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ip Address"
+          },
+          "region": {
+            "type": "string",
+            "title": "Region",
+            "default": "default"
+          },
+          "max_slots": {
+            "type": "integer",
+            "title": "Max Slots",
+            "default": 5
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version",
+            "default": "1.0.0"
+          },
+          "auth_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Token"
+          },
+          "system_info": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "System Info"
+          }
+        },
+        "type": "object",
+        "required": [
+          "node_name"
+        ],
+        "title": "NodeRegisterRequest"
+      },
+      "NodeResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "node_name": {
+            "type": "string",
+            "title": "Node Name"
+          },
+          "hostname": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hostname"
+          },
+          "ip_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ip Address"
+          },
+          "region": {
+            "type": "string",
+            "title": "Region"
+          },
+          "max_slots": {
+            "type": "integer",
+            "title": "Max Slots"
+          },
+          "active_slots": {
+            "type": "integer",
+            "title": "Active Slots"
+          },
+          "cpu_usage_pct": {
+            "type": "number",
+            "title": "Cpu Usage Pct"
+          },
+          "memory_usage_pct": {
+            "type": "number",
+            "title": "Memory Usage Pct"
+          },
+          "disk_free_gb": {
+            "type": "number",
+            "title": "Disk Free Gb"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "is_online": {
+            "type": "boolean",
+            "title": "Is Online"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "last_heartbeat_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Heartbeat At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "system_info": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "System Info"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "node_name",
+          "hostname",
+          "ip_address",
+          "region",
+          "max_slots",
+          "active_slots",
+          "cpu_usage_pct",
+          "memory_usage_pct",
+          "disk_free_gb",
+          "status",
+          "is_online",
+          "version",
+          "last_heartbeat_at",
+          "created_at"
+        ],
+        "title": "NodeResponse"
+      },
+      "NodeUpdateRequest": {
+        "properties": {
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "max_slots": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Slots"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          }
+        },
+        "type": "object",
+        "title": "NodeUpdateRequest"
       },
       "PlatformOut": {
         "properties": {
@@ -1676,7 +4089,11 @@
           }
         },
         "type": "object",
-        "required": ["code", "display_name", "is_enabled"],
+        "required": [
+          "code",
+          "display_name",
+          "is_enabled"
+        ],
         "title": "PlatformOut"
       },
       "PlaybackOut": {
@@ -1691,7 +4108,10 @@
           }
         },
         "type": "object",
-        "required": ["url", "format"],
+        "required": [
+          "url",
+          "format"
+        ],
         "title": "PlaybackOut",
         "description": "URL cho player + dinh dang de SPA biet dua cho hls.js hay <video src>."
       },
@@ -1715,6 +4135,11 @@
             "title": "Cached",
             "default": false
           },
+          "degraded": {
+            "type": "boolean",
+            "title": "Degraded",
+            "default": false
+          },
           "results": {
             "items": {
               "$ref": "#/components/schemas/ProfileSuggestionOut"
@@ -1724,9 +4149,12 @@
           }
         },
         "type": "object",
-        "required": ["query", "platform"],
+        "required": [
+          "query",
+          "platform"
+        ],
         "title": "ProfileSearchOut",
-        "description": "Envelope for a typeahead answer.\n\n`supported=False` means \"this platform's adapter cannot search\" (not an\nerror): the form falls back to plain manual entry. `cached=True` means the\nanswer came from the short-lived server cache."
+        "description": "Envelope for a typeahead answer.\n\n`supported=False` means \"this platform's adapter cannot search\" (not an\nerror): the form falls back to plain manual entry. `cached=True` means the\nanswer came from the short-lived server cache. `degraded=True` means the\nplatform search itself failed or timed out — the list may be incomplete and\nwas not cached, so the UI should offer a retry instead of claiming the\nprofile does not exist."
       },
       "ProfileSuggestionOut": {
         "properties": {
@@ -1805,13 +4233,107 @@
           }
         },
         "type": "object",
-        "required": ["platform", "username"],
+        "required": [
+          "platform",
+          "username"
+        ],
         "title": "ProfileSuggestionOut",
         "description": "One typeahead suggestion for the Add-a-target form.\n\n`platform` is the platform code so the UI can render a chip and submit the\nright value straight back to POST /targets without another lookup."
       },
+      "ProgressReportRequest": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "node_name": {
+            "type": "string",
+            "title": "Node Name"
+          },
+          "phase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase"
+          },
+          "progress_done": {
+            "type": "integer",
+            "title": "Progress Done",
+            "default": 0
+          },
+          "progress_total": {
+            "type": "integer",
+            "title": "Progress Total",
+            "default": 0
+          },
+          "progress_bytes_done": {
+            "type": "integer",
+            "title": "Progress Bytes Done",
+            "default": 0
+          },
+          "progress_bytes_total": {
+            "type": "integer",
+            "title": "Progress Bytes Total",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "node_name"
+        ],
+        "title": "ProgressReportRequest"
+      },
+      "ProxyTestResponse": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "healthy_count": {
+            "type": "integer",
+            "title": "Healthy Count"
+          },
+          "cooldown_count": {
+            "type": "integer",
+            "title": "Cooldown Count"
+          },
+          "dead_count": {
+            "type": "integer",
+            "title": "Dead Count"
+          },
+          "results": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Results"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "healthy_count",
+          "cooldown_count",
+          "dead_count",
+          "results"
+        ],
+        "title": "ProxyTestResponse"
+      },
       "QualityPref": {
         "type": "string",
-        "enum": ["source", "fhd", "hd", "sd"],
+        "enum": [
+          "source",
+          "fhd",
+          "hd",
+          "sd"
+        ],
         "title": "QualityPref"
       },
       "RecordingDeleteOut": {
@@ -1827,7 +4349,10 @@
           }
         },
         "type": "object",
-        "required": ["detail", "recording_id"],
+        "required": [
+          "detail",
+          "recording_id"
+        ],
         "title": "RecordingDeleteOut",
         "description": "Ket qua DELETE /recordings/{id}: xoa la ASYNC (202), state=deleting."
       },
@@ -1857,6 +4382,17 @@
               }
             ],
             "title": "Thumbnail Key"
+          },
+          "thumbnail_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumbnail Url"
           },
           "file_size_bytes": {
             "anyOf": [
@@ -1954,7 +4490,14 @@
           }
         },
         "type": "object",
-        "required": ["id", "session_id", "storage_key", "format", "storage_tier", "created_at"],
+        "required": [
+          "id",
+          "session_id",
+          "storage_key",
+          "format",
+          "storage_tier",
+          "created_at"
+        ],
         "title": "RecordingOut"
       },
       "SessionOut": {
@@ -2060,7 +4603,12 @@
           }
         },
         "type": "object",
-        "required": ["id", "target_id", "status", "created_at"],
+        "required": [
+          "id",
+          "target_id",
+          "status",
+          "created_at"
+        ],
         "title": "SessionOut"
       },
       "TargetCreate": {
@@ -2076,7 +4624,9 @@
           }
         },
         "type": "object",
-        "required": ["username"],
+        "required": [
+          "username"
+        ],
         "title": "TargetCreate"
       },
       "TargetDeleteOut": {
@@ -2111,7 +4661,9 @@
           }
         },
         "type": "object",
-        "required": ["detail"],
+        "required": [
+          "detail"
+        ],
         "title": "TargetDeleteOut",
         "description": "Result of DELETE /targets/{id}.\n\n`purged=True` -> the target row itself was removed (nothing referenced it).\n`purged=False` -> it kept recording history, so the row was archived instead;\neither way it is gone from the API and from the poller, and re-adding the\nsame username starts from a clean, active state."
       },
@@ -2225,7 +4777,9 @@
           }
         },
         "type": "object",
-        "required": ["detail"],
+        "required": [
+          "detail"
+        ],
         "title": "TargetStopOut",
         "description": "Ket qua POST /targets/{id}/stop."
       },
@@ -2302,7 +4856,11 @@
           }
         },
         "type": "object",
-        "required": ["loc", "msg", "type"],
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
         "title": "ValidationError"
       },
       "WebhookCreate": {
@@ -2346,7 +4904,10 @@
           }
         },
         "type": "object",
-        "required": ["url", "event_types"],
+        "required": [
+          "url",
+          "event_types"
+        ],
         "title": "WebhookCreate"
       },
       "WebhookOut": {
@@ -2385,7 +4946,12 @@
           }
         },
         "type": "object",
-        "required": ["id", "url", "event_types", "is_enabled"],
+        "required": [
+          "id",
+          "url",
+          "event_types",
+          "is_enabled"
+        ],
         "title": "WebhookOut"
       }
     }

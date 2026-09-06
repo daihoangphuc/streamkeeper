@@ -260,11 +260,18 @@ class TikTokProfileSearch:
 
         results: list[ProfileSuggestion] = []
         is_exact_handle = looks_like_username(handle)
+        # Per-source hit counts for one summary line at the end: an upstream
+        # soft-block answers 200 with empty payloads, which logs nothing on its
+        # own, so this is the only breadcrumb a total blackout leaves.
+        counts = {"worker": 0, "api": 0, "profile": 0, "preview": 0, "page": 0}
 
         # 0) Fast path: Cloudflare Worker Edge Resolver (Sub-second response ~200ms)
         if is_exact_handle:
             try:
-                worker_data = await self.client.resolve_via_worker(handle)
+                # Cung ngan sach 2.5s nhu cac nguon khac: de mac dinh 10s thi
+                # worker cham mot minh co the trung cong Budget 8s
+                # (discovery_request_timeout) cua ca buoc search o API.
+                worker_data = await self.client.resolve_via_worker(handle, timeout=2.5)
                 if worker_data and worker_data.get("success"):
                     sug = _suggestion(
                         username=handle,
@@ -274,6 +281,7 @@ class TikTokProfileSearch:
                     )
                     sug.is_live = bool(worker_data.get("is_live"))
                     results.append(sug)
+                    counts["worker"] = 1
             except Exception as exc:  # noqa: BLE001
                 log.info("search.worker_resolver_miss", query=handle, err=str(exc))
 
@@ -351,7 +359,9 @@ class TikTokProfileSearch:
         )
         if isinstance(api_res, list) and api_res:
             results.extend(api_res)
+            counts["api"] = len(api_res)
         if isinstance(profile_res, ProfileSuggestion) and profile_res:
+            counts["profile"] = 1
             if results and results[0].username.lower() == profile_res.username.lower():
                 if not results[0].avatar_url:
                     results[0].avatar_url = profile_res.avatar_url
@@ -363,6 +373,7 @@ class TikTokProfileSearch:
                 results.insert(0, profile_res)
         if isinstance(preview_res, list) and preview_res:
             results.extend(preview_res)
+            counts["preview"] = len(preview_res)
 
         # 2) Fallback to search HTML page only if we still have nothing
         if not results and len(results) < limit:
@@ -371,7 +382,9 @@ class TikTokProfileSearch:
                     self.client.get_text(_SEARCH_USER_PAGE, params={"q": handle}),
                     timeout=2.5,
                 )
-                results.extend(_parse_search_html(html, limit - len(results)))
+                page_items = _parse_search_html(html, limit - len(results))
+                results.extend(page_items)
+                counts["page"] = len(page_items)
             except Exception as exc:  # noqa: BLE001 - best effort by design
                 log.info("search.page_miss", query=handle, err=str(exc))
 
@@ -386,6 +399,7 @@ class TikTokProfileSearch:
             unique.append(item)
             if len(unique) >= limit:
                 break
+        log.info("search.summary", query=handle, total=len(unique), **counts)
         return unique
 
     async def profile(self, username: str) -> ProfileSuggestion | None:
