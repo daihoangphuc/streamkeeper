@@ -715,6 +715,37 @@ async def reap_cancelled_pending() -> int:
     return n
 
 
+async def reap_stale_failover_pending(max_age_seconds: int = 120) -> int:
+    """Dọn các phiên failover_reassigned bị kẹt ở pending quá lâu.
+
+    Một phiên sau khi bị failover về pending nếu quá 120s mà không worker nào
+    ghi được (do stream rớt, streamer tắt live, hoặc TikTok chặn resolve), thì
+    phải đánh dấu "failed" để giải phóng partial unique index `uq_recording_sessions_active_target`.
+    Điều này cho phép poller thăm dò lại từ đầu và tạo phiên ghi mới sạch sẽ
+    nếu streamer vẫn còn live.
+    """
+    cutoff = _now() - timedelta(seconds=max_age_seconds)
+    async with session_scope() as session:
+        result = await session.execute(
+            update(RecordingSession)
+            .where(
+                RecordingSession.status == "pending",
+                RecordingSession.phase == "failover_reassigned",
+                RecordingSession.created_at < cutoff,
+            )
+            .values(
+                status="failed",
+                phase="failed",
+                error_message="failover timed out: stream unreachable after node disconnect",
+                ended_at=_now(),
+            )
+        )
+        n = result.rowcount or 0
+    if n:
+        log.warning("session.stale_failover_reaped", count=n)
+    return n
+
+
 async def recover_orphans(settings, running_session_ids: set[uuid.UUID] | None = None) -> None:
     """Recover abandoned work for the single unified worker sharing this scratch volume.
 
@@ -725,6 +756,7 @@ async def recover_orphans(settings, running_session_ids: set[uuid.UUID] | None =
     running_session_ids = running_session_ids or set()
     try:
         await reap_cancelled_pending()
+        await reap_stale_failover_pending(max_age_seconds=120)
     except Exception as exc:  # noqa: BLE001
         log.warning("session.reap_cancelled_failed", err=str(exc))
     cutoff = _now() - timedelta(seconds=settings.recorder_orphan_stale_seconds)

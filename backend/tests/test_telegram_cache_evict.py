@@ -64,3 +64,45 @@ async def test_telegram_cache_evict():
         assert not os.path.exists(p2)
         assert os.path.exists(p3)
         assert os.path.exists(p4)
+
+
+@pytest.mark.asyncio
+async def test_telegram_cache_evict_protects_thumbnails_and_manifest():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        import apps.api.routers._telegram_media as media_module
+        media_module._evict_counter = 0
+        media_module._last_evict_at = 0.0
+
+        now = time.time()
+        # Tạo file thumbnail và manifest có atime CỰC KỲ CŨ
+        thumb_jpg = os.path.join(tmpdir, "thumb.jpg")
+        thumb_webp = os.path.join(tmpdir, "thumb.webp")
+        manifest = os.path.join(tmpdir, "index.m3u8")
+        seg_ts = os.path.join(tmpdir, "seg_00001.ts")
+
+        with open(thumb_jpg, "wb") as f:
+            f.write(b"j" * 100)
+        with open(thumb_webp, "wb") as f:
+            f.write(b"w" * 100)
+        with open(manifest, "wb") as f:
+            f.write(b"m" * 100)
+        with open(seg_ts, "wb") as f:
+            f.write(b"t" * 300)
+
+        # Cho thumb và manifest cũ hơn video segment
+        os.utime(thumb_jpg, (now - 500, now - 500))
+        os.utime(thumb_webp, (now - 400, now - 400))
+        os.utime(manifest, (now - 300, now - 300))
+        os.utime(seg_ts, (now - 100, now - 100))
+
+        # Giới hạn 200 bytes -> tổng file ts là 300 bytes > 200
+        max_gb = 200 / (1024 * 1024 * 1024)
+        await _evict_cache_if_needed(tmpdir, max_gb)
+
+        # File video ts phải bị xóa vì quá giới hạn
+        assert not os.path.exists(seg_ts)
+        # Toàn bộ thumbnail và manifest DÙ CŨ HƠN vẫn phải sống sót 100%
+        assert os.path.exists(thumb_jpg)
+        assert os.path.exists(thumb_webp)
+        assert os.path.exists(manifest)
+

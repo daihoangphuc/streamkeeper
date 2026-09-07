@@ -429,6 +429,7 @@ async def claim_job_for_node(
         )
         .values(
             status="claimed",
+            phase="claimed",
             worker_id=req.node_name,
             heartbeat_at=now,
             started_at=now,
@@ -471,6 +472,29 @@ async def claim_job_for_node(
             stream_candidates = _renditions_to_candidates(renditions)
         except Exception as exc:
             log.warning("claim_job.renditions_resolve_failed", error=str(exc))
+
+        # Fallback: neu resolve theo room_id cu that bai (room_id cu da het han / CDN link dead),
+        # thu resolve lai bang username khong truyen room_id de lay room_id moi nhat tu TikTok.
+        if not stream_candidates and adapter is not None and row.room_external_id:
+            try:
+                fresh_resolved = ResolvedTarget(
+                    platform_code=target.platform.code if target.platform else "tiktok",
+                    external_username=target.external_username,
+                    room_id=None,
+                )
+                fresh_renditions = await asyncio.wait_for(adapter.get_stream_renditions(fresh_resolved), timeout=8.0)
+                stream_candidates = _renditions_to_candidates(fresh_renditions)
+                if stream_candidates and fresh_resolved.room_id:
+                    row.room_external_id = fresh_resolved.room_id
+                    await db.execute(
+                        update(RecordingSession)
+                        .where(RecordingSession.id == session_id)
+                        .values(room_external_id=fresh_resolved.room_id)
+                    )
+                    await db.commit()
+                    log.info("claim_job.fresh_room_id_recovered", session_id=str(session_id), new_room=fresh_resolved.room_id)
+            except Exception as fb_err:
+                log.warning("claim_job.fresh_renditions_fallback_failed", error=str(fb_err))
 
     return {
         "has_job": True,

@@ -162,6 +162,10 @@ def _evict_cache_sync(cache_dir: str, max_gb: float):
         for name in filenames:
             if name.endswith(".partial"):
                 continue
+            # Không bao giờ xóa file thumbnail hoặc manifest m3u8: dung lượng cực nhỏ nhưng tối quan trọng
+            # cho trải nghiệm duyệt web và phát video. Chỉ dọn dẹp các video segment (.ts).
+            if name.endswith((".jpg", ".jpeg", ".webp", ".png", ".m3u8")):
+                continue
             path = os.path.join(root, name)
             try:
                 stat = os.stat(path)
@@ -617,6 +621,12 @@ async def serve_media_telegram(store: TelegramStorage, key: str, exp: str, sig: 
                     await asyncio.to_thread(f.close)
                     if not write_failed:
                         await _finalize_cache_file(partial_path, cache_path, store, settings)
+                        # Dồn 100% băng thông cho segment đang xem: chỉ prefetch segment tiếp theo
+                        # SAU KHI segment này đã tải xong 100% vào cache và người xem đã bắt đầu xem mượt mà.
+                        if ext == ".ts":
+                            task = asyncio.create_task(_prefetch_next(key, settings.telegram_prefetch_segments, store, settings))
+                            _PREFETCH_TASKS.add(task)
+                            task.add_done_callback(_PREFETCH_TASKS.discard)
             except Exception as e:
                 log.error("telegram.streaming_response_failed", key=key, error=str(e))
                 if f:
@@ -639,11 +649,8 @@ async def serve_media_telegram(store: TelegramStorage, key: str, exp: str, sig: 
 
     if ext == ".ts":
         headers["Cache-Control"] = "public, max-age=604800, stale-while-revalidate=86400, immutable"
-        task = asyncio.create_task(_prefetch_next(key, settings.telegram_prefetch_segments, store, settings))
-        _PREFETCH_TASKS.add(task)
-        task.add_done_callback(_PREFETCH_TASKS.discard)
     elif ext in (".jpg", ".webp"):
-        headers["Cache-Control"] = "public, max-age=604800, stale-while-revalidate=86400, immutable"
+        headers["Cache-Control"] = "public, max-age=2592000, immutable"
 
     if dl:
         headers["Content-Disposition"] = f'attachment; filename="{os.path.basename(key)}"'

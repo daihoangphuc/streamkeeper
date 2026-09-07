@@ -1015,18 +1015,28 @@ class EdgeWorkerNode:
                     return False
                 seg_size = os.path.getsize(seg_file)
                 try:
-                    # If thumbnail not yet extracted, grab from the first segment with -update 1
+                    # If thumbnail not yet extracted, grab frame from this segment
                     if not thumbnail_key:
                         thumb_file = os.path.join(sdir, "thumb.jpg")
                         try:
+                            # Trích xuất 1 khung hình từ segment: thử ở 0.5s trước, nếu fail fallback lấy frame đầu tiên
                             t_proc = await asyncio.create_subprocess_exec(
                                 "ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "error",
-                                "-i", seg_file, "-ss", "00:00:01", "-frames:v", "1", "-update", "1", "-q:v", "2", thumb_file,
+                                "-ss", "0.5", "-i", seg_file, "-frames:v", "1", "-q:v", "2", thumb_file,
                                 stdout=asyncio.subprocess.DEVNULL,
                                 stderr=asyncio.subprocess.DEVNULL,
                             )
                             await t_proc.wait()
-                            if os.path.exists(thumb_file):
+                            if not os.path.exists(thumb_file) or os.path.getsize(thumb_file) == 0:
+                                t_proc_fb = await asyncio.create_subprocess_exec(
+                                    "ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "error",
+                                    "-i", seg_file, "-frames:v", "1", "-q:v", "2", thumb_file,
+                                    stdout=asyncio.subprocess.DEVNULL,
+                                    stderr=asyncio.subprocess.DEVNULL,
+                                )
+                                await t_proc_fb.wait()
+
+                            if os.path.exists(thumb_file) and os.path.getsize(thumb_file) > 0:
                                 with open(thumb_file, "rb") as tf:
                                     await client.post(
                                         "/api/v1/nodes/upload-segment",
@@ -1035,6 +1045,8 @@ class EdgeWorkerNode:
                                         timeout=30.0,
                                     )
                                 thumbnail_key = f"{session_id}/thumb.jpg"
+                                log.info("thumbnail_extracted_and_uploaded", session_id=session_id, seg=seg_filename)
+                            if os.path.exists(thumb_file):
                                 os.unlink(thumb_file)
                         except Exception as t_err:
                             log.warning("thumbnail_error", error=str(t_err))

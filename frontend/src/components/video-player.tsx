@@ -98,11 +98,12 @@ export function RecordingPlayer({
             // Segment nam tren Telegram, doi lau hon mac dinh mot chut.
             manifestLoadingTimeOut: 20_000,
             fragLoadingTimeOut: 60_000,
-            // Buffer dai hon de khi mang giat (Telegram laggard) may van con
-            // video de phat; backBuffer nho giun bo nho. startFragPrefetch cho
-            // tai fragment ke tiep ngay khi fragment hien tai bat dau phat.
-            maxBufferLength: 60,
-            maxMaxBufferLength: 120,
+            enableWorker: true,
+            lowLatencyMode: false,
+            // Buffer toi uu cho khoi dong nhanh nhat: 30s (~1-2 segment)
+            // de player play ngay lap tuc sau segment dau tien thay vi doi day buffer.
+            maxBufferLength: 30,
+            maxMaxBufferLength: 60,
             backBufferLength: 30,
             startFragPrefetch: true,
             // Tranh bi ABR ha level vi do cham dau tien khi moi stream.

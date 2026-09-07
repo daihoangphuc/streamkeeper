@@ -498,3 +498,88 @@ def test_progress_and_finish_job_respect_ownership(monkeypatch):
     assert fin_owner.json() == {"status": "ok", "final_status": "finished"}
 
 
+def test_claim_job_resets_phase_from_failover_reassigned(monkeypatch):
+    monkeypatch.setattr(get_settings(), "edge_node_allow_open_registration", True)
+    client = TestClient(app)
+
+    # Đăng ký 1 node
+    node_name = f"edge-test-{uuid.uuid4().hex[:6]}"
+    client.post("/api/v1/nodes/register", json={"node_name": node_name, "region": "default"})
+
+    # Tạo 1 target và 1 session có phase="failover_reassigned"
+    async def _create_stuck_session():
+        async with session_scope() as session:
+            from packages.db.models import Platform, Target, RecordingSession
+            plat = (await session.execute(select(Platform).where(Platform.code == "tiktok"))).scalar_one()
+            t = Target(platform_id=plat.id, external_username=f"user_{uuid.uuid4().hex[:6]}", status="active")
+            session.add(t)
+            await session.flush()
+            sess = RecordingSession(
+                target_id=t.id,
+                status="pending",
+                phase="failover_reassigned",
+            )
+            session.add(sess)
+            await session.commit()
+            return str(sess.id)
+
+    from sqlalchemy import select
+    sess_id = asyncio.run(_create_stuck_session())
+
+    # Node claim job
+    res = client.post("/api/v1/nodes/claim-job", json={"node_name": node_name, "region": "default"})
+    assert res.status_code == 200
+    data = res.json()
+    assert data["has_job"] is True
+    assert data["session"]["id"] == sess_id
+
+    # Kiểm tra DB: phase phải là "claimed", KHÔNG còn là "failover_reassigned"
+    async def _check_phase():
+        async with session_scope() as session:
+            row = await session.get(RecordingSession, uuid.UUID(sess_id))
+            return row.phase, row.status, row.worker_id
+
+    phase, status, worker = asyncio.run(_check_phase())
+    assert status == "claimed"
+    assert phase == "claimed"
+    assert worker == node_name
+
+
+def test_reap_stale_failover_pending():
+    from datetime import UTC, datetime, timedelta
+    from apps.recorder_worker.main import reap_stale_failover_pending
+    from sqlalchemy import select
+
+    async def _setup_and_reap():
+        async with session_scope() as session:
+            plat = (await session.execute(select(Platform).where(Platform.code == "tiktok"))).scalar_one()
+            t = Target(platform_id=plat.id, external_username=f"stale_{uuid.uuid4().hex[:6]}", status="active")
+            session.add(t)
+            await session.flush()
+
+            # Session cũ > 150s
+            old_time = datetime.now(UTC) - timedelta(seconds=150)
+            sess = RecordingSession(
+                target_id=t.id,
+                status="pending",
+                phase="failover_reassigned",
+                created_at=old_time,
+            )
+            session.add(sess)
+            await session.commit()
+            sid = sess.id
+
+        reaped = await reap_stale_failover_pending(max_age_seconds=120)
+        assert reaped >= 1
+
+        async with session_scope() as session:
+            row = await session.get(RecordingSession, sid)
+            return row.status, row.phase, row.error_message
+
+    status, phase, err = asyncio.run(_setup_and_reap())
+    assert status == "failed"
+    assert phase == "failed"
+    assert "failover timed out" in err
+
+
+
