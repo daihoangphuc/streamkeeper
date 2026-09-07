@@ -153,45 +153,140 @@ export function RecordingPlayer({
     };
   }, [source]);
 
+  const [seekFeedback, setSeekFeedback] = useState<string | null>(null);
+  const seekTimerRef = useRef<number | null>(null);
+
+  const showSeekFeedback = (text: string) => {
+    if (seekTimerRef.current) window.clearTimeout(seekTimerRef.current);
+    setSeekFeedback(text);
+    seekTimerRef.current = window.setTimeout(() => setSeekFeedback(null), 700);
+  };
+
+  // Keyboard shortcuts cho trải nghiệm tua & xem video chuẩn YouTube / Netflix
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const activeEl = document.activeElement;
+      const isInput =
+        activeEl instanceof HTMLInputElement ||
+        activeEl instanceof HTMLTextAreaElement ||
+        activeEl instanceof HTMLSelectElement ||
+        (activeEl as HTMLElement)?.isContentEditable;
+      if (isInput) return;
+
+      const video = videoRef.current;
+      if (!video) return;
+
+      switch (e.code) {
+        case "Space":
+        case "KeyK":
+          e.preventDefault();
+          if (video.paused) {
+            void video.play();
+            showSeekFeedback("Phát");
+          } else {
+            video.pause();
+            showSeekFeedback("Tạm dừng");
+          }
+          break;
+        case "ArrowLeft":
+          e.preventDefault();
+          video.currentTime = Math.max(0, video.currentTime - 5);
+          showSeekFeedback("-5s");
+          break;
+        case "ArrowRight":
+          e.preventDefault();
+          video.currentTime = Math.min(video.duration || Infinity, video.currentTime + 5);
+          showSeekFeedback("+5s");
+          break;
+        case "KeyJ":
+          e.preventDefault();
+          video.currentTime = Math.max(0, video.currentTime - 10);
+          showSeekFeedback("-10s");
+          break;
+        case "KeyL":
+          e.preventDefault();
+          video.currentTime = Math.min(video.duration || Infinity, video.currentTime + 10);
+          showSeekFeedback("+10s");
+          break;
+        case "KeyF":
+          e.preventDefault();
+          if (!document.fullscreenElement) {
+            void video.requestFullscreen?.();
+          } else {
+            void document.exitFullscreen?.();
+          }
+          break;
+        case "KeyM":
+          e.preventDefault();
+          video.muted = !video.muted;
+          showSeekFeedback(video.muted ? "Tắt tiếng" : "Bật tiếng");
+          break;
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
   return (
-    <div className={cn("relative aspect-video w-full bg-black", className)}>
-      <video
-        ref={videoRef}
-        controls
-        playsInline
-        preload="auto"
-        poster={poster ?? posterUrl ?? undefined}
-        className="h-full w-full bg-black"
-      />
+    <div className="flex flex-col">
+      <div className={cn("relative aspect-video w-full bg-black", className)}>
+        <video
+          ref={videoRef}
+          controls
+          playsInline
+          preload="auto"
+          poster={poster ?? posterUrl ?? undefined}
+          className="h-full w-full bg-black"
+        />
 
-      {loading ? (
-        <div className="pointer-events-none absolute inset-0 grid place-items-center bg-black/60">
-          <div className="flex items-center gap-2 font-mono text-[11px] text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" /> dang xin URL phat…
-          </div>
-        </div>
-      ) : null}
-
-      {isBuffering && !loading ? (
-        <div className="pointer-events-none absolute inset-0 grid place-items-center bg-black/40 backdrop-blur-[1px]">
-          <div className="flex items-center gap-2 rounded-full bg-background/80 px-3.5 py-1.5 font-mono text-xs text-foreground shadow-md backdrop-blur-md">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
-            <span>Đang đệm video…</span>
-          </div>
-        </div>
-      ) : null}
-
-      {error ? (
-        <div className="absolute inset-0 grid place-items-center bg-black/80 px-6 text-center">
-          <div>
-            <AlertTriangle className="mx-auto h-5 w-5 text-destructive" />
-            <div className="mt-2 text-xs text-destructive">{error}</div>
-            <div className="mt-1 font-mono text-[10px] text-muted-foreground">
-              GET /api/v1/recordings/{recordingId}/playback
+        {loading ? (
+          <div className="pointer-events-none absolute inset-0 grid place-items-center bg-black/60">
+            <div className="flex items-center gap-2 font-mono text-[11px] text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin" /> đang xin URL phát…
             </div>
           </div>
+        ) : null}
+
+        {isBuffering && !loading ? (
+          <div className="pointer-events-none absolute inset-0 grid place-items-center bg-black/40 backdrop-blur-[1px]">
+            <div className="flex items-center gap-2 rounded-full bg-background/90 px-3.5 py-1.5 font-mono text-xs text-foreground shadow-md backdrop-blur-md">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+              <span>Đang đệm video…</span>
+            </div>
+          </div>
+        ) : null}
+
+        {seekFeedback ? (
+          <div className="pointer-events-none absolute inset-0 grid place-items-center">
+            <div className="animate-in fade-in zoom-in-95 duration-150 rounded-full bg-black/75 px-4 py-2 font-mono text-sm font-semibold text-white shadow-xl backdrop-blur-sm">
+              {seekFeedback}
+            </div>
+          </div>
+        ) : null}
+
+        {error ? (
+          <div className="absolute inset-0 grid place-items-center bg-black/80 px-6 text-center">
+            <div>
+              <AlertTriangle className="mx-auto h-5 w-5 text-destructive" />
+              <div className="mt-2 text-xs text-destructive">{error}</div>
+              <div className="mt-1 font-mono text-[10px] text-muted-foreground">
+                GET /api/v1/recordings/{recordingId}/playback
+              </div>
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      <div className="flex items-center justify-between border-t border-border/40 bg-muted/20 px-3 py-1.5 text-[11px] text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-3 font-mono">
+          <span><kbd className="rounded border bg-muted px-1">←</kbd> <kbd className="rounded border bg-muted px-1">→</kbd> tua 5s</span>
+          <span><kbd className="rounded border bg-muted px-1">J</kbd> <kbd className="rounded border bg-muted px-1">L</kbd> tua 10s</span>
+          <span><kbd className="rounded border bg-muted px-1">Space</kbd> dừng/phát</span>
+          <span><kbd className="rounded border bg-muted px-1">F</kbd> toàn màn hình</span>
+          <span><kbd className="rounded border bg-muted px-1">M</kbd> tắt tiếng</span>
         </div>
-      ) : null}
+      </div>
     </div>
   );
 }
