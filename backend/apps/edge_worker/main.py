@@ -783,12 +783,13 @@ class EdgeWorkerNode:
                 json={"job_id": job_id, "percent": 5.0, "phase": "remuxing"},
             )
 
-            # 2. Run FFmpeg remux directly from playlist
+            # 2. Run FFmpeg remux directly from playlist with real-time progress reporting
             headers_str = f"x-node-auth: {self.token}\r\n" if self.token else ""
             ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
 
             cmd = [
                 "ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "warning",
+                "-progress", "pipe:1", "-nostats",
                 "-protocol_whitelist", "file,http,https,tcp,tls,crypto",
                 "-user_agent", ua,
             ]
@@ -804,13 +805,40 @@ class EdgeWorkerNode:
                 "-f", "mp4",
                 out_mp4,
             ])
-            proc = await asyncio.create_subprocess_exec(*cmd)
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+
+            last_report = 0.0
+            while True:
+                line_bytes = await proc.stdout.readline()
+                if not line_bytes:
+                    break
+                line = line_bytes.decode("utf-8", "replace").strip()
+                if line.startswith("out_time_ms="):
+                    val = line.split("=", 1)[1].strip()
+                    if val != "N/A":
+                        try:
+                            secs = float(val) / 1000000.0
+                            now_m = time.monotonic()
+                            if now_m - last_report >= 1.5:
+                                last_report = now_m
+                                await client.post(
+                                    "/api/v1/nodes/report-export-progress",
+                                    json={"job_id": job_id, "out_time_seconds": secs, "phase": "remuxing"},
+                                )
+                        except (ValueError, Exception):
+                            pass
+
             await proc.wait()
 
             if proc.returncode != 0 or not os.path.exists(out_mp4):
                 # Fallback: re-encode audio if copy failed
                 cmd_fallback = [
                     "ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "warning",
+                    "-progress", "pipe:1", "-nostats",
                     "-protocol_whitelist", "file,http,https,tcp,tls,crypto",
                     "-user_agent", ua,
                 ]
@@ -825,7 +853,30 @@ class EdgeWorkerNode:
                     "-f", "mp4",
                     out_mp4,
                 ])
-                proc = await asyncio.create_subprocess_exec(*cmd_fallback)
+                proc = await asyncio.create_subprocess_exec(
+                    *cmd_fallback,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                while True:
+                    line_bytes = await proc.stdout.readline()
+                    if not line_bytes:
+                        break
+                    line = line_bytes.decode("utf-8", "replace").strip()
+                    if line.startswith("out_time_ms="):
+                        val = line.split("=", 1)[1].strip()
+                        if val != "N/A":
+                            try:
+                                secs = float(val) / 1000000.0
+                                now_m = time.monotonic()
+                                if now_m - last_report >= 1.5:
+                                    last_report = now_m
+                                    await client.post(
+                                        "/api/v1/nodes/report-export-progress",
+                                        json={"job_id": job_id, "out_time_seconds": secs, "phase": "remuxing"},
+                                    )
+                            except (ValueError, Exception):
+                                pass
                 await proc.wait()
 
             if proc.returncode != 0 or not os.path.exists(out_mp4):
