@@ -81,11 +81,10 @@ class Settings(BaseSettings):
     telegram_cache_max_gb: float = 2.0
     # How many segments after the one being served to warm in the background.
     # Keep low: each prefetch is an outbound HTTPS transfer on a 1-core box.
-    telegram_prefetch_segments: int = 8
+    telegram_prefetch_segments: int = 4
     # Export MP4: so segment tai song song tu Telegram truoc khi chay ffmpeg.
-    # Nang len 10 de toi uu hoa toc do tai song song (Telegram getFile cho phep
-    # ~20 req/s, 10 luong la van an toan ma nhanh hon 6 dang ke).
-    export_prewarm_concurrency: int = 10
+    # 8 luong la muc toi uu cho ca toc do va do on dinh tren VPS.
+    export_prewarm_concurrency: int = 8
     # Don thu muc scratch mo coi (phien da xong nhung thu muc con sot).
     scratch_sweep_interval_seconds: int = 1800
     scratch_max_age_hours: float = 6.0

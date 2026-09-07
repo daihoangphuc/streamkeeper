@@ -123,17 +123,23 @@ export function RecordingPlayer({
             maxBufferLength: 120,
             maxMaxBufferLength: 300,
             startFragPrefetch: true,
-            // TikTok live thường 3-6 Mbps; ước lượng cao hơn giúp hls.js không
-            // chờ đo bandwidth trước mà tải aggressive ngay từ đầu.
-            abrEwmaDefaultEstimate: 5_000_000,
-            // Bỏ qua khoảng trống nhỏ ≤0.5s trong buffer thay vì chờ tải lấp đầy.
-            // Giảm thời gian "Đang đệm video" khi có gap nhỏ giữa 2 segment.
-            maxBufferHole: 0.5,
-            // Tìm fragment gần hơn khi tua (mặc định 0.25s) — giảm latency seek.
-            maxFragLookUpTolerance: 0.25,
+            abrEwmaDefaultEstimate: 2_000_000,
           });
-          hls.on(Hls.Events.ERROR, (_evt: unknown, data: { fatal?: boolean; details?: string }) => {
-            if (data?.fatal) setError(`Loi phat HLS: ${data.details ?? "unknown"}`);
+          // Tu phuc hoi loi mang va media de video khong bi ngat dot ngot
+          hls.on(Hls.Events.ERROR, (_evt: unknown, data: any) => {
+            if (!data?.fatal) return;
+            if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+              // Thu ket noi lai va tiep tuc load segment
+              hls.startLoad();
+            } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+              // Tu giai ma va phuc hoi buffer
+              hls.recoverMediaError();
+            } else {
+              setError(`Loi phat HLS: ${data.details ?? "unknown"}`);
+              try {
+                hls.destroy();
+              } catch {}
+            }
           });
           hls.loadSource(source.url);
           hls.attachMedia(video);
