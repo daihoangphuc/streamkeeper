@@ -123,7 +123,14 @@ export function RecordingPlayer({
             maxBufferLength: 120,
             maxMaxBufferLength: 300,
             startFragPrefetch: true,
-            abrEwmaDefaultEstimate: 2_000_000,
+            // TikTok live thường 3-6 Mbps; ước lượng cao hơn giúp hls.js không
+            // chờ đo bandwidth trước mà tải aggressive ngay từ đầu.
+            abrEwmaDefaultEstimate: 5_000_000,
+            // Bỏ qua khoảng trống nhỏ ≤0.5s trong buffer thay vì chờ tải lấp đầy.
+            // Giảm thời gian "Đang đệm video" khi có gap nhỏ giữa 2 segment.
+            maxBufferHole: 0.5,
+            // Tìm fragment gần hơn khi tua (mặc định 0.25s) — giảm latency seek.
+            maxFragLookUpTolerance: 0.25,
           });
           hls.on(Hls.Events.ERROR, (_evt: unknown, data: { fatal?: boolean; details?: string }) => {
             if (data?.fatal) setError(`Loi phat HLS: ${data.details ?? "unknown"}`);

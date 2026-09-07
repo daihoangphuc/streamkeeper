@@ -53,6 +53,41 @@ _EXPORT_TTL_SECONDS = 300
 _ACTIVE_EXPORT_TASKS: set[asyncio.Task[Any]] = set()
 
 
+async def _has_online_edge_worker() -> bool:
+    """Kiem tra nhanh xem co Edge Worker nao dang online khong.
+
+    Dung de quyet dinh co can cho Edge claim export job hay khong.
+    Neu khong co node nao online thi bo qua hoan toan thoi gian cho,
+    tiet kiem 3-8 giay moi lan export.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy import func, select
+
+    from packages.db.models import WorkerNode
+    from packages.db.session import session_scope
+
+    settings = get_settings()
+    timeout = timedelta(seconds=settings.edge_node_heartbeat_timeout_seconds)
+    threshold = datetime.now(timezone.utc) - timeout
+    try:
+        async with session_scope() as session:
+            count = (
+                await session.execute(
+                    select(func.count())
+                    .select_from(WorkerNode)
+                    .where(
+                        WorkerNode.status.in_(("online", "active")),
+                        WorkerNode.last_heartbeat_at >= threshold,
+                    )
+                )
+            ).scalar_one()
+            return count > 0
+    except Exception:
+        # Neu query loi (vi du chua co bang worker_nodes), coi nhu khong co worker
+        return False
+
+
 def _export_sign(recording_id: str, exp: int) -> str:
     secret = (get_settings().secret_key or "change-me").encode("utf-8")
     msg = f"export:{recording_id}:{exp}".encode()
@@ -95,6 +130,7 @@ def _export_ffmpeg_args(playlist: str, out_path: str, copy_audio: bool = True) -
     )
     return [
         "ffmpeg",
+        "-y",
         "-nostdin",
         "-hide_banner",
         "-loglevel", "error",
@@ -419,9 +455,12 @@ async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, fil
                 job.playlist_url = signed
                 job.phase = "waiting_worker"
 
-            # Chờ tối đa 8 giây để xem có Edge Worker rảnh tay claim job này không.
-            # Không giữ _export_slot trong thời gian này (xem _acquire_export_slot).
-            for _ in range(16):
+            # Smart wait: chỉ chờ Edge Worker nếu thực sự có node online.
+            # Trước đây luôn chờ 8 giây cố định, gây lãng phí thời gian khi
+            # không có node nào hoặc tất cả node đều offline.
+            has_online_worker = await _has_online_edge_worker()
+            wait_iterations = 6 if has_online_worker else 0  # 3s nếu có worker, 0s nếu không
+            for _ in range(wait_iterations):
                 await asyncio.sleep(0.5)
                 job = export_jobs.get(job_id)
                 if not job or job.state == "failed":

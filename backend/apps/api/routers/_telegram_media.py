@@ -397,10 +397,14 @@ async def warm_playback_cache(
     store: TelegramStorage,
     manifest_key: str,
     settings: Settings,
-    max_segments: int = 60,
+    max_segments: int = 200,
 ) -> None:
     """Tải ngầm các segment của bản ghi vào cache đĩa để khi xem và tua (seek)
     không bị giật lag và không phải chờ tải từ Telegram.
+
+    Tăng từ 60 lên 200 segment (~33 phút video) để hầu hết các bản ghi ngắn
+    được cache toàn bộ. Tải seg 0+1 SONG SONG thay vì tuần tự để giảm ~50%
+    thời gian khởi tạo phát.
     """
     prefix = store.prefix_of(manifest_key)
     existing = _PLAYBACK_WARM_TASKS.get(prefix)
@@ -425,7 +429,7 @@ async def warm_playback_cache(
             if not objects:
                 return
 
-            slots = asyncio.Semaphore(3)
+            slots = asyncio.Semaphore(5)
 
             async def one(target_obj: TelegramObject) -> None:
                 async with slots:
@@ -436,11 +440,12 @@ async def warm_playback_cache(
                     except Exception as exc:  # noqa: BLE001
                         log.debug("playback.warm_one_failed", key=target_obj.storage_key, error=str(exc))
 
-            # Tải seg 0 và seg 1 trước để khởi động phát ngay
-            for obj in objects[:2]:
-                await one(obj)
+            # Tải seg 0 và seg 1 SONG SONG để khởi động phát nhanh nhất có thể.
+            # Trước đây tải tuần tự: seg 0 xong rồi mới seg 1, người dùng phải
+            # chờ gấp đôi thời gian cần thiết.
+            await asyncio.gather(*(one(o) for o in objects[:2]))
 
-            # Các segment còn lại chạy song song 3 slots
+            # Các segment còn lại chạy song song 5 slots
             if len(objects) > 2:
                 await asyncio.gather(*(one(o) for o in objects[2:]))
 
@@ -635,6 +640,15 @@ async def serve_media_telegram(store: TelegramStorage, key: str, exp: str, sig: 
         return FileResponse(file_path, headers=headers, media_type=media_type)
 
     async def response_generator():
+        # Kích hoạt prefetch NGAY khi bắt đầu streaming, không chờ tải xong.
+        # Trước đây prefetch chỉ chạy SAU KHI segment này tải 100%, nghĩa là
+        # khi tua liên tiếp, mỗi segment tiếp theo luôn bị cache miss.
+        # Giờ prefetch chạy song song với streaming → segment kế sẵn sàng sớm hơn.
+        if ext == ".ts":
+            task = asyncio.create_task(_prefetch_next(key, settings.telegram_prefetch_segments, store, settings))
+            _PREFETCH_TASKS.add(task)
+            task.add_done_callback(_PREFETCH_TASKS.discard)
+
         async with _KeyLock(key):
             if await asyncio.to_thread(os.path.exists, cache_path):
                 try:
@@ -683,12 +697,6 @@ async def serve_media_telegram(store: TelegramStorage, key: str, exp: str, sig: 
                     await asyncio.to_thread(f.close)
                     if not write_failed:
                         await _finalize_cache_file(partial_path, cache_path, store, settings)
-                        # Dồn 100% băng thông cho segment đang xem: chỉ prefetch segment tiếp theo
-                        # SAU KHI segment này đã tải xong 100% vào cache và người xem đã bắt đầu xem mượt mà.
-                        if ext == ".ts":
-                            task = asyncio.create_task(_prefetch_next(key, settings.telegram_prefetch_segments, store, settings))
-                            _PREFETCH_TASKS.add(task)
-                            task.add_done_callback(_PREFETCH_TASKS.discard)
             except Exception as e:
                 log.error("telegram.streaming_response_failed", key=key, error=str(e))
                 if f:
