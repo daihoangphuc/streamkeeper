@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
@@ -15,7 +16,7 @@ from sqlalchemy import select
 from apps.api.routers.media import MIME
 from packages.core.logging import get_logger
 from packages.core.settings import Settings
-from packages.db.models import TelegramObject
+from packages.db.models import RecordingSession, TelegramObject
 from packages.db.session import session_scope
 from packages.storage.telegram import TelegramStorage
 from packages.storage.telegram_client import TelegramClient
@@ -111,6 +112,47 @@ def _rewrite_manifest(text: str, exp: str, sig: str) -> str:
         else:
             out.append(line)
     return "\n".join(out) + "\n"
+
+
+def _ensure_vod(body: str) -> str:
+    """Turn a still-open live playlist into a finished VOD one.
+
+    Manifests uploaded by edge nodes before the upload-manifest fix lack
+    #EXT-X-ENDLIST, and hls.js then treats the finished recording as a
+    livestream: no seek bar, stuck at the live edge "loading" forever. The
+    stored Telegram object cannot be retroactively edited, so repair at serve
+    time -- only when the owning session is no longer recording.
+    """
+    if "#EXT-X-ENDLIST" in body:
+        return body
+    lines = body.splitlines()
+    out = [ln for ln in lines if ln.strip() != "#EXT-X-ENDLIST"]
+    if not any(ln.startswith("#EXT-X-PLAYLIST-TYPE") for ln in out):
+        insert_at = 1 if out and out[0].startswith("#EXTM3U") else 0
+        out.insert(insert_at, "#EXT-X-PLAYLIST-TYPE:VOD")
+    out.append("#EXT-X-ENDLIST")
+    return "\n".join(out) + "\n"
+
+
+async def _session_still_recording(key: str) -> bool:
+    """True when the manifest's owning session is (possibly) still live.
+
+    The storage key is ``<session_uuid>/index.m3u8``; a missing session row
+    (e.g. deleted) is treated as finished -- a dead stream must never pin a
+    player at the live edge.
+    """
+    session_id = key.split("/", 1)[0]
+    try:
+        sid = uuid.UUID(session_id)
+    except ValueError:
+        return False
+    async with session_scope() as session:
+        status = (
+            await session.execute(
+                select(RecordingSession.status).where(RecordingSession.id == sid)
+            )
+        ).scalar_one_or_none()
+    return status in ("pending", "claimed", "recording", "finalizing", "processing")
 
 
 def _evict_cache_sync(cache_dir: str, max_gb: float):
@@ -471,6 +513,8 @@ async def serve_media_telegram(store: TelegramStorage, key: str, exp: str, sig: 
                             pass
                     raise HTTPException(status_code=500, detail=f"Failed to fetch manifest from Telegram: {e}")
 
+        if not await _session_still_recording(key):
+            body = _ensure_vod(body)
         rewritten = _rewrite_manifest(body, exp, sig)
         return Response(
             content=rewritten,

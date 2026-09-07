@@ -694,11 +694,21 @@ async def upload_manifest(
     storage = get_storage()
 
     import tempfile
+
+    from apps.postprocess_worker.finalize import close_playlist
+
     with tempfile.NamedTemporaryFile(delete=False, suffix=".m3u8", mode="w", encoding="utf-8") as tmp:
         tmp.write(manifest_content)
         tmp_path = tmp.name
 
     try:
+        # Edge ffmpeg ghi voi omit_endlist (de stream con xem live duoc), nen
+        # manifest nhan tu edge KHONG BAO GIO co ENDLIST. Luong master tu goi
+        # close_playlist() truoc khi upload manifest cua minh, nhung duong edge
+        # upload thang content -- thieu buoc nay thi moi ban ghi edge bi hls.js
+        # coi la livestream: khong thanh tua, player dinh o live edge "dang
+        # tai" mai khong het du da ket thuc.
+        await asyncio.to_thread(close_playlist, tmp_path)
         res = await storage.upload_file(tmp_path, storage_key, content_type="application/x-mpegURL")
         return {"status": "ok", "key": storage_key, "size_bytes": res.size_bytes}
     except TelegramFloodWaitError as exc:
