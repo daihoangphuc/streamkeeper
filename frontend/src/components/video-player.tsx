@@ -123,7 +123,14 @@ export function RecordingPlayer({
             maxBufferLength: 120,
             maxMaxBufferLength: 300,
             startFragPrefetch: true,
-            abrEwmaDefaultEstimate: 2_000_000,
+            // Uoc luong bang thong 5Mbps giup hls.js tai aggressive ngay tu dau
+            abrEwmaDefaultEstimate: 5_000_000,
+            // Bo qua khoang trong nho <= 0.5s giua cac segment, khong bi dung "Dang dem video..."
+            maxBufferHole: 0.5,
+            // Giam do tre tim fragment khi tua video
+            maxFragLookUpTolerance: 0.25,
+            fragLoadingMaxRetry: 4,
+            fragLoadingRetryDelay: 500,
           });
           // Tu phuc hoi loi mang va media de video khong bi ngat dot ngot
           hls.on(Hls.Events.ERROR, (_evt: unknown, data: any) => {
@@ -242,15 +249,21 @@ export function RecordingPlayer({
   }, []);
 
   return (
-    <div className="flex flex-col">
-      <div className={cn("relative aspect-video w-full bg-black", className)}>
+    <div className="flex flex-col w-full overflow-hidden">
+      <div
+        className={cn(
+          "relative aspect-video w-full overflow-hidden bg-black flex items-center justify-center",
+          className
+        )}
+        style={{ aspectRatio: "16 / 9" }}
+      >
         <video
           ref={videoRef}
           controls
           playsInline
           preload="auto"
           poster={poster ?? posterUrl ?? undefined}
-          className="h-full w-full bg-black"
+          className="h-full w-full max-h-full max-w-full object-contain bg-black m-auto block"
         />
 
         {loading ? (

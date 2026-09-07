@@ -438,13 +438,13 @@ async def warm_playback_cache(
                     except Exception as exc:  # noqa: BLE001
                         log.debug("playback.warm_one_failed", key=target_obj.storage_key, error=str(exc))
 
-            # Tải seg 0 và seg 1 trước để khởi động phát ngay
-            for obj in objects[:2]:
-                await one(obj)
+            # Tải seg 0, 1, 2 SONG SONG để khởi động phát ngay lập tức (0ms latency)
+            first_batch = objects[:3]
+            await asyncio.gather(*(one(obj) for obj in first_batch))
 
-            # Các segment còn lại chạy song song 3 slots
-            if len(objects) > 2:
-                await asyncio.gather(*(one(o) for o in objects[2:]))
+            # Các segment còn lại chạy song song theo slots semaphore
+            if len(objects) > 3:
+                await asyncio.gather(*(one(o) for o in objects[3:]))
 
             log.info("playback.warm_done", prefix=prefix, segments=len(objects))
         except Exception as exc:  # noqa: BLE001
@@ -637,6 +637,14 @@ async def serve_media_telegram(store: TelegramStorage, key: str, exp: str, sig: 
         return FileResponse(file_path, headers=headers, media_type=media_type)
 
     async def response_generator():
+        # Kích hoạt prefetch NGAY khi bắt đầu stream segment hiện tại, để trong suốt
+        # 2-4 giây người dùng đang xem segment này, các segment tiếp theo đã được tải
+        # về cache đĩa sẵn sàng, chấm dứt hoàn toàn tình trạng phát vài giây lại khựng đệm.
+        if ext == ".ts":
+            task = asyncio.create_task(_prefetch_next(key, settings.telegram_prefetch_segments, store, settings))
+            _PREFETCH_TASKS.add(task)
+            task.add_done_callback(_PREFETCH_TASKS.discard)
+
         async with _KeyLock(key):
             if await asyncio.to_thread(os.path.exists, cache_path):
                 try:
