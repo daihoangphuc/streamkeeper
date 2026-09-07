@@ -44,8 +44,8 @@ services:
       # hon nhieu so voi bitrate that cua live TikTok. Kiem chung bang:
       #   docker exec streamkeeper-worker-1 sh -c \
       #     'find /data/tmp -name "seg_*.ts" -printf "%s\n" | sort -n | tail -5'
-      # Neu segment lon nhat < 12MB thi chuyen sang 30s la an toan.
-      HLS_SEGMENT_SECONDS: ${HLS_SEGMENT_SECONDS:-30}
+      # 10s: moi segment chi ~6-8MB giup player load nhanh va tua muot ma
+      HLS_SEGMENT_SECONDS: ${HLS_SEGMENT_SECONDS:-10}
       HLS_MAX_SEGMENT_MB: 18
       # --- Streaming upload -------------------------------------------------
       # Day segment len Telegram NGAY TRONG LUC ghi thay vi doi live tat.

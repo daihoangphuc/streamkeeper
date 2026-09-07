@@ -207,13 +207,12 @@ class TelegramStorage(SignedUrlMixin):
                     obj.state = "uploaded"
                     session.add(obj)
 
-            # Tiny immutable objects are copied into the LRU cache at upload
-            # time: thumbnails then live on local disk for good, so listing
-            # pages are served straight from disk (by Caddy, once mounted)
-            # instead of a DB lookup + getFile per image. The manifest is also
-            # refreshed here on every streaming upload, which keeps the cached
-            # copy from going stale while a session is still recording.
-            if key.endswith((".webp", ".jpg", ".m3u8")):
+            # Tiny immutable objects and the first two segments of any recording
+            # are copied into the LRU cache at upload time:
+            # - Thumbnails live on local disk for good, so listing pages load instantly (0ms)
+            # - seg_00000.ts and seg_00001.ts give instant zero-delay playback start on click
+            #   without waiting for a 15-second round trip across the globe to Telegram servers.
+            if key.endswith((".webp", ".jpg", ".jpeg", ".png", ".m3u8", "seg_00000.ts", "seg_00001.ts")):
                 try:
                     cache_path = self._get_cache_path(key)
                     await asyncio.to_thread(

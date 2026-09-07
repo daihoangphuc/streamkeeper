@@ -526,6 +526,9 @@ function Recordings() {
                       <Link
                         to="/recordings/$id"
                         params={{ id: row.recording.id }}
+                        onMouseEnter={() => {
+                          void recordingsRepository.playback(row.recording.id).catch(() => {});
+                        }}
                         className="min-w-0"
                       >
                         <div className="truncate text-sm hover:text-primary">
@@ -629,6 +632,9 @@ function RecordingCard({
         <Link
           to="/recordings/$id"
           params={{ id: r.id }}
+          onMouseEnter={() => {
+            void recordingsRepository.playback(r.id).catch(() => {});
+          }}
           className="scanline relative block aspect-video overflow-hidden bg-black"
         >
           <div className="h-full w-full transition duration-500 group-hover:scale-105">

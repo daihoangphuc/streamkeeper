@@ -40,7 +40,7 @@ _DEFAULT_STREAM_HEADERS = {
 # filename TRUC TIEP vao key tren storage, nen ten tuy y (vi du
 # "../../<session-khac>/index.m3u8") cho phep ghi de du lieu cua session khac.
 # Whitelist nay vua chan path traversal, vua la contract ro rang voi worker.
-_SEG_FILENAME_RE = re.compile(r"^(seg_\d{5}\.ts|thumb\.jpg)$")
+_SEG_FILENAME_RE = re.compile(r"^(seg_\d{5}(?:_p\d{2})?\.ts|thumb\.(?:jpg|jpeg|webp|png))$")
 
 
 def _renditions_to_candidates(renditions) -> list[dict[str, Any]]:
@@ -670,8 +670,29 @@ async def upload_segment(
         tmp_path = tmp.name
 
     try:
-        content_type = "video/mp2t" if filename.endswith(".ts") else "application/octet-stream"
+        if filename.endswith(".ts"):
+            content_type = "video/mp2t"
+        elif filename.endswith(".webp"):
+            content_type = "image/webp"
+        elif filename.endswith((".jpg", ".jpeg")):
+            content_type = "image/jpeg"
+        elif filename.endswith(".png"):
+            content_type = "image/png"
+        else:
+            content_type = "application/octet-stream"
+
         res = await storage.upload_file(tmp_path, storage_key, content_type=content_type)
+
+        # Neu la thumbnail, cap nhat ngay thumbnail_key vao session de UI hien anh tuc thi
+        # ma khong can doi toi khi ket thuc buoi live (finish-job)
+        if filename.startswith("thumb."):
+            await db.execute(
+                update(RecordingSession)
+                .where(RecordingSession.id == uuid.UUID(session_id))
+                .values(thumbnail_key=storage_key)
+            )
+            await db.commit()
+
         return {"status": "ok", "key": storage_key, "size_bytes": res.size_bytes}
     except TelegramFloodWaitError as exc:
         # Bot Telegram dang bi flood-limit (co the keo dai hang gio). Tra 429

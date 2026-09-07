@@ -69,7 +69,7 @@ def _edge_hls_segment_seconds() -> int:
     try:
         val = int(raw)
     except ValueError:
-        return 20
+        return 10
     return max(2, min(30, val))
 
 

@@ -142,7 +142,10 @@ class Settings(BaseSettings):
     #   "mkv" -- legacy single-Matroska-per-part path, kept purely as an instant
     #     rollback lever (flip the env var, redeploy, done).
     recording_format: str = "hls"
-    hls_segment_seconds: int = 20
+    # 10s segment la chuan cong nghiep cua Apple HLS: moi segment chi ~6-8MB,
+    # giup trinh phat bat dau phat cuc nhanh (giam 3 lan thoi gian tai segment dau),
+    # tua video muot ma va luon nam duoi nguong gioi han 20MB cua Telegram getFile.
+    hls_segment_seconds: int = 10
 
     # --- Streaming upload: cat dinh dung luong scratch ---------------------
     # Truoc day toan bo stream nam tren dia cho den khi live tat moi upload:

@@ -81,8 +81,10 @@ async def claim_session(session) -> uuid.UUID | None:
         )
     ).scalar_one_or_none() or 0
 
-    # If edge workers are available, grant an 8-second grace window to let Edge Nodes claim first
-    grace_seconds = 8 if edge_nodes_count > 0 else 0
+    # If edge workers are available, grant a 45-second grace window to let Edge Nodes claim all jobs first.
+    # Edge nodes poll every 1.5s and take 4-6s to resolve streams. 45s ensures Edge Nodes absorb all live targets
+    # across their combined pool (e.g. 30 slots) before Master VPS ever needs to record locally.
+    grace_seconds = 45 if edge_nodes_count > 0 else 0
     created_before = now - timedelta(seconds=grace_seconds)
 
     if get_settings().database_url and get_settings().database_url.startswith("sqlite+"):

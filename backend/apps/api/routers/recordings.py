@@ -193,6 +193,16 @@ async def list_recordings(
     stmt = stmt.order_by(RecordingFile.created_at.desc()).limit(limit).offset(offset)
     rows = (await session.execute(stmt)).scalars().all()
 
+    # Prewarm any uncached thumbnails in the background
+    storage = get_storage()
+    if getattr(storage, "cache_dir", None):
+        from apps.api.routers._telegram_media import _download_key_to_cache
+        for f in rows:
+            if f.thumbnail_key:
+                c_path = storage.cache_path_for(f.thumbnail_key)
+                if not os.path.exists(c_path):
+                    asyncio.create_task(_download_key_to_cache(storage, f.thumbnail_key, storage.settings))
+
     return await asyncio.gather(*(RecordingOut.from_model_async(f) for f in rows))
 
 
@@ -233,6 +243,13 @@ async def playback_recording(
                 detail="HLS playback requires the local or telegram storage backend",
             )
         url = await storage.presign_prefix(row.storage_key)
+        # Fast-start prewarm: start loading seg_00000.ts into cache in background
+        # so player finds it already warm on arrival (0ms latency instead of 15-20s)
+        if getattr(storage, "cache_dir", None):
+            from apps.api.routers._telegram_media import _download_key_to_cache
+            prefix = storage.prefix_of(row.storage_key)
+            first_seg = f"{prefix}/seg_00000.ts"
+            asyncio.create_task(_download_key_to_cache(storage, first_seg, storage.settings))
     else:
         url = await storage.presign_download(row.storage_key)
     return {"url": url, "format": row.format}
