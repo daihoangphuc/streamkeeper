@@ -179,6 +179,12 @@ services:
       dockerfile: docker/frontend.Dockerfile
     ports:
       - "127.0.0.1:8080:80"
+    # Same LRU cache volume the API uses, mounted read-only at a path that
+    # mirrors the public /media/<key> URL space: Caddy's file_server can then
+    # serve cached media bytes directly instead of proxying them through the
+    # API process (which was saturating a CPU core on busy pages).
+    volumes:
+      - tg_cache:/srv/media:ro
     mem_reservation: ${CADDY_MEM_RESERVATION:-24m}
     mem_limit: ${CADDY_MEM_LIMIT:-64m}
     depends_on:

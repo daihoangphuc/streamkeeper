@@ -6,6 +6,22 @@ import hmac
 import time
 from urllib.parse import quote
 
+# Signed URLs are BUCKETED: `exp` snaps to the end of a fixed wall-clock window
+# so consecutive presign calls inside the same window mint a byte-identical URL.
+# The old scheme (exp = now + ttl) produced a fresh URL on every API response,
+# and since the URL is part of the cache key neither the browser nor Cloudflare
+# could ever serve a thumbnail twice -- every /recordings page load re-fetched
+# every image through Python. A URL minted in window k stays valid until
+# (k+1)*WINDOW + ttl, i.e. at most one window longer than the configured TTL:
+# the cost of full browser/CDN cacheability is a slightly fuzzier expiry.
+URL_STABILITY_WINDOW_SECONDS = 3600
+
+
+def _bucketed_exp(ttl_seconds: int, now: float | None = None) -> int:
+    now = time.time() if now is None else float(now)
+    window = int(now // URL_STABILITY_WINDOW_SECONDS)
+    return int((window + 1) * URL_STABILITY_WINDOW_SECONDS + ttl_seconds)
+
 
 class SignedUrlMixin:
     _secret: bytes
@@ -17,7 +33,7 @@ class SignedUrlMixin:
         return hmac.new(self._secret, msg, hashlib.sha256).hexdigest()
 
     async def presign_download(self, key: str, download: bool = False) -> str:
-        exp = int(time.time()) + self._expiry
+        exp = _bucketed_exp(self._expiry)
         sig = self._sign(key, exp, download)
         query = f"exp={exp}&sig={sig}"
         if download:
@@ -50,9 +66,14 @@ class SignedUrlMixin:
 
         Longer-lived than presign_download on purpose: a 3-hour recording must
         remain playable to the end without the manifest expiring mid-watch.
+
+        Bucketed like presign_download: the manifest URL (and therefore every
+        segment URL derived from its signature) stays identical for an hour, so
+        seeking back to already-watched parts is a browser cache hit instead of
+        a fresh round trip through the API.
         """
         prefix = self.prefix_of(key)
-        exp = int(time.time()) + (expires_in or self.HLS_PREFIX_EXPIRY_SECONDS)
+        exp = _bucketed_exp(expires_in or self.HLS_PREFIX_EXPIRY_SECONDS)
         sig = self._sign_prefix(prefix, exp)
         return f"/media/{quote(key)}?exp={exp}&sig={sig}&p=1"
 

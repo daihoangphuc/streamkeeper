@@ -59,12 +59,71 @@
 	}
 	header @spa Cache-Control "no-cache"
 
-	# Backend: REST API, media files, and the SSE stream
+	# Backend: REST API and the SSE stream
 	# (/api/v1/events/stream is matched by /api/*). flush_interval -1 keeps SSE live.
-	@backend path /api/* /media/*
+	@backend path /api/*
 	handle @backend {
 		reverse_proxy {$API_UPSTREAM:api:8000} {
 			flush_interval -1
+		}
+	}
+
+	# /media/*: byte serving leaves Python for everything already on the shared
+	# cache volume (thumbnails are copied there at upload time; segments and
+	# MP4s on first serve). Caddy asks the API to VERIFY the signed URL once
+	# (/media/media-auth is a pure HMAC check: no DB, no I/O), then reads the
+	# file itself. Python is still in the loop only for:
+	#   - *.m3u8  -> manifests are rewritten per request (signature query added
+	#                to every segment line) and must not be cached
+	#   - dl=1    -> Content-Disposition attachment headers
+	#   - misses  -> the segment is not in the cache yet; Python resolves it
+	#                from the bot-api volume and warms the cache for next time
+	@media path /media/*
+	handle @media {
+		route {
+			forward_auth {$API_UPSTREAM:api:8000} {
+				uri /media/media-auth
+			}
+
+			@manifest path *.m3u8
+			handle @manifest {
+				reverse_proxy {$API_UPSTREAM:api:8000} {
+					flush_interval -1
+				}
+			}
+
+			@download query dl=1
+			handle @download {
+				reverse_proxy {$API_UPSTREAM:api:8000}
+			}
+
+			# The tg-cache volume is mounted at /srv/media, so /media/<key>
+			# maps 1:1 onto /srv/media/<key>.
+			@cached file /srv{path}
+			handle @cached {
+				root * /srv
+				# Explicit types: the Caddy image's mime table is thin, and the
+				# global X-Content-Type-Options: nosniff makes a wrong/missing
+				# Content-Type break <img> rendering outright.
+				@webp path *.webp
+				header @webp Content-Type "image/webp"
+				@jpg path *.jpg *.jpeg
+				header @jpg Content-Type "image/jpeg"
+				@tsseg path *.ts
+				header @tsseg Content-Type "video/mp2t"
+				@mp4seg path *.mp4
+				header @mp4seg Content-Type "video/mp4"
+				header @tsseg Cache-Control "public, max-age=604800, stale-while-revalidate=86400, immutable"
+				header @webp Cache-Control "public, max-age=604800, stale-while-revalidate=86400, immutable"
+				header @jpg Cache-Control "public, max-age=604800, stale-while-revalidate=86400, immutable"
+				file_server
+			}
+
+			handle {
+				reverse_proxy {$API_UPSTREAM:api:8000} {
+					flush_interval -1
+				}
+			}
 		}
 	}
 

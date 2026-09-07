@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hmac
 import os
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import FileResponse, Response
@@ -54,6 +55,68 @@ def _rewrite_manifest(text: str, exp: str, sig: str) -> str:
     return "\n".join(out) + "\n"
 
 
+def _verify_media_access(
+    clean_key: str,
+    exp: str | None,
+    sig: str | None,
+    p: int,
+    dl: bool,
+    token: str | None,
+) -> bool:
+    """Signature / edge-node check shared by /media and /media-auth.
+
+    Pure HMAC over the request parameters: no DB, no storage I/O, so Caddy can
+    afford to call it once per segment.
+    """
+    settings = get_settings()
+    expected_token = (settings.edge_node_auth_secret or "").strip()
+    supplied_token = (token or "").strip()
+    if expected_token and supplied_token and hmac.compare_digest(supplied_token, expected_token):
+        return True
+    if not exp or not sig:
+        return False
+    store = get_storage(settings)
+    if p:
+        return bool(store.verify_prefix(clean_key, exp, sig))
+    return bool(store.verify(clean_key, exp, sig, dl))
+
+
+@router.get("/media-auth", include_in_schema=False)
+async def media_auth(
+    x_forwarded_uri: str | None = Header(default=None, alias="X-Forwarded-Uri"),
+    x_node_auth: str | None = Header(default=None),
+):
+    """Auth-only subrequest target for Caddy's ``forward_auth``.
+
+    Caddy rewrites the request to this URI and passes the ORIGINAL URI (path +
+    query) in the ``X-Forwarded-Uri`` header. We verify exactly what /media
+    would -- signature, prefix grant, or edge-node token -- and answer 204 so
+    Caddy serves the bytes itself from the shared cache volume. The point of
+    the split: verifying here costs microseconds, while streaming the bytes
+    through Python was what saturated the event loop and slowed every other
+    endpoint.
+    """
+    uri = (x_forwarded_uri or "").strip()
+    if not uri:
+        raise HTTPException(status_code=403, detail="invalid or expired link")
+    parts = urlsplit(uri)
+    if not parts.path.startswith("/media/"):
+        raise HTTPException(status_code=403, detail="invalid or expired link")
+    clean_key = unquote(parts.path[len("/media/"):]).lstrip("/")
+    query = parse_qs(parts.query)
+
+    def _q(name: str) -> str | None:
+        values = query.get(name)
+        return values[-1] if values else None
+
+    p = 1 if _q("p") in ("1", "true") else 0
+    dl = 1 if _q("dl") in ("1", "true") else 0
+    if not _verify_media_access(clean_key, _q("exp"), _q("sig"), p, bool(dl), x_node_auth or _q("node_token")):
+        log.warning("media.auth_subrequest_denied", key=clean_key, p=p)
+        raise HTTPException(status_code=403, detail="invalid or expired link")
+    return Response(status_code=204)
+
+
 @router.get("/{key:path}", include_in_schema=False)
 async def serve_media(
     key: str,
@@ -68,20 +131,9 @@ async def serve_media(
     store = get_storage(settings)
     clean_key = key.lstrip("/")
 
-    token = (x_node_auth or node_token or "").strip()
-    expected_token = (settings.edge_node_auth_secret or "").strip()
-    is_node_authorized = bool(expected_token and token and hmac.compare_digest(token, expected_token))
-
-    if not is_node_authorized:
-        if not exp or not sig:
-            log.warning("media.access_denied_missing_signature", key=clean_key)
-            raise HTTPException(status_code=403, detail="invalid or expired link")
-        authorized = (
-            store.verify_prefix(clean_key, exp, sig) if p else store.verify(clean_key, exp, sig, bool(dl))
-        )
-        if not authorized:
-            log.warning("media.access_denied_invalid_signature", key=clean_key, exp=exp, p=p)
-            raise HTTPException(status_code=403, detail="invalid or expired link")
+    if not _verify_media_access(clean_key, exp, sig, p, bool(dl), x_node_auth or node_token):
+        log.warning("media.access_denied", key=clean_key, p=p)
+        raise HTTPException(status_code=403, detail="invalid or expired link")
 
     if not getattr(store, "supports_local_path", True):
         # Telegram backend: nothing is on this disk. The manifest is rebuilt from

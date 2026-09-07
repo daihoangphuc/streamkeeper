@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import shutil
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -168,9 +169,16 @@ async def get_or_refresh_file_path(obj: TelegramObject, client: TelegramClient, 
     if cached_exp is not None and cached_exp.tzinfo is None:
         cached_exp = cached_exp.replace(tzinfo=timezone.utc)
     if obj.file_path_cache and cached_exp and cached_exp > now:
-        return obj.file_path_cache
+        # Rows cached before path normalization may hold a bot-api-relative
+        # path; map them onto the shared volume on the way out.
+        return _to_local_path(settings, obj.file_path_cache)
 
     file_path = await client.get_file_path(obj.file_id)
+    # Resolve onto the shared volume BEFORE caching: with TELEGRAM_LOCAL=true
+    # bot-api returns a path relative to its data dir, and the same volume is
+    # mounted here -- reading those bytes from disk skips an entire HTTP hop
+    # (bot-api -> Python) for every single segment and thumbnail.
+    file_path = _to_local_path(settings, file_path)
     expires_at = now + timedelta(seconds=settings.telegram_file_path_ttl_seconds)
 
     async with session_scope() as session:
@@ -183,6 +191,47 @@ async def get_or_refresh_file_path(obj: TelegramObject, client: TelegramClient, 
             session.add(db_obj)
 
     return file_path
+
+
+def _to_local_path(settings: Settings, file_path: str) -> str:
+    """Map a bot-api file path onto the shared data volume when possible."""
+    if not file_path or os.path.isabs(file_path):
+        return file_path
+    return os.path.join(settings.telegram_bot_api_data_dir, file_path)
+
+
+_CACHE_COPY_MAX_BYTES = 32 * 1024 * 1024
+
+
+def _schedule_cache_copy(key: str, file_path: str, store: TelegramStorage) -> None:
+    """Copy a just-served object into the LRU cache in the background.
+
+    The absolute-path branch serves straight from the bot-api volume and used
+    to skip the cache entirely, so every request for the same thumbnail repeated
+    the whole disk read through Python. After one background copy the object is
+    a plain cache hit (and, with Caddy mounted on the same volume, leaves Python
+    altogether).
+    """
+
+    async def _copy() -> None:
+        cache_path = store.cache_path_for(key)
+        try:
+            if await asyncio.to_thread(os.path.exists, cache_path):
+                return
+            size = await asyncio.to_thread(os.path.getsize, file_path)
+            if size > _CACHE_COPY_MAX_BYTES:
+                return
+            await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
+            partial_path = cache_path + ".partial"
+            await asyncio.to_thread(shutil.copyfile, file_path, partial_path)
+            await _finalize_cache_file(partial_path, cache_path, store, store.settings)
+            log.info("telegram.cache_copy_done", key=key, size=size)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("telegram.cache_copy_failed", key=key, error=str(exc))
+
+    task = asyncio.create_task(_copy())
+    _PREFETCH_TASKS.add(task)
+    task.add_done_callback(_PREFETCH_TASKS.discard)
 
 
 async def _prefetch_next(key: str, n: int, store: TelegramStorage, settings: Settings):
@@ -437,7 +486,7 @@ async def serve_media_telegram(store: TelegramStorage, key: str, exp: str, sig: 
         except OSError:
             pass
 
-        headers = {"Accept-Ranges": "bytes", "Cache-Control": "private, max-age=86400, immutable"}
+        headers = {"Accept-Ranges": "bytes", "Cache-Control": "public, max-age=604800, stale-while-revalidate=86400, immutable"}
         if dl:
             headers["Content-Disposition"] = f'attachment; filename="{os.path.basename(key)}"'
 
@@ -462,13 +511,17 @@ async def serve_media_telegram(store: TelegramStorage, key: str, exp: str, sig: 
 
     # Neu file co san tren local disk (tu volume telegram-bot-api), phuc vu truc tiep
     if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path):
-        headers = {"Accept-Ranges": "bytes", "Cache-Control": "private, max-age=86400, immutable"}
+        headers = {"Accept-Ranges": "bytes", "Cache-Control": "public, max-age=604800, stale-while-revalidate=86400, immutable"}
         if dl:
             headers["Content-Disposition"] = f'attachment; filename="{os.path.basename(key)}"'
         if ext == ".ts":
             task = asyncio.create_task(_prefetch_next(key, settings.telegram_prefetch_segments, store, settings))
             _PREFETCH_TASKS.add(task)
             task.add_done_callback(_PREFETCH_TASKS.discard)
+        else:
+            # Thumbnails/MP4 served from the bot-api volume would otherwise be
+            # re-read through Python on every request; park them in the cache.
+            _schedule_cache_copy(key, file_path, store)
         return FileResponse(file_path, headers=headers, media_type=media_type)
 
     async def response_generator():

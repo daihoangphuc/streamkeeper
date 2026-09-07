@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+import shutil
 from typing import NamedTuple
 
 from sqlalchemy import func, select
@@ -129,8 +130,33 @@ class TelegramStorage(SignedUrlMixin):
         return self._get_cache_path(key)
 
     def _get_cache_path(self, key: str) -> str:
-        h = hashlib.sha256(key.encode()).hexdigest()
-        return os.path.join(self.cache_dir, h[:2], h)
+        """Cache layout MIRRORS the storage key: ``cache_dir/<key>``.
+
+        Kept 1:1 so Caddy can serve cached objects straight off the disk with a
+        plain ``file_server`` (the same volume is mounted there, mapping
+        ``/media/<key>`` -> ``<cache_dir>/<key>``). The old sha256-hashed layout
+        was opaque to any reverse proxy, so even a cache hit had to be streamed
+        through Python.
+
+        The change is transparent to readers (cache is rebuild-on-miss); stale
+        files from the hashed layout simply age out via the atime eviction.
+        """
+        return os.path.join(self.cache_dir, *self._safe_key_parts(key))
+
+    @staticmethod
+    def _safe_key_parts(key: str) -> list[str]:
+        """Validate a storage key before it becomes a filesystem path.
+
+        Keys are server-generated, but they arrive here from URLs, so fail
+        closed on anything that could escape the cache dir.
+        """
+        clean = key.strip("/")
+        if not clean or "\\" in clean:
+            raise ValueError(f"unsafe storage key: {key!r}")
+        parts = clean.split("/")
+        if any(part in ("", ".", "..") for part in parts):
+            raise ValueError(f"unsafe storage key: {key!r}")
+        return parts
 
     async def ensure_bucket(self) -> None:
         await asyncio.to_thread(os.makedirs, self.cache_dir, exist_ok=True)
@@ -180,6 +206,22 @@ class TelegramStorage(SignedUrlMixin):
                     obj.chat_id = res_dict["chat_id"]
                     obj.state = "uploaded"
                     session.add(obj)
+
+            # Tiny immutable objects are copied into the LRU cache at upload
+            # time: thumbnails then live on local disk for good, so listing
+            # pages are served straight from disk (by Caddy, once mounted)
+            # instead of a DB lookup + getFile per image. The manifest is also
+            # refreshed here on every streaming upload, which keeps the cached
+            # copy from going stale while a session is still recording.
+            if key.endswith((".webp", ".jpg", ".m3u8")):
+                try:
+                    cache_path = self._get_cache_path(key)
+                    await asyncio.to_thread(
+                        os.makedirs, os.path.dirname(cache_path), exist_ok=True
+                    )
+                    await asyncio.to_thread(shutil.copyfile, path, cache_path)
+                except OSError as exc:
+                    log.warning("telegram.cache_warm_copy_failed", key=key, error=str(exc))
 
             return UploadResult(key=key, size_bytes=size)
         except Exception as e:

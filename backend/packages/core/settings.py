@@ -68,6 +68,13 @@ class Settings(BaseSettings):
     telegram_request_timeout: float = 120.0
     # getFile's file_path expires in roughly 1 hour. Cache it well under that.
     telegram_file_path_ttl_seconds: int = 2400
+    # Mount point of the telegram-bot-api data volume inside THIS container.
+    # With TELEGRAM_LOCAL=true the bot API hands out file paths relative to its
+    # data dir; resolving them to absolute local paths lets /media serve bytes
+    # straight from the shared volume instead of re-downloading every segment
+    # over HTTP from the bot-api container -- that double proxy was burning a
+    # full CPU core and adding a round trip to every single segment.
+    telegram_bot_api_data_dir: str = "/var/lib/telegram-bot-api"
     # Hot cache for segments pulled back from Telegram. Hard ceiling: the VPS
     # disk is small, and an unbounded cache is just a slower disk-full outage.
     telegram_cache_dir: str = "/data/tg-cache"

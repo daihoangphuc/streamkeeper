@@ -111,20 +111,28 @@ class TelegramClient:
         await self._client.aclose()
 
     async def _wait_for_rate_limit(self, is_heavy: bool):
+        # Reserve the next pacing slot under the lock, then sleep OUTSIDE it.
+        # Holding the lock across the sleep meant that while an upload was
+        # pacing (up to TELEGRAM_MIN_UPLOAD_INTERVAL=1.2s inside the lock),
+        # every getFile for video serving queued behind it -- measured by the
+        # user as playback stutter exactly while recordings were active.
+        # Spacing semantics are unchanged: reservations are ordered by lock
+        # acquisition and each slot is at least `interval` after the previous.
         async with self._rate_limiter:
             now = asyncio.get_event_loop().time()
             if is_heavy:
-                elapsed = now - self._last_upload_time
-                wait_time = self._upload_interval - elapsed
-                if wait_time > 0:
-                    await asyncio.sleep(wait_time)
-                self._last_upload_time = asyncio.get_event_loop().time()
+                interval = self._upload_interval
+                last = self._last_upload_time
+                ready_at = max(last + interval, now)
+                self._last_upload_time = ready_at
             else:
-                elapsed = now - self._last_api_time
-                wait_time = self._min_api_interval - elapsed
-                if wait_time > 0:
-                    await asyncio.sleep(wait_time)
-                self._last_api_time = asyncio.get_event_loop().time()
+                interval = self._min_api_interval
+                last = self._last_api_time
+                ready_at = max(last + interval, now)
+                self._last_api_time = ready_at
+            wait = ready_at - now
+        if wait > 0:
+            await asyncio.sleep(wait)
 
     async def _request_with_retry(self, method: str, url_path: str, **kwargs) -> httpx.Response:
         url = f"{self._api_base}{url_path}"
