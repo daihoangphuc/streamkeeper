@@ -23,7 +23,7 @@ from packages.storage.telegram_client import TelegramClient
 
 log = get_logger(__name__)
 
-_prefetch_semaphore = asyncio.Semaphore(2)
+_prefetch_semaphore = asyncio.Semaphore(3)
 _evict_counter = 0
 _evict_lock = asyncio.Lock()
 # Throttle theo thời gian: mỗi lần chạy là MỘT lượt os.walk toàn bộ thư mục
@@ -33,6 +33,7 @@ _evict_lock = asyncio.Lock()
 _EVICTION_MIN_INTERVAL_SECONDS = 60.0
 _last_evict_at = 0.0
 _PREFETCH_TASKS: set[asyncio.Task] = set()
+_PLAYBACK_WARM_TASKS: dict[str, asyncio.Task] = {}
 _PREFETCH_RE = re.compile(r"^seg_(\d{5})(?:_p(\d{2}))?\.ts$")
 
 
@@ -390,6 +391,67 @@ async def _download_key_to_cache(
                 except OSError:
                     pass
             raise
+
+
+async def warm_playback_cache(
+    store: TelegramStorage,
+    manifest_key: str,
+    settings: Settings,
+    max_segments: int = 60,
+) -> None:
+    """Tải ngầm các segment của bản ghi vào cache đĩa để khi xem và tua (seek)
+    không bị giật lag và không phải chờ tải từ Telegram.
+    """
+    prefix = store.prefix_of(manifest_key)
+    existing = _PLAYBACK_WARM_TASKS.get(prefix)
+    if existing and not existing.done():
+        return
+
+    async def _runner() -> None:
+        try:
+            async with session_scope() as session:
+                objects = (
+                    await session.execute(
+                        select(TelegramObject)
+                        .where(
+                            TelegramObject.storage_key.like(f"{prefix}/seg_%"),
+                            TelegramObject.state == "uploaded",
+                        )
+                        .order_by(TelegramObject.storage_key)
+                        .limit(max_segments)
+                    )
+                ).scalars().all()
+
+            if not objects:
+                return
+
+            slots = asyncio.Semaphore(3)
+
+            async def one(target_obj: TelegramObject) -> None:
+                async with slots:
+                    try:
+                        await _download_key_to_cache(
+                            store, target_obj.storage_key, settings, prefetched_obj=target_obj
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        log.debug("playback.warm_one_failed", key=target_obj.storage_key, error=str(exc))
+
+            # Tải seg 0 và seg 1 trước để khởi động phát ngay
+            for obj in objects[:2]:
+                await one(obj)
+
+            # Các segment còn lại chạy song song 3 slots
+            if len(objects) > 2:
+                await asyncio.gather(*(one(o) for o in objects[2:]))
+
+            log.info("playback.warm_done", prefix=prefix, segments=len(objects))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("playback.warm_failed", prefix=prefix, error=str(exc))
+        finally:
+            _PLAYBACK_WARM_TASKS.pop(prefix, None)
+
+    task = asyncio.create_task(_runner())
+    _PLAYBACK_WARM_TASKS[prefix] = task
 
 
 async def warm_export_cache(

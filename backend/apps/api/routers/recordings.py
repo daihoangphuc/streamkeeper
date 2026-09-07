@@ -243,13 +243,11 @@ async def playback_recording(
                 detail="HLS playback requires the local or telegram storage backend",
             )
         url = await storage.presign_prefix(row.storage_key)
-        # Fast-start prewarm: start loading seg_00000.ts into cache in background
-        # so player finds it already warm on arrival (0ms latency instead of 15-20s)
+        # Fast-start & progressive prewarm: nạp trước seg_00000.ts và các segment
+        # tiếp theo vào cache đĩa VPS để khi phát và tua (seek) đạt độ trễ 0-10ms
         if getattr(storage, "cache_dir", None):
-            from apps.api.routers._telegram_media import _download_key_to_cache
-            prefix = storage.prefix_of(row.storage_key)
-            first_seg = f"{prefix}/seg_00000.ts"
-            asyncio.create_task(_download_key_to_cache(storage, first_seg, storage.settings))
+            from apps.api.routers._telegram_media import warm_playback_cache
+            asyncio.create_task(warm_playback_cache(storage, row.storage_key, storage.settings))
     else:
         url = await storage.presign_download(row.storage_key)
     return {"url": url, "format": row.format}
