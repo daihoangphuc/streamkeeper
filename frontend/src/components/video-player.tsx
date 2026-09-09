@@ -6,6 +6,8 @@ import { recordingsRepository } from "@/lib/repositories";
 
 type PlaybackSource = { url: string; format: string };
 
+const hlsModulePromise = typeof window !== "undefined" ? import("hls.js") : null;
+
 /**
  * Trinh phat cho trang chi tiet ban ghi.
  *
@@ -23,10 +25,12 @@ type PlaybackSource = { url: string; format: string };
 export function RecordingPlayer({
   recordingId,
   poster,
+  initialSource,
   className,
 }: {
   recordingId: string;
   poster?: string | null;
+  initialSource?: { url: string; format?: string } | null;
   className?: string;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -53,6 +57,13 @@ export function RecordingPlayer({
           if (!cancelled && thumb) setPosterUrl(thumb);
         })
         .catch(() => {});
+
+      if (initialSource?.url) {
+        setSource({ url: apiUrl(initialSource.url), format: initialSource.format ?? "mp4" });
+        setLoading(false);
+        return;
+      }
+
       try {
         const res = await api.get<PlaybackSource>(`/api/v1/recordings/${recordingId}/playback`);
         if (cancelled) return;
@@ -70,7 +81,7 @@ export function RecordingPlayer({
     return () => {
       cancelled = true;
     };
-  }, [recordingId]);
+  }, [recordingId, initialSource?.url]);
 
   // B2: gan nguon vao <video>, dung hls.js khi can.
   useEffect(() => {
@@ -81,12 +92,28 @@ export function RecordingPlayer({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let hls: any = null;
 
+    const isHls = source.format === "hls" || source.url.includes(".m3u8");
+
     const onWaiting = () => setIsBuffering(true);
-    const onSeeking = () => setIsBuffering(true);
     const onPlaying = () => setIsBuffering(false);
     const onSeeked = () => setIsBuffering(false);
     const onCanPlay = () => setIsBuffering(false);
     const onPause = () => setIsBuffering(false);
+
+    // YouTube-style seek-ahead prefetch: khi user tua, gửi hint đến backend
+    // để chủ động tải trước segment xung quanh vị trí seek vào cache đĩa.
+    let seekHintTimer: number | null = null;
+    const onSeeking = () => {
+      setIsBuffering(true);
+      if (isHls && video.currentTime > 0) {
+        if (seekHintTimer) window.clearTimeout(seekHintTimer);
+        seekHintTimer = window.setTimeout(() => {
+          // Ước tính segment index: mỗi segment ~10s (hls_time=10)
+          const segIdx = Math.floor(video.currentTime / 10);
+          void api.post(`/api/v1/recordings/${recordingId}/seek-hint?segment=${segIdx}`).catch(() => {});
+        }, 1000); // Debounce 1s để tránh spam khi user kéo thanh tua liên tục
+      }
+    };
 
     video.addEventListener("waiting", onWaiting);
     video.addEventListener("seeking", onSeeking);
@@ -95,14 +122,13 @@ export function RecordingPlayer({
     video.addEventListener("canplay", onCanPlay);
     video.addEventListener("pause", onPause);
 
-    const isHls = source.format === "hls" || source.url.includes(".m3u8");
     if (!isHls || video.canPlayType("application/vnd.apple.mpegurl")) {
       // Phat truc tiep MP4 hoac Safari/iOS native HLS
       video.src = source.url;
     } else {
       void (async () => {
         try {
-          const mod = await import("hls.js");
+          const mod = await hlsModulePromise!;
           const Hls = mod.default;
           if (destroyed) return;
           if (!Hls.isSupported()) {
@@ -158,6 +184,7 @@ export function RecordingPlayer({
 
     return () => {
       destroyed = true;
+      if (seekHintTimer) window.clearTimeout(seekHintTimer);
       video.removeEventListener("waiting", onWaiting);
       video.removeEventListener("seeking", onSeeking);
       video.removeEventListener("playing", onPlaying);

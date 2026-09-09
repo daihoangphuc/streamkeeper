@@ -14,7 +14,7 @@ import { fmtAgo, fmtBytes, fmtDuration } from "@/lib/format";
 import { apiUrl, describeApiError } from "@/lib/api-client";
 import type { ExportJobOut, RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
 import { recordingsRepository, sessionsRepository, targetsRepository } from "@/lib/repositories";
-import { qk, useRepoQuery } from "@/lib/queries";
+import { getGlobalQueryClient, qk, useRepoQuery } from "@/lib/queries";
 import {
   deleteProgressPercent,
   isDeleting,
@@ -31,7 +31,12 @@ export const Route = createFileRoute("/recordings/$id")({
   component: RecordingDetail,
 });
 
-type Bundle = { recording: RecordingOut; session: SessionOut | null; target: TargetOut | null };
+type Bundle = {
+  recording: RecordingOut;
+  session: SessionOut | null;
+  target: TargetOut | null;
+  playback: { url: string; format?: string } | null;
+};
 
 function RecordingDetail() {
   const tr = useT();
@@ -39,7 +44,18 @@ function RecordingDetail() {
   const navigate = useNavigate();
 
   const state = useRepoQuery<Bundle>(qk.recordingBundle(id), async () => {
-    const recording = await recordingsRepository.get(id);
+    // Kiểm tra xem playback URL đã được prefetch từ trang listing chưa (hover cache)
+    const qc = getGlobalQueryClient();
+    const cachedPlayback = qc?.getQueryData<{ url: string; format?: string }>(qk.playback(id)) ?? null;
+
+    // Tải recording + playback URL SONG SONG (YouTube-style: không đợi page render xong)
+    // Nếu đã có cached playback → bỏ qua API call, tiết kiệm 1 round-trip
+    const [recording, playbackResult] = await Promise.all([
+      recordingsRepository.get(id),
+      cachedPlayback
+        ? Promise.resolve(cachedPlayback)
+        : recordingsRepository.playback(id).catch(() => null),
+    ]);
     let session: SessionOut | null = null;
     let target: TargetOut | null = null;
     try {
@@ -48,7 +64,7 @@ function RecordingDetail() {
     } catch {
       // A missing parent session/target must not blank out the recording page.
     }
-    return { recording, session, target };
+    return { recording, session, target, playback: playbackResult };
   });
 
   const [busy, setBusy] = useState<"delete" | "export" | null>(null);
@@ -163,7 +179,18 @@ function RecordingDetail() {
       <>
         <Topbar title={tr("page.recording.title")} subtitle={tr("page.recording.loading")} />
         <div className="space-y-4 p-6">
-          <div className="panel aspect-video animate-pulse bg-surface-2/40" />
+          {/* Video player skeleton: hiển thị aspect-ratio đúng với shimmer effect */}
+          <div className="panel overflow-hidden">
+            <div className="relative aspect-video w-full overflow-hidden bg-black">
+              <div className="absolute inset-0 animate-pulse bg-gradient-to-r from-muted/10 via-muted/30 to-muted/10" />
+              <div className="absolute inset-0 grid place-items-center">
+                <div className="flex items-center gap-2 rounded-full bg-background/80 px-4 py-2 font-mono text-xs text-muted-foreground backdrop-blur-sm">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Đang chuẩn bị trình phát…</span>
+                </div>
+              </div>
+            </div>
+          </div>
           <div className="panel h-40 animate-pulse bg-surface-2/40" />
         </div>
       </>
@@ -299,7 +326,11 @@ function RecordingDetail() {
           <section className="panel overflow-hidden">
             {/* Trinh phat that su: xin URL ky san qua /playback roi dua cho
                 hls.js (HLS) hoac <video src> (MP4). */}
-            <RecordingPlayer recordingId={recording.id} />
+            <RecordingPlayer
+              recordingId={recording.id}
+              initialSource={state.data?.playback ?? null}
+              poster={recording.thumbnail_url}
+            />
             <div className="space-y-1 border-t border-border p-5">
               <div className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
                 storage_key

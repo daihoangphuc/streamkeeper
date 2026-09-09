@@ -527,7 +527,12 @@ function Recordings() {
                         to="/recordings/$id"
                         params={{ id: row.recording.id }}
                         onMouseEnter={() => {
-                          void recordingsRepository.playback(row.recording.id).catch(() => {});
+                          const qc = getGlobalQueryClient();
+                          if (qc) {
+                            void recordingsRepository.playback(row.recording.id).then((pb) => {
+                              qc.setQueryData(qk.playback(row.recording.id), pb);
+                            }).catch(() => {});
+                          }
                         }}
                         className="min-w-0"
                       >
@@ -633,7 +638,12 @@ function RecordingCard({
           to="/recordings/$id"
           params={{ id: r.id }}
           onMouseEnter={() => {
-            void recordingsRepository.playback(r.id).catch(() => {});
+            const qc = getGlobalQueryClient();
+            if (qc) {
+              void recordingsRepository.playback(r.id).then((pb) => {
+                qc.setQueryData(qk.playback(r.id), pb);
+              }).catch(() => {});
+            }
           }}
           className="scanline relative block aspect-video overflow-hidden bg-black"
         >

@@ -289,6 +289,29 @@ async def playback_recording(
     return {"url": url, "format": row.format}
 
 
+@router.post("/{recording_id}/seek-hint", status_code=202, include_in_schema=False)
+async def seek_hint(
+    recording_id: UUID,
+    request: Request,
+    segment: int = Query(..., ge=0, description="Target segment index"),
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    """YouTube-style seek-ahead prefetch hint.
+
+    Khi user tua video đến vị trí mới, frontend gửi hint về segment index
+    để backend chủ động tải trước các segment xung quanh vào cache đĩa.
+    Nhờ đó, khi hls.js thực sự request segment, dữ liệu đã sẵn sàng trên SSD.
+    """
+    row = await _owned_recording(session, user, recording_id, request.state.lang)
+    storage = get_storage()
+    if row.format != "hls" or not getattr(storage, "cache_dir", None):
+        return Response(status_code=204)
+    from apps.api.routers._telegram_media import warm_seek_cache
+    asyncio.create_task(warm_seek_cache(storage, row.storage_key, storage.settings, segment))
+    return Response(status_code=202)
+
+
 @router.get("/{recording_id}/download", response_model=MediaUrlOut)
 async def download_recording(
     recording_id: UUID,

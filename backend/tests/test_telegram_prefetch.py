@@ -136,5 +136,25 @@ async def test_prefetch_next_segments():
     await _settle_prefetch_tasks()
     assert len(prefetch_keys) == 0
 
+    # Test 4: warm_seek_cache (YouTube-style seek-ahead)
+    from apps.api.routers._telegram_media import _SEEK_WARM_TASKS, warm_seek_cache
+    from unittest.mock import patch
+    downloaded_keys = []
+    async def mock_download(st, k, sett, prefetched_obj=None):
+        downloaded_keys.append(k)
+
+    with patch("apps.api.routers._telegram_media._download_key_to_cache", side_effect=mock_download):
+        # Seek tới segment 100
+        await warm_seek_cache(storage, "session_1/index.m3u8", settings, target_segment=100, window=5)
+        task = _SEEK_WARM_TASKS.get("session_1:seek:100")
+        if task:
+            await task
+
+    # Phải tải các segment xung quanh vị trí seek (seg_00098..seg_00105)
+    assert any("seg_00100.ts" in k for k in downloaded_keys)
+    assert any("seg_00098.ts" in k for k in downloaded_keys)
+    assert len(downloaded_keys) > 0
+
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
+

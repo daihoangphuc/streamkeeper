@@ -456,6 +456,94 @@ async def warm_playback_cache(
     _PLAYBACK_WARM_TASKS[prefix] = task
 
 
+_SEEK_WARM_TASKS: dict[str, asyncio.Task] = {}
+
+
+async def warm_seek_cache(
+    store: TelegramStorage,
+    manifest_key: str,
+    settings: Settings,
+    target_segment: int,
+    window: int = 15,
+) -> None:
+    """YouTube-style seek-ahead prefetch: khi user tua đến vị trí mới,
+    tải ngầm các segment xung quanh vị trí đó (±window) vào cache đĩa
+    để seeking không bị chờ đợi kéo từ Telegram.
+
+    Ví dụ: user seek đến seg_00200 → tải seg_00193..seg_00207 (15 segment).
+    """
+    prefix = store.prefix_of(manifest_key)
+    task_key = f"{prefix}:seek:{target_segment}"
+
+    existing = _SEEK_WARM_TASKS.get(task_key)
+    if existing and not existing.done():
+        return
+
+    # Cũng bỏ qua nếu đang warm playback (đã cover segment đầu)
+    playback_task = _PLAYBACK_WARM_TASKS.get(prefix)
+    if playback_task and not playback_task.done() and target_segment < 60:
+        return
+
+    async def _runner() -> None:
+        try:
+            start_idx = max(0, target_segment - 2)
+            end_idx = target_segment + window
+
+            async with session_scope() as session:
+                # Lấy segment theo khoảng index: seg_%05d format nên thứ tự
+                # từ điển trùng thứ tự số (zero-padded 5 chữ số).
+                seg_start = f"{prefix}/seg_{start_idx:05d}"
+                seg_end = f"{prefix}/seg_{end_idx:05d}z"
+                objects = (
+                    await session.execute(
+                        select(TelegramObject)
+                        .where(
+                            TelegramObject.storage_key >= seg_start,
+                            TelegramObject.storage_key <= seg_end,
+                            TelegramObject.storage_key.like(f"{prefix}/seg_%"),
+                            TelegramObject.state == "uploaded",
+                        )
+                        .order_by(TelegramObject.storage_key)
+                        .limit(window + 3)
+                    )
+                ).scalars().all()
+
+            if not objects:
+                return
+
+            # Lọc ra các segment chưa có trong cache
+            to_warm = []
+            for obj in objects:
+                c_path = store.cache_path_for(obj.storage_key)
+                if not await asyncio.to_thread(os.path.exists, c_path):
+                    to_warm.append(obj)
+
+            if not to_warm:
+                log.debug("seek.warm_all_cached", prefix=prefix, target=target_segment)
+                return
+
+            slots = asyncio.Semaphore(3)
+
+            async def one(target_obj: TelegramObject) -> None:
+                async with slots:
+                    try:
+                        await _download_key_to_cache(
+                            store, target_obj.storage_key, settings, prefetched_obj=target_obj
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        log.debug("seek.warm_one_failed", key=target_obj.storage_key, error=str(exc))
+
+            await asyncio.gather(*(one(o) for o in to_warm))
+            log.info("seek.warm_done", prefix=prefix, target=target_segment, warmed=len(to_warm))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("seek.warm_failed", prefix=prefix, target=target_segment, error=str(exc))
+        finally:
+            _SEEK_WARM_TASKS.pop(task_key, None)
+
+    task = asyncio.create_task(_runner())
+    _SEEK_WARM_TASKS[task_key] = task
+
+
 async def warm_export_cache(
     store: TelegramStorage,
     manifest_key: str,

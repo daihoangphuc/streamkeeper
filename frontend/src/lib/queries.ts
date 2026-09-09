@@ -31,6 +31,7 @@ export const qk = {
   recording: (id: string) => ["recording", id] as const,
   overview: (recentLimit: number) => ["overview", recentLimit] as const,
   recordingBundle: (id: string) => ["recording-bundle", id] as const,
+  playback: (id: string) => ["playback", id] as const,
 };
 
 /* ------------------------------ hooks ------------------------------------ */
