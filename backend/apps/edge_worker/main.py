@@ -421,38 +421,77 @@ async def _resolve_tiktok_direct(
         except Exception as err:
             log.debug("direct_api_live_user_room_error", error=str(err))
 
-    # B3: Fallback scrape HTML nhẹ từ trang @username/live
+    # B3: Fallback scrape HTML từ trang @username/live hoặc profile
     if not candidates and clean_user:
-        try:
-            res = await client.get(
-                f"https://www.tiktok.com/@{clean_user}/live",
-                headers=headers,
-                timeout=12.0,
-            )
-            if res.status_code == 200:
-                html = res.text
-                extracted_id = None
-                m = re.search(r'["\']roomId["\']:\s*["\'](\d+)["\']', html)
-                if m and m.group(1) not in ("0", ""):
-                    extracted_id = m.group(1)
-                else:
-                    m2 = re.search(r'room_id=(\d+)', html)
-                    if m2 and m2.group(1) not in ("0", ""):
-                        extracted_id = m2.group(1)
-                if extracted_id:
-                    resolved_room_id = extracted_id
-                    info_res = await client.get(
-                        f"https://webcast.tiktok.com/webcast/room/info/?aid=1988&room_id={resolved_room_id}",
-                        headers=headers,
-                        timeout=10.0,
-                    )
-                    if info_res.status_code == 200:
-                        stream_data = (info_res.json().get("data") or {}).get("stream_url") or {}
-                        cands = _extract_candidates_from_stream_url_data(stream_data)
-                        if cands:
-                            return cands, resolved_room_id
-        except Exception as err:
-            log.debug("direct_scrape_live_html_error", error=str(err))
+        urls_to_try = [
+            f"https://www.tiktok.com/@{clean_user}/live",
+            f"https://www.tiktok.com/@{clean_user}",
+        ]
+        room_regexes = (
+            re.compile(r'["\']roomId["\']:\s*["\']?(\d{6,})["\']?'),
+            re.compile(r'["\']room_id["\']:\s*["\']?(\d{6,})["\']?'),
+            re.compile(r'room_id=(\d{6,})'),
+            re.compile(r'roomId=(\d{6,})'),
+            re.compile(r'/live/(\d{15,})'),
+            re.compile(r'live\.tiktok\.com/(\d{15,})'),
+        )
+        for url in urls_to_try:
+            try:
+                res = await client.get(url, headers=headers, timeout=12.0)
+                if res.status_code == 200:
+                    html = res.text
+                    # Thử trích xuất từ script JSON nếu có (__UNIVERSAL_DATA_FOR_REHYDRATION__ hoặc SIGI_STATE)
+                    for script_match in re.finditer(r'<script[^>]*>(.*?)</script>', html, re.DOTALL):
+                        s_text = script_match.group(1).strip()
+                        if "streamData" in s_text or "liveRoom" in s_text:
+                            try:
+                                json_data = json.loads(s_text)
+                                # Tìm kiếm stream_url lồng nhau trong JSON
+                                def _search_stream(obj: Any) -> dict[str, Any] | None:
+                                    if isinstance(obj, dict):
+                                        if "stream_url" in obj and isinstance(obj["stream_url"], dict):
+                                            return obj["stream_url"]
+                                        if "streamUrl" in obj and isinstance(obj["streamUrl"], (dict, str)):
+                                            return obj["streamUrl"]
+                                        for v in obj.values():
+                                            f = _search_stream(v)
+                                            if f:
+                                                return f
+                                    elif isinstance(obj, list):
+                                        for it in obj:
+                                            f = _search_stream(it)
+                                            if f:
+                                                return f
+                                    return None
+                                s_found = _search_stream(json_data)
+                                if s_found:
+                                    cands = _extract_candidates_from_stream_url_data(s_found)
+                                    if cands:
+                                        return cands, resolved_room_id
+                            except Exception:
+                                pass
+
+                    extracted_id = None
+                    for pat in room_regexes:
+                        m = pat.search(html)
+                        if m and m.group(1) not in ("0", ""):
+                            extracted_id = m.group(1)
+                            break
+                    if extracted_id:
+                        resolved_room_id = extracted_id
+                        info_res = await client.get(
+                            f"https://webcast.tiktok.com/webcast/room/info/?aid=1988&room_id={resolved_room_id}",
+                            headers=headers,
+                            timeout=10.0,
+                        )
+                        if info_res.status_code == 200:
+                            stream_data = (info_res.json().get("data") or {}).get("stream_url") or {}
+                            cands = _extract_candidates_from_stream_url_data(stream_data)
+                            if cands:
+                                return cands, resolved_room_id
+                        break
+            except Exception as err:
+                log.debug("direct_scrape_live_html_error", url=url, error=str(err))
 
     return candidates, resolved_room_id
 

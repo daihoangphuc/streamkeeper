@@ -733,7 +733,10 @@ async def reap_stale_failover_pending(max_age_seconds: int = 120) -> int:
             .where(
                 RecordingSession.status == "pending",
                 RecordingSession.phase == "failover_reassigned",
-                RecordingSession.created_at < cutoff,
+                or_(
+                    RecordingSession.heartbeat_at.is_(None),
+                    RecordingSession.heartbeat_at < cutoff,
+                ),
             )
             .values(
                 status="failed",
@@ -842,7 +845,7 @@ async def recover_orphans(settings, running_session_ids: set[uuid.UUID] | None =
                 if sess_row is not None:
                     sess_row.status = "pending"
                     sess_row.worker_id = None
-                    sess_row.heartbeat_at = None
+                    sess_row.heartbeat_at = _now()
                     sess_row.phase = "failover_reassigned"
             orphans_recovered_total.labels(outcome="redispatched").inc()
             log.warning(

@@ -6,9 +6,9 @@ from __future__ import annotations
 
 import asyncio
 import random
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import case, exists, select, update
+from sqlalchemy import case, exists, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from packages.adapters.base import AdapterError, ResolvedTarget
@@ -144,6 +144,29 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
                 select(Target).where(Target.status.in_(("active", "paused", "error")), watched)
             )
         ).scalars().all()
+        # Tu dong giai phong phien stale (khong co heartbeat > 60s) truoc khi doc active_ids:
+        # Neu mot worker (master hoac edge) bi killed ma khong bao cao finish, phien se bi ket
+        # o 'claimed' hoac 'recording' khien poller tu choi ghi tiep du streamer van dang live.
+        stale_cutoff = now - timedelta(seconds=60)
+        stale_res = await session.execute(
+            update(RecordingSession)
+            .where(
+                RecordingSession.status.in_(("claimed", "recording")),
+                or_(
+                    RecordingSession.heartbeat_at.is_(None),
+                    RecordingSession.heartbeat_at < stale_cutoff,
+                ),
+            )
+            .values(
+                status="failed",
+                phase="failed",
+                error_message="stale worker timeout: no heartbeat in 60s",
+                ended_at=now,
+            )
+        )
+        if stale_res.rowcount:
+            log.warning("poller.reaped_stale_sessions", count=stale_res.rowcount)
+
         active_ids = set(
             (
                 await session.execute(

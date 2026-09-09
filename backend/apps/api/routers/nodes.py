@@ -343,24 +343,19 @@ async def heartbeat_node(
     if node.status == "offline":
         node.status = "online"
 
-    # Also touch heartbeat for active sessions on this node. Chi cham nhung
-    # session ma CHINH node nay giu: neu cham moi session id bat ky ma node
+    # Touch heartbeat for active sessions on this node & reconcile dropped/orphaned sessions.
+    # Chi cham nhung session ma CHINH node nay giu: neu cham moi session id bat ky ma node
     # gui len thi mot node loi (hoac bi lua) co the giu session cua node khac
     # song vinh vien va vo hieu hoa co che orphan recovery.
+    valid_uuids: list[uuid.UUID] = []
     if req.active_session_ids:
-        try:
-            # Parse tung id MOT MIENG: mot id khong phai UUID (vi du key
-            # "export-<hex>" cua export job ma edge worker day cung trong
-            # active_jobs) truoc day lam ca list parse fail va toan bo phien
-            # ghi hinh cua node khong duoc cham heartbeat -> master coi chung
-            # la orphan trong khi node van dang ghi.
-            valid_uuids = []
-            for sid in req.active_session_ids:
-                try:
-                    valid_uuids.append(uuid.UUID(sid))
-                except (ValueError, AttributeError, TypeError):
-                    continue
-            if valid_uuids:
+        for sid in req.active_session_ids:
+            try:
+                valid_uuids.append(uuid.UUID(sid))
+            except (ValueError, AttributeError, TypeError):
+                continue
+        if valid_uuids:
+            try:
                 await db.execute(
                     update(RecordingSession)
                     .where(
@@ -369,8 +364,42 @@ async def heartbeat_node(
                     )
                     .values(heartbeat_at=now)
                 )
-        except Exception:
-            pass
+            except Exception:
+                pass
+
+    # Tu dong giai phong nhung phien ma node da roi bo sau khi restart / crash:
+    # Neu DB van nghi session dang thuoc node nay ('claimed' hoac 'recording') nhung
+    # node da chay va bao cao danh sach active_session_ids khong chua session do
+    # (va da qua 20s ke tu khi claim de tranh race condition), danh dau failed
+    # de poller ngay lap tuc duoc phep tao phien ghi moi neu streamer van live!
+    try:
+        from datetime import timedelta
+        claim_grace = now - timedelta(seconds=20)
+        reconcile_query = (
+            select(RecordingSession)
+            .where(
+                RecordingSession.worker_id == req.node_name,
+                RecordingSession.status.in_(("claimed", "recording")),
+                or_(
+                    RecordingSession.started_at < claim_grace,
+                    RecordingSession.heartbeat_at < claim_grace,
+                ),
+            )
+        )
+        orphans = (await db.execute(reconcile_query)).scalars().all()
+        for orphaned_sess in orphans:
+            if orphaned_sess.id not in valid_uuids:
+                orphaned_sess.status = "failed"
+                orphaned_sess.phase = "failed"
+                orphaned_sess.error_message = f"orphaned: dropped by node {req.node_name} after restart/crash"
+                orphaned_sess.ended_at = now
+                log.warning(
+                    "heartbeat.reconciled_orphaned_session",
+                    session_id=str(orphaned_sess.id),
+                    node_name=req.node_name,
+                )
+    except Exception as exc:
+        log.warning("heartbeat.reconcile_orphans_failed", error=str(exc))
 
     await db.commit()
     return {
