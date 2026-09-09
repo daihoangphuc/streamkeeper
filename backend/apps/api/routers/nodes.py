@@ -468,21 +468,21 @@ async def claim_job_for_node(
                 from packages.adapters.tiktok.adapter import TikTokAdapter
 
                 adapter = TikTokAdapter()
-            renditions = await asyncio.wait_for(adapter.get_stream_renditions(resolved), timeout=6.0)
+            renditions = await asyncio.wait_for(adapter.get_stream_renditions(resolved), timeout=12.0)
             stream_candidates = _renditions_to_candidates(renditions)
         except Exception as exc:
             log.warning("claim_job.renditions_resolve_failed", error=str(exc))
 
-        # Fallback: neu resolve theo room_id cu that bai (room_id cu da het han / CDN link dead),
+        # Fallback: neu resolve theo room_id cu that bai hoac chua co room_id,
         # thu resolve lai bang username khong truyen room_id de lay room_id moi nhat tu TikTok.
-        if not stream_candidates and adapter is not None and row.room_external_id:
+        if not stream_candidates and adapter is not None and target.external_username:
             try:
                 fresh_resolved = ResolvedTarget(
                     platform_code=target.platform.code if target.platform else "tiktok",
                     external_username=target.external_username,
                     room_id=None,
                 )
-                fresh_renditions = await asyncio.wait_for(adapter.get_stream_renditions(fresh_resolved), timeout=8.0)
+                fresh_renditions = await asyncio.wait_for(adapter.get_stream_renditions(fresh_resolved), timeout=10.0)
                 stream_candidates = _renditions_to_candidates(fresh_renditions)
                 if stream_candidates and fresh_resolved.room_id:
                     row.room_external_id = fresh_resolved.room_id
@@ -561,10 +561,31 @@ async def refresh_stream_for_node(
 
     candidates: list[dict[str, Any]] = []
     try:
-        renditions = await asyncio.wait_for(adapter.get_stream_renditions(resolved), timeout=6.0)
+        renditions = await asyncio.wait_for(adapter.get_stream_renditions(resolved), timeout=12.0)
         candidates = _renditions_to_candidates(renditions)
     except Exception as exc:
         log.warning("refresh_stream.renditions_failed", session_id=req.session_id, error=str(exc))
+
+    if not candidates and adapter is not None and target.external_username:
+        try:
+            fresh_resolved = ResolvedTarget(
+                platform_code=target.platform.code,
+                external_username=target.external_username,
+                room_id=None,
+            )
+            fresh_renditions = await asyncio.wait_for(adapter.get_stream_renditions(fresh_resolved), timeout=10.0)
+            candidates = _renditions_to_candidates(fresh_renditions)
+            if candidates and fresh_resolved.room_id and sess:
+                sess.room_external_id = fresh_resolved.room_id
+                await db.execute(
+                    update(RecordingSession)
+                    .where(RecordingSession.id == session_uuid)
+                    .values(room_external_id=fresh_resolved.room_id)
+                )
+                await db.commit()
+                log.info("refresh_stream.fresh_room_id_recovered", session_id=str(session_uuid), new_room=fresh_resolved.room_id)
+        except Exception as fb_exc:
+            log.warning("refresh_stream.fresh_fallback_failed", error=str(fb_exc))
 
     is_live: bool | None = None
     try:

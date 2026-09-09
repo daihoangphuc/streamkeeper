@@ -308,6 +308,155 @@ async def _flush_retained_dir(
     return False, 0.0
 
 
+def _extract_candidates_from_stream_url_data(stream_data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Trích xuất danh sách candidate stream URLs từ dữ liệu stream của TikTok (hỗ trợ cả live_core_sdk_data)."""
+    candidates: list[dict[str, Any]] = []
+    if not isinstance(stream_data, dict):
+        return candidates
+
+    # 1. Flat FLV map (ưu tiên FLV vì chống drop và immune to 404 EOF gating)
+    flv_map = stream_data.get("flv_pull_url")
+    if isinstance(flv_map, dict):
+        for flv_url in flv_map.values():
+            if flv_url and isinstance(flv_url, str):
+                candidates.append({"url": flv_url, "protocol": "flv"})
+
+    # 2. Flat HLS URL
+    hls_url = stream_data.get("hls_pull_url")
+    if hls_url and isinstance(hls_url, str):
+        candidates.append({"url": hls_url, "protocol": "hls"})
+
+    # 3. Nested SDK pull data: live_core_sdk_data.pull_data.stream_data (JSON-encoded string)
+    # Hầu hết các luồng live TikTok hiện đại đặt URLs ở đây
+    sdk = (stream_data.get("live_core_sdk_data") or {}).get("pull_data") or {}
+    raw = sdk.get("stream_data")
+    if isinstance(raw, str) and raw.strip():
+        try:
+            blob = json.loads(raw).get("data") or {}
+            if isinstance(blob, dict):
+                for _qkey, entry in blob.items():
+                    main = (entry or {}).get("main") or {}
+                    flv = main.get("flv")
+                    hls = main.get("hls")
+                    if flv and isinstance(flv, str):
+                        candidates.append({"url": flv, "protocol": "flv"})
+                    if hls and isinstance(hls, str):
+                        candidates.append({"url": hls, "protocol": "hls"})
+        except Exception:
+            pass
+
+    # Khử trùng lặp URL
+    seen: set[str] = set()
+    unique_candidates: list[dict[str, Any]] = []
+    for c in candidates:
+        u = c.get("url")
+        if u and u not in seen:
+            seen.add(u)
+            unique_candidates.append(c)
+
+    return unique_candidates
+
+
+async def _resolve_tiktok_direct(
+    client: httpx.AsyncClient, username: str, room_id: str | None
+) -> tuple[list[dict[str, Any]], str | None]:
+    """Tự giải quyết URL stream trực tiếp trên Edge Node khi Master không cấp được URL.
+
+    Tận dụng IP sạch của Edge Node (Oracle Cloud / GCP) không bị WAF/rate-limit.
+    """
+    candidates: list[dict[str, Any]] = []
+    resolved_room_id = room_id
+    ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    ref = "https://www.tiktok.com/"
+    headers = {"User-Agent": ua, "Referer": ref}
+
+    # B1: Nếu đã có room_id -> gọi thẳng webcast/room/info
+    if resolved_room_id:
+        try:
+            res = await client.get(
+                f"https://webcast.tiktok.com/webcast/room/info/?aid=1988&room_id={resolved_room_id}",
+                headers=headers,
+                timeout=10.0,
+            )
+            if res.status_code == 200:
+                data = res.json().get("data") or {}
+                stream_data = data.get("stream_url") or {}
+                cands = _extract_candidates_from_stream_url_data(stream_data)
+                if cands:
+                    return cands, resolved_room_id
+        except Exception as err:
+            log.debug("direct_webcast_info_error", error=str(err))
+
+    # B2: Nếu chưa có candidates hoặc chưa có room_id -> gọi API app/web live của TikTok theo username
+    clean_user = username.lstrip("@").strip()
+    if clean_user:
+        try:
+            res = await client.get(
+                f"https://www.tiktok.com/api-live/user/room/?aid=1988&sourceType=54&uniqueId={clean_user}",
+                headers=headers,
+                timeout=10.0,
+            )
+            if res.status_code == 200:
+                data = res.json().get("data") or {}
+                new_room = (data.get("user") or {}).get("roomId") or (data.get("liveRoom") or {}).get("roomId")
+                if new_room and str(new_room) not in ("0", ""):
+                    resolved_room_id = str(new_room)
+                    # Gọi tiếp webcast với room_id mới này
+                    info_res = await client.get(
+                        f"https://webcast.tiktok.com/webcast/room/info/?aid=1988&room_id={resolved_room_id}",
+                        headers=headers,
+                        timeout=10.0,
+                    )
+                    if info_res.status_code == 200:
+                        stream_data = (info_res.json().get("data") or {}).get("stream_url") or {}
+                        cands = _extract_candidates_from_stream_url_data(stream_data)
+                        if cands:
+                            return cands, resolved_room_id
+                # Nếu API trả về sẵn streamUrl trực tiếp
+                live_room = data.get("liveRoom") or {}
+                if live_room.get("streamUrl"):
+                    cands = _extract_candidates_from_stream_url_data(live_room["streamUrl"])
+                    if cands:
+                        return cands, resolved_room_id
+        except Exception as err:
+            log.debug("direct_api_live_user_room_error", error=str(err))
+
+    # B3: Fallback scrape HTML nhẹ từ trang @username/live
+    if not candidates and clean_user:
+        try:
+            res = await client.get(
+                f"https://www.tiktok.com/@{clean_user}/live",
+                headers=headers,
+                timeout=12.0,
+            )
+            if res.status_code == 200:
+                html = res.text
+                extracted_id = None
+                m = re.search(r'["\']roomId["\']:\s*["\'](\d+)["\']', html)
+                if m and m.group(1) not in ("0", ""):
+                    extracted_id = m.group(1)
+                else:
+                    m2 = re.search(r'room_id=(\d+)', html)
+                    if m2 and m2.group(1) not in ("0", ""):
+                        extracted_id = m2.group(1)
+                if extracted_id:
+                    resolved_room_id = extracted_id
+                    info_res = await client.get(
+                        f"https://webcast.tiktok.com/webcast/room/info/?aid=1988&room_id={resolved_room_id}",
+                        headers=headers,
+                        timeout=10.0,
+                    )
+                    if info_res.status_code == 200:
+                        stream_data = (info_res.json().get("data") or {}).get("stream_url") or {}
+                        cands = _extract_candidates_from_stream_url_data(stream_data)
+                        if cands:
+                            return cands, resolved_room_id
+        except Exception as err:
+            log.debug("direct_scrape_live_html_error", error=str(err))
+
+    return candidates, resolved_room_id
+
+
 class EdgeWorkerNode:
     def __init__(self) -> None:
         self.node_name = NODE_NAME
@@ -922,6 +1071,7 @@ class EdgeWorkerNode:
         session_id = session_data["id"]
         username = session_data.get("external_username", "unknown")
         room_id = session_data.get("room_id")
+        platform_str = session_data.get("platform", "tiktok")
         client = self._get_client()
         log.info("starting_recording_job", session_id=session_id, target=username, room_id=room_id)
 
@@ -954,27 +1104,14 @@ class EdgeWorkerNode:
             elif session_data.get("stream_url"):
                 candidates.append({"url": session_data["stream_url"], "protocol": "hls" if ".m3u8" in session_data["stream_url"] else "flv"})
 
-            # B. Direct TikTok Webcast room/info query (if room_id exists)
-            if not candidates and room_id:
-                try:
-                    res = await client.get(
-                        f"https://webcast.tiktok.com/webcast/room/info/?aid=1988&room_id={room_id}",
-                        headers={
-                            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-                            "Referer": "https://www.tiktok.com/",
-                        },
-                        timeout=10.0,
-                    )
-                    if res.status_code == 200:
-                        stream_data = (res.json().get("data") or {}).get("stream_url") or {}
-                        # Prefer FLV streams (immune to segment drop and 404 EOF gating)
-                        for flv_url in (stream_data.get("flv_pull_url") or {}).values():
-                            if flv_url:
-                                candidates.append({"url": flv_url, "protocol": "flv"})
-                        if stream_data.get("hls_pull_url"):
-                            candidates.append({"url": stream_data["hls_pull_url"], "protocol": "hls"})
-                except Exception as w_err:
-                    log.debug("direct_webcast_info_error", error=str(w_err))
+            # B. Direct TikTok Webcast & API live query on Edge Node (using clean datacenter IP)
+            if not candidates and (platform_str == "tiktok" or not platform_str):
+                direct_cands, new_room_id = await _resolve_tiktok_direct(client, username, room_id)
+                if direct_cands:
+                    candidates.extend(direct_cands)
+                    if new_room_id and not room_id:
+                        room_id = new_room_id
+                    log.info("direct_edge_resolution_succeeded", session_id=session_id, count=len(candidates), room_id=room_id)
 
             # C. Cloudflare Worker Edge Resolver fallback (chi khi cau hinh)
             if not candidates and RESOLVER_URL:
@@ -1038,21 +1175,31 @@ class EdgeWorkerNode:
 
             async def _refresh_candidates() -> tuple[list[dict[str, Any]] | None, bool | None]:
                 """Xin master cap lai stream URL + live status cho session dang ghi."""
+                cands: list[dict[str, Any]] = []
+                live: bool | None = None
                 try:
                     res = await client.post(
                         "/api/v1/nodes/refresh-stream",
                         json={"node_name": self.node_name, "session_id": session_id},
                         timeout=20.0,
                     )
+                    if res.status_code == 200:
+                        data = res.json()
+                        cands = [c for c in (data.get("candidates") or []) if isinstance(c, dict) and c.get("url")]
+                        live = data.get("is_live")
+                    else:
+                        log.warning("refresh_stream_rejected", session_id=session_id, status=res.status_code)
                 except Exception as exc:
                     log.warning("refresh_stream_error", session_id=session_id, error=str(exc))
-                    return None, None
-                if res.status_code != 200:
-                    log.warning("refresh_stream_rejected", session_id=session_id, status=res.status_code)
-                    return None, None
-                data = res.json()
-                cands = [c for c in (data.get("candidates") or []) if isinstance(c, dict) and c.get("url")]
-                live = data.get("is_live")
+
+                # Neu Master khong cap duoc URL nhung luong chua offline (live != False): Edge node tu resolve truc tiep!
+                if not cands and live is not False and (platform_str == "tiktok" or not platform_str):
+                    direct_cands, _ = await _resolve_tiktok_direct(client, username, room_id)
+                    if direct_cands:
+                        cands = direct_cands
+                        live = True
+                        log.info("refresh_stream_direct_recovered", session_id=session_id, count=len(cands))
+
                 return cands, (bool(live) if live is not None else None)
 
             async def _upload_seg(seg_filename: str) -> bool:
