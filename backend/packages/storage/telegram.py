@@ -207,12 +207,14 @@ class TelegramStorage(SignedUrlMixin):
                     obj.state = "uploaded"
                     session.add(obj)
 
-            # Tiny immutable objects and the first two segments of any recording
+            # Tiny immutable objects and the first 10 segments (~100s) of any recording
             # are copied into the LRU cache at upload time:
-            # - Thumbnails live on local disk for good, so listing pages load instantly (0ms)
-            # - seg_00000.ts and seg_00001.ts give instant zero-delay playback start on click
-            #   without waiting for a 15-second round trip across the globe to Telegram servers.
-            if key.endswith((".webp", ".jpg", ".jpeg", ".png", ".m3u8", "seg_00000.ts", "seg_00001.ts")):
+            # - Thumbnails and manifests live on local disk, so listing pages load instantly (0ms)
+            # - seg_00000.ts .. seg_00009.ts give instant zero-delay playback start and >100s of
+            #   buffer headroom so background prefetch can comfortably warm remaining parts.
+            early_segments = ("seg_00000.ts", "seg_00001.ts", "seg_00002.ts", "seg_00003.ts", "seg_00004.ts",
+                              "seg_00005.ts", "seg_00006.ts", "seg_00007.ts", "seg_00008.ts", "seg_00009.ts")
+            if key.endswith((".webp", ".jpg", ".jpeg", ".png", ".m3u8")) or key.endswith(early_segments):
                 try:
                     cache_path = self._get_cache_path(key)
                     await asyncio.to_thread(

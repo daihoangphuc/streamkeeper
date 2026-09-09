@@ -329,12 +329,17 @@ async def _prefetch_next(key: str, n: int, store: TelegramStorage, settings: Set
                     await asyncio.to_thread(os.makedirs, os.path.dirname(target_c_path), exist_ok=True)
                     partial_path = target_c_path + ".partial"
 
-                    f = await asyncio.to_thread(open, partial_path, "wb")
-                    try:
-                        async for chunk in store.client.stream_file(file_path):
-                            f.write(chunk)
-                    finally:
-                        await asyncio.to_thread(f.close)
+                    # Khi telegram-bot-api local co san file tren shared volume, copy truc tiep
+                    # trong 1ms thay vi chay vong lap doc/ghi chunk qua Python.
+                    if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path):
+                        await asyncio.to_thread(shutil.copyfile, file_path, partial_path)
+                    else:
+                        f = await asyncio.to_thread(open, partial_path, "wb")
+                        try:
+                            async for chunk in store.client.stream_file(file_path):
+                                f.write(chunk)
+                        finally:
+                            await asyncio.to_thread(f.close)
 
                     await _finalize_cache_file(partial_path, target_c_path, store, settings)
                 except Exception as ex:
@@ -377,12 +382,16 @@ async def _download_key_to_cache(
         await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
         partial_path = cache_path + ".partial"
         try:
-            f = await asyncio.to_thread(open, partial_path, "wb")
-            try:
-                async for chunk in store.client.stream_file(file_path):
-                    f.write(chunk)
-            finally:
-                await asyncio.to_thread(f.close)
+            # Khi telegram-bot-api local co san file tren shared volume, copy truc tiep 1ms
+            if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path):
+                await asyncio.to_thread(shutil.copyfile, file_path, partial_path)
+            else:
+                f = await asyncio.to_thread(open, partial_path, "wb")
+                try:
+                    async for chunk in store.client.stream_file(file_path):
+                        f.write(chunk)
+                finally:
+                    await asyncio.to_thread(f.close)
             await _finalize_cache_file(partial_path, cache_path, store, settings)
         except BaseException:
             if await asyncio.to_thread(os.path.exists, partial_path):
@@ -718,10 +727,8 @@ async def serve_media_telegram(store: TelegramStorage, key: str, exp: str, sig: 
             task = asyncio.create_task(_prefetch_next(key, settings.telegram_prefetch_segments, store, settings))
             _PREFETCH_TASKS.add(task)
             task.add_done_callback(_PREFETCH_TASKS.discard)
-        else:
-            # Thumbnails/MP4 served from the bot-api volume would otherwise be
-            # re-read through Python on every request; park them in the cache.
-            _schedule_cache_copy(key, file_path, store)
+        # Park file in tg_cache so Caddy's file_server can serve it directly on next request (0ms, 0% Python CPU)
+        _schedule_cache_copy(key, file_path, store)
         return FileResponse(file_path, headers=headers, media_type=media_type)
 
     async def response_generator():
