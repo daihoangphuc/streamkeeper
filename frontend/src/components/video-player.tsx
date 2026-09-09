@@ -136,27 +136,38 @@ export function RecordingPlayer({
             return;
           }
           hls = new Hls({
-            // Segment nam tren Telegram, doi lau hon mac dinh mot chut.
-            manifestLoadingTimeOut: 20_000,
-            fragLoadingTimeOut: 60_000,
+            // Segment nam tren Telegram: toi uu timeout de fail-fast va retry ngay
+            manifestLoadingTimeOut: 10_000,
+            fragLoadingTimeOut: 30_000,
             enableWorker: true,
             lowLatencyMode: false,
-            // Cho phep demux tung phan ngay khi chunk dang ve, khong cho 100% segment
+            // Cho phep demux tung phan ngay khi chunk 64KB dang truyen ve -> co frame phat ngay!
             progressive: true,
-            // Giu nguyen 20 phut (1200s) buffer da xem trong RAM: tua nguoc la phat tuc thi 0ms
+            // Giu 20 phut buffer da xem trong RAM: tua nguoc la phat tuc thi 0ms
             backBufferLength: 1200,
-            // Dem truoc 2 phut (120s) toi da 5 phut (300s) de tua toi nhanh gon
-            maxBufferLength: 120,
-            maxMaxBufferLength: 300,
+            // YouTube-style Adaptive Buffer Pacing:
+            // Khong tai o at 2-5 phut buffer lam nghen bang thong va gay lag khi mo/tua.
+            // Ban dau chi dem 15s (1-2 segment) de tap trung 100% toc do tai frame phat NGAY!
+            maxBufferLength: 15,
+            maxMaxBufferLength: 30,
+            maxBufferSize: 60 * 1000 * 1000, // 60MB RAM ceiling
             startFragPrefetch: true,
             // Uoc luong bang thong 5Mbps giup hls.js tai aggressive ngay tu dau
             abrEwmaDefaultEstimate: 5_000_000,
             // Bo qua khoang trong nho <= 0.5s giua cac segment, khong bi dung "Dang dem video..."
             maxBufferHole: 0.5,
-            // Giam do tre tim fragment khi tua video
-            maxFragLookUpTolerance: 0.25,
-            fragLoadingMaxRetry: 4,
-            fragLoadingRetryDelay: 500,
+            // Giam do tre tim fragment khi tua video (tua nhanh, khong bi do)
+            maxFragLookUpTolerance: 0.1,
+            fragLoadingMaxRetry: 3,
+            fragLoadingRetryDelay: 300,
+          });
+
+          // Khi video da phat on dinh, tang nhe buffer len 30s de chong giat neu mang yeu
+          video.addEventListener("playing", () => {
+            if (hls && hls.config) {
+              hls.config.maxBufferLength = 30;
+              hls.config.maxMaxBufferLength = 60;
+            }
           });
           // Tu phuc hoi loi mang va media de video khong bi ngat dot ngot
           hls.on(Hls.Events.ERROR, (_evt: unknown, data: any) => {
