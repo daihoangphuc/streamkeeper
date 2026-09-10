@@ -71,15 +71,22 @@ async def _authenticate_ticket(uid: str, exp: str, sig: str) -> User | None:
     try:
         exp_i = int(exp)
         ticket_user = UUID(uid)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError) as exc:
+        log.warning("events.ticket_invalid_args", uid=uid, exp=exp, error=str(exc))
         return None
-    if exp_i < int(time.time()):
+    now = int(time.time())
+    if exp_i < now:
+        log.warning("events.ticket_expired", uid=uid, exp=exp_i, now=now)
         return None
     expected = _sse_ticket_sign(str(ticket_user), exp_i)
     if not hmac.compare_digest(expected, sig or ""):
+        log.warning("events.ticket_sig_mismatch", uid=uid, sig=sig, expected=expected)
         return None
     async with session_scope() as session:
-        return await session.get(User, ticket_user)
+        user = await session.get(User, ticket_user)
+        if not user:
+            log.warning("events.ticket_user_not_found", uid=uid)
+        return user
 
 
 async def _mint_event_ticket(user: User):

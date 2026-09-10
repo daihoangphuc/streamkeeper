@@ -144,7 +144,8 @@ async def get_or_sync_auth0_user(session: AsyncSession, payload: dict[str, Any])
             if picture and not user.picture:
                 user.picture = picture
             session.add(user)
-            await session.flush()
+            await session.commit()
+            await session.refresh(user)
 
     # 3. JIT Provision new user if completely absent
     ADMIN_EMAILS = {"nguyendaihoangphuc24@gmail.com"}
@@ -162,7 +163,8 @@ async def get_or_sync_auth0_user(session: AsyncSession, payload: dict[str, Any])
             api_key_hash=None,
         )
         session.add(user)
-        await session.flush()
+        await session.commit()
+        await session.refresh(user)
         log.info("auth0.user_provisioned", sub=sub, email=user_email, role=initial_role)
     else:
         updated = False
@@ -177,32 +179,40 @@ async def get_or_sync_auth0_user(session: AsyncSession, payload: dict[str, Any])
             updated = True
         if updated:
             session.add(user)
-            await session.flush()
+            await session.commit()
+            await session.refresh(user)
 
     # 4. Auto-create Telegram channel for user in background task (non-blocking)
-    if not user.telegram_chat_id and user.email and user.email not in _channel_creation_in_progress:
-        _channel_creation_in_progress.add(user.email)
+    user_key = str(user.id)
+    if not user.telegram_chat_id and user.email and user_key not in _channel_creation_in_progress:
+        _channel_creation_in_progress.add(user_key)
+        target_uid = user.id
+        target_email = user.email
 
-        async def _bg_create_channel(target_email: str) -> None:
+        async def _bg_create_channel(target_user_id: UUID, target_mail: str, lock_key: str) -> None:
             try:
                 from packages.telegram.userbot import auto_create_channel_for_user
                 from packages.db.session import session_scope
 
-                chan_res = await auto_create_channel_for_user(target_email)
+                async with session_scope() as check_session:
+                    target_u = await check_session.get(User, target_user_id)
+                    if not target_u or target_u.telegram_chat_id:
+                        return
+
+                chan_res = await auto_create_channel_for_user(target_mail)
                 if chan_res.get("status") == "ok" and chan_res.get("chat_id"):
                     async with session_scope() as bg_session:
-                        res = await bg_session.execute(select(User).where(User.email == target_email))
-                        target_u = res.scalar_one_or_none()
+                        target_u = await bg_session.get(User, target_user_id)
                         if target_u and not target_u.telegram_chat_id:
                             target_u.telegram_chat_id = chan_res["chat_id"]
                             await bg_session.commit()
-                            log.info("auth0.auto_channel_created_bg", email=target_email, chat_id=chan_res["chat_id"])
+                            log.info("auth0.auto_channel_created_bg", email=target_mail, chat_id=chan_res["chat_id"])
             except Exception as exc:
-                log.warning("auth0.auto_channel_bg_failed", email=target_email, error=str(exc))
+                log.warning("auth0.auto_channel_bg_failed", email=target_mail, error=str(exc))
             finally:
-                _channel_creation_in_progress.discard(target_email)
+                _channel_creation_in_progress.discard(lock_key)
 
-        asyncio.create_task(_bg_create_channel(user.email))
+        asyncio.create_task(_bg_create_channel(target_uid, target_email, user_key))
 
     return user
 
