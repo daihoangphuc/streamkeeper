@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Loader2 } from "lucide-react";
+import { AlertTriangle, Loader2, Play } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { api, apiUrl, describeApiError } from "@/lib/api-client";
 import { recordingsRepository } from "@/lib/repositories";
@@ -39,6 +39,7 @@ export function RecordingPlayer({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [isBuffering, setIsBuffering] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
 
   // B1: xin URL phat. Thumbnail xin SONG SONG (khong doi playback) de man
   // hinh co hinh anh ngay, thay vi den thui trong khi cho manifest + segment
@@ -95,10 +96,16 @@ export function RecordingPlayer({
     const isHls = source.format === "hls" || source.url.includes(".m3u8");
 
     const onWaiting = () => setIsBuffering(true);
-    const onPlaying = () => setIsBuffering(false);
+    const onPlaying = () => {
+      setIsBuffering(false);
+      setIsPlaying(true);
+    };
     const onSeeked = () => setIsBuffering(false);
     const onCanPlay = () => setIsBuffering(false);
-    const onPause = () => setIsBuffering(false);
+    const onPause = () => {
+      setIsBuffering(false);
+      setIsPlaying(false);
+    };
 
     // YouTube-style seek-ahead prefetch: khi user tua, gửi hint đến backend
     // để chủ động tải trước segment xung quanh vị trí seek vào cache đĩa.
@@ -132,7 +139,7 @@ export function RecordingPlayer({
           const Hls = mod.default;
           if (destroyed) return;
           if (!Hls.isSupported()) {
-            setError("Trinh duyet nay khong ho tro phat HLS.");
+            setError("Trình duyệt này không hỗ trợ phát HLS.");
             return;
           }
           hls = new Hls({
@@ -170,16 +177,27 @@ export function RecordingPlayer({
             }
           });
           // Tu phuc hoi loi mang va media de video khong bi ngat dot ngot
+          let netErrors = 0;
           hls.on(Hls.Events.ERROR, (_evt: unknown, data: any) => {
+            console.error("[HLS Error]", data);
             if (!data?.fatal) return;
             if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+              netErrors++;
+              const status = data.response?.code;
+              if (status === 403 || status === 404 || status === 500 || netErrors > 3) {
+                setError(`Lỗi tải dữ liệu video (${status || "Network"}): ${data.details ?? "Không tải được manifest hoặc segment"}`);
+                try {
+                  hls.destroy();
+                } catch {}
+                return;
+              }
               // Thu ket noi lai va tiep tuc load segment
               hls.startLoad();
             } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
               // Tu giai ma va phuc hoi buffer
               hls.recoverMediaError();
             } else {
-              setError(`Loi phat HLS: ${data.details ?? "unknown"}`);
+              setError(`Lỗi phát HLS: ${data.details ?? "unknown"}`);
               try {
                 hls.destroy();
               } catch {}
@@ -286,6 +304,20 @@ export function RecordingPlayer({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
+  const togglePlay = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.paused) {
+      void video.play().catch((err) => {
+        console.warn("Play failed:", err);
+      });
+      showSeekFeedback("Phát");
+    } else {
+      video.pause();
+      showSeekFeedback("Tạm dừng");
+    }
+  };
+
   return (
     <div className="flex flex-col w-full overflow-hidden">
       <div
@@ -303,6 +335,20 @@ export function RecordingPlayer({
           poster={poster ?? posterUrl ?? undefined}
           className="h-full w-full max-h-full max-w-full object-contain bg-black m-auto block"
         />
+
+        {/* Nút Play to nổi bật ở giữa màn hình khi video đang tạm dừng */}
+        {!isPlaying && !loading && !error ? (
+          <button
+            type="button"
+            onClick={togglePlay}
+            aria-label="Phát video"
+            className="absolute inset-0 flex items-center justify-center bg-black/20 transition-all hover:bg-black/35 group cursor-pointer"
+          >
+            <div className="flex h-16 w-16 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-2xl transition-transform group-hover:scale-110 group-active:scale-95">
+              <Play className="h-8 w-8 fill-current ml-1" />
+            </div>
+          </button>
+        ) : null}
 
         {loading ? (
           <div className="pointer-events-none absolute inset-0 grid place-items-center bg-black/60">
