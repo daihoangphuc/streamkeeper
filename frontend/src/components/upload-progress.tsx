@@ -14,9 +14,9 @@ function fmtEta(seconds: number | null): string {
 
 const PHASE_LABEL: Record<string, string> = {
   finalizing: "Đang hoàn tất phiên",
-  uploading: "Đang tải lên Telegram",
+  uploading: "Đang lưu trữ đám mây",
   thumbnail: "Đang tạo thumbnail",
-  playlist: "Đang đẩy playlist",
+  playlist: "Đang xuất bản phát sóng",
   done: "Đã lưu xong",
   failed: "Upload thất bại",
 };

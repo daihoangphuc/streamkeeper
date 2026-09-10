@@ -417,8 +417,8 @@ function exportPhaseLabel(job: ExportJobOut): string {
   if (job.phase === "downloading") {
     const total = job.download_total ?? 0;
     return total
-      ? `Đang tải segment từ Telegram (${job.downloaded ?? 0}/${total})`
-      : "Đang tải segment từ Telegram";
+      ? `Đang chuẩn bị dữ liệu video (${job.downloaded ?? 0}/${total})`
+      : "Đang chuẩn bị dữ liệu video";
   }
   if (job.phase === "remuxing") return "Đang ghép MP4 (ffmpeg)";
   const queue = job.queue_position ?? 0;
