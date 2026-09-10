@@ -1,11 +1,8 @@
-﻿"""CLI utility to generate a Telegram Userbot StringSession."""
+"""CLI utility to generate a Telegram Userbot StringSession."""
 from __future__ import annotations
 
 import os
 import sys
-
-from packages.core.settings import get_settings
-
 
 def main() -> None:
     try:
@@ -19,9 +16,8 @@ def main() -> None:
     print(" STREAMKEEPER - TAO PHIEN DANG NHAP TELEGRAM USERBOT (MTProto)")
     print("=" * 60)
 
-    settings = get_settings()
-    api_id_val = settings.telegram_api_id or os.getenv("TELEGRAM_API_ID", "")
-    api_hash_val = settings.telegram_api_hash or os.getenv("TELEGRAM_API_HASH", "")
+    api_id_val = os.getenv("TELEGRAM_API_ID", "").strip()
+    api_hash_val = os.getenv("TELEGRAM_API_HASH", "").strip()
 
     if not api_id_val:
         api_id_val = input("Nhap TELEGRAM_API_ID (lay tu my.telegram.org): ").strip()
