@@ -324,7 +324,12 @@ class SSEBroadcaster:
                                 }
                             )
 
-                        if status in _ACTIVE_STATES and (phase is not None or total > 0):
+                        # upload_progress chi phat khi session dang FINALIZING (stream
+                        # da tat, footage dang upload len Telegram). Session dang
+                        # "recording" da co session.progress (duration) — phat them
+                        # upload_progress o day gay FE hien thanh "recording 0% ETA —"
+                        # sai lech tren trang /targets.
+                        if status == "finalizing" and (phase is not None or total > 0):
                             if bytes_total > 0:
                                 raw_pct = (bytes_done / bytes_total) * 100
                             elif total > 0:

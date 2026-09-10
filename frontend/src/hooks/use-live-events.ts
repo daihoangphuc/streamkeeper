@@ -174,6 +174,12 @@ function applyProgressFrame(frame: Record<string, unknown>): boolean {
   const type = str(frame.type);
 
   if (type === "session.upload_progress") {
+    // phase="recording" la tien trinh ghi hinh (ffmpeg dang chay), KHONG phai
+    // tien trinh upload — bo qua de khong hien thanh "recording 0% ETA —" sai
+    // lech tren trang /targets. Chi xu ly khi phase la finalizing/uploading/etc.
+    const framePhase = str(frame.phase);
+    if (framePhase === "recording") return false;
+
     const sessionId = str(frame.session_id);
     if (!sessionId) return false;
     const total = num(frame.total);

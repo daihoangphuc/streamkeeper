@@ -110,7 +110,15 @@ function Overview() {
   const targetByRecording = state.data?.targetByRecording ?? new Map<string, TargetOut>();
 
   const liveTargets = targets.filter((t) => liveOverrides[t.id] ?? t.is_live);
-  const activeSessions = sessions.filter((s) => s.status === "recording");
+  // activeSessions bao gom ca pending/claimed/recording — dong bo voi backend
+  // _LIVE_DISPLAY_STATES de panel "Dang phat song" tim duoc session cho moi
+  // live target (tranh hien "chua co session" khi session dang pending/claimed).
+  const activeSessions = sessions.filter(
+    (s) => s.status === "recording" || s.status === "pending" || s.status === "claimed",
+  );
+  // recordingSessions chi dem session thuc su co ffmpeg dang ghi — dung cho KPI
+  // "Dang ghi" de khop voi so slot tren trang /nodes.
+  const recordingSessions = activeSessions.filter((s) => s.status === "recording");
   const pageStorage = recordings.reduce((sum, r) => sum + (r.file_size_bytes ?? 0), 0);
   const pageDuration = recordings.reduce((sum, r) => sum + (r.duration_seconds ?? 0), 0);
 
@@ -151,7 +159,7 @@ function Overview() {
           <Kpi
             icon={<Activity className="h-4 w-4" />}
             label={tr("overview.recording")}
-            value={state.initialLoading ? "—" : String(activeSessions.length)}
+            value={state.initialLoading ? "—" : String(recordingSessions.length)}
             accent="record"
             note={tr("overview.recording.note")}
           />
