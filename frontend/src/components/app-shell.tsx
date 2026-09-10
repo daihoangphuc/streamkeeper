@@ -19,22 +19,24 @@ import { cn } from "@/lib/utils";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { LangToggle, SidebarLogout, ThemeToggle } from "@/components/user-menu";
 import { useLang } from "@/lib/i18n";
+import { useCurrentUser } from "@/lib/use-current-user";
 
 const navDefinitions = [
-  { to: "/", labelVi: "Tổng quan", labelEn: "Overview", icon: Activity },
-  { to: "/discovery", labelVi: "Khám phá", labelEn: "Discovery", icon: Compass },
-  { to: "/targets", labelVi: "Targets", labelEn: "Targets", icon: Radio },
-  { to: "/recordings", labelVi: "Bản ghi", labelEn: "Recordings", icon: Film },
-  { to: "/nodes", labelVi: "Edge Nodes", labelEn: "Edge Nodes", icon: Server },
+  { to: "/", labelVi: "Tổng quan", labelEn: "Overview", icon: Activity, adminOnly: false },
+  { to: "/discovery", labelVi: "Khám phá", labelEn: "Discovery", icon: Compass, adminOnly: false },
+  { to: "/targets", labelVi: "Targets", labelEn: "Targets", icon: Radio, adminOnly: false },
+  { to: "/recordings", labelVi: "Bản ghi", labelEn: "Recordings", icon: Film, adminOnly: false },
+  { to: "/nodes", labelVi: "Edge Nodes", labelEn: "Edge Nodes", icon: Server, adminOnly: true },
   {
     to: "/proxies",
     labelVi: "Proxies & Anti-Bot",
     labelEn: "Proxies & Anti-Bot",
     icon: ShieldCheck,
+    adminOnly: true,
   },
-  { to: "/webhooks", labelVi: "Webhooks", labelEn: "Webhooks", icon: Webhook },
-  { to: "/guide", labelVi: "Hướng dẫn", labelEn: "User Guide", icon: BookOpen },
-  { to: "/settings", labelVi: "Cài đặt", labelEn: "Settings", icon: Settings },
+  { to: "/webhooks", labelVi: "Webhooks", labelEn: "Webhooks", icon: Webhook, adminOnly: true },
+  { to: "/guide", labelVi: "Hướng dẫn", labelEn: "User Guide", icon: BookOpen, adminOnly: true },
+  { to: "/settings", labelVi: "Cài đặt", labelEn: "Settings", icon: Settings, adminOnly: true },
 ] as const;
 
 /** Trạng thái thu gọn sidebar được nhỡ giữa các lần tải trang. */
@@ -65,11 +67,15 @@ export function AppSidebar() {
     });
   }
 
-  const nav = navDefinitions.map((item) => ({
-    to: item.to,
-    label: lang === "vi" ? item.labelVi : item.labelEn,
-    icon: item.icon,
-  }));
+  const { isAdmin } = useCurrentUser();
+
+  const nav = navDefinitions
+    .filter((item) => !item.adminOnly || isAdmin)
+    .map((item) => ({
+      to: item.to,
+      label: lang === "vi" ? item.labelVi : item.labelEn,
+      icon: item.icon,
+    }));
 
   return (
     <aside
@@ -163,11 +169,15 @@ function MobileNav() {
   // Close the drawer whenever navigation happens.
   useEffect(() => setOpen(false), [pathname]);
 
-  const nav = navDefinitions.map((item) => ({
-    to: item.to,
-    label: lang === "vi" ? item.labelVi : item.labelEn,
-    icon: item.icon,
-  }));
+  const { isAdmin } = useCurrentUser();
+
+  const nav = navDefinitions
+    .filter((item) => !item.adminOnly || isAdmin)
+    .map((item) => ({
+      to: item.to,
+      label: lang === "vi" ? item.labelVi : item.labelEn,
+      icon: item.icon,
+    }));
 
   return (
     <Sheet open={open} onOpenChange={setOpen}>

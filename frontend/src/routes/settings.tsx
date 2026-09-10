@@ -9,6 +9,7 @@ import { apiKeyStore, clearApiKey, maskApiKey, setApiKey } from "@/lib/api-key-s
 import { describeApiError, getApiBaseUrl, isApiBaseUrlConfigured } from "@/lib/api-client";
 import { fetchHealthz, fetchMetrics, fetchReadyz, type ProbeResult } from "@/lib/health-api";
 import { useT } from "@/lib/i18n";
+import { AdminGuard } from "@/components/admin-guard";
 
 export const Route = createFileRoute("/settings")({
   head: () => ({
@@ -25,7 +26,11 @@ export const Route = createFileRoute("/settings")({
       },
     ],
   }),
-  component: Settings,
+  component: () => (
+    <AdminGuard>
+      <Settings />
+    </AdminGuard>
+  ),
 });
 
 function Settings() {

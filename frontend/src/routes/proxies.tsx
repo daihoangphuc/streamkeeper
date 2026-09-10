@@ -21,9 +21,14 @@ import { api, describeApiError } from "@/lib/api-client";
 import { Topbar } from "@/components/app-shell";
 import { KpiCard } from "@/components/kpi-card";
 import { Button } from "@/components/ui/button";
+import { AdminGuard } from "@/components/admin-guard";
 
 export const Route = createFileRoute("/proxies")({
-  component: ProxiesRoute,
+  component: () => (
+    <AdminGuard>
+      <ProxiesRoute />
+    </AdminGuard>
+  ),
 });
 
 interface ProxyItem {

@@ -97,11 +97,14 @@ def require_permission(required_perm: str) -> Callable:
     return _perm_checker
 
 
+ADMIN_EMAILS = {"nguyendaihoangphuc24@gmail.com"}
+
+
 def require_role(allowed_roles: list[str] | str) -> Callable:
     """FastAPI dependency to enforce User roles."""
     roles = [allowed_roles] if isinstance(allowed_roles, str) else allowed_roles
     async def _role_checker(user: User = Depends(get_current_user)) -> User:
-        if user.role == "owner" or user.role in roles:
+        if (user.email and user.email.lower() in ADMIN_EMAILS) or user.role == "owner" or user.role in roles:
             return user
         raise HTTPException(status_code=403, detail="Forbidden: insufficient role")
     return _role_checker

@@ -30,6 +30,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { AdminGuard } from "@/components/admin-guard";
 
 export const Route = createFileRoute("/webhooks")({
   head: () => ({
@@ -40,7 +41,11 @@ export const Route = createFileRoute("/webhooks")({
       { property: "og:description", content: "Outbound event delivery endpoints." },
     ],
   }),
-  component: Webhooks,
+  component: () => (
+    <AdminGuard>
+      <Webhooks />
+    </AdminGuard>
+  ),
 });
 
 /**

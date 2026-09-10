@@ -24,6 +24,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { useLang } from "@/lib/i18n";
+import { AdminGuard } from "@/components/admin-guard";
 
 export const Route = createFileRoute("/guide")({
   head: () => ({
@@ -35,7 +36,11 @@ export const Route = createFileRoute("/guide")({
       },
     ],
   }),
-  component: GuidePage,
+  component: () => (
+    <AdminGuard>
+      <GuidePage />
+    </AdminGuard>
+  ),
 });
 
 const content = {

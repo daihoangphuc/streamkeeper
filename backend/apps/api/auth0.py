@@ -147,21 +147,28 @@ async def get_or_sync_auth0_user(session: AsyncSession, payload: dict[str, Any])
             await session.flush()
 
     # 3. JIT Provision new user if completely absent
+    ADMIN_EMAILS = {"nguyendaihoangphuc24@gmail.com"}
+    user_email = email or f"{sub.replace('|', '_')}@auth0.user"
+    is_admin = user_email.strip().lower() in ADMIN_EMAILS
+    initial_role = "owner" if is_admin else "member"
+
     if user is None:
-        user_email = email or f"{sub.replace('|', '_')}@auth0.user"
         user = User(
             auth_subject=sub,
             email=user_email,
             name=name,
             picture=picture,
-            role="member",
+            role=initial_role,
             api_key_hash=None,
         )
         session.add(user)
         await session.flush()
-        log.info("auth0.user_provisioned", sub=sub, email=user_email)
+        log.info("auth0.user_provisioned", sub=sub, email=user_email, role=initial_role)
     else:
         updated = False
+        if user.email and user.email.strip().lower() in ADMIN_EMAILS and user.role not in ("owner", "admin"):
+            user.role = "owner"
+            updated = True
         if name and user.name != name:
             user.name = name
             updated = True
@@ -210,7 +217,8 @@ async def check_user_permission(
     Owner/Admin users have full wild-card access.
     Also checks token scopes/permissions and DB RolePermission mappings.
     """
-    if user.role in ("owner", "admin"):
+    ADMIN_EMAILS = {"nguyendaihoangphuc24@gmail.com"}
+    if (user.email and user.email.strip().lower() in ADMIN_EMAILS) or user.role in ("owner", "admin"):
         return True
 
     if token_payload:

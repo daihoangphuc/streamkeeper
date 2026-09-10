@@ -6,7 +6,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
-from apps.api.auth import get_current_user
+from apps.api.auth import get_current_user, require_role
 from packages.core.captcha_solver import get_captcha_solver
 from packages.core.logging import get_logger
 from packages.core.proxy_manager import get_proxy_pool
@@ -36,7 +36,7 @@ class ProxyTestResponse(BaseModel):
 
 @router.get("/proxies", response_model=dict[str, Any])
 async def list_proxies(
-    _user: User = Depends(get_current_user),
+    _user: User = Depends(require_role(["admin", "owner"])),
 ) -> dict[str, Any]:
     """Lists all proxies in the Smart Proxy Pool with real-time health stats."""
     pool = get_proxy_pool()
@@ -52,7 +52,7 @@ async def list_proxies(
 @router.post("/proxies", response_model=dict[str, Any])
 async def add_proxies(
     req: AddProxyRequest,
-    _user: User = Depends(get_current_user),
+    _user: User = Depends(require_role(["admin", "owner"])),
 ) -> dict[str, Any]:
     """Adds one or multiple proxies to the pool."""
     pool = get_proxy_pool()
@@ -71,7 +71,7 @@ async def add_proxies(
 @router.delete("/proxies", response_model=dict[str, Any])
 async def remove_proxy(
     req: DeleteProxyRequest,
-    _user: User = Depends(get_current_user),
+    _user: User = Depends(require_role(["admin", "owner"])),
 ) -> dict[str, Any]:
     """Removes a proxy from the pool."""
     pool = get_proxy_pool()
@@ -86,7 +86,7 @@ async def remove_proxy(
 @router.post("/proxies/test", response_model=ProxyTestResponse)
 async def test_all_proxies(
     test_url: str = Query("https://httpbin.org/ip", description="Target test URL"),
-    _user: User = Depends(get_current_user),
+    _user: User = Depends(require_role(["admin", "owner"])),
 ) -> ProxyTestResponse:
     """Asynchronously tests connectivity and measures ping latency for all proxies in the pool."""
     pool = get_proxy_pool()
@@ -105,7 +105,7 @@ async def test_all_proxies(
 
 @router.post("/captcha/test", response_model=dict[str, Any])
 async def test_captcha_solver(
-    _user: User = Depends(get_current_user),
+    _user: User = Depends(require_role(["admin", "owner"])),
 ) -> dict[str, Any]:
     """Tests the configured Captcha Solver provider and returns balance status."""
     solver = get_captcha_solver()

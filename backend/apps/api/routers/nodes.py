@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth import get_current_user
+from apps.api.auth import get_current_user, require_role
 from apps.api.export_jobs import export_jobs
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
@@ -241,7 +241,7 @@ async def require_node_auth(
 
 @router.get("/auth-secret", response_model=dict[str, Any])
 async def get_node_auth_secret(
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_role(["admin", "owner"])),
 ) -> dict[str, Any]:
     """Trả về DẤU VÂN TAY của node auth secret — KHÔNG trả secret plain text.
 
@@ -1003,7 +1003,7 @@ async def fail_export_job(
 # Admin Fleet Management Endpoints
 @router.get("", response_model=list[NodeResponse])
 async def list_nodes(
-    _user: User = Depends(get_current_user),
+    _user: User = Depends(require_role(["admin", "owner"])),
     db: AsyncSession = Depends(get_session),
 ) -> list[NodeResponse]:
     """Lists all registered Edge Worker Nodes with online status and telemetry."""
@@ -1071,7 +1071,7 @@ def _build_fallback_system_info(node: WorkerNode) -> dict[str, Any]:
 @router.get("/{node_id}", response_model=NodeDetailResponse)
 async def get_node_detail(
     node_id: str,
-    _user: User = Depends(get_current_user),
+    _user: User = Depends(require_role(["admin", "owner"])),
     db: AsyncSession = Depends(get_session),
 ) -> NodeDetailResponse:
     """Returns full configuration, resource telemetry, and active workloads for a specific Edge Node."""
@@ -1185,7 +1185,7 @@ async def get_node_detail(
 async def update_node(
     node_id: str,
     req: NodeUpdateRequest,
-    _user: User = Depends(get_current_user),
+    _user: User = Depends(require_role(["admin", "owner"])),
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Updates edge node configuration or control state (pause/drain/resume)."""
@@ -1214,7 +1214,7 @@ async def update_node(
 @router.delete("/{node_id}", response_model=dict[str, Any])
 async def delete_node(
     node_id: str,
-    _user: User = Depends(get_current_user),
+    _user: User = Depends(require_role(["admin", "owner"])),
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Deletes an Edge Worker Node from the fleet."""

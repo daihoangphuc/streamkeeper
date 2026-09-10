@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth import get_current_user
+from apps.api.auth import get_current_user, require_role
 from apps.api.schemas import WebhookCreate, WebhookOut
 from apps.postprocess_worker.notify import _is_safe_url
 from packages.core.i18n import t
@@ -25,7 +25,7 @@ async def create_webhook(
     body: WebhookCreate,
     request: Request,
     session: AsyncSession = Depends(get_session),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_role(["admin", "owner"])),
 ):
     url_str = str(body.url)
     # getaddrinfo la I/O dong bo (DNS): day xuong thread de khong chan event
@@ -53,7 +53,7 @@ async def create_webhook(
 @router.get("", response_model=list[WebhookOut])
 async def list_webhooks(
     session: AsyncSession = Depends(get_session),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_role(["admin", "owner"])),
 ):
     rows = (
         await session.execute(select(Webhook).where(Webhook.user_id == user.id))
@@ -66,7 +66,7 @@ async def delete_webhook(
     webhook_id: UUID,
     request: Request,
     session: AsyncSession = Depends(get_session),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_role(["admin", "owner"])),
 ):
     webhook = (
         await session.execute(

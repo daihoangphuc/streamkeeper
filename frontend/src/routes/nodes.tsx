@@ -35,9 +35,14 @@ import { KpiCard } from "@/components/kpi-card";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { NodeDetailModal, getRegionBadge } from "@/components/node-detail-modal";
+import { AdminGuard } from "@/components/admin-guard";
 
 export const Route = createFileRoute("/nodes")({
-  component: NodesRoute,
+  component: () => (
+    <AdminGuard>
+      <NodesRoute />
+    </AdminGuard>
+  ),
 });
 
 type WorkerNode = WorkerNodeWithInfo;
