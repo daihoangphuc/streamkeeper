@@ -23,6 +23,8 @@ dependencies = [
     "python-multipart>=0.0.9",
     "psutil>=6.0",
     "telethon>=1.36.0",
+    "pyjwt[crypto]>=2.8.0",
+    "cryptography>=42.0.0",
 ]
 
 [project.optional-dependencies]
