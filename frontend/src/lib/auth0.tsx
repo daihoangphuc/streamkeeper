@@ -73,9 +73,9 @@ export function Auth0ProviderWrapper({ children }: { children: React.ReactNode }
         ...(config.audience ? { audience: config.audience } : {}),
         scope: "openid profile email",
       }}
-      // Security: Keep tokens purely in memory to prevent XSS exfiltration
-      cacheLocation="memory"
-      useRefreshTokens={false}
+      // Security: Store tokens in localstorage with Refresh Token Rotation (RTR) for seamless reload
+      cacheLocation="localstorage"
+      useRefreshTokens={true}
     >
       <Auth0TokenSync>{children}</Auth0TokenSync>
     </Auth0Provider>

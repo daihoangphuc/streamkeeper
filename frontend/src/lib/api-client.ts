@@ -284,8 +284,15 @@ export async function apiRequest<T = unknown>(
   const headers = new Headers({ Accept: "application/json" });
 
   if (!options.skipAuth) {
-    const token = await getEffectiveAuthToken();
-    // Dual-Auth: Auth0 OIDC PKCE JWT token or legacy API key
+    let token = await getEffectiveAuthToken();
+    if (!token && isAuth0Configured()) {
+      // Cho Auth0 một khoảng thời gian ngắn để hydrate token khi vừa mở tab / tải trang
+      for (let i = 0; i < 8; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        token = await getEffectiveAuthToken();
+        if (token) break;
+      }
+    }
     if (token) headers.set("Authorization", `Bearer ${token}`);
   }
 

@@ -36,7 +36,7 @@ export function useCurrentUser() {
       return res.data;
     },
     staleTime: 5 * 60 * 1000,
-    retry: false,
+    retry: 1,
   });
 
   const email = (query.data?.email || auth0UserEmail || "").toLowerCase().trim();
