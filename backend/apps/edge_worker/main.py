@@ -261,7 +261,7 @@ async def _flush_retained_dir(
             res = await client.post(
                 "/api/v1/nodes/upload-manifest",
                 data={"session_id": session_id, "manifest_content": manifest_content},
-                timeout=30.0,
+                timeout=60.0,
             )
         except Exception:
             return False, 0.0
@@ -1492,7 +1492,7 @@ class EdgeWorkerNode:
                     await client.post(
                         "/api/v1/nodes/upload-manifest",
                         data={"session_id": session_id, "manifest_content": manifest_content},
-                        timeout=30.0,
+                        timeout=60.0,
                     )
                 except Exception as man_exc:
                     log.warning("upload_manifest_error", error=str(man_exc))
@@ -1609,10 +1609,10 @@ class EdgeWorkerNode:
                         await client.post(
                             "/api/v1/nodes/upload-manifest",
                             data={"session_id": session_id, "manifest_content": manifest_content},
-                            timeout=15.0,
+                            timeout=60.0,
                         )
-                    except Exception:
-                        pass
+                    except Exception as man_exc:
+                        log.warning("cleanup_upload_manifest_failed", session_id=session_id, error=str(man_exc))
 
                 has_data = ('uploaded_segments' in locals() and len(uploaded_segments) > 0 and 'total_bytes' in locals() and total_bytes > 0)
                 try:

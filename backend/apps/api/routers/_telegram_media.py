@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import os
 import re
 import shutil
@@ -16,7 +17,7 @@ from sqlalchemy import select
 from apps.api.routers.media import MIME
 from packages.core.logging import get_logger
 from packages.core.settings import Settings
-from packages.db.models import RecordingSession, TelegramObject
+from packages.db.models import RecordingFile, RecordingSession, TelegramObject
 from packages.db.session import session_scope
 from packages.storage.telegram import TelegramStorage
 from packages.storage.telegram_client import TelegramClient
@@ -641,42 +642,97 @@ async def serve_media_telegram(store: TelegramStorage, key: str, exp: str, sig: 
                 res = await session.execute(stmt)
                 obj = res.scalar_one_or_none()
                 if not obj or not obj.file_id:
-                    raise HTTPException(status_code=404, detail="Manifest not found in DB")
+                    # FALLBACK: Nếu manifest index.m3u8 không tồn tại trong TelegramObject
+                    # (do upload manifest gặp sự cố, timeout hoặc node dừng đột ngột),
+                    # nhưng các segments .ts đã được upload lên Telegram, tự động tái tạo manifest VOD!
+                    prefix = key.rsplit("/", 1)[0]
+                    stmt_segs = select(TelegramObject).where(
+                        TelegramObject.storage_key.like(f"{prefix}/%"),
+                        TelegramObject.state == "uploaded",
+                    )
+                    res_segs = await session.execute(stmt_segs)
+                    all_objs = res_segs.scalars().all()
+                    seg_objs = [o for o in all_objs if o.storage_key.endswith(".ts")]
+                    if not seg_objs:
+                        raise HTTPException(status_code=404, detail="Manifest not found in DB")
 
-            file_path = await get_or_refresh_file_path(obj, store.client, settings)
-            if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path):
-                def read_file_sync(path):
-                    with open(path, "r", encoding="utf-8") as fh:
-                        return fh.read()
-                body = await asyncio.to_thread(read_file_sync, file_path)
-                try:
-                    await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
-                    def write_file_sync(path, content):
-                        with open(path, "w", encoding="utf-8") as fh:
-                            fh.write(content)
-                    await asyncio.to_thread(write_file_sync, cache_path, body)
-                except Exception:
-                    pass
-            else:
-                await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
-                chunks = []
-                partial_path = cache_path + ".partial"
-                try:
-                    f = await asyncio.to_thread(open, partial_path, "wb")
-                    with f:
-                        async for chunk in store.client.stream_file(file_path):
-                            # Synchronous write is accepted here because chunk size is small (256 KB max)
-                            f.write(chunk)
-                            chunks.append(chunk)
-                    await asyncio.to_thread(os.replace, partial_path, cache_path)
-                    body = b"".join(chunks).decode("utf-8")
-                except Exception as e:
-                    if await asyncio.to_thread(os.path.exists, partial_path):
+                    def seg_sort_key(o: TelegramObject):
+                        parsed = _parse_segment_index(o.storage_key)
+                        if parsed:
+                            return (parsed[0], parsed[1])
+                        return (0, o.storage_key)
+
+                    seg_objs.sort(key=seg_sort_key)
+
+                    target_duration = 10
+                    duration_per_seg = 6.0
+                    try:
+                        sid = uuid.UUID(prefix)
+                        stmt_rf = select(RecordingFile).where(RecordingFile.session_id == sid)
+                        rf = (await session.execute(stmt_rf)).scalar_one_or_none()
+                        if rf and rf.duration_seconds and rf.duration_seconds > 0 and len(seg_objs) > 0:
+                            duration_per_seg = max(1.0, round(rf.duration_seconds / len(seg_objs), 3))
+                            target_duration = max(10, int(math.ceil(duration_per_seg)))
+                    except Exception:
+                        pass
+
+                    lines = [
+                        "#EXTM3U",
+                        "#EXT-X-VERSION:3",
+                        f"#EXT-X-TARGETDURATION:{target_duration}",
+                        "#EXT-X-MEDIA-SEQUENCE:0",
+                        "#EXT-X-PLAYLIST-TYPE:VOD",
+                    ]
+                    for s_obj in seg_objs:
+                        fname = os.path.basename(s_obj.storage_key)
+                        lines.append(f"#EXTINF:{duration_per_seg:.3f},")
+                        lines.append(fname)
+                    lines.append("#EXT-X-ENDLIST")
+                    body = "\n".join(lines) + "\n"
+
+                    try:
+                        await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
+                        def write_cache_sync(path, content):
+                            with open(path, "w", encoding="utf-8") as fh:
+                                fh.write(content)
+                        await asyncio.to_thread(write_cache_sync, cache_path, body)
+                    except Exception:
+                        pass
+                else:
+                    file_path = await get_or_refresh_file_path(obj, store.client, settings)
+                    if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path):
+                        def read_file_sync(path):
+                            with open(path, "r", encoding="utf-8") as fh:
+                                return fh.read()
+                        body = await asyncio.to_thread(read_file_sync, file_path)
                         try:
-                            await asyncio.to_thread(os.remove, partial_path)
+                            await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
+                            def write_file_sync(path, content):
+                                with open(path, "w", encoding="utf-8") as fh:
+                                    fh.write(content)
+                            await asyncio.to_thread(write_file_sync, cache_path, body)
                         except Exception:
                             pass
-                    raise HTTPException(status_code=500, detail=f"Failed to fetch manifest from Telegram: {e}")
+                    else:
+                        await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
+                        chunks = []
+                        partial_path = cache_path + ".partial"
+                        try:
+                            f = await asyncio.to_thread(open, partial_path, "wb")
+                            with f:
+                                async for chunk in store.client.stream_file(file_path):
+                                    # Synchronous write is accepted here because chunk size is small (256 KB max)
+                                    f.write(chunk)
+                                    chunks.append(chunk)
+                            await asyncio.to_thread(os.replace, partial_path, cache_path)
+                            body = b"".join(chunks).decode("utf-8")
+                        except Exception as e:
+                            if await asyncio.to_thread(os.path.exists, partial_path):
+                                try:
+                                    await asyncio.to_thread(os.remove, partial_path)
+                                except Exception:
+                                    pass
+                            raise HTTPException(status_code=500, detail=f"Failed to fetch manifest from Telegram: {e}")
 
         if not await _session_still_recording(key):
             body = _ensure_vod(body)
