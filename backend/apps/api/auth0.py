@@ -160,7 +160,6 @@ async def get_or_sync_auth0_user(session: AsyncSession, payload: dict[str, Any])
         await session.flush()
         log.info("auth0.user_provisioned", sub=sub, email=user_email)
     else:
-        # Update profile if changed
         updated = False
         if name and user.name != name:
             user.name = name
@@ -171,6 +170,20 @@ async def get_or_sync_auth0_user(session: AsyncSession, payload: dict[str, Any])
         if updated:
             session.add(user)
             await session.flush()
+
+    # 4. Auto-create Telegram channel for user if not configured yet
+    if not user.telegram_chat_id and user.email:
+        try:
+            from packages.telegram.userbot import auto_create_channel_for_user
+
+            chan_res = await auto_create_channel_for_user(user.email)
+            if chan_res.get("status") == "ok" and chan_res.get("chat_id"):
+                user.telegram_chat_id = chan_res["chat_id"]
+                session.add(user)
+                await session.flush()
+                log.info("auth0.auto_channel_created", email=user.email, chat_id=chan_res["chat_id"])
+        except Exception as exc:
+            log.warning("auth0.auto_channel_failed", email=user.email, error=str(exc))
 
     return user
 
