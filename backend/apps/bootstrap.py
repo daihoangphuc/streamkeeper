@@ -76,7 +76,18 @@ async def create_user(email: str) -> None:
             return
 
         raw = generate_api_key()
-        session.add(User(email=email, api_key_hash=hash_api_key(raw)))
+        user = User(email=email, api_key_hash=hash_api_key(raw))
+        session.add(user)
+        await session.flush()
+
+        try:
+            from packages.telegram.userbot import auto_create_channel_for_user
+            chan_res = await auto_create_channel_for_user(email)
+            if chan_res.get("status") == "ok" and chan_res.get("chat_id"):
+                user.telegram_chat_id = chan_res["chat_id"]
+                print(f"Auto-created Telegram channel: {chan_res.get('title')} (ID: {chan_res['chat_id']})")
+        except Exception:
+            pass
     print(f"Created user {email}")
     print("API key (shown once -- store it now):")
     print(raw)
