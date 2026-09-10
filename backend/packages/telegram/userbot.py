@@ -122,42 +122,57 @@ async def auto_create_channel_for_user(user_identifier: str) -> dict:
             if api_id and api_hash:
                 async with TelethonClient(StringSession(session_str), api_id, api_hash) as client:
                     title = f"StreamKeeper - {user_identifier}"
-                    created = await client(
-                        CreateChannelRequest(
-                            title=title,
-                            about="Kenh luu tru video tu dong StreamKeeper",
-                            megagroup=False,
+                    channel = None
+                    try:
+                        async for dialog in client.iter_dialogs(limit=100):
+                            if dialog.is_channel and getattr(dialog, "title", None) == title:
+                                channel = dialog.entity
+                                log.info("userbot.channel_reused", title=title, chat_id=dialog.id)
+                                break
+                    except Exception as find_exc:
+                        log.warning("userbot.find_existing_channel_failed", error=str(find_exc))
+
+                    if channel is None:
+                        created = await client(
+                            CreateChannelRequest(
+                                title=title,
+                                about="Kenh luu tru video tu dong StreamKeeper",
+                                megagroup=False,
+                            )
                         )
-                    )
-                    channel = created.chats[0]
+                        channel = created.chats[0]
+
                     raw_id = str(channel.id).replace("-100", "").replace("-", "")
                     chat_id = f"-100{raw_id}"
 
-                    # Promote all bot pool members to admin
-                    target_bots = await get_all_bot_usernames()
-                    if not target_bots and bot_username:
-                        target_bots = [bot_username]
+                    try:
+                        # Promote all bot pool members to admin
+                        target_bots = await get_all_bot_usernames()
+                        if not target_bots and bot_username:
+                            target_bots = [bot_username]
 
-                    rights = ChatAdminRights(
-                        post_messages=True,
-                        edit_messages=True,
-                        delete_messages=True,
-                        invite_users=True,
-                    )
+                        rights = ChatAdminRights(
+                            post_messages=True,
+                            edit_messages=True,
+                            delete_messages=True,
+                            invite_users=True,
+                        )
 
-                    for b_uname in target_bots:
-                        clean_uname = b_uname.lstrip("@")
-                        try:
-                            await client(
-                                EditAdminRequest(
-                                    channel=channel,
-                                    user_id=clean_uname,
-                                    admin_rights=rights,
-                                    rank="StorageBot",
+                        for b_uname in target_bots:
+                            clean_uname = b_uname.lstrip("@")
+                            try:
+                                await client(
+                                    EditAdminRequest(
+                                        channel=channel,
+                                        user_id=clean_uname,
+                                        admin_rights=rights,
+                                        rank="StorageBot",
+                                    )
                                 )
-                            )
-                        except Exception as p_exc:
-                            log.warning("userbot.promote_admin_failed", bot=clean_uname, error=str(p_exc))
+                            except Exception as p_exc:
+                                log.warning("userbot.promote_admin_failed", bot=clean_uname, error=str(p_exc))
+                    except Exception as prom_exc:
+                        log.warning("userbot.promote_pipeline_failed", error=str(prom_exc))
 
                     return {
                         "mode": "auto_created",

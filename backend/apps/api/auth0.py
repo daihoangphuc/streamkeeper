@@ -9,12 +9,12 @@ from uuid import UUID
 import httpx
 import jwt
 from fastapi import HTTPException, Request
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
-from packages.db.models import AuditLog, User
+from packages.db.models import AuditLog, User, UserRecording, UserTarget
 
 log = get_logger("auth0")
 
@@ -118,7 +118,11 @@ async def verify_auth0_jwt(token: str) -> dict[str, Any]:
         raise HTTPException(status_code=401, detail=f"Token verification failed: {exc}")
 
 
-async def get_or_sync_auth0_user(session: AsyncSession, payload: dict[str, Any]) -> User:
+async def get_or_sync_auth0_user(
+    session: AsyncSession,
+    payload: dict[str, Any],
+    raw_token: str | None = None,
+) -> User:
     """Just-In-Time (JIT) provisioning / synchronization of Auth0 user in local database."""
     sub = payload.get("sub")
     if not sub:
@@ -128,6 +132,28 @@ async def get_or_sync_auth0_user(session: AsyncSession, payload: dict[str, Any])
     email = payload.get("email") or payload.get("https://streamkeeper/email")
     name = payload.get("name") or payload.get("nickname") or payload.get("https://streamkeeper/name")
     picture = payload.get("picture") or payload.get("https://streamkeeper/picture")
+
+    # If email is not in the Access Token (common for SPA tokens without custom claim),
+    # fetch userinfo from Auth0 using the raw token.
+    if not email and raw_token:
+        settings = get_settings()
+        domain = settings.auth0_domain.strip()
+        if domain and _TEST_JWKS_OVERRIDE is None:
+            try:
+                async with httpx.AsyncClient(timeout=5.0) as client:
+                    resp = await client.get(
+                        f"https://{domain}/userinfo",
+                        headers={"Authorization": f"Bearer {raw_token}"},
+                    )
+                    if resp.status_code == 200:
+                        uinfo = resp.json()
+                        email = uinfo.get("email")
+                        if not name:
+                            name = uinfo.get("name") or uinfo.get("nickname")
+                        if not picture:
+                            picture = uinfo.get("picture")
+            except Exception as exc:
+                log.warning("auth0.fetch_userinfo_failed", error=str(exc))
 
     # 1. Look up by auth_subject (highest confidence)
     stmt = select(User).where(User.auth_subject == sub)
@@ -168,6 +194,61 @@ async def get_or_sync_auth0_user(session: AsyncSession, payload: dict[str, Any])
         log.info("auth0.user_provisioned", sub=sub, email=user_email, role=initial_role)
     else:
         updated = False
+        if email and user.email != email and "@auth0.user" in user.email:
+            # Check if an old legacy user exists with this email
+            old_user = (
+                await session.execute(
+                    select(User).where(User.email == email, User.id != user.id)
+                )
+            ).scalar_one_or_none()
+            if old_user is not None:
+                # Merge old_user's targets to this user
+                old_targets = (
+                    await session.execute(
+                        select(UserTarget).where(UserTarget.user_id == old_user.id)
+                    )
+                ).scalars().all()
+                for ut in old_targets:
+                    existing_link = await session.get(
+                        UserTarget, {"user_id": user.id, "target_id": ut.target_id}
+                    )
+                    if not existing_link:
+                        session.add(
+                            UserTarget(
+                                user_id=user.id,
+                                target_id=ut.target_id,
+                                status=ut.status,
+                                quality_pref=ut.quality_pref,
+                                check_interval_seconds=ut.check_interval_seconds,
+                            )
+                        )
+                # Merge recordings
+                old_recs = (
+                    await session.execute(
+                        select(UserRecording).where(UserRecording.user_id == old_user.id)
+                    )
+                ).scalars().all()
+                for ur in old_recs:
+                    existing_rec = await session.get(
+                        UserRecording,
+                        {"user_id": user.id, "recording_file_id": ur.recording_file_id},
+                    )
+                    if not existing_rec:
+                        session.add(
+                            UserRecording(
+                                user_id=user.id,
+                                recording_file_id=ur.recording_file_id,
+                            )
+                        )
+
+                # Delete old user's links and old user to free up the email and avoid conflicts
+                await session.execute(delete(UserTarget).where(UserTarget.user_id == old_user.id))
+                await session.execute(delete(UserRecording).where(UserRecording.user_id == old_user.id))
+                await session.delete(old_user)
+                await session.flush()
+
+            user.email = email
+            updated = True
         if user.email and user.email.strip().lower() in ADMIN_EMAILS and user.role not in ("owner", "admin"):
             user.role = "owner"
             updated = True

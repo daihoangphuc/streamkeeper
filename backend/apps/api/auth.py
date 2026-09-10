@@ -41,7 +41,7 @@ async def authenticate_credential(session: AsyncSession, raw: str) -> tuple[User
     if is_jwt_token(raw) and (settings.auth0_domain.strip() or _TEST_JWKS_OVERRIDE is not None):
         try:
             payload = await verify_auth0_jwt(raw)
-            user = await get_or_sync_auth0_user(session, payload)
+            user = await get_or_sync_auth0_user(session, payload, raw_token=raw)
             return user, "auth0_jwt"
         except HTTPException:
             raise

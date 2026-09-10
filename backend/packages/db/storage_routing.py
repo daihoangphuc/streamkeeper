@@ -23,7 +23,10 @@ async def get_session_storage_credentials(
         .where(
             RecordingSession.id == session_id,
             User.telegram_chat_id.isnot(None),
-            User.telegram_bot_token.isnot(None),
+        )
+        .order_by(
+            User.auth_subject.isnot(None).desc(),
+            UserTarget.added_at.desc(),
         )
     )
     res = (await db.execute(stmt)).first()

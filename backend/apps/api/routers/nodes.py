@@ -22,7 +22,16 @@ from apps.api.auth import get_current_user, require_role
 from apps.api.export_jobs import export_jobs
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
-from packages.db.models import Platform, RecordingFile, RecordingSession, Target, User, WorkerNode
+from packages.db.models import (
+    Platform,
+    RecordingFile,
+    RecordingSession,
+    Target,
+    User,
+    UserRecording,
+    UserTarget,
+    WorkerNode,
+)
 from packages.db.session import get_session
 from packages.storage.telegram_client import TelegramFloodWaitError
 
@@ -738,16 +747,6 @@ async def upload_segment(
             tmp_path, storage_key, content_type=content_type, chat_id=chat_id, bot_token=bot_token
         )
 
-        # Neu la thumbnail, cap nhat ngay thumbnail_key vao session de UI hien anh tuc thi
-        # ma khong can doi toi khi ket thuc buoi live (finish-job)
-        if filename.startswith("thumb."):
-            await db.execute(
-                update(RecordingSession)
-                .where(RecordingSession.id == uuid.UUID(session_id))
-                .values(thumbnail_key=storage_key)
-            )
-            await db.commit()
-
         return {"status": "ok", "key": storage_key, "size_bytes": res.size_bytes}
     except TelegramFloodWaitError as exc:
         # Bot Telegram dang bi flood-limit (co the keo dai hang gio). Tra 429
@@ -903,6 +902,16 @@ async def finish_job(
             state="active",
         )
         db.add(file_rec)
+        await db.flush()
+
+        # Lien ket quyen so huu ban ghi cho moi watcher cua target nay
+        watcher_ids = (
+            await db.execute(
+                select(UserTarget.user_id).where(UserTarget.target_id == sess.target_id)
+            )
+        ).scalars().all()
+        for uid in watcher_ids:
+            db.add(UserRecording(user_id=uid, recording_file_id=file_rec.id))
 
     await db.commit()
     return {"status": "ok", "final_status": effective_status}
