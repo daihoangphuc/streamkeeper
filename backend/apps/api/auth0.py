@@ -25,6 +25,7 @@ _jwks_lock = asyncio.Lock()
 
 # Test override helper for unit tests (mock jwks)
 _TEST_JWKS_OVERRIDE: dict[str, Any] | None = None
+_channel_creation_in_progress: set[str] = set()
 
 
 def set_test_jwks_override(jwks: dict[str, Any] | None) -> None:
@@ -171,8 +172,9 @@ async def get_or_sync_auth0_user(session: AsyncSession, payload: dict[str, Any])
             session.add(user)
             await session.flush()
 
-    # 4. Auto-create Telegram channel for user if not configured yet
-    if not user.telegram_chat_id and user.email:
+    # 4. Auto-create Telegram channel for user once with mutex lock & explicit commit
+    if not user.telegram_chat_id and user.email and user.email not in _channel_creation_in_progress:
+        _channel_creation_in_progress.add(user.email)
         try:
             from packages.telegram.userbot import auto_create_channel_for_user
 
@@ -180,10 +182,13 @@ async def get_or_sync_auth0_user(session: AsyncSession, payload: dict[str, Any])
             if chan_res.get("status") == "ok" and chan_res.get("chat_id"):
                 user.telegram_chat_id = chan_res["chat_id"]
                 session.add(user)
-                await session.flush()
+                await session.commit()
+                await session.refresh(user)
                 log.info("auth0.auto_channel_created", email=user.email, chat_id=chan_res["chat_id"])
         except Exception as exc:
             log.warning("auth0.auto_channel_failed", email=user.email, error=str(exc))
+        finally:
+            _channel_creation_in_progress.discard(user.email)
 
     return user
 
