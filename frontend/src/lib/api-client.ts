@@ -13,6 +13,7 @@
 
 import { clearApiKey, getApiKey } from "@/lib/api-key-store";
 import { getEffectiveAuthToken, setExplicitAuth0Token } from "@/lib/auth-token";
+import { isAuth0Configured } from "@/lib/auth0";
 import { purgeGlobalQueryCache } from "@/lib/queries";
 
 /* -------------------------------------------------------------------------- */

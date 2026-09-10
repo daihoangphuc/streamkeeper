@@ -8,7 +8,7 @@ import {
   useRouter,
   useRouterState,
 } from "@tanstack/react-router";
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { AppSidebar } from "@/components/app-shell";
 import { Toaster } from "@/components/ui/sonner";

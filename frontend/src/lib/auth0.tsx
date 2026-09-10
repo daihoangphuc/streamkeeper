@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo } from "react";
+import React, { useEffect, useMemo } from "react";
 import { Auth0Provider, useAuth0 } from "@auth0/auth0-react";
 import { setAuth0TokenGetter } from "./auth-token";
 
