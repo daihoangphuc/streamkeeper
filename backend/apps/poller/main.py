@@ -167,6 +167,33 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
         if stale_res.rowcount:
             log.warning("poller.reaped_stale_sessions", count=stale_res.rowcount)
 
+        # Tu dong giai phong phien 'finalizing' bi ket (khong co cap nhat tien do > 15 phut):
+        # Do Telegram flood wait hoac worker bi kill giua chung, phien ket o 'finalizing'
+        # se khoa target vinh vien khien target khong the ghi hinh buoi live moi.
+        finalizing_cutoff = now - timedelta(minutes=15)
+        stale_fin = await session.execute(
+            update(RecordingSession)
+            .where(
+                RecordingSession.status == "finalizing",
+                or_(
+                    RecordingSession.ended_at.is_(None),
+                    RecordingSession.ended_at < finalizing_cutoff,
+                ),
+                or_(
+                    RecordingSession.progress_updated_at.is_(None),
+                    RecordingSession.progress_updated_at < finalizing_cutoff,
+                ),
+            )
+            .values(
+                status="failed",
+                phase="failed",
+                error_message="stale finalizing timeout (>15m): freed for active live streams",
+                ended_at=now,
+            )
+        )
+        if stale_fin.rowcount:
+            log.warning("poller.reaped_stale_finalizing_sessions", count=stale_fin.rowcount)
+
         active_ids = set(
             (
                 await session.execute(

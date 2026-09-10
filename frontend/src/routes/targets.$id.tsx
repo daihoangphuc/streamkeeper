@@ -42,7 +42,14 @@ function TargetDetail() {
   const sessions = sessionsState.data ?? [];
   const recordings = recordingsState.data ?? [];
   const liveSession =
-    sessions.find((s) => s.status === "recording" || s.status === "stopping") ?? null;
+    sessions.find(
+      (s) =>
+        s.status === "recording" ||
+        s.status === "stopping" ||
+        s.status === "claimed" ||
+        s.status === "pending" ||
+        s.status === "finalizing",
+    ) ?? null;
 
   // Hook must run unconditionally, before any early return below.
   const liveOverride = useIsLive({ id, is_live: target?.is_live ?? false });

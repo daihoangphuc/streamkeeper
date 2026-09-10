@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 import weakref
 from uuid import UUID
 
@@ -148,14 +149,28 @@ async def _request_stop(session: AsyncSession, target_id: UUID) -> list[UUID]:
         )
     ).scalars().all()
     if active_ids:
-        # Chi ghi len nhung dong CHUA co co. Bam Stop lien tuc truoc day tao ra
-        # mot luot UPDATE moi lan bam, moi luot la mot transaction ghi vao SQLite
-        # canh tranh voi recorder dang ghi hinh. Bay gio lan bam thu hai tro thanh
-        # no-op hoan toan o tang DB.
+        now = datetime.now(UTC)
+        # Neu session dang finalizing (stream da tat, chi con upload dang kẹt),
+        # Stop lap tuc giai phong session de target duoc phep ghi hinh lai.
         await session.execute(
             update(RecordingSession)
             .where(
                 RecordingSession.id.in_(active_ids),
+                RecordingSession.status == "finalizing",
+            )
+            .values(
+                status="failed",
+                phase="failed",
+                error_message="stopped by user while finalizing",
+                ended_at=now,
+            )
+        )
+        # Voi cac session dang chay (pending, claimed, recording), bao stop hop tac:
+        await session.execute(
+            update(RecordingSession)
+            .where(
+                RecordingSession.id.in_(active_ids),
+                RecordingSession.status != "finalizing",
                 RecordingSession.stop_requested.is_(False),
             )
             .values(stop_requested=True)
