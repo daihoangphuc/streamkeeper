@@ -19,12 +19,14 @@ import { useT } from "@/lib/i18n";
  * Trang này là cửa vào duy nhất: nhập key -> gọi thử GET /api/v1/targets để xác
  * thực -> chỉ lưu key khi backend thật sự chấp nhận.
  */
+import { isAuth0Configured, useAuth0 } from "@/lib/auth0";
+
 export const Route = createFileRoute("/login")({
   beforeLoad: ({ search }) => {
     const key = apiKeyStore.getSnapshot();
     const reason = (search as Record<string, string>)?.reason;
     const redirectUrl = (search as Record<string, string>)?.redirect || "/";
-    if (key && !reason) {
+    if (key && !reason && !isAuth0Configured()) {
       throw redirect({ to: redirectUrl });
     }
   },
@@ -40,6 +42,22 @@ function Login() {
   const [key, setKey] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const auth0Configured = isAuth0Configured();
+
+  let auth0Login: (() => Promise<void>) | null = null;
+  let auth0Loading = false;
+  let auth0Authenticated = false;
+
+  if (auth0Configured) {
+    try {
+      const auth0 = useAuth0();
+      auth0Login = () => auth0.loginWithRedirect();
+      auth0Loading = auth0.isLoading;
+      auth0Authenticated = auth0.isAuthenticated;
+    } catch {
+      // Ignore if outside provider
+    }
+  }
 
   const params = useMemo(
     () => (typeof window === "undefined" ? null : new URLSearchParams(window.location.search)),
@@ -48,10 +66,12 @@ function Login() {
   const reason = params?.get("reason");
   const redirect = params?.get("redirect") || "/";
 
-  // Đã có key hợp lệ sẵn thì không bắt đăng nhập lại.
+  // Đã có key hợp lệ hoặc Auth0 authenticated thì không bắt đăng nhập lại.
   useEffect(() => {
-    if (getApiKey() && !reason) void navigate({ to: redirect, replace: true });
-  }, [navigate, reason, redirect]);
+    if ((getApiKey() || auth0Authenticated) && !reason) {
+      void navigate({ to: redirect, replace: true });
+    }
+  }, [auth0Authenticated, navigate, reason, redirect]);
 
   async function submit(e?: React.FormEvent) {
     e?.preventDefault();
@@ -109,6 +129,31 @@ function Login() {
               {tr("page.login.subtitle")} <code className="font-mono">Authorization: Bearer</code>.
             </p>
           </div>
+
+          {auth0Configured ? (
+            <div className="space-y-3 pt-1">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={auth0Loading}
+                onClick={() => auth0Login?.()}
+                className="w-full flex items-center justify-center gap-2 border-primary/40 bg-primary/5 hover:bg-primary/10 hover:border-primary transition-all text-foreground font-medium py-2.5"
+              >
+                {auth0Loading ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                ) : (
+                  <ShieldCheck className="h-4 w-4 text-primary" />
+                )}
+                Đăng nhập với Auth0 (SSO / Google)
+              </Button>
+              <div className="relative flex items-center justify-center">
+                <span className="w-full border-t border-border" />
+                <span className="absolute bg-card px-2 font-mono text-[10px] uppercase text-muted-foreground">
+                  hoặc API Key
+                </span>
+              </div>
+            </div>
+          ) : null}
 
           {reason === "unauthorized" ? (
             <div className="rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-[11px] text-muted-foreground">

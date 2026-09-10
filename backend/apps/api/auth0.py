@@ -1,0 +1,237 @@
+"""Auth0 OIDC / OAuth 2.0 Token Verification, JIT Provisioning, RBAC & Audit Logging."""
+from __future__ import annotations
+
+import asyncio
+import time
+from typing import Any
+from uuid import UUID
+
+import httpx
+import jwt
+from fastapi import HTTPException, Request
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from packages.core.logging import get_logger
+from packages.core.settings import get_settings
+from packages.db.models import AuditLog, User
+
+log = get_logger("auth0")
+
+# Cache JWKS public keys: domain -> (keys_dict, last_fetched_timestamp)
+_JWKS_CACHE: dict[str, tuple[dict[str, Any], float]] = {}
+_JWKS_TTL_SECONDS = 86400.0  # 24 hours
+_jwks_lock = asyncio.Lock()
+
+# Test override helper for unit tests (mock jwks)
+_TEST_JWKS_OVERRIDE: dict[str, Any] | None = None
+
+
+def set_test_jwks_override(jwks: dict[str, Any] | None) -> None:
+    global _TEST_JWKS_OVERRIDE
+    _TEST_JWKS_OVERRIDE = jwks
+
+
+async def _fetch_jwks(domain: str) -> dict[str, Any]:
+    if _TEST_JWKS_OVERRIDE is not None:
+        return _TEST_JWKS_OVERRIDE
+
+    now = time.monotonic()
+    cached = _JWKS_CACHE.get(domain)
+    if cached and (now - cached[1] < _JWKS_TTL_SECONDS):
+        return cached[0]
+
+    async with _jwks_lock:
+        # Double-check inside lock
+        cached = _JWKS_CACHE.get(domain)
+        if cached and (now - cached[1] < _JWKS_TTL_SECONDS):
+            return cached[0]
+
+        url = f"https://{domain}/.well-known/jwks.json"
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.get(url)
+                resp.raise_for_status()
+                data = resp.json()
+                _JWKS_CACHE[domain] = (data, now)
+                return data
+        except Exception as exc:
+            log.error("auth0.jwks_fetch_failed", domain=domain, error=str(exc))
+            raise HTTPException(status_code=503, detail="Unable to verify token (Auth0 JWKS unavailable)")
+
+
+async def verify_auth0_jwt(token: str) -> dict[str, Any]:
+    """Verify Auth0 RS256 JWT against JWKS, issuer, audience, and expiry."""
+    settings = get_settings()
+    domain = settings.auth0_domain.strip().rstrip("/")
+    if not domain and _TEST_JWKS_OVERRIDE is None:
+        raise HTTPException(status_code=500, detail="Auth0 domain is not configured")
+
+    try:
+        unverified_header = jwt.get_unverified_header(token)
+    except jwt.PyJWTError as exc:
+        raise HTTPException(status_code=401, detail=f"Invalid token header: {exc}")
+
+    kid = unverified_header.get("kid")
+    if not kid:
+        raise HTTPException(status_code=401, detail="Token header missing 'kid'")
+
+    jwks = await _fetch_jwks(domain)
+    keys = jwks.get("keys", [])
+    matching_key = next((k for k in keys if k.get("kid") == kid), None)
+    if not matching_key:
+        raise HTTPException(status_code=401, detail="Token signature key not found in JWKS")
+
+    try:
+        public_key = jwt.algorithms.RSAAlgorithm.from_jwk(matching_key)
+    except Exception as exc:
+        raise HTTPException(status_code=401, detail=f"Invalid public key format: {exc}")
+
+    expected_issuer = settings.auth0_issuer.strip() or f"https://{domain}/"
+    expected_audience = settings.auth0_audience.strip() or None
+
+    decode_kwargs: dict[str, Any] = {
+        "algorithms": settings.auth0_algorithms or ["RS256"],
+        "options": {
+            "verify_signature": True,
+            "verify_exp": True,
+            "verify_iss": bool(expected_issuer),
+            "verify_aud": bool(expected_audience),
+        },
+    }
+    if expected_issuer:
+        decode_kwargs["issuer"] = expected_issuer
+    if expected_audience:
+        decode_kwargs["audience"] = expected_audience
+
+    try:
+        payload = jwt.decode(token, public_key, **decode_kwargs)
+        return payload
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Token has expired")
+    except jwt.InvalidAudienceError:
+        raise HTTPException(status_code=401, detail="Invalid token audience")
+    except jwt.InvalidIssuerError:
+        raise HTTPException(status_code=401, detail="Invalid token issuer")
+    except jwt.PyJWTError as exc:
+        raise HTTPException(status_code=401, detail=f"Token verification failed: {exc}")
+
+
+async def get_or_sync_auth0_user(session: AsyncSession, payload: dict[str, Any]) -> User:
+    """Just-In-Time (JIT) provisioning / synchronization of Auth0 user in local database."""
+    sub = payload.get("sub")
+    if not sub:
+        raise HTTPException(status_code=401, detail="Token missing 'sub' subject claim")
+
+    # Claim email might be in payload or custom namespace
+    email = payload.get("email") or payload.get("https://streamkeeper/email")
+    name = payload.get("name") or payload.get("nickname") or payload.get("https://streamkeeper/name")
+    picture = payload.get("picture") or payload.get("https://streamkeeper/picture")
+
+    # 1. Look up by auth_subject (highest confidence)
+    stmt = select(User).where(User.auth_subject == sub)
+    user = (await session.execute(stmt)).scalar_one_or_none()
+
+    # 2. Look up by email if not found by sub (Account Linking)
+    if user is None and email:
+        stmt_email = select(User).where(User.email == email)
+        user = (await session.execute(stmt_email)).scalar_one_or_none()
+        if user is not None:
+            user.auth_subject = sub
+            if name and not user.name:
+                user.name = name
+            if picture and not user.picture:
+                user.picture = picture
+            session.add(user)
+            await session.flush()
+
+    # 3. JIT Provision new user if completely absent
+    if user is None:
+        user_email = email or f"{sub.replace('|', '_')}@auth0.user"
+        user = User(
+            auth_subject=sub,
+            email=user_email,
+            name=name,
+            picture=picture,
+            role="member",
+            api_key_hash=None,
+        )
+        session.add(user)
+        await session.flush()
+        log.info("auth0.user_provisioned", sub=sub, email=user_email)
+    else:
+        # Update profile if changed
+        updated = False
+        if name and user.name != name:
+            user.name = name
+            updated = True
+        if picture and user.picture != picture:
+            user.picture = picture
+            updated = True
+        if updated:
+            session.add(user)
+            await session.flush()
+
+    return user
+
+
+async def check_user_permission(
+    session: AsyncSession | None,
+    user: User,
+    required_perm: str,
+    token_payload: dict[str, Any] | None = None,
+) -> bool:
+    """Check if the user/token possesses the required permission.
+    Owner/Admin users have full wild-card access.
+    Also checks token scopes/permissions and DB RolePermission mappings.
+    """
+    if user.role in ("owner", "admin"):
+        return True
+
+    if token_payload:
+        permissions = token_payload.get("permissions", [])
+        if "admin:*" in permissions or required_perm in permissions:
+            return True
+
+        scopes = token_payload.get("scope", "").split()
+        if "admin:*" in scopes or required_perm in scopes:
+            return True
+
+    if session and user.role:
+        from packages.db.models import Permission, Role, RolePermission
+
+        stmt = (
+            select(Permission.code)
+            .join(RolePermission, Permission.id == RolePermission.permission_id)
+            .join(Role, Role.id == RolePermission.role_id)
+            .where(Role.name == user.role)
+        )
+        res = await session.execute(stmt)
+        role_perms = set(res.scalars().all())
+        if "admin:*" in role_perms or required_perm in role_perms:
+            return True
+
+    return False
+
+
+async def record_audit_log(
+    session: AsyncSession,
+    user_id: UUID | None,
+    action: str,
+    resource_type: str,
+    resource_id: str | None = None,
+    payload_json: dict[str, Any] | None = None,
+    ip_address: str | None = None,
+) -> AuditLog:
+    """Record an immutable audit log entry."""
+    entry = AuditLog(
+        user_id=user_id,
+        action=action,
+        resource_type=resource_type,
+        resource_id=resource_id,
+        payload_json=payload_json,
+        ip_address=ip_address,
+    )
+    session.add(entry)
+    await session.flush()
+    return entry

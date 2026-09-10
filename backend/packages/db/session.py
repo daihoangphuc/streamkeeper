@@ -98,6 +98,34 @@ async def ensure_schema_compatibility() -> None:
                     JOIN user_targets ut ON ut.target_id = t.id
                     WHERE rf.state != 'deleted'
                 """))
+            if "users" in tables:
+                u_cols = [c["name"] for c in inspector.get_columns("users")]
+                if "auth_subject" not in u_cols:
+                    sync_conn.execute(sqlalchemy.text("ALTER TABLE users ADD COLUMN auth_subject TEXT"))
+                if "name" not in u_cols:
+                    sync_conn.execute(sqlalchemy.text("ALTER TABLE users ADD COLUMN name TEXT"))
+                if "picture" not in u_cols:
+                    sync_conn.execute(sqlalchemy.text("ALTER TABLE users ADD COLUMN picture TEXT"))
+            from packages.db.models import (
+                AuditLog,
+                Organization,
+                OrganizationMember,
+                Permission,
+                Role,
+                RolePermission,
+            )
+            if "organizations" not in tables:
+                Organization.__table__.create(sync_conn, checkfirst=True)
+            if "organization_members" not in tables:
+                OrganizationMember.__table__.create(sync_conn, checkfirst=True)
+            if "roles" not in tables:
+                Role.__table__.create(sync_conn, checkfirst=True)
+            if "permissions" not in tables:
+                Permission.__table__.create(sync_conn, checkfirst=True)
+            if "role_permissions" not in tables:
+                RolePermission.__table__.create(sync_conn, checkfirst=True)
+            if "audit_logs" not in tables:
+                AuditLog.__table__.create(sync_conn, checkfirst=True)
             if "targets" in tables:
                 sync_conn.execute(sqlalchemy.text("UPDATE targets SET check_interval_seconds = 60 WHERE check_interval_seconds < 60"))
         await conn.run_sync(_check)

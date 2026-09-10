@@ -29,6 +29,12 @@ class Settings(BaseSettings):
     max_concurrent_recordings_per_user: int = 5
     rate_limit_api_requests_per_minute: int = 180
 
+    # Auth0 / OIDC Identity Provider Configuration
+    auth0_domain: str = ""
+    auth0_audience: str = ""
+    auth0_issuer: str = ""
+    auth0_algorithms: list[str] = ["RS256"]
+
     # Object storage (S3-compatible)
     s3_endpoint_url: str = "http://garage:3900"
     s3_region: str = "garage"

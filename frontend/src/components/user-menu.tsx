@@ -60,9 +60,29 @@ export function ThemeToggle({ className }: { className?: string }) {
  * Đăng xuất = xoá API key khỏi localStorage rồi về /login. Backend dùng key
  * dài hạn, không có session server-side nên không có gì để revoke từ FE.
  */
+import { isAuth0Configured, useAuth0 } from "@/lib/auth0";
+import { setExplicitAuth0Token } from "@/lib/auth-token";
+
 export function SidebarLogout({ className }: { className?: string }) {
   const navigate = useNavigate();
   const [confirming, setConfirming] = useState(false);
+  const auth0Configured = isAuth0Configured();
+
+  let auth0Logout: (() => void) | null = null;
+  let auth0Authenticated = false;
+
+  if (auth0Configured) {
+    try {
+      const auth0 = useAuth0();
+      auth0Authenticated = auth0.isAuthenticated;
+      auth0Logout = () =>
+        auth0.logout({
+          logoutParams: { returnTo: window.location.origin + "/login" },
+        });
+    } catch {
+      // Ignore
+    }
+  }
 
   return (
     <>
@@ -83,16 +103,21 @@ export function SidebarLogout({ className }: { className?: string }) {
         open={confirming}
         onOpenChange={setConfirming}
         title="Đăng xuất khỏi console?"
-        description="API key sẽ bị xoá khỏi trình duyệt này. Bạn sẽ phải nhập lại key để vào console; các phiên ghi đang chạy trên server không bị ảnh hưởng."
+        description="Phiên làm việc hiện tại sẽ kết thúc. Bạn sẽ quay về màn hình đăng nhập."
         confirmLabel="Đăng xuất"
         cancelLabel="Ở lại"
         destructive
         onConfirm={() => {
           setConfirming(false);
           clearApiKey();
+          setExplicitAuth0Token(null);
           purgeGlobalQueryCache();
-          toast.success("Đã đăng xuất", { description: "API key đã bị xoá khỏi trình duyệt." });
-          void navigate({ to: "/login" });
+          toast.success("Đã đăng xuất", { description: "Phiên làm việc đã kết thúc an toàn." });
+          if (auth0Authenticated && auth0Logout) {
+            auth0Logout();
+          } else {
+            void navigate({ to: "/login" });
+          }
         }}
       />
     </>

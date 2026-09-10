@@ -12,6 +12,7 @@
  */
 
 import { clearApiKey, getApiKey } from "@/lib/api-key-store";
+import { getEffectiveAuthToken, setExplicitAuth0Token } from "@/lib/auth-token";
 import { purgeGlobalQueryCache } from "@/lib/queries";
 
 /* -------------------------------------------------------------------------- */
@@ -177,6 +178,7 @@ type UnauthorizedHandler = () => void;
 function defaultUnauthorizedHandler() {
   if (typeof window === "undefined") return;
   clearApiKey();
+  setExplicitAuth0Token(null);
   purgeGlobalQueryCache();
   if (window.location.pathname !== "/login") {
     const redirect = encodeURIComponent(window.location.pathname + window.location.search);
@@ -278,9 +280,9 @@ export async function apiRequest<T = unknown>(
   const headers = new Headers({ Accept: "application/json" });
 
   if (!options.skipAuth) {
-    const key = getApiKey();
-    // Doc §2: single long-lived key, no refresh flow.
-    if (key) headers.set("Authorization", `Bearer ${key}`);
+    const token = await getEffectiveAuthToken();
+    // Dual-Auth: Auth0 OIDC PKCE JWT token or legacy API key
+    if (token) headers.set("Authorization", `Bearer ${token}`);
   }
 
   let payload: BodyInit | undefined;

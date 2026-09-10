@@ -81,10 +81,26 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
  * - /login render trần, không có sidebar.
  * - Khung app: `h-screen overflow-hidden` để SIDEBAR ĐỨNG YÊN, chỉ <main> cuộn.
  */
-function RootComponent() {
+import { Auth0ProviderWrapper, isAuth0Configured, useAuth0 } from "@/lib/auth0";
+
+function RootContent() {
   const { queryClient } = Route.useRouteContext();
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const auth0Configured = isAuth0Configured();
+
+  let isAuth0Loading = false;
+  let isAuth0Authenticated = false;
+
+  if (auth0Configured) {
+    try {
+      const auth0 = useAuth0();
+      isAuth0Loading = auth0.isLoading;
+      isAuth0Authenticated = auth0.isAuthenticated;
+    } catch {
+      // Fallback if context not available
+    }
+  }
 
   const apiKey = useSyncExternalStore(
     apiKeyStore.subscribe,
@@ -93,20 +109,23 @@ function RootComponent() {
   );
 
   const isLoginRoute = pathname === "/login";
+  const hasAuth = isAuth0Authenticated || !!apiKey;
 
-  // Đồng bộ class sáng/tối ngay khi mount (index.html đã set trước đó để tránh nhấp nháy).
+  // Đồng bộ class sáng/tối ngay khi mount
   useEffect(() => {
     getTheme();
   }, []);
 
   useEffect(() => {
-    if (isLoginRoute || apiKey) return;
-    void navigate({
-      to: "/login",
-      replace: true,
-      search: { redirect: pathname } as never,
-    });
-  }, [apiKey, isLoginRoute, pathname, navigate]);
+    if (isLoginRoute || isAuth0Loading) return;
+    if (!hasAuth) {
+      void navigate({
+        to: "/login",
+        replace: true,
+        search: { redirect: pathname } as never,
+      });
+    }
+  }, [hasAuth, isLoginRoute, isAuth0Loading, pathname, navigate]);
 
   if (isLoginRoute) {
     return (
@@ -117,8 +136,17 @@ function RootComponent() {
     );
   }
 
-  if (!apiKey) {
-    // Đang chuyển hướng sang /login: giữ một khung trống thay vì nháy nội dung 401.
+  if (isAuth0Loading) {
+    return (
+      <div className="min-app-frame grid place-items-center bg-background">
+        <div className="font-mono text-[11px] uppercase tracking-[0.3em] text-muted-foreground animate-pulse">
+          authenticating session…
+        </div>
+      </div>
+    );
+  }
+
+  if (!hasAuth) {
     return (
       <div className="min-app-frame grid place-items-center bg-background">
         <div className="font-mono text-[11px] uppercase tracking-[0.3em] text-muted-foreground">
@@ -136,20 +164,31 @@ function RootComponent() {
           <Outlet />
         </main>
       </div>
-      {/* Toast host: every mutation reports success/failure here. */}
       <Toaster position="bottom-right" closeButton richColors />
     </QueryClientProvider>
   );
 }
 
+function RootComponent() {
+  return (
+    <Auth0ProviderWrapper>
+      <RootContent />
+    </Auth0ProviderWrapper>
+  );
+}
+
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   beforeLoad: ({ location }) => {
-    const key = apiKeyStore.getSnapshot();
-    if (!key && location.pathname !== "/login") {
-      throw redirect({
-        to: "/login",
-        search: { redirect: location.pathname },
-      });
+    // Only redirect early if Auth0 is not configured and no API key exists.
+    // If Auth0 is configured, let Auth0Provider process the PKCE redirect URL query params.
+    if (!isAuth0Configured()) {
+      const key = apiKeyStore.getSnapshot();
+      if (!key && location.pathname !== "/login") {
+        throw redirect({
+          to: "/login",
+          search: { redirect: location.pathname },
+        });
+      }
     }
   },
   component: RootComponent,

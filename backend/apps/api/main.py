@@ -8,11 +8,13 @@ from fastapi import FastAPI
 
 from apps.api.middleware import ContextMiddleware, RateLimitMiddleware
 from apps.api.routers import (
+    audit,
     discovery,
     events,
     health,
     media,
     nodes,
+    organizations,
     platforms,
     proxies,
     recordings,
@@ -111,4 +113,6 @@ app.include_router(events.router)
 app.include_router(nodes.router)
 app.include_router(proxies.router)
 app.include_router(users.router)
+app.include_router(audit.router)
+app.include_router(organizations.router)
 

@@ -127,6 +127,10 @@ services:
       EDGE_NODE_AUTH_SECRET: ${EDGE_NODE_AUTH_SECRET:-}
       EDGE_NODE_ALLOW_OPEN_REGISTRATION: ${EDGE_NODE_ALLOW_OPEN_REGISTRATION:-false}
       EDGE_NODE_HEARTBEAT_TIMEOUT_SECONDS: ${EDGE_NODE_HEARTBEAT_TIMEOUT_SECONDS:-45}
+      # --- Auth0 OIDC PKCE --------------------------------------------------
+      AUTH0_DOMAIN: ${AUTH0_DOMAIN:-}
+      AUTH0_AUDIENCE: ${AUTH0_AUDIENCE:-}
+      AUTH0_ISSUER: ${AUTH0_ISSUER:-}
     volumes:
       - sqlite_data:/data/streamkeeper
       - ./media:/data/media

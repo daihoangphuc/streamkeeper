@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from typing import Any
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,12 +17,39 @@ router = APIRouter(prefix="/api/v1/users", tags=["users"])
 log = get_logger("api.users")
 
 
+class UserProfileOut(BaseModel):
+    id: str
+    email: str
+    name: str | None = None
+    picture: str | None = None
+    role: str
+    auth_subject: str | None = None
+    auth_type: str = "api_key"
+
+
 class UserStorageSettingsOut(BaseModel):
     telegram_chat_id: str | None
     has_custom_bot_token: bool
     is_configured: bool
     bot_pool_size: int
     system_default_chat_id: str | None
+
+
+@router.get("/me", response_model=UserProfileOut)
+async def get_current_user_profile(
+    user: User = Depends(get_current_user),
+    request: Request = None,
+) -> UserProfileOut:
+    auth_type = getattr(request.state, "auth_type", "api_key") if request else "api_key"
+    return UserProfileOut(
+        id=str(user.id),
+        email=user.email,
+        name=user.name,
+        picture=user.picture,
+        role=user.role,
+        auth_subject=user.auth_subject,
+        auth_type=auth_type,
+    )
 
 
 class UserStorageUpdateIn(BaseModel):
