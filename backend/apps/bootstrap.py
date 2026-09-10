@@ -95,6 +95,23 @@ async def create_user(email: str) -> None:
     print(raw)
 
 
+async def list_users() -> None:
+    """Liet ke danh sach nguoi dung va kenh luu tru Telegram cua ho."""
+    async with session_scope() as session:
+        users = (await session.execute(select(User).order_by(User.created_at.asc()))).scalars().all()
+        if not users:
+            print("Khong tim thay nguoi dung nao trong co so du lieu.")
+            return
+
+        print(f"\n{'EMAIL':<35} | {'TELEGRAM STORAGE CHAT ID':<25} | {'CREATED AT'}")
+        print("-" * 80)
+        for u in users:
+            tg_id = u.telegram_chat_id or "(Chua co kenh)"
+            created = u.created_at.strftime("%Y-%m-%d %H:%M:%S") if u.created_at else "N/A"
+            print(f"{u.email:<35} | {tg_id:<25} | {created}")
+        print(f"\nTong cong: {len(users)} nguoi dung.\n")
+
+
 async def purge_recordings() -> None:
     """Xóa toàn bộ dữ liệu recordings (sessions, files, telegram objects).
     Giữ nguyên users, platforms, targets.
@@ -258,6 +275,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="StreamKeeper bootstrap")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("init-sqlite", help="Idempotently create the SQLite schema")
+    sub.add_parser("list-users", help="List all users and their configured Telegram storage channel")
     create = sub.add_parser("create-user", help="Create a user and print its API key")
     create.add_argument("email")
     reset_k = sub.add_parser("reset-key", help="Reset and print a new API key for user")
@@ -269,6 +287,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "init-sqlite":
         asyncio.run(bootstrap_sqlite())
+    elif args.command == "list-users":
+        asyncio.run(list_users())
     elif args.command == "create-user":
         asyncio.run(create_user(args.email))
     elif args.command == "reset-key":
