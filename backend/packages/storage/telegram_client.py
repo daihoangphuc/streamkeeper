@@ -46,6 +46,10 @@ def _is_method_unsupported(desc: str, status_code: int | None = None) -> bool:
 class TelegramClient:
     def __init__(self, settings: Settings):
         self._token = settings.telegram_bot_token
+        self._tokens: list[str] = getattr(settings, "bot_tokens_pool", None) or (
+            [settings.telegram_bot_token] if getattr(settings, "telegram_bot_token", None) else []
+        )
+        self._token_index = 0
         self._chat_id = settings.telegram_chat_id
         self._api_base = settings.telegram_api_base.rstrip("/")
         self._min_upload_interval = settings.telegram_min_upload_interval
@@ -81,6 +85,13 @@ class TelegramClient:
         # AttributeError: '_delete_messages_supported' on the first delete.
         self._delete_messages_supported = True
         self._delete_messages_warned = False
+
+    def _next_token(self) -> str:
+        if not self._tokens:
+            return self._token
+        token = self._tokens[self._token_index % len(self._tokens)]
+        self._token_index += 1
+        return token
 
     # --- adaptive pacing helpers ------------------------------------------
     _MAX_UPLOAD_INTERVAL = 5.0
@@ -212,17 +223,19 @@ class TelegramClient:
                     continue
                 raise e
 
-    async def send_document(self, file_path: str, filename: str, content_type: str = "video/mp2t") -> dict:
-        """Upload one file as a Telegram document.
-
-        The file handle is re-opened on every attempt. Reusing a single handle
-        across retries silently uploads an empty body the second time around,
-        because the first attempt already consumed it to EOF -- and Telegram
-        happily accepts a 0-byte document and hands back a valid file_id, so the
-        corruption is invisible until playback.
-        """
-        url = f"{self._api_base}/bot{self._token}/sendDocument"
-        masked_url = url.replace(self._token, self._mask(self._token))
+    async def send_document(
+        self,
+        file_path: str,
+        filename: str,
+        content_type: str = "video/mp2t",
+        chat_id: str | None = None,
+        bot_token: str | None = None,
+    ) -> dict:
+        """Upload one file as a Telegram document."""
+        chosen_token = bot_token or self._next_token()
+        chosen_chat_id = chat_id or self._chat_id
+        url = f"{self._api_base}/bot{chosen_token}/sendDocument"
+        masked_url = url.replace(chosen_token, self._mask(chosen_token))
         backoff = [1, 2, 5, 10, 30]
         expected_size = await asyncio.to_thread(os.path.getsize, file_path)
 
@@ -236,7 +249,7 @@ class TelegramClient:
                         url,
                         files={"document": (filename, fh, content_type)},
                         data={
-                            "chat_id": self._chat_id,
+                            "chat_id": chosen_chat_id,
                             "disable_notification": "true",
                             # P3 fix: thumbnail WebP khiến Telegram tự nhận dạng là
                             # ảnh và RE-ENCODE thành photo -> response không có
@@ -311,7 +324,7 @@ class TelegramClient:
                 return {
                     "file_id": doc["file_id"],
                     "message_id": result["result"]["message_id"],
-                    "chat_id": str(self._chat_id),
+                    "chat_id": str(chosen_chat_id),
                     "file_size": actual,
                 }
 
@@ -468,3 +481,24 @@ class TelegramClient:
                     results[msg_id] = (ok, None if ok else desc)
 
         return results
+
+    async def get_me(self, bot_token: str | None = None) -> dict:
+        """Retrieves information about the bot."""
+        token = bot_token or self._token
+        resp = await self._request_with_retry("GET", f"/bot{token}/getMe")
+        resp.raise_for_status()
+        return resp.json().get("result", {})
+
+    async def get_chat(self, chat_id: str, bot_token: str | None = None) -> dict:
+        """Retrieves basic information about a chat or channel."""
+        token = bot_token or self._token
+        resp = await self._request_with_retry("POST", f"/bot{token}/getChat", json={"chat_id": chat_id})
+        resp.raise_for_status()
+        return resp.json().get("result", {})
+
+    async def send_message(self, chat_id: str, text: str, bot_token: str | None = None) -> dict:
+        """Sends a text message to a chat or channel."""
+        token = bot_token or self._token
+        resp = await self._request_with_retry("POST", f"/bot{token}/sendMessage", json={"chat_id": chat_id, "text": text})
+        resp.raise_for_status()
+        return resp.json().get("result", {})

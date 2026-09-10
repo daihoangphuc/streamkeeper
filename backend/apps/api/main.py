@@ -18,6 +18,7 @@ from apps.api.routers import (
     recordings,
     sessions,
     targets,
+    users,
     webhooks,
 )
 from packages.core.logging import configure_logging, get_logger
@@ -108,4 +109,5 @@ app.include_router(media.router, prefix="/api")
 app.include_router(events.router)
 app.include_router(nodes.router)
 app.include_router(proxies.router)
+app.include_router(users.router)
 

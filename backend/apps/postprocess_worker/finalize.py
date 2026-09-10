@@ -270,6 +270,9 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             username = target.external_username
             target_id = rec.target_id
 
+            from packages.db.storage_routing import get_session_storage_credentials
+            user_chat_id, user_bot_token = await get_session_storage_credentials(session, session_id)
+
         # Claim lease truoc khi lam bat cu viec nang nao: neu mot lan finalize
         # khac van con song (progress con moi) thi lui khoi ngay. Khong co buoc
         # nay, hai lan thu chay song song khi key queue het han giua chung va
@@ -451,7 +454,9 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
                         # tinh nhip 429). Van dem vao progress o duoi.
                         pass
                     elif os.path.exists(seg_path):
-                        await storage.upload_file(seg_path, f"{base}/{name}", "video/mp2t")
+                        await storage.upload_file(
+                            seg_path, f"{base}/{name}", "video/mp2t", chat_id=user_chat_id, bot_token=user_bot_token
+                        )
                         if settings.stream_upload_enabled and settings.stream_upload_delete_after:
                             # Giai phong scratch ngay: khong co ly do giu lai mot
                             # ban sao sau khi object da nam an toan tren storage.
@@ -502,10 +507,14 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             await update_progress(
                 session_id, "finalizing", total, total, total_bytes, total_bytes
             )
-            await storage.upload_file(playlist, video_key, "application/vnd.apple.mpegurl")
+            await storage.upload_file(
+                playlist, video_key, "application/vnd.apple.mpegurl", chat_id=user_chat_id, bot_token=user_bot_token
+            )
             if thumb_ok:
                 try:
-                    await storage.upload_file(thumb, thumb_key, thumb_type)
+                    await storage.upload_file(
+                        thumb, thumb_key, thumb_type, chat_id=user_chat_id, bot_token=user_bot_token
+                    )
                 except Exception as exc:  # noqa: BLE001
                     # Lỗi upload thumbnail KHÔNG được làm hỏng cả bản ghi: video
                     # đã an toàn trên storage, chỉ là thiếu ảnh đại diện. Trước
@@ -550,10 +559,14 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
 
             video_key = f"{base}/final.mp4"
             await update_progress(session_id, "finalizing", 0, 1, 0, os.path.getsize(final_mp4) if os.path.exists(final_mp4) else 0)
-            upload = await storage.upload_file(final_mp4, video_key, "video/mp4")
+            upload = await storage.upload_file(
+                final_mp4, video_key, "video/mp4", chat_id=user_chat_id, bot_token=user_bot_token
+            )
             if thumb_ok:
                 try:
-                    await storage.upload_file(thumb, thumb_key, thumb_type)
+                    await storage.upload_file(
+                        thumb, thumb_key, thumb_type, chat_id=user_chat_id, bot_token=user_bot_token
+                    )
                 except Exception as exc:  # noqa: BLE001
                     # Lỗi upload thumbnail KHÔNG được làm hỏng cả bản ghi: video
                     # đã an toàn trên storage, chỉ là thiếu ảnh đại diện. Trước

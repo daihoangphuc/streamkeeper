@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useCallback, useState, useSyncExternalStore } from "react";
-import { Key, Loader2, CheckCircle2, AlertTriangle, PlugZap } from "lucide-react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { Key, Loader2, CheckCircle2, AlertTriangle, PlugZap, Database, Send, ExternalLink, Sparkles } from "lucide-react";
 import { Topbar } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,6 +9,14 @@ import { apiKeyStore, clearApiKey, maskApiKey, setApiKey } from "@/lib/api-key-s
 import { describeApiError, getApiBaseUrl, isApiBaseUrlConfigured } from "@/lib/api-client";
 import { fetchHealthz, fetchMetrics, fetchReadyz, type ProbeResult } from "@/lib/health-api";
 import { useT } from "@/lib/i18n";
+import {
+  fetchUserStorageSettings,
+  saveUserStorageSettings,
+  testUserStorage,
+  autoCreateUserStorageChannel,
+  type UserStorageSettings,
+  type AutoCreateResult,
+} from "@/lib/user-storage-api";
 
 export const Route = createFileRoute("/settings")({
   head: () => ({
@@ -41,6 +49,14 @@ function Settings() {
           icon={<Key className="h-4 w-4" />}
         >
           <ApiKeyPanel />
+        </Section>
+
+        <Section
+          eyebrow="storage"
+          title="Kho lưu trữ Telegram (BYOS & Multi-Bot Pool)"
+          icon={<Database className="h-4 w-4" />}
+        >
+          <TelegramStoragePanel />
         </Section>
       </div>
     </>
@@ -294,3 +310,227 @@ function ErrorNote({ title, message, hint }: { title: string; message: string; h
     </div>
   );
 }
+
+/* -------------------------------------------------------------------------- */
+/* Telegram Storage Panel (BYOS & Multi-Bot Pool)                            */
+/* -------------------------------------------------------------------------- */
+
+function TelegramStoragePanel() {
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [autoCreating, setAutoCreating] = useState(false);
+
+  const [settings, setSettings] = useState<UserStorageSettings | null>(null);
+  const [chatIdDraft, setChatIdDraft] = useState("");
+  const [botTokenDraft, setBotTokenDraft] = useState("");
+
+  const [autoCreateResult, setAutoCreateResult] = useState<AutoCreateResult | null>(null);
+  const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
+
+  const loadSettings = useCallback(async () => {
+    try {
+      setLoading(true);
+      const data = await fetchUserStorageSettings();
+      setSettings(data);
+      setChatIdDraft(data.telegram_chat_id || "");
+    } catch (e: any) {
+      setFeedback({ type: "error", message: e?.message || "Không thể tải cấu hình lưu trữ cá nhân" });
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadSettings();
+  }, [loadSettings]);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      setSaving(true);
+      setFeedback(null);
+      const updated = await saveUserStorageSettings({
+        telegram_chat_id: chatIdDraft.trim() || null,
+        telegram_bot_token: botTokenDraft.trim() || undefined,
+      });
+      setSettings(updated);
+      setFeedback({ type: "success", message: "Đã lưu cài đặt kho lưu trữ thành công!" });
+    } catch (e: any) {
+      setFeedback({ type: "error", message: e?.message || "Lỗi khi lưu cài đặt" });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleTest = async () => {
+    try {
+      setTesting(true);
+      setFeedback(null);
+      const res = await testUserStorage({
+        telegram_chat_id: chatIdDraft.trim() || undefined,
+        telegram_bot_token: botTokenDraft.trim() || undefined,
+      });
+      if (res.ok) {
+        setFeedback({
+          type: "success",
+          message: `Kết nối thành công tới kênh "${res.title}" (ID: ${res.chat_id}). Bot có đầy đủ quyền đăng video!`,
+        });
+      } else {
+        setFeedback({
+          type: "error",
+          message: res.error || "Không thể kết nối tới kênh Telegram",
+        });
+      }
+    } catch (e: any) {
+      setFeedback({ type: "error", message: e?.message || "Lỗi kiểm tra kết nối" });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleAutoCreate = async () => {
+    try {
+      setAutoCreating(true);
+      setAutoCreateResult(null);
+      setFeedback(null);
+      const res = await autoCreateUserStorageChannel();
+      setAutoCreateResult(res);
+      if (res.status === "ok" && res.chat_id) {
+        setChatIdDraft(res.chat_id);
+        setFeedback({
+          type: "success",
+          message: res.message || "Đã tự động tạo kênh và gán ID thành công!",
+        });
+        loadSettings();
+      }
+    } catch (e: any) {
+      setFeedback({ type: "error", message: e?.message || "Lỗi tự động tạo kênh" });
+    } finally {
+      setAutoCreating(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
+        <Loader2 className="h-4 w-4 animate-spin" />
+        Đang tải thông tin lưu trữ...
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-surface-2/30 p-3">
+        <div className="space-y-1">
+          <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            Chế độ lưu trữ hiện tại
+          </div>
+          <div className="flex items-center gap-2 text-sm font-medium">
+            {settings?.is_configured ? (
+              <span className="flex items-center gap-1.5 text-success">
+                <CheckCircle2 className="h-4 w-4" /> Kênh riêng cá nhân (BYOS - Rate Limit độc lập)
+              </span>
+            ) : (
+              <span className="flex items-center gap-1.5 text-amber-500">
+                <AlertTriangle className="h-4 w-4" /> Đang dùng kênh chung của hệ thống
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="rounded border border-border bg-surface-2 px-2.5 py-1 text-xs text-muted-foreground">
+          Bot Pool: <strong className="text-foreground">{settings?.bot_pool_size || 1} bots</strong> luân phiên (Round-Robin)
+        </div>
+      </div>
+
+      <form onSubmit={handleSave} className="space-y-4">
+        <div>
+          <Label htmlFor="telegram_chat_id" className="text-xs font-medium">
+            Telegram Channel / Chat ID
+          </Label>
+          <div className="mt-1 flex gap-2">
+            <Input
+              id="telegram_chat_id"
+              value={chatIdDraft}
+              onChange={(e) => setChatIdDraft(e.target.value)}
+              placeholder="-1001234567890 hoặc @your_channel"
+              className="font-mono text-sm"
+            />
+          </div>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            ID kênh riêng tư của bạn (bắt đầu bằng -100). Tất cả video live của bạn sẽ được lưu trực tiếp vào đây, không chiếm dung lượng Master.
+          </p>
+        </div>
+
+        <div>
+          <Label htmlFor="telegram_bot_token" className="text-xs font-medium">
+            Custom Bot Token (Tuỳ chọn)
+          </Label>
+          <Input
+            id="telegram_bot_token"
+            type="password"
+            value={botTokenDraft}
+            onChange={(e) => setBotTokenDraft(e.target.value)}
+            placeholder={settings?.has_custom_bot_token ? "••••••••••••••••••••••••••••••••" : "Để trống để dùng Bot Pool hệ thống"}
+            className="mt-1 font-mono text-sm"
+          />
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            Nếu bạn muốn dùng Bot riêng hoàn toàn của bạn. Nếu để trống, hệ thống sẽ tự động điều phối qua Bot Pool để tối ưu tốc độ.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 pt-2">
+          <Button type="submit" disabled={saving}>
+            {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+            Lưu cài đặt
+          </Button>
+
+          <Button type="button" variant="outline" onClick={handleTest} disabled={testing || !chatIdDraft}>
+            {testing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}
+            Kiểm tra kết nối
+          </Button>
+
+          <Button type="button" variant="secondary" onClick={handleAutoCreate} disabled={autoCreating}>
+            {autoCreating ? (
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            ) : (
+              <Sparkles className="mr-2 h-4 w-4 text-amber-500" />
+            )}
+            Tự động tạo kênh / Hướng dẫn
+          </Button>
+        </div>
+      </form>
+
+      {feedback && (
+        <div
+          className={`rounded-md border p-3 text-xs ${
+            feedback.type === "success"
+              ? "border-success/40 bg-success/10 text-success"
+              : "border-destructive/40 bg-destructive/10 text-destructive"
+          }`}
+        >
+          {feedback.message}
+        </div>
+      )}
+
+      {autoCreateResult?.deeplink && (
+        <div className="space-y-2 rounded-md border border-primary/30 bg-primary/5 p-4 text-xs">
+          <div className="font-semibold text-primary">Tạo kênh &amp; Thêm Bot nhanh (1 Chạm):</div>
+          <p className="text-muted-foreground leading-relaxed">{autoCreateResult.instructions}</p>
+          <div className="pt-2">
+            <a
+              href={autoCreateResult.deeplink}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground shadow hover:bg-primary/90"
+            >
+              Mở Telegram để thêm Bot vào Kênh <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+

@@ -83,6 +83,8 @@ class User(Base):
     email: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
     api_key_hash: Mapped[str] = mapped_column(Text, nullable=False)
     role: Mapped[str] = mapped_column(Text, nullable=False, default="owner")
+    telegram_chat_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    telegram_bot_token: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

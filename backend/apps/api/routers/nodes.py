@@ -731,7 +731,12 @@ async def upload_segment(
         else:
             content_type = "application/octet-stream"
 
-        res = await storage.upload_file(tmp_path, storage_key, content_type=content_type)
+        from packages.db.storage_routing import get_session_storage_credentials
+        chat_id, bot_token = await get_session_storage_credentials(db, uuid.UUID(session_id))
+
+        res = await storage.upload_file(
+            tmp_path, storage_key, content_type=content_type, chat_id=chat_id, bot_token=bot_token
+        )
 
         # Neu la thumbnail, cap nhat ngay thumbnail_key vao session de UI hien anh tuc thi
         # ma khong can doi toi khi ket thuc buoi live (finish-job)
@@ -804,7 +809,12 @@ async def upload_manifest(
         # coi la livestream: khong thanh tua, player dinh o live edge "dang
         # tai" mai khong het du da ket thuc.
         await asyncio.to_thread(close_playlist, tmp_path)
-        res = await storage.upload_file(tmp_path, storage_key, content_type="application/x-mpegURL")
+        from packages.db.storage_routing import get_session_storage_credentials
+        chat_id, bot_token = await get_session_storage_credentials(db, uuid.UUID(session_id))
+
+        res = await storage.upload_file(
+            tmp_path, storage_key, content_type="application/x-mpegURL", chat_id=chat_id, bot_token=bot_token
+        )
         return {"status": "ok", "key": storage_key, "size_bytes": res.size_bytes}
     except TelegramFloodWaitError as exc:
         log.warning(

@@ -45,8 +45,14 @@ class Settings(BaseSettings):
     # HLS_MAX_SEGMENT_MB is therefore enforced (not just warned about) when
     # this backend is active. See _require_strong_secret below.
     telegram_bot_token: str = ""
+    # Ho tro pool nhieu Bot Token (cach nhau boi dau phay) de lu luan phien (Round-Robin)
+    # nhan boi thong luong upload len Telegram va tranh Flood Wait khi scale nhieu luong.
+    telegram_bot_tokens: str = ""
     telegram_chat_id: str = ""          # private channel id, e.g. "-1001234567890"
     telegram_api_base: str = "https://api.telegram.org"
+    # Admin Userbot session string (Pyrogram/Telethon) de tu dong tao channel cho User
+    telegram_userbot_session: str = ""
+    telegram_userbot_phone: str = ""
     # Seconds between two sendDocument calls. Telegram allows ~1 msg/s per chat;
     # 1.2 leaves headroom so a burst of 400 segments does not trip 429 storms.
     # Nhip toi thieu giua hai lan sendDocument. 1.2s la qua bao thu: Telegram
@@ -142,10 +148,9 @@ class Settings(BaseSettings):
     #   "mkv" -- legacy single-Matroska-per-part path, kept purely as an instant
     #     rollback lever (flip the env var, redeploy, done).
     recording_format: str = "hls"
-    # 10s segment la chuan cong nghiep cua Apple HLS: moi segment chi ~6-8MB,
-    # giup trinh phat bat dau phat cuc nhanh (giam 3 lan thoi gian tai segment dau),
-    # tua video muot ma va luon nam duoi nguong gioi han 20MB cua Telegram getFile.
-    hls_segment_seconds: int = 10
+    # 20s segment giup giam 50% so luong file/tin nhan Telegram so voi 10s,
+    # triet tieu nguy co bi Flood Wait 429 tren kenh luu tru khi chay nhieu stream.
+    hls_segment_seconds: int = 20
 
     # --- Streaming upload: cat dinh dung luong scratch ---------------------
     # Truoc day toan bo stream nam tren dia cho den khi live tat moi upload:
@@ -324,6 +329,15 @@ class Settings(BaseSettings):
                 )
                 self.hls_max_segment_mb = 18
         return self
+
+    @property
+    def bot_tokens_pool(self) -> list[str]:
+        tokens: list[str] = []
+        if self.telegram_bot_tokens:
+            tokens.extend([t.strip() for t in self.telegram_bot_tokens.split(",") if t.strip()])
+        if self.telegram_bot_token and self.telegram_bot_token not in tokens:
+            tokens.insert(0, self.telegram_bot_token)
+        return tokens or ([self.telegram_bot_token] if self.telegram_bot_token else [])
 
 
 @lru_cache

@@ -1,0 +1,32 @@
+﻿"""Helper to resolve storage credentials (chat_id, bot_token) for sessions based on target ownership."""
+from __future__ import annotations
+
+import uuid
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from packages.db.models import RecordingSession, User, UserTarget
+
+
+async def get_session_storage_credentials(
+    db: AsyncSession,
+    session_id: uuid.UUID,
+) -> tuple[str | None, str | None]:
+    """Resolves custom telegram (chat_id, bot_token) for the user owning the session's target.
+
+    Returns (telegram_chat_id, telegram_bot_token) or (None, None) if not configured.
+    """
+    stmt = (
+        select(User.telegram_chat_id, User.telegram_bot_token)
+        .join(UserTarget, UserTarget.user_id == User.id)
+        .join(RecordingSession, RecordingSession.target_id == UserTarget.target_id)
+        .where(RecordingSession.id == session_id)
+    )
+    res = (await db.execute(stmt)).first()
+    if not res:
+        return None, None
+    chat_id, bot_token = res[0], res[1]
+    return (
+        chat_id.strip() if chat_id and str(chat_id).strip() else None,
+        bot_token.strip() if bot_token and str(bot_token).strip() else None,
+    )

@@ -168,6 +168,8 @@ class TelegramStorage(SignedUrlMixin):
         content_type: str,
         size: int | None = None,
         sha: str | None = None,
+        chat_id: str | None = None,
+        bot_token: str | None = None,
     ) -> UploadResult:
         # size/sha do caller truyền xuống khi đã tính rồi: băm lại một file
         # segment lần thứ hai là gấp đôi CPU trên VPS 1 nhân đang vừa ghi hình
@@ -194,7 +196,14 @@ class TelegramStorage(SignedUrlMixin):
 
         filename = key.rsplit("/", 1)[-1]
         try:
-            res_dict = await self.client.send_document(path, filename, content_type)
+            send_kwargs = {}
+            if chat_id is not None:
+                send_kwargs["chat_id"] = chat_id
+            if bot_token is not None:
+                send_kwargs["bot_token"] = bot_token
+            res_dict = await self.client.send_document(
+                path, filename, content_type, **send_kwargs
+            )
 
             async with session_scope() as session:
                 stmt = select(TelegramObject).where(TelegramObject.storage_key == key)
@@ -203,7 +212,7 @@ class TelegramStorage(SignedUrlMixin):
                 if obj:
                     obj.file_id = res_dict["file_id"]
                     obj.message_id = res_dict["message_id"]
-                    obj.chat_id = res_dict["chat_id"]
+                    obj.chat_id = res_dict.get("chat_id") or chat_id or self.client._chat_id
                     obj.state = "uploaded"
                     session.add(obj)
 
@@ -237,7 +246,15 @@ class TelegramStorage(SignedUrlMixin):
                     session.add(obj)
             raise e
 
-    async def upload_file(self, path: str, key: str, content_type: str) -> UploadResult:
+    async def upload_file(
+        self,
+        path: str,
+        key: str,
+        content_type: str,
+        chat_id: str | None = None,
+        bot_token: str | None = None,
+        **kwargs: Any,
+    ) -> UploadResult:
         size = await asyncio.to_thread(os.path.getsize, path)
         if key.endswith(".ts"):
             sha = None
@@ -294,7 +311,9 @@ class TelegramStorage(SignedUrlMixin):
 
             return await self._split_oversized_segment(path, key, content_type, sha)
 
-        return await self._upload_single(path, key, content_type, size=size, sha=sha)
+        return await self._upload_single(
+            path, key, content_type, size=size, sha=sha, chat_id=chat_id, bot_token=bot_token
+        )
 
     async def _split_oversized_segment(
         self, path: str, key: str, content_type: str, sha_orig: str | None = None
