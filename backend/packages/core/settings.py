@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     telegram_bot_tokens: str = ""
     telegram_chat_id: str = ""          # private channel id, e.g. "-1001234567890"
     telegram_api_base: str = "https://api.telegram.org"
+    telegram_api_id: str = ""
+    telegram_api_hash: str = ""
     # Admin Userbot session string (Pyrogram/Telethon) de tu dong tao channel cho User
     telegram_userbot_session: str = ""
     telegram_userbot_phone: str = ""

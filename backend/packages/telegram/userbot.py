@@ -1,6 +1,7 @@
-﻿"""Telegram userbot and channel management helpers."""
+"""Telegram userbot and channel management helpers."""
 from __future__ import annotations
 
+import os
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
 from packages.storage.telegram_client import TelegramClient
@@ -21,6 +22,31 @@ async def get_bot_info(bot_token: str | None = None) -> dict:
         }
     finally:
         await client.close()
+
+
+async def get_all_bot_usernames() -> list[str]:
+    """Retrieves all bot usernames configured in the bot pool."""
+    settings = get_settings()
+    tokens = getattr(settings, "bot_tokens_pool", None) or (
+        [settings.telegram_bot_token] if getattr(settings, "telegram_bot_token", None) else []
+    )
+    usernames: list[str] = []
+    client = TelegramClient(settings)
+    try:
+        for t in tokens:
+            t = t.strip()
+            if not t:
+                continue
+            try:
+                info = await client.get_me(t)
+                uname = info.get("username", "")
+                if uname and uname not in usernames:
+                    usernames.append(uname)
+            except Exception as exc:
+                log.warning("get_all_bot_usernames.failed", error=str(exc))
+    finally:
+        await client.close()
+    return usernames
 
 
 async def verify_channel_access(chat_id: str, bot_token: str | None = None) -> dict:
@@ -62,7 +88,10 @@ async def verify_channel_access(chat_id: str, bot_token: str | None = None) -> d
 async def auto_create_channel_for_user(user_identifier: str) -> dict:
     """Attempts to auto-create a channel via userbot session or generates deep-link setup instructions."""
     settings = get_settings()
-    session_str = getattr(settings, "telegram_userbot_session", "").strip()
+    session_str = (
+        getattr(settings, "telegram_userbot_session", "")
+        or os.getenv("TELEGRAM_USERBOT_SESSION", "")
+    ).strip()
 
     # Fetch default bot username for deeplink
     bot_info = {}
@@ -80,8 +109,15 @@ async def auto_create_channel_for_user(user_identifier: str) -> dict:
             from telethon.tl.functions.channels import CreateChannelRequest, EditAdminRequest
             from telethon.tl.types import ChatAdminRights
 
-            api_id = int(settings.telegram_api_id) if settings.telegram_api_id else 0
-            api_hash = settings.telegram_api_hash
+            raw_api_id = (
+                getattr(settings, "telegram_api_id", "")
+                or os.getenv("TELEGRAM_API_ID", "")
+            )
+            api_id = int(raw_api_id) if raw_api_id else 0
+            api_hash = (
+                getattr(settings, "telegram_api_hash", "")
+                or os.getenv("TELEGRAM_API_HASH", "")
+            )
 
             if api_id and api_hash:
                 async with TelethonClient(StringSession(session_str), api_id, api_hash) as client:
@@ -94,31 +130,41 @@ async def auto_create_channel_for_user(user_identifier: str) -> dict:
                         )
                     )
                     channel = created.chats[0]
-                    chat_id = f"-100{channel.id}"
+                    raw_id = str(channel.id).replace("-100", "").replace("-", "")
+                    chat_id = f"-100{raw_id}"
 
-                    # Promote system bot to admin if username is known
-                    if bot_username:
-                        rights = ChatAdminRights(
-                            post_messages=True,
-                            edit_messages=True,
-                            delete_messages=True,
-                            invite_users=True,
-                        )
-                        await client(
-                            EditAdminRequest(
-                                channel=channel,
-                                user_id=bot_username,
-                                admin_rights=rights,
-                                rank="StorageBot",
+                    # Promote all bot pool members to admin
+                    target_bots = await get_all_bot_usernames()
+                    if not target_bots and bot_username:
+                        target_bots = [bot_username]
+
+                    rights = ChatAdminRights(
+                        post_messages=True,
+                        edit_messages=True,
+                        delete_messages=True,
+                        invite_users=True,
+                    )
+
+                    for b_uname in target_bots:
+                        clean_uname = b_uname.lstrip("@")
+                        try:
+                            await client(
+                                EditAdminRequest(
+                                    channel=channel,
+                                    user_id=clean_uname,
+                                    admin_rights=rights,
+                                    rank="StorageBot",
+                                )
                             )
-                        )
+                        except Exception as p_exc:
+                            log.warning("userbot.promote_admin_failed", bot=clean_uname, error=str(p_exc))
 
                     return {
                         "mode": "auto_created",
                         "status": "ok",
                         "chat_id": chat_id,
                         "title": title,
-                        "message": f"Da tu dong tao kenh {title} va them bot @{bot_username} lam quan tri vien!",
+                        "message": f"Da tu dong tao kenh {title} va them bot quan tri vien!",
                     }
         except ImportError:
             log.info("telethon not installed, falling back to deeplink instructions")
