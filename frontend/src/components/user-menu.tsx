@@ -3,6 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { Languages, LogOut, Moon, Sun } from "lucide-react";
 import { toast } from "sonner";
 import { clearApiKey } from "@/lib/api-key-store";
+import { purgeGlobalQueryCache } from "@/lib/queries";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { themeStore, toggleTheme } from "@/lib/theme";
 import { getLang, setLang } from "@/lib/i18n";
@@ -89,6 +90,7 @@ export function SidebarLogout({ className }: { className?: string }) {
         onConfirm={() => {
           setConfirming(false);
           clearApiKey();
+          purgeGlobalQueryCache();
           toast.success("Đã đăng xuất", { description: "API key đã bị xoá khỏi trình duyệt." });
           void navigate({ to: "/login" });
         }}

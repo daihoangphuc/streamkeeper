@@ -24,10 +24,10 @@ _database_url = _database_url_or_error(_settings.database_url)
 _is_sqlite = _database_url.startswith("sqlite+")
 _engine_options = {"future": True}
 if _is_sqlite:
-    _engine_options["connect_args"] = {"timeout": 30}
+    _engine_options["connect_args"] = {"timeout": 60}
 else:
     _engine_options.update(pool_size=_settings.db_pool_size, max_overflow=_settings.db_max_overflow,
-                           pool_pre_ping=True, pool_recycle=1800, pool_timeout=30)
+                           pool_pre_ping=True, pool_recycle=1800, pool_timeout=60)
 engine = create_async_engine(_database_url, **_engine_options)
 
 if _is_sqlite:
@@ -37,7 +37,7 @@ if _is_sqlite:
     def _sqlite_pragmas(dbapi_connection, _connection_record):
         cursor = dbapi_connection.cursor()
         for pragma in ("PRAGMA journal_mode=WAL", "PRAGMA synchronous=NORMAL",
-                       "PRAGMA busy_timeout=30000", "PRAGMA foreign_keys=ON",
+                       "PRAGMA busy_timeout=60000", "PRAGMA foreign_keys=ON",
                        "PRAGMA temp_store=MEMORY", "PRAGMA cache_size=-8192"):
             cursor.execute(pragma)
         cursor.close()
@@ -78,6 +78,26 @@ async def ensure_schema_compatibility() -> None:
             if "worker_nodes" not in tables:
                 from packages.db.models import WorkerNode
                 WorkerNode.__table__.create(sync_conn, checkfirst=True)
+            if "user_targets" in tables:
+                cols = [c["name"] for c in inspector.get_columns("user_targets")]
+                if "status" not in cols:
+                    sync_conn.execute(sqlalchemy.text("ALTER TABLE user_targets ADD COLUMN status TEXT NOT NULL DEFAULT 'active'"))
+                if "quality_pref" not in cols:
+                    sync_conn.execute(sqlalchemy.text("ALTER TABLE user_targets ADD COLUMN quality_pref TEXT NOT NULL DEFAULT 'source'"))
+                if "check_interval_seconds" not in cols:
+                    sync_conn.execute(sqlalchemy.text("ALTER TABLE user_targets ADD COLUMN check_interval_seconds INTEGER NOT NULL DEFAULT 60"))
+            if "user_recordings" not in tables:
+                from packages.db.models import UserRecording
+                UserRecording.__table__.create(sync_conn, checkfirst=True)
+                sync_conn.execute(sqlalchemy.text("""
+                    INSERT OR IGNORE INTO user_recordings (user_id, recording_file_id, created_at)
+                    SELECT ut.user_id, rf.id, rf.created_at
+                    FROM recording_files rf
+                    JOIN recording_sessions rs ON rs.id = rf.session_id
+                    JOIN targets t ON t.id = rs.target_id
+                    JOIN user_targets ut ON ut.target_id = t.id
+                    WHERE rf.state != 'deleted'
+                """))
             if "targets" in tables:
                 sync_conn.execute(sqlalchemy.text("UPDATE targets SET check_interval_seconds = 60 WHERE check_interval_seconds < 60"))
         await conn.run_sync(_check)

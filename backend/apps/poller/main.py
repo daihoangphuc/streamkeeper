@@ -144,6 +144,18 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
                 select(Target).where(Target.status.in_(("active", "paused", "error")), watched)
             )
         ).scalars().all()
+
+        active_watcher_subq = exists().where(
+            UserTarget.target_id == Target.id,
+            or_(UserTarget.status == "active", UserTarget.status.is_(None)),
+        )
+        active_watched_target_ids = set(
+            (
+                await session.execute(
+                    select(Target.id).where(active_watcher_subq)
+                )
+            ).scalars().all()
+        )
         # Tu dong giai phong phien stale (khong co heartbeat > 60s) truoc khi doc active_ids:
         # Neu mot worker (master hoac edge) bi killed ma khong bao cao finish, phien se bi ket
         # o 'claimed' hoac 'recording' khien poller tu choi ghi tiep du streamer van dang live.
@@ -242,7 +254,12 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
             # (vi sau chu ky nay target "error" da check thanh cong se duoc tu phuc hoi ve "active").
             # Neu target dang "paused" (nguoi dung tam dung), he thong van theo doi
             # dung trang thai live thuc te nhung khong tu y mo session ghi hinh.
-            if status.is_live and target.status in ("active", "error") and target.id not in active_ids:
+            if (
+                status.is_live
+                and target.status in ("active", "error")
+                and target.id in active_watched_target_ids
+                and target.id not in active_ids
+            ):
                 to_open.append((target.id, status.room_id))
 
     due = [t for t in targets if _is_due(t, now)]

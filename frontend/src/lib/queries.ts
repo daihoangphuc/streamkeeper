@@ -68,6 +68,12 @@ export function getGlobalQueryClient(): QueryClient | null {
   return _globalQueryClient;
 }
 
+export function purgeGlobalQueryCache() {
+  if (_globalQueryClient) {
+    _globalQueryClient.clear();
+  }
+}
+
 let _invalidationTimer: ReturnType<typeof setTimeout> | null = null;
 const _pendingKeys = new Set<string>();
 

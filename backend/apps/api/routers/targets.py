@@ -7,7 +7,7 @@ import weakref
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import get_current_user
@@ -27,6 +27,7 @@ from packages.db.models import (
     RecordingSession,
     Target,
     User,
+    UserRecording,
     UserTarget,
 )
 from packages.db.session import get_session
@@ -121,16 +122,18 @@ async def _get_platform(session: AsyncSession, code: str, lang: str) -> Platform
     return platform
 
 
-async def _owned_target(session: AsyncSession, user: User, target_id: UUID, lang: str) -> Target:
+async def _owned_target(
+    session: AsyncSession, user: User, target_id: UUID, lang: str
+) -> tuple[Target, UserTarget]:
     stmt = (
-        select(Target)
+        select(Target, UserTarget)
         .join(UserTarget, UserTarget.target_id == Target.id)
         .where(Target.id == target_id, UserTarget.user_id == user.id)
     )
-    target = (await session.execute(stmt)).scalar_one_or_none()
-    if target is None:
+    row = (await session.execute(stmt)).first()
+    if row is None:
         raise HTTPException(status_code=404, detail=t("error.target_not_found", lang))
-    return target
+    return row[0], row[1]
 
 
 async def _request_stop(session: AsyncSession, target_id: UUID) -> list[UUID]:
@@ -332,22 +335,47 @@ async def create_target(
         )
     ).scalar_one_or_none()
     if target is None:
-        target = Target(platform_id=platform.id, external_username=username)
+        target = Target(platform_id=platform.id, external_username=username, status="active")
         session.add(target)
         await session.flush()
     else:
-        # Reusing an existing row must never inherit its old state -- that is
-        # exactly what made a re-added target come back as Paused.
+        # Reusing an existing row must never inherit its old state
         await _revive_target(session, target)
+
     link = await session.get(UserTarget, {"user_id": user.id, "target_id": target.id})
     if link is None:
-        session.add(UserTarget(user_id=user.id, target_id=target.id))
+        from packages.core.settings import get_settings
+        settings = get_settings()
+        count = (
+            await session.execute(
+                select(func.count()).select_from(UserTarget).where(UserTarget.user_id == user.id)
+            )
+        ).scalar_one()
+        if count >= settings.max_targets_per_user:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Target quota exceeded (max {settings.max_targets_per_user} targets per user)",
+            )
+        link = UserTarget(
+            user_id=user.id,
+            target_id=target.id,
+            status="active",
+            quality_pref=body.quality_pref.value if body.quality_pref else "best",
+            check_interval_seconds=body.check_interval_seconds,
+        )
+        session.add(link)
+    else:
+        link.status = "active"
+        if body.quality_pref is not None:
+            link.quality_pref = body.quality_pref.value
+        if body.check_interval_seconds is not None:
+            link.check_interval_seconds = body.check_interval_seconds
+
     if not target.avatar_url or not target.display_name:
-        # Lay avatar that ngay luc them target, dung nguon nhu trang /discovery.
         await _enrich_profile(session, target, platform)
     await session.commit()
     live_ids = await _live_target_ids(session)
-    return TargetOut.from_model(target, platform.code, target.id in live_ids)
+    return TargetOut.from_model(target, platform.code, target.id in live_ids, user_target=link)
 
 
 @router.post("/{target_id}/refresh-profile", response_model=TargetOut)
@@ -357,17 +385,13 @@ async def refresh_target_profile(
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
-    """Lay lai avatar/ten hien thi cho mot target da co san.
-
-    Can thiet cho cac target duoc them TRUOC khi backend biet luu avatar, va
-    cho truong hop TikTok doi anh dai dien.
-    """
-    target = await _owned_target(session, user, target_id, request.state.lang)
+    """Lay lai avatar/ten hien thi cho mot target da co san."""
+    target, user_target = await _owned_target(session, user, target_id, request.state.lang)
     changed = await _enrich_profile(session, target, target.platform)
     if changed:
         await session.commit()
     live_ids = await _live_target_ids(session)
-    return TargetOut.from_model(target, target.platform.code, target.id in live_ids)
+    return TargetOut.from_model(target, target.platform.code, target.id in live_ids, user_target=user_target)
 
 
 @router.get("", response_model=list[TargetOut])
@@ -377,14 +401,17 @@ async def list_targets(
     user: User = Depends(get_current_user),
 ):
     stmt = (
-        select(Target)
+        select(Target, UserTarget)
         .join(UserTarget, UserTarget.target_id == Target.id)
         .where(UserTarget.user_id == user.id)
         .order_by(Target.created_at)
     )
-    targets = (await session.execute(stmt)).scalars().all()
+    rows = (await session.execute(stmt)).all()
     live_ids = await _live_target_ids(session)
-    return [TargetOut.from_model(x, x.platform.code, x.id in live_ids) for x in targets]
+    return [
+        TargetOut.from_model(t, t.platform.code, t.id in live_ids, user_target=ut)
+        for t, ut in rows
+    ]
 
 
 @router.get("/{target_id}", response_model=TargetOut)
@@ -394,9 +421,9 @@ async def get_target(
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
-    target = await _owned_target(session, user, target_id, request.state.lang)
+    target, user_target = await _owned_target(session, user, target_id, request.state.lang)
     live_ids = await _live_target_ids(session)
-    return TargetOut.from_model(target, target.platform.code, target.id in live_ids)
+    return TargetOut.from_model(target, target.platform.code, target.id in live_ids, user_target=user_target)
 
 
 @router.patch("/{target_id}", response_model=TargetOut)
@@ -408,24 +435,33 @@ async def update_target(
     user: User = Depends(get_current_user),
 ):
     lang = request.state.lang
-    target = await _owned_target(session, user, target_id, lang)
+    target, user_target = await _owned_target(session, user, target_id, lang)
     if body.enabled is not None:
-        target.status = "active" if body.enabled else "paused"
+        user_target.status = "active" if body.enabled else "paused"
+        await session.flush()
         if not body.enabled:
-            await _request_stop(session, target.id)
+            active_count = (
+                await session.execute(
+                    select(func.count())
+                    .select_from(UserTarget)
+                    .where(UserTarget.target_id == target.id, UserTarget.status == "active")
+                )
+            ).scalar_one()
+            if active_count == 0:
+                target.status = "paused"
+                await _request_stop(session, target.id)
         else:
-            # Resuming clears a stale failure streak and stale room id too, so a
-            # target that errored out gets a genuinely fresh start.
+            target.status = "active"
             target.consecutive_failures = 0
             target.metadata_json = _clean_metadata(target)
             target.last_checked_at = None
     if body.quality_pref is not None:
-        target.quality_pref = body.quality_pref.value
+        user_target.quality_pref = body.quality_pref.value
     if body.check_interval_seconds is not None:
-        target.check_interval_seconds = body.check_interval_seconds
+        user_target.check_interval_seconds = body.check_interval_seconds
     await session.commit()
     live_ids = await _live_target_ids(session)
-    return TargetOut.from_model(target, target.platform.code, target.id in live_ids)
+    return TargetOut.from_model(target, target.platform.code, target.id in live_ids, user_target=user_target)
 
 
 @router.delete("/{target_id}", response_model=TargetDeleteOut)
@@ -437,41 +473,58 @@ async def delete_target(
 ):
     """Stop watching a target -- and really remove it.
 
-    Four things happen, in order:
-
-    1. any in-flight recording is asked to stop cleanly (footage is kept);
-    2. this user's link to the target is removed;
-    3. if nobody else watches it, the target row is deleted outright, or -- when
-       recordings still reference it -- wiped and archived.
-
-    4. every recording of that target is marked for deletion, which is also what
-       removes its segments from Telegram.
-
-    Deleting a target deletes its footage with it: the segments live in Telegram,
-    so leaving the rows behind would leak storage that is no longer reachable
-    from the UI. Recordings are only touched when *nobody else* watches the
-    target. No target state survives either, so adding the same username again
-    starts from scratch instead of resurrecting a Paused row.
+    Multi-tenant isolation:
+    1. Removes this user's link to the target (UserTarget).
+    2. Removes this user's links to recordings of this target (UserRecording).
+    3. Only if nobody else watches it, stops recording and purges files.
     """
     lang = request.state.lang
-    target = await _owned_target(session, user, target_id, lang)
+    target, user_target = await _owned_target(session, user, target_id, lang)
 
-    stopped = await _request_stop(session, target.id)
-
-    link = await session.get(UserTarget, {"user_id": user.id, "target_id": target.id})
-    if link is not None:
-        await session.delete(link)
+    await session.delete(user_target)
     await session.flush()
 
+    user_rec_ids = (
+        await session.execute(
+            select(UserRecording.recording_file_id)
+            .join(RecordingFile, RecordingFile.id == UserRecording.recording_file_id)
+            .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+            .where(
+                RecordingSession.target_id == target_id,
+                UserRecording.user_id == user.id,
+            )
+        )
+    ).scalars().all()
+    if user_rec_ids:
+        await session.execute(
+            delete(UserRecording).where(
+                UserRecording.user_id == user.id,
+                UserRecording.recording_file_id.in_(user_rec_ids),
+            )
+        )
+        await session.flush()
+
     purged, archived = await _detach_target(session, target)
-    # Only once this was the last watcher: another user's footage is not ours
-    # to delete.
-    recording_ids = await _purge_recordings(session, target_id) if (purged or archived) else []
+
+    stopped = []
+    recording_ids = []
+    if purged or archived:
+        stopped = await _request_stop(session, target.id)
+        recording_ids = await _purge_recordings(session, target_id)
+    else:
+        active_count = (
+            await session.execute(
+                select(func.count())
+                .select_from(UserTarget)
+                .where(UserTarget.target_id == target.id, UserTarget.status == "active")
+            )
+        ).scalar_one()
+        if active_count == 0:
+            target.status = "paused"
+            stopped = await _request_stop(session, target.id)
+
     await session.commit()
 
-    # Best-effort local enqueue, same as DELETE /recordings/{id}: the committed
-    # state="deleting" rows above are the authoritative trigger, and the worker
-    # delete sweeper picks them up within seconds even in another container.
     if recording_ids:
         from apps.worker.queue import finalize_queue
 
@@ -503,7 +556,7 @@ async def list_target_sessions(
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
-    target = await _owned_target(session, user, target_id, request.state.lang)
+    target, _ = await _owned_target(session, user, target_id, request.state.lang)
     rows = (
         await session.execute(
             select(RecordingSession)
@@ -521,20 +574,28 @@ async def stop_target_recording(
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
-    """Manually stop any in-progress recording for this target *now* and keep the
-    footage captured so far -- no need to wait for the streamer to go offline.
+    """Manually stop any in-progress recording for this target *now* for this user.
 
-    The target is also paused so the poller does not immediately open a fresh
-    session for the still-live stream; re-enable the target to resume monitoring.
+    In multi-tenant mode, this user's UserTarget is paused. If no other watchers
+    remain active, the shared recording session is stopped cleanly.
     """
     lang = request.state.lang
-    target = await _owned_target(session, user, target_id, lang)
-    # Tuan tu hoa theo target: hai cu bam lien tiep (hoac hai tab cung mo) khong
-    # con chay chong len nhau va tranh nhau khoa ghi cua SQLite.
+    target, user_target = await _owned_target(session, user, target_id, lang)
     async with _stop_lock(target_id):
-        # Pause monitoring so a still-live stream is not re-claimed seconds later.
-        target.status = "paused"
-        active_ids = await _request_stop(session, target.id)
+        user_target.status = "paused"
+        await session.flush()
+        active_count = (
+            await session.execute(
+                select(func.count())
+                .select_from(UserTarget)
+                .where(UserTarget.target_id == target.id, UserTarget.status == "active")
+            )
+        ).scalar_one()
+        if active_count == 0:
+            target.status = "paused"
+            active_ids = await _request_stop(session, target.id)
+        else:
+            active_ids = []
         await session.commit()
     log.info(
         "target.stop_requested",
@@ -544,7 +605,5 @@ async def stop_target_recording(
     return {
         "detail": t("target.stop_requested", lang),
         "stopped_sessions": [str(s) for s in active_ids],
-        # Cho phep giao dien phan biet "da nhan yeu cau dung" voi "khong co gi de
-        # dung", thay vi hien cung mot thong bao thanh cong cho ca hai.
         "already_stopping": len(active_ids) == 0,
     }

@@ -24,6 +24,11 @@ class Settings(BaseSettings):
     db_max_overflow: int = 1
     default_language: str = "en"
 
+    # Multi-tenant Quota & Rate Limiting (bảo vệ VPS 1GB)
+    max_targets_per_user: int = 25
+    max_concurrent_recordings_per_user: int = 5
+    rate_limit_api_requests_per_minute: int = 180
+
     # Object storage (S3-compatible)
     s3_endpoint_url: str = "http://garage:3900"
     s3_region: str = "garage"

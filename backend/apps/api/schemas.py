@@ -34,6 +34,8 @@ UtcDatetime = Annotated[datetime, BeforeValidator(_as_utc)]
 class TargetCreate(BaseModel):
     platform: str = "tiktok"
     username: str
+    quality_pref: QualityPref | None = None
+    check_interval_seconds: int | None = Field(default=None, ge=5, le=3600)
 
 
 class TargetUpdate(BaseModel):
@@ -59,15 +61,24 @@ class TargetOut(BaseModel):
     avatar_url: str | None = None
 
     @classmethod
-    def from_model(cls, target, platform_code: str, is_live: bool | None = None) -> "TargetOut":
+    def from_model(
+        cls,
+        target,
+        platform_code: str,
+        is_live: bool | None = None,
+        user_target=None,
+    ) -> "TargetOut":
         live_flag = bool(getattr(target, "is_live", False)) if is_live is None else bool(is_live)
+        status = user_target.status if user_target and getattr(user_target, "status", None) else target.status
+        quality_pref = user_target.quality_pref if user_target and getattr(user_target, "quality_pref", None) else target.quality_pref
+        check_interval_seconds = user_target.check_interval_seconds if user_target and getattr(user_target, "check_interval_seconds", None) else target.check_interval_seconds
         return cls(
             id=target.id,
             platform=platform_code,
             username=target.external_username,
-            status=target.status,
-            quality_pref=target.quality_pref,
-            check_interval_seconds=target.check_interval_seconds,
+            status=status,
+            quality_pref=quality_pref,
+            check_interval_seconds=check_interval_seconds,
             last_checked_at=target.last_checked_at,
             last_live_at=target.last_live_at,
             is_live=live_flag,

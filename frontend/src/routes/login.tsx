@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { ThemeToggle } from "@/components/user-menu";
 import { api, describeApiError, isApiBaseUrlConfigured } from "@/lib/api-client";
 import { clearApiKey, getApiKey, setApiKey, apiKeyStore } from "@/lib/api-key-store";
+import { purgeGlobalQueryCache } from "@/lib/queries";
 import { useT } from "@/lib/i18n";
 
 /**
@@ -68,6 +69,7 @@ function Login() {
         suppressUnauthorizedRedirect: true,
         timeoutMs: 12_000,
       });
+      purgeGlobalQueryCache();
       toast.success(tr("page.login.success"));
       void navigate({ to: redirect, replace: true });
     } catch (err) {

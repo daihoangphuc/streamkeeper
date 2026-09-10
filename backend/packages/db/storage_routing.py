@@ -1,4 +1,4 @@
-﻿"""Helper to resolve storage credentials (chat_id, bot_token) for sessions based on target ownership."""
+"""Helper to resolve storage credentials (chat_id, bot_token) for sessions based on target ownership."""
 from __future__ import annotations
 
 import uuid
@@ -20,7 +20,11 @@ async def get_session_storage_credentials(
         select(User.telegram_chat_id, User.telegram_bot_token)
         .join(UserTarget, UserTarget.user_id == User.id)
         .join(RecordingSession, RecordingSession.target_id == UserTarget.target_id)
-        .where(RecordingSession.id == session_id)
+        .where(
+            RecordingSession.id == session_id,
+            User.telegram_chat_id.isnot(None),
+            User.telegram_bot_token.isnot(None),
+        )
     )
     res = (await db.execute(stmt)).first()
     if not res:

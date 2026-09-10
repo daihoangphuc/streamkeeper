@@ -12,6 +12,7 @@
  */
 
 import { clearApiKey, getApiKey } from "@/lib/api-key-store";
+import { purgeGlobalQueryCache } from "@/lib/queries";
 
 /* -------------------------------------------------------------------------- */
 /* Base URL                                                                    */
@@ -175,8 +176,8 @@ type UnauthorizedHandler = () => void;
 
 function defaultUnauthorizedHandler() {
   if (typeof window === "undefined") return;
-  // 401 -> ve man hinh dang nhap chuyen dung, khong con day nguoi dung vao
-  // /settings (trang cau hinh) nhu truoc.
+  clearApiKey();
+  purgeGlobalQueryCache();
   if (window.location.pathname !== "/login") {
     const redirect = encodeURIComponent(window.location.pathname + window.location.search);
     window.location.assign(`/login?reason=unauthorized&redirect=${redirect}`);

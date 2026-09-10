@@ -93,7 +93,23 @@ class UserTarget(Base):
 
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
     target_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("targets.id"), primary_key=True)
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="active", server_default="active")
+    quality_pref: Mapped[str] = mapped_column(Text, nullable=False, default="source", server_default="source")
+    check_interval_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=60, server_default="60")
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class UserRecording(Base):
+    __tablename__ = "user_recordings"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    recording_file_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("recording_files.id", ondelete="CASCADE"), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        Index("ix_user_recordings_user_id", "user_id"),
+        Index("ix_user_recordings_recording_file_id", "recording_file_id"),
+    )
 
 
 class RecordingSession(Base):

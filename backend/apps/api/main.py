@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from apps.api.middleware import ContextMiddleware
+from apps.api.middleware import ContextMiddleware, RateLimitMiddleware
 from apps.api.routers import (
     discovery,
     events,
@@ -95,6 +95,7 @@ app = FastAPI(
     openapi_url=None if is_prod else "/openapi.json",
     lifespan=lifespan,
 )
+app.add_middleware(RateLimitMiddleware)
 app.add_middleware(ContextMiddleware)
 app.include_router(health.router)
 app.include_router(platforms.router)

@@ -32,7 +32,14 @@ from packages.core.domain import EventType
 from packages.core.logging import get_logger
 from packages.core.metrics import postprocess_duration_seconds, recordings_finished_total
 from packages.core.settings import get_settings
-from packages.db.models import RecordingFile, RecordingSession, Target, TelegramObject
+from packages.db.models import (
+    RecordingFile,
+    RecordingSession,
+    Target,
+    TelegramObject,
+    UserRecording,
+    UserTarget,
+)
 from packages.db.session import session_scope
 from packages.storage import get_storage
 from packages.storage.telegram_client import TelegramFloodWaitError
@@ -585,20 +592,30 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             await update_progress(session_id, "finalizing", 1, 1, size_bytes, size_bytes)
 
         async with session_scope() as session:
-            session.add(
-                RecordingFile(
-                    session_id=session_id,
-                    storage_key=video_key,
-                    thumbnail_key=thumb_key if thumb_ok else None,
-                    file_size_bytes=size_bytes,
-                    duration_seconds=duration,
-                    resolution=probe["resolution"],
-                    video_codec=probe["video_codec"],
-                    audio_codec=probe["audio_codec"],
-                    format=media_format,
-                    segment_count=segment_count,
-                )
+            rec_file = RecordingFile(
+                session_id=session_id,
+                storage_key=video_key,
+                thumbnail_key=thumb_key if thumb_ok else None,
+                file_size_bytes=size_bytes,
+                duration_seconds=duration,
+                resolution=probe["resolution"],
+                video_codec=probe["video_codec"],
+                audio_codec=probe["audio_codec"],
+                format=media_format,
+                segment_count=segment_count,
             )
+            session.add(rec_file)
+            await session.flush()
+
+            # Liên kết quyền sở hữu bản ghi cho mọi watcher của target này
+            watcher_ids = (
+                await session.execute(
+                    select(UserTarget.user_id).where(UserTarget.target_id == target_id)
+                )
+            ).scalars().all()
+            for uid in watcher_ids:
+                session.add(UserRecording(user_id=uid, recording_file_id=rec_file.id))
+
             await session.execute(
                 update(RecordingSession)
                 .where(RecordingSession.id == session_id)

@@ -567,6 +567,10 @@ class SSEBroadcaster:
                             if k in active_sessions
                         }
 
+                for stale_uid in list(self._user_state.keys()):
+                    if stale_uid not in active_users:
+                        self._user_state.pop(stale_uid, None)
+
                 # Send keep-alive to all connected subscribers
                 keep_alive = ": keep-alive\n\n"
                 for q in list(self._subscribers.keys()):

@@ -13,8 +13,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse, RedirectResponse
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import delete, exists, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import get_current_user
@@ -29,7 +28,7 @@ from apps.api.schemas import (
 from packages.core.i18n import t
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
-from packages.db.models import RecordingFile, RecordingSession, Target, User, UserTarget
+from packages.db.models import RecordingFile, RecordingSession, Target, User, UserRecording, UserTarget
 from packages.db.session import get_session
 from packages.storage import get_storage
 
@@ -169,14 +168,30 @@ def _parse_ffmpeg_progress_line(line: str) -> float | None:
 
 
 def _owned_stmt(user: User):
+    has_user_rec = (
+        select(literal(1))
+        .select_from(UserRecording)
+        .where(UserRecording.recording_file_id == RecordingFile.id)
+        .correlate(RecordingFile)
+        .exists()
+    )
     return (
         select(RecordingFile)
         .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
         .join(Target, Target.id == RecordingSession.target_id)
         .join(UserTarget, UserTarget.target_id == Target.id)
+        .outerjoin(
+            UserRecording,
+            (UserRecording.recording_file_id == RecordingFile.id)
+            & (UserRecording.user_id == user.id),
+        )
         .where(
             UserTarget.user_id == user.id,
             RecordingFile.state != "deleted",
+            or_(
+                UserRecording.user_id.isnot(None),
+                ~has_user_rec,
+            ),
         )
     )
 
@@ -204,29 +219,34 @@ async def list_recordings(
 ):
     """Loc tu tren BE thay vi chi loc 1 trang o client: q khop storage_key HOAC
     username; date_from/date_to la ngay (YYYY-MM-DD, gioi du lieu UTC)."""
+    q_str = q if isinstance(q, str) else None
+    d_from = date_from if isinstance(date_from, str) else None
+    d_to = date_to if isinstance(date_to, str) else None
+    l_val = limit if isinstance(limit, int) else 50
+    o_val = offset if isinstance(offset, int) else 0
+
     stmt = _owned_stmt(user).where(RecordingFile.file_size_bytes > 0)
     if target_id is not None:
         stmt = stmt.where(Target.id == target_id)
-    if q:
-        needle = f"%{q.strip().lower()}%"
+    if q_str:
+        needle = f"%{q_str.strip().lower()}%"
         stmt = stmt.where(
             func.lower(RecordingFile.storage_key).like(needle)
             | func.lower(Target.external_username).like(needle)
         )
-    if date_from:
+    if d_from:
         try:
-            from_dt = datetime.fromisoformat(f"{date_from}T00:00:00+00:00")
+            from_dt = datetime.fromisoformat(f"{d_from}T00:00:00+00:00")
             stmt = stmt.where(RecordingFile.created_at >= from_dt)
         except (ValueError, TypeError):
             raise HTTPException(status_code=422, detail="Invalid date_from format")
-    if date_to:
+    if d_to:
         try:
-            # den cuoi ngay (exclusive): + 1 ngay
-            to_dt = datetime.fromisoformat(f"{date_to}T00:00:00+00:00") + timedelta(days=1)
+            to_dt = datetime.fromisoformat(f"{d_to}T00:00:00+00:00") + timedelta(days=1)
             stmt = stmt.where(RecordingFile.created_at < to_dt)
         except (ValueError, TypeError):
             raise HTTPException(status_code=422, detail="Invalid date_to format")
-    stmt = stmt.order_by(RecordingFile.created_at.desc()).limit(limit).offset(offset)
+    stmt = stmt.order_by(RecordingFile.created_at.desc()).limit(l_val).offset(o_val)
     rows = (await session.execute(stmt)).scalars().all()
 
     # Prewarm any uncached thumbnails in the background
@@ -366,24 +386,45 @@ async def delete_recording(
 
     row = await _owned_recording(session, user, recording_id, request.state.lang)
 
-    if row.state == "deleting":
-        return {"detail": "deletion_accepted", "recording_id": str(recording_id)}
+    # 1. Xoa quyen so huu cua user nay tren ban ghi
+    await session.execute(
+        delete(UserRecording).where(
+            UserRecording.user_id == user.id,
+            UserRecording.recording_file_id == recording_id,
+        )
+    )
+    await session.flush()
 
-    row.state = "deleting"
-    row.delete_progress_done = 0
-    row.delete_error = None
-    session.add(row)
-    await session.commit()
+    # 2. Reference counting: kiem tra xem con user nao khac giu ban ghi nay khong
+    remaining = (
+        await session.execute(
+            select(func.count())
+            .select_from(UserRecording)
+            .where(UserRecording.recording_file_id == recording_id)
+        )
+    ).scalar_one()
 
-    # Best-effort local enqueue: fast path when the API and the worker share a
-    # process (tests, single-process dev runs). In production they are separate
-    # containers with separate in-memory queues, so the authoritative trigger is
-    # the state="deleting" row above, which the worker's delete sweeper picks
-    # up within DELETE_SWEEP_INTERVAL_SECONDS. Never roll the state back here:
-    # doing so is what made deletes hang forever at 0%.
-    pushed = await finalize_queue.put_unique("delete_recording", str(row.id))
-    if not pushed:
-        log.info("delete_recording.local_enqueue_skipped", recording_id=str(row.id))
+    if remaining == 0:
+        if row.state != "deleting":
+            row.state = "deleting"
+            row.delete_progress_done = 0
+            row.delete_error = None
+            session.add(row)
+            await session.commit()
+
+            pushed = await finalize_queue.put_unique("delete_recording", str(row.id))
+            if not pushed:
+                log.info("delete_recording.local_enqueue_skipped", recording_id=str(row.id))
+        else:
+            await session.commit()
+    else:
+        await session.commit()
+        log.info(
+            "delete_recording.unlinked_for_user",
+            recording_id=str(recording_id),
+            user_id=str(user.id),
+            remaining=remaining,
+        )
 
     return {"detail": "deletion_accepted", "recording_id": str(recording_id)}
 

@@ -69,3 +69,95 @@ class ContextMiddleware:
             await self.app(scope, receive, send_with_context)
         finally:
             clear_context()
+
+
+import json
+import time
+
+
+class RateLimitMiddleware:
+    """Sliding-window rate limiter per client (IP/Token) to protect 1GB VPS."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+        self._requests: dict[str, list[float]] = {}
+        self._cleanup_counter = 0
+
+    def _get_client_key(self, scope, header_map: dict[str, str]) -> str:
+        auth = header_map.get("authorization", "")
+        if auth.lower().startswith("bearer "):
+            token = auth[7:].strip()
+            if token:
+                return f"token:{token}"
+        client = scope.get("client")
+        ip = client[0] if client else "unknown"
+        return f"ip:{ip}"
+
+    def _cleanup_stale(self, now: float, window: float) -> None:
+        cutoff = now - window
+        stale_keys = [k for k, ts_list in self._requests.items() if not ts_list or ts_list[-1] < cutoff]
+        for k in stale_keys:
+            self._requests.pop(k, None)
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = scope.get("path", "")
+        # Bỏ qua health check, media streaming và SSE events
+        if (
+            not path.startswith("/api/")
+            or path.startswith("/api/v1/events")
+            or path.startswith("/media")
+            or path == "/healthz"
+        ):
+            await self.app(scope, receive, send)
+            return
+
+        settings = get_settings()
+        limit = settings.rate_limit_api_requests_per_minute
+        if limit <= 0:
+            await self.app(scope, receive, send)
+            return
+
+        headers = scope.get("headers") or []
+        header_map = {name.decode("latin-1").lower(): value.decode("latin-1") for name, value in headers}
+        client_key = self._get_client_key(scope, header_map)
+
+        now = time.monotonic()
+        window = 60.0
+        cutoff = now - window
+
+        self._cleanup_counter += 1
+        if self._cleanup_counter >= 200:
+            self._cleanup_counter = 0
+            self._cleanup_stale(now, window)
+
+        history = self._requests.setdefault(client_key, [])
+        history = [ts for ts in history if ts >= cutoff]
+        self._requests[client_key] = history
+
+        if len(history) >= limit:
+            retry_after = int(window - (now - history[0])) if history else 60
+            response_body = json.dumps({
+                "detail": f"Rate limit exceeded. Maximum {limit} requests per minute. Please retry after {retry_after}s."
+            }).encode("utf-8")
+
+            await send({
+                "type": "http.response.start",
+                "status": 429,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"retry-after", str(max(1, retry_after)).encode("latin-1")),
+                    (b"content-length", str(len(response_body)).encode("latin-1")),
+                ],
+            })
+            await send({
+                "type": "http.response.body",
+                "body": response_body,
+            })
+            return
+
+        history.append(now)
+        await self.app(scope, receive, send)
