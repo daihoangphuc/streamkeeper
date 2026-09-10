@@ -1,8 +1,7 @@
 /**
- * Unified auth token manager for StreamKeeper console.
- * Handles Auth0 OAuth 2.0 Access Tokens (OIDC PKCE in-memory) and fallback API Keys.
+ * Auth token manager for StreamKeeper console.
+ * Exclusively manages Auth0 OAuth 2.0 Access Tokens (OIDC PKCE in-memory).
  */
-import { getApiKey } from "./api-key-store";
 
 type TokenGetter = () => Promise<string | null>;
 
@@ -21,10 +20,7 @@ export function setExplicitAuth0Token(token: string | null) {
 }
 
 /**
- * Returns the effective bearer token to send to the backend.
- * Priority:
- * 1. Auth0 Access Token (if user logged in via Auth0)
- * 2. Static API Key (legacy fallback)
+ * Returns the effective Bearer token to send to the backend.
  */
 export async function getEffectiveAuthToken(): Promise<string | null> {
   if (cachedAuth0Token) {
@@ -39,16 +35,16 @@ export async function getEffectiveAuthToken(): Promise<string | null> {
         return token;
       }
     } catch {
-      // Ignore token fetch error and fallback to API key
+      // Ignore token fetch error
     }
   }
 
-  return getApiKey();
+  return null;
 }
 
 /**
  * Synchronous snapshot of whether any authentication credential is present.
  */
 export function hasAnyAuthCredential(): boolean {
-  return !!cachedAuth0Token || !!getApiKey();
+  return !!cachedAuth0Token;
 }

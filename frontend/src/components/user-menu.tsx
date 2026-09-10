@@ -2,7 +2,6 @@ import { useState, useSyncExternalStore } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { Languages, LogOut, Moon, Sun } from "lucide-react";
 import { toast } from "sonner";
-import { clearApiKey } from "@/lib/api-key-store";
 import { purgeGlobalQueryCache } from "@/lib/queries";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { themeStore, toggleTheme } from "@/lib/theme";
@@ -109,7 +108,6 @@ export function SidebarLogout({ className }: { className?: string }) {
         destructive
         onConfirm={() => {
           setConfirming(false);
-          clearApiKey();
           setExplicitAuth0Token(null);
           purgeGlobalQueryCache();
           toast.success("Đã đăng xuất", { description: "Phiên làm việc đã kết thúc an toàn." });

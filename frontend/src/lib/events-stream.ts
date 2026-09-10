@@ -19,7 +19,7 @@
  */
 
 import { api, apiUrl, describeApiError, isApiBaseUrlConfigured } from "@/lib/api-client";
-import { getApiKey } from "@/lib/api-key-store";
+import { hasAnyAuthCredential } from "@/lib/auth-token";
 
 export type StreamSnapshot = {
   sessions: unknown[];
@@ -64,10 +64,10 @@ export function openEventStream(handlers: EventStreamHandlers): (() => void) | n
     return null;
   }
 
-  if (!getApiKey()) {
+  if (!hasAnyAuthCredential()) {
     handlers.onError?.({
-      message: "Chưa có API key nên không mở được event stream.",
-      hint: "Nhập key ở màn Settings.",
+      message: "Chưa xác thực nên không mở được event stream.",
+      hint: "Đăng nhập để xem sự kiện trực tiếp.",
     });
     return null;
   }

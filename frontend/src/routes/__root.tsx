@@ -3,16 +3,14 @@ import {
   Link,
   Outlet,
   createRootRouteWithContext,
-  redirect,
   useNavigate,
   useRouter,
   useRouterState,
 } from "@tanstack/react-router";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
 
 import { AppSidebar } from "@/components/app-shell";
 import { Toaster } from "@/components/ui/sonner";
-import { apiKeyStore } from "@/lib/api-key-store";
 import { getTheme } from "@/lib/theme";
 
 // SPA root route. Document <head>, <html> and <body> now live in index.html
@@ -105,15 +103,8 @@ function RootContent() {
   }
 
   const [tokenHydrated, setTokenHydrated] = useState(!auth0Configured);
-
-  const apiKey = useSyncExternalStore(
-    apiKeyStore.subscribe,
-    apiKeyStore.getSnapshot,
-    apiKeyStore.getServerSnapshot,
-  );
-
   const isLoginRoute = pathname === "/login";
-  const hasAuth = isAuth0Authenticated || !!apiKey;
+  const hasAuth = isAuth0Authenticated;
 
   // Hydrate Auth0 access token into memory before queries fire
   useEffect(() => {
@@ -169,7 +160,7 @@ function RootContent() {
     );
   }
 
-  if (isAuth0Loading || (isAuth0Authenticated && !tokenHydrated && !apiKey)) {
+  if (isAuth0Loading || (isAuth0Authenticated && !tokenHydrated)) {
     return (
       <div className="min-app-frame grid place-items-center bg-background">
         <div className="font-mono text-[11px] uppercase tracking-[0.3em] text-muted-foreground animate-pulse">
@@ -211,19 +202,6 @@ function RootComponent() {
 }
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
-  beforeLoad: ({ location }) => {
-    // Only redirect early if Auth0 is not configured and no API key exists.
-    // If Auth0 is configured, let Auth0Provider process the PKCE redirect URL query params.
-    if (!isAuth0Configured()) {
-      const key = apiKeyStore.getSnapshot();
-      if (!key && location.pathname !== "/login") {
-        throw redirect({
-          to: "/login",
-          search: { redirect: location.pathname },
-        });
-      }
-    }
-  },
   component: RootComponent,
   notFoundComponent: NotFoundComponent,
   errorComponent: ErrorComponent,

@@ -26,7 +26,6 @@ import { useState, useEffect } from "react";
 import { toast } from "sonner";
 
 import { useLang } from "@/lib/i18n";
-import { apiKeyStore } from "@/lib/api-key-store";
 import { describeApiError } from "@/lib/api-client";
 import { nodesRepository } from "@/lib/repositories";
 import type { WorkerNodeWithInfo } from "@/lib/api-types";
@@ -79,19 +78,6 @@ function NodesRoute() {
   });
 
   const [typedMatchesSecret, setTypedMatchesSecret] = useState<boolean | null>(null);
-
-  // Master KHÔNG còn trả secret plain text (chỉ masked + fingerprint), nên
-  // không thể (và không được) tự điền secret vào ô token. Fallback duy nhất:
-  // khi master chưa cấu hình secret, node có thể dùng chính API key (sk_...)
-  // của tài khoản làm token — backend chấp nhận cả hai.
-  useEffect(() => {
-    if (authSecretData?.is_configured) return;
-    setWorkerAuthToken((current) => {
-      if (current) return current;
-      const userApiKey = apiKeyStore.getSnapshot();
-      return userApiKey ?? current;
-    });
-  }, [authSecretData]);
 
   // So khớp token người dùng dán vào với fingerprint SHA-256 (12 hex đầu) do
   // master trả về. crypto.subtle cần secure context (https/localhost); nếu

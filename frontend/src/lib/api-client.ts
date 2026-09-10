@@ -11,7 +11,6 @@
  * Nothing else in the app should call `fetch` against the backend directly.
  */
 
-import { clearApiKey, getApiKey } from "@/lib/api-key-store";
 import { getEffectiveAuthToken, setExplicitAuth0Token } from "@/lib/auth-token";
 import { isAuth0Configured } from "@/lib/auth0";
 import { purgeGlobalQueryCache } from "@/lib/queries";
@@ -179,11 +178,10 @@ type UnauthorizedHandler = () => void;
 function defaultUnauthorizedHandler() {
   if (typeof window === "undefined") return;
   // If user is using Auth0 SSO, avoid instant hard-redirect loop on transient 401s
-  if (isAuth0Configured() && !getApiKey()) {
+  if (isAuth0Configured()) {
     purgeGlobalQueryCache();
     return;
   }
-  clearApiKey();
   setExplicitAuth0Token(null);
   purgeGlobalQueryCache();
   if (window.location.pathname !== "/login") {
@@ -374,8 +372,7 @@ export async function apiRequest<T = unknown>(
     const { detail, issues } = extractDetail(parsed);
 
     if (response.status === 401) {
-      // Doc §2: no refresh token exists — the only recovery is a new key.
-      clearApiKey();
+      setExplicitAuth0Token(null);
       if (!options.suppressUnauthorizedRedirect) unauthorizedHandler();
     }
 
@@ -396,7 +393,7 @@ export async function apiRequest<T = unknown>(
       message,
       hint:
         response.status === 401
-          ? "API key đã bị xoá khỏi trình duyệt. Nhập lại key ở màn Settings."
+          ? "Phiên làm việc đã hết hạn hoặc không có quyền truy cập. Vui lòng đăng nhập lại."
           : undefined,
     });
   }
