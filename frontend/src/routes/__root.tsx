@@ -81,7 +81,8 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
  * - /login render trần, không có sidebar.
  * - Khung app: `h-screen overflow-hidden` để SIDEBAR ĐỨNG YÊN, chỉ <main> cuộn.
  */
-import { Auth0ProviderWrapper, isAuth0Configured, useAuth0 } from "@/lib/auth0";
+import { Auth0ProviderWrapper, getAuth0Config, isAuth0Configured, useAuth0 } from "@/lib/auth0";
+import { setExplicitAuth0Token } from "@/lib/auth-token";
 
 function RootContent() {
   const { queryClient } = Route.useRouteContext();
@@ -91,16 +92,19 @@ function RootContent() {
 
   let isAuth0Loading = false;
   let isAuth0Authenticated = false;
+  let auth0Client: ReturnType<typeof useAuth0> | null = null;
 
   if (auth0Configured) {
     try {
-      const auth0 = useAuth0();
-      isAuth0Loading = auth0.isLoading;
-      isAuth0Authenticated = auth0.isAuthenticated;
+      auth0Client = useAuth0();
+      isAuth0Loading = auth0Client.isLoading;
+      isAuth0Authenticated = auth0Client.isAuthenticated;
     } catch {
       // Fallback if context not available
     }
   }
+
+  const [tokenHydrated, setTokenHydrated] = useState(!auth0Configured);
 
   const apiKey = useSyncExternalStore(
     apiKeyStore.subscribe,
@@ -110,6 +114,35 @@ function RootContent() {
 
   const isLoginRoute = pathname === "/login";
   const hasAuth = isAuth0Authenticated || !!apiKey;
+
+  // Hydrate Auth0 access token into memory before queries fire
+  useEffect(() => {
+    if (!auth0Configured || !isAuth0Authenticated || !auth0Client) {
+      if (!isAuth0Authenticated) setTokenHydrated(!auth0Configured);
+      return;
+    }
+
+    let active = true;
+    const config = getAuth0Config();
+    auth0Client
+      .getAccessTokenSilently({
+        authorizationParams: config?.audience ? { audience: config.audience } : undefined,
+      })
+      .then((token) => {
+        if (active && token) {
+          setExplicitAuth0Token(token);
+          setTokenHydrated(true);
+        }
+      })
+      .catch((err) => {
+        console.error("Auth0 token fetch error:", err);
+        if (active) setTokenHydrated(true);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [auth0Configured, isAuth0Authenticated, auth0Client]);
 
   // Đồng bộ class sáng/tối ngay khi mount
   useEffect(() => {
@@ -136,11 +169,11 @@ function RootContent() {
     );
   }
 
-  if (isAuth0Loading) {
+  if (isAuth0Loading || (isAuth0Authenticated && !tokenHydrated && !apiKey)) {
     return (
       <div className="min-app-frame grid place-items-center bg-background">
         <div className="font-mono text-[11px] uppercase tracking-[0.3em] text-muted-foreground animate-pulse">
-          authenticating session…
+          authorizing session…
         </div>
       </div>
     );

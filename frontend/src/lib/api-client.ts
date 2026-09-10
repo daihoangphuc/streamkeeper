@@ -177,6 +177,11 @@ type UnauthorizedHandler = () => void;
 
 function defaultUnauthorizedHandler() {
   if (typeof window === "undefined") return;
+  // If user is using Auth0 SSO, avoid instant hard-redirect loop on transient 401s
+  if (isAuth0Configured() && !getApiKey()) {
+    purgeGlobalQueryCache();
+    return;
+  }
   clearApiKey();
   setExplicitAuth0Token(null);
   purgeGlobalQueryCache();

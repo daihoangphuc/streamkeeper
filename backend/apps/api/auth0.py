@@ -172,23 +172,30 @@ async def get_or_sync_auth0_user(session: AsyncSession, payload: dict[str, Any])
             session.add(user)
             await session.flush()
 
-    # 4. Auto-create Telegram channel for user once with mutex lock & explicit commit
+    # 4. Auto-create Telegram channel for user in background task (non-blocking)
     if not user.telegram_chat_id and user.email and user.email not in _channel_creation_in_progress:
         _channel_creation_in_progress.add(user.email)
-        try:
-            from packages.telegram.userbot import auto_create_channel_for_user
 
-            chan_res = await auto_create_channel_for_user(user.email)
-            if chan_res.get("status") == "ok" and chan_res.get("chat_id"):
-                user.telegram_chat_id = chan_res["chat_id"]
-                session.add(user)
-                await session.commit()
-                await session.refresh(user)
-                log.info("auth0.auto_channel_created", email=user.email, chat_id=chan_res["chat_id"])
-        except Exception as exc:
-            log.warning("auth0.auto_channel_failed", email=user.email, error=str(exc))
-        finally:
-            _channel_creation_in_progress.discard(user.email)
+        async def _bg_create_channel(target_email: str) -> None:
+            try:
+                from packages.telegram.userbot import auto_create_channel_for_user
+                from packages.db.session import session_scope
+
+                chan_res = await auto_create_channel_for_user(target_email)
+                if chan_res.get("status") == "ok" and chan_res.get("chat_id"):
+                    async with session_scope() as bg_session:
+                        res = await bg_session.execute(select(User).where(User.email == target_email))
+                        target_u = res.scalar_one_or_none()
+                        if target_u and not target_u.telegram_chat_id:
+                            target_u.telegram_chat_id = chan_res["chat_id"]
+                            await bg_session.commit()
+                            log.info("auth0.auto_channel_created_bg", email=target_email, chat_id=chan_res["chat_id"])
+            except Exception as exc:
+                log.warning("auth0.auto_channel_bg_failed", email=target_email, error=str(exc))
+            finally:
+                _channel_creation_in_progress.discard(target_email)
+
+        asyncio.create_task(_bg_create_channel(user.email))
 
     return user
 
