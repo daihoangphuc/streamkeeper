@@ -72,11 +72,11 @@ function TargetDetail() {
         sessionsState.refetch();
       } else {
         const result = await targetsRepository.remove(target.id);
-      toast.success(tr("target.deletedToast").replace("{username}", target.username), {
-        description: tr("target.deletedToastDesc")
-          .replace("{sessions}", String(result.stopped_sessions?.length ?? 0))
-          .replace("{recordings}", String(result.deleting_recordings?.length ?? 0)),
-      });
+        toast.success(tr("target.deletedToast").replace("{username}", target.username), {
+          description: tr("target.deletedToastDesc")
+            .replace("{sessions}", String(result.stopped_sessions?.length ?? 0))
+            .replace("{recordings}", String(result.deleting_recordings?.length ?? 0)),
+        });
         setConfirmOpen(false);
         void navigate({ to: "/targets" });
         return;

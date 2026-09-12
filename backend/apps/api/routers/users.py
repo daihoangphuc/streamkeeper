@@ -37,10 +37,10 @@ class UserStorageSettingsOut(BaseModel):
 
 @router.get("/me", response_model=UserProfileOut)
 async def get_current_user_profile(
+    request: Request,
     user: User = Depends(get_current_user),
-    request: Request = None,
 ) -> UserProfileOut:
-    auth_type = getattr(request.state, "auth_type", "api_key") if request else "api_key"
+    auth_type = getattr(request.state, "auth_type", "api_key")
     return UserProfileOut(
         id=str(user.id),
         email=user.email,

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import uuid
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import and_, or_, select
@@ -80,8 +81,6 @@ async def telegram_reconcile_loop() -> None:
                 if enqueued_count > 0:
                     log.info("reconcile.requeued_finalize_summary", count=enqueued_count)
 
-            storage = get_storage(settings)
-
             async with session_scope() as session:
                 stmt = select(TelegramObject).where(
                     TelegramObject.state.in_(["pending", "uploading", "failed"]),
@@ -102,7 +101,23 @@ async def telegram_reconcile_loop() -> None:
                 if os.path.isfile(scratch_path):
                     log.info("telegram.reconcile.retry_upload", key=obj.storage_key, path=scratch_path)
                     try:
-                        await storage.upload_file(scratch_path, obj.storage_key, obj.content_type)
+                        # Resolve per-user credentials y het cac upload path khac
+                        # (nodes.py claim, finalize.py): neu khong, segment that bai
+                        # cua user co channel rieng se bi day len channel mac dinh
+                        # he thong, ban ghi bi chia chat 2 noi va playback 404.
+                        from packages.db.storage_routing import get_session_storage_credentials
+
+                        async with session_scope() as cred_session:
+                            chat_id, bot_token = await get_session_storage_credentials(
+                                cred_session, uuid.UUID(session_id)
+                            )
+                        await storage.upload_file(
+                            scratch_path,
+                            obj.storage_key,
+                            obj.content_type,
+                            chat_id=chat_id,
+                            bot_token=bot_token,
+                        )
                     except Exception as e:
                         log.error("telegram.reconcile.upload_failed", key=obj.storage_key, error=str(e))
                 else:

@@ -77,8 +77,12 @@ function ProxiesRoute() {
       try {
         const res = await api.post<Record<string, unknown>>("/api/v1/captcha/test");
         return res.data;
-      } catch {
-        return { status: "not_configured", message: "Failed to test" };
+      } catch (err: unknown) {
+        const apiErr = err as { status?: number; message?: string };
+        if (apiErr?.status === 400 || apiErr?.status === 404) {
+          return { status: "not_configured", message: "Chưa cấu hình Captcha Solver" };
+        }
+        return { status: "error", message: apiErr?.message || "Lỗi kết nối máy chủ" };
       }
     },
     staleTime: 60000,
@@ -264,7 +268,7 @@ function ProxiesRoute() {
                 </thead>
                 <tbody className="divide-y divide-border font-mono text-xs">
                   {proxies.map((p, idx) => (
-                    <tr key={idx} className="hover:bg-accent/20">
+                    <tr key={p.url || idx} className="hover:bg-accent/20">
                       <td className="p-3 pl-4 font-semibold text-foreground">{p.url}</td>
                       <td className="p-3 uppercase text-muted-foreground">{p.protocol}</td>
                       <td className="p-3">

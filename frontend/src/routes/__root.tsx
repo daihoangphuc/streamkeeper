@@ -11,7 +11,6 @@ import { useEffect, useState } from "react";
 
 import { AppSidebar } from "@/components/app-shell";
 import { Toaster } from "@/components/ui/sonner";
-import { getTheme } from "@/lib/theme";
 
 // SPA root route. Document <head>, <html> and <body> now live in index.html
 // (the previous version used TanStack Start's shellComponent/HeadContent/
@@ -79,28 +78,17 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
  * - /login render trần, không có sidebar.
  * - Khung app: `h-screen overflow-hidden` để SIDEBAR ĐỨNG YÊN, chỉ <main> cuộn.
  */
-import { Auth0ProviderWrapper, getAuth0Config, isAuth0Configured, useAuth0 } from "@/lib/auth0";
+import { Auth0ProviderWrapper, getAuth0Config, useAuth0 } from "@/lib/auth0";
 import { setExplicitAuth0Token } from "@/lib/auth-token";
 
 function RootContent() {
   const { queryClient } = Route.useRouteContext();
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const auth0Configured = isAuth0Configured();
-
-  let isAuth0Loading = false;
-  let isAuth0Authenticated = false;
-  let auth0Client: ReturnType<typeof useAuth0> | null = null;
-
-  if (auth0Configured) {
-    try {
-      auth0Client = useAuth0();
-      isAuth0Loading = auth0Client.isLoading;
-      isAuth0Authenticated = auth0Client.isAuthenticated;
-    } catch {
-      // Fallback if context not available
-    }
-  }
+  const auth0 = useAuth0();
+  const auth0Configured = auth0.isConfigured;
+  const isAuth0Loading = auth0.isLoading;
+  const isAuth0Authenticated = auth0.isAuthenticated;
 
   const [tokenHydrated, setTokenHydrated] = useState(!auth0Configured);
   const isLoginRoute = pathname === "/login";
@@ -108,14 +96,14 @@ function RootContent() {
 
   // Hydrate Auth0 access token into memory before queries fire
   useEffect(() => {
-    if (!auth0Configured || !isAuth0Authenticated || !auth0Client) {
+    if (!auth0Configured || !isAuth0Authenticated) {
       if (!isAuth0Authenticated) setTokenHydrated(!auth0Configured);
       return;
     }
 
     let active = true;
     const config = getAuth0Config();
-    auth0Client
+    auth0
       .getAccessTokenSilently({
         authorizationParams: config?.audience ? { audience: config.audience } : undefined,
       })
@@ -133,12 +121,7 @@ function RootContent() {
     return () => {
       active = false;
     };
-  }, [auth0Configured, isAuth0Authenticated, auth0Client]);
-
-  // Đồng bộ class sáng/tối ngay khi mount
-  useEffect(() => {
-    getTheme();
-  }, []);
+  }, [auth0Configured, isAuth0Authenticated, auth0]);
 
   useEffect(() => {
     if (isLoginRoute || isAuth0Loading) return;

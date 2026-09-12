@@ -373,8 +373,10 @@ async def heartbeat_node(
                     )
                     .values(heartbeat_at=now)
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                # Neu DB loi mai mai ma khong log, session bi poller coi la stale
+                # va bi thu hoi du node van con song -- phai thay duoc loi nay.
+                log.warning("heartbeat.touch_sessions_failed", node_name=req.node_name, error=str(exc))
 
     # Tu dong giai phong nhung phien ma node da roi bo sau khi restart / crash:
     # Neu DB van nghi session dang thuoc node nay ('claimed' hoac 'recording') nhung
@@ -382,7 +384,6 @@ async def heartbeat_node(
     # (va da qua 20s ke tu khi claim de tranh race condition), danh dau failed
     # de poller ngay lap tuc duoc phep tao phien ghi moi neu streamer van live!
     try:
-        from datetime import timedelta
         claim_grace = now - timedelta(seconds=20)
         reconcile_query = (
             select(RecordingSession)
@@ -485,6 +486,9 @@ async def claim_job_for_node(
     # Pre-resolve stream candidate renditions (FLV / HLS with valid signatures)
     stream_candidates: list[dict[str, Any]] = []
     if target and target.external_username:
+        # Khoi tao TRUOC try: neu resolve that bai ngay tu dau, fallback ben duoi
+        # van kiem tra `adapter is not None` ma khong lo UnboundLocalError.
+        adapter = None
         try:
             from packages.adapters.base import ResolvedTarget
 
@@ -497,7 +501,6 @@ async def claim_job_for_node(
             # tao moi TikTokAdapter cho MOI lan claim: moi instance tu khoi
             # tao httpx pool rieng roi bi vut bo ma khong ai close -> ro ri
             # socket tren master khi co nhieu edge worker poll lien tuc.
-            adapter = None
             if target.platform is not None:
                 from apps.api.routers.discovery import get_adapter
 

@@ -174,9 +174,9 @@ async def get_or_sync_auth0_user(
             await session.refresh(user)
 
     # 3. JIT Provision new user if completely absent
-    ADMIN_EMAILS = {"nguyendaihoangphuc24@gmail.com"}
+    admin_emails = get_settings().admin_emails_set
     user_email = email or f"{sub.replace('|', '_')}@auth0.user"
-    is_admin = user_email.strip().lower() in ADMIN_EMAILS
+    is_admin = bool(user_email and user_email.strip().lower() in admin_emails)
     initial_role = "owner" if is_admin else "member"
 
     if user is None:
@@ -249,7 +249,7 @@ async def get_or_sync_auth0_user(
 
             user.email = email
             updated = True
-        if user.email and user.email.strip().lower() in ADMIN_EMAILS and user.role not in ("owner", "admin"):
+        if user.email and user.email.strip().lower() in admin_emails and user.role not in ("owner", "admin"):
             user.role = "owner"
             updated = True
         if name and user.name != name:

@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo } from "react";
-import { Auth0Provider, useAuth0 } from "@auth0/auth0-react";
+import React, { createContext, useContext, useEffect, useMemo } from "react";
+import { Auth0Provider, useAuth0 as useAuth0Raw, type User as Auth0User } from "@auth0/auth0-react";
 import { setAuth0TokenGetter } from "./auth-token";
 
 interface Auth0Config {
@@ -34,8 +34,35 @@ export function isAuth0Configured(): boolean {
   return getAuth0Config() !== null;
 }
 
+export interface AppAuthContextValue {
+  isConfigured: boolean;
+  isLoading: boolean;
+  isAuthenticated: boolean;
+  user: Auth0User | undefined;
+  loginWithRedirect: (options?: unknown) => Promise<void>;
+  logout: (options?: unknown) => void;
+  getAccessTokenSilently: (options?: unknown) => Promise<string>;
+}
+
+const defaultAuthContext: AppAuthContextValue = {
+  isConfigured: false,
+  isLoading: false,
+  isAuthenticated: false,
+  user: undefined,
+  loginWithRedirect: async () => {},
+  logout: () => {},
+  getAccessTokenSilently: async () => "",
+};
+
+const AppAuthContext = createContext<AppAuthContextValue>(defaultAuthContext);
+
+export function useAuth0(): AppAuthContextValue {
+  return useContext(AppAuthContext);
+}
+
 function Auth0TokenSync({ children }: { children: React.ReactNode }) {
-  const { isAuthenticated, getAccessTokenSilently } = useAuth0();
+  const auth0 = useAuth0Raw();
+  const { isAuthenticated, getAccessTokenSilently } = auth0;
 
   useEffect(() => {
     if (isAuthenticated) {
@@ -54,14 +81,36 @@ function Auth0TokenSync({ children }: { children: React.ReactNode }) {
     }
   }, [isAuthenticated, getAccessTokenSilently]);
 
-  return <>{children}</>;
+  const value = useMemo<AppAuthContextValue>(
+    () => ({
+      isConfigured: true,
+      isLoading: auth0.isLoading,
+      isAuthenticated: auth0.isAuthenticated,
+      user: auth0.user,
+      loginWithRedirect: auth0.loginWithRedirect as (options?: unknown) => Promise<void>,
+      logout: auth0.logout as (options?: unknown) => void,
+      getAccessTokenSilently: auth0.getAccessTokenSilently as (
+        options?: unknown,
+      ) => Promise<string>,
+    }),
+    [
+      auth0.isLoading,
+      auth0.isAuthenticated,
+      auth0.user,
+      auth0.loginWithRedirect,
+      auth0.logout,
+      auth0.getAccessTokenSilently,
+    ],
+  );
+
+  return <AppAuthContext.Provider value={value}>{children}</AppAuthContext.Provider>;
 }
 
 export function Auth0ProviderWrapper({ children }: { children: React.ReactNode }) {
   const config = useMemo(() => getAuth0Config(), []);
 
   if (!config) {
-    return <>{children}</>;
+    return <AppAuthContext.Provider value={defaultAuthContext}>{children}</AppAuthContext.Provider>;
   }
 
   return (
@@ -81,5 +130,3 @@ export function Auth0ProviderWrapper({ children }: { children: React.ReactNode }
     </Auth0Provider>
   );
 }
-
-export { useAuth0 };

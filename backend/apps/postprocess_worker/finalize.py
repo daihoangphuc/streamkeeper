@@ -29,6 +29,7 @@ from apps.postprocess_worker.progress import (
 from apps.postprocess_worker.thumbnail import make_thumbnail
 from apps.worker.queue import finalize_queue
 from packages.core.domain import EventType
+from packages.core.hls import ensure_vod_manifest
 from packages.core.logging import get_logger
 from packages.core.metrics import postprocess_duration_seconds, recordings_finished_total
 from packages.core.settings import get_settings
@@ -125,16 +126,11 @@ def close_playlist(playlist: str) -> float:
             except ValueError:
                 continue
 
-    body = [ln for ln in lines if ln.strip() != "#EXT-X-ENDLIST"]
-    if not any(ln.startswith("#EXT-X-PLAYLIST-TYPE") for ln in body):
-        # Insert right after the #EXTM3U header so the tag is spec-legal.
-        insert_at = 1 if body and body[0].startswith("#EXTM3U") else 0
-        body.insert(insert_at, "#EXT-X-PLAYLIST-TYPE:VOD")
-    body.append("#EXT-X-ENDLIST")
+    vod_content = ensure_vod_manifest("\n".join(lines) + "\n")
 
     tmp = playlist + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
-        fh.write("\n".join(body) + "\n")
+        fh.write(vod_content)
         fh.flush()
         os.fsync(fh.fileno())
     os.replace(tmp, playlist)

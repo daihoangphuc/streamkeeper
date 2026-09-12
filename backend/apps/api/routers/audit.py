@@ -6,7 +6,7 @@ from typing import Any
 import uuid
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import desc, select
+from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import get_current_user, require_role
@@ -50,18 +50,19 @@ async def list_audit_logs(
     if action and isinstance(action, str):
         stmt = stmt.where(AuditLog.action == action)
     if user_id:
-        if isinstance(user_id, uuid.UUID):
-            stmt = stmt.where(AuditLog.user_id == user_id)
-        elif isinstance(user_id, str):
-            try:
-                stmt = stmt.where(AuditLog.user_id == uuid.UUID(user_id))
-            except ValueError:
-                pass
+        try:
+            stmt = stmt.where(AuditLog.user_id == uuid.UUID(user_id))
+        except ValueError:
+            stmt = stmt.where(AuditLog.user_id == None)  # noqa: E711
 
-    stmt = stmt.order_by(desc(AuditLog.created_at))
+    # Count total matching records before offset/limit
+    count_stmt = select(func.count()).select_from(stmt.subquery())
+    total_count = (await db.scalar(count_stmt)) or 0
+
+    stmt = stmt.order_by(desc(AuditLog.created_at)).offset(int_offset).limit(int_limit)
 
     # Fetch logs
-    res = await db.execute(stmt.offset(int_offset).limit(int_limit))
+    res = await db.execute(stmt)
     rows = list(res.scalars().all())
 
     return AuditLogListOut(
@@ -78,5 +79,5 @@ async def list_audit_logs(
             )
             for r in rows
         ],
-        total=len(rows),
+        total=int(total_count),
     )

@@ -94,7 +94,8 @@ export const recordingsRepository = {
   },
 
   async playback(id: string): Promise<{ url: string; format?: string }> {
-    return (await api.get<{ url: string; format?: string }>(`/api/v1/recordings/${id}/playback`)).data;
+    return (await api.get<{ url: string; format?: string }>(`/api/v1/recordings/${id}/playback`))
+      .data;
   },
 
   /** Only HLS recordings need an export job; MP4 returns 400 per the doc. */

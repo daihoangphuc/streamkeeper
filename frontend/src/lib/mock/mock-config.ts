@@ -57,7 +57,7 @@ function read(): MockConfig {
   }
 }
 
-let current: MockConfig = read();
+const current: MockConfig = read();
 const listeners = new Set<() => void>();
 
 export function getMockConfig(): MockConfig {

@@ -26,8 +26,8 @@ class Settings(BaseSettings):
 
     # Multi-tenant Quota & Rate Limiting (bảo vệ VPS 1GB)
     max_targets_per_user: int = 25
-    max_concurrent_recordings_per_user: int = 5
     rate_limit_api_requests_per_minute: int = 180
+    admin_emails: str = "nguyendaihoangphuc24@gmail.com"
 
     # Auth0 / OIDC Identity Provider Configuration
     auth0_domain: str = ""
@@ -65,7 +65,6 @@ class Settings(BaseSettings):
     telegram_api_hash: str = ""
     # Admin Userbot session string (Pyrogram/Telethon) de tu dong tao channel cho User
     telegram_userbot_session: str = ""
-    telegram_userbot_phone: str = ""
     # Seconds between two sendDocument calls. Telegram allows ~1 msg/s per chat;
     # 1.2 leaves headroom so a burst of 400 segments does not trip 429 storms.
     # Nhip toi thieu giua hai lan sendDocument. 1.2s la qua bao thu: Telegram
@@ -350,7 +349,11 @@ class Settings(BaseSettings):
             tokens.extend([t.strip() for t in self.telegram_bot_tokens.split(",") if t.strip()])
         if self.telegram_bot_token and self.telegram_bot_token not in tokens:
             tokens.insert(0, self.telegram_bot_token)
-        return tokens or ([self.telegram_bot_token] if self.telegram_bot_token else [])
+        return tokens
+
+    @property
+    def admin_emails_set(self) -> set[str]:
+        return {e.strip().lower() for e in self.admin_emails.split(",") if e.strip()}
 
 
 @lru_cache

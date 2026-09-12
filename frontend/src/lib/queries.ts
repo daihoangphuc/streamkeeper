@@ -12,11 +12,7 @@
  * API tra ve giu DUNG shape cua useAsyncData (data/error/loading/initialLoading/
  * refetch) de route chi doi dong import, khong phai doi toan bo JSX.
  */
-import {
-  type QueryClient,
-  useQuery,
-  type UseQueryResult,
-} from "@tanstack/react-query";
+import { type QueryClient, useQuery, type UseQueryResult } from "@tanstack/react-query";
 
 /* ----------------------------- query keys -------------------------------- */
 
@@ -69,6 +65,11 @@ export function getGlobalQueryClient(): QueryClient | null {
 }
 
 export function purgeGlobalQueryCache() {
+  if (_invalidationTimer !== null) {
+    clearTimeout(_invalidationTimer);
+    _invalidationTimer = null;
+  }
+  _pendingKeys.clear();
   if (_globalQueryClient) {
     _globalQueryClient.clear();
   }
@@ -108,16 +109,8 @@ export function useRepoQuery<T>(key: readonly unknown[], loader: () => Promise<T
 
 /* --------------------------- domain hooks -------------------------------- */
 
-import {
-  platformsRepository,
-  targetsRepository,
-  webhooksRepository,
-} from "@/lib/repositories";
-import type {
-  PlatformOut,
-  TargetOut,
-  WebhookOut,
-} from "@/lib/api-types";
+import { platformsRepository, targetsRepository, webhooksRepository } from "@/lib/repositories";
+import type { PlatformOut, TargetOut, WebhookOut } from "@/lib/api-types";
 
 export function useTargets() {
   return useRepoQuery<TargetOut[]>(qk.targets(), () => targetsRepository.list());

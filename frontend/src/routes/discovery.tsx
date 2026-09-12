@@ -233,9 +233,8 @@ function Discovery() {
           <div className="space-y-4">
             <div className="flex items-center justify-between text-xs text-muted-foreground">
               <span>
-                Tìm thấy{" "}
-                <strong className="text-foreground">{result.results.length}</strong> kết quả
-                cho "{activeQuery}"
+                Tìm thấy <strong className="text-foreground">{result.results.length}</strong> kết
+                quả cho "{activeQuery}"
               </span>
             </div>
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">

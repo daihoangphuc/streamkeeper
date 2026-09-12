@@ -88,4 +88,3 @@ export async function fetchMetrics(signal?: AbortSignal): Promise<MetricsResult>
     byteSize: new TextEncoder().encode(text).length,
   };
 }
-

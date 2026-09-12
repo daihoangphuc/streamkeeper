@@ -65,7 +65,9 @@ function Overview() {
 
     // 3 request song song, tan dung targets cache neu da co san
     const [targets, recordings, recentSessions] = await Promise.all([
-      cachedTargets && cachedTargets.length > 0 ? Promise.resolve(cachedTargets) : targetsRepository.list(),
+      cachedTargets && cachedTargets.length > 0
+        ? Promise.resolve(cachedTargets)
+        : targetsRepository.list(),
       recordingsRepository.list({ limit: OVERVIEW_RECORDINGS_LIMIT }),
       api
         .get<SessionOut[]>("/api/v1/sessions", { query: { limit: 50 } })
@@ -168,7 +170,9 @@ function Overview() {
             label={tr("overview.archive")}
             value={state.initialLoading ? "—" : fmtBytes(pageStorage)}
             accent="signal"
-            note={tr("overview.archiveNote").replace("{n}", String(recordings.length)).replace("{d}", fmtDuration(pageDuration))}
+            note={tr("overview.archiveNote")
+              .replace("{n}", String(recordings.length))
+              .replace("{d}", fmtDuration(pageDuration))}
           />
           <Kpi
             icon={<Film className="h-4 w-4" />}

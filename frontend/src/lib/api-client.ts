@@ -190,7 +190,7 @@ function defaultUnauthorizedHandler() {
   }
 }
 
-let unauthorizedHandler: UnauthorizedHandler = defaultUnauthorizedHandler;
+const unauthorizedHandler: UnauthorizedHandler = defaultUnauthorizedHandler;
 
 /* -------------------------------------------------------------------------- */
 /* Request                                                                     */
@@ -260,6 +260,28 @@ function extractDetail(payload: unknown): { detail?: string; issues?: Validation
   return {};
 }
 
+let _sharedAuthTokenPromise: Promise<string | null> | null = null;
+
+async function waitForAuth0Token(signal?: AbortSignal): Promise<string | null> {
+  if (signal?.aborted) return null;
+  if (!_sharedAuthTokenPromise) {
+    _sharedAuthTokenPromise = (async () => {
+      let token = await getEffectiveAuthToken();
+      if (token || !isAuth0Configured()) return token;
+      for (let i = 0; i < 8; i++) {
+        if (signal?.aborted) break;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        token = await getEffectiveAuthToken();
+        if (token) break;
+      }
+      return token;
+    })().finally(() => {
+      _sharedAuthTokenPromise = null;
+    });
+  }
+  return _sharedAuthTokenPromise;
+}
+
 /**
  * Perform a request against the backend.
  * Always throws `ApiError` on failure — never returns a non-2xx result.
@@ -285,13 +307,8 @@ export async function apiRequest<T = unknown>(
 
   if (!options.skipAuth) {
     let token = await getEffectiveAuthToken();
-    if (!token && isAuth0Configured()) {
-      // Cho Auth0 một khoảng thời gian ngắn để hydrate token khi vừa mở tab / tải trang
-      for (let i = 0; i < 8; i++) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        token = await getEffectiveAuthToken();
-        if (token) break;
-      }
+    if (!token && isAuth0Configured() && !options.signal?.aborted) {
+      token = await waitForAuth0Token(options.signal);
     }
     if (token) headers.set("Authorization", `Bearer ${token}`);
   }

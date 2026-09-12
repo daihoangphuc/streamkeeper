@@ -14,7 +14,8 @@ from fastapi import HTTPException
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from sqlalchemy import select
 
-from apps.api.routers.media import MIME
+from apps.api.routers.media import MIME, _rewrite_manifest
+from packages.core.hls import ensure_vod_manifest
 from packages.core.logging import get_logger
 from packages.core.settings import Settings
 from packages.db.models import RecordingFile, RecordingSession, TelegramObject
@@ -104,17 +105,6 @@ def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _rewrite_manifest(text: str, exp: str, sig: str) -> str:
-    query = f"?exp={exp}&sig={sig}&p=1"
-    out = []
-    for line in text.splitlines():
-        stripped = line.strip()
-        if stripped and not stripped.startswith("#") and "?" not in stripped:
-            out.append(stripped + query)
-        else:
-            out.append(line)
-    return "\n".join(out) + "\n"
-
 
 def _ensure_vod(body: str) -> str:
     """Turn a still-open live playlist into a finished VOD one.
@@ -125,15 +115,7 @@ def _ensure_vod(body: str) -> str:
     stored Telegram object cannot be retroactively edited, so repair at serve
     time -- only when the owning session is no longer recording.
     """
-    if "#EXT-X-ENDLIST" in body:
-        return body
-    lines = body.splitlines()
-    out = [ln for ln in lines if ln.strip() != "#EXT-X-ENDLIST"]
-    if not any(ln.startswith("#EXT-X-PLAYLIST-TYPE") for ln in out):
-        insert_at = 1 if out and out[0].startswith("#EXTM3U") else 0
-        out.insert(insert_at, "#EXT-X-PLAYLIST-TYPE:VOD")
-    out.append("#EXT-X-ENDLIST")
-    return "\n".join(out) + "\n"
+    return ensure_vod_manifest(body)
 
 
 async def _session_still_recording(key: str) -> bool:

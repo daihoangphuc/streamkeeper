@@ -81,30 +81,21 @@ async def get_current_user(
         raise HTTPException(status_code=401, detail=t("error.unauthorized", lang))
 
 
-
-def require_permission(required_perm: str) -> Callable:
-    """FastAPI dependency to enforce RBAC permissions."""
-    async def _perm_checker(
-        request: Request,
-        user: User = Depends(get_current_user),
-        session: AsyncSession = Depends(get_session),
-    ) -> User:
-        payload = getattr(request.state, "token_payload", None)
-        has_perm = await check_user_permission(session, user, required_perm, payload)
-        if not has_perm:
-            raise HTTPException(status_code=403, detail=f"Forbidden: missing '{required_perm}' permission")
-        return user
-    return _perm_checker
+@property
+def _admin_emails() -> set[str]:
+    return get_settings().admin_emails_set
 
 
-ADMIN_EMAILS = {"nguyendaihoangphuc24@gmail.com"}
+ADMIN_EMAILS = get_settings().admin_emails_set
 
 
 def require_role(allowed_roles: list[str] | str) -> Callable:
     """FastAPI dependency to enforce User roles."""
     roles = [allowed_roles] if isinstance(allowed_roles, str) else allowed_roles
+
     async def _role_checker(user: User = Depends(get_current_user)) -> User:
-        if (user.email and user.email.lower() in ADMIN_EMAILS) or user.role == "owner" or user.role in roles:
+        admin_emails = get_settings().admin_emails_set
+        if (user.email and user.email.strip().lower() in admin_emails) or user.role == "owner" or user.role in roles:
             return user
         raise HTTPException(status_code=403, detail="Forbidden: insufficient role")
     return _role_checker

@@ -4,3323 +4,3323 @@
  */
 
 export interface paths {
-    "/api/v1/platforms": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Platforms */
-        get: operations["list_platforms_api_v1_platforms_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+  "/api/v1/platforms": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/discovery/search": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Search Profiles */
-        get: operations["search_profiles_api_v1_discovery_search_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    /** List Platforms */
+    get: operations["list_platforms_api_v1_platforms_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/discovery/search": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/targets": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Targets */
-        get: operations["list_targets_api_v1_targets_get"];
-        put?: never;
-        /** Create Target */
-        post: operations["create_target_api_v1_targets_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    /** Search Profiles */
+    get: operations["search_profiles_api_v1_discovery_search_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/targets": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/targets/{target_id}/refresh-profile": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Refresh Target Profile
-         * @description Lay lai avatar/ten hien thi cho mot target da co san.
-         *
-         *     Can thiet cho cac target duoc them TRUOC khi backend biet luu avatar, va
-         *     cho truong hop TikTok doi anh dai dien.
-         */
-        post: operations["refresh_target_profile_api_v1_targets__target_id__refresh_profile_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    /** List Targets */
+    get: operations["list_targets_api_v1_targets_get"];
+    put?: never;
+    /** Create Target */
+    post: operations["create_target_api_v1_targets_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/targets/{target_id}/refresh-profile": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/targets/{target_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Target */
-        get: operations["get_target_api_v1_targets__target_id__get"];
-        put?: never;
-        post?: never;
-        /**
-         * Delete Target
-         * @description Stop watching a target -- and really remove it.
-         *
-         *     Four things happen, in order:
-         *
-         *     1. any in-flight recording is asked to stop cleanly (footage is kept);
-         *     2. this user's link to the target is removed;
-         *     3. if nobody else watches it, the target row is deleted outright, or -- when
-         *        recordings still reference it -- wiped and archived.
-         *
-         *     4. every recording of that target is marked for deletion, which is also what
-         *        removes its segments from Telegram.
-         *
-         *     Deleting a target deletes its footage with it: the segments live in Telegram,
-         *     so leaving the rows behind would leak storage that is no longer reachable
-         *     from the UI. Recordings are only touched when *nobody else* watches the
-         *     target. No target state survives either, so adding the same username again
-         *     starts from scratch instead of resurrecting a Paused row.
-         */
-        delete: operations["delete_target_api_v1_targets__target_id__delete"];
-        options?: never;
-        head?: never;
-        /** Update Target */
-        patch: operations["update_target_api_v1_targets__target_id__patch"];
-        trace?: never;
+    get?: never;
+    put?: never;
+    /**
+     * Refresh Target Profile
+     * @description Lay lai avatar/ten hien thi cho mot target da co san.
+     *
+     *     Can thiet cho cac target duoc them TRUOC khi backend biet luu avatar, va
+     *     cho truong hop TikTok doi anh dai dien.
+     */
+    post: operations["refresh_target_profile_api_v1_targets__target_id__refresh_profile_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/targets/{target_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/targets/{target_id}/sessions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Target Sessions */
-        get: operations["list_target_sessions_api_v1_targets__target_id__sessions_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    /** Get Target */
+    get: operations["get_target_api_v1_targets__target_id__get"];
+    put?: never;
+    post?: never;
+    /**
+     * Delete Target
+     * @description Stop watching a target -- and really remove it.
+     *
+     *     Four things happen, in order:
+     *
+     *     1. any in-flight recording is asked to stop cleanly (footage is kept);
+     *     2. this user's link to the target is removed;
+     *     3. if nobody else watches it, the target row is deleted outright, or -- when
+     *        recordings still reference it -- wiped and archived.
+     *
+     *     4. every recording of that target is marked for deletion, which is also what
+     *        removes its segments from Telegram.
+     *
+     *     Deleting a target deletes its footage with it: the segments live in Telegram,
+     *     so leaving the rows behind would leak storage that is no longer reachable
+     *     from the UI. Recordings are only touched when *nobody else* watches the
+     *     target. No target state survives either, so adding the same username again
+     *     starts from scratch instead of resurrecting a Paused row.
+     */
+    delete: operations["delete_target_api_v1_targets__target_id__delete"];
+    options?: never;
+    head?: never;
+    /** Update Target */
+    patch: operations["update_target_api_v1_targets__target_id__patch"];
+    trace?: never;
+  };
+  "/api/v1/targets/{target_id}/sessions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/targets/{target_id}/stop": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Stop Target Recording
-         * @description Manually stop any in-progress recording for this target *now* and keep the
-         *     footage captured so far -- no need to wait for the streamer to go offline.
-         *
-         *     The target is also paused so the poller does not immediately open a fresh
-         *     session for the still-live stream; re-enable the target to resume monitoring.
-         */
-        post: operations["stop_target_recording_api_v1_targets__target_id__stop_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    /** List Target Sessions */
+    get: operations["list_target_sessions_api_v1_targets__target_id__sessions_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/targets/{target_id}/stop": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/sessions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Sessions Batch
-         * @description Batch fetch sessions by comma-separated IDs or by target_id.
-         *
-         *     Eliminates client-side N+1 roundtrips on Overview/Recordings pages.
-         */
-        get: operations["list_sessions_batch_api_v1_sessions_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    get?: never;
+    put?: never;
+    /**
+     * Stop Target Recording
+     * @description Manually stop any in-progress recording for this target *now* and keep the
+     *     footage captured so far -- no need to wait for the streamer to go offline.
+     *
+     *     The target is also paused so the poller does not immediately open a fresh
+     *     session for the still-live stream; re-enable the target to resume monitoring.
+     */
+    post: operations["stop_target_recording_api_v1_targets__target_id__stop_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/sessions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/sessions/{session_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Session Detail */
-        get: operations["get_session_detail_api_v1_sessions__session_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    /**
+     * List Sessions Batch
+     * @description Batch fetch sessions by comma-separated IDs or by target_id.
+     *
+     *     Eliminates client-side N+1 roundtrips on Overview/Recordings pages.
+     */
+    get: operations["list_sessions_batch_api_v1_sessions_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/sessions/{session_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/recordings": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Recordings
-         * @description Loc tu tren BE thay vi chi loc 1 trang o client: q khop storage_key HOAC
-         *     username; date_from/date_to la ngay (YYYY-MM-DD, gioi du lieu UTC).
-         */
-        get: operations["list_recordings_api_v1_recordings_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    /** Get Session Detail */
+    get: operations["get_session_detail_api_v1_sessions__session_id__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/recordings": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/recordings/{recording_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Recording */
-        get: operations["get_recording_api_v1_recordings__recording_id__get"];
-        put?: never;
-        post?: never;
-        /** Delete Recording */
-        delete: operations["delete_recording_api_v1_recordings__recording_id__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    /**
+     * List Recordings
+     * @description Loc tu tren BE thay vi chi loc 1 trang o client: q khop storage_key HOAC
+     *     username; date_from/date_to la ngay (YYYY-MM-DD, gioi du lieu UTC).
+     */
+    get: operations["list_recordings_api_v1_recordings_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/recordings/{recording_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/recordings/{recording_id}/playback": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Playback Recording
-         * @description URL the player should load, plus the media kind so the SPA knows whether
-         *     to hand it to hls.js or straight to <video src>.
-         *
-         *     HLS needs a prefix-scoped signature: one grant that also covers the hundreds
-         *     of .ts segments sitting next to the manifest.
-         */
-        get: operations["playback_recording_api_v1_recordings__recording_id__playback_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    /** Get Recording */
+    get: operations["get_recording_api_v1_recordings__recording_id__get"];
+    put?: never;
+    post?: never;
+    /** Delete Recording */
+    delete: operations["delete_recording_api_v1_recordings__recording_id__delete"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/recordings/{recording_id}/playback": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/recordings/{recording_id}/download": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Download Recording */
-        get: operations["download_recording_api_v1_recordings__recording_id__download_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    /**
+     * Playback Recording
+     * @description URL the player should load, plus the media kind so the SPA knows whether
+     *     to hand it to hls.js or straight to <video src>.
+     *
+     *     HLS needs a prefix-scoped signature: one grant that also covers the hundreds
+     *     of .ts segments sitting next to the manifest.
+     */
+    get: operations["playback_recording_api_v1_recordings__recording_id__playback_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/recordings/{recording_id}/download": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/recordings/{recording_id}/thumbnail": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Thumbnail Recording */
-        get: operations["thumbnail_recording_api_v1_recordings__recording_id__thumbnail_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    /** Download Recording */
+    get: operations["download_recording_api_v1_recordings__recording_id__download_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/recordings/{recording_id}/thumbnail": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/recordings/{recording_id}/export-jobs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Create Export Job */
-        post: operations["create_export_job_api_v1_recordings__recording_id__export_jobs_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    /** Thumbnail Recording */
+    get: operations["thumbnail_recording_api_v1_recordings__recording_id__thumbnail_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/recordings/{recording_id}/export-jobs": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/recordings/export-jobs/{job_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Export Job */
-        get: operations["get_export_job_api_v1_recordings_export_jobs__job_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    get?: never;
+    put?: never;
+    /** Create Export Job */
+    post: operations["create_export_job_api_v1_recordings__recording_id__export_jobs_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/recordings/export-jobs/{job_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/recordings/{recording_id}/export-download": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Export Download */
-        get: operations["export_download_api_v1_recordings__recording_id__export_download_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    /** Get Export Job */
+    get: operations["get_export_job_api_v1_recordings_export_jobs__job_id__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/recordings/{recording_id}/export-download": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/recordings/cleanup-empty": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Cleanup Empty Recordings
-         * @description Purges ghost 0-byte or <= 5s recording files and updates orphan sessions.
-         */
-        post: operations["cleanup_empty_recordings_api_v1_recordings_cleanup_empty_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    /** Export Download */
+    get: operations["export_download_api_v1_recordings__recording_id__export_download_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/recordings/cleanup-empty": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/webhooks": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Webhooks */
-        get: operations["list_webhooks_api_v1_webhooks_get"];
-        put?: never;
-        /** Create Webhook */
-        post: operations["create_webhook_api_v1_webhooks_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    get?: never;
+    put?: never;
+    /**
+     * Cleanup Empty Recordings
+     * @description Purges ghost 0-byte or <= 5s recording files and updates orphan sessions.
+     */
+    post: operations["cleanup_empty_recordings_api_v1_recordings_cleanup_empty_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/webhooks": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/webhooks/{webhook_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Delete Webhook */
-        delete: operations["delete_webhook_api_v1_webhooks__webhook_id__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    /** List Webhooks */
+    get: operations["list_webhooks_api_v1_webhooks_get"];
+    put?: never;
+    /** Create Webhook */
+    post: operations["create_webhook_api_v1_webhooks_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/webhooks/{webhook_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/events/ticket": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Event Ticket */
-        get: operations["get_event_ticket_api_v1_events_ticket_get"];
-        put?: never;
-        /** Create Event Ticket */
-        post: operations["create_event_ticket_api_v1_events_ticket_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    get?: never;
+    put?: never;
+    post?: never;
+    /** Delete Webhook */
+    delete: operations["delete_webhook_api_v1_webhooks__webhook_id__delete"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/events/ticket": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/events/stream": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Stream
-         * @description Forward DB-derived live events to the browser as Server-Sent Events.
-         *
-         *     Xac thuc bang ticket HMAC ngan han (uid+exp+sig) thay vi api key raw trong
-         *     URL: api key dai han khong bao gio roi vao log cua proxy/CDN.
-         */
-        get: operations["stream_api_v1_events_stream_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    /** Get Event Ticket */
+    get: operations["get_event_ticket_api_v1_events_ticket_get"];
+    put?: never;
+    /** Create Event Ticket */
+    post: operations["create_event_ticket_api_v1_events_ticket_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/events/stream": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/nodes/auth-secret": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Node Auth Secret
-         * @description Trả về DẤU VÂN TAY của node auth secret — KHÔNG trả secret plain text.
-         *
-         *     Trước đây endpoint trả full EDGE_NODE_AUTH_SECRET cho mọi Bearer API key
-         *     hợp lệ, tức là bất kỳ ai có API key cũng sao chép được bí mật chia sẻ của
-         *     cả fleet edge node ra khỏi server. Console UI chỉ cần hai thứ: (1) biết
-         *     secret đã cấu hình chưa, (2) kiểm tra token người dùng dán vào có khớp
-         *     không — cả hai đều đáp ứng được bằng fingerprint SHA-256 (12 hex đầu) mà
-         *     không cần lộ secret. `auth_token` giờ chỉ là bản masked để hiển thị.
-         */
-        get: operations["get_node_auth_secret_api_v1_nodes_auth_secret_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    /**
+     * Stream
+     * @description Forward DB-derived live events to the browser as Server-Sent Events.
+     *
+     *     Xac thuc bang ticket HMAC ngan han (uid+exp+sig) thay vi api key raw trong
+     *     URL: api key dai han khong bao gio roi vao log cua proxy/CDN.
+     */
+    get: operations["stream_api_v1_events_stream_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/nodes/auth-secret": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/nodes/register": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Register Node
-         * @description Registers or re-authenticates an Edge Worker Node.
-         */
-        post: operations["register_node_api_v1_nodes_register_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    /**
+     * Get Node Auth Secret
+     * @description Trả về DẤU VÂN TAY của node auth secret — KHÔNG trả secret plain text.
+     *
+     *     Trước đây endpoint trả full EDGE_NODE_AUTH_SECRET cho mọi Bearer API key
+     *     hợp lệ, tức là bất kỳ ai có API key cũng sao chép được bí mật chia sẻ của
+     *     cả fleet edge node ra khỏi server. Console UI chỉ cần hai thứ: (1) biết
+     *     secret đã cấu hình chưa, (2) kiểm tra token người dùng dán vào có khớp
+     *     không — cả hai đều đáp ứng được bằng fingerprint SHA-256 (12 hex đầu) mà
+     *     không cần lộ secret. `auth_token` giờ chỉ là bản masked để hiển thị.
+     */
+    get: operations["get_node_auth_secret_api_v1_nodes_auth_secret_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/nodes/register": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/nodes/heartbeat": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Heartbeat Node
-         * @description Receives periodic telemetry (CPU, RAM, Disk, Active slots) from an edge worker.
-         */
-        post: operations["heartbeat_node_api_v1_nodes_heartbeat_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    get?: never;
+    put?: never;
+    /**
+     * Register Node
+     * @description Registers or re-authenticates an Edge Worker Node.
+     */
+    post: operations["register_node_api_v1_nodes_register_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/nodes/heartbeat": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/nodes/claim-job": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Claim Job For Node
-         * @description Allows an Edge Worker to atomically claim the oldest pending recording session.
-         */
-        post: operations["claim_job_for_node_api_v1_nodes_claim_job_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    get?: never;
+    put?: never;
+    /**
+     * Heartbeat Node
+     * @description Receives periodic telemetry (CPU, RAM, Disk, Active slots) from an edge worker.
+     */
+    post: operations["heartbeat_node_api_v1_nodes_heartbeat_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/nodes/claim-job": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/nodes/refresh-stream": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Refresh Stream For Node
-         * @description Cấp lại danh sách stream URL CHO MOT SESSION DANG GHI cua chinh node nay.
-         *
-         *     Edge worker dung endpoint nay de respawn ffmpeg NGOAI cung mot session khi
-         *     CDN ngat luong: thay vi ket thuc session (ban ghi bi vue thanh manh ~2 phut
-         *     + hở giua cac manh), node xin URL moi va ghi tiep voi so segment tiep tuc.
-         *     Tra ve kem `is_live` de node biet luong da ket thuc that su hay chi gap tran.
-         */
-        post: operations["refresh_stream_for_node_api_v1_nodes_refresh_stream_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    get?: never;
+    put?: never;
+    /**
+     * Claim Job For Node
+     * @description Allows an Edge Worker to atomically claim the oldest pending recording session.
+     */
+    post: operations["claim_job_for_node_api_v1_nodes_claim_job_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/nodes/refresh-stream": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/nodes/report-progress": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Report Progress
-         * @description Updates live progress metrics for a session handled by an edge node.
-         */
-        post: operations["report_progress_api_v1_nodes_report_progress_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    get?: never;
+    put?: never;
+    /**
+     * Refresh Stream For Node
+     * @description Cấp lại danh sách stream URL CHO MOT SESSION DANG GHI cua chinh node nay.
+     *
+     *     Edge worker dung endpoint nay de respawn ffmpeg NGOAI cung mot session khi
+     *     CDN ngat luong: thay vi ket thuc session (ban ghi bi vue thanh manh ~2 phut
+     *     + hở giua cac manh), node xin URL moi va ghi tiep voi so segment tiep tuc.
+     *     Tra ve kem `is_live` de node biet luong da ket thuc that su hay chi gap tran.
+     */
+    post: operations["refresh_stream_for_node_api_v1_nodes_refresh_stream_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/nodes/report-progress": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/nodes/upload-segment": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Upload Segment
-         * @description Receives a recorded .ts segment from an Edge Node and stores it in Telegram Storage.
-         */
-        post: operations["upload_segment_api_v1_nodes_upload_segment_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    get?: never;
+    put?: never;
+    /**
+     * Report Progress
+     * @description Updates live progress metrics for a session handled by an edge node.
+     */
+    post: operations["report_progress_api_v1_nodes_report_progress_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/nodes/upload-segment": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/nodes/upload-manifest": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Upload Manifest
-         * @description Receives the final index.m3u8 manifest from an Edge Node and uploads to Telegram Storage.
-         */
-        post: operations["upload_manifest_api_v1_nodes_upload_manifest_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    get?: never;
+    put?: never;
+    /**
+     * Upload Segment
+     * @description Receives a recorded .ts segment from an Edge Node and stores it in Telegram Storage.
+     */
+    post: operations["upload_segment_api_v1_nodes_upload_segment_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/nodes/upload-manifest": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/nodes/finish-job": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Finish Job
-         * @description Marks a session as finished or failed and creates RecordingFile record.
-         */
-        post: operations["finish_job_api_v1_nodes_finish_job_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    get?: never;
+    put?: never;
+    /**
+     * Upload Manifest
+     * @description Receives the final index.m3u8 manifest from an Edge Node and uploads to Telegram Storage.
+     */
+    post: operations["upload_manifest_api_v1_nodes_upload_manifest_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/nodes/finish-job": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/nodes/claim-export-job": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Claim Export Job
-         * @description Allows an Edge Worker Node to claim an in-flight export remuxing job.
-         */
-        post: operations["claim_export_job_api_v1_nodes_claim_export_job_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    get?: never;
+    put?: never;
+    /**
+     * Finish Job
+     * @description Marks a session as finished or failed and creates RecordingFile record.
+     */
+    post: operations["finish_job_api_v1_nodes_finish_job_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/nodes/claim-export-job": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/nodes/report-export-progress": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Report Export Progress */
-        post: operations["report_export_progress_api_v1_nodes_report_export_progress_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    get?: never;
+    put?: never;
+    /**
+     * Claim Export Job
+     * @description Allows an Edge Worker Node to claim an in-flight export remuxing job.
+     */
+    post: operations["claim_export_job_api_v1_nodes_claim_export_job_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/nodes/report-export-progress": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/nodes/upload-export-file": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Upload Export File
-         * @description Receives completed remuxed MP4 from an Edge Node.
-         */
-        post: operations["upload_export_file_api_v1_nodes_upload_export_file_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    get?: never;
+    put?: never;
+    /** Report Export Progress */
+    post: operations["report_export_progress_api_v1_nodes_report_export_progress_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/nodes/upload-export-file": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/nodes/fail-export-job": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Fail Export Job */
-        post: operations["fail_export_job_api_v1_nodes_fail_export_job_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    get?: never;
+    put?: never;
+    /**
+     * Upload Export File
+     * @description Receives completed remuxed MP4 from an Edge Node.
+     */
+    post: operations["upload_export_file_api_v1_nodes_upload_export_file_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/nodes/fail-export-job": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/nodes": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Nodes
-         * @description Lists all registered Edge Worker Nodes with online status and telemetry.
-         */
-        get: operations["list_nodes_api_v1_nodes_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    get?: never;
+    put?: never;
+    /** Fail Export Job */
+    post: operations["fail_export_job_api_v1_nodes_fail_export_job_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/nodes": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/nodes/{node_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Node Detail
-         * @description Returns full configuration, resource telemetry, and active workloads for a specific Edge Node.
-         */
-        get: operations["get_node_detail_api_v1_nodes__node_id__get"];
-        put?: never;
-        post?: never;
-        /**
-         * Delete Node
-         * @description Deletes an Edge Worker Node from the fleet.
-         */
-        delete: operations["delete_node_api_v1_nodes__node_id__delete"];
-        options?: never;
-        head?: never;
-        /**
-         * Update Node
-         * @description Updates edge node configuration or control state (pause/drain/resume).
-         */
-        patch: operations["update_node_api_v1_nodes__node_id__patch"];
-        trace?: never;
+    /**
+     * List Nodes
+     * @description Lists all registered Edge Worker Nodes with online status and telemetry.
+     */
+    get: operations["list_nodes_api_v1_nodes_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/nodes/{node_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/proxies": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Proxies
-         * @description Lists all proxies in the Smart Proxy Pool with real-time health stats.
-         */
-        get: operations["list_proxies_api_v1_proxies_get"];
-        put?: never;
-        /**
-         * Add Proxies
-         * @description Adds one or multiple proxies to the pool.
-         */
-        post: operations["add_proxies_api_v1_proxies_post"];
-        /**
-         * Remove Proxy
-         * @description Removes a proxy from the pool.
-         */
-        delete: operations["remove_proxy_api_v1_proxies_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    /**
+     * Get Node Detail
+     * @description Returns full configuration, resource telemetry, and active workloads for a specific Edge Node.
+     */
+    get: operations["get_node_detail_api_v1_nodes__node_id__get"];
+    put?: never;
+    post?: never;
+    /**
+     * Delete Node
+     * @description Deletes an Edge Worker Node from the fleet.
+     */
+    delete: operations["delete_node_api_v1_nodes__node_id__delete"];
+    options?: never;
+    head?: never;
+    /**
+     * Update Node
+     * @description Updates edge node configuration or control state (pause/drain/resume).
+     */
+    patch: operations["update_node_api_v1_nodes__node_id__patch"];
+    trace?: never;
+  };
+  "/api/v1/proxies": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/proxies/test": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Test All Proxies
-         * @description Asynchronously tests connectivity and measures ping latency for all proxies in the pool.
-         */
-        post: operations["test_all_proxies_api_v1_proxies_test_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    /**
+     * List Proxies
+     * @description Lists all proxies in the Smart Proxy Pool with real-time health stats.
+     */
+    get: operations["list_proxies_api_v1_proxies_get"];
+    put?: never;
+    /**
+     * Add Proxies
+     * @description Adds one or multiple proxies to the pool.
+     */
+    post: operations["add_proxies_api_v1_proxies_post"];
+    /**
+     * Remove Proxy
+     * @description Removes a proxy from the pool.
+     */
+    delete: operations["remove_proxy_api_v1_proxies_delete"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/proxies/test": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/captcha/test": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Test Captcha Solver
-         * @description Tests the configured Captcha Solver provider and returns balance status.
-         */
-        post: operations["test_captcha_solver_api_v1_captcha_test_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    get?: never;
+    put?: never;
+    /**
+     * Test All Proxies
+     * @description Asynchronously tests connectivity and measures ping latency for all proxies in the pool.
+     */
+    post: operations["test_all_proxies_api_v1_proxies_test_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/captcha/test": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
+    get?: never;
+    put?: never;
+    /**
+     * Test Captcha Solver
+     * @description Tests the configured Captcha Solver provider and returns balance status.
+     */
+    post: operations["test_captcha_solver_api_v1_captcha_test_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
-    schemas: {
-        /** AddProxyRequest */
-        AddProxyRequest: {
-            /**
-             * Proxies
-             * @description List of proxy URLs (http://, socks5://, etc.)
-             */
-            proxies: string[];
-            /** Region */
-            region?: string | null;
-            /** Tags */
-            tags?: string[];
-        };
-        /** Body_upload_export_file_api_v1_nodes_upload_export_file_post */
-        Body_upload_export_file_api_v1_nodes_upload_export_file_post: {
-            /** Job Id */
-            job_id: string;
-            /** File */
-            file: string;
-        };
-        /** Body_upload_manifest_api_v1_nodes_upload_manifest_post */
-        Body_upload_manifest_api_v1_nodes_upload_manifest_post: {
-            /** Session Id */
-            session_id: string;
-            /** Manifest Content */
-            manifest_content: string;
-        };
-        /** Body_upload_segment_api_v1_nodes_upload_segment_post */
-        Body_upload_segment_api_v1_nodes_upload_segment_post: {
-            /** Session Id */
-            session_id: string;
-            /** Filename */
-            filename: string;
-            /** File */
-            file: string;
-        };
-        /** ClaimJobRequest */
-        ClaimJobRequest: {
-            /** Node Name */
-            node_name: string;
-            /** Region */
-            region?: string | null;
-        };
-        /** DeleteProxyRequest */
-        DeleteProxyRequest: {
-            /** Url */
-            url: string;
-        };
-        /**
-         * EventType
-         * @enum {string}
-         */
-        EventType: "recording.started" | "recording.finished" | "recording.failed" | "target.error";
-        /**
-         * EventsTicketOut
-         * @description Ticket HMAC ngan han cho EventSource (thay cho api key raw trong URL).
-         */
-        EventsTicketOut: {
-            /** Url */
-            url: string;
-            /** Expires At */
-            expires_at: number;
-        };
-        /** ExportFailRequest */
-        ExportFailRequest: {
-            /** Job Id */
-            job_id: string;
-            /**
-             * Error
-             * @default export failed on edge worker
-             */
-            error: string;
-        };
-        /** ExportJobClaimRequest */
-        ExportJobClaimRequest: {
-            /** Node Name */
-            node_name: string;
-        };
-        /**
-         * ExportJobOut
-         * @description Job remux HLS -> MP4. POST tra ve tap con; GET tra ve day du.
-         */
-        ExportJobOut: {
-            /** Job Id */
-            job_id: string;
-            /** State */
-            state: string;
-            /** Phase */
-            phase?: string | null;
-            /**
-             * Percent
-             * @default 0
-             */
-            percent: number;
-            /**
-             * Queue Position
-             * @default 0
-             */
-            queue_position: number;
-            /** Downloaded */
-            downloaded?: number | null;
-            /** Download Total */
-            download_total?: number | null;
-            /** Out Time Seconds */
-            out_time_seconds?: number | null;
-            /** Duration Seconds */
-            duration_seconds?: number | null;
-            /** Error */
-            error?: string | null;
-            /** Download Url */
-            download_url?: string | null;
-            /**
-             * Cached
-             * @default false
-             */
-            cached: boolean;
-        };
-        /** ExportProgressRequest */
-        ExportProgressRequest: {
-            /** Job Id */
-            job_id: string;
-            /**
-             * Percent
-             * @default 0
-             */
-            percent: number;
-            /**
-             * Out Time Seconds
-             * @default 0
-             */
-            out_time_seconds: number;
-            /**
-             * Phase
-             * @default remuxing
-             */
-            phase: string;
-        };
-        /** FinishJobRequest */
-        FinishJobRequest: {
-            /** Session Id */
-            session_id: string;
-            /** Node Name */
-            node_name: string;
-            /**
-             * Status
-             * @default finished
-             */
-            status: string;
-            /** Error Message */
-            error_message?: string | null;
-            /** File Size Bytes */
-            file_size_bytes?: number | null;
-            /** Duration Seconds */
-            duration_seconds?: number | null;
-            /** Resolution */
-            resolution?: string | null;
-            /** Storage Key */
-            storage_key?: string | null;
-            /** Thumbnail Key */
-            thumbnail_key?: string | null;
-            /**
-             * Format
-             * @default hls
-             */
-            format: string;
-            /**
-             * Segment Count
-             * @default 0
-             */
-            segment_count: number;
-        };
-        /** HTTPValidationError */
-        HTTPValidationError: {
-            /** Detail */
-            detail?: components["schemas"]["ValidationError"][];
-        };
-        /**
-         * MediaUrlOut
-         * @description URL da ky tra ve dang JSON khi client khong the nhan 302 (fetch).
-         */
-        MediaUrlOut: {
-            /** Url */
-            url: string;
-        };
-        /** NodeActiveSessionItem */
-        NodeActiveSessionItem: {
-            /** Session Id */
-            session_id: string;
-            /** Target Id */
-            target_id?: string | null;
-            /** Target Username */
-            target_username?: string | null;
-            /** Platform Code */
-            platform_code?: string | null;
-            /** Status */
-            status: string;
-            /** Phase */
-            phase?: string | null;
-            /** Started At */
-            started_at?: string | null;
-            /** Duration Seconds */
-            duration_seconds?: number | null;
-            /**
-             * Progress Done
-             * @default 0
-             */
-            progress_done: number;
-            /**
-             * Progress Total
-             * @default 0
-             */
-            progress_total: number;
-            /**
-             * Progress Bytes Done
-             * @default 0
-             */
-            progress_bytes_done: number;
-        };
-        /** NodeDetailResponse */
-        NodeDetailResponse: {
-            /** Id */
-            id: string;
-            /** Node Name */
-            node_name: string;
-            /** Hostname */
-            hostname: string | null;
-            /** Ip Address */
-            ip_address: string | null;
-            /** Region */
-            region: string;
-            /** Max Slots */
-            max_slots: number;
-            /** Active Slots */
-            active_slots: number;
-            /** Cpu Usage Pct */
-            cpu_usage_pct: number;
-            /** Memory Usage Pct */
-            memory_usage_pct: number;
-            /** Disk Free Gb */
-            disk_free_gb: number;
-            /** Status */
-            status: string;
-            /** Is Online */
-            is_online: boolean;
-            /** Version */
-            version: string | null;
-            /** Last Heartbeat At */
-            last_heartbeat_at: string | null;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Updated At */
-            updated_at?: string | null;
-            /** System Info */
-            system_info?: {
-                [key: string]: unknown;
-            };
-            /** Active Sessions */
-            active_sessions?: components["schemas"]["NodeActiveSessionItem"][];
-            /**
-             * Recent Completed Count
-             * @default 0
-             */
-            recent_completed_count: number;
-            /** Env Config */
-            env_config?: {
-                [key: string]: unknown;
-            };
-        };
-        /** NodeHeartbeatRequest */
-        NodeHeartbeatRequest: {
-            /** Node Name */
-            node_name: string;
-            /**
-             * Cpu Usage Pct
-             * @default 0
-             */
-            cpu_usage_pct: number;
-            /**
-             * Memory Usage Pct
-             * @default 0
-             */
-            memory_usage_pct: number;
-            /**
-             * Disk Free Gb
-             * @default 0
-             */
-            disk_free_gb: number;
-            /**
-             * Active Slots
-             * @default 0
-             */
-            active_slots: number;
-            /** Active Session Ids */
-            active_session_ids?: string[];
-            /** System Info */
-            system_info?: {
-                [key: string]: unknown;
-            } | null;
-        };
-        /** NodeRegisterRequest */
-        NodeRegisterRequest: {
-            /** Node Name */
-            node_name: string;
-            /** Hostname */
-            hostname?: string | null;
-            /** Ip Address */
-            ip_address?: string | null;
-            /**
-             * Region
-             * @default default
-             */
-            region: string;
-            /**
-             * Max Slots
-             * @default 5
-             */
-            max_slots: number;
-            /**
-             * Version
-             * @default 1.0.0
-             */
-            version: string | null;
-            /** Auth Token */
-            auth_token?: string | null;
-            /** System Info */
-            system_info?: {
-                [key: string]: unknown;
-            } | null;
-        };
-        /** NodeResponse */
-        NodeResponse: {
-            /** Id */
-            id: string;
-            /** Node Name */
-            node_name: string;
-            /** Hostname */
-            hostname: string | null;
-            /** Ip Address */
-            ip_address: string | null;
-            /** Region */
-            region: string;
-            /** Max Slots */
-            max_slots: number;
-            /** Active Slots */
-            active_slots: number;
-            /** Cpu Usage Pct */
-            cpu_usage_pct: number;
-            /** Memory Usage Pct */
-            memory_usage_pct: number;
-            /** Disk Free Gb */
-            disk_free_gb: number;
-            /** Status */
-            status: string;
-            /** Is Online */
-            is_online: boolean;
-            /** Version */
-            version: string | null;
-            /** Last Heartbeat At */
-            last_heartbeat_at: string | null;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Updated At */
-            updated_at?: string | null;
-            /** System Info */
-            system_info?: {
-                [key: string]: unknown;
-            };
-        };
-        /** NodeUpdateRequest */
-        NodeUpdateRequest: {
-            /** Status */
-            status?: ("online" | "paused" | "draining") | null;
-            /** Max Slots */
-            max_slots?: number | null;
-            /** Region */
-            region?: string | null;
-        };
-        /** PlatformOut */
-        PlatformOut: {
-            /** Code */
-            code: string;
-            /** Display Name */
-            display_name: string;
-            /** Is Enabled */
-            is_enabled: boolean;
-        };
-        /**
-         * PlaybackOut
-         * @description URL cho player + dinh dang de SPA biet dua cho hls.js hay <video src>.
-         */
-        PlaybackOut: {
-            /** Url */
-            url: string;
-            /** Format */
-            format: string;
-        };
-        /**
-         * ProfileSearchOut
-         * @description Envelope for a typeahead answer.
-         *
-         *     `supported=False` means "this platform's adapter cannot search" (not an
-         *     error): the form falls back to plain manual entry. `cached=True` means the
-         *     answer came from the short-lived server cache. `degraded=True` means the
-         *     platform search itself failed or timed out — the list may be incomplete and
-         *     was not cached, so the UI should offer a retry instead of claiming the
-         *     profile does not exist.
-         */
-        ProfileSearchOut: {
-            /** Query */
-            query: string;
-            /** Platform */
-            platform: string;
-            /**
-             * Supported
-             * @default true
-             */
-            supported: boolean;
-            /**
-             * Cached
-             * @default false
-             */
-            cached: boolean;
-            /**
-             * Degraded
-             * @default false
-             */
-            degraded: boolean;
-            /** Results */
-            results?: components["schemas"]["ProfileSuggestionOut"][];
-        };
-        /**
-         * ProfileSuggestionOut
-         * @description One typeahead suggestion for the Add-a-target form.
-         *
-         *     `platform` is the platform code so the UI can render a chip and submit the
-         *     right value straight back to POST /targets without another lookup.
-         */
-        ProfileSuggestionOut: {
-            /** Platform */
-            platform: string;
-            /** Username */
-            username: string;
-            /** Display Name */
-            display_name?: string | null;
-            /** Avatar Url */
-            avatar_url?: string | null;
-            /** Follower Count */
-            follower_count?: number | null;
-            /**
-             * Is Live
-             * @default false
-             */
-            is_live: boolean;
-            /** Room Id */
-            room_id?: string | null;
-            /** Profile Url */
-            profile_url?: string | null;
-            /**
-             * Verified
-             * @default false
-             */
-            verified: boolean;
-        };
-        /** ProgressReportRequest */
-        ProgressReportRequest: {
-            /** Session Id */
-            session_id: string;
-            /** Node Name */
-            node_name: string;
-            /** Phase */
-            phase?: string | null;
-            /**
-             * Progress Done
-             * @default 0
-             */
-            progress_done: number;
-            /**
-             * Progress Total
-             * @default 0
-             */
-            progress_total: number;
-            /**
-             * Progress Bytes Done
-             * @default 0
-             */
-            progress_bytes_done: number;
-            /**
-             * Progress Bytes Total
-             * @default 0
-             */
-            progress_bytes_total: number;
-        };
-        /** ProxyTestResponse */
-        ProxyTestResponse: {
-            /** Total */
-            total: number;
-            /** Healthy Count */
-            healthy_count: number;
-            /** Cooldown Count */
-            cooldown_count: number;
-            /** Dead Count */
-            dead_count: number;
-            /** Results */
-            results: {
-                [key: string]: unknown;
-            }[];
-        };
-        /**
-         * QualityPref
-         * @enum {string}
-         */
-        QualityPref: "source" | "fhd" | "hd" | "sd";
-        /**
-         * RecordingDeleteOut
-         * @description Ket qua DELETE /recordings/{id}: xoa la ASYNC (202), state=deleting.
-         */
-        RecordingDeleteOut: {
-            /** Detail */
-            detail: string;
-            /**
-             * Recording Id
-             * Format: uuid
-             */
-            recording_id: string;
-        };
-        /** RecordingOut */
-        RecordingOut: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /**
-             * Session Id
-             * Format: uuid
-             */
-            session_id: string;
-            /** Storage Key */
-            storage_key: string;
-            /** Thumbnail Key */
-            thumbnail_key?: string | null;
-            /** Thumbnail Url */
-            thumbnail_url?: string | null;
-            /** File Size Bytes */
-            file_size_bytes?: number | null;
-            /** Duration Seconds */
-            duration_seconds?: number | null;
-            /** Resolution */
-            resolution?: string | null;
-            /** Video Codec */
-            video_codec?: string | null;
-            /** Audio Codec */
-            audio_codec?: string | null;
-            /** Format */
-            format: string;
-            /** Storage Tier */
-            storage_tier: string;
-            /**
-             * State
-             * @default active
-             */
-            state: string;
-            /**
-             * Delete Progress Done
-             * @default 0
-             */
-            delete_progress_done: number;
-            /**
-             * Delete Progress Total
-             * @default 0
-             */
-            delete_progress_total: number;
-            /** Delete Error */
-            delete_error?: string | null;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-        };
-        /** RefreshStreamRequest */
-        RefreshStreamRequest: {
-            /** Node Name */
-            node_name: string;
-            /** Session Id */
-            session_id: string;
-        };
-        /** SessionOut */
-        SessionOut: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /**
-             * Target Id
-             * Format: uuid
-             */
-            target_id: string;
-            /** Status */
-            status: string;
-            /** Room External Id */
-            room_external_id?: string | null;
-            /** Worker Id */
-            worker_id?: string | null;
-            /** Started At */
-            started_at?: string | null;
-            /** Ended At */
-            ended_at?: string | null;
-            /** Heartbeat At */
-            heartbeat_at?: string | null;
-            /** Quality */
-            quality?: string | null;
-            /** Error Message */
-            error_message?: string | null;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-        };
-        /** TargetCreate */
-        TargetCreate: {
-            /**
-             * Platform
-             * @default tiktok
-             */
-            platform: string;
-            /** Username */
-            username: string;
-        };
-        /**
-         * TargetDeleteOut
-         * @description Result of DELETE /targets/{id}.
-         *
-         *     `purged=True` -> the target row itself was removed (nothing referenced it).
-         *     `purged=False` -> it kept recording history, so the row was archived instead;
-         *     either way it is gone from the API and from the poller, and re-adding the
-         *     same username starts from a clean, active state.
-         */
-        TargetDeleteOut: {
-            /** Detail */
-            detail: string;
-            /**
-             * Purged
-             * @default false
-             */
-            purged: boolean;
-            /**
-             * Archived
-             * @default false
-             */
-            archived: boolean;
-            /** Stopped Sessions */
-            stopped_sessions?: string[];
-            /** Deleting Recordings */
-            deleting_recordings?: string[];
-        };
-        /** TargetOut */
-        TargetOut: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Platform */
-            platform: string;
-            /** Username */
-            username: string;
-            /** Status */
-            status: string;
-            /** Quality Pref */
-            quality_pref: string;
-            /** Check Interval Seconds */
-            check_interval_seconds: number;
-            /** Last Checked At */
-            last_checked_at?: string | null;
-            /** Last Live At */
-            last_live_at?: string | null;
-            /**
-             * Is Live
-             * @default false
-             */
-            is_live: boolean;
-            /** Display Name */
-            display_name?: string | null;
-            /** Avatar Url */
-            avatar_url?: string | null;
-        };
-        /**
-         * TargetStopOut
-         * @description Ket qua POST /targets/{id}/stop.
-         */
-        TargetStopOut: {
-            /** Detail */
-            detail: string;
-            /** Stopped Sessions */
-            stopped_sessions?: string[];
-            /**
-             * Already Stopping
-             * @default false
-             */
-            already_stopping: boolean;
-        };
-        /** TargetUpdate */
-        TargetUpdate: {
-            /** Enabled */
-            enabled?: boolean | null;
-            quality_pref?: components["schemas"]["QualityPref"] | null;
-            /** Check Interval Seconds */
-            check_interval_seconds?: number | null;
-        };
-        /** ValidationError */
-        ValidationError: {
-            /** Location */
-            loc: (string | number)[];
-            /** Message */
-            msg: string;
-            /** Error Type */
-            type: string;
-            /** Input */
-            input?: unknown;
-            /** Context */
-            ctx?: Record<string, never>;
-        };
-        /** WebhookCreate */
-        WebhookCreate: {
-            /**
-             * Url
-             * Format: uri
-             */
-            url: string;
-            /** Event Types */
-            event_types: components["schemas"]["EventType"][];
-            /** Target Id */
-            target_id?: string | null;
-            /** Secret */
-            secret?: string | null;
-        };
-        /** WebhookOut */
-        WebhookOut: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Url */
-            url: string;
-            /** Event Types */
-            event_types: string[];
-            /** Target Id */
-            target_id?: string | null;
-            /** Is Enabled */
-            is_enabled: boolean;
-        };
+  schemas: {
+    /** AddProxyRequest */
+    AddProxyRequest: {
+      /**
+       * Proxies
+       * @description List of proxy URLs (http://, socks5://, etc.)
+       */
+      proxies: string[];
+      /** Region */
+      region?: string | null;
+      /** Tags */
+      tags?: string[];
     };
-    responses: never;
-    parameters: never;
-    requestBodies: never;
-    headers: never;
-    pathItems: never;
+    /** Body_upload_export_file_api_v1_nodes_upload_export_file_post */
+    Body_upload_export_file_api_v1_nodes_upload_export_file_post: {
+      /** Job Id */
+      job_id: string;
+      /** File */
+      file: string;
+    };
+    /** Body_upload_manifest_api_v1_nodes_upload_manifest_post */
+    Body_upload_manifest_api_v1_nodes_upload_manifest_post: {
+      /** Session Id */
+      session_id: string;
+      /** Manifest Content */
+      manifest_content: string;
+    };
+    /** Body_upload_segment_api_v1_nodes_upload_segment_post */
+    Body_upload_segment_api_v1_nodes_upload_segment_post: {
+      /** Session Id */
+      session_id: string;
+      /** Filename */
+      filename: string;
+      /** File */
+      file: string;
+    };
+    /** ClaimJobRequest */
+    ClaimJobRequest: {
+      /** Node Name */
+      node_name: string;
+      /** Region */
+      region?: string | null;
+    };
+    /** DeleteProxyRequest */
+    DeleteProxyRequest: {
+      /** Url */
+      url: string;
+    };
+    /**
+     * EventType
+     * @enum {string}
+     */
+    EventType: "recording.started" | "recording.finished" | "recording.failed" | "target.error";
+    /**
+     * EventsTicketOut
+     * @description Ticket HMAC ngan han cho EventSource (thay cho api key raw trong URL).
+     */
+    EventsTicketOut: {
+      /** Url */
+      url: string;
+      /** Expires At */
+      expires_at: number;
+    };
+    /** ExportFailRequest */
+    ExportFailRequest: {
+      /** Job Id */
+      job_id: string;
+      /**
+       * Error
+       * @default export failed on edge worker
+       */
+      error: string;
+    };
+    /** ExportJobClaimRequest */
+    ExportJobClaimRequest: {
+      /** Node Name */
+      node_name: string;
+    };
+    /**
+     * ExportJobOut
+     * @description Job remux HLS -> MP4. POST tra ve tap con; GET tra ve day du.
+     */
+    ExportJobOut: {
+      /** Job Id */
+      job_id: string;
+      /** State */
+      state: string;
+      /** Phase */
+      phase?: string | null;
+      /**
+       * Percent
+       * @default 0
+       */
+      percent: number;
+      /**
+       * Queue Position
+       * @default 0
+       */
+      queue_position: number;
+      /** Downloaded */
+      downloaded?: number | null;
+      /** Download Total */
+      download_total?: number | null;
+      /** Out Time Seconds */
+      out_time_seconds?: number | null;
+      /** Duration Seconds */
+      duration_seconds?: number | null;
+      /** Error */
+      error?: string | null;
+      /** Download Url */
+      download_url?: string | null;
+      /**
+       * Cached
+       * @default false
+       */
+      cached: boolean;
+    };
+    /** ExportProgressRequest */
+    ExportProgressRequest: {
+      /** Job Id */
+      job_id: string;
+      /**
+       * Percent
+       * @default 0
+       */
+      percent: number;
+      /**
+       * Out Time Seconds
+       * @default 0
+       */
+      out_time_seconds: number;
+      /**
+       * Phase
+       * @default remuxing
+       */
+      phase: string;
+    };
+    /** FinishJobRequest */
+    FinishJobRequest: {
+      /** Session Id */
+      session_id: string;
+      /** Node Name */
+      node_name: string;
+      /**
+       * Status
+       * @default finished
+       */
+      status: string;
+      /** Error Message */
+      error_message?: string | null;
+      /** File Size Bytes */
+      file_size_bytes?: number | null;
+      /** Duration Seconds */
+      duration_seconds?: number | null;
+      /** Resolution */
+      resolution?: string | null;
+      /** Storage Key */
+      storage_key?: string | null;
+      /** Thumbnail Key */
+      thumbnail_key?: string | null;
+      /**
+       * Format
+       * @default hls
+       */
+      format: string;
+      /**
+       * Segment Count
+       * @default 0
+       */
+      segment_count: number;
+    };
+    /** HTTPValidationError */
+    HTTPValidationError: {
+      /** Detail */
+      detail?: components["schemas"]["ValidationError"][];
+    };
+    /**
+     * MediaUrlOut
+     * @description URL da ky tra ve dang JSON khi client khong the nhan 302 (fetch).
+     */
+    MediaUrlOut: {
+      /** Url */
+      url: string;
+    };
+    /** NodeActiveSessionItem */
+    NodeActiveSessionItem: {
+      /** Session Id */
+      session_id: string;
+      /** Target Id */
+      target_id?: string | null;
+      /** Target Username */
+      target_username?: string | null;
+      /** Platform Code */
+      platform_code?: string | null;
+      /** Status */
+      status: string;
+      /** Phase */
+      phase?: string | null;
+      /** Started At */
+      started_at?: string | null;
+      /** Duration Seconds */
+      duration_seconds?: number | null;
+      /**
+       * Progress Done
+       * @default 0
+       */
+      progress_done: number;
+      /**
+       * Progress Total
+       * @default 0
+       */
+      progress_total: number;
+      /**
+       * Progress Bytes Done
+       * @default 0
+       */
+      progress_bytes_done: number;
+    };
+    /** NodeDetailResponse */
+    NodeDetailResponse: {
+      /** Id */
+      id: string;
+      /** Node Name */
+      node_name: string;
+      /** Hostname */
+      hostname: string | null;
+      /** Ip Address */
+      ip_address: string | null;
+      /** Region */
+      region: string;
+      /** Max Slots */
+      max_slots: number;
+      /** Active Slots */
+      active_slots: number;
+      /** Cpu Usage Pct */
+      cpu_usage_pct: number;
+      /** Memory Usage Pct */
+      memory_usage_pct: number;
+      /** Disk Free Gb */
+      disk_free_gb: number;
+      /** Status */
+      status: string;
+      /** Is Online */
+      is_online: boolean;
+      /** Version */
+      version: string | null;
+      /** Last Heartbeat At */
+      last_heartbeat_at: string | null;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Updated At */
+      updated_at?: string | null;
+      /** System Info */
+      system_info?: {
+        [key: string]: unknown;
+      };
+      /** Active Sessions */
+      active_sessions?: components["schemas"]["NodeActiveSessionItem"][];
+      /**
+       * Recent Completed Count
+       * @default 0
+       */
+      recent_completed_count: number;
+      /** Env Config */
+      env_config?: {
+        [key: string]: unknown;
+      };
+    };
+    /** NodeHeartbeatRequest */
+    NodeHeartbeatRequest: {
+      /** Node Name */
+      node_name: string;
+      /**
+       * Cpu Usage Pct
+       * @default 0
+       */
+      cpu_usage_pct: number;
+      /**
+       * Memory Usage Pct
+       * @default 0
+       */
+      memory_usage_pct: number;
+      /**
+       * Disk Free Gb
+       * @default 0
+       */
+      disk_free_gb: number;
+      /**
+       * Active Slots
+       * @default 0
+       */
+      active_slots: number;
+      /** Active Session Ids */
+      active_session_ids?: string[];
+      /** System Info */
+      system_info?: {
+        [key: string]: unknown;
+      } | null;
+    };
+    /** NodeRegisterRequest */
+    NodeRegisterRequest: {
+      /** Node Name */
+      node_name: string;
+      /** Hostname */
+      hostname?: string | null;
+      /** Ip Address */
+      ip_address?: string | null;
+      /**
+       * Region
+       * @default default
+       */
+      region: string;
+      /**
+       * Max Slots
+       * @default 5
+       */
+      max_slots: number;
+      /**
+       * Version
+       * @default 1.0.0
+       */
+      version: string | null;
+      /** Auth Token */
+      auth_token?: string | null;
+      /** System Info */
+      system_info?: {
+        [key: string]: unknown;
+      } | null;
+    };
+    /** NodeResponse */
+    NodeResponse: {
+      /** Id */
+      id: string;
+      /** Node Name */
+      node_name: string;
+      /** Hostname */
+      hostname: string | null;
+      /** Ip Address */
+      ip_address: string | null;
+      /** Region */
+      region: string;
+      /** Max Slots */
+      max_slots: number;
+      /** Active Slots */
+      active_slots: number;
+      /** Cpu Usage Pct */
+      cpu_usage_pct: number;
+      /** Memory Usage Pct */
+      memory_usage_pct: number;
+      /** Disk Free Gb */
+      disk_free_gb: number;
+      /** Status */
+      status: string;
+      /** Is Online */
+      is_online: boolean;
+      /** Version */
+      version: string | null;
+      /** Last Heartbeat At */
+      last_heartbeat_at: string | null;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Updated At */
+      updated_at?: string | null;
+      /** System Info */
+      system_info?: {
+        [key: string]: unknown;
+      };
+    };
+    /** NodeUpdateRequest */
+    NodeUpdateRequest: {
+      /** Status */
+      status?: ("online" | "paused" | "draining") | null;
+      /** Max Slots */
+      max_slots?: number | null;
+      /** Region */
+      region?: string | null;
+    };
+    /** PlatformOut */
+    PlatformOut: {
+      /** Code */
+      code: string;
+      /** Display Name */
+      display_name: string;
+      /** Is Enabled */
+      is_enabled: boolean;
+    };
+    /**
+     * PlaybackOut
+     * @description URL cho player + dinh dang de SPA biet dua cho hls.js hay <video src>.
+     */
+    PlaybackOut: {
+      /** Url */
+      url: string;
+      /** Format */
+      format: string;
+    };
+    /**
+     * ProfileSearchOut
+     * @description Envelope for a typeahead answer.
+     *
+     *     `supported=False` means "this platform's adapter cannot search" (not an
+     *     error): the form falls back to plain manual entry. `cached=True` means the
+     *     answer came from the short-lived server cache. `degraded=True` means the
+     *     platform search itself failed or timed out — the list may be incomplete and
+     *     was not cached, so the UI should offer a retry instead of claiming the
+     *     profile does not exist.
+     */
+    ProfileSearchOut: {
+      /** Query */
+      query: string;
+      /** Platform */
+      platform: string;
+      /**
+       * Supported
+       * @default true
+       */
+      supported: boolean;
+      /**
+       * Cached
+       * @default false
+       */
+      cached: boolean;
+      /**
+       * Degraded
+       * @default false
+       */
+      degraded: boolean;
+      /** Results */
+      results?: components["schemas"]["ProfileSuggestionOut"][];
+    };
+    /**
+     * ProfileSuggestionOut
+     * @description One typeahead suggestion for the Add-a-target form.
+     *
+     *     `platform` is the platform code so the UI can render a chip and submit the
+     *     right value straight back to POST /targets without another lookup.
+     */
+    ProfileSuggestionOut: {
+      /** Platform */
+      platform: string;
+      /** Username */
+      username: string;
+      /** Display Name */
+      display_name?: string | null;
+      /** Avatar Url */
+      avatar_url?: string | null;
+      /** Follower Count */
+      follower_count?: number | null;
+      /**
+       * Is Live
+       * @default false
+       */
+      is_live: boolean;
+      /** Room Id */
+      room_id?: string | null;
+      /** Profile Url */
+      profile_url?: string | null;
+      /**
+       * Verified
+       * @default false
+       */
+      verified: boolean;
+    };
+    /** ProgressReportRequest */
+    ProgressReportRequest: {
+      /** Session Id */
+      session_id: string;
+      /** Node Name */
+      node_name: string;
+      /** Phase */
+      phase?: string | null;
+      /**
+       * Progress Done
+       * @default 0
+       */
+      progress_done: number;
+      /**
+       * Progress Total
+       * @default 0
+       */
+      progress_total: number;
+      /**
+       * Progress Bytes Done
+       * @default 0
+       */
+      progress_bytes_done: number;
+      /**
+       * Progress Bytes Total
+       * @default 0
+       */
+      progress_bytes_total: number;
+    };
+    /** ProxyTestResponse */
+    ProxyTestResponse: {
+      /** Total */
+      total: number;
+      /** Healthy Count */
+      healthy_count: number;
+      /** Cooldown Count */
+      cooldown_count: number;
+      /** Dead Count */
+      dead_count: number;
+      /** Results */
+      results: {
+        [key: string]: unknown;
+      }[];
+    };
+    /**
+     * QualityPref
+     * @enum {string}
+     */
+    QualityPref: "source" | "fhd" | "hd" | "sd";
+    /**
+     * RecordingDeleteOut
+     * @description Ket qua DELETE /recordings/{id}: xoa la ASYNC (202), state=deleting.
+     */
+    RecordingDeleteOut: {
+      /** Detail */
+      detail: string;
+      /**
+       * Recording Id
+       * Format: uuid
+       */
+      recording_id: string;
+    };
+    /** RecordingOut */
+    RecordingOut: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Session Id
+       * Format: uuid
+       */
+      session_id: string;
+      /** Storage Key */
+      storage_key: string;
+      /** Thumbnail Key */
+      thumbnail_key?: string | null;
+      /** Thumbnail Url */
+      thumbnail_url?: string | null;
+      /** File Size Bytes */
+      file_size_bytes?: number | null;
+      /** Duration Seconds */
+      duration_seconds?: number | null;
+      /** Resolution */
+      resolution?: string | null;
+      /** Video Codec */
+      video_codec?: string | null;
+      /** Audio Codec */
+      audio_codec?: string | null;
+      /** Format */
+      format: string;
+      /** Storage Tier */
+      storage_tier: string;
+      /**
+       * State
+       * @default active
+       */
+      state: string;
+      /**
+       * Delete Progress Done
+       * @default 0
+       */
+      delete_progress_done: number;
+      /**
+       * Delete Progress Total
+       * @default 0
+       */
+      delete_progress_total: number;
+      /** Delete Error */
+      delete_error?: string | null;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+    };
+    /** RefreshStreamRequest */
+    RefreshStreamRequest: {
+      /** Node Name */
+      node_name: string;
+      /** Session Id */
+      session_id: string;
+    };
+    /** SessionOut */
+    SessionOut: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Target Id
+       * Format: uuid
+       */
+      target_id: string;
+      /** Status */
+      status: string;
+      /** Room External Id */
+      room_external_id?: string | null;
+      /** Worker Id */
+      worker_id?: string | null;
+      /** Started At */
+      started_at?: string | null;
+      /** Ended At */
+      ended_at?: string | null;
+      /** Heartbeat At */
+      heartbeat_at?: string | null;
+      /** Quality */
+      quality?: string | null;
+      /** Error Message */
+      error_message?: string | null;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+    };
+    /** TargetCreate */
+    TargetCreate: {
+      /**
+       * Platform
+       * @default tiktok
+       */
+      platform: string;
+      /** Username */
+      username: string;
+    };
+    /**
+     * TargetDeleteOut
+     * @description Result of DELETE /targets/{id}.
+     *
+     *     `purged=True` -> the target row itself was removed (nothing referenced it).
+     *     `purged=False` -> it kept recording history, so the row was archived instead;
+     *     either way it is gone from the API and from the poller, and re-adding the
+     *     same username starts from a clean, active state.
+     */
+    TargetDeleteOut: {
+      /** Detail */
+      detail: string;
+      /**
+       * Purged
+       * @default false
+       */
+      purged: boolean;
+      /**
+       * Archived
+       * @default false
+       */
+      archived: boolean;
+      /** Stopped Sessions */
+      stopped_sessions?: string[];
+      /** Deleting Recordings */
+      deleting_recordings?: string[];
+    };
+    /** TargetOut */
+    TargetOut: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Platform */
+      platform: string;
+      /** Username */
+      username: string;
+      /** Status */
+      status: string;
+      /** Quality Pref */
+      quality_pref: string;
+      /** Check Interval Seconds */
+      check_interval_seconds: number;
+      /** Last Checked At */
+      last_checked_at?: string | null;
+      /** Last Live At */
+      last_live_at?: string | null;
+      /**
+       * Is Live
+       * @default false
+       */
+      is_live: boolean;
+      /** Display Name */
+      display_name?: string | null;
+      /** Avatar Url */
+      avatar_url?: string | null;
+    };
+    /**
+     * TargetStopOut
+     * @description Ket qua POST /targets/{id}/stop.
+     */
+    TargetStopOut: {
+      /** Detail */
+      detail: string;
+      /** Stopped Sessions */
+      stopped_sessions?: string[];
+      /**
+       * Already Stopping
+       * @default false
+       */
+      already_stopping: boolean;
+    };
+    /** TargetUpdate */
+    TargetUpdate: {
+      /** Enabled */
+      enabled?: boolean | null;
+      quality_pref?: components["schemas"]["QualityPref"] | null;
+      /** Check Interval Seconds */
+      check_interval_seconds?: number | null;
+    };
+    /** ValidationError */
+    ValidationError: {
+      /** Location */
+      loc: (string | number)[];
+      /** Message */
+      msg: string;
+      /** Error Type */
+      type: string;
+      /** Input */
+      input?: unknown;
+      /** Context */
+      ctx?: Record<string, never>;
+    };
+    /** WebhookCreate */
+    WebhookCreate: {
+      /**
+       * Url
+       * Format: uri
+       */
+      url: string;
+      /** Event Types */
+      event_types: components["schemas"]["EventType"][];
+      /** Target Id */
+      target_id?: string | null;
+      /** Secret */
+      secret?: string | null;
+    };
+    /** WebhookOut */
+    WebhookOut: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Url */
+      url: string;
+      /** Event Types */
+      event_types: string[];
+      /** Target Id */
+      target_id?: string | null;
+      /** Is Enabled */
+      is_enabled: boolean;
+    };
+  };
+  responses: never;
+  parameters: never;
+  requestBodies: never;
+  headers: never;
+  pathItems: never;
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    list_platforms_api_v1_platforms_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PlatformOut"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
+  list_platforms_api_v1_platforms_get: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path?: never;
+      cookie?: never;
     };
-    search_profiles_api_v1_discovery_search_get: {
-        parameters: {
-            query?: {
-                /** @description Handle, name or profile URL */
-                q?: string;
-                platform?: string;
-                limit?: number | null;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
         };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProfileSearchOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+        content: {
+          "application/json": components["schemas"]["PlatformOut"][];
         };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
     };
-    list_targets_api_v1_targets_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TargetOut"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
+  };
+  search_profiles_api_v1_discovery_search_get: {
+    parameters: {
+      query?: {
+        /** @description Handle, name or profile URL */
+        q?: string;
+        platform?: string;
+        limit?: number | null;
+      };
+      header?: {
+        authorization?: string | null;
+      };
+      path?: never;
+      cookie?: never;
     };
-    create_target_api_v1_targets_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["TargetCreate"];
-            };
+        content: {
+          "application/json": components["schemas"]["ProfileSearchOut"];
         };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TargetOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
         };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
     };
-    refresh_target_profile_api_v1_targets__target_id__refresh_profile_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                target_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TargetOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
+  };
+  list_targets_api_v1_targets_get: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path?: never;
+      cookie?: never;
     };
-    get_target_api_v1_targets__target_id__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                target_id: string;
-            };
-            cookie?: never;
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
         };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TargetOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+        content: {
+          "application/json": components["schemas"]["TargetOut"][];
         };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
     };
-    delete_target_api_v1_targets__target_id__delete: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                target_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TargetDeleteOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
+  };
+  create_target_api_v1_targets_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path?: never;
+      cookie?: never;
     };
-    update_target_api_v1_targets__target_id__patch: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                target_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["TargetUpdate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TargetOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["TargetCreate"];
+      };
     };
-    list_target_sessions_api_v1_targets__target_id__sessions_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                target_id: string;
-            };
-            cookie?: never;
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
         };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionOut"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+        content: {
+          "application/json": components["schemas"]["TargetOut"];
         };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
     };
-    stop_target_recording_api_v1_targets__target_id__stop_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                target_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TargetStopOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
+  };
+  refresh_target_profile_api_v1_targets__target_id__refresh_profile_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path: {
+        target_id: string;
+      };
+      cookie?: never;
     };
-    list_sessions_batch_api_v1_sessions_get: {
-        parameters: {
-            query?: {
-                ids?: string | null;
-                target_id?: string | null;
-                limit?: number;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
         };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionOut"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+        content: {
+          "application/json": components["schemas"]["TargetOut"];
         };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
     };
-    get_session_detail_api_v1_sessions__session_id__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
+  };
+  get_target_api_v1_targets__target_id__get: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path: {
+        target_id: string;
+      };
+      cookie?: never;
     };
-    list_recordings_api_v1_recordings_get: {
-        parameters: {
-            query?: {
-                target_id?: string | null;
-                limit?: number;
-                offset?: number;
-                q?: string | null;
-                date_from?: string | null;
-                date_to?: string | null;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
         };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RecordingOut"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+        content: {
+          "application/json": components["schemas"]["TargetOut"];
         };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
     };
-    get_recording_api_v1_recordings__recording_id__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                recording_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RecordingOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
+  };
+  delete_target_api_v1_targets__target_id__delete: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path: {
+        target_id: string;
+      };
+      cookie?: never;
     };
-    delete_recording_api_v1_recordings__recording_id__delete: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                recording_id: string;
-            };
-            cookie?: never;
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
         };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RecordingDeleteOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+        content: {
+          "application/json": components["schemas"]["TargetDeleteOut"];
         };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
     };
-    playback_recording_api_v1_recordings__recording_id__playback_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                recording_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PlaybackOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
+  };
+  update_target_api_v1_targets__target_id__patch: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path: {
+        target_id: string;
+      };
+      cookie?: never;
     };
-    download_recording_api_v1_recordings__recording_id__download_get: {
-        parameters: {
-            query?: {
-                redirect?: boolean;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                recording_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MediaUrlOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["TargetUpdate"];
+      };
     };
-    thumbnail_recording_api_v1_recordings__recording_id__thumbnail_get: {
-        parameters: {
-            query?: {
-                redirect?: boolean;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                recording_id: string;
-            };
-            cookie?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
         };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MediaUrlOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+        content: {
+          "application/json": components["schemas"]["TargetOut"];
         };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
     };
-    create_export_job_api_v1_recordings__recording_id__export_jobs_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                recording_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ExportJobOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
+  };
+  list_target_sessions_api_v1_targets__target_id__sessions_get: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path: {
+        target_id: string;
+      };
+      cookie?: never;
     };
-    get_export_job_api_v1_recordings_export_jobs__job_id__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                job_id: string;
-            };
-            cookie?: never;
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
         };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ExportJobOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+        content: {
+          "application/json": components["schemas"]["SessionOut"][];
         };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
     };
-    export_download_api_v1_recordings__recording_id__export_download_get: {
-        parameters: {
-            query: {
-                job_id: string;
-                exp: string;
-                sig: string;
-            };
-            header?: never;
-            path: {
-                recording_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
+  };
+  stop_target_recording_api_v1_targets__target_id__stop_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path: {
+        target_id: string;
+      };
+      cookie?: never;
     };
-    cleanup_empty_recordings_api_v1_recordings_cleanup_empty_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
         };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+        content: {
+          "application/json": components["schemas"]["TargetStopOut"];
         };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
     };
-    list_webhooks_api_v1_webhooks_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WebhookOut"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
+  };
+  list_sessions_batch_api_v1_sessions_get: {
+    parameters: {
+      query?: {
+        ids?: string | null;
+        target_id?: string | null;
+        limit?: number;
+      };
+      header?: {
+        authorization?: string | null;
+      };
+      path?: never;
+      cookie?: never;
     };
-    create_webhook_api_v1_webhooks_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["WebhookCreate"];
-            };
+        content: {
+          "application/json": components["schemas"]["SessionOut"][];
         };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WebhookOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
         };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
     };
-    delete_webhook_api_v1_webhooks__webhook_id__delete: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                webhook_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
+  };
+  get_session_detail_api_v1_sessions__session_id__get: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path: {
+        session_id: string;
+      };
+      cookie?: never;
     };
-    get_event_ticket_api_v1_events_ticket_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
         };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EventsTicketOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+        content: {
+          "application/json": components["schemas"]["SessionOut"];
         };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
     };
-    create_event_ticket_api_v1_events_ticket_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["EventsTicketOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
+  };
+  list_recordings_api_v1_recordings_get: {
+    parameters: {
+      query?: {
+        target_id?: string | null;
+        limit?: number;
+        offset?: number;
+        q?: string | null;
+        date_from?: string | null;
+        date_to?: string | null;
+      };
+      header?: {
+        authorization?: string | null;
+      };
+      path?: never;
+      cookie?: never;
     };
-    stream_api_v1_events_stream_get: {
-        parameters: {
-            query: {
-                uid: string;
-                exp: string;
-                sig: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
         };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+        content: {
+          "application/json": components["schemas"]["RecordingOut"][];
         };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
     };
-    get_node_auth_secret_api_v1_nodes_auth_secret_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
+  };
+  get_recording_api_v1_recordings__recording_id__get: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path: {
+        recording_id: string;
+      };
+      cookie?: never;
     };
-    register_node_api_v1_nodes_register_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                "x-node-auth"?: string | null;
-            };
-            path?: never;
-            cookie?: never;
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NodeRegisterRequest"];
-            };
+        content: {
+          "application/json": components["schemas"]["RecordingOut"];
         };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
         };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
     };
-    heartbeat_node_api_v1_nodes_heartbeat_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                "x-node-auth"?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NodeHeartbeatRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
+  };
+  delete_recording_api_v1_recordings__recording_id__delete: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path: {
+        recording_id: string;
+      };
+      cookie?: never;
     };
-    claim_job_for_node_api_v1_nodes_claim_job_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                "x-node-auth"?: string | null;
-            };
-            path?: never;
-            cookie?: never;
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ClaimJobRequest"];
-            };
+        content: {
+          "application/json": components["schemas"]["RecordingDeleteOut"];
         };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
         };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
     };
-    refresh_stream_for_node_api_v1_nodes_refresh_stream_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                "x-node-auth"?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RefreshStreamRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
+  };
+  playback_recording_api_v1_recordings__recording_id__playback_get: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path: {
+        recording_id: string;
+      };
+      cookie?: never;
     };
-    report_progress_api_v1_nodes_report_progress_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                "x-node-auth"?: string | null;
-            };
-            path?: never;
-            cookie?: never;
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ProgressReportRequest"];
-            };
+        content: {
+          "application/json": components["schemas"]["PlaybackOut"];
         };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
         };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
     };
-    upload_segment_api_v1_nodes_upload_segment_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                "x-node-auth"?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "multipart/form-data": components["schemas"]["Body_upload_segment_api_v1_nodes_upload_segment_post"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
+  };
+  download_recording_api_v1_recordings__recording_id__download_get: {
+    parameters: {
+      query?: {
+        redirect?: boolean;
+      };
+      header?: {
+        authorization?: string | null;
+      };
+      path: {
+        recording_id: string;
+      };
+      cookie?: never;
     };
-    upload_manifest_api_v1_nodes_upload_manifest_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                "x-node-auth"?: string | null;
-            };
-            path?: never;
-            cookie?: never;
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
         };
-        requestBody: {
-            content: {
-                "application/x-www-form-urlencoded": components["schemas"]["Body_upload_manifest_api_v1_nodes_upload_manifest_post"];
-            };
+        content: {
+          "application/json": components["schemas"]["MediaUrlOut"];
         };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
         };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
     };
-    finish_job_api_v1_nodes_finish_job_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                "x-node-auth"?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FinishJobRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
+  };
+  thumbnail_recording_api_v1_recordings__recording_id__thumbnail_get: {
+    parameters: {
+      query?: {
+        redirect?: boolean;
+      };
+      header?: {
+        authorization?: string | null;
+      };
+      path: {
+        recording_id: string;
+      };
+      cookie?: never;
     };
-    claim_export_job_api_v1_nodes_claim_export_job_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                "x-node-auth"?: string | null;
-            };
-            path?: never;
-            cookie?: never;
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ExportJobClaimRequest"];
-            };
+        content: {
+          "application/json": components["schemas"]["MediaUrlOut"];
         };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
         };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
     };
-    report_export_progress_api_v1_nodes_report_export_progress_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                "x-node-auth"?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ExportProgressRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
+  };
+  create_export_job_api_v1_recordings__recording_id__export_jobs_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path: {
+        recording_id: string;
+      };
+      cookie?: never;
     };
-    upload_export_file_api_v1_nodes_upload_export_file_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                "x-node-auth"?: string | null;
-            };
-            path?: never;
-            cookie?: never;
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
         };
-        requestBody: {
-            content: {
-                "multipart/form-data": components["schemas"]["Body_upload_export_file_api_v1_nodes_upload_export_file_post"];
-            };
+        content: {
+          "application/json": components["schemas"]["ExportJobOut"];
         };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
         };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
     };
-    fail_export_job_api_v1_nodes_fail_export_job_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                "x-node-auth"?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ExportFailRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
+  };
+  get_export_job_api_v1_recordings_export_jobs__job_id__get: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path: {
+        job_id: string;
+      };
+      cookie?: never;
     };
-    list_nodes_api_v1_nodes_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
         };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NodeResponse"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+        content: {
+          "application/json": components["schemas"]["ExportJobOut"];
         };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
     };
-    get_node_detail_api_v1_nodes__node_id__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                node_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NodeDetailResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
+  };
+  export_download_api_v1_recordings__recording_id__export_download_get: {
+    parameters: {
+      query: {
+        job_id: string;
+        exp: string;
+        sig: string;
+      };
+      header?: never;
+      path: {
+        recording_id: string;
+      };
+      cookie?: never;
     };
-    delete_node_api_v1_nodes__node_id__delete: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                node_id: string;
-            };
-            cookie?: never;
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
         };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+        content: {
+          "application/json": unknown;
         };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
     };
-    update_node_api_v1_nodes__node_id__patch: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                node_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["NodeUpdateRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
+  };
+  cleanup_empty_recordings_api_v1_recordings_cleanup_empty_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path?: never;
+      cookie?: never;
     };
-    list_proxies_api_v1_proxies_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
         };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
         };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
     };
-    add_proxies_api_v1_proxies_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AddProxyRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
+  };
+  list_webhooks_api_v1_webhooks_get: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path?: never;
+      cookie?: never;
     };
-    remove_proxy_api_v1_proxies_delete: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DeleteProxyRequest"];
-            };
+        content: {
+          "application/json": components["schemas"]["WebhookOut"][];
         };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
         };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
     };
-    test_all_proxies_api_v1_proxies_test_post: {
-        parameters: {
-            query?: {
-                /** @description Target test URL */
-                test_url?: string;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProxyTestResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
+  };
+  create_webhook_api_v1_webhooks_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path?: never;
+      cookie?: never;
     };
-    test_captcha_solver_api_v1_captcha_test_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["WebhookCreate"];
+      };
     };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["WebhookOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  delete_webhook_api_v1_webhooks__webhook_id__delete: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path: {
+        webhook_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_event_ticket_api_v1_events_ticket_get: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["EventsTicketOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  create_event_ticket_api_v1_events_ticket_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["EventsTicketOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  stream_api_v1_events_stream_get: {
+    parameters: {
+      query: {
+        uid: string;
+        exp: string;
+        sig: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_node_auth_secret_api_v1_nodes_auth_secret_get: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  register_node_api_v1_nodes_register_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        "x-node-auth"?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["NodeRegisterRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  heartbeat_node_api_v1_nodes_heartbeat_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        "x-node-auth"?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["NodeHeartbeatRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  claim_job_for_node_api_v1_nodes_claim_job_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        "x-node-auth"?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ClaimJobRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  refresh_stream_for_node_api_v1_nodes_refresh_stream_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        "x-node-auth"?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RefreshStreamRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  report_progress_api_v1_nodes_report_progress_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        "x-node-auth"?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ProgressReportRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  upload_segment_api_v1_nodes_upload_segment_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        "x-node-auth"?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "multipart/form-data": components["schemas"]["Body_upload_segment_api_v1_nodes_upload_segment_post"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  upload_manifest_api_v1_nodes_upload_manifest_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        "x-node-auth"?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/x-www-form-urlencoded": components["schemas"]["Body_upload_manifest_api_v1_nodes_upload_manifest_post"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  finish_job_api_v1_nodes_finish_job_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        "x-node-auth"?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["FinishJobRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  claim_export_job_api_v1_nodes_claim_export_job_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        "x-node-auth"?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ExportJobClaimRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  report_export_progress_api_v1_nodes_report_export_progress_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        "x-node-auth"?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ExportProgressRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  upload_export_file_api_v1_nodes_upload_export_file_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        "x-node-auth"?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "multipart/form-data": components["schemas"]["Body_upload_export_file_api_v1_nodes_upload_export_file_post"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  fail_export_job_api_v1_nodes_fail_export_job_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        "x-node-auth"?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ExportFailRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  list_nodes_api_v1_nodes_get: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["NodeResponse"][];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_node_detail_api_v1_nodes__node_id__get: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path: {
+        node_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["NodeDetailResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  delete_node_api_v1_nodes__node_id__delete: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path: {
+        node_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  update_node_api_v1_nodes__node_id__patch: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path: {
+        node_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["NodeUpdateRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  list_proxies_api_v1_proxies_get: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  add_proxies_api_v1_proxies_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["AddProxyRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  remove_proxy_api_v1_proxies_delete: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["DeleteProxyRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  test_all_proxies_api_v1_proxies_test_post: {
+    parameters: {
+      query?: {
+        /** @description Target test URL */
+        test_url?: string;
+      };
+      header?: {
+        authorization?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProxyTestResponse"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  test_captcha_solver_api_v1_captcha_test_post: {
+    parameters: {
+      query?: never;
+      header?: {
+        authorization?: string | null;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
 }

@@ -22,7 +22,6 @@ from packages.adapters.tiktok.search import TikTokProfileSearch
 from packages.adapters.tiktok.strategies import (
     CircuitBreaker,
     ManagedProviderStrategy,
-    MobileApiStrategy,
     WebScraperStrategy,
 )
 from packages.core.logging import get_logger
@@ -52,7 +51,7 @@ class TikTokAdapter(BaseAdapter):
         self._profile_search = TikTokProfileSearch(self.client)
 
         # Build the fallback chain; managed provider only if configured.
-        self._strategies = [WebScraperStrategy(self.client), MobileApiStrategy(self.client)]
+        self._strategies = [WebScraperStrategy(self.client)]
         if self.settings.tiktok_managed_api_provider:
             self._strategies.append(ManagedProviderStrategy(self.client))
 

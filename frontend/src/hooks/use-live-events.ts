@@ -164,6 +164,17 @@ const num = (v: unknown, fallback = 0): number =>
   typeof v === "number" && Number.isFinite(v) ? v : fallback;
 const str = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback);
 
+const pendingTimeouts = new Set<number>();
+
+function safeSetTimeout(fn: () => void, ms: number): number {
+  const id = window.setTimeout(() => {
+    pendingTimeouts.delete(id);
+    fn();
+  }, ms);
+  pendingTimeouts.add(id);
+  return id;
+}
+
 /**
  * Bat cac frame tien trinh va ghi vao store rieng.
  *
@@ -223,7 +234,7 @@ function applyProgressFrame(frame: Record<string, unknown>): boolean {
       const byTarget = { ...state.uploadProgressByTarget };
       if (finished.target_id) byTarget[finished.target_id] = finished;
       set({ uploadProgressBySession: bySession, uploadProgressByTarget: byTarget });
-      window.setTimeout(() => {
+      safeSetTimeout(() => {
         const nextSession = { ...state.uploadProgressBySession };
         delete nextSession[sessionId];
         const nextTarget = { ...state.uploadProgressByTarget };
@@ -254,7 +265,7 @@ function applyProgressFrame(frame: Record<string, unknown>): boolean {
       deleteProgressByRecording: { ...state.deleteProgressByRecording, [recordingId]: entry },
     });
     if (entry.state === "deleted") {
-      window.setTimeout(() => {
+      safeSetTimeout(() => {
         const next = { ...state.deleteProgressByRecording };
         delete next[recordingId];
         set({ deleteProgressByRecording: next });
@@ -267,6 +278,10 @@ function applyProgressFrame(frame: Record<string, unknown>): boolean {
 }
 
 function teardown() {
+  for (const id of pendingTimeouts) {
+    window.clearTimeout(id);
+  }
+  pendingTimeouts.clear();
   if (timer) {
     clearInterval(timer);
     timer = null;
@@ -302,11 +317,14 @@ async function start() {
     knownTargets = cached;
   } else {
     // Lấy bất đồng bộ, không chặn luồng kết nối SSE
-    void targetsRepository.list().then((res) => {
-      knownTargets = res;
-    }).catch(() => {
-      knownTargets = [];
-    });
+    void targetsRepository
+      .list()
+      .then((res) => {
+        knownTargets = res;
+      })
+      .catch(() => {
+        knownTargets = [];
+      });
   }
 
   if (mode === "mock") {
@@ -341,11 +359,19 @@ async function start() {
       if (fType === "target.went_live" || fType === "target.went_offline") {
         invalidateLiveQueries(["targets", "overview"]);
       } else if (fType.startsWith("session.")) {
-        if (fType === "session.started" || fType === "session.completed" || fType === "session.failed") {
+        if (
+          fType === "session.started" ||
+          fType === "session.completed" ||
+          fType === "session.failed"
+        ) {
           invalidateLiveQueries(["targets", "overview", "recordings"]);
         }
       } else if (fType.startsWith("recording.")) {
-        if (fType === "recording.completed" || fType === "recording.deleted" || fType === "recording.finished") {
+        if (
+          fType === "recording.completed" ||
+          fType === "recording.deleted" ||
+          fType === "recording.finished"
+        ) {
           invalidateLiveQueries(["recordings", "overview"]);
         }
       }
@@ -379,9 +405,10 @@ export function useLiveEvents() {
     mockConfigStore.getSnapshot,
     mockConfigStore.getServerSnapshot,
   );
+  const hasAuth = hasAnyAuthCredential();
   useEffect(() => {
     void start();
-  }, [mock.enabled]);
+  }, [mock.enabled, hasAuth]);
 
   return {
     events: snap.events,
@@ -410,7 +437,7 @@ export function useLiveEvents() {
 /** Tien trinh upload dang chay cua mot target (null neu khong co). */
 export function useUploadProgress(targetId: string | null | undefined): UploadProgress | null {
   const getSlice = useCallback(
-    () => (targetId ? state.uploadProgressByTarget[targetId] ?? null : null),
+    () => (targetId ? (state.uploadProgressByTarget[targetId] ?? null) : null),
     [targetId],
   );
   return useSyncExternalStore(subscribe, getSlice, getSlice);
@@ -419,7 +446,7 @@ export function useUploadProgress(targetId: string | null | undefined): UploadPr
 /** Tien trinh xoa dang chay cua mot recording (null neu khong co). */
 export function useDeleteProgress(recordingId: string | null | undefined): DeleteProgress | null {
   const getSlice = useCallback(
-    () => (recordingId ? state.deleteProgressByRecording[recordingId] ?? null : null),
+    () => (recordingId ? (state.deleteProgressByRecording[recordingId] ?? null) : null),
     [recordingId],
   );
   return useSyncExternalStore(subscribe, getSlice, getSlice);

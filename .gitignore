@@ -46,3 +46,4 @@ streamkeeper-patch2/
 
 # Graphify knowledge graph outputs
 graphify-out/
+*.tsbuildinfo

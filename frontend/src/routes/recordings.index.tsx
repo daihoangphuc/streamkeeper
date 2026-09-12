@@ -298,7 +298,9 @@ function Recordings() {
             ? tr("page.recordings.loading")
             : state.error
               ? tr("common.error")
-              : tr("recordings.subtitle").replace("{n}", String(pageLength)).replace("{o}", String(offset))
+              : tr("recordings.subtitle")
+                  .replace("{n}", String(pageLength))
+                  .replace("{o}", String(offset))
         }
         actions={
           <div className="flex items-center gap-2">
@@ -478,9 +480,7 @@ function Recordings() {
           </div>
         ) : filtered.length === 0 ? (
           <div className="panel p-14 text-center text-sm text-muted-foreground">
-            {rows.length === 0
-              ? tr("recordings.emptyPage")
-              : tr("recordings.emptyFiltered")}
+            {rows.length === 0 ? tr("recordings.emptyPage") : tr("recordings.emptyFiltered")}
           </div>
         ) : view === "grid" ? (
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -529,9 +529,12 @@ function Recordings() {
                         onMouseEnter={() => {
                           const qc = getGlobalQueryClient();
                           if (qc) {
-                            void recordingsRepository.playback(row.recording.id).then((pb) => {
-                              qc.setQueryData(qk.playback(row.recording.id), pb);
-                            }).catch(() => {});
+                            void recordingsRepository
+                              .playback(row.recording.id)
+                              .then((pb) => {
+                                qc.setQueryData(qk.playback(row.recording.id), pb);
+                              })
+                              .catch(() => {});
                           }
                         }}
                         className="min-w-0"
@@ -640,9 +643,12 @@ function RecordingCard({
           onMouseEnter={() => {
             const qc = getGlobalQueryClient();
             if (qc) {
-              void recordingsRepository.playback(r.id).then((pb) => {
-                qc.setQueryData(qk.playback(r.id), pb);
-              }).catch(() => {});
+              void recordingsRepository
+                .playback(r.id)
+                .then((pb) => {
+                  qc.setQueryData(qk.playback(r.id), pb);
+                })
+                .catch(() => {});
             }
           }}
           className="scanline relative block aspect-video overflow-hidden bg-black"

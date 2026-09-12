@@ -1017,8 +1017,10 @@ class EdgeWorkerNode:
                                     "/api/v1/nodes/report-export-progress",
                                     json={"job_id": job_id, "out_time_seconds": secs, "phase": "remuxing"},
                                 )
-                        except (ValueError, Exception):
-                            pass
+                        except (ValueError, httpx.HTTPError) as exc:
+                            log.debug("edge.export_progress_report_failed", job_id=job_id, error=str(exc))
+                        except Exception as exc:
+                            log.warning("edge.export_progress_unexpected_error", job_id=job_id, error=str(exc))
 
             await proc.wait()
 
@@ -1063,8 +1065,10 @@ class EdgeWorkerNode:
                                         "/api/v1/nodes/report-export-progress",
                                         json={"job_id": job_id, "out_time_seconds": secs, "phase": "remuxing"},
                                     )
-                            except (ValueError, Exception):
-                                pass
+                            except (ValueError, httpx.HTTPError) as exc:
+                                log.debug("edge.export_fallback_progress_report_failed", job_id=job_id, error=str(exc))
+                            except Exception as exc:
+                                log.warning("edge.export_fallback_progress_unexpected_error", job_id=job_id, error=str(exc))
                 await proc.wait()
 
             if proc.returncode != 0 or not os.path.exists(out_mp4):

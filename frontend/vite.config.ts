@@ -23,7 +23,7 @@ export default defineConfig(({ mode }) => {
   //  - same-origin API ("/") because Caddy proxies /api and /media
   //  - mock API disabled
   const apiBaseUrl = env.VITE_API_BASE_URL || (isProd ? "/" : backend);
-  const useMockApi = env.VITE_USE_MOCK_API || (isProd ? "false" : "true");
+  const useMockApi = env.VITE_USE_MOCK_API || "false";
 
   return {
     plugins: [

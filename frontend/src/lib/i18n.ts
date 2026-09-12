@@ -359,8 +359,7 @@ const dict = {
     "page.login.title": "Sign In",
     "page.login.subtitle":
       "Authenticate your account to access the StreamKeeper broadcast console.",
-    "page.login.reason":
-      "Your session has expired or is unauthorized. Please sign in again.",
+    "page.login.reason": "Your session has expired or is unauthorized. Please sign in again.",
     "page.login.missingEnv":
       "VITE_API_BASE_URL is not configured yet, so the frontend does not know where to call the backend.",
     "page.login.apiKey": "SSO Authentication",
@@ -390,7 +389,8 @@ const dict = {
     "recordings.perPageOption": "{n} / page",
     "targets.subtitlePage": "{total} targets · {live} live · page {p}/{pages}",
     "target.deletedToast": "Deleted @{username}",
-    "target.deletedToastDesc": "{sessions} sessions stopped · {recordings} recordings queued for deletion",
+    "target.deletedToastDesc":
+      "{sessions} sessions stopped · {recordings} recordings queued for deletion",
     "target.infoSubtitle": "Target details",
     "target.recentSessions": "Recent recording sessions",
     "target.noSessions": "No sessions yet.",

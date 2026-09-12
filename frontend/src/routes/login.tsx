@@ -4,7 +4,7 @@ import { Loader2, Lock, ShieldCheck, Signal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/user-menu";
 import { isApiBaseUrlConfigured } from "@/lib/api-client";
-import { isAuth0Configured, useAuth0 } from "@/lib/auth0";
+import { useAuth0 } from "@/lib/auth0";
 import { useT } from "@/lib/i18n";
 
 export const Route = createFileRoute("/login")({
@@ -17,22 +17,11 @@ export const Route = createFileRoute("/login")({
 function Login() {
   const tr = useT();
   const navigate = useNavigate();
-  const auth0Configured = isAuth0Configured();
-
-  let auth0Login: (() => Promise<void>) | null = null;
-  let auth0Loading = false;
-  let auth0Authenticated = false;
-
-  if (auth0Configured) {
-    try {
-      const auth0 = useAuth0();
-      auth0Login = () => auth0.loginWithRedirect();
-      auth0Loading = auth0.isLoading;
-      auth0Authenticated = auth0.isAuthenticated;
-    } catch {
-      // Ignore if outside provider
-    }
-  }
+  const auth0 = useAuth0();
+  const auth0Configured = auth0.isConfigured;
+  const auth0Login = auth0Configured ? () => auth0.loginWithRedirect() : null;
+  const auth0Loading = auth0.isLoading;
+  const auth0Authenticated = auth0.isAuthenticated;
 
   const params = useMemo(
     () => (typeof window === "undefined" ? null : new URLSearchParams(window.location.search)),

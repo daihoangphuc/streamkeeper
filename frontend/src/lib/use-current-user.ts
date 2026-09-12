@@ -1,7 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { useAuth0 } from "@auth0/auth0-react";
+import { useAuth0 } from "@/lib/auth0";
 import { apiRequest } from "@/lib/api-client";
-import { isAuth0Configured } from "@/lib/auth0";
 
 export const SUPER_ADMIN_EMAIL = "nguyendaihoangphuc24@gmail.com";
 
@@ -16,18 +15,8 @@ export interface UserProfile {
 }
 
 export function useCurrentUser() {
-  const auth0Configured = isAuth0Configured();
-  let auth0UserEmail: string | undefined;
-
-  try {
-    if (auth0Configured) {
-      // eslint-disable-next-line react-hooks/rules-of-hooks
-      const { user } = useAuth0();
-      auth0UserEmail = user?.email;
-    }
-  } catch {
-    // context not ready yet
-  }
+  const { user } = useAuth0();
+  const auth0UserEmail = user?.email;
 
   const query = useQuery({
     queryKey: ["current-user-profile"],
@@ -43,10 +32,7 @@ export function useCurrentUser() {
   const role = (query.data?.role || "").toLowerCase().trim();
 
   // Admin access: explicit superadmin email OR role admin/owner in database
-  const isAdmin =
-    email === SUPER_ADMIN_EMAIL.toLowerCase() ||
-    role === "admin" ||
-    role === "owner";
+  const isAdmin = email === SUPER_ADMIN_EMAIL.toLowerCase() || role === "admin" || role === "owner";
 
   return {
     ...query,

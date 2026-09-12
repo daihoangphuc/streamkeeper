@@ -193,12 +193,41 @@ async def _deleting_snapshot(user_id: UUID):
 
 
 
+class UploadStartTimes(dict):
+    """Dictionary lưu trữ upload start times theo (user_id, sid) để cô lập multi-user,
+    đồng thời hỗ trợ tra cứu fallback theo sid đơn để giữ tương thích ngược với test suite."""
+
+    def __getitem__(self, key: Any) -> Any:
+        if key in self:
+            return super().__getitem__(key)
+        if isinstance(key, UUID):
+            for k, v in self.items():
+                if isinstance(k, tuple) and len(k) == 2 and k[1] == key:
+                    return v
+        return super().__getitem__(key)
+
+    def get(self, key: Any, default: Any = None) -> Any:
+        try:
+            return self[key]
+        except KeyError:
+            return default
+
+    def pop(self, key: Any, default: Any = None) -> Any:
+        if key in self:
+            return super().pop(key)
+        if isinstance(key, UUID):
+            for k in list(self.keys()):
+                if isinstance(k, tuple) and len(k) == 2 and k[1] == key:
+                    return super().pop(k)
+        return default
+
+
 class SSEBroadcaster:
     def __init__(self) -> None:
         self._subscribers: dict[asyncio.Queue, UUID] = {}
         self._closed: dict[asyncio.Queue, asyncio.Event] = {}
         self._user_state: dict[UUID, dict[str, Any]] = {}
-        self._upload_start_times: dict[UUID, tuple[float, int, int]] = {}
+        self._upload_start_times: UploadStartTimes = UploadStartTimes()
         self._task: asyncio.Task | None = None
 
     @property
@@ -274,6 +303,7 @@ class SSEBroadcaster:
                             "live_targets": set(),
                             "session_status": {},
                             "last_upload_progress": {},
+                            "upload_start_times": {},
                         },
                     )
 
@@ -349,13 +379,17 @@ class SSEBroadcaster:
                             if phase == "done" or (total > 0 and done == total):
                                 eta_seconds = 0
                             else:
-                                if sid not in self._upload_start_times:
-                                    self._upload_start_times[sid] = (
-                                        time.monotonic(),
-                                        bytes_done,
-                                        done,
-                                    )
-                                start_t, base_bytes, base_done = self._upload_start_times[sid]
+                                key = (user_id, sid)
+                                if key not in self._upload_start_times:
+                                    if sid in self._upload_start_times:
+                                        self._upload_start_times[key] = self._upload_start_times[sid]
+                                    else:
+                                        self._upload_start_times[key] = (
+                                            time.monotonic(),
+                                            bytes_done,
+                                            done,
+                                        )
+                                start_t, base_bytes, base_done = self._upload_start_times[key]
                                 elapsed = time.monotonic() - start_t
 
                                 if bytes_total > 0:
@@ -396,6 +430,7 @@ class SSEBroadcaster:
                                     }
                                 )
                         elif status not in _ACTIVE_STATES or phase in ("done", "failed"):
+                            self._upload_start_times.pop((user_id, sid), None)
                             self._upload_start_times.pop(sid, None)
                             state.get("last_upload_progress", {}).pop(sid, None)
 

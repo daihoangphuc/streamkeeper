@@ -99,6 +99,10 @@ export function RecordingPlayer({
     const onPlaying = () => {
       setIsBuffering(false);
       setIsPlaying(true);
+      if (hls && hls.config) {
+        hls.config.maxBufferLength = 30;
+        hls.config.maxMaxBufferLength = 60;
+      }
     };
     const onSeeked = () => setIsBuffering(false);
     const onCanPlay = () => setIsBuffering(false);
@@ -117,7 +121,9 @@ export function RecordingPlayer({
         seekHintTimer = window.setTimeout(() => {
           // Ước tính segment index: mỗi segment ~10s (hls_time=10)
           const segIdx = Math.floor(video.currentTime / 10);
-          void api.post(`/api/v1/recordings/${recordingId}/seek-hint?segment=${segIdx}`).catch(() => {});
+          void api
+            .post(`/api/v1/recordings/${recordingId}/seek-hint?segment=${segIdx}`)
+            .catch(() => {});
         }, 1000); // Debounce 1s để tránh spam khi user kéo thanh tua liên tục
       }
     };
@@ -169,26 +175,29 @@ export function RecordingPlayer({
             fragLoadingRetryDelay: 300,
           });
 
-          // Khi video da phat on dinh, tang nhe buffer len 30s de chong giat neu mang yeu
-          video.addEventListener("playing", () => {
-            if (hls && hls.config) {
-              hls.config.maxBufferLength = 30;
-              hls.config.maxMaxBufferLength = 60;
-            }
-          });
           // Tu phuc hoi loi mang va media de video khong bi ngat dot ngot
           let netErrors = 0;
-          hls.on(Hls.Events.ERROR, (_evt: unknown, data: any) => {
+          type HlsErrorPayload = {
+            fatal?: boolean;
+            type?: string;
+            details?: string;
+            response?: { code?: number };
+          };
+          hls.on(Hls.Events.ERROR, (_evt: unknown, data: HlsErrorPayload) => {
             console.error("[HLS Error]", data);
             if (!data?.fatal) return;
             if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
               netErrors++;
               const status = data.response?.code;
               if (status === 403 || status === 404 || status === 500 || netErrors > 3) {
-                setError(`Lỗi tải dữ liệu video (${status || "Network"}): ${data.details ?? "Không tải được manifest hoặc segment"}`);
+                setError(
+                  `Lỗi tải dữ liệu video (${status || "Network"}): ${data.details ?? "Không tải được manifest hoặc segment"}`,
+                );
                 try {
                   hls.destroy();
-                } catch {}
+                } catch (err) {
+                  void err;
+                }
                 return;
               }
               // Thu ket noi lai va tiep tuc load segment
@@ -200,7 +209,9 @@ export function RecordingPlayer({
               setError(`Lỗi phát HLS: ${data.details ?? "unknown"}`);
               try {
                 hls.destroy();
-              } catch {}
+              } catch (err) {
+                void err;
+              }
             }
           });
           hls.loadSource(source.url);
@@ -323,7 +334,7 @@ export function RecordingPlayer({
       <div
         className={cn(
           "relative aspect-video w-full overflow-hidden bg-black flex items-center justify-center",
-          className
+          className,
         )}
         style={{ aspectRatio: "16 / 9" }}
       >
@@ -390,11 +401,23 @@ export function RecordingPlayer({
 
       <div className="flex items-center justify-between border-t border-border/40 bg-muted/20 px-3 py-1.5 text-[11px] text-muted-foreground">
         <div className="flex flex-wrap items-center gap-3 font-mono">
-          <span><kbd className="rounded border bg-muted px-1">←</kbd> <kbd className="rounded border bg-muted px-1">→</kbd> tua 5s</span>
-          <span><kbd className="rounded border bg-muted px-1">J</kbd> <kbd className="rounded border bg-muted px-1">L</kbd> tua 10s</span>
-          <span><kbd className="rounded border bg-muted px-1">Space</kbd> dừng/phát</span>
-          <span><kbd className="rounded border bg-muted px-1">F</kbd> toàn màn hình</span>
-          <span><kbd className="rounded border bg-muted px-1">M</kbd> tắt tiếng</span>
+          <span>
+            <kbd className="rounded border bg-muted px-1">←</kbd>{" "}
+            <kbd className="rounded border bg-muted px-1">→</kbd> tua 5s
+          </span>
+          <span>
+            <kbd className="rounded border bg-muted px-1">J</kbd>{" "}
+            <kbd className="rounded border bg-muted px-1">L</kbd> tua 10s
+          </span>
+          <span>
+            <kbd className="rounded border bg-muted px-1">Space</kbd> dừng/phát
+          </span>
+          <span>
+            <kbd className="rounded border bg-muted px-1">F</kbd> toàn màn hình
+          </span>
+          <span>
+            <kbd className="rounded border bg-muted px-1">M</kbd> tắt tiếng
+          </span>
         </div>
       </div>
     </div>

@@ -13,6 +13,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy import delete, exists, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -50,41 +51,14 @@ _EXPORT_TTL_SECONDS = 300
 
 # Strong reference set to prevent Python GC from reaping running background export tasks
 _ACTIVE_EXPORT_TASKS: set[asyncio.Task[Any]] = set()
+_ACTIVE_BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
 
 
-async def _has_online_edge_worker() -> bool:
-    """Kiem tra nhanh xem co Edge Worker nao dang online khong.
-
-    Dung de quyet dinh co can cho Edge claim export job hay khong.
-    Neu khong co node nao online thi bo qua hoan toan thoi gian cho,
-    tiet kiem 3-8 giay moi lan export.
-    """
-    from datetime import datetime, timedelta, timezone
-
-    from sqlalchemy import func, select
-
-    from packages.db.models import WorkerNode
-    from packages.db.session import session_scope
-
-    settings = get_settings()
-    timeout = timedelta(seconds=settings.edge_node_heartbeat_timeout_seconds)
-    threshold = datetime.now(timezone.utc) - timeout
-    try:
-        async with session_scope() as session:
-            count = (
-                await session.execute(
-                    select(func.count())
-                    .select_from(WorkerNode)
-                    .where(
-                        WorkerNode.status.in_(("online", "active")),
-                        WorkerNode.last_heartbeat_at >= threshold,
-                    )
-                )
-            ).scalar_one()
-            return count > 0
-    except Exception:
-        # Neu query loi (vi du chua co bang worker_nodes), coi nhu khong co worker
-        return False
+def _spawn_background_task(coro: Any) -> asyncio.Task[Any]:
+    task = asyncio.create_task(coro)
+    _ACTIVE_BACKGROUND_TASKS.add(task)
+    task.add_done_callback(_ACTIVE_BACKGROUND_TASKS.discard)
+    return task
 
 
 def _export_sign(recording_id: str, exp: int) -> str:
@@ -303,7 +277,7 @@ async def playback_recording(
         # tiếp theo vào cache đĩa VPS để khi phát và tua (seek) đạt độ trễ 0-10ms
         if getattr(storage, "cache_dir", None):
             from apps.api.routers._telegram_media import warm_playback_cache
-            asyncio.create_task(warm_playback_cache(storage, row.storage_key, storage.settings))
+            _spawn_background_task(warm_playback_cache(storage, row.storage_key, storage.settings))
     else:
         url = await storage.presign_download(row.storage_key)
     return {"url": url, "format": row.format}
@@ -328,7 +302,7 @@ async def seek_hint(
     if row.format != "hls" or not getattr(storage, "cache_dir", None):
         return Response(status_code=204)
     from apps.api.routers._telegram_media import warm_seek_cache
-    asyncio.create_task(warm_seek_cache(storage, row.storage_key, storage.settings, segment))
+    _spawn_background_task(warm_seek_cache(storage, row.storage_key, storage.settings, segment))
     return Response(status_code=202)
 
 
@@ -547,20 +521,18 @@ async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, fil
         out_path = os.path.join(tmp_dir, f"recording-{recording_id}.mp4")
 
         # 5. Chạy ffmpeg
-        copy_audio = True
         args = _export_ffmpeg_args_with_progress(playlist, out_path, copy_audio=True)
         proc, err = await _run_export_ffmpeg(job_id, args)
 
         # Duong lui: neu copy audio that bai (luong khong phai AAC, ADTS hong)
         # thi ma hoa lai dung mot lan. Cham hon nhung con hon khong co file.
-        if (proc.returncode != 0 or not os.path.isfile(out_path)) and copy_audio:
+        if proc.returncode != 0 or not os.path.isfile(out_path):
             log.warning(
                 "export.copy_audio_failed",
                 recording_id=str(recording_id),
                 returncode=proc.returncode,
                 stderr=err.decode("utf-8", "replace")[-800:],
             )
-            copy_audio = False
             try:
                 if os.path.exists(out_path):
                     os.remove(out_path)

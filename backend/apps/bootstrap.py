@@ -138,7 +138,7 @@ async def purge_recordings() -> None:
 
 
 async def reset_all() -> None:
-    """Reset toàn bộ dữ liệu về như mới: xóa recordings, telegram objects, targets, nodes.
+    """Reset toàn bộ dữ liệu về như mới: xóa recordings, telegram objects, targets, nodes, webhooks.
     Chỉ giữ lại users (API key) và platforms."""
     async with engine.begin() as conn:
         await conn.execute(sqlalchemy.text("DELETE FROM recording_files;"))

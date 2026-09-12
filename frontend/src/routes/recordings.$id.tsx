@@ -46,7 +46,8 @@ function RecordingDetail() {
   const state = useRepoQuery<Bundle>(qk.recordingBundle(id), async () => {
     // Kiểm tra xem playback URL đã được prefetch từ trang listing chưa (hover cache)
     const qc = getGlobalQueryClient();
-    const cachedPlayback = qc?.getQueryData<{ url: string; format?: string }>(qk.playback(id)) ?? null;
+    const cachedPlayback =
+      qc?.getQueryData<{ url: string; format?: string }>(qk.playback(id)) ?? null;
 
     // Tải recording + playback URL SONG SONG (YouTube-style: không đợi page render xong)
     // Nếu đã có cached playback → bỏ qua API call, tiết kiệm 1 round-trip
@@ -152,19 +153,34 @@ function RecordingDetail() {
   useEffect(() => {
     if (!jobId || (jobState !== "queued" && jobState !== "running")) return;
     let cancelled = false;
+    let failCount = 0;
     const timer = window.setInterval(() => {
       void (async () => {
         try {
           const next = await recordingsRepository.getExportJob(jobId);
           if (cancelled) return;
+          failCount = 0;
           setExportJob(next);
           if (next.state === "done") finishExport(next);
           else if (next.state === "failed")
             toast.error("Export thất bại", {
               description: next.error ?? "ffmpeg không tạo được file MP4.",
             });
-        } catch {
-          // Loi tam thoi: giu nguyen trang thai, lan poll sau thu lai.
+        } catch (err: unknown) {
+          if (cancelled) return;
+          failCount++;
+          const status = (err as { status?: number })?.status;
+          if (status === 404 || failCount > 8) {
+            window.clearInterval(timer);
+            setExportJob((prev) =>
+              prev
+                ? { ...prev, state: "failed", error: "Job không tồn tại hoặc đã hết hạn." }
+                : null,
+            );
+            toast.error("Không thể theo dõi tiến trình xuất file", {
+              description: "Job export không tồn tại hoặc đã hết hạn trên máy chủ.",
+            });
+          }
         }
       })();
     }, 1500);

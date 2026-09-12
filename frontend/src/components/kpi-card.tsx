@@ -10,14 +10,7 @@ export interface KpiCardProps {
   className?: string;
 }
 
-export function KpiCard({
-  icon,
-  label,
-  value,
-  note,
-  accent = "signal",
-  className,
-}: KpiCardProps) {
+export function KpiCard({ icon, label, value, note, accent = "signal", className }: KpiCardProps) {
   const accentMap = {
     live: "text-live bg-live/10",
     record: "text-record bg-record/10",
@@ -54,4 +47,3 @@ export function KpiCard({
     </div>
   );
 }
-

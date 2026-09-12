@@ -1,6 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useState } from "react";
-import { ShieldCheck, Loader2, CheckCircle2, AlertTriangle, PlugZap, User, Server } from "lucide-react";
+import {
+  ShieldCheck,
+  Loader2,
+  CheckCircle2,
+  AlertTriangle,
+  PlugZap,
+  User,
+  Server,
+} from "lucide-react";
 import { Topbar } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
 import { describeApiError, getApiBaseUrl, isApiBaseUrlConfigured } from "@/lib/api-client";
@@ -99,7 +107,8 @@ function AdminAccountPanel() {
       <p className="text-sm text-muted-foreground">
         Hệ thống StreamKeeper hiện được bảo vệ toàn diện bằng cơ chế{" "}
         <span className="font-semibold text-foreground">Auth0 OpenID Connect & PKCE</span>. Toàn bộ
-        phiên làm việc được quản lý tự động, an toàn và phân quyền theo mô hình Role-Based Access Control (RBAC).
+        phiên làm việc được quản lý tự động, an toàn và phân quyền theo mô hình Role-Based Access
+        Control (RBAC).
       </p>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
@@ -126,7 +135,9 @@ function AdminAccountPanel() {
 
       <div className="rounded-md border border-border/80 bg-surface-2/20 p-3 text-xs text-muted-foreground flex items-center justify-between">
         <span>Phương thức lưu trữ Token:</span>
-        <span className="font-mono font-medium text-foreground">In-Memory Token Cache (XSS-Safe)</span>
+        <span className="font-mono font-medium text-foreground">
+          In-Memory Token Cache (XSS-Safe)
+        </span>
       </div>
     </div>
   );
@@ -185,7 +196,9 @@ function BackendDiagnosticsPanel() {
           <span
             className={`truncate font-mono text-sm ${configured ? "text-foreground" : "text-destructive"}`}
           >
-            {configured ? baseUrl || "(cùng domain / reverse proxy)" : "VITE_API_BASE_URL chưa được khai báo"}
+            {configured
+              ? baseUrl || "(cùng domain / reverse proxy)"
+              : "VITE_API_BASE_URL chưa được khai báo"}
           </span>
         </div>
       </div>
