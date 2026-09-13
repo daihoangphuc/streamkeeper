@@ -1,0 +1,291 @@
+"""Video playback fixes: Range support on cold segments, seek-hint time -> segment
+resolution, manifest VOD fast-path (skip session DB check), and the bounded
+on-the-fly manifest synthesis."""
+import os
+import tempfile
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from fastapi import Request
+from fastapi.responses import FileResponse, Response, StreamingResponse
+
+from apps.api.routers._telegram_media import (
+    segment_index_for_time,
+    serve_media_telegram,
+)
+from packages.core.settings import Settings
+from packages.db.models import Base, TelegramObject
+from packages.db.session import engine, session_scope
+from packages.storage.telegram import TelegramStorage
+
+
+def _settings(tmpdir: str) -> Settings:
+    return Settings(
+        telegram_bot_token="123456:ABC-DEF",
+        telegram_chat_id="-1001234567890",
+        telegram_api_base="https://api.telegram.org",
+        telegram_cache_dir=tmpdir,
+        secret_key="some_test_secret_key_that_is_long_enough_to_pass_validation",
+    )
+
+
+def _range_request(header_value: str) -> Request:
+    return Request(
+        scope={
+            "type": "http",
+            "method": "GET",
+            "headers": [(b"range", header_value.encode())],
+            "query_string": b"",
+        }
+    )
+
+
+async def _seed_object(**kwargs) -> None:
+    async with session_scope() as session:
+        session.add(TelegramObject(**kwargs))
+
+
+@pytest.mark.asyncio
+async def test_serve_media_telegram_range_materializes_uncached_segment():
+    """Cold segment + Range header: materialize into disk cache, serve FileResponse
+    (Starlette answers 206) instead of a Range-ignoring StreamingResponse."""
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    payload = b"0123456789" * 200
+    with tempfile.TemporaryDirectory() as tmpdir:
+        store = TelegramStorage(_settings(tmpdir))
+        await store.ensure_bucket()
+
+        key = "twitch/foo/sess1/seg_00042.ts"
+        # Path stored in the DB points nowhere on disk -> the only way to serve it
+        # is streaming from "Telegram" (stubbed below).
+        remote_path = "/nonexistent/bot-api/documents/file_42.ts"
+        await _seed_object(
+            storage_key=key,
+            file_id="tg_file_id_42",
+            state="uploaded",
+            size_bytes=len(payload),
+            content_type="video/mp2t",
+            file_path_cache=remote_path,
+            file_path_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        )
+
+        async def fake_stream(file_path, chunk_size=256 * 1024):
+            assert file_path == remote_path
+            yield payload
+
+        store.client.stream_file = fake_stream
+
+        response = await serve_media_telegram(
+            store, key, "123", "sig", dl=0, p=1, request=_range_request("bytes=0-99")
+        )
+
+        assert isinstance(response, FileResponse)
+        assert response.headers.get("Accept-Ranges") == "bytes"
+        cache_path = store._get_cache_path(key)
+        assert os.path.exists(cache_path)
+        with open(cache_path, "rb") as fh:
+            assert fh.read() == payload
+
+        # A second Range request must now be served straight from the cache file.
+        response2 = await serve_media_telegram(
+            store, key, "123", "sig", dl=0, p=1, request=_range_request("bytes=100-199")
+        )
+        assert isinstance(response2, FileResponse)
+        assert response2.path == cache_path
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_serve_media_telegram_cold_segment_without_range_still_streams():
+    """No Range header -> keep the streaming tee-to-cache behaviour."""
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    payload = b"abcdef" * 50
+    with tempfile.TemporaryDirectory() as tmpdir:
+        store = TelegramStorage(_settings(tmpdir))
+        await store.ensure_bucket()
+
+        key = "twitch/foo/sess1/seg_00000.ts"
+        await _seed_object(
+            storage_key=key,
+            file_id="tg_file_id_0",
+            state="uploaded",
+            size_bytes=len(payload),
+            content_type="video/mp2t",
+            file_path_cache="/nonexistent/bot-api/documents/file_0.ts",
+            file_path_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        )
+
+        async def fake_stream(file_path, chunk_size=256 * 1024):
+            yield payload
+
+        store.client.stream_file = fake_stream
+
+        response = await serve_media_telegram(store, key, "123", "sig", dl=0, p=1)
+        assert isinstance(response, StreamingResponse)
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_segment_index_for_time_accumulates_extinf():
+    """time_seconds -> segment index via real #EXTINF durations, not a fixed guess."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        store = TelegramStorage(_settings(tmpdir))
+        await store.ensure_bucket()
+
+        key = "sess1/index.m3u8"
+        cache_path = store._get_cache_path(key)
+        os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+        body = (
+            "#EXTM3U\n"
+            "#EXT-X-TARGETDURATION:10\n"
+            "#EXTINF:10.0,\nseg_00000.ts\n"
+            "#EXTINF:10.0,\nseg_00001.ts\n"
+            "#EXTINF:10.0,\nseg_00002.ts\n"
+            "#EXT-X-ENDLIST\n"
+        )
+        with open(cache_path, "w", encoding="utf-8") as fh:
+            fh.write(body)
+
+        assert await segment_index_for_time(store, key, store.settings, 0.0) == 0
+        assert await segment_index_for_time(store, key, store.settings, 9.9) == 0
+        assert await segment_index_for_time(store, key, store.settings, 10.0) == 1
+        assert await segment_index_for_time(store, key, store.settings, 25.0) == 2
+        # Beyond the end of the playlist -> clamp to the last segment.
+        assert await segment_index_for_time(store, key, store.settings, 999.0) == 2
+
+
+@pytest.mark.asyncio
+async def test_serve_media_telegram_manifest_with_endlist_skips_session_db_check(monkeypatch):
+    """A finished (ENDLIST-bearing) manifest must not hit the session DB at all."""
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        store = TelegramStorage(_settings(tmpdir))
+        await store.ensure_bucket()
+
+        key = "sess1/index.m3u8"
+        cache_path = store._get_cache_path(key)
+        os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+        with open(cache_path, "w", encoding="utf-8") as fh:
+            fh.write("#EXTM3U\n#EXTINF:10.0,\nseg_00000.ts\n#EXT-X-ENDLIST\n")
+
+        calls = {"n": 0}
+
+        async def spy(_key: str) -> bool:
+            calls["n"] += 1
+            return False
+
+        monkeypatch.setattr(_session_still_recording_module(), "_session_still_recording", spy)
+
+        response = await serve_media_telegram(store, key, "77", "sig", dl=0, p=1)
+
+        assert calls["n"] == 0
+        assert isinstance(response, Response)
+        assert "seg_00000.ts?exp=77&sig=sig&p=1" in response.body.decode("utf-8")
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_serve_media_telegram_manifest_without_endlist_still_checks_session(monkeypatch):
+    """Missing ENDLIST (still-open live playlist) keeps the session-status check."""
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        store = TelegramStorage(_settings(tmpdir))
+        await store.ensure_bucket()
+
+        key = "sess1/index.m3u8"
+        cache_path = store._get_cache_path(key)
+        os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+        with open(cache_path, "w", encoding="utf-8") as fh:
+            fh.write("#EXTM3U\n#EXTINF:10.0,\nseg_00000.ts\n")
+
+        calls = {"n": 0}
+
+        async def spy(_key: str) -> bool:
+            calls["n"] += 1
+            return True  # still recording -> must NOT append ENDLIST
+
+        monkeypatch.setattr(_session_still_recording_module(), "_session_still_recording", spy)
+
+        response = await serve_media_telegram(store, key, "77", "sig", dl=0, p=1)
+
+        assert calls["n"] == 1
+        assert "#EXT-X-ENDLIST" not in response.body.decode("utf-8")
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+
+
+def _session_still_recording_module():
+    from apps.api.routers import _telegram_media as module
+
+    return module
+
+
+@pytest.mark.asyncio
+async def test_serve_media_telegram_manifest_fallback_filters_non_segments():
+    """On-the-fly synthesis only reads seg_% rows in SQL: thumbnails and other
+    objects in the same session prefix never leak into the playlist, and split
+    parts (seg_NNNNN_pNN.ts) stay in order after their parent."""
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        store = TelegramStorage(_settings(tmpdir))
+        await store.ensure_bucket()
+
+        prefix = "b4a70be5-82dc-47b4-920d-25b6d49a5417"
+        for name in (
+            "seg_00000.ts",
+            "seg_00001.ts",
+            "seg_00001_p00.ts",
+            "seg_00001_p01.ts",
+            "seg_00002.ts",
+        ):
+            await _seed_object(
+                storage_key=f"{prefix}/{name}",
+                file_id=f"tg_file_id_{name}",
+                state="uploaded",
+                content_type="video/mp2t",
+            )
+        await _seed_object(
+            storage_key=f"{prefix}/thumb.jpg",
+            file_id="tg_file_id_thumb",
+            state="uploaded",
+            content_type="image/jpeg",
+        )
+
+        key = f"{prefix}/index.m3u8"
+        response = await serve_media_telegram(store, key, "999999", "val_sig", dl=0, p=1)
+
+        body = response.body.decode("utf-8")
+        assert "#EXTM3U" in body
+        assert "#EXT-X-PLAYLIST-TYPE:VOD" in body
+        assert "#EXT-X-ENDLIST" in body
+        assert "thumb.jpg" not in body
+        order = [
+            ln.split("?")[0] for ln in body.splitlines() if ln and not ln.startswith("#")
+        ]
+        assert order == [
+            "seg_00000.ts",
+            "seg_00001.ts",
+            "seg_00001_p00.ts",
+            "seg_00001_p01.ts",
+            "seg_00002.ts",
+        ]
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)

@@ -160,9 +160,12 @@ class Settings(BaseSettings):
     #   "mkv" -- legacy single-Matroska-per-part path, kept purely as an instant
     #     rollback lever (flip the env var, redeploy, done).
     recording_format: str = "hls"
-    # 20s segment giup giam 50% so luong file/tin nhan Telegram so voi 10s,
-    # triet tieu nguy co bi Flood Wait 429 tren kenh luu tru khi chay nhieu stream.
-    hls_segment_seconds: int = 20
+    # 10s segment: khoang thoi gian khoi phat va do min khi tua phu thuoc do dai
+    # segment (1 segment = 1 buoc tai cua player). Upload di qua telegram-bot-api
+    # local nen khong dinh flood-limit cua api.telegram.org; ceiling 18MB/segment
+    # o 10s tuong duong ~14.4 Mbps — du da so voi bitrate nguon TikTok. Chi ap
+    # dung cho ban ghi MOI; ban ghi cu dai hon van phat binh thuong.
+    hls_segment_seconds: int = 10
 
     # --- Streaming upload: cat dinh dung luong scratch ---------------------
     # Truoc day toan bo stream nam tren dia cho den khi live tat moi upload:

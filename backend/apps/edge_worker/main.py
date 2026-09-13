@@ -59,17 +59,16 @@ HEARTBEAT_INTERVAL = int(os.environ.get("HEARTBEAT_INTERVAL", "10"))
 CLAIM_POLL_INTERVAL = float(os.environ.get("CLAIM_POLL_INTERVAL", "1.5"))
 
 
-# Do dai segment HLS ghi tren edge node (giay, khep 2-30). Truoc day cung 3
-# giay: mot stream 2h tao ra ~2400 segment = ~2400 tin Telegram thay vi ~360
-# voi segment 20s, trong khi archive playback tu Telegram khong huong loi ich
-# nao tu segment nho. Mac dinh 20 giong backend master; cung ten bien
-# HLS_SEGMENT_SECONDS de cau hinh dong nhat giua master va edge.
+# Do dai segment HLS ghi tren edge node (giay, khep 2-30). 10s de player khoi
+# phat nhanh va tua muot (1 segment = 1 buoc tai); upload di qua telegram-bot-api
+# local nen khong dinh flood-limit. Mac dinh 10 giong backend master; cung ten
+# bien HLS_SEGMENT_SECONDS de cau hinh dong nhat giua master va edge.
 def _edge_hls_segment_seconds() -> int:
     raw = os.environ.get("HLS_SEGMENT_SECONDS", "").strip()
     try:
         val = int(raw)
     except ValueError:
-        return 20
+        return 10
     return max(2, min(30, val))
 
 

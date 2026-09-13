@@ -39,7 +39,10 @@ export function RecordingPlayer({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [isBuffering, setIsBuffering] = useState(false);
-  const [isPlaying, setIsPlaying] = useState(false);
+  // true ngay sau lần phát ĐẦU TIÊN và giữ nguyên: overlay play giữa màn hình
+  // chỉ tồn tại trước lần phát đầu (sau đó native controls đảm nhiệm play/pause),
+  // nhờ đó không bao giờ có 2 nút play cùng lúc ở bất kỳ trạng thái nào.
+  const [hasStarted, setHasStarted] = useState(false);
 
   // B1: xin URL phat. Thumbnail xin SONG SONG (khong doi playback) de man
   // hinh co hinh anh ngay, thay vi den thui trong khi cho manifest + segment
@@ -50,6 +53,7 @@ export function RecordingPlayer({
     setError(null);
     setSource(null);
     setPosterUrl(null);
+    setHasStarted(false);
 
     void (async () => {
       void recordingsRepository
@@ -96,20 +100,13 @@ export function RecordingPlayer({
     const isHls = source.format === "hls" || source.url.includes(".m3u8");
 
     const onWaiting = () => setIsBuffering(true);
-    const onPlaying = () => {
-      setIsBuffering(false);
-      setIsPlaying(true);
-      if (hls && hls.config) {
-        hls.config.maxBufferLength = 30;
-        hls.config.maxMaxBufferLength = 60;
-      }
-    };
+    const onPlay = () => setHasStarted(true);
+    // hls.config KHÔNG được ghi đè tại đây: nó là bản copy chốt lúc new Hls(...)
+    // nên mọi mutation sau đó là vô hiệu (dead code đã bị xoá).
+    const onPlaying = () => setIsBuffering(false);
     const onSeeked = () => setIsBuffering(false);
     const onCanPlay = () => setIsBuffering(false);
-    const onPause = () => {
-      setIsBuffering(false);
-      setIsPlaying(false);
-    };
+    const onPause = () => setIsBuffering(false);
 
     // YouTube-style seek-ahead prefetch: khi user tua, gửi hint đến backend
     // để chủ động tải trước segment xung quanh vị trí seek vào cache đĩa.
@@ -119,10 +116,12 @@ export function RecordingPlayer({
       if (isHls && video.currentTime > 0) {
         if (seekHintTimer) window.clearTimeout(seekHintTimer);
         seekHintTimer = window.setTimeout(() => {
-          // Ước tính segment index: mỗi segment ~10s (hls_time=10)
-          const segIdx = Math.floor(video.currentTime / 10);
+          // Gửi GIÂY trên timeline, BE tự tra segment chứa giây đó từ manifest
+          // (độ dài segment 10s/20s/30s tuỳ bản ghi — FE không tự đoán nữa).
           void api
-            .post(`/api/v1/recordings/${recordingId}/seek-hint?segment=${segIdx}`)
+            .post(
+              `/api/v1/recordings/${recordingId}/seek-hint?time_seconds=${video.currentTime.toFixed(2)}`,
+            )
             .catch(() => {});
         }, 1000); // Debounce 1s để tránh spam khi user kéo thanh tua liên tục
       }
@@ -130,6 +129,7 @@ export function RecordingPlayer({
 
     video.addEventListener("waiting", onWaiting);
     video.addEventListener("seeking", onSeeking);
+    video.addEventListener("play", onPlay);
     video.addEventListener("playing", onPlaying);
     video.addEventListener("seeked", onSeeked);
     video.addEventListener("canplay", onCanPlay);
@@ -156,8 +156,9 @@ export function RecordingPlayer({
             lowLatencyMode: false,
             // Cho phep demux tung phan ngay khi chunk 64KB dang truyen ve -> co frame phat ngay!
             progressive: true,
-            // Giu 20 phut buffer da xem trong RAM: tua nguoc la phat tuc thi 0ms
-            backBufferLength: 1200,
+            // Giu ~2 phut buffer da xem trong RAM: tua nguoc gan day van phat tuc thi,
+            // ma khong ngam 20 phut video da xem trong bo nho may nguoi dung.
+            backBufferLength: 120,
             // YouTube-style Adaptive Buffer Pacing:
             // Khong tai o at 2-5 phut buffer lam nghen bang thong va gay lag khi mo/tua.
             // Ban dau chi dem 15s (1-2 segment) de tap trung 100% toc do tai frame phat NGAY!
@@ -227,6 +228,7 @@ export function RecordingPlayer({
       if (seekHintTimer) window.clearTimeout(seekHintTimer);
       video.removeEventListener("waiting", onWaiting);
       video.removeEventListener("seeking", onSeeking);
+      video.removeEventListener("play", onPlay);
       video.removeEventListener("playing", onPlaying);
       video.removeEventListener("seeked", onSeeked);
       video.removeEventListener("canplay", onCanPlay);
@@ -340,15 +342,17 @@ export function RecordingPlayer({
       >
         <video
           ref={videoRef}
-          controls
+          // Trước lần phát đầu: ẩn native controls để chỉ có overlay play duy nhất.
+          // Sau khi đã phát: native controls đảm nhiệm play/pause/tua (không overlay).
+          controls={hasStarted || undefined}
           playsInline
           preload="auto"
           poster={poster ?? posterUrl ?? undefined}
           className="h-full w-full max-h-full max-w-full object-contain bg-black m-auto block"
         />
 
-        {/* Nút Play to nổi bật ở giữa màn hình khi video đang tạm dừng */}
-        {!isPlaying && !loading && !error ? (
+        {/* Nút Play to nổi bật ở giữa — CHỈ trước lần phát đầu tiên */}
+        {!hasStarted && !loading && !error ? (
           <button
             type="button"
             onClick={togglePlay}

@@ -287,20 +287,34 @@ async def playback_recording(
 async def seek_hint(
     recording_id: UUID,
     request: Request,
-    segment: int = Query(..., ge=0, description="Target segment index"),
+    segment: int | None = Query(None, ge=0, description="Target segment index (legacy clients)"),
+    time_seconds: float | None = Query(None, ge=0, description="Timeline position the player seeked to"),
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
     """YouTube-style seek-ahead prefetch hint.
 
-    Khi user tua video đến vị trí mới, frontend gửi hint về segment index
-    để backend chủ động tải trước các segment xung quanh vào cache đĩa.
-    Nhờ đó, khi hls.js thực sự request segment, dữ liệu đã sẵn sàng trên SSD.
+    Khi user tua video đến vị trí mới, frontend gửi vị trí GIÂY trên timeline
+    (`time_seconds`) -- backend tự tra segment chứa giây đó bằng cách cộng dồn
+    #EXTINF của manifest thật, đúng với mọi độ dài segment (10s/20s/30s tuỳ bản
+    ghi). `segment` (index) vẫn được nhận để tương thích client cũ. Backend chủ
+    động tải trước các segment xung quanh vào cache đĩa; nhờ đó khi hls.js thực
+    sự request segment, dữ liệu đã sẵn sàng trên SSD.
     """
     row = await _owned_recording(session, user, recording_id, request.state.lang)
     storage = get_storage()
     if row.format != "hls" or not getattr(storage, "cache_dir", None):
         return Response(status_code=204)
+    if time_seconds is None and segment is None:
+        raise HTTPException(status_code=422, detail="time_seconds or segment is required")
+    if time_seconds is not None:
+        from apps.api.routers._telegram_media import segment_index_for_time
+        resolved = await segment_index_for_time(
+            storage, row.storage_key, storage.settings, time_seconds
+        )
+        if resolved is None:
+            return Response(status_code=204)
+        segment = resolved
     from apps.api.routers._telegram_media import warm_seek_cache
     _spawn_background_task(warm_seek_cache(storage, row.storage_key, storage.settings, segment))
     return Response(status_code=202)

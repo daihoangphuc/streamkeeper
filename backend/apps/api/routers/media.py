@@ -14,7 +14,7 @@ import hmac
 import os
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 
 from packages.core.logging import get_logger
@@ -119,6 +119,7 @@ async def media_auth(
 
 @router.get("/{key:path}", include_in_schema=False)
 async def serve_media(
+    request: Request,
     key: str,
     exp: str | None = Query(None),
     sig: str | None = Query(None),
@@ -140,7 +141,7 @@ async def serve_media(
         # the database and each segment is streamed through from Telegram, with a
         # bounded LRU disk cache in front of it.
         from apps.api.routers._telegram_media import serve_media_telegram
-        return await serve_media_telegram(store, clean_key, exp or "", sig or "", dl, p)
+        return await serve_media_telegram(store, clean_key, exp or "", sig or "", dl, p, request)
 
     try:
         path = store.resolve(clean_key)
