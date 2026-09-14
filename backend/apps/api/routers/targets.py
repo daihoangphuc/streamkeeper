@@ -353,6 +353,23 @@ async def _enrich_profile(session: AsyncSession, target: Target, platform_row: P
         return False
 
 
+async def _enrich_missing_targets_bg(target_ids: list[UUID]) -> None:
+    """Chay ngam de nap avatar va display_name cho cac target cu chua co avatar."""
+    from packages.db.session import session_scope
+    try:
+        async with session_scope() as session:
+            for tid in target_ids:
+                target = await session.get(Target, tid)
+                if target and not target.avatar_url:
+                    platform_row = await session.get(Platform, target.platform_id)
+                    if platform_row:
+                        changed = await _enrich_profile(session, target, platform_row)
+                        if changed:
+                            await session.commit()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("targets.bg_enrich_failed", err=str(exc))
+
+
 @router.post("", response_model=TargetOut, status_code=201)
 async def create_target(
     body: TargetCreate,
@@ -467,6 +484,12 @@ async def list_targets(
         )
     rows = (await session.execute(stmt)).all()
     live_ids = await _live_target_ids(session)
+
+    # Neu co target cu chua co avatar, kich hoat enrich ngam de cap nhat cho lan xem sau
+    missing_ids = [t.id for t, _ in rows if not t.avatar_url][:3]
+    if missing_ids:
+        asyncio.create_task(_enrich_missing_targets_bg(missing_ids))
+
     return [
         TargetOut.from_model(t, t.platform.code, t.id in live_ids, user_target=ut)
         for t, ut in rows

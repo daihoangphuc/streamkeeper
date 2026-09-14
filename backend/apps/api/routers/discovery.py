@@ -23,7 +23,7 @@ import importlib
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import get_current_user
@@ -165,7 +165,7 @@ async def _confirm_live(adapter, suggestions: list, limit: int) -> None:
                         room_id=item.room_id,
                     )
                 ),
-                timeout=0.8,
+                timeout=2.5,
             )
             item.is_live = bool(status.is_live)
             if status.room_id:
@@ -312,15 +312,30 @@ async def search_profiles(
         if _inflight.get(key) is task and task.done():
             _inflight.pop(key, None)
 
-    # Combine DB results and adapter results
-    seen_usernames: set[str] = set()
-    combined_results: list[ProfileSuggestionOut] = []
+    # Combine DB results and adapter results with smart merging
+    combined_map: dict[str, ProfileSuggestionOut] = {}
 
-    for item in db_results + adapter_results:
+    # Ưu tiên adapter_results trước (chứa avatar, follower_count, room_id thật từ nguồn)
+    for item in adapter_results:
+        combined_map[item.username.lower()] = item
+
+    # Sau đó merge với db_results (các target đã có trong watchlist)
+    for item in db_results:
         u_lower = item.username.lower()
-        if u_lower not in seen_usernames:
-            seen_usernames.add(u_lower)
-            combined_results.append(item)
+        if u_lower in combined_map:
+            existing = combined_map[u_lower]
+            # Nếu adapter thiếu avatar/display_name mà DB có thì lấy từ DB
+            if not existing.avatar_url and item.avatar_url:
+                existing.avatar_url = item.avatar_url
+            if not existing.display_name and item.display_name:
+                existing.display_name = item.display_name
+            # Giữ trạng thái live nếu DB đã xác nhận
+            if item.is_live:
+                existing.is_live = True
+        else:
+            combined_map[u_lower] = item
+
+    combined_results = list(combined_map.values())
 
     # Sắp xếp ưu tiên kết quả giống nhất:
     # 1. Đang phát sóng trực tiếp (is_live)
@@ -338,6 +353,31 @@ async def search_profiles(
         )
     )
     final_results = combined_results[:max_results]
+
+    # Nếu bất kỳ item nào trong final_results thiếu avatar (ví dụ do chỉ có từ DB hoặc preview keywords),
+    # thực hiện xác nhận live & nạp avatar nhanh qua adapter
+    if final_results and any(not r.avatar_url for r in final_results[:5]):
+        await _confirm_live(adapter, final_results, min(len(final_results), 5))
+
+    # Tự động đồng bộ avatar_url / display_name mới vào database cho các target đã có sẵn nhưng đang thiếu avatar
+    try:
+        updated_any = False
+        for r in final_results:
+            if r.avatar_url:
+                res = await session.execute(
+                    update(Target)
+                    .where(
+                        Target.external_username == r.username,
+                        Target.avatar_url.is_(None),
+                    )
+                    .values(avatar_url=r.avatar_url, display_name=r.display_name)
+                )
+                if res.rowcount:
+                    updated_any = True
+        if updated_any:
+            await session.commit()
+    except Exception as exc:  # noqa: BLE001 - không để đồng bộ DB làm ảnh hưởng trả kết quả
+        log.warning("discovery.auto_sync_avatar_failed", err=str(exc))
 
     if (search_ok or db_results) and final_results:
         _cache_put(key, final_results)

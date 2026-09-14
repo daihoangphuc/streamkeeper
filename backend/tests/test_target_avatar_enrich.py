@@ -144,3 +144,100 @@ async def test_tiktok_profile_search_uses_worker_resolver() -> None:
     assert res.is_live is True
     assert res.room_id == '7123456789012345678'
     mock_client.resolve_via_worker.assert_awaited_once_with('superstar', timeout=3.0)
+
+
+@pytest.mark.asyncio
+async def test_poller_flush_checks_persists_avatar_and_display_name() -> None:
+    """Poller loop automatically persists avatar_url & display_name into DB for existing targets."""
+    from apps.poller.main import _flush_checks
+    await _setup_db()
+    platform_code, _ = await _seed()
+
+    username = f"creator_{uuid4().hex[:6]}"
+    async with session_scope() as session:
+        plat = (await session.execute(select(Platform).where(Platform.code == platform_code))).scalar_one()
+        target = Target(
+            platform_id=plat.id,
+            external_username=username,
+            status="active",
+            avatar_url=None,  # Previously missing avatar
+            display_name=None,
+        )
+        session.add(target)
+        await session.commit()
+        target_id = target.id
+
+    # Simulate poller check returning avatar & display name
+    avatar = "https://cdn.example.com/poller_avatar.jpg"
+    display = "Poller Discovered Name"
+    await _flush_checks([(target_id, True, avatar, display)])
+
+    # Verify DB now has updated avatar and display name
+    async with session_scope() as session:
+        updated = await session.get(Target, target_id)
+        assert updated is not None
+        assert updated.is_live is True
+        assert updated.avatar_url == avatar
+        assert updated.display_name == display
+
+
+@pytest.mark.asyncio
+async def test_discovery_search_syncs_avatar_to_existing_target() -> None:
+    """Discovery search results merge adapter avatar and automatically sync it to DB for target with missing avatar."""
+    await _setup_db()
+    platform_code, user_id = await _seed()
+    username = f"charlie_{uuid4().hex[:6]}"
+
+    # Seed an existing target with NO avatar in DB
+    async with session_scope() as session:
+        plat = (await session.execute(select(Platform).where(Platform.code == platform_code))).scalar_one()
+        target = Target(
+            platform_id=plat.id,
+            external_username=username,
+            status="active",
+            avatar_url=None,
+            display_name=None,
+        )
+        session.add(target)
+        await session.commit()
+        target_id = target.id
+
+    avatar = "https://cdn.example.com/charlie_avatar.jpg"
+    display = "Charlie In Discovery"
+
+    # Search via discovery router
+    async with session_scope() as session:
+        user = await _user(session, user_id)
+        # Mock adapter to return adapter result with avatar
+        with patch("apps.api.routers.discovery.get_adapter") as mock_get_adapter:
+            mock_adapter = MagicMock()
+            mock_adapter.search_profiles = AsyncMock(
+                return_value=[
+                    ProfileSuggestion(
+                        platform_code=platform_code,
+                        username=username,
+                        display_name=display,
+                        avatar_url=avatar,
+                        is_live=True,
+                    )
+                ]
+            )
+            mock_get_adapter.return_value = mock_adapter
+
+            res = await discovery.search_profiles(
+                DummyRequest(), username, platform_code, 10, session, user
+            )
+
+    # Result should include avatar
+    assert len(res.results) > 0
+    matched = next((r for r in res.results if r.username == username), None)
+    assert matched is not None
+    assert matched.avatar_url == avatar
+
+    # And DB row should now be automatically updated with the avatar
+    async with session_scope() as session:
+        updated = await session.get(Target, target_id)
+        assert updated is not None
+        assert updated.avatar_url == avatar
+        assert updated.display_name == display
+

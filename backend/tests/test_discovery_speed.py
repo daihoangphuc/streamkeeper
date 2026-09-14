@@ -236,5 +236,5 @@ async def test_live_status_fast_prefers_worker_resolver() -> None:
     assert status.is_live is True
     assert status.room_id == "999888"
     assert status.display_name == "Edge Live Star"
-    client.resolve_via_worker.assert_awaited_once_with("worker_star", timeout=1.5)
+    client.resolve_via_worker.assert_awaited_once_with("worker_star", timeout=2.5)
     client.get_json_once.assert_not_called()

@@ -51,45 +51,36 @@ async def build_registry() -> AdapterRegistry:
     return AdapterRegistry.from_rows([(r[0], r[1]) for r in rows])
 
 
-async def _flush_checks(results: list[tuple[object, bool]]) -> None:
+async def _flush_checks(results: list[tuple[object, bool, str | None, str | None]]) -> None:
     """Ghi ket qua check cua CA CHU KY trong mot transaction duy nhat.
-
-    Truoc day moi target mo mot session_scope rieng, tuc moi target la mot
-    BEGIN/COMMIT + mot fsync WAL. Voi 9 target o nhip 10s do la ~78.000
-    transaction/ngay chi de cap nhat mot cot timestamp. Gom lai con 2 UPDATE cho
-    ca chu ky (mot cho nhom live, mot cho nhom offline).
 
     Khi check thanh cong (du live hay offline), neu target truoc do bi loi tam
     thoi (status == 'error') thi tu dong hoi sinh (self-heal) ve 'active'.
+    Dong thoi tu dong bo sung avatar_url va display_name neu adapter tra ve
+    (dac biet giup cap nhat avatar cho cac target da ton tai tu truoc).
     """
     if not results:
         return
-    live_ids = [tid for tid, is_live in results if is_live]
-    offline_ids = [tid for tid, is_live in results if not is_live]
     now = _now()
     async with session_scope() as session:
-        if offline_ids:
+        for tid, is_live, avatar_url, display_name in results:
+            values: dict[str, Any] = {
+                "is_live": is_live,
+                "last_checked_at": now,
+                "consecutive_failures": 0,
+                "status": case((Target.status == "error", "active"), else_=Target.status),
+            }
+            if is_live:
+                values["last_live_at"] = now
+            if avatar_url:
+                values["avatar_url"] = avatar_url
+            if display_name:
+                values["display_name"] = display_name
+
             await session.execute(
                 update(Target)
-                .where(Target.id.in_(offline_ids))
-                .values(
-                    is_live=False,
-                    last_checked_at=now,
-                    consecutive_failures=0,
-                    status=case((Target.status == "error", "active"), else_=Target.status),
-                )
-            )
-        if live_ids:
-            await session.execute(
-                update(Target)
-                .where(Target.id.in_(live_ids))
-                .values(
-                    is_live=True,
-                    last_checked_at=now,
-                    last_live_at=now,
-                    consecutive_failures=0,
-                    status=case((Target.status == "error", "active"), else_=Target.status),
-                )
+                .where(Target.id == tid)
+                .values(**values)
             )
 
 
@@ -249,7 +240,7 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
             live_checks_total.labels(
                 platform=platform_code, result="live" if status.is_live else "offline"
             ).inc()
-            checks.append((target.id, status.is_live))
+            checks.append((target.id, status.is_live, status.avatar_url, status.display_name))
             # Chi tu dong mo recording session khi target dang "active" hoac "error"
             # (vi sau chu ky nay target "error" da check thanh cong se duoc tu phuc hoi ve "active").
             # Neu target dang "paused" (nguoi dung tam dung), he thong van theo doi

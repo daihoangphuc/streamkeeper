@@ -357,13 +357,16 @@ class WebScraperStrategy(BaseStrategy):
         # Do NOT fall through to heavy multi-retry HTML scraping in this case.
         # However, if an existing_room_id was already checked via room/info (above) and still
         # returned not-live, the worker and room/info agree -> safely return offline.
+        worker_avatar = worker_data.get("avatar_url") if worker_checked and worker_data else None
+        worker_nickname = worker_data.get("nickname") if worker_checked and worker_data else None
+
         if worker_checked and not existing_room_id:
             # Worker confirmed offline and we have no prior room_id to doubt it -> trust
-            return LiveStatus(is_live=False)
+            return LiveStatus(is_live=False, avatar_url=worker_avatar, display_name=worker_nickname)
         if worker_checked and existing_room_id:
             # Both worker AND room/info (checked above) agree: not live -> offline
             # No need for an expensive fresh HTML scrape
-            return LiveStatus(is_live=False)
+            return LiveStatus(is_live=False, avatar_url=worker_avatar, display_name=worker_nickname)
 
         # 2. Only if Worker was NOT available do we fall back to scraping _resolve_room_id
         fresh_room_id, _ = await self._resolve_room_id(target.external_username)
@@ -401,7 +404,7 @@ class WebScraperStrategy(BaseStrategy):
         # 0. Ưu tiên Cloudflare Worker edge resolver (không bị TikTok 403 chặn trên GCP/VPS)
         if target.external_username:
             try:
-                worker_data = await self.client.resolve_via_worker(target.external_username, timeout=1.5)
+                worker_data = await self.client.resolve_via_worker(target.external_username, timeout=2.5)
                 if worker_data and worker_data.get("success"):
                     w_room_id = str(worker_data.get("room_id") or "").strip()
                     if w_room_id in ("0", "None", ""):
