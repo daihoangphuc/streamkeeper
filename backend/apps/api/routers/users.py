@@ -1,15 +1,18 @@
 """User management and personal storage settings endpoints."""
 from __future__ import annotations
 
+import uuid
+from datetime import datetime
 from typing import Any
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth import get_current_user
+from apps.api.auth import get_current_user, require_role
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
-from packages.db.models import User
+from packages.db.models import RecordingSession, User, UserTarget
 from packages.db.session import get_session
 from packages.telegram.userbot import auto_create_channel_for_user, verify_channel_access
 
@@ -139,3 +142,319 @@ async def auto_create_channel(
         await db.refresh(user)
 
     return res
+
+
+# =====================================================================
+# Admin User Management Endpoints (Auth0 OIDC Integration)
+# =====================================================================
+
+ALLOWED_ROLES = {"owner", "admin", "member", "operator", "viewer"}
+
+
+class UserAdminOut(BaseModel):
+    id: str
+    email: str
+    name: str | None = None
+    picture: str | None = None
+    role: str
+    auth_subject: str | None = None
+    is_linked_auth0: bool = False
+    telegram_chat_id: str | None = None
+    created_at: datetime
+    targets_count: int = 0
+    recordings_count: int = 0
+
+
+class UserListResponse(BaseModel):
+    items: list[UserAdminOut]
+    total: int
+    page: int
+    page_size: int
+
+
+class UserCreateIn(BaseModel):
+    email: str
+    name: str | None = None
+    role: str = "member"
+    telegram_chat_id: str | None = None
+
+
+class UserUpdateIn(BaseModel):
+    name: str | None = None
+    role: str | None = None
+    telegram_chat_id: str | None = None
+
+
+@router.get("", response_model=UserListResponse)
+async def list_users(
+    page: int = Query(1, ge=1, description="Số trang (1-indexed)"),
+    page_size: int = Query(20, ge=1, le=100, description="Kích thước trang"),
+    q: str | None = Query(None, description="Tìm kiếm theo email hoặc tên"),
+    role: str | None = Query(None, description="Lọc theo vai trò"),
+    current_user: User = Depends(require_role(["admin", "owner"])),
+    db: AsyncSession = Depends(get_session),
+) -> UserListResponse:
+    """Lấy danh sách người dùng dành cho Admin/Owner."""
+    base_filter = []
+    if q and q.strip():
+        search_pattern = f"%{q.strip()}%"
+        base_filter.append(or_(User.email.ilike(search_pattern), User.name.ilike(search_pattern)))
+    if role and role.strip():
+        base_filter.append(User.role == role.strip().lower())
+
+    count_stmt = select(func.count(User.id))
+    if base_filter:
+        count_stmt = count_stmt.where(*base_filter)
+    total = (await db.execute(count_stmt)).scalar() or 0
+
+    targets_sub = (
+        select(func.count(UserTarget.target_id))
+        .where(UserTarget.user_id == User.id)
+        .scalar_subquery()
+    )
+    recs_sub = (
+        select(func.count(RecordingSession.id))
+        .join(UserTarget, UserTarget.target_id == RecordingSession.target_id)
+        .where(UserTarget.user_id == User.id)
+        .scalar_subquery()
+    )
+
+    query = (
+        select(User, targets_sub.label("targets_count"), recs_sub.label("recordings_count"))
+        .order_by(User.created_at.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
+    if base_filter:
+        query = query.where(*base_filter)
+
+    rows = (await db.execute(query)).all()
+
+    items = [
+        UserAdminOut(
+            id=str(u.id),
+            email=u.email,
+            name=u.name,
+            picture=u.picture,
+            role=u.role,
+            auth_subject=u.auth_subject,
+            is_linked_auth0=bool(u.auth_subject),
+            telegram_chat_id=u.telegram_chat_id,
+            created_at=u.created_at,
+            targets_count=int(t_cnt or 0),
+            recordings_count=int(r_cnt or 0),
+        )
+        for u, t_cnt, r_cnt in rows
+    ]
+
+    return UserListResponse(items=items, total=total, page=page, page_size=page_size)
+
+
+@router.post("", response_model=UserAdminOut, status_code=status.HTTP_201_CREATED)
+async def create_user(
+    payload: UserCreateIn,
+    current_user: User = Depends(require_role(["admin", "owner"])),
+    db: AsyncSession = Depends(get_session),
+) -> UserAdminOut:
+    """Tạo mới một người dùng (hỗ trợ đăng nhập Auth0)."""
+    clean_email = str(payload.email).strip().lower()
+    if not clean_email or "@" not in clean_email or "." not in clean_email:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Định dạng email không hợp lệ.",
+        )
+    clean_role = payload.role.strip().lower() if payload.role else "member"
+
+    if clean_role not in ALLOWED_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Vai trò '{clean_role}' không hợp lệ. Các vai trò cho phép: {', '.join(sorted(ALLOWED_ROLES))}",
+        )
+
+    # Kiểm tra trùng email
+    existing = (
+        await db.execute(select(User).where(func.lower(User.email) == clean_email))
+    ).scalar_one_or_none()
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Email này đã được sử dụng bởi người dùng khác.",
+        )
+
+    new_user = User(
+        email=clean_email,
+        name=payload.name.strip() if payload.name and payload.name.strip() else None,
+        role=clean_role,
+        telegram_chat_id=payload.telegram_chat_id.strip() if payload.telegram_chat_id and payload.telegram_chat_id.strip() else None,
+        api_key_hash=None,
+    )
+    db.add(new_user)
+    await db.commit()
+    await db.refresh(new_user)
+
+    log.info("admin.user_created", user_id=str(new_user.id), email=new_user.email, role=new_user.role, creator=current_user.email)
+
+    return UserAdminOut(
+        id=str(new_user.id),
+        email=new_user.email,
+        name=new_user.name,
+        picture=new_user.picture,
+        role=new_user.role,
+        auth_subject=new_user.auth_subject,
+        is_linked_auth0=bool(new_user.auth_subject),
+        telegram_chat_id=new_user.telegram_chat_id,
+        created_at=new_user.created_at,
+        targets_count=0,
+        recordings_count=0,
+    )
+
+
+@router.get("/{user_id}", response_model=UserAdminOut)
+async def get_user_detail(
+    user_id: str,
+    current_user: User = Depends(require_role(["admin", "owner"])),
+    db: AsyncSession = Depends(get_session),
+) -> UserAdminOut:
+    """Xem chi tiết một người dùng."""
+    try:
+        uid = uuid.UUID(user_id)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Người dùng không tồn tại.")
+
+    targets_sub = (
+        select(func.count(UserTarget.target_id))
+        .where(UserTarget.user_id == uid)
+        .scalar_subquery()
+    )
+    recs_sub = (
+        select(func.count(RecordingSession.id))
+        .join(UserTarget, UserTarget.target_id == RecordingSession.target_id)
+        .where(UserTarget.user_id == uid)
+        .scalar_subquery()
+    )
+
+    row = (
+        await db.execute(
+            select(User, targets_sub.label("targets_count"), recs_sub.label("recordings_count")).where(User.id == uid)
+        )
+    ).first()
+
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Người dùng không tồn tại.")
+
+    u, t_cnt, r_cnt = row
+    return UserAdminOut(
+        id=str(u.id),
+        email=u.email,
+        name=u.name,
+        picture=u.picture,
+        role=u.role,
+        auth_subject=u.auth_subject,
+        is_linked_auth0=bool(u.auth_subject),
+        telegram_chat_id=u.telegram_chat_id,
+        created_at=u.created_at,
+        targets_count=int(t_cnt or 0),
+        recordings_count=int(r_cnt or 0),
+    )
+
+
+@router.patch("/{user_id}", response_model=UserAdminOut)
+async def update_user(
+    user_id: str,
+    payload: UserUpdateIn,
+    current_user: User = Depends(require_role(["admin", "owner"])),
+    db: AsyncSession = Depends(get_session),
+) -> UserAdminOut:
+    """Cập nhật thông tin/vai trò của người dùng."""
+    try:
+        uid = uuid.UUID(user_id)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Người dùng không tồn tại.")
+
+    target_user = (await db.execute(select(User).where(User.id == uid))).scalar_one_or_none()
+    if not target_user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Người dùng không tồn tại.")
+
+    if payload.role is not None:
+        clean_role = payload.role.strip().lower()
+        if clean_role not in ALLOWED_ROLES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Vai trò '{clean_role}' không hợp lệ. Các vai trò cho phép: {', '.join(sorted(ALLOWED_ROLES))}",
+            )
+        # Chặn tự hạ quyền nếu là admin/owner duy nhất
+        if current_user.id == target_user.id and clean_role not in ("admin", "owner"):
+            admin_count = (
+                await db.execute(select(func.count(User.id)).where(User.role.in_(["admin", "owner"])))
+            ).scalar() or 0
+            if admin_count <= 1:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Không thể tự hạ quyền của chính bạn vì bạn là quản trị viên duy nhất.",
+                )
+        target_user.role = clean_role
+
+    if payload.name is not None:
+        target_user.name = payload.name.strip() if payload.name.strip() else None
+
+    if payload.telegram_chat_id is not None:
+        target_user.telegram_chat_id = payload.telegram_chat_id.strip() if payload.telegram_chat_id.strip() else None
+
+    await db.commit()
+    await db.refresh(target_user)
+
+    # Đếm số targets và recordings
+    targets_cnt = (
+        await db.execute(select(func.count(UserTarget.target_id)).where(UserTarget.user_id == uid))
+    ).scalar() or 0
+    recs_cnt = (
+        await db.execute(
+            select(func.count(RecordingSession.id))
+            .join(UserTarget, UserTarget.target_id == RecordingSession.target_id)
+            .where(UserTarget.user_id == uid)
+        )
+    ).scalar() or 0
+
+    return UserAdminOut(
+        id=str(target_user.id),
+        email=target_user.email,
+        name=target_user.name,
+        picture=target_user.picture,
+        role=target_user.role,
+        auth_subject=target_user.auth_subject,
+        is_linked_auth0=bool(target_user.auth_subject),
+        telegram_chat_id=target_user.telegram_chat_id,
+        created_at=target_user.created_at,
+        targets_count=targets_cnt,
+        recordings_count=recs_cnt,
+    )
+
+
+@router.delete("/{user_id}", response_model=dict[str, Any])
+async def delete_user(
+    user_id: str,
+    current_user: User = Depends(require_role(["admin", "owner"])),
+    db: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Xóa một người dùng (không cho phép tự xóa chính mình)."""
+    try:
+        uid = uuid.UUID(user_id)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Người dùng không tồn tại.")
+
+    if current_user.id == uid:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Không thể tự xóa tài khoản của chính bạn.",
+        )
+
+    target_user = (await db.execute(select(User).where(User.id == uid))).scalar_one_or_none()
+    if not target_user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Người dùng không tồn tại.")
+
+    user_email = target_user.email
+    await db.delete(target_user)
+    await db.commit()
+
+    log.info("admin.user_deleted", user_id=str(uid), email=user_email, operator=current_user.email)
+    return {"ok": True, "message": f"Đã xóa người dùng {user_email} thành công."}

@@ -13,6 +13,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   BookOpen,
+  Users,
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -35,6 +36,7 @@ const navDefinitions = [
     adminOnly: true,
   },
   { to: "/webhooks", labelVi: "Webhooks", labelEn: "Webhooks", icon: Webhook, adminOnly: true },
+  { to: "/users", labelVi: "Người dùng", labelEn: "Users", icon: Users, adminOnly: true },
   { to: "/guide", labelVi: "Hướng dẫn", labelEn: "User Guide", icon: BookOpen, adminOnly: true },
   { to: "/settings", labelVi: "Cài đặt", labelEn: "Settings", icon: Settings, adminOnly: true },
 ] as const;

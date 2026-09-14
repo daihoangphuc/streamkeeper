@@ -16,6 +16,7 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as NodesRouteImport } from './routes/nodes'
 import { Route as ProxiesRouteImport } from './routes/proxies'
 import { Route as SettingsRouteImport } from './routes/settings'
+import { Route as UsersRouteImport } from './routes/users'
 import { Route as WebhooksRouteImport } from './routes/webhooks'
 import { Route as RecordingsIndexRouteImport } from './routes/recordings.index'
 import { Route as RecordingsIdRouteImport } from './routes/recordings.$id'
@@ -57,6 +58,11 @@ const SettingsRoute = SettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => rootRouteImport,
 } as any)
+const UsersRoute = UsersRouteImport.update({
+  id: '/users',
+  path: '/users',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const WebhooksRoute = WebhooksRouteImport.update({
   id: '/webhooks',
   path: '/webhooks',
@@ -91,6 +97,7 @@ export interface FileRoutesByFullPath {
   '/nodes': typeof NodesRoute
   '/proxies': typeof ProxiesRoute
   '/settings': typeof SettingsRoute
+  '/users': typeof UsersRoute
   '/webhooks': typeof WebhooksRoute
   '/recordings/$id': typeof RecordingsIdRoute
   '/targets/$id': typeof TargetsIdRoute
@@ -105,6 +112,7 @@ export interface FileRoutesByTo {
   '/nodes': typeof NodesRoute
   '/proxies': typeof ProxiesRoute
   '/settings': typeof SettingsRoute
+  '/users': typeof UsersRoute
   '/webhooks': typeof WebhooksRoute
   '/recordings/$id': typeof RecordingsIdRoute
   '/targets/$id': typeof TargetsIdRoute
@@ -120,6 +128,7 @@ export interface FileRoutesById {
   '/nodes': typeof NodesRoute
   '/proxies': typeof ProxiesRoute
   '/settings': typeof SettingsRoute
+  '/users': typeof UsersRoute
   '/webhooks': typeof WebhooksRoute
   '/recordings/$id': typeof RecordingsIdRoute
   '/targets/$id': typeof TargetsIdRoute
@@ -136,6 +145,7 @@ export interface FileRouteTypes {
     | '/nodes'
     | '/proxies'
     | '/settings'
+    | '/users'
     | '/webhooks'
     | '/recordings/$id'
     | '/targets/$id'
@@ -150,6 +160,7 @@ export interface FileRouteTypes {
     | '/nodes'
     | '/proxies'
     | '/settings'
+    | '/users'
     | '/webhooks'
     | '/recordings/$id'
     | '/targets/$id'
@@ -164,6 +175,7 @@ export interface FileRouteTypes {
     | '/nodes'
     | '/proxies'
     | '/settings'
+    | '/users'
     | '/webhooks'
     | '/recordings/$id'
     | '/targets/$id'
@@ -179,6 +191,7 @@ export interface RootRouteChildren {
   NodesRoute: typeof NodesRoute
   ProxiesRoute: typeof ProxiesRoute
   SettingsRoute: typeof SettingsRoute
+  UsersRoute: typeof UsersRoute
   WebhooksRoute: typeof WebhooksRoute
   RecordingsIdRoute: typeof RecordingsIdRoute
   TargetsIdRoute: typeof TargetsIdRoute
@@ -237,6 +250,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/users': {
+      id: '/users'
+      path: '/users'
+      fullPath: '/users'
+      preLoaderRoute: typeof UsersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/webhooks': {
       id: '/webhooks'
       path: '/webhooks'
@@ -283,6 +303,7 @@ const rootRouteChildren: RootRouteChildren = {
   NodesRoute: NodesRoute,
   ProxiesRoute: ProxiesRoute,
   SettingsRoute: SettingsRoute,
+  UsersRoute: UsersRoute,
   WebhooksRoute: WebhooksRoute,
   RecordingsIdRoute: RecordingsIdRoute,
   TargetsIdRoute: TargetsIdRoute,

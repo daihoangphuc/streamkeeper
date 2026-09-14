@@ -13,3 +13,4 @@ export { webhooksRepository } from "./webhooks";
 export { platformsRepository } from "./platforms";
 export { discoveryRepository } from "./discovery";
 export { nodesRepository } from "./nodes";
+export { usersRepository } from "./users";
