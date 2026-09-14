@@ -36,6 +36,8 @@ class TargetCreate(BaseModel):
     username: str
     quality_pref: QualityPref | None = None
     check_interval_seconds: int | None = Field(default=None, ge=5, le=3600)
+    avatar_url: str | None = None
+    display_name: str | None = None
 
 
 class TargetUpdate(BaseModel):

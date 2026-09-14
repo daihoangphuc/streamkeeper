@@ -117,6 +117,10 @@ class BaseAdapter:
         """
         return []
 
+    async def get_profile(self, username: str) -> ProfileSuggestion | None:
+        """Resolve one exact handle to a profile suggestion (with avatar and display_name)."""
+        return None
+
     async def bulk_check_live(
         self, targets: list[ResolvedTarget], max_concurrency: int = 20
     ) -> dict[str, LiveStatus]:

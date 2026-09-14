@@ -302,14 +302,38 @@ async def _enrich_profile(session: AsyncSession, target: Target, platform_row: P
         adapter = await get_adapter(session, platform_row)
         if adapter is None:
             return False
-        suggestions = await asyncio.wait_for(
-            adapter.search_profiles(target.external_username, 8), timeout=8.0
-        )
-        wanted = target.external_username.lower()
-        match = next(
-            (s for s in suggestions if (s.username or "").lower() == wanted),
-            None,
-        )
+
+        match = None
+        # 1. Thu get_profile truc tiep de lay profile nhanh nhat (co the qua worker edge resolver)
+        get_prof = getattr(adapter, "get_profile", None)
+        if callable(get_prof):
+            try:
+                match = await asyncio.wait_for(get_prof(target.external_username), timeout=4.0)
+            except Exception:
+                match = None
+
+        # 2. Neu chua co avatar_url, thu search_profiles
+        if match is None or not match.avatar_url:
+            try:
+                suggestions = await asyncio.wait_for(
+                    adapter.search_profiles(target.external_username, 8), timeout=6.0
+                )
+                wanted = target.external_username.lower()
+                found = next(
+                    (s for s in suggestions if (s.username or "").lower() == wanted),
+                    None,
+                )
+                if found is not None:
+                    if match is None:
+                        match = found
+                    else:
+                        if not match.avatar_url and found.avatar_url:
+                            match.avatar_url = found.avatar_url
+                        if not match.display_name and found.display_name:
+                            match.display_name = found.display_name
+            except Exception:
+                pass
+
         if match is None:
             return False
         changed = False
@@ -349,12 +373,22 @@ async def create_target(
         )
     ).scalar_one_or_none()
     if target is None:
-        target = Target(platform_id=platform.id, external_username=username, status="active")
+        target = Target(
+            platform_id=platform.id,
+            external_username=username,
+            status="active",
+            avatar_url=body.avatar_url,
+            display_name=body.display_name,
+        )
         session.add(target)
         await session.flush()
     else:
         # Reusing an existing row must never inherit its old state
         await _revive_target(session, target)
+        if body.avatar_url:
+            target.avatar_url = body.avatar_url
+        if body.display_name:
+            target.display_name = body.display_name
 
     link = await session.get(UserTarget, {"user_id": user.id, "target_id": target.id})
     if link is None:

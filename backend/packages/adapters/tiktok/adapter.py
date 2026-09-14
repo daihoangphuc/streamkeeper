@@ -171,6 +171,14 @@ class TikTokAdapter(BaseAdapter):
                 self._room_cache_set(item.username, item.room_id)
         return results
 
+    async def get_profile(self, username: str) -> ProfileSuggestion | None:
+        """Lay thong tin profile (avatar, nickname, room_id) cua streamer tu adapter."""
+        try:
+            return await self._profile_search.profile(username)
+        except Exception as exc:  # noqa: BLE001
+            log.info("tiktok.get_profile_failed", username=username, err=str(exc))
+            return None
+
     async def close(self) -> None:
         await self.client.close()
 

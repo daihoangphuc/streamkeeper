@@ -324,6 +324,8 @@ class WebScraperStrategy(BaseStrategy):
                         is_live=True,
                         room_id=room_id or existing_room_id,
                         title=worker_data.get("title") or None,
+                        display_name=worker_data.get("nickname") or None,
+                        avatar_url=worker_data.get("avatar_url") or None,
                     )
                 # If worker has is_live=True but NO stream_url (e.g. stream ended or stale cache),
                 # capture room_id and fall through to verify with official webcast room/info API

@@ -272,7 +272,12 @@ function SuggestionCard({
     setState("adding");
     setError(null);
     try {
-      await targetsRepository.create({ platform: p.platform, username: p.username });
+      await targetsRepository.create({
+        platform: p.platform,
+        username: p.username,
+        avatar_url: p.avatar_url,
+        display_name: p.display_name,
+      });
       setState("added");
       toast.success(`Đã thêm @${p.username} vào danh sách theo dõi`, {
         action: {

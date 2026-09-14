@@ -463,6 +463,21 @@ class TikTokProfileSearch:
         if not handle:
             return None
 
+        # 1. Thu Cloudflare Worker edge resolver truoc (nhanh, sach WAF/captcha, luon co avatar/nickname).
+        try:
+            worker_data = await self.client.resolve_via_worker(handle, timeout=3.0)
+            if worker_data and worker_data.get("success"):
+                sug = _suggestion(
+                    username=handle,
+                    display_name=worker_data.get("nickname") or handle,
+                    avatar_url=worker_data.get("avatar_url"),
+                    room_id=_room_id_of(worker_data.get("room_id")),
+                )
+                sug.is_live = bool(worker_data.get("is_live"))
+                return sug
+        except Exception as exc:  # noqa: BLE001
+            log.info("search.worker_profile_miss", username=handle, err=str(exc))
+
         suggestion: ProfileSuggestion | None = None
         if self._breaker.is_open("profile_page"):
             log.debug("search.profile_page_skipped", username=handle)
