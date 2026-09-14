@@ -188,3 +188,53 @@ async def test_live_status_fast_resolves_room_then_checks() -> None:
     assert status.is_live is False
     assert status.room_id == "77"
     assert len(urls) == 2
+
+
+@pytest.mark.asyncio
+async def test_empty_or_invalid_json_does_not_trip_circuit_breaker() -> None:
+    """When TikTok returns 200 with empty body or HTML instead of JSON, get_json_once
+    returns {} safely without raising JSONDecodeError, and search_api breaker remains closed."""
+    client = _client()
+
+    # Mock response with empty text
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.text = ""
+    mock_resp.raise_for_status = MagicMock()
+
+    mock_httpx_client = AsyncMock()
+    mock_httpx_client.get = AsyncMock(return_value=mock_resp)
+    client._get_client = MagicMock(return_value=mock_httpx_client)
+
+    search = TikTokProfileSearch(client)
+    for _ in range(5):
+        results = await search.search("testuser", limit=5)
+        assert results[0].username == "testuser"
+
+    # Circuit breaker must still be closed, not tripped by empty responses
+    assert not search._breaker.is_open("search_api")
+
+
+@pytest.mark.asyncio
+async def test_live_status_fast_prefers_worker_resolver() -> None:
+    """live_status_fast should query worker resolver first if configured, avoiding TikTok 403 blocks."""
+    client = _client()
+    client.resolve_via_worker = AsyncMock(return_value={
+        "success": True,
+        "is_live": True,
+        "room_id": "999888",
+        "nickname": "Edge Live Star",
+        "avatar_url": "https://img.test/avatar.jpg",
+    })
+    client.get_json_once = AsyncMock(side_effect=AssertionError("direct API should not be called"))
+
+    strat = WebScraperStrategy(client)
+    status = await strat.live_status_fast(
+        ResolvedTarget(platform_code="tiktok", external_username="worker_star")
+    )
+
+    assert status.is_live is True
+    assert status.room_id == "999888"
+    assert status.display_name == "Edge Live Star"
+    client.resolve_via_worker.assert_awaited_once_with("worker_star", timeout=1.5)
+    client.get_json_once.assert_not_called()

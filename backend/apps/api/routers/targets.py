@@ -629,7 +629,7 @@ async def stop_target_recording(
                 .where(UserTarget.target_id == target.id, UserTarget.status == "active")
             )
         ).scalar_one()
-        if active_count == 0 or user.role in ("owner", "admin"):
+        if active_count == 0:
             target.status = "paused"
             active_ids = await _request_stop(session, target.id)
         else:

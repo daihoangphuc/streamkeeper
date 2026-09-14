@@ -509,7 +509,7 @@ async def claim_job_for_node(
                 from packages.adapters.tiktok.adapter import TikTokAdapter
 
                 adapter = TikTokAdapter()
-            renditions = await asyncio.wait_for(adapter.get_stream_renditions(resolved), timeout=12.0)
+            renditions = await asyncio.wait_for(adapter.get_stream_renditions(resolved), timeout=7.0)
             stream_candidates = _renditions_to_candidates(renditions)
         except Exception as exc:
             log.warning("claim_job.renditions_resolve_failed", error=str(exc))
@@ -523,7 +523,7 @@ async def claim_job_for_node(
                     external_username=target.external_username,
                     room_id=None,
                 )
-                fresh_renditions = await asyncio.wait_for(adapter.get_stream_renditions(fresh_resolved), timeout=10.0)
+                fresh_renditions = await asyncio.wait_for(adapter.get_stream_renditions(fresh_resolved), timeout=5.0)
                 stream_candidates = _renditions_to_candidates(fresh_renditions)
                 if stream_candidates and fresh_resolved.room_id:
                     row.room_external_id = fresh_resolved.room_id

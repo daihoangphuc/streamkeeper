@@ -7,6 +7,7 @@ keep it replaceable.
 """
 from __future__ import annotations
 
+import json
 import time
 
 import httpx
@@ -157,7 +158,22 @@ class TikTokClient:
             resp.raise_for_status()
             if proxy:
                 self.proxy_pool.record_success(proxy, latency_ms=latency_ms)
-            return resp.json() if as_json else resp.text
+            if as_json:
+                text = resp.text.strip()
+                if not text:
+                    return {}
+                try:
+                    return json.loads(text)
+                except json.JSONDecodeError as jde:
+                    log.info(
+                        "tiktok.invalid_json_response",
+                        url=url,
+                        status=resp.status_code,
+                        raw_preview=text[:200],
+                        err=str(jde),
+                    )
+                    return {}
+            return resp.text
         except RateLimited:
             raise
         except Exception as exc:

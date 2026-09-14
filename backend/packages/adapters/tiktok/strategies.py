@@ -396,6 +396,23 @@ class WebScraperStrategy(BaseStrategy):
         inconclusive answers "not live" (the poller re-checks authoritatively
         once the target is actually added).
         """
+        # 0. Ưu tiên Cloudflare Worker edge resolver (không bị TikTok 403 chặn trên GCP/VPS)
+        if target.external_username:
+            try:
+                worker_data = await self.client.resolve_via_worker(target.external_username, timeout=1.5)
+                if worker_data and worker_data.get("success"):
+                    w_room_id = str(worker_data.get("room_id") or "").strip()
+                    if w_room_id in ("0", "None", ""):
+                        w_room_id = None
+                    return LiveStatus(
+                        is_live=bool(worker_data.get("is_live")),
+                        room_id=w_room_id or target.room_id,
+                        avatar_url=worker_data.get("avatar_url"),
+                        display_name=worker_data.get("nickname"),
+                    )
+            except Exception as exc:  # noqa: BLE001
+                log.debug("live_fast.worker_resolver_failed", username=target.external_username, err=str(exc))
+
         room_id = target.room_id
         if not room_id:
             try:

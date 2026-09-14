@@ -258,8 +258,11 @@ async def test_healthz_ok_with_zero_users_returns_200() -> None:
     async with session_scope() as session:
         from sqlalchemy import delete
 
-        from packages.db.models import User, UserTarget
+        from packages.db.models import AuditLog, OrganizationMember, User, UserRecording, UserTarget
         await session.execute(delete(UserTarget))
+        await session.execute(delete(UserRecording))
+        await session.execute(delete(OrganizationMember))
+        await session.execute(delete(AuditLog))
         await session.execute(delete(User))
         await session.commit()
 
@@ -303,6 +306,14 @@ async def test_healthz_returns_503_when_table_missing(monkeypatch) -> None:
 async def test_healthz_ok_with_user() -> None:
     await _setup_db()
     async with session_scope() as session:
+        from sqlalchemy import delete
+
+        from packages.db.models import AuditLog, OrganizationMember, User, UserRecording, UserTarget
+        await session.execute(delete(UserTarget))
+        await session.execute(delete(UserRecording))
+        await session.execute(delete(OrganizationMember))
+        await session.execute(delete(AuditLog))
+        await session.execute(delete(User))
         user = User(email="test_healthz@example.com", api_key_hash="hash123", role="owner")
         session.add(user)
         await session.commit()

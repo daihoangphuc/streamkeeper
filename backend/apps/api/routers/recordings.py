@@ -142,14 +142,6 @@ def _parse_ffmpeg_progress_line(line: str) -> float | None:
 
 
 def _owned_stmt(user: User):
-    if user.role in ("owner", "admin"):
-        return (
-            select(RecordingFile)
-            .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
-            .join(Target, Target.id == RecordingSession.target_id)
-            .where(RecordingFile.state != "deleted")
-        )
-
     has_user_rec = (
         select(literal(1))
         .select_from(UserRecording)
@@ -157,6 +149,24 @@ def _owned_stmt(user: User):
         .correlate(RecordingFile)
         .exists()
     )
+    if user.role in ("owner", "admin"):
+        return (
+            select(RecordingFile)
+            .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+            .join(Target, Target.id == RecordingSession.target_id)
+            .outerjoin(
+                UserRecording,
+                (UserRecording.recording_file_id == RecordingFile.id)
+                & (UserRecording.user_id == user.id),
+            )
+            .where(
+                RecordingFile.state != "deleted",
+                or_(
+                    UserRecording.user_id.isnot(None),
+                    ~has_user_rec,
+                ),
+            )
+        )
     return (
         select(RecordingFile)
         .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
