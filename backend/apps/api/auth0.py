@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
-from packages.db.models import AuditLog, User, UserRecording, UserTarget
+from packages.db.models import AuditLog, Target, User, UserRecording, UserTarget
 
 log = get_logger("auth0")
 
@@ -122,6 +122,8 @@ async def get_or_sync_auth0_user(
     session: AsyncSession,
     payload: dict[str, Any],
     raw_token: str | None = None,
+    id_token: str | None = None,
+    hint_email: str | None = None,
 ) -> User:
     """Just-In-Time (JIT) provisioning / synchronization of Auth0 user in local database."""
     sub = payload.get("sub")
@@ -129,12 +131,42 @@ async def get_or_sync_auth0_user(
         raise HTTPException(status_code=401, detail="Token missing 'sub' subject claim")
 
     # Claim email might be in payload or custom namespace
-    email = payload.get("email") or payload.get("https://streamkeeper/email")
-    name = payload.get("name") or payload.get("nickname") or payload.get("https://streamkeeper/name")
-    picture = payload.get("picture") or payload.get("https://streamkeeper/picture")
+    email = (
+        payload.get("email")
+        or payload.get("https://streamkeeper/email")
+        or payload.get("https://streamkeeper.phucndh.site/email")
+    )
+    name = (
+        payload.get("name")
+        or payload.get("nickname")
+        or payload.get("https://streamkeeper/name")
+        or payload.get("https://streamkeeper.phucndh.site/name")
+    )
+    picture = (
+        payload.get("picture")
+        or payload.get("https://streamkeeper/picture")
+        or payload.get("https://streamkeeper.phucndh.site/picture")
+    )
 
-    # If email is not in the Access Token (common for SPA tokens without custom claim),
-    # fetch userinfo from Auth0 using the raw token.
+    # If email missing, check id_token payload
+    if not email and id_token:
+        try:
+            id_payload = jwt.decode(id_token, options={"verify_signature": False})
+            if id_payload.get("sub") == sub or not sub:
+                if not email and id_payload.get("email"):
+                    email = id_payload.get("email")
+                if not name:
+                    name = id_payload.get("name") or id_payload.get("nickname")
+                if not picture:
+                    picture = id_payload.get("picture")
+        except Exception:
+            pass
+
+    # If email still missing, check hint_email
+    if not email and hint_email and "@" in hint_email:
+        email = hint_email.strip().lower()
+
+    # If email is not in the Access Token or ID Token, fetch userinfo from Auth0
     if not email and raw_token:
         settings = get_settings()
         domain = settings.auth0_domain.strip()
@@ -260,6 +292,27 @@ async def get_or_sync_auth0_user(
             updated = True
         if updated:
             session.add(user)
+            await session.commit()
+            await session.refresh(user)
+
+    # 4. For Owner / Admin users: ensure all existing targets in DB are linked to this user in UserTarget
+    if user.role in ("owner", "admin") or (user.email and user.email.strip().lower() in admin_emails):
+        all_target_ids = (await session.execute(select(Target.id))).scalars().all()
+        added_links = False
+        for tid in all_target_ids:
+            existing_link = await session.get(UserTarget, {"user_id": user.id, "target_id": tid})
+            if not existing_link:
+                session.add(
+                    UserTarget(
+                        user_id=user.id,
+                        target_id=tid,
+                        status="active",
+                        quality_pref="best",
+                        check_interval_seconds=30,
+                    )
+                )
+                added_links = True
+        if added_links:
             await session.commit()
             await session.refresh(user)
 

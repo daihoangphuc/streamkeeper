@@ -30,7 +30,12 @@ def is_jwt_token(raw: str) -> bool:
     return len(parts) == 3 and all(len(p) > 0 for p in parts)
 
 
-async def authenticate_credential(session: AsyncSession, raw: str) -> tuple[User, str]:
+async def authenticate_credential(
+    session: AsyncSession,
+    raw: str,
+    id_token: str | None = None,
+    hint_email: str | None = None,
+) -> tuple[User, str]:
     """Authenticate credential (either Auth0 JWT or legacy API key).
     Returns (user, auth_type).
     """
@@ -41,7 +46,13 @@ async def authenticate_credential(session: AsyncSession, raw: str) -> tuple[User
     if is_jwt_token(raw) and (settings.auth0_domain.strip() or _TEST_JWKS_OVERRIDE is not None):
         try:
             payload = await verify_auth0_jwt(raw)
-            user = await get_or_sync_auth0_user(session, payload, raw_token=raw)
+            user = await get_or_sync_auth0_user(
+                session,
+                payload,
+                raw_token=raw,
+                id_token=id_token,
+                hint_email=hint_email,
+            )
             return user, "auth0_jwt"
         except HTTPException:
             raise
@@ -60,6 +71,8 @@ async def authenticate_credential(session: AsyncSession, raw: str) -> tuple[User
 async def get_current_user(
     request: Request,
     authorization: str | None = Header(default=None),
+    x_auth0_id_token: str | None = Header(default=None, alias="X-Auth0-Id-Token"),
+    x_auth0_user_email: str | None = Header(default=None, alias="X-Auth0-User-Email"),
     session: AsyncSession = Depends(get_session),
 ) -> User:
     lang = getattr(request.state, "lang", "en")
@@ -72,7 +85,12 @@ async def get_current_user(
 
     raw = parts[1].strip()
     try:
-        user, auth_type = await authenticate_credential(session, raw)
+        user, auth_type = await authenticate_credential(
+            session,
+            raw,
+            id_token=x_auth0_id_token,
+            hint_email=x_auth0_user_email,
+        )
         request.state.auth_type = auth_type
         return user
     except HTTPException:

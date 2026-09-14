@@ -448,8 +448,14 @@ class TikTokProfileSearch:
             unique.append(item)
             if len(unique) >= limit:
                 break
+
+        # Always include the exact typed handle if it is a valid username pattern and not already included
+        if is_exact_handle and handle.lower() not in seen:
+            unique.insert(0, _suggestion(username=handle, display_name=handle))
+            seen.add(handle.lower())
+
         log.info("search.summary", query=handle, total=len(unique), **counts)
-        return unique
+        return unique[:limit]
 
     async def profile(self, username: str) -> ProfileSuggestion | None:
         """Resolve one exact handle to a suggestion, or None if it does not exist."""

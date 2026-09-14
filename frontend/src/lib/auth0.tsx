@@ -42,6 +42,7 @@ export interface AppAuthContextValue {
   loginWithRedirect: (options?: unknown) => Promise<void>;
   logout: (options?: unknown) => void;
   getAccessTokenSilently: (options?: unknown) => Promise<string>;
+  getIdTokenClaims: () => Promise<Record<string, unknown> | undefined>;
 }
 
 const defaultAuthContext: AppAuthContextValue = {
@@ -52,6 +53,7 @@ const defaultAuthContext: AppAuthContextValue = {
   loginWithRedirect: async () => {},
   logout: () => {},
   getAccessTokenSilently: async () => "",
+  getIdTokenClaims: async () => undefined,
 };
 
 const AppAuthContext = createContext<AppAuthContextValue>(defaultAuthContext);
@@ -92,6 +94,7 @@ function Auth0TokenSync({ children }: { children: React.ReactNode }) {
       getAccessTokenSilently: auth0.getAccessTokenSilently as (
         options?: unknown,
       ) => Promise<string>,
+      getIdTokenClaims: auth0.getIdTokenClaims as () => Promise<Record<string, unknown> | undefined>,
     }),
     [
       auth0.isLoading,
@@ -100,6 +103,7 @@ function Auth0TokenSync({ children }: { children: React.ReactNode }) {
       auth0.loginWithRedirect,
       auth0.logout,
       auth0.getAccessTokenSilently,
+      auth0.getIdTokenClaims,
     ],
   );
 

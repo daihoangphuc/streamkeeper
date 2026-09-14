@@ -19,9 +19,11 @@ export type MockConfig = {
 const STORAGE_KEY = "streamkeeper.mock_config";
 
 const envEnabled = (): boolean => {
+  // In production builds, mock API is strictly disabled
+  if (import.meta.env.PROD) return false;
   const raw = import.meta.env?.VITE_USE_MOCK_API;
-  if (raw === undefined || raw === "") return true;
-  return String(raw).toLowerCase() !== "false";
+  if (raw === undefined || raw === "") return false;
+  return String(raw).toLowerCase() === "true";
 };
 
 export const DEFAULT_MOCK_CONFIG: MockConfig = {
@@ -36,8 +38,10 @@ export const DEFAULT_MOCK_CONFIG: MockConfig = {
 function sanitize(config: MockConfig): MockConfig {
   const min = Math.max(0, Math.round(config.minLatencyMs) || 0);
   const max = Math.max(min, Math.round(config.maxLatencyMs) || min);
+  // Production never allows mock to be enabled
+  const enabled = import.meta.env.PROD ? false : !!config.enabled;
   return {
-    enabled: !!config.enabled,
+    enabled,
     minLatencyMs: min,
     maxLatencyMs: max,
     errorRate: Math.min(1, Math.max(0, config.errorRate || 0)),
@@ -48,6 +52,14 @@ function sanitize(config: MockConfig): MockConfig {
 
 function read(): MockConfig {
   if (typeof window === "undefined") return DEFAULT_MOCK_CONFIG;
+  if (import.meta.env.PROD || !envEnabled()) {
+    try {
+      window.localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      /* ignore */
+    }
+    return DEFAULT_MOCK_CONFIG;
+  }
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_MOCK_CONFIG;

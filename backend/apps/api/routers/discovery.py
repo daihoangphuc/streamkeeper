@@ -165,7 +165,7 @@ async def _confirm_live(adapter, suggestions: list, limit: int) -> None:
                         room_id=item.room_id,
                     )
                 ),
-                timeout=2.0,
+                timeout=0.8,
             )
             item.is_live = bool(status.is_live)
             if status.room_id:
@@ -184,11 +184,53 @@ async def _search(adapter, platform: str, query: str, limit: int, live_limit: in
     raw = await asyncio.wait_for(adapter.search_profiles(query, limit), timeout=timeout)
     items = [ProfileSuggestionOut.from_model(item) for item in raw][:limit]
     if items:
-        await _confirm_live(adapter, items, live_limit)
+        await _confirm_live(adapter, items, min(live_limit, 3))
         # Live creators first (that is the whole point of watching them), then
         # by follower count, then alphabetically for a stable list.
         items.sort(key=lambda i: (not i.is_live, -(i.follower_count or 0), i.username.lower()))
     return items
+
+
+async def _search_db(session: AsyncSession, platform: str, query: str, limit: int) -> list[ProfileSuggestionOut]:
+    try:
+        db_targets = (
+            await session.execute(
+                select(Target)
+                .join(Platform, Target.platform_id == Platform.id)
+                .where(
+                    Platform.code == platform,
+                    or_(
+                        Target.external_username.ilike(f"%{query}%"),
+                        Target.display_name.ilike(f"%{query}%"),
+                    ),
+                )
+                .limit(limit)
+            )
+        ).scalars().all()
+
+        db_items: list[ProfileSuggestionOut] = []
+        for dt in db_targets:
+            db_items.append(
+                ProfileSuggestionOut(
+                    platform=platform,
+                    username=dt.external_username,
+                    display_name=dt.display_name,
+                    avatar_url=dt.avatar_url,
+                    follower_count=None,
+                    is_live=bool(dt.is_live),
+                    room_id=None,
+                    profile_url=(
+                        f"https://www.tiktok.com/@{dt.external_username}"
+                        if platform == "tiktok"
+                        else None
+                    ),
+                    verified=False,
+                )
+            )
+        return db_items
+    except Exception as exc:  # noqa: BLE001
+        log.warning("discovery.db_search_failed", err=str(exc))
+        return []
 
 
 @router.get("/search", response_model=ProfileSearchOut)
@@ -244,90 +286,66 @@ async def search_profiles(
             )
         )
         _inflight[key] = task
+
     search_ok = False
+    adapter_results: list[ProfileSuggestionOut] = []
+    db_results: list[ProfileSuggestionOut] = []
+
+    # Run adapter search and local DB search concurrently
     try:
-        results = await asyncio.shield(task)
-        search_ok = True
-    except (TimeoutError, asyncio.TimeoutError):
-        log.info("discovery.timeout", platform=platform, query=query)
-        results = []
-    except Exception as exc:  # noqa: BLE001 - typeahead must never 500
-        log.warning("discovery.failed", platform=platform, query=query, err=str(exc))
-        results = []
+        res_adapter, res_db = await asyncio.gather(
+            asyncio.shield(task),
+            _search_db(session, platform, query, max_results),
+            return_exceptions=True,
+        )
+        if isinstance(res_adapter, list):
+            adapter_results = res_adapter
+            search_ok = True
+        elif isinstance(res_adapter, (TimeoutError, asyncio.TimeoutError)):
+            log.info("discovery.timeout", platform=platform, query=query)
+        elif isinstance(res_adapter, Exception):
+            log.warning("discovery.failed", platform=platform, query=query, err=str(res_adapter))
+
+        if isinstance(res_db, list):
+            db_results = res_db
     finally:
         if _inflight.get(key) is task and task.done():
             _inflight.pop(key, None)
 
-    # Bổ sung tìm kiếm trong DB targets (khớp tiền tố hoặc chứa từ khóa)
-    try:
-        db_targets = (
-            await session.execute(
-                select(Target)
-                .join(Platform, Target.platform_id == Platform.id)
-                .where(
-                    Platform.code == platform,
-                    or_(
-                        Target.external_username.ilike(f"%{query}%"),
-                        Target.display_name.ilike(f"%{query}%"),
-                    ),
-                )
-                .limit(max_results)
-            )
-        ).scalars().all()
+    # Combine DB results and adapter results
+    seen_usernames: set[str] = set()
+    combined_results: list[ProfileSuggestionOut] = []
 
-        if db_targets:
-            seen_usernames = {r.username.lower() for r in results}
-            db_items: list[ProfileSuggestionOut] = []
-            for dt in db_targets:
-                u_lower = dt.external_username.lower()
-                if u_lower not in seen_usernames:
-                    seen_usernames.add(u_lower)
-                    db_items.append(
-                        ProfileSuggestionOut(
-                            platform=platform,
-                            username=dt.external_username,
-                            display_name=dt.display_name,
-                            avatar_url=dt.avatar_url,
-                            follower_count=None,
-                            is_live=bool(dt.is_live),
-                            room_id=None,
-                            profile_url=(
-                                f"https://www.tiktok.com/@{dt.external_username}"
-                                if platform == "tiktok"
-                                else None
-                            ),
-                            verified=False,
-                        )
-                    )
-            if db_items:
-                results = db_items + results
-    except Exception as exc:  # noqa: BLE001
-        log.warning("discovery.db_search_failed", err=str(exc))
+    for item in db_results + adapter_results:
+        u_lower = item.username.lower()
+        if u_lower not in seen_usernames:
+            seen_usernames.add(u_lower)
+            combined_results.append(item)
 
     # Sắp xếp ưu tiên kết quả giống nhất:
-    # 1. Đang phát sóng trực tiếp (is_live - cốt lõi của streamkeeper)
-    # 2. Bắt đầu bằng từ khóa (prefix match)
-    # 3. Trùng khớp hoàn toàn username
+    # 1. Đang phát sóng trực tiếp (is_live)
+    # 2. Trùng khớp hoàn toàn username
+    # 3. Bắt đầu bằng từ khóa (prefix match)
     # 4. Lượng follower cao hơn
     # 5. Tên theo thứ tự bảng chữ cái
-    results.sort(
+    combined_results.sort(
         key=lambda i: (
             not i.is_live,
-            not i.username.lower().startswith(query.lower()),
             i.username.lower() != query.lower(),
+            not i.username.lower().startswith(query.lower()),
             -(i.follower_count or 0),
             i.username.lower(),
         )
     )
-    results = results[:max_results]
+    final_results = combined_results[:max_results]
 
-    # Only healthy, non-empty answers are cached. An empty answer from a failed
-    # or timed-out search — or from an upstream that answered 200 with no data —
-    # is transient; caching it for the full TTL turns "search is broken right
-    # now" into "this user does not exist". Re-running the search is cheap and
-    # identical concurrent queries are already collapsed by _inflight.
-    if search_ok and results:
-        _cache_put(key, results)
+    if (search_ok or db_results) and final_results:
+        _cache_put(key, final_results)
+
     return ProfileSearchOut(
-        query=query, platform=platform, supported=True, degraded=not search_ok, results=results
+        query=query,
+        platform=platform,
+        supported=True,
+        degraded=not search_ok and not db_results,
+        results=final_results,
     )

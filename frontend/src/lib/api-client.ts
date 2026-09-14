@@ -11,7 +11,12 @@
  * Nothing else in the app should call `fetch` against the backend directly.
  */
 
-import { getEffectiveAuthToken, setExplicitAuth0Token } from "@/lib/auth-token";
+import {
+  getEffectiveAuthIdToken,
+  getEffectiveAuthToken,
+  getEffectiveAuthUserEmail,
+  setExplicitAuth0Token,
+} from "@/lib/auth-token";
 import { isAuth0Configured } from "@/lib/auth0";
 import { purgeGlobalQueryCache } from "@/lib/queries";
 
@@ -177,9 +182,8 @@ type UnauthorizedHandler = () => void;
 
 function defaultUnauthorizedHandler() {
   if (typeof window === "undefined") return;
-  // If user is using Auth0 SSO, avoid instant hard-redirect loop on transient 401s
+  // If user is using Auth0 SSO, avoid instant hard-redirect loop or cache wipe on transient 401s
   if (isAuth0Configured()) {
-    purgeGlobalQueryCache();
     return;
   }
   setExplicitAuth0Token(null);
@@ -311,6 +315,10 @@ export async function apiRequest<T = unknown>(
       token = await waitForAuth0Token(options.signal);
     }
     if (token) headers.set("Authorization", `Bearer ${token}`);
+    const idToken = getEffectiveAuthIdToken();
+    if (idToken) headers.set("X-Auth0-Id-Token", idToken);
+    const userEmail = getEffectiveAuthUserEmail();
+    if (userEmail) headers.set("X-Auth0-User-Email", userEmail);
   }
 
   let payload: BodyInit | undefined;
@@ -396,7 +404,9 @@ export async function apiRequest<T = unknown>(
     const { detail, issues } = extractDetail(parsed);
 
     if (response.status === 401) {
-      setExplicitAuth0Token(null);
+      if (!isAuth0Configured()) {
+        setExplicitAuth0Token(null);
+      }
       if (!options.suppressUnauthorizedRedirect) unauthorizedHandler();
     }
 

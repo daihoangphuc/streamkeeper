@@ -3,7 +3,7 @@ import type { TargetOut } from "@/lib/api-types";
 import { targetsRepository } from "@/lib/repositories";
 import { isMockEnabled, mockConfigStore } from "@/lib/mock/mock-config";
 import { openEventStream, type EventStreamStatus } from "@/lib/events-stream";
-import { hasAnyAuthCredential } from "@/lib/auth-token";
+import { hasAnyAuthCredential, subscribeAuthChange } from "@/lib/auth-token";
 import { getGlobalQueryClient, invalidateLiveQueries, qk } from "@/lib/queries";
 
 /**
@@ -71,7 +71,7 @@ let state: State = {
   events: [],
   liveOverrides: {},
   paused: false,
-  simulated: true,
+  simulated: isMockEnabled(),
   status: "connecting",
   error: null,
   uploadProgressByTarget: {},
@@ -302,7 +302,7 @@ async function start() {
   if (mode === "live" && !hasAnyAuthCredential()) {
     teardown();
     currentMode = null;
-    set({ status: "disabled", error: null });
+    set({ status: "disabled", simulated: false, error: null });
     return;
   }
   if (mode === currentMode) return;
@@ -405,7 +405,11 @@ export function useLiveEvents() {
     mockConfigStore.getSnapshot,
     mockConfigStore.getServerSnapshot,
   );
-  const hasAuth = hasAnyAuthCredential();
+  const hasAuth = useSyncExternalStore(
+    subscribeAuthChange,
+    hasAnyAuthCredential,
+    hasAnyAuthCredential,
+  );
   useEffect(() => {
     void start();
   }, [mock.enabled, hasAuth]);

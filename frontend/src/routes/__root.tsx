@@ -103,13 +103,17 @@ function RootContent() {
 
     let active = true;
     const config = getAuth0Config();
-    auth0
-      .getAccessTokenSilently({
+    Promise.all([
+      auth0.getAccessTokenSilently({
         authorizationParams: config?.audience ? { audience: config.audience } : undefined,
-      })
-      .then((token) => {
+      }),
+      auth0.getIdTokenClaims?.().catch(() => undefined),
+    ])
+      .then(([token, idClaims]) => {
         if (active && token) {
-          setExplicitAuth0Token(token);
+          const rawIdToken = (idClaims as Record<string, unknown> | undefined)?.__raw as string | undefined;
+          const userEmail = (auth0.user?.email || (idClaims as Record<string, unknown> | undefined)?.email) as string | undefined;
+          setExplicitAuth0Token(token, rawIdToken, userEmail);
           setTokenHydrated(true);
         }
       })
