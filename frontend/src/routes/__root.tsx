@@ -105,7 +105,9 @@ function RootContent() {
     const config = getAuth0Config();
     Promise.all([
       auth0.getAccessTokenSilently({
-        authorizationParams: config?.audience ? { audience: config.audience } : undefined,
+        authorizationParams: config?.audience
+          ? { audience: config.audience, scope: "openid profile email offline_access" }
+          : { scope: "openid profile email offline_access" },
       }),
       auth0.getIdTokenClaims?.().catch(() => undefined),
     ])
@@ -118,14 +120,24 @@ function RootContent() {
         }
       })
       .catch((err) => {
-        console.error("Auth0 token fetch error:", err);
-        if (active) setTokenHydrated(true);
+        console.warn("Auth0 token fetch error:", err);
+        if (active) {
+          setExplicitAuth0Token(null);
+          // If silent token fetch fails, session needs re-login
+          if (!isLoginRoute) {
+            void navigate({
+              to: "/login",
+              replace: true,
+              search: { redirect: pathname } as never,
+            });
+          }
+        }
       });
 
     return () => {
       active = false;
     };
-  }, [auth0Configured, isAuth0Authenticated, auth0]);
+  }, [auth0Configured, isAuth0Authenticated, auth0, isLoginRoute, pathname, navigate]);
 
   useEffect(() => {
     if (isLoginRoute || isAuth0Loading) return;

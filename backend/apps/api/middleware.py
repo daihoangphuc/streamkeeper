@@ -89,8 +89,16 @@ class RateLimitMiddleware:
             token = auth[7:].strip()
             if token:
                 return f"token:{token}"
-        client = scope.get("client")
-        ip = client[0] if client else "unknown"
+        node_auth = header_map.get("x-node-auth", "")
+        if node_auth:
+            return f"node:{node_auth[:16]}"
+        ip = (
+            header_map.get("cf-connecting-ip")
+            or header_map.get("x-forwarded-for", "").split(",")[0].strip()
+        )
+        if not ip:
+            client = scope.get("client")
+            ip = client[0] if client else "unknown"
         return f"ip:{ip}"
 
     def _cleanup_stale(self, now: float, window: float) -> None:
@@ -105,10 +113,11 @@ class RateLimitMiddleware:
             return
 
         path = scope.get("path", "")
-        # Bỏ qua health check, media streaming và SSE events
+        # Bỏ qua health check, media streaming, SSE events và edge worker nodes
         if (
             not path.startswith("/api/")
             or path.startswith("/api/v1/events")
+            or path.startswith("/api/v1/nodes")
             or path.startswith("/media")
             or path == "/healthz"
         ):

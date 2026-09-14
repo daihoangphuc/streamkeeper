@@ -72,9 +72,12 @@ function Auth0TokenSync({ children }: { children: React.ReactNode }) {
         try {
           const config = getAuth0Config();
           return await getAccessTokenSilently({
-            authorizationParams: config?.audience ? { audience: config.audience } : undefined,
+            authorizationParams: config?.audience
+              ? { audience: config.audience, scope: "openid profile email offline_access" }
+              : { scope: "openid profile email offline_access" },
           });
-        } catch {
+        } catch (err) {
+          console.warn("Silent token fetch warning:", err);
           return null;
         }
       });
@@ -124,11 +127,12 @@ export function Auth0ProviderWrapper({ children }: { children: React.ReactNode }
       authorizationParams={{
         redirect_uri: config.redirectUri,
         ...(config.audience ? { audience: config.audience } : {}),
-        scope: "openid profile email",
+        scope: "openid profile email offline_access",
       }}
-      // Security: Store tokens in localstorage with Refresh Token Rotation (RTR) for seamless reload
+      // Security: Store tokens in localstorage with Refresh Token Rotation (RTR) and fallback
       cacheLocation="localstorage"
       useRefreshTokens={true}
+      useRefreshTokensFallback={true}
     >
       <Auth0TokenSync>{children}</Auth0TokenSync>
     </Auth0Provider>

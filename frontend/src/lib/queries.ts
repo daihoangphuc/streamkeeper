@@ -13,6 +13,7 @@
  * refetch) de route chi doi dong import, khong phai doi toan bo JSX.
  */
 import { type QueryClient, useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { ApiError } from "@/lib/api-client";
 
 /* ----------------------------- query keys -------------------------------- */
 
@@ -101,7 +102,12 @@ export function useRepoQuery<T>(key: readonly unknown[], loader: () => Promise<T
     // Realtime invalidation duoc dieu phoi boi SSE stream qua invalidateLiveQueries
     staleTime: 30000,
     gcTime: 600000,
-    retry: 1,
+    retry: (failureCount, error) => {
+      if (error instanceof ApiError && (error.status === 401 || error.status === 403 || error.status === 429)) {
+        return false;
+      }
+      return failureCount < 1;
+    },
     refetchOnWindowFocus: false,
   });
   return mapQuery(result);
