@@ -7,7 +7,7 @@ import weakref
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import and_, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import get_current_user
@@ -124,7 +124,21 @@ async def _get_platform(session: AsyncSession, code: str, lang: str) -> Platform
 
 async def _owned_target(
     session: AsyncSession, user: User, target_id: UUID, lang: str
-) -> tuple[Target, UserTarget]:
+) -> tuple[Target, UserTarget | None]:
+    if user.role in ("owner", "admin"):
+        stmt = (
+            select(Target, UserTarget)
+            .outerjoin(
+                UserTarget,
+                and_(UserTarget.target_id == Target.id, UserTarget.user_id == user.id),
+            )
+            .where(Target.id == target_id)
+        )
+        row = (await session.execute(stmt)).first()
+        if row is None:
+            raise HTTPException(status_code=404, detail=t("error.target_not_found", lang))
+        return row[0], row[1]
+
     stmt = (
         select(Target, UserTarget)
         .join(UserTarget, UserTarget.target_id == Target.id)
@@ -400,12 +414,23 @@ async def list_targets(
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
-    stmt = (
-        select(Target, UserTarget)
-        .join(UserTarget, UserTarget.target_id == Target.id)
-        .where(UserTarget.user_id == user.id)
-        .order_by(Target.created_at)
-    )
+    if user.role in ("owner", "admin"):
+        stmt = (
+            select(Target, UserTarget)
+            .outerjoin(
+                UserTarget,
+                and_(UserTarget.target_id == Target.id, UserTarget.user_id == user.id),
+            )
+            .where(Target.status != "archived")
+            .order_by(Target.created_at)
+        )
+    else:
+        stmt = (
+            select(Target, UserTarget)
+            .join(UserTarget, UserTarget.target_id == Target.id)
+            .where(UserTarget.user_id == user.id)
+            .order_by(Target.created_at)
+        )
     rows = (await session.execute(stmt)).all()
     live_ids = await _live_target_ids(session)
     return [
@@ -436,6 +461,17 @@ async def update_target(
 ):
     lang = request.state.lang
     target, user_target = await _owned_target(session, user, target_id, lang)
+    if user_target is None:
+        user_target = UserTarget(
+            user_id=user.id,
+            target_id=target.id,
+            status=target.status if target.status != "archived" else "active",
+            quality_pref="best",
+            check_interval_seconds=30,
+        )
+        session.add(user_target)
+        await session.flush()
+
     if body.enabled is not None:
         user_target.status = "active" if body.enabled else "paused"
         await session.flush()
@@ -481,8 +517,9 @@ async def delete_target(
     lang = request.state.lang
     target, user_target = await _owned_target(session, user, target_id, lang)
 
-    await session.delete(user_target)
-    await session.flush()
+    if user_target is not None:
+        await session.delete(user_target)
+        await session.flush()
 
     user_rec_ids = (
         await session.execute(
@@ -582,8 +619,9 @@ async def stop_target_recording(
     lang = request.state.lang
     target, user_target = await _owned_target(session, user, target_id, lang)
     async with _stop_lock(target_id):
-        user_target.status = "paused"
-        await session.flush()
+        if user_target is not None:
+            user_target.status = "paused"
+            await session.flush()
         active_count = (
             await session.execute(
                 select(func.count())
@@ -591,7 +629,7 @@ async def stop_target_recording(
                 .where(UserTarget.target_id == target.id, UserTarget.status == "active")
             )
         ).scalar_one()
-        if active_count == 0:
+        if active_count == 0 or user.role in ("owner", "admin"):
             target.status = "paused"
             active_ids = await _request_stop(session, target.id)
         else:

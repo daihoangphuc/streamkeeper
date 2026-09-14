@@ -295,27 +295,6 @@ async def get_or_sync_auth0_user(
             await session.commit()
             await session.refresh(user)
 
-    # 4. For Owner / Admin users: ensure all existing targets in DB are linked to this user in UserTarget
-    if user.role in ("owner", "admin") or (user.email and user.email.strip().lower() in admin_emails):
-        all_target_ids = (await session.execute(select(Target.id))).scalars().all()
-        added_links = False
-        for tid in all_target_ids:
-            existing_link = await session.get(UserTarget, {"user_id": user.id, "target_id": tid})
-            if not existing_link:
-                session.add(
-                    UserTarget(
-                        user_id=user.id,
-                        target_id=tid,
-                        status="active",
-                        quality_pref="best",
-                        check_interval_seconds=30,
-                    )
-                )
-                added_links = True
-        if added_links:
-            await session.commit()
-            await session.refresh(user)
-
     # 4. Auto-create Telegram channel for user in background task (non-blocking)
     user_key = str(user.id)
     if not user.telegram_chat_id and user.email and user_key not in _channel_creation_in_progress:

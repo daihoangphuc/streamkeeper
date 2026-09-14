@@ -120,75 +120,125 @@ async def create_event_ticket(user: User = Depends(get_current_user)):
 async def _snapshot(user_id: UUID):
     """Most-recent sessions belonging to this user's targets (bounded)."""
     async with session_scope() as session:
-        del_stmt = (
-            select(literal(1))
-            .select_from(RecordingFile)
-            .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
-            .join(Target, Target.id == RecordingSession.target_id)
-            .join(UserTarget, UserTarget.target_id == Target.id)
-            .where(
-                UserTarget.user_id == user_id,
-                RecordingFile.state == "deleting",
+        u = await session.get(User, user_id)
+        is_admin = u is not None and u.role in ("owner", "admin")
+
+        if is_admin:
+            del_stmt = (
+                select(literal(1))
+                .select_from(RecordingFile)
+                .where(RecordingFile.state == "deleting")
+                .limit(1)
             )
-            .limit(1)
-        )
+        else:
+            del_stmt = (
+                select(literal(1))
+                .select_from(RecordingFile)
+                .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+                .join(Target, Target.id == RecordingSession.target_id)
+                .join(UserTarget, UserTarget.target_id == Target.id)
+                .where(
+                    UserTarget.user_id == user_id,
+                    RecordingFile.state == "deleting",
+                )
+                .limit(1)
+            )
         del_res = await session.execute(del_stmt)
         has_deleting = del_res.scalar() is not None
 
-        stmt = (
-            select(
-                RecordingSession.id,
-                RecordingSession.status,
-                RecordingSession.target_id,
-                RecordingSession.started_at,
-                RecordingSession.error_message,
-                RecordingSession.phase,
-                RecordingSession.progress_done,
-                RecordingSession.progress_total,
-                RecordingSession.progress_bytes_done,
-                RecordingSession.progress_bytes_total,
-                RecordingSession.progress_updated_at,
-                literal(has_deleting).label("deleting_exists"),
+        if is_admin:
+            stmt = (
+                select(
+                    RecordingSession.id,
+                    RecordingSession.status,
+                    RecordingSession.target_id,
+                    RecordingSession.started_at,
+                    RecordingSession.error_message,
+                    RecordingSession.phase,
+                    RecordingSession.progress_done,
+                    RecordingSession.progress_total,
+                    RecordingSession.progress_bytes_done,
+                    RecordingSession.progress_bytes_total,
+                    RecordingSession.progress_updated_at,
+                    literal(has_deleting).label("deleting_exists"),
+                )
+                .order_by(RecordingSession.created_at.desc())
+                .limit(_RECENT_SESSION_LIMIT)
             )
-            .join(Target, Target.id == RecordingSession.target_id)
-            .join(UserTarget, UserTarget.target_id == Target.id)
-            .where(UserTarget.user_id == user_id)
-            .order_by(RecordingSession.created_at.desc())
-            .limit(_RECENT_SESSION_LIMIT)
-        )
+        else:
+            stmt = (
+                select(
+                    RecordingSession.id,
+                    RecordingSession.status,
+                    RecordingSession.target_id,
+                    RecordingSession.started_at,
+                    RecordingSession.error_message,
+                    RecordingSession.phase,
+                    RecordingSession.progress_done,
+                    RecordingSession.progress_total,
+                    RecordingSession.progress_bytes_done,
+                    RecordingSession.progress_bytes_total,
+                    RecordingSession.progress_updated_at,
+                    literal(has_deleting).label("deleting_exists"),
+                )
+                .join(Target, Target.id == RecordingSession.target_id)
+                .join(UserTarget, UserTarget.target_id == Target.id)
+                .where(UserTarget.user_id == user_id)
+                .order_by(RecordingSession.created_at.desc())
+                .limit(_RECENT_SESSION_LIMIT)
+            )
         return (await session.execute(stmt)).all()
 
 
 async def _live_targets_snapshot(user_id: UUID) -> set[UUID]:
     """Cac target thuoc ve user dang co is_live=True trong bang targets."""
     async with session_scope() as session:
-        stmt = (
-            select(Target.id)
-            .join(UserTarget, UserTarget.target_id == Target.id)
-            .where(UserTarget.user_id == user_id, Target.is_live.is_(True))
-        )
+        u = await session.get(User, user_id)
+        is_admin = u is not None and u.role in ("owner", "admin")
+        if is_admin:
+            stmt = select(Target.id).where(Target.is_live.is_(True))
+        else:
+            stmt = (
+                select(Target.id)
+                .join(UserTarget, UserTarget.target_id == Target.id)
+                .where(UserTarget.user_id == user_id, Target.is_live.is_(True))
+            )
         return set((await session.execute(stmt)).scalars().all())
 
 
 async def _deleting_snapshot(user_id: UUID):
     """Recordings currently in 'deleting' state belonging to this user."""
     async with session_scope() as session:
-        stmt = (
-            select(
-                RecordingFile.id,
-                RecordingFile.delete_progress_done,
-                RecordingFile.delete_progress_total,
-                RecordingFile.state,
-                RecordingFile.delete_error,
+        u = await session.get(User, user_id)
+        is_admin = u is not None and u.role in ("owner", "admin")
+        if is_admin:
+            stmt = (
+                select(
+                    RecordingFile.id,
+                    RecordingFile.delete_progress_done,
+                    RecordingFile.delete_progress_total,
+                    RecordingFile.state,
+                    RecordingFile.delete_error,
+                )
+                .where(RecordingFile.state == "deleting")
             )
-            .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
-            .join(Target, Target.id == RecordingSession.target_id)
-            .join(UserTarget, UserTarget.target_id == Target.id)
-            .where(
-                UserTarget.user_id == user_id,
-                RecordingFile.state == "deleting",
+        else:
+            stmt = (
+                select(
+                    RecordingFile.id,
+                    RecordingFile.delete_progress_done,
+                    RecordingFile.delete_progress_total,
+                    RecordingFile.state,
+                    RecordingFile.delete_error,
+                )
+                .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+                .join(Target, Target.id == RecordingSession.target_id)
+                .join(UserTarget, UserTarget.target_id == Target.id)
+                .where(
+                    UserTarget.user_id == user_id,
+                    RecordingFile.state == "deleting",
+                )
             )
-        )
         return (await session.execute(stmt)).all()
 
 

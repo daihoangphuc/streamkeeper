@@ -394,3 +394,110 @@ async def test_audit_logging_and_organization_router():
         await role_checker(user=viewer_user)
     assert exc_info.value.status_code == 403
 
+
+@pytest.mark.asyncio
+async def test_owner_visibility_without_user_target():
+    """Verify owner and admin can view targets, sessions, and recordings without requiring UserTarget links."""
+    from apps.api.routers.recordings import _owned_stmt
+    from apps.api.routers.sessions import list_sessions_batch
+    from apps.api.routers.targets import get_target, list_targets
+    from packages.db.models import Platform, RecordingFile, RecordingSession, Target
+
+    async with session_scope() as session:
+        plat = (await session.execute(select(Platform).where(Platform.code == "tiktok"))).scalar_one_or_none()
+        if not plat:
+            plat = Platform(code="tiktok", display_name="TikTok", adapter_class="pkg.test", is_enabled=True)
+            session.add(plat)
+            await session.flush()
+
+        # 1. Create a target without any user_target
+        target_id = uuid4()
+        target = Target(
+            id=target_id,
+            platform_id=plat.id,
+            external_username=f"testuser_{uuid4().hex[:6]}",
+            status="active",
+        )
+        session.add(target)
+        await session.flush()
+
+        # 2. Create session and recording
+        sess_id = uuid4()
+        rec_sess = RecordingSession(
+            id=sess_id,
+            target_id=target_id,
+            status="completed",
+        )
+        session.add(rec_sess)
+        await session.flush()
+
+        rec_file_id = uuid4()
+        rec_file = RecordingFile(
+            id=rec_file_id,
+            session_id=sess_id,
+            storage_key="test/video.mp4",
+            format="mp4",
+            state="active",
+        )
+        session.add(rec_file)
+
+        # 3. Create owner user and normal member user
+        owner_user = User(
+            id=uuid4(),
+            email=f"owner_{uuid4().hex[:6]}@test.com",
+            role="owner",
+        )
+        member_user = User(
+            id=uuid4(),
+            email=f"member_{uuid4().hex[:6]}@test.com",
+            role="member",
+        )
+        session.add_all([owner_user, member_user])
+        await session.commit()
+
+    dummy_req = DummyRequest()
+
+    # Owner should see target in list_targets
+    async with session_scope() as session:
+        owner = await session.get(User, owner_user.id)
+        targets = await list_targets(request=dummy_req, session=session, user=owner)
+        assert any(t.id == target_id for t in targets)
+
+        # Owner can get_target
+        target_out = await get_target(target_id=target_id, request=dummy_req, session=session, user=owner)
+        assert target_out.id == target_id
+
+        # Owner can list_sessions_batch
+        sessions_out = await list_sessions_batch(
+            request=dummy_req,
+            target_id=target_id,
+            session=session,
+            user=owner,
+        )
+        assert any(s.id == sess_id for s in sessions_out)
+
+        # Owner can query recordings via _owned_stmt
+        rec_rows = (await session.execute(_owned_stmt(owner).where(RecordingFile.id == rec_file_id))).all()
+        assert len(rec_rows) == 1
+
+    # Normal member should NOT see the target/sessions/recordings (multi-tenant isolation)
+    async with session_scope() as session:
+        member = await session.get(User, member_user.id)
+        member_targets = await list_targets(request=dummy_req, session=session, user=member)
+        assert not any(t.id == target_id for t in member_targets)
+
+        with pytest.raises(HTTPException) as exc_info:
+            await get_target(target_id=target_id, request=dummy_req, session=session, user=member)
+        assert exc_info.value.status_code == 404
+
+        member_sessions = await list_sessions_batch(
+            request=dummy_req,
+            target_id=target_id,
+            session=session,
+            user=member,
+        )
+        assert len(member_sessions) == 0
+
+        member_rec_rows = (await session.execute(_owned_stmt(member).where(RecordingFile.id == rec_file_id))).all()
+        assert len(member_rec_rows) == 0
+

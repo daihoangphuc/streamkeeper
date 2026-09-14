@@ -29,12 +29,18 @@ async def list_sessions_batch(
 
     Eliminates client-side N+1 roundtrips on Overview/Recordings pages.
     """
-    stmt = (
-        select(RecordingSession)
-        .join(Target, Target.id == RecordingSession.target_id)
-        .join(UserTarget, UserTarget.target_id == Target.id)
-        .where(UserTarget.user_id == user.id)
-    )
+    if user.role in ("owner", "admin"):
+        stmt = (
+            select(RecordingSession)
+            .join(Target, Target.id == RecordingSession.target_id)
+        )
+    else:
+        stmt = (
+            select(RecordingSession)
+            .join(Target, Target.id == RecordingSession.target_id)
+            .join(UserTarget, UserTarget.target_id == Target.id)
+            .where(UserTarget.user_id == user.id)
+        )
     if ids:
         raw_ids = [s.strip() for s in ids.split(",") if s.strip()]
         valid_uuids = []
@@ -64,12 +70,19 @@ async def get_session_detail(
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
-    stmt = (
-        select(RecordingSession)
-        .join(Target, Target.id == RecordingSession.target_id)
-        .join(UserTarget, UserTarget.target_id == Target.id)
-        .where(RecordingSession.id == session_id, UserTarget.user_id == user.id)
-    )
+    if user.role in ("owner", "admin"):
+        stmt = (
+            select(RecordingSession)
+            .join(Target, Target.id == RecordingSession.target_id)
+            .where(RecordingSession.id == session_id)
+        )
+    else:
+        stmt = (
+            select(RecordingSession)
+            .join(Target, Target.id == RecordingSession.target_id)
+            .join(UserTarget, UserTarget.target_id == Target.id)
+            .where(RecordingSession.id == session_id, UserTarget.user_id == user.id)
+        )
     row = (await session.execute(stmt)).scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=404, detail=t("error.session_not_found", request.state.lang))

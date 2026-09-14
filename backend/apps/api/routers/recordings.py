@@ -142,6 +142,14 @@ def _parse_ffmpeg_progress_line(line: str) -> float | None:
 
 
 def _owned_stmt(user: User):
+    if user.role in ("owner", "admin"):
+        return (
+            select(RecordingFile)
+            .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+            .join(Target, Target.id == RecordingSession.target_id)
+            .where(RecordingFile.state != "deleted")
+        )
+
     has_user_rec = (
         select(literal(1))
         .select_from(UserRecording)
@@ -693,20 +701,32 @@ async def cleanup_empty_recordings(
 ) -> dict:
     """Purges ghost 0-byte or <= 5s recording files and updates orphan sessions."""
     # 1. Find all 0-byte recording files owned by user's targets
-    stmt = (
-        select(RecordingFile.id, RecordingFile.session_id)
-        .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
-        .join(Target, Target.id == RecordingSession.target_id)
-        .join(UserTarget, UserTarget.target_id == Target.id)
-        .where(
-            UserTarget.user_id == user.id,
-            or_(
-                RecordingFile.file_size_bytes <= 0,
-                RecordingFile.file_size_bytes.is_(None),
-                RecordingFile.duration_seconds <= 5,
-            ),
+    if user.role in ("owner", "admin"):
+        stmt = (
+            select(RecordingFile.id, RecordingFile.session_id)
+            .where(
+                or_(
+                    RecordingFile.file_size_bytes <= 0,
+                    RecordingFile.file_size_bytes.is_(None),
+                    RecordingFile.duration_seconds <= 5,
+                ),
+            )
         )
-    )
+    else:
+        stmt = (
+            select(RecordingFile.id, RecordingFile.session_id)
+            .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+            .join(Target, Target.id == RecordingSession.target_id)
+            .join(UserTarget, UserTarget.target_id == Target.id)
+            .where(
+                UserTarget.user_id == user.id,
+                or_(
+                    RecordingFile.file_size_bytes <= 0,
+                    RecordingFile.file_size_bytes.is_(None),
+                    RecordingFile.duration_seconds <= 5,
+                ),
+            )
+        )
     rows = (await session.execute(stmt)).all()
     file_ids = [r[0] for r in rows]
     sess_ids = list({r[1] for r in rows if r[1]})
