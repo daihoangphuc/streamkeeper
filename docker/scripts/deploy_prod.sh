@@ -21,12 +21,22 @@ docker compose -f "$COMPOSE_FILE" exec api sh -c "alembic upgrade head"
 
 # 4. Wait for API healthcheck
 echo "⏳ Waiting for API health..."
-docker compose -f "$COMPOSE_FILE" wait api || {
-  echo "❌ API failed healthcheck – rolling back..."
+TIMEOUT=120
+ELAPSED=0
+while [ $ELAPSED -lt $TIMEOUT ]; do
+  if docker compose -f "$COMPOSE_FILE" ps api | grep -q "healthy"; then
+    echo "✅ API is healthy after $ELAPSED s"
+    break
+  fi
+  sleep 2
+  ELAPSED=$((ELAPSED + 2))
+done
+if [ $ELAPSED -ge $TIMEOUT ]; then
+  echo "❌ API never became healthy within ${TIMEOUT}s – rolling back..."
   # rollback to previous image tag (simple example)
   docker compose -f "$COMPOSE_FILE" pull api
   exit 1
-}
+fi
 
 # 5. Restart services (Caddy, worker, etc.)
 echo "♻️  Restarting services..."

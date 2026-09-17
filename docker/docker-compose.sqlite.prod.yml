@@ -38,5 +38,5 @@ services:
       retries: 6
 
   telegram-bot-api:
-    image: ${IMAGE_REPO}/streamkeeper-telegram-bot-api:${IMAGE_TAG:-latest}@sha256:PLACEHOLDER_DIGEST
+    image: ${IMAGE_REPO}/streamkeeper-telegram-bot-api:${IMAGE_TAG:-latest}
     restart: unless-stopped
