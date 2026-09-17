@@ -1,5 +1,9 @@
 name: streamkeeper
 
+volumes:
+  sqlite-data:
+  sqlite-backup:
+
 services:
   sqlite-bootstrap:
     build: !reset null
@@ -9,6 +13,7 @@ services:
     build: !reset null
     image: ${IMAGE_REPO}/streamkeeper-backend:${IMAGE_TAG:-latest}
     restart: unless-stopped
+    stop_grace_period: 120s
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:8000/healthz || exit 1"]
       interval: 10s
@@ -26,6 +31,12 @@ services:
     build: !reset null
     image: ${IMAGE_REPO}/streamkeeper-caddy:${IMAGE_TAG:-latest}
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:80/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
 
   telegram-bot-api:
+    image: ${IMAGE_REPO}/streamkeeper-telegram-bot-api:${IMAGE_TAG:-latest}@sha256:PLACEHOLDER_DIGEST
     restart: unless-stopped
