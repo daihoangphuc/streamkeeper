@@ -37,6 +37,6 @@ services:
       timeout: 5s
       retries: 6
 
-  telegram-bot-api:
-    image: ${IMAGE_REPO}/streamkeeper-telegram-bot-api:${IMAGE_TAG:-latest}
+telegram-bot-api:
+    image: ${IMAGE_REPO}/streamkeeper-telegram-bot-api:latest
     restart: unless-stopped
