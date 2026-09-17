@@ -238,3 +238,100 @@ async def test_live_status_fast_prefers_worker_resolver() -> None:
     assert status.display_name == "Edge Live Star"
     client.resolve_via_worker.assert_awaited_once_with("worker_star", timeout=2.5)
     client.get_json_once.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_live_status_fast_keeps_avatar_when_offline() -> None:
+    """api-live tra user (avatar + nickname) ngay ca khi offline: avatar phai
+    duoc giu lai thay vi vut bo — neu khong ket qua /discovery khong bao gio
+    co avatar khi worker chua cau hinh va profile HTML bi captcha."""
+    client = _client()
+
+    async def fake_send(url, params=None, with_cookie=True, *, as_json=True):
+        assert "api-live" in url
+        return {
+            "data": {
+                "user": {
+                    "uniqueId": "offline_star",
+                    "nickname": "Offline Star",
+                    "avatarMedium": "https://img.test/offline.jpg",
+                }
+            }
+        }
+
+    client.get_json_once = fake_send
+
+    strat = WebScraperStrategy(client)
+    status = await strat.live_status_fast(
+        ResolvedTarget(platform_code="tiktok", external_username="offline_star")
+    )
+
+    assert status.is_live is False
+    assert status.avatar_url == "https://img.test/offline.jpg"
+    assert status.display_name == "Offline Star"
+
+
+@pytest.mark.asyncio
+async def test_live_status_fast_keeps_avatar_when_room_ended() -> None:
+    """room/info tra status 4 (ended) + owner rong: giu avatar tu api-live."""
+    client = _client()
+
+    async def fake_send(url, params=None, with_cookie=True, *, as_json=True):
+        if "api-live" in url:
+            return {
+                "data": {
+                    "user": {
+                        "uniqueId": "ended_star",
+                        "nickname": "Ended Star",
+                        "avatarMedium": "https://img.test/ended.jpg",
+                        "roomId": "66",
+                    }
+                }
+            }
+        assert "webcast" in url
+        return {"data": {"status": 4, "id": "66", "owner": {}}}
+
+    client.get_json_once = fake_send
+
+    strat = WebScraperStrategy(client)
+    status = await strat.live_status_fast(
+        ResolvedTarget(platform_code="tiktok", external_username="ended_star")
+    )
+
+    assert status.is_live is False
+    assert status.room_id == "66"
+    assert status.avatar_url == "https://img.test/ended.jpg"
+    assert status.display_name == "Ended Star"
+
+
+@pytest.mark.asyncio
+async def test_live_status_fast_keeps_api_avatar_when_room_info_fails() -> None:
+    """room/info fail (WAF) nhung api-live da cho avatar: giu avatar tu
+    api-live thay vi tra LiveStatus tran."""
+    client = _client()
+
+    async def fake_send(url, params=None, with_cookie=True, *, as_json=True):
+        if "api-live" in url:
+            return {
+                "data": {
+                    "user": {
+                        "uniqueId": "waf_user",
+                        "nickname": "WAF User",
+                        "avatarThumb": "https://img.test/waf.jpg",
+                        "roomId": "55",
+                    }
+                }
+            }
+        raise TimeoutError("waf blocked")
+
+    client.get_json_once = fake_send
+
+    strat = WebScraperStrategy(client)
+    status = await strat.live_status_fast(
+        ResolvedTarget(platform_code="tiktok", external_username="waf_user")
+    )
+
+    assert status.is_live is False
+    assert status.room_id == "55"
+    assert status.avatar_url == "https://img.test/waf.jpg"
+    assert status.display_name == "WAF User"

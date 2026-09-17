@@ -208,8 +208,13 @@ class Settings(BaseSettings):
     discovery_cache_ttl_seconds: int = 45
     # Live status is a second request per profile, so only the first N results
     # get one. The rest come back with is_live=false (unknown), never a stall.
+    # Set to 0 to disable the live/avatar confirm pass entirely.
     discovery_live_check_limit: int = 5
     discovery_request_timeout: float = 8.0
+    # Overall cap for the confirm pass over the top-N results. Per-item calls
+    # already cap themselves, but a fleet-wide stall (DNS hang, WAF) must not
+    # hold the response longer than this.
+    discovery_confirm_timeout_seconds: float = 4.0
 
     # Poller
     poller_max_concurrency: int = 3

@@ -419,6 +419,12 @@ class WebScraperStrategy(BaseStrategy):
                 log.debug("live_fast.worker_resolver_failed", username=target.external_username, err=str(exc))
 
         room_id = target.room_id
+        # Avatar/display lay tu api-live user block: endpoint nay tra user info
+        # ngay ca khi offline (profile HTML bi captcha, search API bi chan).
+        # Truoc day 2 nhanh offline ben duoi vut bo het -> ket qua search
+        # khong bao gio co avatar khi worker chua cau hinh.
+        api_avatar: str | None = None
+        api_nickname: str | None = None
         if not room_id:
             try:
                 payload = await self.client.get_json_once(
@@ -429,11 +435,29 @@ class WebScraperStrategy(BaseStrategy):
                 log.info("live_fast.api_live_miss", username=target.external_username, err=str(exc))
                 return LiveStatus(is_live=False)
             data = (payload.get("data") or {}) if isinstance(payload, dict) else {}
-            raw = (data.get("user") or {}).get("roomId") or (data.get("liveRoom") or {}).get("roomId")
+            # Guard shape: a TikTok rollout can change these nodes to non-dict
+            # (e.g. a list). This runs outside the get_json_once try, so an
+            # AttributeError here would skip the api_live_miss breadcrumb.
+            api_user = data.get("user")
+            if not isinstance(api_user, dict):
+                api_user = {}
+            live_room = data.get("liveRoom")
+            if not isinstance(live_room, dict):
+                live_room = {}
+            api_avatar = (
+                api_user.get("avatarMedium")
+                or api_user.get("avatarThumb")
+                or api_user.get("avatarLarger")
+                or None
+            )
+            api_nickname = api_user.get("nickname") or None
+            raw = api_user.get("roomId") or live_room.get("roomId")
             room_id = str(raw) if raw and str(raw) not in ("0", "") else None
             if not room_id:
                 # No room at all: definitively offline, no second request needed.
-                return LiveStatus(is_live=False)
+                return LiveStatus(
+                    is_live=False, avatar_url=api_avatar, display_name=api_nickname
+                )
         try:
             payload = await self.client.get_json_once(
                 _WEBCAST_ROOM_INFO, params={"aid": "1988", "room_id": room_id}
@@ -442,8 +466,24 @@ class WebScraperStrategy(BaseStrategy):
             log.info("live_fast.room_info_miss", room_id=room_id, err=str(exc))
             # Unverifiable room id: report offline rather than gamble on a false
             # LIVE -- is_live here reorders search results, it never starts a recording.
-            return LiveStatus(is_live=False, room_id=room_id)
-        return _parse_live_status(payload, fallback_room_id=room_id)
+            return LiveStatus(
+                is_live=False,
+                room_id=room_id,
+                avatar_url=api_avatar,
+                display_name=api_nickname,
+            )
+        status = _parse_live_status(payload, fallback_room_id=room_id)
+        # room/info on an ended room returns an empty owner: keep the
+        # avatar/nickname from api-live. model_copy preserves any fields
+        # _parse_live_status may gain in the future (e.g. started_at).
+        update: dict[str, object] = {}
+        if not status.avatar_url and api_avatar:
+            update["avatar_url"] = api_avatar
+        if not status.display_name and api_nickname:
+            update["display_name"] = api_nickname
+        if update:
+            status = status.model_copy(update=update)
+        return status
 
     async def _room_id_for(self, target: ResolvedTarget) -> str | None:
         """Return the room_id to use for renditions: prefer cached, fall back to fresh resolve."""

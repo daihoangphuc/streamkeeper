@@ -180,14 +180,20 @@ async def _confirm_live(adapter, suggestions: list, limit: int) -> None:
     await asyncio.gather(*(one(i) for i in head), return_exceptions=True)
 
 
-async def _search(adapter, platform: str, query: str, limit: int, live_limit: int, timeout: float):
+async def _search(adapter, platform: str, query: str, limit: int, timeout: float):
+    """Search + preliminary sort only. No live confirmation here.
+
+    Confirming (1-2 requests per item, each capped) is cheapest as a single
+    pass over the final top-N at the endpoint. Confirming here and again
+    there for the same offline avatar-less items would double latency on
+    every uncached request (up to +2.5s wasted). Live ordering happens at
+    the endpoint after its confirm pass.
+    """
     raw = await asyncio.wait_for(adapter.search_profiles(query, limit), timeout=timeout)
     items = [ProfileSuggestionOut.from_model(item) for item in raw][:limit]
     if items:
-        await _confirm_live(adapter, items, min(live_limit, 3))
-        # Live creators first (that is the whole point of watching them), then
-        # by follower count, then alphabetically for a stable list.
-        items.sort(key=lambda i: (not i.is_live, -(i.follower_count or 0), i.username.lower()))
+        # By follower count, then alphabetically for a stable list.
+        items.sort(key=lambda i: (-(i.follower_count or 0), i.username.lower()))
     return items
 
 
@@ -281,7 +287,6 @@ async def search_profiles(
                 platform,
                 query,
                 max_results,
-                settings.discovery_live_check_limit,
                 settings.discovery_request_timeout,
             )
         )
@@ -337,12 +342,36 @@ async def search_profiles(
 
     combined_results = list(combined_map.values())
 
-    # Sắp xếp ưu tiên kết quả giống nhất:
-    # 1. Đang phát sóng trực tiếp (is_live)
-    # 2. Trùng khớp hoàn toàn username
-    # 3. Bắt đầu bằng từ khóa (prefix match)
-    # 4. Lượng follower cao hơn
-    # 5. Tên theo thứ tự bảng chữ cái
+    # Preliminary sort (no trustworthy is_live yet) to pick confirm candidates:
+    # exact match > prefix > followers > alpha.
+    combined_results.sort(
+        key=lambda i: (
+            i.username.lower() != query.lower(),
+            not i.username.lower().startswith(query.lower()),
+            -(i.follower_count or 0),
+            i.username.lower(),
+        )
+    )
+
+    # Single confirm-live + avatar backfill pass over the top-N, in parallel.
+    # The overall timeout bounds a fleet-wide stall (per-item calls cap
+    # themselves, but a hung batch must not hold the response). On timeout we
+    # serve what we have but MUST NOT cache it: unconfirmed items keep
+    # is_live=False and would otherwise be served stale for the whole TTL.
+    confirm_n = min(len(combined_results), max(0, settings.discovery_live_check_limit))
+    confirm_timed_out = False
+    if confirm_n:
+        try:
+            await asyncio.wait_for(
+                _confirm_live(adapter, combined_results, confirm_n),
+                timeout=settings.discovery_confirm_timeout_seconds,
+            )
+        except (TimeoutError, asyncio.TimeoutError):
+            confirm_timed_out = True
+            log.info("discovery.confirm_timeout", platform=platform, query=query)
+
+    # Final sort with confirmed is_live, then cut:
+    # 1. live 2. exact match 3. prefix 4. followers 5. alpha.
     combined_results.sort(
         key=lambda i: (
             not i.is_live,
@@ -354,12 +383,8 @@ async def search_profiles(
     )
     final_results = combined_results[:max_results]
 
-    # Nếu bất kỳ item nào trong final_results thiếu avatar (ví dụ do chỉ có từ DB hoặc preview keywords),
-    # thực hiện xác nhận live & nạp avatar nhanh qua adapter
-    if final_results and any(not r.avatar_url for r in final_results[:5]):
-        await _confirm_live(adapter, final_results, min(len(final_results), 5))
-
-    # Tự động đồng bộ avatar_url / display_name mới vào database cho các target đã có sẵn nhưng đang thiếu avatar
+    # Auto-sync fresh avatar_url / display_name into the DB for existing
+    # targets that still miss an avatar.
     try:
         updated_any = False
         for r in final_results:
@@ -376,10 +401,10 @@ async def search_profiles(
                     updated_any = True
         if updated_any:
             await session.commit()
-    except Exception as exc:  # noqa: BLE001 - không để đồng bộ DB làm ảnh hưởng trả kết quả
+    except Exception as exc:  # noqa: BLE001 - DB sync must never affect the response
         log.warning("discovery.auto_sync_avatar_failed", err=str(exc))
 
-    if (search_ok or db_results) and final_results:
+    if (search_ok or db_results) and final_results and not confirm_timed_out:
         _cache_put(key, final_results)
 
     return ProfileSearchOut(
