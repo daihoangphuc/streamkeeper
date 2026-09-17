@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 from sqlalchemy import func, select
 
 from apps.api.routers.recordings import delete_recording, list_recordings
@@ -159,8 +159,8 @@ async def test_multi_tenant_recording_delete_refcount():
     async with session_scope() as session:
         ua = await session.get(User, uid_a)
         ub = await session.get(User, uid_b)
-        recs_a = await list_recordings(req, session=session, user=ua)
-        recs_b = await list_recordings(req, session=session, user=ub)
+        recs_a = await list_recordings(req, Response(), session=session, user=ua)
+        recs_b = await list_recordings(req, Response(), session=session, user=ub)
         assert any(r.id == file_id for r in recs_a)
         assert any(r.id == file_id for r in recs_b)
 
@@ -177,8 +177,8 @@ async def test_multi_tenant_recording_delete_refcount():
     async with session_scope() as session:
         ua = await session.get(User, uid_a)
         ub = await session.get(User, uid_b)
-        recs_a = await list_recordings(req, session=session, user=ua)
-        recs_b = await list_recordings(req, session=session, user=ub)
+        recs_a = await list_recordings(req, Response(), session=session, user=ua)
+        recs_b = await list_recordings(req, Response(), session=session, user=ub)
         assert not any(r.id == file_id for r in recs_a)
         assert any(r.id == file_id for r in recs_b)
 

@@ -223,6 +223,8 @@ export type ApiResponse<T> = {
   latencyMs: number;
   correlationId?: string;
   contentLanguage?: string;
+  /** Raw response headers (de FE doc duoc X-Has-More, X-Total-Count...). */
+  headers: Headers;
 };
 
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -438,6 +440,7 @@ export async function apiRequest<T = unknown>(
     latencyMs,
     correlationId,
     contentLanguage,
+    headers: response.headers,
   };
 }
 

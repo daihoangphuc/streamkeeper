@@ -103,6 +103,15 @@ class Settings(BaseSettings):
     # Export MP4: so segment tai song song tu Telegram truoc khi chay ffmpeg.
     # 10 luong la muc toi uu giup keo nhanh gap 3-4 lan cho video dai.
     export_prewarm_concurrency: int = 10
+    # --- Export I/O & encode tuning (TASK 2) -------------------------------
+    # true: thu muc lam viec sk-export-* uu tien RAM disk (/dev/shm, tmpfs)
+    # de giam nghe Disk I/O khi remux; tu fallback ve tempdir neu khong co
+    # hoac khong du cho trong. Tat de luon dung dia thuong.
+    export_tmp_prefer_shm: bool = True
+    # Hardware acceleration cho nhanh re-encode fallback (copy_audio=False):
+    # "auto" = tu probe ffmpeg (nvenc -> qsv -> vaapi -> libx264),
+    # "off" = luon libx264 veryfast, hoac ten encoder cu the.
+    export_hwaccel: str = "auto"
     # Don thu muc scratch mo coi (phien da xong nhung thu muc con sot).
     scratch_sweep_interval_seconds: int = 1800
     scratch_max_age_hours: float = 6.0

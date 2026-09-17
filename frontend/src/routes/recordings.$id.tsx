@@ -74,6 +74,9 @@ function RecordingDetail() {
   const [exportJob, setExportJob] = useState<ExportJobOut | null>(null);
   // Chi bam nut tai ve MOT lan cho moi job, du effect co chay lai.
   const downloadedJobRef = useRef<string | null>(null);
+  // Do Export Duration (TASK 2 checklist): tu luc bam Export den done.
+  const exportStartedAtRef = useRef<number | null>(null);
+  const [exportDurationMs, setExportDurationMs] = useState<number | null>(null);
 
   const recording = state.data?.recording;
   const target = state.data?.target ?? null;
@@ -108,6 +111,9 @@ function RecordingDetail() {
   function finishExport(job: ExportJobOut) {
     if (!job.download_url || downloadedJobRef.current === job.job_id) return;
     downloadedJobRef.current = job.job_id;
+    if (exportStartedAtRef.current) {
+      setExportDurationMs(Date.now() - exportStartedAtRef.current);
+    }
     const a = document.createElement("a");
     a.href = apiUrl(job.download_url);
     a.rel = "noopener";
@@ -129,6 +135,8 @@ function RecordingDetail() {
     if (!recording || busy !== null) return;
     setBusy("export");
     setActionError(null);
+    exportStartedAtRef.current = Date.now();
+    setExportDurationMs(null);
     try {
       const created = await recordingsRepository.createExportJob(recording.id);
       // File con trong cache (200 + cached) -> POST khong kem download_url,
@@ -147,17 +155,42 @@ function RecordingDetail() {
     }
   }
 
+  /** Huy job dang queued (BE 409 neu dang remux -> cu poll tiep). */
+  async function cancelExport() {
+    const jid = exportJob?.job_id;
+    if (!jid) return;
+    try {
+      await recordingsRepository.cancelExportJob(jid);
+      // Ma loi "cancelled" khop BE (export_jobs.cancel): exportPhaseLabel map
+      // sang tieng Viet, poll sau reload van hien dung.
+      setExportJob((prev) => (prev ? { ...prev, state: "failed", error: "cancelled" } : null));
+      toast.info("Đã huỷ job export", { description: "Job queued đã được gỡ khỏi hàng đợi." });
+    } catch (err) {
+      const status = (err as { status?: number })?.status;
+      toast.error(status === 409 ? "Job đang remux, không huỷ được" : describeApiError(err).title, {
+        description:
+          status === 409
+            ? "ffmpeg -c copy chỉ mất vài giây nữa, vui lòng đợi thêm."
+            : describeApiError(err).message,
+      });
+    }
+  }
+
   // Poll job khi con queued/running. Dung lai ngay khi done/failed.
   // Deps chỉ [jobId]: state đổi mỗi 1.5s mà cho vào deps sẽ restart interval
   // liên tục (drift). Check terminal bên trong callback + trần 5 phút.
+  // Tiet kiem pin/CPU: tab an (hidden) thi bo qua luot poll, quay lai poll ngay khi visible.
   const jobId = exportJob?.job_id ?? null;
   useEffect(() => {
     if (!jobId) return;
+    // Job da terminal thi khong can interval (tranh poll thua sau khi Huy).
+    if (exportJob?.state === "done" || exportJob?.state === "failed") return;
     let cancelled = false;
     let failCount = 0;
     const startedAt = Date.now();
     const MAX_POLL_MS = 5 * 60 * 1000;
     const timer = window.setInterval(() => {
+      if (document.visibilityState === "hidden") return;
       if (Date.now() - startedAt > MAX_POLL_MS) {
         window.clearInterval(timer);
         if (!cancelled) {
@@ -204,7 +237,7 @@ function RecordingDetail() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [jobId]);
+  }, [jobId, exportJob?.state]);
 
   if (state.initialLoading) {
     return (
@@ -329,6 +362,8 @@ function RecordingDetail() {
         {exportJob ? (
           <ExportJobPanel
             job={exportJob}
+            durationMs={exportDurationMs}
+            onCancel={cancelExport}
             onDownloadAgain={() => {
               downloadedJobRef.current = null;
               finishExport(exportJob);
@@ -362,6 +397,7 @@ function RecordingDetail() {
               recordingId={recording.id}
               initialSource={state.data?.playback ?? null}
               poster={recording.thumbnail_url}
+              storyboardUrl={segmented ? recordingsRepository.urls.storyboard(recording.id) : null}
             />
             <div className="space-y-1 border-t border-border p-5">
               <div className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
@@ -444,7 +480,7 @@ function RecordingDetail() {
 
 /** Nhan tieng Viet cho tung pha cua job export. */
 function exportPhaseLabel(job: ExportJobOut): string {
-  if (job.state === "failed") return "Thất bại";
+  if (job.state === "failed") return job.error === "cancelled" ? "Đã huỷ" : "Thất bại";
   if (job.state === "done") return "Xong — đang tải về";
   if (job.phase === "downloading") {
     const total = job.download_total ?? 0;
@@ -462,12 +498,18 @@ function exportPhaseLabel(job: ExportJobOut): string {
  */
 function ExportJobPanel({
   job,
+  durationMs,
+  onCancel,
   onDownloadAgain,
 }: {
   job: ExportJobOut;
+  durationMs: number | null;
+  onCancel: () => void;
   onDownloadAgain: () => void;
 }) {
   const failed = job.state === "failed";
+  const cancelled = failed && job.error === "cancelled";
+  const running = job.state === "queued" || job.state === "running";
   const percent = Math.min(Math.max(job.percent ?? 0, 0), 100);
   return (
     <div
@@ -483,6 +525,11 @@ function ExportJobPanel({
           <span className="font-mono text-[11px] text-muted-foreground">
             {failed ? "failed" : `${percent.toFixed(0)}%`}
           </span>
+          {running && !cancelled ? (
+            <Button size="sm" variant="ghost" onClick={onCancel}>
+              Huỷ
+            </Button>
+          ) : null}
           {job.state === "done" ? (
             <Button size="sm" variant="outline" onClick={onDownloadAgain}>
               <Download className="h-3.5 w-3.5" /> Tải lại
@@ -500,7 +547,10 @@ function ExportJobPanel({
       ) : null}
       <div className="mt-1 font-mono text-[11px] text-muted-foreground">
         {exportPhaseLabel(job)}
-        {failed && job.error ? ` · ${job.error}` : ""}
+        {failed && job.error && job.error !== "cancelled" ? ` · ${job.error}` : ""}
+        {job.state === "done" && durationMs !== null
+          ? ` · xong trong ${(durationMs / 1000).toFixed(1)}s`
+          : ""}
       </div>
     </div>
   );

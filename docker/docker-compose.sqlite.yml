@@ -111,9 +111,17 @@ services:
       # liet ke o day nen khong bao gio toi duoc container.
       TELEGRAM_MIN_API_INTERVAL: ${TELEGRAM_MIN_API_INTERVAL:-0.05}
       DEFAULT_LANGUAGE: ${DEFAULT_LANGUAGE:-en}
-      # So segment tai song song ve cache truoc khi remux. 6 la muc toi uu giup
-      # tang toc do xuat MP4 gap 2-3 lan ma van an toan cho VPS.
-      EXPORT_PREWARM_CONCURRENCY: ${EXPORT_PREWARM_CONCURRENCY:-6}
+      # So segment tai song song ve cache truoc khi remux. 10 la muc toi uu giup
+      # keo nhanh gap 3-4 lan cho video dai (khop default settings.py).
+      EXPORT_PREWARM_CONCURRENCY: ${EXPORT_PREWARM_CONCURRENCY:-10}
+      # --- Export MP4 tuning (TASK 2) ---------------------------------------
+      # true = thu muc tam sk-export-* uu tien RAM disk /dev/shm (tmpfs) de giam
+      # Disk I/O; tu fallback ve /tmp khi /dev/shm khong du cho (mặc định Docker
+      # chỉ cấp 64MB) nên an toàn trên VPS 1GB.
+      EXPORT_TMP_PREFER_SHM: ${EXPORT_TMP_PREFER_SHM:-true}
+      # Encoder cho nhanh re-encode fallback khi -c copy that bai.
+      # auto = tu probe h264_nvenc/qsv/vaapi, thieu GPU thi dung libx264 veryfast.
+      EXPORT_HWACCEL: ${EXPORT_HWACCEL:-auto}
       # --- Don thu muc scratch mo coi ---------------------------------------
       SCRATCH_SWEEP_INTERVAL_SECONDS: ${SCRATCH_SWEEP_INTERVAL_SECONDS:-1800}
       SCRATCH_MAX_AGE_HOURS: ${SCRATCH_MAX_AGE_HOURS:-6}

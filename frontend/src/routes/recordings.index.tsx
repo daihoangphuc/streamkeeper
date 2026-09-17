@@ -119,7 +119,12 @@ function useRecordingsPage(params: {
     params.to,
   ];
 
-  const query = useQuery<{ rows: Joined[]; pageLength: number; targets: TargetOut[] }>({
+  const query = useQuery<{
+    rows: Joined[];
+    pageLength: number;
+    targets: TargetOut[];
+    hasMore: boolean;
+  }>({
     queryKey: key,
     queryFn: async () => {
       const qc = getGlobalQueryClient();
@@ -137,8 +142,8 @@ function useRecordingsPage(params: {
               })
             : Promise.resolve(_cachedTargets);
 
-      const [recordings, targets] = await Promise.all([
-        recordingsRepository.list({
+      const [page, targets] = await Promise.all([
+        recordingsRepository.listPage({
           limit: params.limit,
           offset: params.offset,
           target_id: params.targetId ?? undefined,
@@ -148,6 +153,8 @@ function useRecordingsPage(params: {
         }),
         fetchTargets,
       ]);
+      const recordings = page.rows;
+      const hasMore = page.hasMore;
 
       const sessionIds = [...new Set(recordings.map((r) => r.session_id))];
       const missingSessionIds = sessionIds.filter((id) => !_sessionCache.has(id));
@@ -165,7 +172,7 @@ function useRecordingsPage(params: {
           target: session ? (targetById.get(session.target_id) ?? null) : null,
         };
       });
-      return { rows, pageLength: recordings.length, targets };
+      return { rows, pageLength: recordings.length, targets, hasMore };
     },
     placeholderData: keepPreviousData,
     staleTime: 30000,
@@ -209,7 +216,8 @@ function Recordings() {
   const rows = state.data?.rows ?? [];
   const pageLength = state.data?.pageLength ?? 0;
   const targets = state.data?.targets ?? [];
-  const hasNextPage = pageLength === limit;
+  // BE tra X-Has-More chinh xac (limit+1); fallback doan theo pageLength === limit.
+  const hasNextPage = state.data?.hasMore ?? pageLength === limit;
 
   // Doi bo loc -> ve trang dau, bo chon.
   useEffect(() => {
@@ -484,10 +492,11 @@ function Recordings() {
           </div>
         ) : view === "grid" ? (
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            {filtered.map((row) => (
+            {filtered.map((row, i) => (
               <RecordingCard
                 key={row.recording.id}
                 row={row}
+                eager={i < 6}
                 selected={selected.has(row.recording.id)}
                 onToggle={() => toggle(row.recording.id)}
                 progress={deleteProgress[row.recording.id] ?? null}
@@ -615,10 +624,12 @@ function RecordingCard({
   selected,
   onToggle,
   progress,
+  eager = false,
 }: {
   row: Joined;
   selected: boolean;
   onToggle: () => void;
+  eager?: boolean;
   progress: {
     percent: number;
     done: number;
@@ -631,6 +642,10 @@ function RecordingCard({
   const r = row.recording;
   return (
     <div
+      // Virtualization-lite: trinh duyet skip layout/paint card ngoai viewport,
+      // DOM van du ~100 node nhung chi phi render gan nhu chi con viewport.
+      // Nang cap day du (react-virtual) khi limit > 200 hoac muon infinite scroll.
+      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 320px" }}
       className={cn(
         "panel group overflow-hidden transition hover:border-primary/40",
         selected && "border-primary/60",
@@ -658,6 +673,7 @@ function RecordingCard({
               recordingId={r.id}
               thumbnailKey={r.thumbnail_key}
               thumbnailUrl={r.thumbnail_url}
+              eager={eager}
             />
           </div>
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/80 to-transparent" />

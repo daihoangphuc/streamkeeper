@@ -18,12 +18,15 @@ export function RecordingThumb({
   thumbnailUrl,
   className,
   label = "no thumbnail",
+  eager = false,
 }: {
   recordingId: string;
   thumbnailKey: string | null | undefined;
   thumbnailUrl?: string | null;
   className?: string;
   label?: string;
+  /** true cho 6 card dau viewport: eager + high priority de co hinh ngay (LCP). */
+  eager?: boolean;
 }) {
   const mock = useSyncExternalStore(
     mockConfigStore.subscribe,
@@ -84,8 +87,10 @@ export function RecordingThumb({
         <img
           src={src}
           alt=""
-          loading="lazy"
+          loading={eager ? "eager" : "lazy"}
+          fetchPriority={eager ? "high" : "low"}
           decoding="async"
+          draggable={false}
           referrerPolicy="no-referrer"
           onLoad={() => setIsLoaded(true)}
           onError={() => {

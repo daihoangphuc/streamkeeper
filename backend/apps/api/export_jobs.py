@@ -170,6 +170,22 @@ class ExportJobRegistry:
             job.error = error[:300] if error else None
             job.updated_at = time.monotonic()
 
+    def cancel(self, job_id: str) -> bool:
+        """Huy job dang queued (chua chay ffmpeg). Tra True neu huy duoc.
+
+        Job running khong the kill an toan tu registry (ffmpeg subprocess
+        thuoc ve worker task) -> tra False de API bao 409 cho client poll tiep.
+        """
+        job = self.get(job_id)
+        if not job or job.state != "queued":
+            return False
+        job.state = "failed"
+        job.phase = "failed"
+        # Ma loi on dinh (khong localize): FE map sang "Đã huỷ" de hien thi.
+        job.error = "cancelled"
+        job.updated_at = time.monotonic()
+        return True
+
     def _is_expired(self, job: ExportJob, now: float) -> bool:
         if job.state in ("queued", "running"):
             return False
@@ -237,8 +253,18 @@ export_jobs = ExportJobRegistry()
 
 
 def cleanup_orphan_export_dirs() -> int:
-    """Xóa mọi thư mục sk-export-* trong tempdir không thuộc job nào đang sống. Trả về số thư mục đã xóa."""
-    temp_dir = tempfile.gettempdir()
+    """Xóa mọi thư mục sk-export-* mồ côi, quét CẢ tempdir lẫn RAM disk.
+
+    _export_tmp_root() có thể đặt sk-export-* trong /dev/shm, nên chỉ quét
+    gettempdir() sẽ để rác tích lại làm đầy RAM-disk 64MB của Docker.
+    """
+    scan_dirs = {tempfile.gettempdir()}
+    shm = "/dev/shm"
+    try:
+        if os.path.isdir(shm):
+            scan_dirs.add(shm)
+    except Exception:  # noqa: BLE001
+        pass
 
     # Thu muc dang duoc mot job song su dung: ke ca job da xong (file_path)
     # lan job dang chay (work_dir).
@@ -254,26 +280,32 @@ def cleanup_orphan_export_dirs() -> int:
             active_export_dirs.add(job.work_dir)
 
     deleted_count = 0
-    try:
-        for name in os.listdir(temp_dir):
-            if name.startswith("sk-export-"):
-                full_path = os.path.abspath(os.path.join(temp_dir, name))
-                if os.path.isdir(full_path):
-                    try:
-                        age = time.time() - os.path.getmtime(full_path)
-                    except OSError:
-                        continue
-                    if age < EXPORT_ORPHAN_MIN_AGE_SECONDS:
-                        continue
-
-                    if full_path not in active_export_dirs:
+    for temp_dir in sorted(scan_dirs):
+        try:
+            names = os.listdir(temp_dir)
+        except OSError as e:
+            log.error("export.orphan_cleanup_error", error=str(e))
+            continue
+        try:
+            for name in names:
+                if name.startswith("sk-export-"):
+                    full_path = os.path.abspath(os.path.join(temp_dir, name))
+                    if os.path.isdir(full_path):
                         try:
-                            shutil.rmtree(full_path)
-                            deleted_count += 1
-                        except OSError as e:
-                            log.error("export.orphan_cleanup_failed", path=full_path, error=str(e))
-    except Exception as e:
-        log.error("export.orphan_cleanup_error", error=str(e))
+                            age = time.time() - os.path.getmtime(full_path)
+                        except OSError:
+                            continue
+                        if age < EXPORT_ORPHAN_MIN_AGE_SECONDS:
+                            continue
+
+                        if full_path not in active_export_dirs:
+                            try:
+                                shutil.rmtree(full_path)
+                                deleted_count += 1
+                            except OSError as e:
+                                log.error("export.orphan_cleanup_failed", path=full_path, error=str(e))
+        except Exception as e:
+            log.error("export.orphan_cleanup_error", error=str(e))
 
     return deleted_count
 

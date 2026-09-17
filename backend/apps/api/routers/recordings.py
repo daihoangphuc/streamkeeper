@@ -77,6 +77,84 @@ def _export_verify(recording_id: str, exp: str, sig: str) -> bool:
     return hmac.compare_digest(_export_sign(recording_id, exp_i), sig or "")
 
 
+def _export_tmp_root() -> str:
+    """Thu muc cha cho sk-export-*: uu tien RAM disk de giam Disk I/O.
+
+    /dev/shm (tmpfs) tren Linux cho toc do doc/ghi o nguong RAM, ly tuong
+    cho file MP4 tam truoc khi set_done(). Tu fallback ve tempdir mac dinh
+    khi khong co /dev/shm (Windows/macOS), khong ghi duoc, hoac setting tat.
+    """
+    try:
+        if get_settings().export_tmp_prefer_shm:
+            shm = "/dev/shm"
+            if os.path.isdir(shm) and os.access(shm, os.W_OK | os.X_OK):
+                return shm
+    except Exception:  # noqa: BLE001
+        pass
+    return tempfile.gettempdir()
+
+
+_HW_ENCODER_CACHE: str | None | bool = None  # None=chua probe, False=khong co HW
+
+
+def _ffmpeg_encoder_list() -> str:
+    """Output cua `ffmpeg -encoders`, "" khi khong probe duoc."""
+    import shutil as _shutil
+    import subprocess as _sp
+
+    ffmpeg = _shutil.which("ffmpeg")
+    if not ffmpeg:
+        return ""
+    try:
+        return (
+            _sp.run(
+                [ffmpeg, "-hide_banner", "-encoders"],
+                capture_output=True, text=True, timeout=10,
+            ).stdout
+            or ""
+        )
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _detect_hw_h264_encoder() -> str | None:
+    """Probe encoder H.264 phan cung co san (nvenc -> qsv -> vaapi).
+
+    Chi dung cho nhanh re-encode fallback (copy that bai). Duong copy chinh
+    (-c:v copy) da o nguong I/O dia nen khong can GPU. Ket qua duoc cache
+    theo process de khong spawn ffmpeg moi lan export.
+    Tra ve ten encoder (vd "h264_nvenc") hoac None neu chi co libx264.
+
+    Gia tri EXPORT_HWACCEL cu the (vd "h264_qsv") cung duoc verify qua
+    `ffmpeg -encoders`: go sai hoac image thieu driver GPU -> warning +
+    fallback libx264 thay vi de ffmpeg fail.
+    """
+    global _HW_ENCODER_CACHE
+    if _HW_ENCODER_CACHE is not None:
+        return _HW_ENCODER_CACHE or None
+    try:
+        mode = (get_settings().export_hwaccel or "auto").strip().lower()
+    except Exception:  # noqa: BLE001
+        mode = "auto"
+    if mode in ("off", "none", "disable", "disabled"):
+        _HW_ENCODER_CACHE = False
+        return None
+    encoders = _ffmpeg_encoder_list()
+    if mode not in ("auto", ""):
+        if mode.startswith("h264_") and mode in encoders:
+            _HW_ENCODER_CACHE = mode
+            return mode
+        log.warning("export.hwaccel_unavailable", requested=mode)
+        _HW_ENCODER_CACHE = False
+        return None
+    for cand in ("h264_nvenc", "h264_qsv", "h264_vaapi"):
+        if cand in encoders:
+            _HW_ENCODER_CACHE = cand
+            return cand
+    _HW_ENCODER_CACHE = False
+    return None
+
+
 def _export_ffmpeg_args(playlist: str, out_path: str, copy_audio: bool = True) -> list[str]:
     """Build the ffmpeg argv that remuxes an HLS playlist into an MP4 FILE.
 
@@ -94,13 +172,16 @@ def _export_ffmpeg_args(playlist: str, out_path: str, copy_audio: bool = True) -
        copy chi ton 0,026 giay -- nhanh gan 40 lan tren cung mot may.
 
     ``copy_audio=False`` la duong lui: neu luong audio la dinh dang khac AAC
-    hoac bi hong ADTS thi bo loc se that bai, luc do moi ma hoa lai.
+    hoac bi hong ADTS thi bo loc se that bai, luc do moi ma hoa lai AUDIO
+    (video van -c copy de giu toc do I/O). Re-encode video that su (hiem, khi
+    video khong phai H.264) do `_export_reencode_args` dam nhan.
     """
-    audio_args = (
-        ["-c:a", "copy", "-bsf:a", "aac_adtstoasc"]
-        if copy_audio
-        else ["-c:a", "aac", "-b:a", "128k"]
-    )
+    if copy_audio:
+        audio_args = ["-c:a", "copy", "-bsf:a", "aac_adtstoasc"]
+    else:
+        # Re-encode AUDIO-only: video van copy (nhanh o nguong I/O).
+        audio_args = ["-c:a", "aac", "-b:a", "128k"]
+    video_args = ["-c:v", "copy"]
     return [
         "ffmpeg",
         "-y",
@@ -110,8 +191,38 @@ def _export_ffmpeg_args(playlist: str, out_path: str, copy_audio: bool = True) -
         "-allowed_extensions", "ALL",
         "-protocol_whitelist", "file,http,https,tcp,tls,crypto",
         "-i", playlist,
-        "-c:v", "copy",
+        *video_args,
         *audio_args,
+        "-movflags", "+faststart",
+        "-threads", "0",
+        "-max_muxing_queue_size", "4096",
+        "-f", "mp4",
+        out_path,
+    ]
+
+
+def _export_reencode_args(playlist: str, out_path: str, hw_encoder: str | None = None) -> list[str]:
+    """Argv cho truong hop BAT BUOC re-encode video (codec la, khong copy duoc).
+
+    - CPU: libx264 -preset veryfast -crf 23 (nhanh ~2-3x vs medium, PSNR -<1dB).
+    - GPU: h264_nvenc / h264_qsv / h264_vaapi khi probe thay (nhanh 3-5x).
+    Luon kem -movflags +faststart (moov dau file) va -threads 0.
+    """
+    if hw_encoder and hw_encoder.startswith("h264_"):
+        video_args = ["-c:v", hw_encoder]
+    else:
+        video_args = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"]
+    return [
+        "ffmpeg",
+        "-y",
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel", "error",
+        "-allowed_extensions", "ALL",
+        "-protocol_whitelist", "file,http,https,tcp,tls,crypto",
+        "-i", playlist,
+        *video_args,
+        "-c:a", "aac", "-b:a", "128k",
         "-movflags", "+faststart",
         "-threads", "0",
         "-max_muxing_queue_size", "4096",
@@ -200,6 +311,7 @@ async def _owned_recording(session: AsyncSession, user: User, recording_id: UUID
 @router.get("", response_model=list[RecordingOut])
 async def list_recordings(
     request: Request,
+    response: Response,
     target_id: UUID | None = None,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
@@ -210,7 +322,10 @@ async def list_recordings(
     user: User = Depends(get_current_user),
 ):
     """Loc tu tren BE thay vi chi loc 1 trang o client: q khop storage_key HOAC
-    username; date_from/date_to la ngay (YYYY-MM-DD, gioi du lieu UTC)."""
+    username; date_from/date_to la ngay (YYYY-MM-DD, gioi du lieu UTC).
+
+    Tra them header ``X-Has-More: 1/0`` (query limit+1 roi cat) de FE biet con
+    trang sau khong ma khong can field `total` (giu response_model cu)."""
     q_str = q if isinstance(q, str) else None
     d_from = date_from if isinstance(date_from, str) else None
     d_to = date_to if isinstance(date_to, str) else None
@@ -238,8 +353,14 @@ async def list_recordings(
             stmt = stmt.where(RecordingFile.created_at < to_dt)
         except (ValueError, TypeError):
             raise HTTPException(status_code=422, detail="Invalid date_to format")
-    stmt = stmt.order_by(RecordingFile.created_at.desc()).limit(l_val).offset(o_val)
+    stmt = stmt.order_by(RecordingFile.created_at.desc()).limit(l_val + 1).offset(o_val)
     rows = (await session.execute(stmt)).scalars().all()
+    has_more = len(rows) > l_val
+    rows = rows[:l_val]
+    response.headers["X-Has-More"] = "1" if has_more else "0"
+    # Cho phep FE doc header custom khi goi API cross-origin (VITE_API_BASE_URL
+    # tuyet doi luc dev). Same-origin qua Caddy khong can nhung vo hai.
+    response.headers["Access-Control-Expose-Headers"] = "X-Has-More"
 
     # Prewarm any uncached thumbnails in the background (giới hạn 5 đầu,
     # giữ strong ref chống GC + nuốt lỗi từng thumbnail để 1 key hỏng không
@@ -482,6 +603,18 @@ async def _run_export_ffmpeg(job_id: str, args: list[str]):
         raise
 
 
+def _export_job_cancelled(job_id: str) -> bool:
+    """True neu job da o trang thai terminal truoc khi ffmpeg chay.
+
+    DELETE /export-jobs chi huy job queued (khong kill duoc ffmpeg dang chay),
+    nen task worker phai tu kiem tra sau moi diem await dai (cho slot, warm
+    cache): neu user da huy trong luc cho thi dung lai thay vi remux tiep roi
+    goi set_done() lam job "song lai".
+    """
+    job = export_jobs.get(job_id)
+    return job is not None and job.state == "failed"
+
+
 async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, file_size_bytes: int | None) -> None:
     acquired = False
 
@@ -510,16 +643,33 @@ async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, fil
     tmp_dir = None
     success = False
     try:
-        # 3. Kiểm tra đĩa
-        tmp_root = tempfile.gettempdir()
+        # 3. Kiểm tra đĩa (uu tien RAM disk /dev/shm de giam Disk I/O theo TASK 2)
+        tmp_root = _export_tmp_root()
         try:
             free_bytes = shutil.disk_usage(tmp_root).free
         except OSError:
             free_bytes = 0
         needed = int((file_size_bytes or 0) * 1.5) + 512 * 1024 * 1024
         if free_bytes and free_bytes < needed:
-            export_jobs.set_failed(job_id, "not enough disk space to build the export file")
-            return
+            # RAM disk nho hon dia thuong: fallback ve tempdir truoc khi bao loi.
+            default_tmp = tempfile.gettempdir()
+            if tmp_root != default_tmp:
+                try:
+                    if shutil.disk_usage(default_tmp).free >= needed:
+                        tmp_root = default_tmp
+                        free_bytes = shutil.disk_usage(default_tmp).free
+                    else:
+                        export_jobs.set_failed(job_id, "not enough disk space to build the export file")
+                        return
+                except OSError as exc:
+                    # Khong xac dinh duoc dung luong dia fallback -> dung lai
+                    # sach se thay vi lao vao mkdtemp/ffmpeg tren thu muc da
+                    # biet co the khong du cho (ENOSPC giua chung).
+                    export_jobs.set_failed(job_id, f"cannot verify disk space for export: {exc}")
+                    return
+            else:
+                export_jobs.set_failed(job_id, "not enough disk space to build the export file")
+                return
 
         # 4. Xác định playlist
         storage = get_storage()
@@ -541,6 +691,9 @@ async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, fil
             # tránh việc Edge Node phải kéo tuần tự hàng trăm segment qua mạng WAN gây nghẽn ở 0%.
             if not await _acquire_export_slot():
                 return
+            if _export_job_cancelled(job_id):
+                log.info("export.cancelled_while_queued", job_id=job_id)
+                return
             export_jobs.set_running(job_id)
             log.info("export.local_processing_started", job_id=job_id)
             try:
@@ -556,10 +709,16 @@ async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, fil
                 )
             except Exception as exc:  # noqa: BLE001
                 log.warning("export.warm_skipped", job_id=job_id, error=str(exc))
+            if _export_job_cancelled(job_id):
+                log.info("export.cancelled_during_warm", job_id=job_id)
+                return
 
         # Nhánh local-storage không đi qua bước cho edge claim, giữ slot tại đây
         # trước khi ghi file; nhánh Telegram đã giữ slot từ pha warm cache rồi.
         if not acquired and not await _acquire_export_slot():
+            return
+        if _export_job_cancelled(job_id):
+            log.info("export.cancelled_while_queued", job_id=job_id)
             return
 
         tmp_dir = tempfile.mkdtemp(prefix="sk-export-", dir=tmp_root)
@@ -572,8 +731,8 @@ async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, fil
         args = _export_ffmpeg_args_with_progress(playlist, out_path, copy_audio=True)
         proc, err = await _run_export_ffmpeg(job_id, args)
 
-        # Duong lui: neu copy audio that bai (luong khong phai AAC, ADTS hong)
-        # thi ma hoa lai dung mot lan. Cham hon nhung con hon khong co file.
+        # Duong lui 1: neu copy audio that bai (luong khong phai AAC, ADTS hong)
+        # thi ma hoa lai AUDIO dung mot lan. Cham hon nhung con hon khong co file.
         if proc.returncode != 0 or not os.path.isfile(out_path):
             log.warning(
                 "export.copy_audio_failed",
@@ -590,6 +749,20 @@ async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, fil
                 job_id,
                 _export_ffmpeg_args_with_progress(playlist, out_path, copy_audio=False),
             )
+
+        # Duong lui 2 (hiem): ca copy video cung that bai (video khong phai
+        # H.264) -> re-encode that su voi veryfast/crf23 hoac HW encoder.
+        if proc.returncode != 0 or not os.path.isfile(out_path):
+            try:
+                if os.path.exists(out_path):
+                    os.remove(out_path)
+            except OSError:
+                pass
+            hw = await asyncio.to_thread(_detect_hw_h264_encoder)
+            re_argv = _export_reencode_args(playlist, out_path, hw_encoder=hw)
+            re_argv = [re_argv[0], "-progress", "pipe:1", "-nostats", *re_argv[1:]]
+            log.warning("export.retry_full_reencode", recording_id=str(recording_id), hw=hw or "libx264")
+            proc, err = await _run_export_ffmpeg(job_id, re_argv)
 
         if proc.returncode != 0 or not os.path.isfile(out_path):
             log.error(
@@ -693,6 +866,114 @@ async def get_export_job(
     }
 
 
+@router.delete("/export-jobs/{job_id}", response_model=dict)
+async def cancel_export_job(
+    job_id: str,
+    user: User = Depends(get_current_user),
+):
+    """Huy job export dang queued (chua chay ffmpeg).
+
+    Flow TASK 2 la async (202 + poll), nut Huy giup user thoat hang doi ma
+    khong doi worker tu fail_stalled sau 1h. Job running tra 409 (dang remux,
+    poll tiep vai giay la xong vi -c copy o nguong I/O).
+    """
+    job = export_jobs.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="job not found")
+    if job.user_id != user.id:
+        raise HTTPException(status_code=403, detail="forbidden")
+    if job.state == "done":
+        return {"status": "ok", "state": "done"}
+    if not export_jobs.cancel(job_id):
+        raise HTTPException(status_code=409, detail="job already running, try again shortly")
+    return {"status": "ok", "state": "failed"}
+
+
+def _format_vtt_ts(seconds: float) -> str:
+    seconds = max(0.0, float(seconds))
+    h = int(seconds // 3600)
+    m = int((seconds % 3600) // 60)
+    s = seconds % 60
+    return f"{h:02d}:{m:02d}:{s:06.3f}"
+
+
+@router.get("/{recording_id}/storyboard.vtt")
+async def storyboard_vtt(
+    recording_id: UUID,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    """WebVTT scrubbing preview: moi cue = 1 HLS segment (EXTINF that).
+
+    Payload moi cue la thumbnail URL da ky (client hien anh + timestamp khi
+    hover timeline). Khi co sprite sheet sau nay, chi can doi payload thanh
+    `sprite.jpg#xywh=...` ma khong doi contract FE.
+    """
+    from apps.api.routers._telegram_media import _load_manifest_body
+
+    row = await _owned_recording(session, user, recording_id, request.state.lang)
+    if row.format != "hls":
+        raise HTTPException(status_code=400, detail="only HLS recordings have a storyboard")
+    storage = get_storage()
+    try:
+        if getattr(storage, "supports_local_path", False) or hasattr(storage, "resolve"):
+            manifest_path = storage.resolve(row.storage_key)
+            with open(manifest_path, "r", encoding="utf-8") as fh:
+                body = fh.read()
+        else:
+            body = await _load_manifest_body(storage, row.storage_key, storage.settings)
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=f"cannot load manifest: {exc}")
+
+    import re as _re
+
+    extinf_re = _re.compile(r"^#EXTINF:([0-9.]+)")
+    thumb_url = None
+    if row.thumbnail_key:
+        try:
+            thumb_url = await storage.presign_download(row.thumbnail_key)
+        except Exception:  # noqa: BLE001
+            thumb_url = None
+    cues: list[tuple[float, float]] = []
+    t = 0.0
+    pending: float | None = None
+    for raw in body.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("#EXTINF:"):
+            m = extinf_re.match(line)
+            pending = float(m.group(1)) if m else 0.0
+            continue
+        if line.startswith("#"):
+            continue
+        if pending is None:
+            continue
+        cues.append((t, t + pending))
+        t += pending
+        pending = None
+        if len(cues) >= 500:
+            break
+    if not cues:
+        raise HTTPException(status_code=404, detail="no segments in manifest")
+    payload = thumb_url or ""
+    out = ["WEBVTT", ""]
+    for start, end in cues:
+        out.append(f"{_format_vtt_ts(start)} --> {_format_vtt_ts(end)}")
+        out.append(payload)
+        out.append("")
+    return Response(
+        content="\n".join(out) + "\n",
+        media_type="text/vtt",
+        # private: VTT chua thumbnail URL da ky cua user nay, khong de cache
+        # chung phuc vu cho user khac.
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
+
+
 @router.get("/{recording_id}/export-download")
 async def export_download(
     recording_id: UUID,
@@ -713,10 +994,14 @@ async def export_download(
     if not job.file_path or not os.path.exists(job.file_path):
         raise HTTPException(status_code=404, detail="file not found")
 
+    # Accept-Ranges: bytes de Starlette tu cat 206 Partial Content -> client
+    # tua (seek) ngay tren file MP4 vua export ma khong tai lai tu byte 0.
+    # Output da +faststart (moov dau file) nen timeline parse duoc ngay.
     return FileResponse(
         job.file_path,
         media_type="video/mp4",
         filename=f"{recording_id}.mp4",
+        headers={"Accept-Ranges": "bytes"},
     )
 
 

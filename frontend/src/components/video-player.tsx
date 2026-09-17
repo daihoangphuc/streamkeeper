@@ -26,19 +26,36 @@ export function RecordingPlayer({
   recordingId,
   poster,
   initialSource,
+  storyboardUrl,
   className,
 }: {
   recordingId: string;
   poster?: string | null;
   initialSource?: { url: string; format?: string } | null;
+  /** URL WebVTT storyboard (/recordings/{id}/storyboard.vtt). Co thi hover timeline hien preview. */
+  storyboardUrl?: string | null;
   className?: string;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const loadStartRef = useRef<number>(0);
+  // Nguong throttle cho buffer bar: timeupdate ~4Hz, chi re-render khi % doi
+  // du lon de nhin thay ( tranh render lien tuc lam giat player ).
+  const playedRef = useRef(0);
+  const bufferedRef = useRef(0);
   const [source, setSource] = useState<PlaybackSource | null>(null);
   const [posterUrl, setPosterUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [isBuffering, setIsBuffering] = useState(false);
+  // Thanh buffer that (YouTube-style): % da dem (buffered) + % da xem (played).
+  const [bufferedPct, setBufferedPct] = useState(0);
+  const [playedPct, setPlayedPct] = useState(0);
+  // Time-to-First-Frame: tu luc co source den event `playing` dau tien.
+  const [ttffMs, setTtffMs] = useState<number | null>(null);
+  const ttffDoneRef = useRef(false);
+  // Storyboard VTT cho scrubbing preview (hover timeline).
+  const [storyThumb, setStoryThumb] = useState<string | null>(null);
+  const [hoverPreview, setHoverPreview] = useState<{ time: number; xPct: number } | null>(null);
   // Chặn spam click nút "Thử lại": mỗi click là 1 request playback mới.
   const [retrying, setRetrying] = useState(false);
   // true ngay sau lần phát ĐẦU TIÊN và giữ nguyên: overlay play giữa màn hình
@@ -56,6 +73,32 @@ export function RecordingPlayer({
     setSource(null);
     setPosterUrl(null);
     setHasStarted(false);
+    setBufferedPct(0);
+    setPlayedPct(0);
+    playedRef.current = 0;
+    bufferedRef.current = 0;
+    setTtffMs(null);
+    ttffDoneRef.current = false;
+    loadStartRef.current = typeof performance !== "undefined" ? performance.now() : 0;
+
+    // Storyboard VTT: fetch 1 lan / recording, parse payload thumbnail.
+    // Di qua api client de kem Bearer (endpoint can auth); loi thi bo qua,
+    // hover chi hien timestamp. Khong chan playback.
+    void (async () => {
+      try {
+        if (storyboardUrl === null) return;
+        const res = await api.get<string>(`/api/v1/recordings/${recordingId}/storyboard.vtt`, {
+          parse: "text",
+          suppressUnauthorizedRedirect: true,
+        });
+        const text = typeof res.data === "string" ? res.data : "";
+        // Payload moi cue la 1 URL (thumbnail da ky hoac sprite#xywh).
+        const m = text.match(/^https?:\/\/\S+|^\/\S+/m);
+        if (!cancelled && m) setStoryThumb(m[0].trim());
+      } catch {
+        /* storyboard la tinh nang phu: khong bao gio lam hong player */
+      }
+    })();
 
     void (async () => {
       void recordingsRepository
@@ -88,7 +131,7 @@ export function RecordingPlayer({
     return () => {
       cancelled = true;
     };
-  }, [recordingId, initialSource?.url, initialSource?.format]);
+  }, [recordingId, storyboardUrl, initialSource?.url, initialSource?.format]);
 
   // B2: gan nguon vao <video>, dung hls.js khi can.
   useEffect(() => {
@@ -105,10 +148,55 @@ export function RecordingPlayer({
     const onPlay = () => setHasStarted(true);
     // hls.config KHÔNG được ghi đè tại đây: nó là bản copy chốt lúc new Hls(...)
     // nên mọi mutation sau đó là vô hiệu (dead code đã bị xoá).
-    const onPlaying = () => setIsBuffering(false);
+    const onPlaying = () => {
+      setIsBuffering(false);
+      if (!ttffDoneRef.current && loadStartRef.current) {
+        ttffDoneRef.current = true;
+        setTtffMs(Math.round(performance.now() - loadStartRef.current));
+      }
+    };
     const onSeeked = () => setIsBuffering(false);
     const onCanPlay = () => setIsBuffering(false);
     const onPause = () => setIsBuffering(false);
+    // Thanh buffer that: cap nhat % da dem (buffered) + % da xem (played).
+    const updateBufferBar = () => {
+      try {
+        const dur = video.duration;
+        if (!dur || !Number.isFinite(dur) || dur <= 0) return;
+        const played = Math.min(100, (video.currentTime / dur) * 100);
+        if (Math.abs(played - playedRef.current) >= 0.5) {
+          playedRef.current = played;
+          setPlayedPct(played);
+        }
+        const buf = video.buffered;
+        if (buf.length > 0) {
+          const now = video.currentTime;
+          let end = -1;
+          let maxEnd = 0;
+          for (let i = 0; i < buf.length; i++) {
+            try {
+              const s = buf.start(i);
+              const e = buf.end(i);
+              maxEnd = Math.max(maxEnd, e);
+              if (s <= now && now < e) end = e;
+            } catch {
+              /* range bi xoa giua chung khi seek: bo qua */
+            }
+          }
+          // Uu tien range chua vi tri dang xem (dung sau seek co gap);
+          // fallback max end khi currentTime nam ngoai moi range.
+          const buffered = Math.min(100, ((end >= 0 ? end : maxEnd) / dur) * 100);
+          if (Math.abs(buffered - bufferedRef.current) >= 0.5) {
+            bufferedRef.current = buffered;
+            setBufferedPct(buffered);
+          }
+        }
+      } catch {
+        /* video chua co metadata: giu 0% */
+      }
+    };
+    const onProgress = () => updateBufferBar();
+    const onTimeUpdate = () => updateBufferBar();
 
     // YouTube-style seek-ahead prefetch: khi user tua, gửi hint đến backend
     // để chủ động tải trước segment xung quanh vị trí seek vào cache đĩa.
@@ -136,6 +224,8 @@ export function RecordingPlayer({
     video.addEventListener("seeked", onSeeked);
     video.addEventListener("canplay", onCanPlay);
     video.addEventListener("pause", onPause);
+    video.addEventListener("progress", onProgress);
+    video.addEventListener("timeupdate", onTimeUpdate);
 
     if (!isHls || video.canPlayType("application/vnd.apple.mpegurl")) {
       // Phat truc tiep MP4 hoac Safari/iOS native HLS
@@ -153,6 +243,9 @@ export function RecordingPlayer({
           hls = new Hls({
             // Segment nam tren Telegram: toi uu timeout de fail-fast va retry ngay
             manifestLoadingTimeOut: 10_000,
+            manifestLoadingMaxRetry: 3,
+            levelLoadingTimeOut: 10_000,
+            levelLoadingMaxRetry: 3,
             fragLoadingTimeOut: 30_000,
             enableWorker: true,
             lowLatencyMode: false,
@@ -161,13 +254,19 @@ export function RecordingPlayer({
             // Giu ~2 phut buffer da xem trong RAM: tua nguoc gan day van phat tuc thi,
             // ma khong ngam 20 phut video da xem trong bo nho may nguoi dung.
             backBufferLength: 120,
-            // YouTube-style Adaptive Buffer Pacing:
-            // Khong tai o at 2-5 phut buffer lam nghen bang thong va gay lag khi mo/tua.
-            // Ban dau chi dem 15s (1-2 segment) de tap trung 100% toc do tai frame phat NGAY!
-            maxBufferLength: 15,
-            maxMaxBufferLength: 30,
+            // YouTube-style Adaptive Buffer Pacing (TTFF < 1s):
+            // Ban dau chi dem ~12s (1 segment HLS 10s) de tap trung 100% bang
+            // thong cho frame phat NGAY, sau do no ra toi da 24s khi on dinh.
+            // Khong tai o at 2-5 phut buffer lam nghen bang thong va gay lag
+            // khi mo/tua nhu ban cu.
+            maxBufferLength: 12,
+            maxMaxBufferLength: 24,
             maxBufferSize: 60 * 1000 * 1000, // 60MB RAM ceiling
             startFragPrefetch: true,
+            // Khong tai rendition 1080p khi khung player chi 480px: tiet kiem
+            // 50-70% byte cho frame dau tien -> TTFF giam ro tren mang yeu.
+            capLevelToPlayerSize: true,
+            startLevel: -1, // auto (abr chon theo abrEwmaDefaultEstimate)
             // Uoc luong bang thong 5Mbps giup hls.js tai aggressive ngay tu dau
             abrEwmaDefaultEstimate: 5_000_000,
             // Bo qua khoang trong nho <= 0.5s giua cac segment, khong bi dung "Dang dem video..."
@@ -248,6 +347,8 @@ export function RecordingPlayer({
       video.removeEventListener("seeked", onSeeked);
       video.removeEventListener("canplay", onCanPlay);
       video.removeEventListener("pause", onPause);
+      video.removeEventListener("progress", onProgress);
+      video.removeEventListener("timeupdate", onTimeUpdate);
       if (hls) {
         hls.destroy();
       }
@@ -423,6 +524,8 @@ export function RecordingPlayer({
                   setRetrying(true);
                   setError(null);
                   setLoading(true);
+                  ttffDoneRef.current = false;
+                  loadStartRef.current = typeof performance !== "undefined" ? performance.now() : 0;
                   // Xin playback mới (link ký mới) rồi phát lại từ đầu.
                   void recordingsRepository
                     .playback(recordingId)
@@ -453,6 +556,92 @@ export function RecordingPlayer({
         ) : null}
       </div>
 
+      {/* Thanh buffer that YouTube-style: xam = da dem (buffered), mau = da xem.
+          Bo sung cho native controls (khong thay the): nhin la biet tua co ket
+          khong ma khong can mo DevTools. Hover hien scrubbing preview. */}
+      <div
+        className="relative h-1.5 w-full cursor-pointer bg-muted/40"
+        role="slider"
+        tabIndex={0}
+        aria-label="Tien do dem"
+        aria-valuenow={Math.round(playedPct)}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuetext={`${Math.round(playedPct)}% da xem, ${Math.round(bufferedPct)}% da dem`}
+        onKeyDown={(e) => {
+          const video = videoRef.current;
+          if (!video) return;
+          const dur = video.duration;
+          if (!dur || !Number.isFinite(dur) || dur <= 0) return;
+          if (e.key === "ArrowLeft") {
+            e.preventDefault();
+            video.currentTime = Math.max(0, video.currentTime - 5);
+          } else if (e.key === "ArrowRight") {
+            e.preventDefault();
+            video.currentTime = Math.min(dur, video.currentTime + 5);
+          } else if (e.key === "Home") {
+            e.preventDefault();
+            video.currentTime = 0;
+          } else if (e.key === "End") {
+            e.preventDefault();
+            video.currentTime = dur;
+          }
+        }}
+        onMouseMove={(e) => {
+          const el = e.currentTarget;
+          const rect = el.getBoundingClientRect();
+          const xPct = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+          const video = videoRef.current;
+          const dur = video?.duration;
+          if (dur && Number.isFinite(dur) && dur > 0) {
+            setHoverPreview({ time: xPct * dur, xPct: xPct * 100 });
+          }
+        }}
+        onMouseLeave={() => setHoverPreview(null)}
+        onClick={(e) => {
+          const video = videoRef.current;
+          if (!video) return;
+          const el = e.currentTarget;
+          const rect = el.getBoundingClientRect();
+          const xPct = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+          const dur = video.duration;
+          if (dur && Number.isFinite(dur) && dur > 0) {
+            video.currentTime = xPct * dur;
+            void video.play().catch(() => {});
+          }
+        }}
+      >
+        <div
+          className="absolute inset-y-0 left-0 bg-muted-foreground/30"
+          style={{ width: `${bufferedPct.toFixed(1)}%` }}
+        />
+        <div
+          className="absolute inset-y-0 left-0 bg-primary"
+          style={{ width: `${playedPct.toFixed(1)}%` }}
+        />
+        {hoverPreview ? (
+          <div
+            className="pointer-events-none absolute bottom-3 z-10 w-28 -translate-x-1/2 overflow-hidden rounded-md border border-border bg-black shadow-xl"
+            style={{ left: `${hoverPreview.xPct.toFixed(1)}%` }}
+          >
+            {(storyThumb ?? poster ?? posterUrl) ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={storyThumb ?? poster ?? posterUrl ?? ""}
+                alt=""
+                loading="lazy"
+                decoding="async"
+                className="aspect-video w-full object-cover"
+              />
+            ) : null}
+            <div className="bg-black/85 px-1.5 py-0.5 text-center font-mono text-[10px] text-white">
+              {Math.floor(hoverPreview.time / 60)}:
+              {String(Math.floor(hoverPreview.time % 60)).padStart(2, "0")}
+            </div>
+          </div>
+        ) : null}
+      </div>
+
       <div className="flex items-center justify-between border-t border-border/40 bg-muted/20 px-3 py-1.5 text-[11px] text-muted-foreground">
         <div className="flex flex-wrap items-center gap-3 font-mono">
           <span>
@@ -472,6 +661,19 @@ export function RecordingPlayer({
           <span>
             <kbd className="rounded border bg-muted px-1">M</kbd> tắt tiếng
           </span>
+        </div>
+        <div className="flex items-center gap-2 font-mono">
+          {bufferedPct > 0 ? (
+            <span title="Phan tram video da dem vao buffer">buf {bufferedPct.toFixed(0)}%</span>
+          ) : null}
+          {ttffMs !== null ? (
+            <span
+              title="Time-to-First-Frame: tu luc mo player den frame dau tien"
+              className={ttffMs < 1000 ? "text-green-500" : "text-amber-500"}
+            >
+              TTFF {(ttffMs / 1000).toFixed(2)}s
+            </span>
+          ) : null}
         </div>
       </div>
     </div>

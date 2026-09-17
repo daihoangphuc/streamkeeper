@@ -170,6 +170,10 @@ async def serve_media(
         headers["Cache-Control"] = "public, max-age=604800, stale-while-revalidate=86400, immutable"
     elif ext in (".jpg", ".webp"):
         headers["Cache-Control"] = "public, max-age=604800, stale-while-revalidate=86400, immutable"
+    elif ext == ".mp4":
+        # Export/remux output (+faststart, moov dau file): tua duoc ngay nho
+        # 206 Partial Content (FileResponse tu cat theo header Range).
+        headers["Cache-Control"] = "public, max-age=3600, stale-while-revalidate=86400"
     if dl:
         headers["Content-Disposition"] = f'attachment; filename="{os.path.basename(key)}"'
     return FileResponse(path, headers=headers, media_type=media_type)

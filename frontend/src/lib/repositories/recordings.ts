@@ -22,41 +22,76 @@ export const recordingsRepository = {
       date_to?: string;
     } = {},
   ): Promise<RecordingOut[]> {
+    return (await recordingsRepository.listPage(query)).rows;
+  },
+
+  /**
+   * List kem hasMore tu header X-Has-More (BE query limit+1 roi cat).
+   * Fallback: neu thieu header (BE cu / mock) thi doan hasMore = rows.length === limit.
+   */
+  async listPage(
+    query: RecordingListQuery & {
+      q?: string;
+      date_from?: string;
+      date_to?: string;
+    } = {},
+  ): Promise<{ rows: RecordingOut[]; hasMore: boolean }> {
     const limit = query.limit ?? 50;
     const offset = query.offset ?? 0;
     if (isMockEnabled()) {
-      return mockCall("GET", "/api/v1/recordings", () => {
+      const rows = await mockCall("GET", "/api/v1/recordings", () => {
         const sessionIds = new Set(
           db.sessions
             .filter((s) => !query.target_id || s.target_id === query.target_id)
             .map((s) => s.id),
         );
-        const rows = db.recordings
+        // Mirror hanh vi loc cua BE (q khop storage_key HOAC username,
+        // date_from/to theo ngay YYYY-MM-DD) de search mock/that giong nhau.
+        const needle = query.q?.trim().toLowerCase() || "";
+        const all = db.recordings
           .filter((r) => sessionIds.has(r.session_id))
+          .filter((r) => {
+            if (!needle) return true;
+            const session = db.sessions.find((s) => s.id === r.session_id);
+            const target = session ? db.targets.find((t) => t.id === session.target_id) : undefined;
+            return (
+              r.storage_key.toLowerCase().includes(needle) ||
+              (target?.username ?? "").toLowerCase().includes(needle)
+            );
+          })
+          .filter((r) => {
+            const day = r.created_at.slice(0, 10);
+            if (query.date_from && day < query.date_from) return false;
+            if (query.date_to && day > query.date_to) return false;
+            return true;
+          })
           .sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
-        return clone(rows.slice(offset, offset + limit));
+        return clone(all.slice(offset, offset + limit));
       });
+      return { rows, hasMore: rows.length === limit };
     }
-    const result = (
-      await api.get<RecordingOut[]>("/api/v1/recordings", {
-        // Filter q/date lam o BE: truoc day FE chi loc trong 50 dong vua tai
-        // nen search theo username/storage_key khong thay ban ghi o trang khac.
-        query: {
-          target_id: query.target_id,
-          limit,
-          offset,
-          q: query.q?.trim() || undefined,
-          date_from: query.date_from || undefined,
-          date_to: query.date_to || undefined,
-        },
-      })
-    ).data;
+    const res = await api.get<RecordingOut[]>("/api/v1/recordings", {
+      // Filter q/date lam o BE: truoc day FE chi loc trong 50 dong vua tai
+      // nen search theo username/storage_key khong thay ban ghi o trang khac.
+      query: {
+        target_id: query.target_id,
+        limit,
+        offset,
+        q: query.q?.trim() || undefined,
+        date_from: query.date_from || undefined,
+        date_to: query.date_to || undefined,
+      },
+    });
+    const result = res.data;
     for (const r of result) {
       if (r.thumbnail_url) {
         thumbnailUrlCache.set(r.id, apiUrl(r.thumbnail_url));
       }
     }
-    return result;
+    const header = res.headers?.get("x-has-more");
+    const hasMore =
+      header !== null && header !== undefined ? header === "1" : result.length === limit;
+    return { rows: result, hasMore };
   },
 
   async get(id: string): Promise<RecordingOut> {
@@ -145,6 +180,16 @@ export const recordingsRepository = {
     return (await api.get<ExportJobOut>(`/api/v1/recordings/export-jobs/${jobId}`)).data;
   },
 
+  /** Huy job export dang queued (BE tra 409 neu dang running). */
+  async cancelExportJob(jobId: string): Promise<{ status: string }> {
+    if (isMockEnabled()) {
+      return mockCall("DELETE", `/api/v1/recordings/export-jobs/${jobId}`, () => ({
+        status: "ok",
+      }));
+    }
+    return (await api.delete<{ status: string }>(`/api/v1/recordings/export-jobs/${jobId}`)).data;
+  },
+
   /**
    * Lay URL thumbnail dung duoc trong the <img>.
    *
@@ -198,5 +243,6 @@ export const recordingsRepository = {
     playback: (id: string) => apiUrl(`/api/v1/recordings/${id}/playback`),
     thumbnail: (id: string) => apiUrl(`/api/v1/recordings/${id}/thumbnail`),
     exportDownload: (id: string) => apiUrl(`/api/v1/recordings/${id}/export-download`),
+    storyboard: (id: string) => apiUrl(`/api/v1/recordings/${id}/storyboard.vtt`),
   },
 };
