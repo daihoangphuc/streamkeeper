@@ -35,7 +35,11 @@ async def sqlite_maintenance_loop() -> None:
     interval = int(getattr(settings, "sqlite_maintenance_interval_seconds", 21600))
     db_path = sqlite_path_from_url(settings.database_url)
     if not db_path:
-        return
+        # Must not return: _supervised_loop restarts a cleanly-returning task
+        # immediately with no delay -> 100% CPU spin. Park instead.
+        log.info("sqlite_maintenance.disabled", db_url=settings.database_url)
+        while True:
+            await asyncio.sleep(3600)
     log.info("sqlite_maintenance.loop_start", interval=interval)
 
     def _maintain(path: str) -> None:
@@ -128,8 +132,11 @@ async def sqlite_backup_loop() -> None:
     db_url = settings.database_url or ""
     db_path = sqlite_path_from_url(db_url)
     if not db_path or settings.storage_backend != "telegram":
+        # Must not return: _supervised_loop restarts a cleanly-returning task
+        # immediately with no delay -> 100% CPU spin. Park instead.
         log.info("backup.skipped", db_url=db_url, backend=settings.storage_backend)
-        return
+        while True:
+            await asyncio.sleep(3600)
 
     while True:
         try:

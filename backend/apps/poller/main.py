@@ -173,11 +173,25 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
         # Tu dong giai phong phien 'finalizing' bi ket (khong co cap nhat tien do > 15 phut):
         # Do Telegram flood wait hoac worker bi kill giua chung, phien ket o 'finalizing'
         # se khoa target vinh vien khien target khong the ghi hinh buoi live moi.
+        # NGOẠI LỆ: phase="retrying" hoặc error flood-wait là pause có chủ đích
+        # của finalize (retry tới 12h). Poller giật thành failed ở đây sẽ bắn
+        # webhook RECORDING_FAILED sớm + resurrect state machine rối.
         finalizing_cutoff = now - timedelta(minutes=15)
         stale_fin = await session.execute(
             update(RecordingSession)
             .where(
                 RecordingSession.status == "finalizing",
+                # NULL-safe: phase/error_message đều nullable; `NULL != x`
+                # trong SQL cho ra NULL (= FALSE ở WHERE) nên phải OR thêm
+                # IS NULL, nếu không reaper không bao giờ match session thường.
+                or_(
+                    RecordingSession.phase.is_(None),
+                    RecordingSession.phase != "retrying",
+                ),
+                or_(
+                    RecordingSession.error_message.is_(None),
+                    ~RecordingSession.error_message.ilike("%flood wait%"),
+                ),
                 or_(
                     RecordingSession.ended_at.is_(None),
                     RecordingSession.ended_at < finalizing_cutoff,

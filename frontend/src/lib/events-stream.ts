@@ -76,11 +76,17 @@ export function openEventStream(handlers: EventStreamHandlers): (() => void) | n
   let source: EventSource | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let backoffMs = RECONNECT_BASE_MS;
+  let consecutiveTicketFailures = 0;
 
-  const scheduleReconnect = (info: { message: string; hint?: string }) => {
+  const scheduleReconnect = (info: { message: string; hint?: string }, fatal = false) => {
     if (closed) return;
+    // Clear timer cũ trước khi đặt mới: onerror bắn 2 lần nhanh sẽ tạo 2
+    // timer -> 2 connect() -> 2 EventSource song song (duplicate stream).
+    if (reconnectTimer !== null) clearTimeout(reconnectTimer);
     handlers.onError?.(info);
+    if (fatal) return;
     reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
       void connect();
     }, backoffMs);
     backoffMs = Math.min(backoffMs * 2, RECONNECT_MAX_MS);
@@ -124,15 +130,38 @@ export function openEventStream(handlers: EventStreamHandlers): (() => void) | n
 
   const connect = async () => {
     if (closed) return;
+    // Đảm bảo chỉ 1 source sống tại một thời điểm.
+    if (source !== null) {
+      try {
+        source.close();
+      } catch {
+        /* ignore */
+      }
+      source = null;
+    }
     try {
       // 401 ở đây (key sai/bị thu hồi) do api client xử lý: xóa key + chuyển
       // trang login, nên không cần logic riêng nào thêm.
       const res = await api.get<{ url: string }>("/api/v1/events/ticket");
       if (closed) return;
+      consecutiveTicketFailures = 0;
       source = new EventSource(apiUrl(res.data.url));
       attach(source);
     } catch (err) {
       const info = describeApiError(err);
+      const status = (err as { status?: number })?.status;
+      if (status === 401 || status === 403) {
+        consecutiveTicketFailures += 1;
+        // Ticket 401 cố định (key bị revoke): retry vô hạn mỗi ≤30s chỉ spam.
+        // Dừng sau 3 lần, yêu cầu re-login.
+        if (consecutiveTicketFailures >= 3) {
+          scheduleReconnect(
+            { message: "Phiên đăng nhập hết hạn, vui lòng đăng nhập lại.", hint: info.hint },
+            true,
+          );
+          return;
+        }
+      }
       scheduleReconnect({ message: info.message, hint: info.hint });
     }
   };

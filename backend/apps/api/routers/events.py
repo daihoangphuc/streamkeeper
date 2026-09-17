@@ -647,9 +647,13 @@ class SSEBroadcaster:
                                 for etype, ev in events_to_send:
                                     self._enqueue(q, ev, etype, uid)
 
-                # Clean up stale session tracking state across cycles
+                # Clean up stale session tracking state across cycles.
+                # Key là tuple (user_id, sid) nhưng active_sessions là set[UUID],
+                # so trực tiếp tuple in set[UUID] luôn False -> ETA reset mỗi cycle.
                 self._upload_start_times = {
-                    k: v for k, v in self._upload_start_times.items() if k in active_sessions
+                    k: v
+                    for k, v in self._upload_start_times.items()
+                    if (k[1] if isinstance(k, tuple) else k) in active_sessions
                 }
                 for u_state in self._user_state.values():
                     if "last_upload_progress" in u_state:

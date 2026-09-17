@@ -381,10 +381,13 @@ async def heartbeat_node(
     # Tu dong giai phong nhung phien ma node da roi bo sau khi restart / crash:
     # Neu DB van nghi session dang thuoc node nay ('claimed' hoac 'recording') nhung
     # node da chay va bao cao danh sach active_session_ids khong chua session do
-    # (va da qua 20s ke tu khi claim de tranh race condition), danh dau failed
+    # (va da qua 60s ke tu khi claim de tranh race condition), danh dau failed
     # de poller ngay lap tuc duoc phep tao phien ghi moi neu streamer van live!
     try:
-        claim_grace = now - timedelta(seconds=20)
+        # Grace phải bao phủ claim + resolve renditions (~12s) + lệch heartbeat
+        # 10s. 20s cũ khiến session vừa claim bị chính node đó đánh failed
+        # "orphaned" trước khi edge kịp heartbeat lần đầu.
+        claim_grace = now - timedelta(seconds=60)
         reconcile_query = (
             select(RecordingSession)
             .where(

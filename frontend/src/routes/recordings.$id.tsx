@@ -148,24 +148,40 @@ function RecordingDetail() {
   }
 
   // Poll job khi con queued/running. Dung lai ngay khi done/failed.
+  // Deps chỉ [jobId]: state đổi mỗi 1.5s mà cho vào deps sẽ restart interval
+  // liên tục (drift). Check terminal bên trong callback + trần 5 phút.
   const jobId = exportJob?.job_id ?? null;
-  const jobState = exportJob?.state ?? null;
   useEffect(() => {
-    if (!jobId || (jobState !== "queued" && jobState !== "running")) return;
+    if (!jobId) return;
     let cancelled = false;
     let failCount = 0;
+    const startedAt = Date.now();
+    const MAX_POLL_MS = 5 * 60 * 1000;
     const timer = window.setInterval(() => {
+      if (Date.now() - startedAt > MAX_POLL_MS) {
+        window.clearInterval(timer);
+        if (!cancelled) {
+          toast.error("Export quá lâu", {
+            description: "Job vẫn chưa xong sau 5 phút, vui lòng thử lại.",
+          });
+        }
+        return;
+      }
       void (async () => {
         try {
           const next = await recordingsRepository.getExportJob(jobId);
           if (cancelled) return;
           failCount = 0;
           setExportJob(next);
-          if (next.state === "done") finishExport(next);
-          else if (next.state === "failed")
+          if (next.state === "done") {
+            window.clearInterval(timer);
+            finishExport(next);
+          } else if (next.state === "failed") {
+            window.clearInterval(timer);
             toast.error("Export thất bại", {
               description: next.error ?? "ffmpeg không tạo được file MP4.",
             });
+          }
         } catch (err: unknown) {
           if (cancelled) return;
           failCount++;
@@ -188,7 +204,7 @@ function RecordingDetail() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [jobId, jobState]);
+  }, [jobId]);
 
   if (state.initialLoading) {
     return (

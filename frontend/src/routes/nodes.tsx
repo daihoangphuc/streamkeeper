@@ -117,7 +117,10 @@ function NodesRoute() {
     queryFn: async () => {
       return nodesRepository.list();
     },
+    // SSE đã invalidate khi có thay đổi; poll nền chỉ là fallback, tắt khi
+    // tab ẩn / offline để tránh spam ERR_CONNECTION_REFUSED và nhấp nháy số liệu.
     refetchInterval: 15000,
+    refetchIntervalInBackground: false,
     refetchOnWindowFocus: false,
     staleTime: 10000,
   });

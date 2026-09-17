@@ -340,8 +340,9 @@ async def check_user_permission(
     Owner/Admin users have full wild-card access.
     Also checks token scopes/permissions and DB RolePermission mappings.
     """
-    ADMIN_EMAILS = {"nguyendaihoangphuc24@gmail.com"}
-    if (user.email and user.email.strip().lower() in ADMIN_EMAILS) or user.role in ("owner", "admin"):
+    from packages.core.settings import get_settings
+
+    if (user.email and user.email.strip().lower() in get_settings().admin_emails_set) or user.role in ("owner", "admin"):
         return True
 
     if token_payload:

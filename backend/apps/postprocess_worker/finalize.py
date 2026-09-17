@@ -92,6 +92,10 @@ async def uploaded_objects(base: str) -> dict[str, tuple[int, str]]:
     ca ban ghi; size dung de tinh dung luong tong.
     """
     try:
+        # Edge worker up theo key trần "<sid>/seg_*.ts", master theo
+        # "<platform>/<user>/<sid>/seg_*.ts". Phải khớp cả 2, nếu không
+        # uploaded_names rỗng -> retry up lại toàn bộ + reconcile mù.
+        sid = base.rsplit("/", 1)[-1]
         async with session_scope() as session:
             rows = (
                 await session.execute(
@@ -99,7 +103,12 @@ async def uploaded_objects(base: str) -> dict[str, tuple[int, str]]:
                         TelegramObject.storage_key,
                         TelegramObject.size_bytes,
                         TelegramObject.state,
-                    ).where(TelegramObject.storage_key.like(f"{base}/seg_%"))
+                    ).where(
+                        or_(
+                            TelegramObject.storage_key.like(f"{base}/seg_%"),
+                            TelegramObject.storage_key.like(f"{sid}/seg_%"),
+                        )
+                    )
                 )
             ).all()
     except Exception:  # noqa: BLE001
@@ -503,7 +512,28 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
                             total=total,
                         )
 
-            await asyncio.gather(*(_upload_segment(name) for name in segments))
+            # return_exceptions=True: 1 segment lỗi mạng/flood thoáng qua không
+            # được fail-fast cả batch 1800 segment; các upload còn lại vẫn xong
+            # và retry idempotent lần sau chỉ up phần thiếu (uploaded_names).
+            _results = await asyncio.gather(
+                *(_upload_segment(name) for name in segments),
+                return_exceptions=True,
+            )
+            _errors = [r for r in _results if isinstance(r, BaseException)]
+            if _errors:
+                _floods = [e for e in _errors if isinstance(e, TelegramFloodWaitError)]
+                if _floods:
+                    # Ném flood đầu tiên để handler TelegramFloodWaitError bên
+                    # ngoài pause + schedule retry đúng nhịp Telegram.
+                    raise _floods[0]
+                _fatal = [e for e in _errors if not isinstance(e, Exception)]
+                if _fatal:
+                    raise _fatal[0]
+                # Lỗi lẻ (timeout/connection): giữ progress đã up, raise 1 lần
+                # để retry toàn phiên ở lần sau thay vì im lặng coi như xong.
+                raise RuntimeError(
+                    f"{len(_errors)}/{len(segments)} segments failed; first: {_errors[0]!r}"
+                ) from _errors[0]
             # The playlist goes LAST on purpose: its presence is what makes the
             # recording discoverable, so publishing it before every segment is
             # stored would expose a manifest with 404-ing segments.
@@ -817,17 +847,22 @@ async def scratch_sweeper_loop() -> None:
 
 async def storage_upload_complete(storage: object, base: str) -> bool:
     if not getattr(storage, "supports_local_path", True) and hasattr(storage, "client"):
+        # Khớp cả key master "<platform>/<user>/<sid>/%" lẫn key trần
+        # "<sid>/%" của edge worker (xem uploaded_objects).
+        sid = base.rsplit("/", 1)[-1]
+        cond = or_(
+            TelegramObject.storage_key.like(f"{base}/%"),
+            TelegramObject.storage_key.like(f"{sid}/%"),
+        )
         async with session_scope() as session:
-            stmt_total = select(func.count(TelegramObject.id)).where(
-                TelegramObject.storage_key.like(f"{base}/%")
-            )
+            stmt_total = select(func.count(TelegramObject.id)).where(cond)
             res_total = await session.execute(stmt_total)
             total_count = res_total.scalar() or 0
             if total_count == 0:
                 return False
 
             stmt = select(func.count(TelegramObject.id)).where(
-                TelegramObject.storage_key.like(f"{base}/%"),
+                cond,
                 TelegramObject.state != "uploaded",
                 TelegramObject.state != "deleted",
             )

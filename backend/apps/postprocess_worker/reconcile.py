@@ -42,7 +42,8 @@ async def telegram_reconcile_loop() -> None:
                     select(
                         RecordingSession.id,
                         Platform.code,
-                        Target.external_username
+                        Target.external_username,
+                        RecordingSession.status,
                     )
                     .join(Target, Target.id == RecordingSession.target_id)
                     .join(Platform, Platform.id == Target.platform_id)
@@ -62,14 +63,22 @@ async def telegram_reconcile_loop() -> None:
                     )
                 )
                 res_ses = await session.execute(stmt_ses)
-                candidate_sessions = [(row[0], row[1], row[2]) for row in res_ses.all()]
+                candidate_sessions = [(row[0], row[1], row[2], row[3]) for row in res_ses.all()]
 
             requeue_ids = []
             storage = get_storage(settings)
-            for sid, platform_code, username in candidate_sessions:
+            for sid, platform_code, username, status in candidate_sessions:
                 base = f"{platform_code}/{username}/{sid}"
-                if await storage_upload_complete(storage, base):
-                    requeue_ids.append(sid)
+                # finalizing: chỉ requeue khi archive đã đủ (tránh finalize
+                # thiếu segment). claimed/recording stale (recorder crash khi
+                # footage còn nằm trên scratch, chưa up object nào):
+                # luôn requeue, finalize_session tự fail "no segments" nếu rỗng.
+                # status lấy chung từ query ngoài — không mở thêm session/connection
+                # cho mỗi candidate (N+1 query cũ).
+                if status == "finalizing":
+                    if not await storage_upload_complete(storage, base):
+                        continue
+                requeue_ids.append(sid)
 
             if requeue_ids:
                 enqueued_count = 0
@@ -90,11 +99,17 @@ async def telegram_reconcile_loop() -> None:
                 failed_objects = res.scalars().all()
 
             for obj in failed_objects:
+                # 2 scheme key: master "<platform>/<user>/<sid>/<file>"
+                # và edge "<sid>/<file>". Parse từ cuối để đúng cả 2.
                 key_parts = obj.storage_key.split("/")
-                if len(key_parts) < 4:
+                if len(key_parts) < 2:
                     continue
-                session_id = key_parts[2]
-                filename = key_parts[3]
+                session_id = key_parts[-2]
+                filename = key_parts[-1]
+                try:
+                    uuid.UUID(session_id)
+                except ValueError:
+                    continue
                 scratch_dir = os.path.join(settings.recorder_local_scratch_dir, session_id)
                 scratch_path = os.path.join(scratch_dir, filename)
 

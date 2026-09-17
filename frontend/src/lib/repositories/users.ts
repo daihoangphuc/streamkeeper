@@ -47,7 +47,7 @@ export const usersRepository = {
     if (params?.q) searchParams.q = params.q;
     if (params?.role) searchParams.role = params.role;
 
-    return (await api.get<UserListResponse>("/api/v1/users", { params: searchParams })).data;
+    return (await api.get<UserListResponse>("/api/v1/users", { query: searchParams })).data;
   },
 
   async detail(id: string): Promise<UserAdminItem> {

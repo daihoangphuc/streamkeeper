@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-import weakref
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -49,19 +49,37 @@ _ACTIVE_SESSION_STATES = ["pending", "claimed", "recording", "finalizing"]
 #
 # Tuan tu hoa o day khien ba cu bam thanh ba transaction NOI TIEP nhau, moi cai
 # chi mat vai mili giay.
-# WeakValueDictionary: một Lock chỉ sống khi còn coroutine nào đang giữ tham
-# chiếu tới nó (frame của caller trong `async with _stop_lock(...)` giữ lock
-# tới khi thoát). Dict thường tích lũy một Lock cho MỌI target từng bị Stop
-# trong đời process API — nhỏ nhưng không bao giờ được giải phóng.
-_stop_locks: weakref.WeakValueDictionary[UUID, asyncio.Lock] = weakref.WeakValueDictionary()
+# Dict thường thay WeakValueDictionary: asyncio.Lock không đảm bảo
+# weak-referenceable trên mọi phiên bản Python, WeakValueDictionary có thể
+# ném TypeError. Refcount trong _stop_waiters đảm bảo key được xóa khi không
+# còn ai chờ/giữ — dict không phình trong đời process API.
+_stop_locks: dict[UUID, asyncio.Lock] = {}
+_stop_waiters: dict[UUID, int] = {}
 
 
-def _stop_lock(target_id: UUID) -> asyncio.Lock:
-    lock = _stop_locks.get(target_id)
-    if lock is None:
-        lock = asyncio.Lock()
-        _stop_locks[target_id] = lock
-    return lock
+@asynccontextmanager
+async def _stop_lock(target_id: UUID):
+    """Mutex theo target + tự dọn key khi hết người dùng.
+
+    setdefault là atomic trên cùng event loop (không có await xen giữa) nên
+    2 request đồng thời cùng target không tạo ra 2 Lock khác nhau (race cũ).
+    Đếm waiter được tăng synchronously trước await đầu tiên nên không bao giờ
+    xóa lock khi vẫn còn coroutine đang chờ nó.
+    """
+    lock = _stop_locks.setdefault(target_id, asyncio.Lock())
+    _stop_waiters[target_id] = _stop_waiters.get(target_id, 0) + 1
+    try:
+        async with lock:
+            yield
+    finally:
+        remaining = _stop_waiters.get(target_id, 1) - 1
+        if remaining <= 0:
+            _stop_waiters.pop(target_id, None)
+            # Chúng ta vừa release nên lock đang unlocked: xóa an toàn.
+            if not lock.locked():
+                _stop_locks.pop(target_id, None)
+        else:
+            _stop_waiters[target_id] = remaining
 
 # A target row is shared by every user watching the same @username, so one user's
 # delete can only remove *their* link. What used to leak was the row's *state*:

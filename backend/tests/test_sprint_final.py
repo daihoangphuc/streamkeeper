@@ -535,8 +535,10 @@ async def test_backup_loop_returns_immediately_for_memory_db(monkeypatch) -> Non
     monkeypatch.setattr(settings, "database_url", "sqlite+aiosqlite:///:memory:")
     monkeypatch.setattr(settings, "storage_backend", "telegram")
 
-    # sqlite_backup_loop() should check that it's :memory: database and return immediately.
-    await asyncio.wait_for(sqlite_backup_loop(), timeout=1.0)
+    # Disabled loop must PARK (sleep forever) instead of returning: returning
+    # makes _supervised_loop restart it immediately with no delay -> 100% CPU spin.
+    with pytest.raises(asyncio.TimeoutError):
+        await asyncio.wait_for(sqlite_backup_loop(), timeout=1.0)
 
 
 def test_fail_stalled_marks_long_running_job_failed() -> None:

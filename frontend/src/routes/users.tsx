@@ -264,10 +264,11 @@ function UsersRoute() {
                 </thead>
                 <tbody className="divide-y divide-border">
                   {users.map((u) => {
-                    const isSelf =
+                    const isSelf = Boolean(
                       currentUser?.id === u.id ||
                       (currentUser?.email &&
-                        currentUser.email.toLowerCase() === u.email.toLowerCase());
+                        currentUser.email.toLowerCase() === u.email.toLowerCase()),
+                    );
                     const roleBadge = ROLE_CONFIG[u.role] || {
                       label: u.role,
                       color: "bg-muted text-foreground",
@@ -459,11 +460,11 @@ function UsersRoute() {
           open={!!editingUser}
           onOpenChange={(open) => !open && setEditingUser(null)}
           lang={lang}
-          isSelf={
+          isSelf={Boolean(
             currentUser?.id === editingUser.id ||
             (currentUser?.email &&
-              currentUser.email.toLowerCase() === editingUser.email.toLowerCase())
-          }
+              currentUser.email.toLowerCase() === editingUser.email.toLowerCase()),
+          )}
           loading={updateMutation.isPending}
           onSubmit={(payload) => updateMutation.mutate({ id: editingUser.id, payload })}
         />

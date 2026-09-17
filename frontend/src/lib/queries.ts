@@ -87,8 +87,27 @@ export function invalidateLiveQueries(keys?: string[]) {
   if (_invalidationTimer !== null) clearTimeout(_invalidationTimer);
   _invalidationTimer = setTimeout(() => {
     if (!_globalQueryClient) return;
-    _pendingKeys.forEach((key) => {
-      void _globalQueryClient!.invalidateQueries({ queryKey: [key] });
+    // invalidateQueries({queryKey:[key]}) chỉ match prefix đúng key đó.
+    // Key thật là ["target", id], ["target-sessions", ...], ["recordings-page", ...],
+    // ["recording", id]... nên match exact sẽ stale vĩnh viễn. Dùng predicate
+    // bao phủ họ key liên quan.
+    const wanted = new Set(_pendingKeys);
+    void _globalQueryClient!.invalidateQueries({
+      predicate: (q) => {
+        const k0 = String(q.queryKey[0] ?? "");
+        if (wanted.has(k0)) return true;
+        if (wanted.has("targets") && (k0 === "target" || k0 === "target-sessions")) return true;
+        if (
+          wanted.has("recordings") &&
+          (k0 === "recordings-page" ||
+            k0 === "recording" ||
+            k0 === "recording-bundle" ||
+            k0 === "playback")
+        )
+          return true;
+        if (wanted.has("overview") && k0.startsWith("overview")) return true;
+        return false;
+      },
     });
     _pendingKeys.clear();
     _invalidationTimer = null;
@@ -103,7 +122,10 @@ export function useRepoQuery<T>(key: readonly unknown[], loader: () => Promise<T
     staleTime: 30000,
     gcTime: 600000,
     retry: (failureCount, error) => {
-      if (error instanceof ApiError && (error.status === 401 || error.status === 403 || error.status === 429)) {
+      if (
+        error instanceof ApiError &&
+        (error.status === 401 || error.status === 403 || error.status === 429)
+      ) {
         return false;
       }
       return failureCount < 1;

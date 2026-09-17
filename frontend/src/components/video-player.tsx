@@ -39,6 +39,8 @@ export function RecordingPlayer({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [isBuffering, setIsBuffering] = useState(false);
+  // Chặn spam click nút "Thử lại": mỗi click là 1 request playback mới.
+  const [retrying, setRetrying] = useState(false);
   // true ngay sau lần phát ĐẦU TIÊN và giữ nguyên: overlay play giữa màn hình
   // chỉ tồn tại trước lần phát đầu (sau đó native controls đảm nhiệm play/pause),
   // nhờ đó không bao giờ có 2 nút play cùng lúc ở bất kỳ trạng thái nào.
@@ -86,7 +88,7 @@ export function RecordingPlayer({
     return () => {
       cancelled = true;
     };
-  }, [recordingId, initialSource?.url]);
+  }, [recordingId, initialSource?.url, initialSource?.format]);
 
   // B2: gan nguon vao <video>, dung hls.js khi can.
   useEffect(() => {
@@ -184,6 +186,7 @@ export function RecordingPlayer({
             details?: string;
             response?: { code?: number };
           };
+          let mediaErrors = 0;
           hls.on(Hls.Events.ERROR, (_evt: unknown, data: HlsErrorPayload) => {
             console.error("[HLS Error]", data);
             if (!data?.fatal) return;
@@ -192,7 +195,7 @@ export function RecordingPlayer({
               const status = data.response?.code;
               if (status === 403 || status === 404 || status === 500 || netErrors > 3) {
                 setError(
-                  `Lỗi tải dữ liệu video (${status || "Network"}): ${data.details ?? "Không tải được manifest hoặc segment"}`,
+                  `Lỗi tải dữ liệu video (${status || "Network"}): ${data.details ?? "Không tải được manifest hoặc segment"}. Link ký có thể đã hết hạn — bấm Thử lại để xin URL mới.`,
                 );
                 try {
                   hls.destroy();
@@ -204,8 +207,20 @@ export function RecordingPlayer({
               // Thu ket noi lai va tiep tuc load segment
               hls.startLoad();
             } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-              // Tu giai ma va phuc hoi buffer
-              hls.recoverMediaError();
+              // recover 1-2 lần, quá N lần thì destroy có hướng dẫn thay vì kẹt.
+              mediaErrors++;
+              if (mediaErrors <= 2) {
+                hls.recoverMediaError();
+              } else {
+                setError(
+                  `Lỗi giải mã video (${data.details ?? "media error"}): đã thử phục hồi ${mediaErrors} lần. Bấm Thử lại.`,
+                );
+                try {
+                  hls.destroy();
+                } catch (err) {
+                  void err;
+                }
+              }
             } else {
               setError(`Lỗi phát HLS: ${data.details ?? "unknown"}`);
               try {
@@ -240,7 +255,9 @@ export function RecordingPlayer({
       video.removeAttribute("src");
       video.load();
     };
-  }, [source]);
+    // recordingId trong closure seek-hint: đổi recording mà source.url trùng
+    // (cache playback) thì hint bắn nhầm recording cũ nếu thiếu dep.
+  }, [source, recordingId]);
 
   const [seekFeedback, setSeekFeedback] = useState<string | null>(null);
   const seekTimerRef = useRef<number | null>(null);
@@ -398,6 +415,39 @@ export function RecordingPlayer({
               <div className="mt-1 font-mono text-[10px] text-muted-foreground">
                 GET /api/v1/recordings/{recordingId}/playback
               </div>
+              <button
+                type="button"
+                disabled={retrying}
+                onClick={() => {
+                  if (retrying) return;
+                  setRetrying(true);
+                  setError(null);
+                  setLoading(true);
+                  // Xin playback mới (link ký mới) rồi phát lại từ đầu.
+                  void recordingsRepository
+                    .playback(recordingId)
+                    .then((pb) => {
+                      const url = (pb as { url?: string })?.url;
+                      if (url)
+                        setSource({
+                          url: apiUrl(url),
+                          format: (pb as { format?: string }).format ?? "mp4",
+                        });
+                      else setError("Backend không trả về URL phát.");
+                    })
+                    .catch((err) => {
+                      const described = describeApiError(err);
+                      setError(`${described.title}: ${described.message}`);
+                    })
+                    .finally(() => {
+                      setLoading(false);
+                      setRetrying(false);
+                    });
+                }}
+                className="mt-3 rounded-full bg-primary px-4 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {retrying ? "Đang thử…" : "Thử lại"}
+              </button>
             </div>
           </div>
         ) : null}

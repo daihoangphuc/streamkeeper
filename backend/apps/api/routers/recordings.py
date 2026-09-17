@@ -241,15 +241,31 @@ async def list_recordings(
     stmt = stmt.order_by(RecordingFile.created_at.desc()).limit(l_val).offset(o_val)
     rows = (await session.execute(stmt)).scalars().all()
 
-    # Prewarm any uncached thumbnails in the background
+    # Prewarm any uncached thumbnails in the background (giới hạn 5 đầu,
+    # giữ strong ref chống GC + nuốt lỗi từng thumbnail để 1 key hỏng không
+    # spam "Task exception was never retrieved").
     storage = get_storage()
     if getattr(storage, "cache_dir", None):
         from apps.api.routers._telegram_media import _download_key_to_cache
+
+        async def _safe_prewarm(key: str) -> None:
+            try:
+                await _download_key_to_cache(storage, key, storage.settings)
+            except Exception as exc:  # noqa: BLE001
+                log.debug("recordings.thumbnail_prewarm_failed", key=key, err=str(exc))
+
+        _warmed = 0
         for f in rows:
             if f.thumbnail_key:
-                c_path = storage.cache_path_for(f.thumbnail_key)
+                try:
+                    c_path = storage.cache_path_for(f.thumbnail_key)
+                except Exception:  # noqa: BLE001
+                    continue
                 if not os.path.exists(c_path):
-                    asyncio.create_task(_download_key_to_cache(storage, f.thumbnail_key, storage.settings))
+                    _spawn_background_task(_safe_prewarm(f.thumbnail_key))
+                    _warmed += 1
+                    if _warmed >= 5:
+                        break
 
     return await asyncio.gather(*(RecordingOut.from_model_async(f) for f in rows))
 
