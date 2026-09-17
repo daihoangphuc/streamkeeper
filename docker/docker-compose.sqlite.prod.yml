@@ -1,9 +1,5 @@
 name: streamkeeper
 
-volumes:
-  sqlite-data:
-  sqlite-backup:
-
 services:
   sqlite-bootstrap:
     build: !reset null
@@ -37,6 +33,9 @@ services:
       timeout: 5s
       retries: 6
 
+  # Image công khai của Docker Hub (KHÔNG phải image của dự án nên GHCR/CI
+  # không có). Prod overlay pin bản cụ thể thay vì :latest trong base compose
+  # để deploy tái lập được và rollback không kéo theo image bay màu.
   telegram-bot-api:
-    image: ${IMAGE_REPO}/streamkeeper-telegram-bot-api:latest
+    image: aiogram/telegram-bot-api:10.3
     restart: unless-stopped
