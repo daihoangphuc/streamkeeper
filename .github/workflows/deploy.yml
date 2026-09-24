@@ -11,10 +11,9 @@ on:
         required: false
         default: ""
 
-# NOTE: no top-level `concurrency:` block anymore — it lived at the workflow
-# level in the old file, which meant a new push could cancel a deploy that
-# was *already in progress* on the VPS (dangerous: half-applied deploy).
-# Concurrency is now scoped per-job instead — see each job below.
+# NOTE: không đặt `concurrency:` ở workflow level — một push mới KHÔNG ĐƯỢC
+# phép hủy một deploy đang chạy dở trên VPS (half-applied state).
+# Concurrency được scope theo từng job — xem từng job bên dưới.
 
 permissions:
   contents: read
@@ -25,7 +24,55 @@ env:
 
 jobs:
   # ────────────────────────────────────────────────────────────────
-  # BUILD — parallelized via a matrix, adds SBOM/provenance + Trivy scan
+  # QUALITY GATE — lint + typecheck, chạy SONG SONG với build để không
+  # làm tăng tổng thời gian pipeline; deploy bị chặn nếu gate fail.
+  # Skipped hoàn toàn khi chạy rollback-only (rollback_tag được nhập).
+  # Đã verify trên codebase hiện tại: ruff ✔, eslint (0 errors) ✔, tsc ✔.
+  # ────────────────────────────────────────────────────────────────
+  quality:
+    name: Quality gate (lint & typecheck)
+    if: github.event_name == 'push' || github.event.inputs.rollback_tag == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.2.0
+        with:
+          enable-cache: true
+
+      - name: Ruff check (backend)
+        run: uvx ruff check backend/
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
+
+      - name: ESLint (frontend)
+        working-directory: frontend
+        run: npm run lint
+
+      - name: TypeScript typecheck (frontend)
+        working-directory: frontend
+        run: npm run typecheck
+
+      # Khi backend test suite (pytest ở backend/tests) đủ ổn định để làm
+      # gate cứng, bật thêm bước sau (hiện để comment để không làm vỡ flow):
+      # - name: Pytest (backend)
+      #   working-directory: backend
+      #   run: uv run --group dev pytest -x -q
+
+  # ────────────────────────────────────────────────────────────────
+  # BUILD — song song qua matrix, cache layer bằng GHA cache, tag SHA + latest
   # ────────────────────────────────────────────────────────────────
   build:
     name: Build & push (${{ matrix.component }})
@@ -90,20 +137,68 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.component }}
 
   # ────────────────────────────────────────────────────────────────
-  # DEPLOY — validated compose, --wait healthcheck, auto-rollback on failure
+  # SECURITY SCAN — Trivy quét 2 image vừa build. Chạy song song, KHÔNG
+  # chặn deploy (deploy không `needs` job này). Khi muốn nâng cấp thành
+  # gate cứng: đặt exit-code: "1" và thêm scan vào needs của deploy.
+  # ────────────────────────────────────────────────────────────────
+  scan:
+    name: Trivy scan (${{ matrix.component }})
+    needs: build
+    if: github.event_name == 'push' || github.event.inputs.rollback_tag == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - component: backend
+            image_name: streamkeeper-backend
+          - component: caddy
+            image_name: streamkeeper-caddy
+    steps:
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve image ref
+        id: img
+        run: |
+          REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          echo "ref=${{ env.REGISTRY }}/${REPO_LOWER}/${{ matrix.image_name }}:${{ github.sha }}" >> "$GITHUB_OUTPUT"
+
+      - name: Trivy image scan (report only, không fail pipeline)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ steps.img.outputs.ref }}
+          format: table
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "0"
+
+
+  # ────────────────────────────────────────────────────────────────
+  # DEPLOY — compose validate, backup DB trước migrate, --wait healthcheck,
+  # auto-rollback về last-good tag nếu healthcheck fail
   # ────────────────────────────────────────────────────────────────
   deploy:
     name: Deploy to VPS
-    needs: build
-    # Runs after a successful build OR when build was intentionally skipped
-    # (rollback-only run). Never runs if the build actually failed.
-    if: always() && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    needs: [build, quality]
+    # Chạy sau khi build+quality success HOẶC khi cả hai bị skip có chủ đích
+    # (rollback-only run). Không bao giờ chạy nếu build/quality thực sự fail.
+    if: always() && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.quality.result == 'success' || needs.quality.result == 'skipped')
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
+    # GitHub Environment: vào Settings > Environments > production để bật
+    # required reviewers (duyệt tay trước khi deploy) nếu cần. Không cấu
+    # hình gì thì hành vi y hệt trước, secrets repo-level vẫn dùng được.
+    environment: production
     concurrency:
       group: deploy-production
-      # Never cancel a deploy that's already running — queue the next one
-      # instead, so we never leave the VPS in a half-applied state.
+      # Không bao giờ cancel deploy đang chạy — xếp hàng run tiếp theo,
+      # tránh để VPS ở trạng thái nửa-vỡ.
       cancel-in-progress: false
     steps:
       - name: Checkout code
@@ -131,6 +226,7 @@ jobs:
           target: "streamkeeper"
           overwrite: true
 
+
       - name: Deploy to VPS via SSH
         uses: appleboy/ssh-action@v1
         env:
@@ -145,10 +241,16 @@ jobs:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_KEY }}
-          command_timeout: 15m
+          command_timeout: 20m
           envs: GHCR_ACTOR,GHCR_TOKEN,IMAGE_REPO,IMAGE_TAG,ENV_DOCKER,ENV_BACKEND,ENV_FRONTEND
           script: |
             set -euo pipefail
+
+            # Đo thời gian từng bước: nhìn log là biết chính xác bước nào
+            # đang ngốn thời gian (pull? migrate? healthcheck?) thay vì đoán.
+            STEP_TS=$SECONDS
+            step() { local now=$SECONDS; echo "[$(date '+%H:%M:%S')] ✔ $1 — $((now - STEP_TS))s"; STEP_TS=$now; }
+
             APP_DIR="$HOME/streamkeeper"
             cd "$APP_DIR"
             mkdir -p docker backend frontend docker/media
@@ -157,9 +259,10 @@ jobs:
             printf '%s\n' "$ENV_BACKEND"  > backend/.env
             printf '%s\n' "$ENV_FRONTEND" > frontend/.env
             chmod 600 docker/.env backend/.env frontend/.env
+            step "env files written"
 
-            # Tag that was healthy the last time we deployed successfully —
-            # used as the automatic rollback target if this deploy fails.
+            # Tag healthy lần deploy thành công gần nhất — dùng làm mục tiêu
+            # rollback tự động nếu deploy này fail.
             PREV_TAG=""
             [ -f docker/.last_good_tag ] && PREV_TAG="$(cat docker/.last_good_tag)"
 
@@ -167,27 +270,52 @@ jobs:
             echo "IMAGE_REPO=${IMAGE_REPO}" >> docker/.env
             echo "IMAGE_TAG=${IMAGE_TAG}"   >> docker/.env
 
+            echo "Disk trước khi pull:"; df -h / | tail -1
+
+            # Dọn image cũ TRƯỚC khi pull: VPS đĩa nhỏ, pull vào đĩa gần đầy
+            # là lỗi deploy kinh điển. Giữ lại tag sắp deploy, tag last-good
+            # (để rollback được) và latest. Không đụng image của project khác.
+            docker images --filter "reference=${IMAGE_REPO}/streamkeeper-backend:*" --filter "reference=${IMAGE_REPO}/streamkeeper-caddy:*" --format "{{.ID}} {{.Tag}}" \
+              | grep -v "${IMAGE_TAG}" | grep -v "${PREV_TAG:-^$}" | grep -v "latest" | awk '{print $1}' | sort -u \
+              | xargs -r docker rmi -f 2>/dev/null || true
+            docker image prune -f >/dev/null 2>&1 || true
+            step "old images cleaned"
+
             echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
 
             COMPOSE="docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.prod.yml"
 
-            # Fail fast on a malformed compose file instead of mid-deploy
+            # Fail fast nếu compose file lỗi thay vì fail giữa chừng
             $COMPOSE config -q
 
             echo "Pulling images (tag: ${IMAGE_TAG})..."
             $COMPOSE pull
+            step "images pulled"
+
+            # Backup SQLite (transaction-safe bằng sqlite3 backup API) TRƯỚC
+            # khi chạy migration. Lỗi backup chỉ cảnh báo, không chặn deploy
+            # (vd: lần deploy đầu tiên api chưa chạy) — nhưng log rõ để điều tra.
+            BK="streamkeeper-$(date +%Y%m%d_%H%M%S).db"
+            $COMPOSE exec -T api mkdir -p /data/streamkeeper/backups 2>/dev/null || true
+            if $COMPOSE exec -T api python -c "import sqlite3; s=sqlite3.connect('/data/streamkeeper/streamkeeper.db'); d=sqlite3.connect('/data/streamkeeper/backups/${BK}'); s.backup(d); d.close(); s.close()" 2>/dev/null; then
+              echo "DB backed up: ${BK}"
+              $COMPOSE exec -T api sh -c "ls -1t /data/streamkeeper/backups/streamkeeper-*.db 2>/dev/null | tail -n +8 | xargs -r rm -f" 2>/dev/null || true
+            else
+              echo "WARN: DB backup failed/skipped — tiếp tục deploy."
+            fi
+            step "db backup"
+
 
             deploy_and_check () {
               $COMPOSE run --rm api alembic upgrade head
 
-              # Native Compose wait: blocks until every service with a
-              # HEALTHCHECK reports healthy (or the timeout is hit).
-              # Services without a healthcheck are ignored by --wait.
-              $COMPOSE up -d --no-build --remove-orphans --wait --wait-timeout 90
+              # Native Compose wait: block tới khi mọi service có HEALTHCHECK
+              # báo healthy (hoặc hết timeout). Service không có healthcheck
+              # được --wait bỏ qua. 120s cho thoải mái trên VPS 1 vCPU.
+              $COMPOSE up -d --no-build --remove-orphans --wait --wait-timeout 120
 
-              # Extra application-level check on top of the container
-              # healthcheck, since "container healthy" isn't always the
-              # same as "API is actually serving traffic correctly".
+              # Check thêm ở tầng ứng dụng: "container healthy" chưa chắc
+              # đồng nghĩa "API đang phục vụ traffic đúng".
               for i in $(seq 1 15); do
                 if $COMPOSE exec -T api curl -fsS http://localhost:8000/healthz >/dev/null 2>&1; then
                   echo "API healthy"; return 0
@@ -198,6 +326,7 @@ jobs:
             }
 
             if deploy_and_check; then
+              step "containers up + healthy"
               echo "$IMAGE_TAG" > docker/.last_good_tag
 
               STAT="$($COMPOSE ps --format '{{.Service}} {{.Status}}')"
@@ -209,12 +338,7 @@ jobs:
               fi
 
               docker logout ghcr.io || true
-              # Chỉ xóa các image cũ thuộc StreamKeeper, tuyệt đối an toàn và không đụng tới project khác trên VPS:
-              docker images --filter "reference=${IMAGE_REPO}/streamkeeper-backend:*" --filter "reference=${IMAGE_REPO}/streamkeeper-caddy:*" --format "{{.ID}} {{.Tag}}" \
-                | grep -v "${IMAGE_TAG}" | grep -v "latest" | awk '{print $1}' | sort -u \
-                | xargs -r docker rmi -f 2>/dev/null || true
               echo "Deploy completed successfully (tag: ${IMAGE_TAG})."
-
 
             else
               echo "Healthcheck FAILED for tag ${IMAGE_TAG}"
@@ -225,7 +349,7 @@ jobs:
                 sed -i '/^IMAGE_TAG=/d' docker/.env
                 echo "IMAGE_TAG=${PREV_TAG}" >> docker/.env
                 $COMPOSE pull
-                $COMPOSE up -d --no-build --remove-orphans --wait --wait-timeout 90 || true
+                $COMPOSE up -d --no-build --remove-orphans --wait --wait-timeout 120 || true
               else
                 echo "No previous known-good tag available — nothing to roll back to."
               fi
@@ -242,3 +366,4 @@ jobs:
             echo "- Requested tag: \`${{ steps.resolve.outputs.image_tag }}\`"
             echo "- Status: ${{ job.status }}"
           } >> "$GITHUB_STEP_SUMMARY"
+
