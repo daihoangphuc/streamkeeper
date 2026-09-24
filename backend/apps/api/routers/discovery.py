@@ -135,7 +135,7 @@ def reset_cache() -> None:
 
 
 async def _confirm_live(adapter, suggestions: list, limit: int) -> None:
-    """Fill in ``is_live`` for the first ``limit`` suggestions, in place.
+    """Fill in ``is_live`` + backfill missing avatars for the top suggestions.
 
     A room id on a profile is stale as often as not (TikTok keeps the last one
     after the stream ends), so it is only used as an ordering hint; the truth
@@ -144,29 +144,69 @@ async def _confirm_live(adapter, suggestions: list, limit: int) -> None:
     exactly the right trade, and it keeps this stage from adding seconds to
     every keystroke batch. Failures leave is_live=False rather than failing
     the request.
+
+    Avatar backfill (root cause of empty avatars on /discovery): the TikTok
+    broad search API is signature-gated and answers empty, so multi-result
+    lists come from the preview endpoint which only carries text suggestions
+    (no avatar). The JSON-only ``check_live_fast`` can only backfill an avatar
+    when ``api-live`` answers — under typing bursts TikTok 403s it, or the
+    handle is offline with no room. In that case fall back to
+    ``adapter.get_profile`` (profile HTML, which stays reachable when the JSON
+    endpoints are gated) for items that still miss ``avatar_url``.
     """
     from packages.adapters.base import ResolvedTarget
 
     check = getattr(adapter, "check_live_fast", None) or adapter.check_live
+    get_profile = getattr(adapter, "get_profile", None)
     head = suggestions[: max(0, limit)]
     if not head:
         return
 
     async def one(item) -> None:
-        # If item was already confirmed live and already has avatar, skip
+        # If item was already confirmed live and already has avatar, skip.
+        # Note: avatar presence alone suppresses the profile fetch below, so
+        # an item with avatar but placeholder display_name/followers keeps
+        # those as-is — intentional to save one HTML fetch per keystroke batch.
         if item.is_live and item.avatar_url:
             return
-        try:
-            status = await asyncio.wait_for(
-                check(
-                    ResolvedTarget(
-                        platform_code=item.platform,
-                        external_username=item.username,
-                        room_id=item.room_id,
-                    )
-                ),
-                timeout=2.5,
-            )
+        needs_avatar = not item.avatar_url and get_profile is not None
+
+        async def _do_check():
+            try:
+                return await asyncio.wait_for(
+                    check(
+                        ResolvedTarget(
+                            platform_code=item.platform,
+                            external_username=item.username,
+                            room_id=item.room_id,
+                        )
+                    ),
+                    timeout=2.5,
+                )
+            except Exception as exc:  # noqa: BLE001 - typeahead must never 500
+                log.info("discovery.live_check_failed", username=item.username, err=str(exc))
+                return None
+
+        async def _do_profile():
+            if not needs_avatar:
+                return None
+            try:
+                # Shorter than the live check: runs concurrently with it, so
+                # per-item wall stays ~max(2.5s, 1.5s) instead of 2.5+2.5s
+                # against the 4s outer confirm budget (else no-cache rate
+                # climbs during typing bursts).
+                return await asyncio.wait_for(get_profile(item.username), timeout=1.5)
+            except Exception as exc:  # noqa: BLE001 - best effort only
+                log.info("discovery.avatar_backfill_failed", username=item.username, err=str(exc))
+                return None
+
+        if needs_avatar:
+            status, prof = await asyncio.gather(_do_check(), _do_profile())
+        else:
+            status = await _do_check()
+            prof = None
+
+        if status is not None:
             item.is_live = bool(status.is_live)
             if status.room_id:
                 item.room_id = status.room_id
@@ -174,8 +214,19 @@ async def _confirm_live(adapter, suggestions: list, limit: int) -> None:
                 item.avatar_url = status.avatar_url
             if status.display_name and (not item.display_name or item.display_name == item.username):
                 item.display_name = status.display_name
-        except Exception as exc:  # noqa: BLE001 - typeahead must never 500
-            log.info("discovery.live_check_failed", username=item.username, err=str(exc))
+        if prof is not None:
+            if not item.avatar_url and getattr(prof, "avatar_url", None):
+                item.avatar_url = prof.avatar_url
+            if (not item.display_name or item.display_name == item.username) and getattr(
+                prof, "display_name", None
+            ):
+                item.display_name = prof.display_name
+            if not item.follower_count and getattr(prof, "follower_count", None):
+                item.follower_count = prof.follower_count
+            # Profile room ids are stale after streams end — only attach when
+            # the live check just confirmed the item is actually live.
+            if item.is_live and not item.room_id and getattr(prof, "room_id", None):
+                item.room_id = prof.room_id
 
     await asyncio.gather(*(one(i) for i in head), return_exceptions=True)
 
