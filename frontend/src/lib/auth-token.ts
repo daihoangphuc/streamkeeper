@@ -39,7 +39,11 @@ export function setAuth0TokenGetter(getter: TokenGetter | null) {
   }
 }
 
-export function setExplicitAuth0Token(token: string | null, idToken?: string | null, email?: string | null) {
+export function setExplicitAuth0Token(
+  token: string | null,
+  idToken?: string | null,
+  email?: string | null,
+) {
   const changed = cachedAuth0Token !== token || cachedAuth0IdToken !== (idToken ?? null);
   cachedAuth0Token = token;
   if (idToken !== undefined) cachedAuth0IdToken = idToken;
@@ -87,4 +91,3 @@ export async function getEffectiveAuthToken(): Promise<string | null> {
 export function hasAnyAuthCredential(): boolean {
   return !!cachedAuth0Token;
 }
-

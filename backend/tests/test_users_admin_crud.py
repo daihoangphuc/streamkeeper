@@ -1,5 +1,6 @@
 """Tests for Admin User Management CRUD endpoints (Auth0 OIDC)."""
 import uuid
+
 import pytest
 from fastapi import HTTPException
 

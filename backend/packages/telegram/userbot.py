@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
 from packages.storage.telegram_client import TelegramClient

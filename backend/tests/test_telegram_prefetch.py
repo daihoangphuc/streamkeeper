@@ -137,8 +137,9 @@ async def test_prefetch_next_segments():
     assert len(prefetch_keys) == 0
 
     # Test 4: warm_seek_cache (YouTube-style seek-ahead)
-    from apps.api.routers._telegram_media import _SEEK_WARM_TASKS, warm_seek_cache
     from unittest.mock import patch
+
+    from apps.api.routers._telegram_media import _SEEK_WARM_TASKS, warm_seek_cache
     downloaded_keys = []
     async def mock_download(st, k, sett, prefetched_obj=None):
         downloaded_keys.append(k)

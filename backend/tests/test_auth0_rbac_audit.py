@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import base64
-import datetime
 import hashlib
 import time
 from unittest.mock import MagicMock
@@ -19,7 +18,6 @@ from apps.api.auth import authenticate_credential, require_role
 from apps.api.auth0 import (
     check_user_permission,
     get_or_sync_auth0_user,
-    record_audit_log,
     set_test_jwks_override,
     verify_auth0_jwt,
 )
@@ -27,10 +25,7 @@ from apps.api.routers.audit import list_audit_logs
 from apps.api.routers.organizations import OrgCreateIn, create_organization, list_user_organizations
 from packages.core.settings import get_settings
 from packages.db.models import (
-    AuditLog,
     Base,
-    Organization,
-    OrganizationMember,
     Permission,
     Role,
     RolePermission,
@@ -347,7 +342,6 @@ async def test_audit_logging_and_organization_router():
         session.add_all([owner_user, viewer_user])
         await session.flush()
         owner_id = owner_user.id
-        viewer_id = viewer_user.id
 
     req = DummyRequest(host="192.168.1.100")
 

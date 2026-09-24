@@ -6,8 +6,6 @@ Cloudflare Turnstile) via CapSolver, 2Captcha, or Custom Webhook services.
 from __future__ import annotations
 
 import abc
-import asyncio
-from typing import Any
 
 import httpx
 

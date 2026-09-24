@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth import get_current_user, require_role
+from apps.api.auth import require_role
 from apps.api.schemas import WebhookCreate, WebhookOut
 from apps.postprocess_worker.notify import _is_safe_url
 from packages.core.i18n import t

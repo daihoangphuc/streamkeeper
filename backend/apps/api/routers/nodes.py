@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth import get_current_user, require_role
+from apps.api.auth import require_role
 from apps.api.export_jobs import export_jobs
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings

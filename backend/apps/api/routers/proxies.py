@@ -6,7 +6,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
-from apps.api.auth import get_current_user, require_role
+from apps.api.auth import require_role
 from packages.core.captcha_solver import get_captcha_solver
 from packages.core.logging import get_logger
 from packages.core.proxy_manager import get_proxy_pool

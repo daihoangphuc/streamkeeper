@@ -16,7 +16,6 @@ from packages.db.models import (
     RecordingSession,
     Target,
     TelegramObject,
-    User,
 )
 from packages.db.session import engine, session_scope
 from packages.storage.telegram import TelegramStorage

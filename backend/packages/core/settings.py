@@ -206,6 +206,31 @@ class Settings(BaseSettings):
     thumbnail_webp_quality: int = 80
     thumbnail_webp_compression_level: int = 4
 
+    # --- P4: storyboard sprite sheet cho scrubbing preview ---------------------
+    # Sinh them mot file JPEG (tile 160x90, 10 tile/hang) luc finalize de
+    # /storyboard.vtt tra ve anh THAT theo thoi diem hover thay vi cung mot
+    # thumbnail tinh cho ca video. Tat -> VTT tu dong roi ve kieu cu.
+    storyboard_enabled: bool = True
+    # Tran so tile moi sheet: 250 tile -> video 3h lay mau ~43s/hang, sheet
+    # 1600x2250px. Tang len anh huong truc tiep thoi gian decode cua finalize.
+    # CANH BAO: interval/tiles/xy duoc "nung" vao storyboard.jpg luc finalize
+    # nhung /storyboard.vtt tai tinh layout tu settings HIEN TAI. Doi 2 gia tri
+    # nay sau khi da co ban ghi -> cue #xywh lech voi sprite cu (hien sai tile).
+    # Chi doi khi chap nhan sprite cu sai, hoac backfill lai (xoa storyboard_key
+    # de VTT roi ve thumbnail tinh).
+    storyboard_max_tiles: int = 250
+    storyboard_min_duration_seconds: float = 30.0
+    # Decode ca ban ghi (mau = chi giai keyframe nen nhanh hon nhieu lan
+    # full-decode), nhung van can tran tuyet doi: treo o day la treo slot
+    # postprocess duy nhat.
+    ffmpeg_storyboard_timeout_seconds: float = 600.0
+    # Backend Telegram khong co file tren dia worker: neu muon van co sprite
+    # sheet, dat day la goc URL cua API (vi du http://api:8000 trong compose)
+    # de worker doc ban ghi HLS qua route /media da ky. Nam hoan toan trong
+    # mang noi bo; segment cold van phai keo mot lan tu Telegram (bang luong
+    # doc ban ghi) nen mac dinh trong = skip (VTT roi ve kieu thumbnail tinh).
+    storyboard_media_base_url: str = ""
+
     # --- Discovery / typeahead (Add-a-target autocomplete) -----------------
     # Searching a platform while the user types is an outbound request per
     # keystroke-batch, so it is debounced client-side AND cached + capped here.

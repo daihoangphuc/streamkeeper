@@ -97,7 +97,9 @@ function Auth0TokenSync({ children }: { children: React.ReactNode }) {
       getAccessTokenSilently: auth0.getAccessTokenSilently as (
         options?: unknown,
       ) => Promise<string>,
-      getIdTokenClaims: auth0.getIdTokenClaims as () => Promise<Record<string, unknown> | undefined>,
+      getIdTokenClaims: auth0.getIdTokenClaims as () => Promise<
+        Record<string, unknown> | undefined
+      >,
     }),
     [
       auth0.isLoading,

@@ -14,7 +14,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, RedirectResponse
-from sqlalchemy import delete, exists, func, literal, or_, select, update
+from sqlalchemy import delete, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import get_current_user
@@ -29,7 +29,14 @@ from apps.api.schemas import (
 from packages.core.i18n import t
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
-from packages.db.models import RecordingFile, RecordingSession, Target, User, UserRecording, UserTarget
+from packages.db.models import (
+    RecordingFile,
+    RecordingSession,
+    Target,
+    User,
+    UserRecording,
+    UserTarget,
+)
 from packages.db.session import get_session
 from packages.storage import get_storage
 
@@ -904,18 +911,48 @@ async def storyboard_vtt(
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
-    """WebVTT scrubbing preview: moi cue = 1 HLS segment (EXTINF that).
+    """WebVTT scrubbing preview.
 
-    Payload moi cue la thumbnail URL da ky (client hien anh + timestamp khi
-    hover timeline). Khi co sprite sheet sau nay, chi can doi payload thanh
-    `sprite.jpg#xywh=...` ma khong doi contract FE.
+    Co sprite sheet (ban ghi MOI sau khi finalize sinh `<base>/storyboard.jpg`):
+    moi cue dai `interval` giay, payload `sprite.jpg#xywh=x,y,160,90` -- FE crop
+    tile tuong ung bang CSS (media fragment trong <img> khong phai duong chay
+    da browser). Khong co sprite: roi ve contract cu -- moi cue = 1 HLS segment
+    (EXTINF that) voi cung mot thumbnail URL da ky.
+
+    LUU Y: layout duoc tai tinh tu settings hien tai, trong khi sprite da "nung"
+    luc finalize. Doi STORYBOARD_MAX_TILES/MIN_DURATION_SECONDS sau khi da co
+    ban ghi se lam cue lech tile cu -- xem canh bao trong settings.py.
     """
     from apps.api.routers._telegram_media import _load_manifest_body
+    from packages.core.storyboard import storyboard_layout, storyboard_vtt_body
 
     row = await _owned_recording(session, user, recording_id, request.state.lang)
     if row.format != "hls":
         raise HTTPException(status_code=400, detail="only HLS recordings have a storyboard")
     storage = get_storage()
+    settings = get_settings()
+
+    duration = float(row.duration_seconds or 0)
+    if row.storyboard_key and duration > 0:
+        layout = storyboard_layout(
+            duration,
+            max_tiles=int(settings.storyboard_max_tiles),
+            min_duration_seconds=float(settings.storyboard_min_duration_seconds),
+        )
+        if layout is not None:
+            try:
+                sprite_url = await storage.presign_download(row.storyboard_key)
+            except Exception:  # noqa: BLE001
+                sprite_url = None
+            if sprite_url:
+                return Response(
+                    content=storyboard_vtt_body(layout, sprite_url, duration),
+                    media_type="text/vtt",
+                    # private: VTT chua URL da ky cua user nay, khong de cache
+                    # chung phuc vu cho user khac.
+                    headers={"Cache-Control": "private, max-age=3600"},
+                )
+
     try:
         if getattr(storage, "supports_local_path", False) or hasattr(storage, "resolve"):
             manifest_path = storage.resolve(row.storage_key)

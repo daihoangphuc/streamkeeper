@@ -6,6 +6,101 @@ import { recordingsRepository } from "@/lib/repositories";
 
 type PlaybackSource = { url: string; format: string };
 
+// --- Storyboard sprite (scrubbing preview, khop contract backend
+// packages/core/storyboard.py): VTT sprite co header
+// `# storyboard-sheet: WxH tile=WxH cols=N` + moi cue payload
+// `sprite.jpg#xywh=x,y,w,h`; VTT fallback (khong sprite) moi cue la 1
+// thumbnail tinh. Hover phai chon cue theo THOI GIAN + crop tile bang CSS
+// (media fragment #xywh trong <img> khong duoc Safari ho tro).
+type StoryCue = {
+  start: number;
+  end: number;
+  baseUrl: string;
+  x: number | null;
+  y: number | null;
+  w: number;
+  h: number;
+};
+type StorySheet = { width: number; height: number; tileW: number; tileH: number; cols: number };
+type StoryData = { cues: StoryCue[]; sheet: StorySheet | null; isSprite: boolean };
+
+function parseVttTime(s: string): number | null {
+  const m = s.trim().match(/^(?:(\d+):)?([0-5]?\d):([0-5]?\d(?:\.\d+)?)$/);
+  if (!m) return null;
+  const h = m[1] ? parseInt(m[1], 10) : 0;
+  return h * 3600 + parseInt(m[2], 10) * 60 + parseFloat(m[3]);
+}
+
+function parseStoryboardVtt(text: string): StoryData | null {
+  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
+  if (lines[0]?.trim() !== "WEBVTT") return null;
+  let sheet: StorySheet | null = null;
+  const sheetM = lines
+    .slice(0, 5)
+    .join("\n")
+    .match(/# storyboard-sheet:\s*(\d+)x(\d+)\s+tile=(\d+)x(\d+)\s+cols=(\d+)/);
+  if (sheetM) {
+    sheet = {
+      width: parseInt(sheetM[1], 10),
+      height: parseInt(sheetM[2], 10),
+      tileW: parseInt(sheetM[3], 10),
+      tileH: parseInt(sheetM[4], 10),
+      cols: parseInt(sheetM[5], 10),
+    };
+  }
+  const cues: StoryCue[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const arrow = lines[i].indexOf("-->");
+    if (arrow < 0) continue;
+    const start = parseVttTime(lines[i].slice(0, arrow));
+    const end = parseVttTime(lines[i].slice(arrow + 3));
+    if (start === null || end === null || end <= start) continue;
+    const payload = (lines[i + 1] ?? "").trim();
+    if (!payload || payload.startsWith("#")) continue;
+    const hash = payload.indexOf("#xywh=");
+    if (hash >= 0) {
+      const coords = payload
+        .slice(hash + 6)
+        .split(",")
+        .map((v) => parseInt(v, 10));
+      if (coords.length === 4 && coords.every((v) => Number.isFinite(v) && v >= 0)) {
+        cues.push({
+          start,
+          end,
+          baseUrl: payload.slice(0, hash),
+          x: coords[0],
+          y: coords[1],
+          w: coords[2],
+          h: coords[3],
+        });
+        continue;
+      }
+    }
+    cues.push({ start, end, baseUrl: payload, x: null, y: null, w: 0, h: 0 });
+  }
+  if (cues.length === 0) return null;
+  return { cues, sheet, isSprite: cues.some((c) => c.x !== null) };
+}
+
+function storyCueForTime(cues: StoryCue[], t: number): StoryCue | null {
+  if (cues.length === 0) return null;
+  for (const c of cues) {
+    if (t >= c.start && t < c.end) return c;
+  }
+  // Ngoai bien: clamp ve cue GAN NHAT (thay vi luon cues[0]) -- vung gap giua
+  // cac cue (lam tron) hoac t vuot duration deu hien tile ke nhat.
+  let best = cues[0];
+  let bestDist = Math.abs(t - cues[0].start);
+  for (const c of cues) {
+    const d = t < c.start ? c.start - t : t >= c.end ? t - c.end : 0;
+    if (d < bestDist) {
+      bestDist = d;
+      best = c;
+    }
+  }
+  return best;
+}
+
 const hlsModulePromise = typeof window !== "undefined" ? import("hls.js") : null;
 
 /**
@@ -54,7 +149,7 @@ export function RecordingPlayer({
   const [ttffMs, setTtffMs] = useState<number | null>(null);
   const ttffDoneRef = useRef(false);
   // Storyboard VTT cho scrubbing preview (hover timeline).
-  const [storyThumb, setStoryThumb] = useState<string | null>(null);
+  const [story, setStory] = useState<StoryData | null>(null);
   const [hoverPreview, setHoverPreview] = useState<{ time: number; xPct: number } | null>(null);
   // Chặn spam click nút "Thử lại": mỗi click là 1 request playback mới.
   const [retrying, setRetrying] = useState(false);
@@ -81,20 +176,20 @@ export function RecordingPlayer({
     ttffDoneRef.current = false;
     loadStartRef.current = typeof performance !== "undefined" ? performance.now() : 0;
 
-    // Storyboard VTT: fetch 1 lan / recording, parse payload thumbnail.
+    // Storyboard VTT: fetch 1 lan / recording, parse toan bo cue theo thoi gian.
     // Di qua api client de kem Bearer (endpoint can auth); loi thi bo qua,
     // hover chi hien timestamp. Khong chan playback.
+    setStory(null);
     void (async () => {
       try {
-        if (storyboardUrl === null) return;
+        if (!storyboardUrl) return;
         const res = await api.get<string>(`/api/v1/recordings/${recordingId}/storyboard.vtt`, {
           parse: "text",
           suppressUnauthorizedRedirect: true,
         });
         const text = typeof res.data === "string" ? res.data : "";
-        // Payload moi cue la 1 URL (thumbnail da ky hoac sprite#xywh).
-        const m = text.match(/^https?:\/\/\S+|^\/\S+/m);
-        if (!cancelled && m) setStoryThumb(m[0].trim());
+        const parsed = parseStoryboardVtt(text);
+        if (!cancelled && parsed) setStory(parsed);
       } catch {
         /* storyboard la tinh nang phu: khong bao gio lam hong player */
       }
@@ -619,27 +714,48 @@ export function RecordingPlayer({
           className="absolute inset-y-0 left-0 bg-primary"
           style={{ width: `${playedPct.toFixed(1)}%` }}
         />
-        {hoverPreview ? (
-          <div
-            className="pointer-events-none absolute bottom-3 z-10 w-28 -translate-x-1/2 overflow-hidden rounded-md border border-border bg-black shadow-xl"
-            style={{ left: `${hoverPreview.xPct.toFixed(1)}%` }}
-          >
-            {(storyThumb ?? poster ?? posterUrl) ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={storyThumb ?? poster ?? posterUrl ?? ""}
-                alt=""
-                loading="lazy"
-                decoding="async"
-                className="aspect-video w-full object-cover"
-              />
-            ) : null}
-            <div className="bg-black/85 px-1.5 py-0.5 text-center font-mono text-[10px] text-white">
-              {Math.floor(hoverPreview.time / 60)}:
-              {String(Math.floor(hoverPreview.time % 60)).padStart(2, "0")}
+        {(() => {
+          if (!hoverPreview) return null;
+          const hoverCue = story ? storyCueForTime(story.cues, hoverPreview.time) : null;
+          const hoverImg = hoverCue?.baseUrl || poster || posterUrl || null;
+          const spriteCue =
+            hoverCue && hoverCue.x !== null && hoverCue.y !== null ? hoverCue : null;
+          const canCrop = spriteCue && story?.sheet && spriteCue.w > 0 && spriteCue.h > 0;
+          const scale = canCrop ? 112 / (spriteCue?.w ?? 160) : 1;
+          return (
+            <div
+              className="pointer-events-none absolute bottom-3 z-10 w-28 -translate-x-1/2 overflow-hidden rounded-md border border-border bg-black shadow-xl"
+              style={{ left: `${hoverPreview.xPct.toFixed(1)}%` }}
+            >
+              {canCrop && spriteCue && story?.sheet ? (
+                <div
+                  role="img"
+                  aria-label=""
+                  style={{
+                    width: 112,
+                    height: spriteCue.h * scale,
+                    backgroundImage: `url("${encodeURI(spriteCue.baseUrl).replace(/"/g, "%22")}")`,
+                    backgroundSize: `${story.sheet.width * scale}px ${story.sheet.height * scale}px`,
+                    backgroundPosition: `-${(spriteCue.x ?? 0) * scale}px -${(spriteCue.y ?? 0) * scale}px`,
+                    backgroundRepeat: "no-repeat",
+                  }}
+                />
+              ) : hoverImg ? (
+                <img
+                  src={hoverImg}
+                  alt=""
+                  loading="lazy"
+                  decoding="async"
+                  className="aspect-video w-full object-cover"
+                />
+              ) : null}
+              <div className="bg-black/85 px-1.5 py-0.5 text-center font-mono text-[10px] text-white">
+                {Math.floor(hoverPreview.time / 60)}:
+                {String(Math.floor(hoverPreview.time % 60)).padStart(2, "0")}
+              </div>
             </div>
-          </div>
-        ) : null}
+          );
+        })()}
       </div>
 
       <div className="flex items-center justify-between border-t border-border/40 bg-muted/20 px-3 py-1.5 text-[11px] text-muted-foreground">

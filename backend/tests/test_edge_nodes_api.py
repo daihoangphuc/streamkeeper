@@ -509,7 +509,7 @@ def test_claim_job_resets_phase_from_failover_reassigned(monkeypatch):
     # Tạo 1 target và 1 session có phase="failover_reassigned"
     async def _create_stuck_session():
         async with session_scope() as session:
-            from packages.db.models import Platform, Target, RecordingSession
+            from packages.db.models import Platform, RecordingSession, Target
             plat = (await session.execute(select(Platform).where(Platform.code == "tiktok"))).scalar_one()
             t = Target(platform_id=plat.id, external_username=f"user_{uuid.uuid4().hex[:6]}", status="active")
             session.add(t)
@@ -547,8 +547,10 @@ def test_claim_job_resets_phase_from_failover_reassigned(monkeypatch):
 
 def test_reap_stale_failover_pending():
     from datetime import UTC, datetime, timedelta
-    from apps.recorder_worker.main import reap_stale_failover_pending
+
     from sqlalchemy import select
+
+    from apps.recorder_worker.main import reap_stale_failover_pending
 
     async def _setup_and_reap():
         async with session_scope() as session:

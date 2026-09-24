@@ -193,6 +193,9 @@ export interface paths {
          * List Recordings
          * @description Loc tu tren BE thay vi chi loc 1 trang o client: q khop storage_key HOAC
          *     username; date_from/date_to la ngay (YYYY-MM-DD, gioi du lieu UTC).
+         *
+         *     Tra them header ``X-Has-More: 1/0`` (query limit+1 roi cat) de FE biet con
+         *     trang sau khong ma khong can field `total` (giu response_model cu).
          */
         get: operations["list_recordings_api_v1_recordings_get"];
         put?: never;
@@ -305,6 +308,40 @@ export interface paths {
         };
         /** Get Export Job */
         get: operations["get_export_job_api_v1_recordings_export_jobs__job_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Cancel Export Job
+         * @description Huy job export dang queued (chua chay ffmpeg).
+         *
+         *     Flow TASK 2 la async (202 + poll), nut Huy giup user thoat hang doi ma
+         *     khong doi worker tu fail_stalled sau 1h. Job running tra 409 (dang remux,
+         *     poll tiep vai giay la xong vi -c copy o nguong I/O).
+         */
+        delete: operations["cancel_export_job_api_v1_recordings_export_jobs__job_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/recordings/{recording_id}/storyboard.vtt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Storyboard Vtt
+         * @description WebVTT scrubbing preview.
+         *
+         *     Co sprite sheet (ban ghi MOI sau khi finalize sinh `<base>/storyboard.jpg`):
+         *     moi cue dai `interval` giay, payload `sprite.jpg#xywh=x,y,160,90` -- FE crop
+         *     tile tuong ung bang CSS (media fragment trong <img> khong phai duong chay
+         *     da browser). Khong co sprite: roi ve contract cu -- moi cue = 1 HLS segment
+         *     (EXTINF that) voi cung mot thumbnail URL da ky.
+         */
+        get: operations["storyboard_vtt_api_v1_recordings__recording_id__storyboard_vtt_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -877,6 +914,58 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Users
+         * @description Lấy danh sách người dùng dành cho Admin/Owner.
+         */
+        get: operations["list_users_api_v1_users_get"];
+        put?: never;
+        /**
+         * Create User
+         * @description Tạo mới một người dùng (hỗ trợ đăng nhập Auth0).
+         */
+        post: operations["create_user_api_v1_users_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get User Detail
+         * @description Xem chi tiết một người dùng.
+         */
+        get: operations["get_user_detail_api_v1_users__user_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete User
+         * @description Xóa một người dùng (không cho phép tự xóa chính mình).
+         */
+        delete: operations["delete_user_api_v1_users__user_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update User
+         * @description Cập nhật thông tin/vai trò của người dùng.
+         */
+        patch: operations["update_user_api_v1_users__user_id__patch"];
         trace?: never;
     };
     "/api/v1/audit-logs": {
@@ -1736,6 +1825,68 @@ export interface components {
             /** Telegram Bot Token */
             telegram_bot_token?: string | null;
         };
+        /** UserAdminOut */
+        UserAdminOut: {
+            /** Id */
+            id: string;
+            /** Email */
+            email: string;
+            /** Name */
+            name?: string | null;
+            /** Picture */
+            picture?: string | null;
+            /** Role */
+            role: string;
+            /** Auth Subject */
+            auth_subject?: string | null;
+            /**
+             * Is Linked Auth0
+             * @default false
+             */
+            is_linked_auth0: boolean;
+            /** Telegram Chat Id */
+            telegram_chat_id?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Targets Count
+             * @default 0
+             */
+            targets_count: number;
+            /**
+             * Recordings Count
+             * @default 0
+             */
+            recordings_count: number;
+        };
+        /** UserCreateIn */
+        UserCreateIn: {
+            /** Email */
+            email: string;
+            /** Name */
+            name?: string | null;
+            /**
+             * Role
+             * @default member
+             */
+            role: string;
+            /** Telegram Chat Id */
+            telegram_chat_id?: string | null;
+        };
+        /** UserListResponse */
+        UserListResponse: {
+            /** Items */
+            items: components["schemas"]["UserAdminOut"][];
+            /** Total */
+            total: number;
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+        };
         /** UserProfileOut */
         UserProfileOut: {
             /** Id */
@@ -1775,6 +1926,15 @@ export interface components {
             telegram_chat_id?: string | null;
             /** Telegram Bot Token */
             telegram_bot_token?: string | null;
+        };
+        /** UserUpdateIn */
+        UserUpdateIn: {
+            /** Name */
+            name?: string | null;
+            /** Role */
+            role?: string | null;
+            /** Telegram Chat Id */
+            telegram_chat_id?: string | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -2531,6 +2691,78 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExportJobOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_export_job_api_v1_recordings_export_jobs__job_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "X-Auth0-Id-Token"?: string | null;
+                "X-Auth0-User-Email"?: string | null;
+            };
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    storyboard_vtt_api_v1_recordings__recording_id__storyboard_vtt_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "X-Auth0-Id-Token"?: string | null;
+                "X-Auth0-User-Email"?: string | null;
+            };
+            path: {
+                recording_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
@@ -3865,6 +4097,196 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_users_api_v1_users_get: {
+        parameters: {
+            query?: {
+                /** @description Số trang (1-indexed) */
+                page?: number;
+                /** @description Kích thước trang */
+                page_size?: number;
+                /** @description Tìm kiếm theo email hoặc tên */
+                q?: string | null;
+                /** @description Lọc theo vai trò */
+                role?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+                "X-Auth0-Id-Token"?: string | null;
+                "X-Auth0-User-Email"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_user_api_v1_users_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "X-Auth0-Id-Token"?: string | null;
+                "X-Auth0-User-Email"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserCreateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserAdminOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_user_detail_api_v1_users__user_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "X-Auth0-Id-Token"?: string | null;
+                "X-Auth0-User-Email"?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserAdminOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_user_api_v1_users__user_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "X-Auth0-Id-Token"?: string | null;
+                "X-Auth0-User-Email"?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_user_api_v1_users__user_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "X-Auth0-Id-Token"?: string | null;
+                "X-Auth0-User-Email"?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserAdminOut"];
                 };
             };
             /** @description Validation Error */

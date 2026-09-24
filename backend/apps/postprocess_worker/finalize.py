@@ -26,6 +26,7 @@ from apps.postprocess_worker.progress import (
     fail_session,
     update_progress,
 )
+from apps.postprocess_worker.storyboard import make_storyboard
 from apps.postprocess_worker.thumbnail import make_thumbnail
 from apps.worker.queue import finalize_queue
 from packages.core.domain import EventType
@@ -321,6 +322,7 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
         base = f"{platform_code}/{username}/{session_id}"
         # thumb / thumb_key / thumb_type duoc quyet dinh khi render (webp hoac
         # jpg fallback) -- xem make_thumbnail.
+        storyboard_key: str | None = None
 
         if is_hls:
             # ---- HLS path: no concat, no remux, no second copy of the video ----
@@ -560,6 +562,35 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
                     )
                     thumb_ok = False
 
+            # Storyboard sprite sheet cho scrubbing preview. Chay SAU khi playlist
+            # + toan bo segment da nam tren storage: do la luc duy nhat mot playlist
+            # doc duoc ca ban ghi (segment tren scratch da bi streaming upload xoa
+            # dan tu luc ghi). That bai thi bo qua -- VTT tu roi ve thumbnail tinh.
+            _sb_backend = (settings.storage_backend or "").strip().lower()
+            sb_upload_kwargs = (
+                {"chat_id": user_chat_id, "bot_token": user_bot_token}
+                if _sb_backend == "telegram"
+                else {}
+            )
+            sb_path, sb_key, sb_ok = await make_storyboard(
+                storage, base, video_key, duration, settings
+            )
+            if sb_ok:
+                try:
+                    await storage.upload_file(sb_path, sb_key, "image/jpeg", **sb_upload_kwargs)
+                    storyboard_key = sb_key
+                except Exception as exc:  # noqa: BLE001
+                    log.warning(
+                        "finalize.storyboard_upload_failed",
+                        err=str(exc),
+                        session_id=str(session_id),
+                    )
+                finally:
+                    try:
+                        os.remove(sb_path)
+                    except OSError:
+                        pass
+
             media_format = "hls"
             segment_count = len(segments)
             size_bytes = total_bytes
@@ -622,6 +653,7 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
                 session_id=session_id,
                 storage_key=video_key,
                 thumbnail_key=thumb_key if thumb_ok else None,
+                storyboard_key=storyboard_key,
                 file_size_bytes=size_bytes,
                 duration_seconds=duration,
                 resolution=probe["resolution"],

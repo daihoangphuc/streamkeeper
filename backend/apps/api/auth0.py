@@ -8,13 +8,13 @@ from uuid import UUID
 
 import httpx
 import jwt
-from fastapi import HTTPException, Request
+from fastapi import HTTPException
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
-from packages.db.models import AuditLog, Target, User, UserRecording, UserTarget
+from packages.db.models import AuditLog, User, UserRecording, UserTarget
 
 log = get_logger("auth0")
 
@@ -304,8 +304,8 @@ async def get_or_sync_auth0_user(
 
         async def _bg_create_channel(target_user_id: UUID, target_mail: str, lock_key: str) -> None:
             try:
-                from packages.telegram.userbot import auto_create_channel_for_user
                 from packages.db.session import session_scope
+                from packages.telegram.userbot import auto_create_channel_for_user
 
                 async with session_scope() as check_session:
                     target_u = await check_session.get(User, target_user_id)

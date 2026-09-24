@@ -113,8 +113,10 @@ function RootContent() {
     ])
       .then(([token, idClaims]) => {
         if (active && token) {
-          const rawIdToken = (idClaims as Record<string, unknown> | undefined)?.__raw as string | undefined;
-          const userEmail = (auth0.user?.email || (idClaims as Record<string, unknown> | undefined)?.email) as string | undefined;
+          const rawIdToken = (idClaims as Record<string, unknown> | undefined)?.__raw as
+            string | undefined;
+          const userEmail = (auth0.user?.email ||
+            (idClaims as Record<string, unknown> | undefined)?.email) as string | undefined;
           setExplicitAuth0Token(token, rawIdToken, userEmail);
           setTokenHydrated(true);
         }

@@ -228,6 +228,9 @@ class RecordingFile(Base):
     session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("recording_sessions.id"), nullable=False)
     storage_key: Mapped[str] = mapped_column(Text, nullable=False)
     thumbnail_key: Mapped[str | None] = mapped_column(Text)
+    # Sprite sheet storyboard (`<base>/storyboard.jpg`) cho scrubbing preview;
+    # NULL voi ban ghi cu hoac khong sinh duoc (see postprocess_worker.storyboard).
+    storyboard_key: Mapped[str | None] = mapped_column(Text)
     file_size_bytes: Mapped[int | None] = mapped_column(BigInteger)
     duration_seconds: Mapped[int | None] = mapped_column(Integer)
     resolution: Mapped[str | None] = mapped_column(Text)

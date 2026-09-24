@@ -3,23 +3,19 @@
 2. Recording reference-counting delete (User A xoa chi mat o A, B van giu va file chua bi xoa tren storage).
 3. Quota check (Gioi han so target per user).
 """
-import asyncio
 from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException, Response
-from sqlalchemy import func, select
 
 from apps.api.routers.recordings import delete_recording, list_recordings
 from apps.api.routers.targets import (
     create_target,
-    delete_target,
     list_targets,
     stop_target_recording,
-    update_target,
 )
-from apps.api.schemas import TargetCreate, TargetUpdate
+from apps.api.schemas import TargetCreate
 from packages.core.settings import get_settings
 from packages.db.models import (
     Base,
@@ -232,6 +228,7 @@ async def test_target_quota_per_user():
 async def test_rate_limiting_middleware():
     """Goi API vuot qua nguong rate_limit_api_requests_per_minute se bi HTTP 429."""
     from httpx import ASGITransport, AsyncClient
+
     from apps.api.main import app
 
     settings = get_settings()

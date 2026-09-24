@@ -11,6 +11,8 @@ slowed every JSON endpoint sharing the same event loop. Starlette stores
 """
 from __future__ import annotations
 
+import json
+import time
 import uuid
 from urllib.parse import parse_qs
 
@@ -69,10 +71,6 @@ class ContextMiddleware:
             await self.app(scope, receive, send_with_context)
         finally:
             clear_context()
-
-
-import json
-import time
 
 
 class RateLimitMiddleware:

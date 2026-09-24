@@ -1,15 +1,16 @@
 """Audit log query endpoints protected by RBAC."""
 from __future__ import annotations
 
+import uuid
 from datetime import datetime
 from typing import Any
-import uuid
+
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth import get_current_user, require_role
+from apps.api.auth import require_role
 from packages.db.models import AuditLog, User
 from packages.db.session import get_session
 

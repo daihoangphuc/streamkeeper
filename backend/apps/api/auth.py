@@ -9,7 +9,7 @@ from fastapi import Depends, Header, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth0 import check_user_permission, get_or_sync_auth0_user, verify_auth0_jwt
+from apps.api.auth0 import get_or_sync_auth0_user, verify_auth0_jwt
 from packages.core.i18n import t
 from packages.core.settings import get_settings
 from packages.db.models import User
@@ -95,7 +95,7 @@ async def get_current_user(
         return user
     except HTTPException:
         raise
-    except Exception as exc:
+    except Exception:
         raise HTTPException(status_code=401, detail=t("error.unauthorized", lang))
 
 
