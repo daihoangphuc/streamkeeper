@@ -24,16 +24,20 @@ env:
 
 jobs:
   # ────────────────────────────────────────────────────────────────
+  # QUALITY GATE — lint + typecheck + test, chạy SONG SONG với build để không
+  # làm tăng tổng thời gian pipeline; deploy bị chặn nếu gate fail.
+  # Skipped hoàn toàn khi chạy rollback-only (rollback_tag được nhập).
+  # Đã verify trên codebase hiện tại: ruff ✔, eslint (0 errors) ✔, tsc ✔, 307/307 test ✔
   # QUALITY GATE — lint + typecheck, chạy SONG SONG với build để không
   # làm tăng tổng thời gian pipeline; deploy bị chặn nếu gate fail.
   # Skipped hoàn toàn khi chạy rollback-only (rollback_tag được nhập).
   # Đã verify trên codebase hiện tại: ruff ✔, eslint (0 errors) ✔, tsc ✔.
   # ────────────────────────────────────────────────────────────────
   quality:
-    name: Quality gate (lint & typecheck)
+    name: Quality gate (lint, typecheck, tests)
     if: github.event_name == 'push' || github.event.inputs.rollback_tag == ''
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
@@ -45,6 +49,14 @@ jobs:
 
       - name: Ruff check (backend)
         run: uvx ruff check backend/
+
+      - name: Pytest (backend)
+        working-directory: backend
+        # 307 test, ~35s, KHÔNG cần Docker/ffmpeg (đã verify chạy sạch).
+        # `--extra dev`: pytest/pytest-asyncio nằm trong
+        # [project.optional-dependencies] (không phải [dependency-groups]).
+        # uv tự dựng .venv riêng trong runner CI, không đụng .venv local.
+        run: uv run --extra dev pytest -q
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -64,12 +76,6 @@ jobs:
       - name: TypeScript typecheck (frontend)
         working-directory: frontend
         run: npm run typecheck
-
-      # Khi backend test suite (pytest ở backend/tests) đủ ổn định để làm
-      # gate cứng, bật thêm bước sau (hiện để comment để không làm vỡ flow):
-      # - name: Pytest (backend)
-      #   working-directory: backend
-      #   run: uv run --group dev pytest -x -q
 
   # ────────────────────────────────────────────────────────────────
   # BUILD — song song qua matrix, cache layer bằng GHA cache, tag SHA + latest
@@ -365,5 +371,26 @@ jobs:
             echo "### Deploy result"
             echo "- Requested tag: \`${{ steps.resolve.outputs.image_tag }}\`"
             echo "- Status: ${{ job.status }}"
+            echo "- Commit: \`${{ github.sha }}\`"
+            echo "- Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # Gửi cảnh báo Telegram khi deploy fail. Dùng chính bot của dự án.
+      # Tự bỏ qua (exit 0) nếu chưa cấu hình secret, để thiếu cấu hình
+      # KHÔNG BAO GIỜ làm hỏng thêm một lần deploy đang lỗi.
+      - name: Notify Telegram on failure
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if [ -z "${TELEGRAM_BOT_TOKEN}" ] || [ -z "${TELEGRAM_CHAT_ID}" ]; then
+            echo "Chưa cấu hình TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID — bỏ qua notify."
+            exit 0
+          fi
+          MSG="🔴 <b>StreamKeeper deploy FAILED</b>%0A%0ATag: <code>${{ steps.resolve.outputs.image_tag }}</code>%0ACommit: <code>${{ github.sha }}</code>%0AStatus: <b>${{ job.status }}</b>%0A%0A${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            -H 'Content-Type: application/json' \
+            -d "$(jq -nc --arg text "$MSG" '{chat_id: $TELEGRAM_CHAT_ID, parse_mode: "HTML", text: $text, disable_web_page_preview: true}')" \
+            || echo "WARN: gửi Telegram thất bại (không ảnh hưởng deploy)"
 

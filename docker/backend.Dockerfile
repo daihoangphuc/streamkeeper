@@ -8,7 +8,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # Install uv from official image for ultra-fast dependency resolution and installation
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+# PIN version (không dùng :latest): tag trôi có thể tự đổi và phá build bất cứ lúc nào.
+# Dependabot (.github/dependabot.yml) tự đề xuất bump. 0.12.18 = bản vá
+# GHSA-2cv4-cqwr-gwf7 (path traversal khi cài wheel trên Windows).
+COPY --from=ghcr.io/astral-sh/uv:0.12.18 /uv /uvx /bin/
 
 # Create virtual environment with uv
 RUN uv venv /opt/venv

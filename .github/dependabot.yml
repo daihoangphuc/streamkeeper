@@ -1,0 +1,69 @@
+# Tự động phát hiện bản cập nhật bảo mật/phụ thuộc và mở Pull Request.
+# Đây là nốt "10/10" quan trọng nhất về mặt supply-chain: nó ngăn tình trạng
+# tag trôi (:latest) quay lại, và vá CVE trong action/Docker/npm/Python.
+#
+# Lưu ý: PR của Dependabot KHÔNG tự merge — branch protection + required
+# checks (xem README/CI guide) sẽ bắt phải qua quality gate trước khi vào main.
+version: 2
+updates:
+  # 1) GitHub Actions — giữ actions/* ở bản vá mới nhất
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+      - ci
+    groups:
+      actions:
+        patterns:
+          - "*"
+
+  # 2) Docker — CỐ TÌNH KHÔNG khai báo.
+  #    Dependabot chỉ quét file tên đúng "Dockerfile"; repo này dùng tên custom
+  #    là docker/backend.Dockerfile + docker/frontend.Dockerfile, nên khai báo
+  #    ecosystem docker sẽ không bao giờ tạo PR nào (chỉ log warning, không fail).
+  #    → Cập nhật base image (python/node/caddy/uv/ffmpeg) bằng tay khi cần.
+  #    Nếu sau này đổi tên file thành "Dockerfile", bỏ comment và thêm lại:
+  #
+  # - package-ecosystem: docker
+  #   directory: "/docker"
+  #   schedule:
+  #     interval: weekly
+  #     day: monday
+  #   open-pull-requests-limit: 5
+  #   labels:
+  #     - dependencies
+  #     - docker
+
+  # 3) Frontend npm
+  - package-ecosystem: npm
+    directory: "/frontend"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+      - frontend
+    groups:
+      frontend-deps:
+        patterns:
+          - "*"
+
+  # 4) Backend Python (theo pyproject.toml)
+  - package-ecosystem: pip
+    directory: "/backend"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+      - backend
+    groups:
+      backend-deps:
+        patterns:
+          - "*"
