@@ -56,6 +56,9 @@ function NodesRoute() {
   const [tempSlotsValue, setTempSlotsValue] = useState<number>(10);
   const [workerAuthToken, setWorkerAuthToken] = useState("");
   const [provisionedOnce, setProvisionedOnce] = useState(false);
+  const [issuedNodeName, setIssuedNodeName] = useState("");
+  const [isProvisioningNode, setIsProvisioningNode] = useState(false);
+  const [confirmReplaceToken, setConfirmReplaceToken] = useState(false);
   const [revokingNodeId, setRevokingNodeId] = useState<string | null>(null);
   const [showPlainToken, setShowPlainToken] = useState(false);
   const [customNodeName, setCustomNodeName] = useState("");
@@ -124,22 +127,34 @@ function NodesRoute() {
     },
   });
 
-  const issueNodeToken = async () => {
+  const issueNodeToken = async (replaceDisplayedToken = false) => {
+    if (provisionedOnce && workerAuthToken.trim() && !replaceDisplayedToken) {
+      setConfirmReplaceToken(true);
+      return;
+    }
     const nodeName = customNodeName.trim() || `edge-${crypto.randomUUID().slice(0, 8)}`;
-    const result = await nodesRepository.provision({
-      node_name: nodeName,
-      region: customNodeRegion.trim() || "default",
-      max_slots: Math.max(1, Math.min(100, customMaxSlots || 5)),
-    });
-    setCustomNodeName(result.node_name);
-    setWorkerAuthToken(result.worker_token);
-    setProvisionedOnce(true);
-    await queryClient.invalidateQueries({ queryKey: ["worker-nodes"] });
-    toast.success(
-      lang === "vi"
-        ? "Đã cấp token riêng. Hãy sao chép lệnh ngay; token chỉ hiện một lần."
-        : "Node token issued. Copy the command now; this token is shown only once.",
-    );
+    setIsProvisioningNode(true);
+    try {
+      const result = await nodesRepository.provision({
+        node_name: nodeName,
+        region: customNodeRegion.trim() || "default",
+        max_slots: Math.max(1, Math.min(100, customMaxSlots || 5)),
+      });
+      setIssuedNodeName(result.node_name);
+      setCustomNodeName("");
+      setWorkerAuthToken(result.worker_token);
+      setProvisionedOnce(true);
+      await queryClient.invalidateQueries({ queryKey: ["worker-nodes"] });
+      toast.success(
+        lang === "vi"
+          ? "Đã cấp token riêng. Hãy sao chép lệnh ngay; token chỉ hiện một lần."
+          : "Node token issued. Copy the command now; this token is shown only once.",
+      );
+    } catch (err) {
+      toast.error(describeApiError(err).message);
+    } finally {
+      setIsProvisioningNode(false);
+    }
   };
 
   const revokeNode = async (id: string) => {
@@ -158,7 +173,8 @@ function NodesRoute() {
     try {
       const result = await nodesRepository.rotate(node.id);
       setWorkerAuthToken(result.worker_token);
-      setCustomNodeName(node.node_name);
+      setIssuedNodeName(node.node_name);
+      setCustomNodeName("");
       setCustomNodeRegion(node.region);
       setCustomMaxSlots(node.max_slots);
       setProvisionedOnce(true);
@@ -731,7 +747,7 @@ function NodesRoute() {
                       <Button
                         size="sm"
                         onClick={() => void issueNodeToken()}
-                        disabled={provisionedOnce}
+                        disabled={isProvisioningNode}
                       >
                         {lang === "vi"
                           ? "Tạo node và cấp token riêng"
@@ -809,8 +825,12 @@ function NodesRoute() {
                             const tokenLine = cleanToken
                               ? `  -e WORKER_AUTH_TOKEN="${cleanToken}" \\\n`
                               : "";
-                            const nodeNameArg = customNodeName.trim()
-                              ? `"${customNodeName.trim()}"`
+                            const commandNodeName =
+                              workerAuthToken.trim() && issuedNodeName
+                                ? issuedNodeName
+                                : customNodeName.trim();
+                            const nodeNameArg = commandNodeName
+                              ? `"${commandNodeName}"`
                               : `"edge-vps-$(hostname)-$(date +%H%M%S)"`;
                             const regionArg = customNodeRegion.trim() || "default";
                             const slotsArg = customMaxSlots > 0 ? customMaxSlots : 10;
@@ -837,9 +857,11 @@ function NodesRoute() {
                         &nbsp;&nbsp;--restart unless-stopped \<br />
                         &nbsp;&nbsp;-e MASTER_API_URL="{window.location.origin}" \<br />
                         &nbsp;&nbsp;-e NODE_NAME=
-                        {customNodeName.trim()
-                          ? `"${customNodeName.trim()}"`
-                          : '"edge-vps-$(hostname)-$(date +%H%M%S)"'}{" "}
+                        {workerAuthToken.trim() && issuedNodeName
+                          ? `"${issuedNodeName}"`
+                          : customNodeName.trim()
+                            ? `"${customNodeName.trim()}"`
+                            : '"edge-vps-$(hostname)-$(date +%H%M%S)"'}{" "}
                         \<br />
                         &nbsp;&nbsp;-e NODE_REGION="{customNodeRegion.trim() || "default"}" \<br />
                         &nbsp;&nbsp;-e MAX_CONCURRENT_SLOTS=
@@ -923,7 +945,9 @@ function NodesRoute() {
                               ? `    WORKER_AUTH_TOKEN="${cleanToken}" \\\n`
                               : "";
                             const hfNodeName =
-                              customNodeName.trim() ||
+                              (workerAuthToken.trim() && issuedNodeName
+                                ? issuedNodeName
+                                : customNodeName.trim()) ||
                               `hf-worker-${Math.random().toString(36).substring(2, 6)}`;
                             const hfRegion = customNodeRegion.trim() || "hf-eu";
                             const hfSlots = customMaxSlots > 0 ? customMaxSlots : 15;
@@ -984,10 +1008,13 @@ function NodesRoute() {
                             const tokenLine = cleanToken
                               ? `os.environ["WORKER_AUTH_TOKEN"] = "${cleanToken}"\n`
                               : "";
-                            const nodeName = customNodeName.trim() || "colab-worker";
+                            const nodeName =
+                              (workerAuthToken.trim() && issuedNodeName
+                                ? issuedNodeName
+                                : customNodeName.trim()) || "colab-worker";
                             const region = customNodeRegion.trim() || "us";
                             const slots = customMaxSlots > 0 ? customMaxSlots : 20;
-                            const code = `!pip install httpx psutil\n!git clone --depth 1 https://github.com/daihoangphuc/streamkeeper.git /tmp/sk\n%cd /tmp/sk/backend\n!pip install -e .\nimport os, time\nos.environ["MASTER_API_URL"] = "${window.location.origin}"\n${tokenLine}os.environ["NODE_NAME"] = f"${nodeName}-{int(time.time())%10000}"\nos.environ["NODE_REGION"] = "${region}"\nos.environ["MAX_CONCURRENT_SLOTS"] = "${slots}"\n!python -m apps.edge_worker.main`;
+                            const code = `!pip install httpx psutil\n!git clone --depth 1 https://github.com/daihoangphuc/streamkeeper.git /tmp/sk\n%cd /tmp/sk/backend\n!pip install -e .\nimport os\nos.environ["MASTER_API_URL"] = "${window.location.origin}"\n${tokenLine}os.environ["NODE_NAME"] = "${nodeName}"\nos.environ["NODE_REGION"] = "${region}"\nos.environ["MAX_CONCURRENT_SLOTS"] = "${slots}"\n!python -m apps.edge_worker.main`;
                             void navigator.clipboard.writeText(code);
                             toast.success(
                               lang === "vi" ? "Đã sao chép mã Colab!" : "Copied Colab code!",
@@ -1096,6 +1123,25 @@ function NodesRoute() {
             </div>
           </div>
         )}
+
+        <ConfirmDialog
+          open={confirmReplaceToken}
+          onOpenChange={setConfirmReplaceToken}
+          title={
+            lang === "vi" ? "Cấp token cho node tiếp theo?" : "Issue a token for another node?"
+          }
+          description={
+            lang === "vi"
+              ? "Token đang hiển thị sẽ bị thay thế và không thể xem lại. Hãy sao chép lệnh hiện tại trước khi tiếp tục."
+              : "The displayed token will be replaced and cannot be recovered. Copy its launch command before continuing."
+          }
+          confirmLabel={lang === "vi" ? "Tiếp tục cấp token" : "Issue next token"}
+          cancelLabel={lang === "vi" ? "Quay lại" : "Go back"}
+          onConfirm={() => {
+            setConfirmReplaceToken(false);
+            void issueNodeToken(true);
+          }}
+        />
 
         {/* Confirm delete (thay window.confirm: cùng hệ dialog của app) */}
         <ConfirmDialog
