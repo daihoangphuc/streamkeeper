@@ -13,13 +13,20 @@ services:
     build:
       context: ..
       dockerfile: docker/backend.Dockerfile
-    command: ["python", "-m", "apps.bootstrap", "init-sqlite"]
+    user: "0:0"
     environment:
       ENV: production
+      TRUSTED_HOSTS: ${TRUSTED_HOSTS:-streamkeeper.phucndh.site,localhost,127.0.0.1,api,testserver}
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
       DATABASE_URL: sqlite+aiosqlite:////data/streamkeeper/streamkeeper.db
     volumes:
       - sqlite_data:/data/streamkeeper
+      - scratch:/data/tmp
+      - tg_cache:/data/tg-cache
+    command: ["sh", "-c", "python -m apps.bootstrap prepare-runtime-permissions && python -m apps.bootstrap init-sqlite"]
+    mem_reservation: 16m
+    mem_limit: 64m
+    pids_limit: 32
     logging: *default-logging
   api:
     build:
@@ -145,12 +152,10 @@ services:
       - ./media:/data/media
       - tg_cache:/data/tg-cache
       - tg_bot_api_data:/var/lib/telegram-bot-api
-    # Tổng mem_limit PHẢI nhỏ hơn RAM vật lý. Cũ: 768+256+96 = 1120MB trên máy
-    # 1024MB -- nếu cả ba service cùng chạm trần thì kernel OOM-killer sẽ giết
-    # tiến trình lớn nhất (chính là worker đang ghi hình). Mới: 192+512+64 =
-    # 768MB, chừa ~256MB cho kernel, Docker và page cache.
+    # Tổng giới hạn mặc định của API + worker + Bot API + Caddy là 768 MiB,
+    # giữ khoảng 256 MiB cho kernel, Docker và page cache trên VPS 1 GiB.
     mem_reservation: ${API_MEM_RESERVATION:-96m}
-    mem_limit: ${API_MEM_LIMIT:-192m}
+    mem_limit: ${API_MEM_LIMIT:-160m}
     depends_on:
       sqlite-bootstrap:
         condition: service_completed_successfully
@@ -168,9 +173,9 @@ services:
       - ./media:/data/media
       - tg_cache:/data/tg-cache
       - tg_bot_api_data:/var/lib/telegram-bot-api
-    mem_reservation: ${WORKER_MEM_RESERVATION:-192m}
-    mem_limit: ${WORKER_MEM_LIMIT:-512m}
-    # 512m là dư dả: 5 phiên x ~40MiB + ~40MiB nền = ~240MiB ở đỉnh.
+    mem_reservation: ${WORKER_MEM_RESERVATION:-160m}
+    mem_limit: ${WORKER_MEM_LIMIT:-448m}
+    # 448m dự kiến đủ cho 5 phiên ghi hình và process nền; đo RSS trước deploy.
     pids_limit: ${WORKER_PIDS_LIMIT:-128}
     cpu_shares: 512
     logging: *default-logging
@@ -187,8 +192,8 @@ services:
       - scratch:/data/tmp
     ports:
       - "127.0.0.1:8081:8081"
-    mem_reservation: ${TG_BOT_API_MEM_RESERVATION:-48m}
-    mem_limit: ${TG_BOT_API_MEM_LIMIT:-128m}
+    mem_reservation: ${TG_BOT_API_MEM_RESERVATION:-40m}
+    mem_limit: ${TG_BOT_API_MEM_LIMIT:-96m}
     logging: *default-logging
   caddy:
     build:

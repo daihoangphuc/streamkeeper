@@ -5,6 +5,7 @@ import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from apps.api.middleware import ContextMiddleware, NodeUploadLimitMiddleware, RateLimitMiddleware
 from apps.api.routers import (
@@ -102,6 +103,10 @@ app = FastAPI(
 app.add_middleware(RateLimitMiddleware)
 app.add_middleware(ContextMiddleware)
 app.add_middleware(NodeUploadLimitMiddleware)
+app.add_middleware(
+    TrustedHostMiddleware,
+    allowed_hosts=[host.strip() for host in settings.trusted_hosts.split(",") if host.strip()],
+)
 app.include_router(health.router)
 app.include_router(platforms.router)
 app.include_router(discovery.router)
