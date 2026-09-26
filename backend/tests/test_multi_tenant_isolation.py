@@ -248,3 +248,50 @@ async def test_rate_limiting_middleware():
             assert "Rate limit exceeded" in res.json()["detail"]
     finally:
         settings.rate_limit_api_requests_per_minute = original_limit
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_cannot_be_evaded_by_rotating_bearer_tokens():
+    from httpx import ASGITransport, AsyncClient
+
+    from apps.api.main import app
+
+    settings = get_settings()
+    original_limit = settings.rate_limit_api_requests_per_minute
+    settings.rate_limit_api_requests_per_minute = 5
+    source_ip = "203.0.113.47"
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            for _ in range(25):
+                response = await client.get(
+                    "/api/v1/platforms",
+                    headers={
+                        "Authorization": f"Bearer invalid_{uuid4().hex}",
+                        "X-Forwarded-For": source_ip,
+                    },
+                )
+                assert response.status_code != 429
+
+            response = await client.get(
+                "/api/v1/platforms",
+                headers={
+                    "Authorization": f"Bearer invalid_{uuid4().hex}",
+                    "X-Forwarded-For": source_ip,
+                },
+            )
+            assert response.status_code == 429
+            assert "Maximum 25 requests per minute" in response.json()["detail"]
+    finally:
+        settings.rate_limit_api_requests_per_minute = original_limit
+
+
+def test_rate_limiter_does_not_keep_raw_bearer_key_in_memory():
+    from apps.api.middleware import RateLimitMiddleware
+
+    token = "sensitive-test-token"
+    middleware = RateLimitMiddleware(lambda *_args: None)
+    key = middleware._get_client_key({}, {"authorization": f"Bearer {token}"})
+
+    assert key.startswith("token:")
+    assert token not in key

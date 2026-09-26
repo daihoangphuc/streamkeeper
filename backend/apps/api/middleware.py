@@ -11,6 +11,7 @@ slowed every JSON endpoint sharing the same event loop. Starlette stores
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 import uuid
@@ -86,10 +87,16 @@ class RateLimitMiddleware:
         if auth.lower().startswith("bearer "):
             token = auth[7:].strip()
             if token:
-                return f"token:{token}"
+                digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+                return f"token:{digest}"
         node_auth = header_map.get("x-node-auth", "")
         if node_auth:
-            return f"node:{node_auth[:16]}"
+            digest = hashlib.sha256(node_auth.encode("utf-8")).hexdigest()
+            return f"node:{digest}"
+        return self._get_ip_key(scope, header_map)
+
+    @staticmethod
+    def _get_ip_key(scope, header_map: dict[str, str]) -> str:
         ip = (
             header_map.get("cf-connecting-ip")
             or header_map.get("x-forwarded-for", "").split(",")[0].strip()
@@ -141,32 +148,36 @@ class RateLimitMiddleware:
             self._cleanup_counter = 0
             self._cleanup_stale(now, window)
 
-        history = self._requests.setdefault(client_key, [])
-        history = [ts for ts in history if ts >= cutoff]
-        self._requests[client_key] = history
+        ip_key = self._get_ip_key(scope, header_map)
+        # The per-token bucket preserves account fairness. A separate, more
+        # generous per-IP bucket prevents rotating invalid bearer strings to
+        # evade throttling and bound attacker-controlled limiter cardinality.
+        buckets = [(client_key, limit)]
+        if ip_key != client_key:
+            buckets.append((ip_key, max(limit, min(limit * 5, 900))))
 
-        if len(history) >= limit:
-            retry_after = int(window - (now - history[0])) if history else 60
-            response_body = json.dumps({
-                "detail": f"Rate limit exceeded. Maximum {limit} requests per minute. Please retry after {retry_after}s."
-            }).encode("utf-8")
+        for key, bucket_limit in buckets:
+            history = [ts for ts in self._requests.get(key, []) if ts >= cutoff]
+            self._requests[key] = history
+            if len(history) >= bucket_limit:
+                retry_after = int(window - (now - history[0])) if history else 60
+                response_body = json.dumps({
+                    "detail": f"Rate limit exceeded. Maximum {bucket_limit} requests per minute. Please retry after {retry_after}s."
+                }).encode("utf-8")
+                await send({
+                    "type": "http.response.start",
+                    "status": 429,
+                    "headers": [
+                        (b"content-type", b"application/json"),
+                        (b"retry-after", str(max(1, retry_after)).encode("latin-1")),
+                        (b"content-length", str(len(response_body)).encode("latin-1")),
+                    ],
+                })
+                await send({"type": "http.response.body", "body": response_body})
+                return
 
-            await send({
-                "type": "http.response.start",
-                "status": 429,
-                "headers": [
-                    (b"content-type", b"application/json"),
-                    (b"retry-after", str(max(1, retry_after)).encode("latin-1")),
-                    (b"content-length", str(len(response_body)).encode("latin-1")),
-                ],
-            })
-            await send({
-                "type": "http.response.body",
-                "body": response_body,
-            })
-            return
-
-        history.append(now)
+        for key, _bucket_limit in buckets:
+            self._requests[key].append(now)
         await self.app(scope, receive, send)
 
 
