@@ -40,9 +40,14 @@ Phase 1 findings and implementation record. Code changes were applied locally in
 > - Đổi thành: đặt giới hạn mặc định tổng không quá 768 MiB, tính cả Telegram Bot API (ví dụ API 160 MiB, worker 448 MiB, Bot API 96 MiB, Caddy 64 MiB), rồi cập nhật comment và xác nhận worker còn đủ headroom với số phiên ghi hình dự kiến.
 
 > [Mức độ: Medium] [Reliability / TikTok polling] Poller thiếu backoff khi TikTok trả lỗi và jitter quá ngắn
-> - Tìm thấy ở: `backend/apps/poller/main.py:36-43,237`
+> - Tìm thấy ở: `backend/apps/poller/main.py:39-58,251`
 > - Vấn đề: target lỗi lặp lại vẫn được gọi theo chu kỳ thường, còn jitter 0–0,5 giây hầu như không phân tán burst của nhiều target đến TikTok.
 > - Đổi thành: exponential backoff riêng target theo số lỗi liên tiếp, giới hạn 5 phút và jitter ngẫu nhiên tối đa 5 giây; lần check thành công reset bộ đếm hiện có.
+
+> [Mức độ: Medium] [Reliability / user settings] Poller bỏ qua chu kỳ kiểm tra từng watcher
+> - Tìm thấy ở: `backend/apps/poller/main.py:41`; `backend/apps/api/routers/targets.py:430-447,568-573`; `backend/packages/db/models.py:161-168`
+> - Vấn đề: API/UI lưu `check_interval_seconds` trên `UserTarget`, nhưng poller chỉ dùng `Target.check_interval_seconds`, nên lựa chọn theo watcher không ảnh hưởng thời điểm poll.
+> - Đổi thành: aggregate chu kỳ watcher trong một query và dùng giá trị ngắn nhất cho target dùng chung, sau đó áp backoff khi có lỗi.
 
 > [Mức độ: Medium] [Video playback] Player yêu cầu tải trước toàn bộ nội dung
 > - Tìm thấy ở: `frontend/src/components/video-player.tsx:556-564`
@@ -71,7 +76,7 @@ Phase 1 findings and implementation record. Code changes were applied locally in
 
 ## Kết quả kiểm tra hiện trạng
 
-- Backend sau thay đổi: `uv run --locked --no-sync pytest -q -p no:cacheprovider` — **323 passed**, 1 warning còn lại là Starlette TestClient/httpx deprecation. Không có test fail/skip; mock `AsyncClient` đã được chỉnh để loại coroutine warning.
+- Backend sau thay đổi: `uv run --locked --no-sync pytest -q -p no:cacheprovider` — **324 passed**, 1 warning còn lại là Starlette TestClient/httpx deprecation. Không có test fail/skip; mock `AsyncClient` đã được chỉnh để loại coroutine warning.
 - Frontend: `npm run lint` — 0 errors, 5 warnings; 2 warnings ở `node-detail-modal.tsx` (Fast Refresh export và dependency `node` trong `useEffect`), 3 warnings Fast Refresh trong `auth0.tsx`. `npm run typecheck` — pass.
 - `uv run --extra dev pytest -q` không dùng được vì uv cố truy cập PyPI trong môi trường network bị chặn; chạy test trực tiếp bằng virtualenv có sẵn thành công như trên.
 - `docker compose config -q` thành công với overlay SQLite và production, dùng biến môi trường giả lập. Không chạy được `scripts/measure.sh` hoặc `scripts/healthcheck.sh`: Docker Engine pipe không khả dụng trên máy local, và production SSH/deploy bị cấm trong yêu cầu. Vì vậy không có benchmark before/after.
@@ -84,7 +89,7 @@ Phase 1 findings and implementation record. Code changes were applied locally in
 - SQLite: WAL, busy timeout 60s, cache 8 MiB, engine async; PostgreSQL pool mặc định 1 + overflow 1. Chưa có bằng chứng N+1 hoặc writer-lock incident từ static audit.
 - Vite bật `autoCodeSplitting`; thumbnail component dùng lazy loading; TanStack Query có `staleTime=30s`, `gcTime=10m` và SSE invalidation. HLS/transcode pipeline tồn tại; chưa có benchmark chứng minh cần thêm rendition/transcode trên 1 CPU.
 - Có sweeper scratch và reconciliation/finalize theo trạng thái upload; retention và deletion đang có guard/state logic. Chưa thấy cơ sở để kết luận dọn nhầm recording đang chạy trong lượt audit tĩnh.
-- Poller ghi nhận lỗi target, tăng `consecutive_failures`, và nay áp exponential backoff tối đa 5 phút cùng jitter tối đa 5 giây; polling thành công reset counter.
+- Poller dùng chu kỳ ngắn nhất trong các `UserTarget` của target (một aggregate query), ghi nhận lỗi bằng `consecutive_failures`, và áp exponential backoff tối đa 5 phút cùng jitter tối đa 5 giây; polling thành công reset counter.
 - CI quality job gồm Ruff, pytest, ESLint, TypeScript, frontend build và dependency audits; image build/push phụ thuộc vào quality; Trivy High/Critical scan chặn deploy.
 
 ## Kết quả triển khai (Phase 3)
