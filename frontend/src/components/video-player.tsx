@@ -559,7 +559,7 @@ export function RecordingPlayer({
           // Sau khi đã phát: native controls đảm nhiệm play/pause/tua (không overlay).
           controls={hasStarted || undefined}
           playsInline
-          preload="auto"
+          preload="metadata"
           poster={poster ?? posterUrl ?? undefined}
           className="h-full w-full max-h-full max-w-full object-contain bg-black m-auto block"
         />
