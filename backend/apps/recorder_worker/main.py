@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import exists, func, or_, select, text, update
 
 from apps.recorder_worker import supervisor
-from packages.adapters.base import ResolvedTarget
+from packages.adapters.base import AdapterError, ResolvedTarget, TargetNotFoundError
 from packages.adapters.registry import AdapterRegistry
 from packages.core.logging import bind_session, clear_context, configure_logging, get_logger
 from packages.core.metrics import (
@@ -355,8 +355,18 @@ async def _supervise_segment(
     try:
         status = await adapter.check_live(resolved)
         return status.is_live, False
-    except Exception:  # noqa: BLE001
+    except TargetNotFoundError:
         return False, False
+    except AdapterError as exc:
+        # A transient TikTok/WAF failure is not proof that the live ended. Keep
+        # the session open so the next rendition refresh can recover; the
+        # adapter error is now observable instead of silently ending footage.
+        log.warning(
+            "recorder.live_check_retryable_error",
+            platform=resolved.platform_code,
+            error_type=type(exc).__name__,
+        )
+        return True, False
 
 
 async def run_session(registry, settings, session_id) -> None:
