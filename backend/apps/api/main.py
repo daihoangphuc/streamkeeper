@@ -103,9 +103,12 @@ app = FastAPI(
 app.add_middleware(RateLimitMiddleware)
 app.add_middleware(ContextMiddleware)
 app.add_middleware(NodeUploadLimitMiddleware)
+_trusted_hosts = [host.strip() for host in settings.trusted_hosts.split(",") if host.strip()]
+if not is_prod:
+    _trusted_hosts.extend(("testserver", "test"))
 app.add_middleware(
     TrustedHostMiddleware,
-    allowed_hosts=[host.strip() for host in settings.trusted_hosts.split(",") if host.strip()],
+    allowed_hosts=_trusted_hosts,
 )
 app.include_router(health.router)
 app.include_router(platforms.router)

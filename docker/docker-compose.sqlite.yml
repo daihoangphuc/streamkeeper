@@ -16,7 +16,6 @@ services:
     user: "0:0"
     environment:
       ENV: production
-      TRUSTED_HOSTS: ${TRUSTED_HOSTS:-streamkeeper.phucndh.site,localhost,127.0.0.1,api,testserver,test}
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
       DATABASE_URL: sqlite+aiosqlite:////data/streamkeeper/streamkeeper.db
     volumes:
@@ -35,6 +34,7 @@ services:
     command: ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-server-header"]
     environment:
       ENV: production
+      TRUSTED_HOSTS: ${TRUSTED_HOSTS:-streamkeeper.phucndh.site,localhost,127.0.0.1,api}
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
       DATABASE_URL: sqlite+aiosqlite:////data/streamkeeper/streamkeeper.db
       # glibc mặc định tạo tới 8 arena/CPU cho malloc -> RSS phình vô ích trên
