@@ -872,7 +872,9 @@ function NodesRoute() {
                         <button
                           onClick={() => {
                             const cmd = `docker run -d \\\n  --name watchtower \\\n  --restart unless-stopped \\\n  -e DOCKER_API_VERSION=1.44 \\\n  -v /var/run/docker.sock:/var/run/docker.sock \\\n  containrrr/watchtower \\\n  --interval 300 \\\n  --cleanup \\\n  --include-restarting \\\n  streamkeeper-edge`;
-                            void navigator.clipboard.writeText(cmd);
+                            void navigator.clipboard.writeText(
+                              `docker rm -f watchtower 2>/dev/null || true\n${cmd}`,
+                            );
                             toast.success(
                               lang === "vi"
                                 ? "Đã sao chép lệnh Watchtower!"
@@ -885,6 +887,8 @@ function NodesRoute() {
                         </button>
                       </div>
                       <code className="text-[11px] leading-relaxed block">
+                        docker rm -f watchtower 2&gt;/dev/null || true
+                        <br />
                         docker run -d \<br />
                         &nbsp;&nbsp;--name watchtower \<br />
                         &nbsp;&nbsp;--restart unless-stopped \<br />
