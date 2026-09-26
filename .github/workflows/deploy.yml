@@ -331,6 +331,11 @@ jobs:
             fi
             step "db backup"
 
+            # Release SQLite locks before bootstrap/migrations and the new
+            # API's schema compatibility check. The old worker can otherwise
+            # keep writing while the replacement API waits on the same DB.
+            $COMPOSE stop --timeout 120 api worker
+            step "old api and worker stopped for sqlite migration"
 
             deploy_and_check () {
               # This function is called in an `if` condition, where Bash
@@ -389,6 +394,7 @@ jobs:
 
             else
               echo "Healthcheck FAILED for tag ${IMAGE_TAG}"
+              docker inspect streamkeeper-api-1 --format '{{json .State.Health}}' || true
               $COMPOSE logs --tail=150 api worker caddy sqlite-bootstrap || true
 
               if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$IMAGE_TAG" ]; then
