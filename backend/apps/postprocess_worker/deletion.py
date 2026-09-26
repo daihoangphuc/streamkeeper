@@ -229,8 +229,12 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
                     r.state = "active"
                     r.delete_error = str(exc)[:300]
                     session.add(r)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as recovery_exc:  # noqa: BLE001
+            log.error(
+                "delete_recording.error_state_update_failed",
+                recording_id=str(rec_uuid),
+                error=str(recovery_exc),
+            )
 
 
 async def retention_cleanup() -> None:

@@ -426,8 +426,12 @@ class TelegramStorage(SignedUrlMixin):
             if os.path.exists(cache_path):
                 try:
                     await asyncio.to_thread(os.remove, cache_path)
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - archive deletion remains best-effort
+                    log.warning(
+                        "telegram.cache_delete_failed",
+                        key=key,
+                        error_type=type(exc).__name__,
+                    )
 
             if key.endswith(".m3u8"):
                 prefix = self.prefix_of(key)
@@ -465,8 +469,12 @@ class TelegramStorage(SignedUrlMixin):
                     if os.path.exists(c_path):
                         try:
                             await asyncio.to_thread(os.remove, c_path)
-                        except Exception:
-                            pass
+                        except Exception as exc:  # noqa: BLE001 - continue deleting archive objects
+                            log.warning(
+                                "telegram.cache_delete_failed",
+                                key=item.storage_key,
+                                error_type=type(exc).__name__,
+                            )
 
                 local_counts = {}
                 for item in pending_objects:
