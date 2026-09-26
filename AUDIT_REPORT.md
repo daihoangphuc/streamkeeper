@@ -111,3 +111,12 @@ Kiểm tra bổ sung: Ruff pass; frontend lint pass với 5 cảnh báo có sẵ
 ## Giới hạn Phase 4
 
 Không đo được benchmark trước/sau và không chạy healthcheck end-to-end do Docker Engine local không hoạt động. Không truy cập/deploy/SSH production, đúng giới hạn yêu cầu; cũng không thay đổi dữ liệu trong các volume. Vì vậy RAM/CPU/latency thực tế và độ phù hợp của các memory caps cần được kiểm chứng khi stack chạy trong môi trường staging/local có Docker Engine.
+
+| Chỉ số từ `scripts/measure.sh` | Trước sửa | Sau sửa | Trạng thái |
+|---|---:|---:|---|
+| RAM host/container | Chưa đo | Chưa đo | Docker Engine không khả dụng |
+| CPU/container | Chưa đo | Chưa đo | Docker Engine không khả dụng |
+| HTTP latency median | Chưa đo | Chưa đo | Không có local stack đang chạy |
+| `/healthz` latency | Chưa đo | Chưa đo | Không có API container đang chạy |
+
+**Chưa thể xác minh runtime:** cần chạy `scripts/measure.sh before`, `scripts/measure.sh after` và `scripts/healthcheck.sh` trên một stack staging/local có Docker Engine. Không chạy chúng trên VPS production trong lượt này.
