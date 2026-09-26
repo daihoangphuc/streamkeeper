@@ -28,8 +28,8 @@ jobs:
   # Skipped hoàn toàn khi chạy rollback-only (rollback_tag được nhập).
   # Quality, dependency audit and image scan must pass before deploy.
   # ────────────────────────────────────────────────────────────────
-  quality:
-    name: Quality gate (lint, typecheck, tests)
+  backend_quality:
+    name: Backend quality (lint, tests, dependency audit)
     if: github.event_name == 'push' || github.event.inputs.rollback_tag == ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -60,6 +60,15 @@ jobs:
         run: |
           uv export --locked --no-dev --no-emit-project --format requirements-txt --output-file /tmp/backend-requirements.txt
           uvx --python 3.13 pip-audit --strict --requirement /tmp/backend-requirements.txt
+
+  frontend_quality:
+    name: Frontend quality (audit, lint, typecheck, build)
+    if: github.event_name == 'push' || github.event.inputs.rollback_tag == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -93,7 +102,7 @@ jobs:
   # ────────────────────────────────────────────────────────────────
   build:
     name: Build & push (${{ matrix.component }})
-    needs: quality
+    needs: [backend_quality, frontend_quality]
     # Skipped entirely when this run is a pure rollback (rollback_tag set)
     if: github.event_name == 'push' || github.event.inputs.rollback_tag == ''
     runs-on: ubuntu-latest
@@ -143,7 +152,6 @@ jobs:
           file: ${{ matrix.dockerfile }}
           platforms: linux/amd64
           pull: true
-          no-cache: true
           push: true
           tags: |
             ${{ steps.prep.outputs.image_repo }}/${{ matrix.image_name }}:latest
@@ -203,10 +211,10 @@ jobs:
   # ────────────────────────────────────────────────────────────────
   deploy:
     name: Deploy to VPS
-    needs: [build, quality, scan]
+    needs: [build, backend_quality, frontend_quality, scan]
     # Chạy sau khi build+quality success HOẶC khi cả hai bị skip có chủ đích
     # (rollback-only run). Không bao giờ chạy nếu build/quality thực sự fail.
-    if: always() && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.quality.result == 'success' || needs.quality.result == 'skipped') && (needs.scan.result == 'success' || needs.scan.result == 'skipped')
+    if: always() && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.backend_quality.result == 'success' || needs.backend_quality.result == 'skipped') && (needs.frontend_quality.result == 'success' || needs.frontend_quality.result == 'skipped') && (needs.scan.result == 'success' || needs.scan.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     # GitHub Environment: vào Settings > Environments > production để bật
@@ -329,23 +337,27 @@ jobs:
               # suppresses errexit inside the function. Check critical deploy
               # steps explicitly so a failed migration cannot be reported as
               # a healthy deploy merely because the old API still answers.
-              # Migrate existing mutable volumes to the backend's unprivileged
-              # UID before running Alembic or starting the new API/worker image.
-              if ! $COMPOSE run --rm --no-deps --user 0:0 api python -m apps.bootstrap prepare-runtime-permissions; then
-                echo "ERROR: writable data volume permissions could not be prepared."
+              # Bootstrap is a one-shot service. Run it explicitly so later
+              # `up` calls do not try to start it again as an implicit dependency.
+              if ! $COMPOSE run --rm --no-deps sqlite-bootstrap; then
+                echo "ERROR: SQLite bootstrap failed."
                 return 1
               fi
 
-              if ! $COMPOSE run --rm api alembic upgrade head; then
+              if ! $COMPOSE run --rm --no-deps api alembic upgrade head; then
                 echo "ERROR: database migration failed; aborting deployment."
                 return 1
               fi
 
-              # Native Compose wait: block tới khi mọi service có HEALTHCHECK
-              # báo healthy (hoặc hết timeout). Service không có healthcheck
-              # được --wait bỏ qua. 120s cho thoải mái trên VPS 1 vCPU.
-              if ! $COMPOSE up -d --no-build --remove-orphans --wait --wait-timeout 120; then
-                echo "ERROR: compose services failed to start or become healthy."
+              # Start and wait for the API before starting its dependents. Use
+              # --no-deps because bootstrap has already completed explicitly.
+              if ! $COMPOSE up -d --no-build --no-deps --wait --wait-timeout 120 api; then
+                echo "ERROR: API failed to start or become healthy."
+                return 1
+              fi
+
+              if ! $COMPOSE up -d --no-build --no-deps --remove-orphans --wait --wait-timeout 120 worker telegram-bot-api caddy; then
+                echo "ERROR: remaining compose services failed to start or become healthy."
                 return 1
               fi
 

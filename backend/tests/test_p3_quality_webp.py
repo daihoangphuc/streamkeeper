@@ -112,11 +112,15 @@ def test_thumbnail_format_defaults_to_webp_and_validates():
 def test_webp_encode_args_use_libwebp_and_cheap_compression():
     args = _thumb_encode_args("webp", _settings())
     assert args[:2] == ["-frames:v", "1"]
+    assert args[args.index("-vf") + 1] == "scale=w='min(640,iw)':h=-2"
     assert "libwebp" in args
     # compression_level thap = it CPU hon tren VPS 1 core.
     assert args[args.index("-compression_level") + 1] == "4"
     # Duong lui: jpg giu nguyen tham so cu -q:v 4.
-    assert _thumb_encode_args("jpg", _settings()) == ["-frames:v", "1", "-q:v", "4"]
+    jpg_args = _thumb_encode_args("jpg", _settings())
+    assert jpg_args == [
+        "-frames:v", "1", "-vf", "scale=w='min(640,iw)':h=-2", "-q:v", "4"
+    ]
 
 
 def test_make_thumbnail_falls_back_to_jpg(monkeypatch):

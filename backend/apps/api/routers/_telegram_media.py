@@ -389,12 +389,14 @@ async def warm_playback_cache(
     store: TelegramStorage,
     manifest_key: str,
     settings: Settings,
-    max_segments: int = 60,
+    max_segments: int = 3,
 ) -> None:
-    """Tải ngầm các segment của bản ghi vào cache đĩa để khi xem và tua (seek)
-    không bị giật lag và không phải chờ tải từ Telegram.
-    Giữ ở mức 60 segment (~10 phút đầu) để an toàn tuyệt đối cho LRU cache 2GB,
-    tránh làm tràn bộ đệm khiến các segment đầu tiên bị bộ dọn dẹp xoá nhầm.
+    """Warm only the first three segments for fast startup.
+
+    Playback fills the next six segments as it progresses and seek hints warm
+    the destination on demand. Downloading ten minutes up front competed with
+    the segment the player actually needed and wasted Telegram bandwidth/cache
+    space when users skipped elsewhere or left early.
     """
     prefix = store.prefix_of(manifest_key)
     existing = _PLAYBACK_WARM_TASKS.get(prefix)
@@ -430,13 +432,9 @@ async def warm_playback_cache(
                     except Exception as exc:  # noqa: BLE001
                         log.debug("playback.warm_one_failed", key=target_obj.storage_key, error=str(exc))
 
-            # Tải seg 0, 1, 2 SONG SONG để khởi động phát ngay lập tức (0ms latency)
-            first_batch = objects[:3]
-            await asyncio.gather(*(one(obj) for obj in first_batch))
-
-            # Các segment còn lại chạy song song theo slots semaphore
-            if len(objects) > 3:
-                await asyncio.gather(*(one(o) for o in objects[3:]))
+            # The bounded first batch is the only eager warm. Rolling prefetch
+            # and seek-specific warming take over after playback starts.
+            await asyncio.gather(*(one(obj) for obj in objects))
 
             log.info("playback.warm_done", prefix=prefix, segments=len(objects))
         except Exception as exc:  # noqa: BLE001
@@ -456,14 +454,9 @@ async def warm_seek_cache(
     manifest_key: str,
     settings: Settings,
     target_segment: int,
-    window: int = 15,
+    window: int = 3,
 ) -> None:
-    """YouTube-style seek-ahead prefetch: khi user tua đến vị trí mới,
-    tải ngầm các segment xung quanh vị trí đó (±window) vào cache đĩa
-    để seeking không bị chờ đợi kéo từ Telegram.
-
-    Ví dụ: user seek đến seg_00200 → tải seg_00193..seg_00207 (15 segment).
-    """
+    """Prioritize the seek destination, then warm the next few segments."""
     prefix = store.prefix_of(manifest_key)
     task_key = f"{prefix}:seek:{target_segment}"
 
@@ -471,14 +464,9 @@ async def warm_seek_cache(
     if existing and not existing.done():
         return
 
-    # Cũng bỏ qua nếu đang warm playback (đã cover segment đầu)
-    playback_task = _PLAYBACK_WARM_TASKS.get(prefix)
-    if playback_task and not playback_task.done() and target_segment < 60:
-        return
-
     async def _runner() -> None:
         try:
-            start_idx = max(0, target_segment - 2)
+            start_idx = target_segment
             end_idx = target_segment + window
 
             async with session_scope() as session:
@@ -496,9 +484,21 @@ async def warm_seek_cache(
                             TelegramObject.state == "uploaded",
                         )
                         .order_by(TelegramObject.storage_key)
-                        .limit(window + 3)
+                        .limit(window + 1)
                     )
                 ).scalars().all()
+
+            # Put the requested destination first so it gets one of the three
+            # download slots before surrounding segments. The previous
+            # ascending order could spend all slots on segments before the
+            # seek target, making the hint arrive too late to help the player.
+            objects.sort(
+                key=lambda obj: (
+                    0 if (_parse_segment_index(obj.storage_key) or (-1,))[0] == target_segment else 1,
+                    0 if (_parse_segment_index(obj.storage_key) or (-1,))[0] >= target_segment else 1,
+                    obj.storage_key,
+                )
+            )
 
             if not objects:
                 return

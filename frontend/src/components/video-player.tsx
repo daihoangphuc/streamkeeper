@@ -308,7 +308,7 @@ export function RecordingPlayer({
               `/api/v1/recordings/${recordingId}/seek-hint?time_seconds=${video.currentTime.toFixed(2)}`,
             )
             .catch(() => {});
-        }, 1000); // Debounce 1s để tránh spam khi user kéo thanh tua liên tục
+        }, 150); // Chờ kéo thanh tua ổn định ngắn, gửi hint đủ sớm để warm đích seek
       }
     };
 

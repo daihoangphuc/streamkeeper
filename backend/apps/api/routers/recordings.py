@@ -369,7 +369,7 @@ async def list_recordings(
     # tuyet doi luc dev). Same-origin qua Caddy khong can nhung vo hai.
     response.headers["Access-Control-Expose-Headers"] = "X-Has-More"
 
-    # Prewarm any uncached thumbnails in the background (giới hạn 5 đầu,
+    # Prewarm any uncached thumbnails in the background (giới hạn 8 đầu,
     # giữ strong ref chống GC + nuốt lỗi từng thumbnail để 1 key hỏng không
     # spam "Task exception was never retrieved").
     storage = get_storage()
@@ -392,7 +392,7 @@ async def list_recordings(
                 if not os.path.exists(c_path):
                     _spawn_background_task(_safe_prewarm(f.thumbnail_key))
                     _warmed += 1
-                    if _warmed >= 5:
+                    if _warmed >= 8:
                         break
 
     return await asyncio.gather(*(RecordingOut.from_model_async(f) for f in rows))
@@ -1104,4 +1104,3 @@ async def cleanup_empty_recordings(
     await session.commit()
     log.info("recordings.empty_cleaned", deleted_files=len(file_ids), updated_sessions=len(sess_ids))
     return {"status": "ok", "deleted_files": len(file_ids), "updated_sessions": len(sess_ids)}
-

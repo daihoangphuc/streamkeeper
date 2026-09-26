@@ -151,11 +151,12 @@ async def test_prefetch_next_segments():
         if task:
             await task
 
-    # Phải tải các segment xung quanh vị trí seek (seg_00098..seg_00105)
+    # Tải segment seek đích và vùng nhỏ phía trước; không tải ngược xa.
     assert any("seg_00100.ts" in k for k in downloaded_keys)
-    assert any("seg_00098.ts" in k for k in downloaded_keys)
+    assert any("seg_00105.ts" in k for k in downloaded_keys)
+    assert not any("seg_00098.ts" in k for k in downloaded_keys)
+    assert downloaded_keys[0] == "session_1/seg_00100.ts"
     assert len(downloaded_keys) > 0
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
-

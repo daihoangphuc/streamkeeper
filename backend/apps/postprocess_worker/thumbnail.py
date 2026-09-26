@@ -14,6 +14,7 @@ from packages.core.logging import get_logger
 log = get_logger("postprocess")
 
 _THUMB_MIME = {"webp": "image/webp", "jpg": "image/jpeg"}
+_THUMB_FILTER_ARGS = ["-vf", "scale=w='min(640,iw)':h=-2"]
 
 
 def thumb_encode_args(fmt: str, settings) -> list[str]:
@@ -22,17 +23,19 @@ def thumb_encode_args(fmt: str, settings) -> list[str]:
     compression_level 4 (mac dinh libwebp la 6) la diem can bang do tren VPS
     1 core: nhanh hon dang ke ma dung luong gan nhu khong doi. Thumbnail chi
     tao 1 lan/ban ghi va postprocess_concurrency=1, nen tai CPU them la mot
-    xung nhip ngan, khong phai tai lien tuc.
+    xung nhip ngan, khong phai tai lien tuc. Cap chieu rong 640px (khong phong
+    to video nho hon) de danh sach khong phai tai frame 1080p/4K lam anh preview.
     """
     if fmt == "webp":
         return [
             "-frames:v", "1",
+            *_THUMB_FILTER_ARGS,
             "-c:v", "libwebp",
             "-quality", str(settings.thumbnail_webp_quality),
             "-compression_level", str(settings.thumbnail_webp_compression_level),
             "-preset", "picture",
         ]
-    return ["-frames:v", "1", "-q:v", "4"]
+    return ["-frames:v", "1", *_THUMB_FILTER_ARGS, "-q:v", "4"]
 
 
 async def make_thumbnail(
