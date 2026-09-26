@@ -333,6 +333,7 @@ async def test_recorder_worker_graceful_shutdown_order(tmp_path: Path, monkeypat
     monkeypatch.setattr("apps.recorder_worker.main.build_registry", AsyncMock(return_value=mock_registry))
     monkeypatch.setattr("apps.recorder_worker.main.recover_orphans", AsyncMock())
     monkeypatch.setattr("apps.recorder_worker.main.configure_logging", lambda: None)
+    monkeypatch.setattr("apps.recorder_worker.main.supervisor.free_disk_gb", lambda _path: 100.0)
 
     task = asyncio.create_task(recorder_main.run())
     await asyncio.sleep(0.05)
