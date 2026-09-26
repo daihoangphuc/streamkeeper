@@ -34,7 +34,9 @@ services:
     command: ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-server-header"]
     environment:
       ENV: production
-      TRUSTED_HOSTS: ${TRUSTED_HOSTS:-streamkeeper.phucndh.site,localhost,127.0.0.1,api}
+      # Always allow the local names used by Docker healthchecks, even when
+      # production overrides TRUSTED_HOSTS with only the public domain.
+      TRUSTED_HOSTS: ${TRUSTED_HOSTS:-streamkeeper.phucndh.site},localhost,127.0.0.1,api
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
       DATABASE_URL: sqlite+aiosqlite:////data/streamkeeper/streamkeeper.db
       # glibc mặc định tạo tới 8 arena/CPU cho malloc -> RSS phình vô ích trên
