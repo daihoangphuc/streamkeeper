@@ -39,6 +39,11 @@ Phase 1 findings and implementation record. Code changes were applied locally in
 > - Vấn đề: giới hạn mặc định cộng lại là API 192 MiB + worker 512 MiB + Telegram Bot API 128 MiB + Caddy 64 MiB = 896 MiB. Comment chỉ cộng 768 MiB và nói còn khoảng 256 MiB; thực tế chỉ còn 128 MiB cho kernel, Docker và các tiến trình khác trên VPS 1 GiB. Các dịch vụ cùng chạm giới hạn có thể đẩy host vào áp lực bộ nhớ/OOM.
 > - Đổi thành: đặt giới hạn mặc định tổng không quá 768 MiB, tính cả Telegram Bot API (ví dụ API 160 MiB, worker 448 MiB, Bot API 96 MiB, Caddy 64 MiB), rồi cập nhật comment và xác nhận worker còn đủ headroom với số phiên ghi hình dự kiến.
 
+> [Mức độ: Medium] [Reliability / TikTok polling] Poller thiếu backoff khi TikTok trả lỗi và jitter quá ngắn
+> - Tìm thấy ở: `backend/apps/poller/main.py:36-43,237`
+> - Vấn đề: target lỗi lặp lại vẫn được gọi theo chu kỳ thường, còn jitter 0–0,5 giây hầu như không phân tán burst của nhiều target đến TikTok.
+> - Đổi thành: exponential backoff riêng target theo số lỗi liên tiếp, giới hạn 5 phút và jitter ngẫu nhiên tối đa 5 giây; lần check thành công reset bộ đếm hiện có.
+
 > [Mức độ: Medium] [Video playback] Player yêu cầu tải trước toàn bộ nội dung
 > - Tìm thấy ở: `frontend/src/components/video-player.tsx:556-564`
 > - Vấn đề: `<video preload="auto">` có thể khiến browser tải nhiều dữ liệu video trước khi người dùng bấm phát; điều này tăng băng thông/cache churn và tạo tải cạnh tranh trên máy chủ nhỏ. Poster đã có sẵn.
@@ -58,28 +63,29 @@ Phase 1 findings and implementation record. Code changes were applied locally in
 
 - Route decorators: phát hiện route API ở `backend/apps/api/routers/`. Các CRUD route dùng `Depends(get_current_user)` hoặc `Depends(require_role(...))`; node worker route dùng `Depends(require_node_auth)`. `/media` dùng chữ ký URL HMAC/credential node theo `backend/apps/api/routers/media.py`; health endpoints là ngoại lệ công khai có chủ đích. SSE cấp ticket ngắn hạn thay vì đưa API key thô vào URL (`backend/apps/api/routers/events.py`, `frontend/src/lib/events-stream.ts`).
 - `Depends(`/`Security(`: có dependencies auth trên các route nghiệp vụ; `/media` kiểm tra signed capability riêng. CORS middleware và `allow_origins`/`allow_credentials` không được khai báo; SPA dùng same-origin.
-- `TrustedHostMiddleware`/`HTTPSRedirectMiddleware`: không tìm thấy. Caddy bind theo compose mặc định vào loopback và đứng sau Cloudflare Tunnel; Caddy config chưa đặt HSTS (finding ở trên).
+- `TrustedHostMiddleware`: đã thêm với allowlist production lấy từ `TRUSTED_HOSTS`; domain public xác nhận là `streamkeeper.phucndh.site`. Host test chỉ tự bật trong development. HTTPS được kết thúc ở Cloudflare Tunnel; Caddy phát HSTS qua response.
 - Production docs: `/docs`, `/redoc`, `/openapi.json` được tắt khi `ENV=production` tại `backend/apps/api/main.py:92-99`.
 - Rate limiting: middleware sliding-window mặc định 180 request/phút áp vào API (`backend/apps/api/middleware.py:76-150`, `backend/packages/core/settings.py:29`). Nó chủ ý bỏ qua streaming/SSE/node endpoints; node upload có giới hạn kích thước riêng.
 - Secrets grep: `SECRET_KEY`/Telegram token được inject qua compose env interpolation; không thấy literal secret trong source. API key được hash trước lưu database (`backend/apps/api/auth.py:19-23,63`). Không thể chứng minh runtime logs/image layers không chứa secret chỉ từ grep source.
-- Lúc audit ban đầu, npm/PyPI bị sandbox chặn. Sau đó dependency được khóa và kiểm tra lại: `npm audit` báo 0 vulnerabilities; `pip-audit --strict` trên dependency production export từ `uv.lock` báo không có known vulnerabilities.
+- Lúc audit ban đầu, npm/PyPI bị sandbox chặn. Sau đó dependency được khóa và kiểm tra: `npm audit` báo 0 vulnerabilities; `pip-audit --strict` trên dependency production export từ `uv.lock` báo không có known vulnerabilities. Một lần thử lại `npm audit` trong lượt xác minh cuối không truy cập được registry; package manifest/lockfile không đổi kể từ lần audit pass trước đó.
 
 ## Kết quả kiểm tra hiện trạng
 
-- Backend sau thay đổi: `uv run --locked --no-sync pytest -q -p no:cacheprovider` — **320 passed**, 1 warning còn lại là Starlette TestClient/httpx deprecation. Không có test fail/skip; mock `AsyncClient` đã được chỉnh để loại coroutine warning.
+- Backend sau thay đổi: `uv run --locked --no-sync pytest -q -p no:cacheprovider` — **323 passed**, 1 warning còn lại là Starlette TestClient/httpx deprecation. Không có test fail/skip; mock `AsyncClient` đã được chỉnh để loại coroutine warning.
 - Frontend: `npm run lint` — 0 errors, 5 warnings; 2 warnings ở `node-detail-modal.tsx` (Fast Refresh export và dependency `node` trong `useEffect`), 3 warnings Fast Refresh trong `auth0.tsx`. `npm run typecheck` — pass.
 - `uv run --extra dev pytest -q` không dùng được vì uv cố truy cập PyPI trong môi trường network bị chặn; chạy test trực tiếp bằng virtualenv có sẵn thành công như trên.
 - `docker compose config -q` thành công với overlay SQLite và production, dùng biến môi trường giả lập. Không chạy được `scripts/measure.sh` hoặc `scripts/healthcheck.sh`: Docker Engine pipe không khả dụng trên máy local, và production SSH/deploy bị cấm trong yêu cầu. Vì vậy không có benchmark before/after.
 
 ## Hạng mục đã kiểm tra, chưa ghi nhận lỗi hiện tại
 
-- Video Range: local media trả `FileResponse`; Telegram cold Range được materialize vào cache rồi trả `FileResponse`, còn đường streaming không quảng bá `Accept-Ranges`. Có test riêng trong `backend/tests/test_video_playback_fixes.py`. Parser Range là của dependency Starlette, nhưng phiên bản backend không khóa nên vẫn cần xử lý qua finding dependency.
+- Video Range: local media trả `FileResponse`; Telegram cold Range được materialize vào cache rồi trả `FileResponse`; đường streaming không quảng bá `Accept-Ranges`. HTTP regression test xác nhận 206, body bytes và Content-Range. Starlette 1.7.0 bị khóa trong `uv.lock`, đã vượt bản vá 0.49.1 cho CVE-2025-62727.
 - Telegram download/cache: production compose chạy `aiogram/telegram-bot-api:10.3` (prod overlay), `TELEGRAM_LOCAL=true`; cache volume dùng chung với Caddy. Không thấy đường đi bắt buộc tải toàn bộ video qua cloud Bot API mỗi lần phát.
 - Fast-start: remux/export dùng `-movflags +faststart` trong `backend/apps/api/routers/recordings.py` và edge worker. Thumbnails và seek storyboard đã được triển khai.
 - SQLite: WAL, busy timeout 60s, cache 8 MiB, engine async; PostgreSQL pool mặc định 1 + overflow 1. Chưa có bằng chứng N+1 hoặc writer-lock incident từ static audit.
 - Vite bật `autoCodeSplitting`; thumbnail component dùng lazy loading; TanStack Query có `staleTime=30s`, `gcTime=10m` và SSE invalidation. HLS/transcode pipeline tồn tại; chưa có benchmark chứng minh cần thêm rendition/transcode trên 1 CPU.
 - Có sweeper scratch và reconciliation/finalize theo trạng thái upload; retention và deletion đang có guard/state logic. Chưa thấy cơ sở để kết luận dọn nhầm recording đang chạy trong lượt audit tĩnh.
-- CI có quality job chạy Ruff, pytest, ESLint và TypeScript trước deploy. Trivy chỉ báo cáo, không chặn deploy; chưa xếp thành finding riêng vì quality gate có sẵn và scan không thay thế lockfile/audit dependency.
+- Poller ghi nhận lỗi target, tăng `consecutive_failures`, và nay áp exponential backoff tối đa 5 phút cùng jitter tối đa 5 giây; polling thành công reset counter.
+- CI quality job gồm Ruff, pytest, ESLint, TypeScript, frontend build và dependency audits; image build/push phụ thuộc vào quality; Trivy High/Critical scan chặn deploy.
 
 ## Kết quả triển khai (Phase 3)
 
