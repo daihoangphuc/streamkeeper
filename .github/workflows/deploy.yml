@@ -313,12 +313,22 @@ jobs:
 
 
             deploy_and_check () {
-              $COMPOSE run --rm api alembic upgrade head
+              # This function is called in an `if` condition, where Bash
+              # suppresses errexit inside the function. Check critical deploy
+              # steps explicitly so a failed migration cannot be reported as
+              # a healthy deploy merely because the old API still answers.
+              if ! $COMPOSE run --rm api alembic upgrade head; then
+                echo "ERROR: database migration failed; aborting deployment."
+                return 1
+              fi
 
               # Native Compose wait: block tới khi mọi service có HEALTHCHECK
               # báo healthy (hoặc hết timeout). Service không có healthcheck
               # được --wait bỏ qua. 120s cho thoải mái trên VPS 1 vCPU.
-              $COMPOSE up -d --no-build --remove-orphans --wait --wait-timeout 120
+              if ! $COMPOSE up -d --no-build --remove-orphans --wait --wait-timeout 120; then
+                echo "ERROR: compose services failed to start or become healthy."
+                return 1
+              fi
 
               # Check thêm ở tầng ứng dụng: "container healthy" chưa chắc
               # đồng nghĩa "API đang phục vụ traffic đúng".

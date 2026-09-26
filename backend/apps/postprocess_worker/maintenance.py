@@ -6,7 +6,9 @@ van hanh co so du lieu, chay doc lap theo nhip rieng.
 from __future__ import annotations
 
 import asyncio
+import gzip
 import os
+import shutil
 import sqlite3
 import tempfile
 from datetime import UTC, datetime
@@ -87,11 +89,19 @@ def _vacuum_into_sync(db_path: str, out_path: str) -> None:
         conn.close()
 
 
+def _gzip_file_sync(source_path: str, target_path: str) -> None:
+    with open(source_path, "rb") as source, gzip.open(target_path, "wb", compresslevel=6) as target:
+        shutil.copyfileobj(source, target)
+
+
 async def _run_one_backup(settings: Settings, db_path: str) -> None:
     fd, tmp_path = tempfile.mkstemp(suffix="-backup.db")
     os.close(fd)
     if os.path.exists(tmp_path):
         os.remove(tmp_path)
+    fd, compressed_path = tempfile.mkstemp(suffix="-backup.db.gz")
+    os.close(fd)
+    os.remove(compressed_path)
 
     if not os.path.isfile(db_path):
         log.error("backup.db_missing", path=db_path)
@@ -105,24 +115,39 @@ async def _run_one_backup(settings: Settings, db_path: str) -> None:
             log.error("backup.failed", error="Vacuum completed but file not found")
             return
 
-        size = os.path.getsize(tmp_path)
-        if size > SQLITE_BACKUP_MAX_BYTES:
-            # Canh bao noi bat chu im lang: day la "luoi an toan" cua du lieu,
-            # no-op dung luc DB tich lich su can backup nhat.
-            log.warning("backup.too_large", size_bytes=size, max_bytes=SQLITE_BACKUP_MAX_BYTES)
+        raw_size = os.path.getsize(tmp_path)
+        await asyncio.to_thread(_gzip_file_sync, tmp_path, compressed_path)
+        compressed_size = os.path.getsize(compressed_path)
+        if compressed_size > SQLITE_BACKUP_MAX_BYTES:
+            log.warning(
+                "backup.too_large",
+                size_bytes=compressed_size,
+                raw_size_bytes=raw_size,
+                max_bytes=SQLITE_BACKUP_MAX_BYTES,
+            )
             return
 
         # 2. Upload
         storage = get_storage(settings)
         dt_str = datetime.now(UTC).strftime("%Y%m%d-%H%M")
-        backup_key = f"backups/streamkeeper-{dt_str}.db"
+        backup_key = f"backups/streamkeeper-{dt_str}.db.gz"
 
-        await storage.upload_file(tmp_path, backup_key, "application/octet-stream")
-        log.info("backup.success", key=backup_key, size_bytes=size)
+        await storage.upload_file(compressed_path, backup_key, "application/gzip")
+        log.info(
+            "backup.success",
+            key=backup_key,
+            size_bytes=compressed_size,
+            raw_size_bytes=raw_size,
+        )
     finally:
         if os.path.exists(tmp_path):
             try:
                 os.remove(tmp_path)
+            except OSError:
+                pass
+        if os.path.exists(compressed_path):
+            try:
+                os.remove(compressed_path)
             except OSError:
                 pass
 

@@ -94,6 +94,10 @@ async def telegram_reconcile_loop() -> None:
                 stmt = select(TelegramObject).where(
                     TelegramObject.state.in_(["pending", "uploading", "failed"]),
                     TelegramObject.attempts < 10,
+                    or_(
+                        TelegramObject.last_error.is_(None),
+                        TelegramObject.last_error != "Scratch file lost",
+                    ),
                 )
                 res = await session.execute(stmt)
                 failed_objects = res.scalars().all()

@@ -249,6 +249,51 @@ async def test_reconcile_skips_session_with_no_objects(monkeypatch) -> None:
     assert ("finalize", str(session_id)) not in finalize_queue._queued
 
 
+@pytest.mark.asyncio
+async def test_reconcile_does_not_repeat_warning_for_permanently_lost_scratch(monkeypatch, tmp_path) -> None:
+    from apps.postprocess_worker import reconcile
+
+    await _setup_db()
+    settings = get_settings()
+    monkeypatch.setattr(settings, "storage_backend", "telegram")
+    monkeypatch.setattr(settings, "telegram_bot_token", "123456:ABC-DEF")
+    monkeypatch.setattr(settings, "telegram_chat_id", "-1001234567890")
+    monkeypatch.setattr(settings, "recorder_local_scratch_dir", str(tmp_path))
+
+    obj_id = uuid4()
+    async with session_scope() as session:
+        from sqlalchemy import delete
+
+        await session.execute(delete(TelegramObject))
+        session.add(
+            TelegramObject(
+                id=obj_id,
+                storage_key=f"{uuid4()}/seg_00001.ts",
+                size_bytes=188,
+                content_type="video/mp2t",
+                state="failed",
+                attempts=0,
+                last_error="Scratch file lost",
+            )
+        )
+
+    warning_events: list[str] = []
+    monkeypatch.setattr(reconcile.log, "warning", lambda event, **_kwargs: warning_events.append(event))
+
+    original_sleep = asyncio.sleep
+
+    async def cancel_after_one_pass(delay):
+        if delay == 15 * 60:
+            raise asyncio.CancelledError()
+        await original_sleep(delay)
+
+    monkeypatch.setattr("asyncio.sleep", cancel_after_one_pass)
+    with pytest.raises(asyncio.CancelledError):
+        await reconcile.telegram_reconcile_loop()
+
+    assert "telegram.reconcile.scratch_lost" not in warning_events
+
+
 # --- Task 3.2 Tests ---
 
 @pytest.mark.asyncio
@@ -683,6 +728,41 @@ async def test_run_one_backup_aborts_when_db_file_missing(monkeypatch) -> None:
     assert called is False
 
 
+@pytest.mark.asyncio
+async def test_run_one_backup_compresses_large_sqlite_snapshot(monkeypatch, tmp_path) -> None:
+    import gzip
+    import sqlite3
+
+    from apps.postprocess_worker.maintenance import _run_one_backup
+
+    db_path = tmp_path / "large.sqlite"
+    connection = sqlite3.connect(db_path)
+    connection.execute("CREATE TABLE payloads (body TEXT NOT NULL)")
+    connection.execute("INSERT INTO payloads VALUES (?)", ("compressible-data-" * 1_250_000,))
+    connection.commit()
+    connection.close()
+    assert db_path.stat().st_size > 18 * 1024 * 1024
+
+    uploads: list[tuple[str, str, str]] = []
+
+    class FakeStorage:
+        async def upload_file(self, path: str, key: str, content_type: str, **_kwargs):
+            with gzip.open(path, "rb") as compressed:
+                assert compressed.read(16) == b"SQLite format 3\x00"
+            uploads.append((path, key, content_type))
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "storage_backend", "telegram")
+    monkeypatch.setattr("apps.postprocess_worker.maintenance.get_storage", lambda _settings: FakeStorage())
+
+    await _run_one_backup(settings, str(db_path))
+
+    assert len(uploads) == 1
+    assert uploads[0][1].startswith("backups/streamkeeper-")
+    assert uploads[0][1].endswith(".db.gz")
+    assert uploads[0][2] == "application/gzip"
+
+
 def test_sqlite_path_from_url_extra_cases() -> None:
     from apps.postprocess_worker.jobs import _sqlite_path_from_url
     assert _sqlite_path_from_url("") is None
@@ -750,7 +830,4 @@ def test_alembic_head_revision_is_str() -> None:
     res = _alembic_head_revision()
     assert isinstance(res, str)
     assert len(res) > 0
-
-
-
 
