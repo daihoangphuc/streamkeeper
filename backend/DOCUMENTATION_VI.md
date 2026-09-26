@@ -74,7 +74,7 @@ Poller ghi trạng thái vào SQLite; unified worker ghi HLS segments vào scrat
 | Biến | Mặc định | Ý nghĩa |
 |---|---|---|
 | `ENV` | `production` | Môi trường chạy. |
-| `TRUSTED_HOSTS` | `streamkeeper.phucndh.site,localhost,127.0.0.1,api,testserver` | Danh sách hostname được API chấp nhận, phân cách bằng dấu phẩy. Cập nhật nếu đổi domain public. |
+| `TRUSTED_HOSTS` | `streamkeeper.phucndh.site,localhost,127.0.0.1,api,testserver,test` | Danh sách hostname được API chấp nhận, phân cách bằng dấu phẩy. Cập nhật nếu đổi domain public. |
 | `SECRET_KEY` | không có trong production | Bắt buộc; dùng giá trị ngẫu nhiên mạnh, giữ riêng tư. |
 | `DATABASE_URL` | `sqlite+aiosqlite:////data/streamkeeper/streamkeeper.db` | SQLite WAL trong volume `sqlite_data`. |
 | `DEFAULT_LANGUAGE` | `en` | Ngôn ngữ mặc định (`en`/`vi`). |

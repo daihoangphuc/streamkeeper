@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     # Core
     env: str = "production"
     api_internal_port: int = 8000
-    trusted_hosts: str = "streamkeeper.phucndh.site,localhost,127.0.0.1,api,testserver"
+    trusted_hosts: str = "streamkeeper.phucndh.site,localhost,127.0.0.1,api,testserver,test"
     secret_key: str = "change-me"
     database_url: str | None = None
     db_pool_size: int = 1

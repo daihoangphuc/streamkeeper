@@ -1,6 +1,6 @@
 # StreamKeeper Production Readiness Audit
 
-Phase 1 audit only. No application, deployment, or data files were changed. The findings below are ranked for the deployed SQLite + Telegram stack and the stated 1 CPU / 1 GB VPS budget.
+Phase 1 findings and implementation record. Code changes were applied locally in small commits; no production deploy or volume data changes were made. The findings below are ranked for the SQLite + Telegram stack and stated 1 CPU / 1 GB VPS budget.
 
 ## Findings
 
@@ -28,6 +28,11 @@ Phase 1 audit only. No application, deployment, or data files were changed. The 
 > - Tìm thấy ở: `docker/Caddyfile:10-18`
 > - Vấn đề: Caddy đặt một số security headers nhưng không có HSTS. TLS được kết thúc phía Cloudflare Tunnel theo comment; browser vì thế không nhận HSTS từ cấu hình này.
 > - Đổi thành: thêm `Strict-Transport-Security` với thời hạn phù hợp cho domain HTTPS production sau khi xác nhận mọi hostname dùng HTTPS; không bật `includeSubDomains`/`preload` nếu chưa xác nhận phạm vi domain.
+
+> [Mức độ: Medium] [Security] API không giới hạn Host header
+> - Tìm thấy ở: `backend/apps/api/main.py` middleware configuration
+> - Vấn đề: thiếu `TrustedHostMiddleware`, khiến API chấp nhận hostname tùy ý qua reverse proxy.
+> - Đổi thành: cấu hình middleware theo allowlist `TRUSTED_HOSTS`; hostname production đã xác nhận là `streamkeeper.phucndh.site`.
 
 > [Mức độ: Medium] [Performance / reliability] Tổng giới hạn RAM khai báo vượt mức dự phòng được ghi trong compose
 > - Tìm thấy ở: `docker/docker-compose.sqlite.yml:148-191`
@@ -57,14 +62,14 @@ Phase 1 audit only. No application, deployment, or data files were changed. The 
 - Production docs: `/docs`, `/redoc`, `/openapi.json` được tắt khi `ENV=production` tại `backend/apps/api/main.py:92-99`.
 - Rate limiting: middleware sliding-window mặc định 180 request/phút áp vào API (`backend/apps/api/middleware.py:76-150`, `backend/packages/core/settings.py:29`). Nó chủ ý bỏ qua streaming/SSE/node endpoints; node upload có giới hạn kích thước riêng.
 - Secrets grep: `SECRET_KEY`/Telegram token được inject qua compose env interpolation; không thấy literal secret trong source. API key được hash trước lưu database (`backend/apps/api/auth.py:19-23,63`). Không thể chứng minh runtime logs/image layers không chứa secret chỉ từ grep source.
-- `npm audit --omit=dev --audit-level=high`: không hoàn tất vì kết nối tới npm registry bị sandbox chặn; không có kết luận CVE. `pip-audit`: module chưa cài và PyPI không truy cập được; chưa có kết quả backend CVE audit (xem finding dependency ở trên).
+- Lúc audit ban đầu, npm/PyPI bị sandbox chặn. Sau đó dependency được khóa và kiểm tra lại: `npm audit` báo 0 vulnerabilities; `pip-audit --strict` trên dependency production export từ `uv.lock` báo không có known vulnerabilities.
 
 ## Kết quả kiểm tra hiện trạng
 
-- Backend: `backend/.venv/Scripts/python.exe -m pytest -q` — **312 passed**, 3 warnings (Starlette TestClient deprecation, coroutine warning trong `test_discovery_speed.py`, và pytest cache không ghi được do quyền filesystem). Không có test fail/skip.
+- Backend sau thay đổi: `uv run --locked --no-sync pytest -q` — **318 passed**, 3 warnings (Starlette TestClient deprecation, coroutine warning trong `test_discovery_speed.py`, và pytest cache không ghi được do quyền filesystem). Không có test fail/skip.
 - Frontend: `npm run lint` — 0 errors, 5 warnings; 2 warnings ở `node-detail-modal.tsx` (Fast Refresh export và dependency `node` trong `useEffect`), 3 warnings Fast Refresh trong `auth0.tsx`. `npm run typecheck` — pass.
 - `uv run --extra dev pytest -q` không dùng được vì uv cố truy cập PyPI trong môi trường network bị chặn; chạy test trực tiếp bằng virtualenv có sẵn thành công như trên.
-- Không chạy `scripts/measure.sh` hoặc `scripts/healthcheck.sh`: chúng truy vấn Docker/HTTP/host metrics trên một stack thực đang chạy, thuộc Phase 4 và chưa có sự chấp thuận để chuyển khỏi Phase 1.
+- `docker compose config -q` thành công với overlay SQLite và production, dùng biến môi trường giả lập. Không chạy được `scripts/measure.sh` hoặc `scripts/healthcheck.sh`: Docker Engine pipe không khả dụng trên máy local, và production SSH/deploy bị cấm trong yêu cầu. Vì vậy không có benchmark before/after.
 
 ## Hạng mục đã kiểm tra, chưa ghi nhận lỗi hiện tại
 
@@ -76,15 +81,12 @@ Phase 1 audit only. No application, deployment, or data files were changed. The 
 - Có sweeper scratch và reconciliation/finalize theo trạng thái upload; retention và deletion đang có guard/state logic. Chưa thấy cơ sở để kết luận dọn nhầm recording đang chạy trong lượt audit tĩnh.
 - CI có quality job chạy Ruff, pytest, ESLint và TypeScript trước deploy. Trivy chỉ báo cáo, không chặn deploy; chưa xếp thành finding riêng vì quality gate có sẵn và scan không thay thế lockfile/audit dependency.
 
-## Kế hoạch ưu tiên đề xuất — chờ xác nhận trước Phase 3
+## Kết quả triển khai (Phase 3)
 
-1. Fail closed khi schema compatibility check lỗi; bổ sung regression test. (Không đổi schema.)
-2. Khóa dependency backend và thêm CVE scan gate; xử lý mọi CVE High/Critical được công cụ xác nhận.
-3. Giảm/cân chỉnh RAM caps tổng trên stack 1 GiB; đo lại bằng `measure.sh` sau khi được duyệt.
-4. Chuyển player sang `preload="metadata"`.
-5. Chạy non-root runtime và thêm HSTS cho domain HTTPS production.
-6. Đồng bộ tài liệu tiếng Việt và nhãn migration healthcheck.
+Các fix đã commit riêng theo nhóm: schema fail-closed, media error redaction, trusted-host allowlist, dependency/runtime hardening, video preload, Alembic healthcheck, và tài liệu. CI khóa backend bằng `uv.lock`, chạy dependency audits, và chặn deploy khi Trivy phát hiện High/Critical. Image backend chạy UID 10001; lệnh chuẩn bị quyền chỉ thay đổi owner metadata trên các thư mục runtime cần ghi, không xóa hoặc ghi đè nội dung volume. Tổng memory cap stack mặc định được giảm xuống 768 MiB. Caddy phát HSTS không bật `includeSubDomains`/`preload`.
 
-**Việc cần quyết định của người dùng trước khi thực hiện:** các thay đổi code/compose ở trên. Đặc biệt, HSTS cần xác nhận domain HTTPS và phạm vi subdomain; dependency audit có thể tìm ra CVE cần quyết định nâng cấp. Chưa có đề xuất thay đổi schema, token/secret, retention, hay public API contract trong Phase 1.
+Kiểm tra bổ sung: Ruff pass; frontend lint pass với 5 cảnh báo có sẵn; frontend typecheck và build pass. Compose config validation pass. Không thay schema DB, token/secret, retention policy, hay public API response shape.
 
-**Giới hạn trong lượt audit:** không truy cập production VPS, không chạy deploy/SSH, không đụng volume dữ liệu; dependency vulnerability scan không hoàn tất do thiếu công cụ/network; benchmark production không chạy ở Phase 1. Không có benchmark before/after nên chưa có số liệu cải thiện hiệu năng.
+## Giới hạn Phase 4
+
+Không đo được benchmark trước/sau và không chạy healthcheck end-to-end do Docker Engine local không hoạt động. Không truy cập/deploy/SSH production, đúng giới hạn yêu cầu; cũng không thay đổi dữ liệu trong các volume. Vì vậy RAM/CPU/latency thực tế và độ phù hợp của các memory caps cần được kiểm chứng khi stack chạy trong môi trường staging/local có Docker Engine.
