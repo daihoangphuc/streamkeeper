@@ -138,4 +138,4 @@ Không đo được benchmark trước/sau và không chạy healthcheck end-to-
 - GitHub Actions run `36235852312`: quality gate pass; hai image build/push pass; deploy bị skip vì Trivy chặn cả hai image.
 - Backend Trivy: 2 High — `msgpack 1.1.2` (vá từ `1.2.1`) và `setuptools 70.3.0` (vá từ `78.1.1`), nằm trong Python runtime image tooling, không có trong `uv.lock`.
 - Caddy Trivy: 17 High từ Go stdlib/modules trong base image build cũ (`caddy:2`, image build date 2026-08-28; Go `1.26.3`).
-- Đã áp dụng khắc phục trong commit theo dõi này: bỏ pip/setuptools khỏi cả venv và Python base runtime (không dùng để chạy ứng dụng), pin Caddy lên `2.11.4-alpine`, và buộc BuildKit pull base mới, bỏ cache để tránh layer/image cũ. Kết quả scan sau thay đổi sẽ được ghi nhận sau workflow kế tiếp.
+- Lần scan kế tiếp xác nhận `caddy:2.11.4-alpine` vẫn chứa Go `1.26.3` với đúng 17 findings. Đã đổi Dockerfile để build lại Caddy `v2.11.4` bằng Go `1.26.8` trên builder image chính thức; `1.26.8` có các security fixes được Trivy yêu cầu. Backend loại pip/setuptools khỏi cả venv và Python runtime. CI buộc pull mới và build không cache; kết quả xác nhận nằm ở run kế tiếp.

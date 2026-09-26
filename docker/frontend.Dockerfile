@@ -14,7 +14,17 @@ ENV NODE_OPTIONS=--max-old-space-size=2048
 # src/lib/api-types.ts, khong sinh code tu openapi.json nua.
 RUN npm run build
 
+FROM golang:1.26.8-alpine3.23 AS caddy-builder
+ARG XCADDY_VERSION=v0.4.5
+ARG CADDY_VERSION=v2.11.4
+RUN apk add --no-cache git
+RUN go install github.com/caddyserver/xcaddy/cmd/xcaddy@${XCADDY_VERSION}
+# Build standard Caddy modules with the patched Go toolchain. Keep the Caddy
+# release pinned while rebuilding its Go stdlib and modules at current patch.
+RUN xcaddy build ${CADDY_VERSION} --output /usr/bin/caddy
+
 FROM caddy:2.11.4-alpine
+COPY --from=caddy-builder /usr/bin/caddy /usr/bin/caddy
 # gzip  -> GNU gzip (busybox gzip khong co -k)
 # brotli/zstd -> nen san .br/.zst ngay tai build-time.
 # Toi uu: findutils + xargs -P chay da luong (multi-core) tai CI thay vi vong lap don luong.
