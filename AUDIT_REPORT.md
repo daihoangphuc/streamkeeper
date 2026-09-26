@@ -44,6 +44,11 @@ Phase 1 findings and implementation record. Code changes were applied locally in
 > - Vấn đề: thiếu `TrustedHostMiddleware`, khiến API chấp nhận hostname tùy ý qua reverse proxy.
 > - Đổi thành: cấu hình middleware theo allowlist `TRUSTED_HOSTS`; hostname production đã xác nhận là `streamkeeper.phucndh.site`.
 
+> [Mức độ: Medium] [Security / rate limiting] Có thể né giới hạn bằng cách xoay bearer token
+> - Tìm thấy ở: `backend/apps/api/middleware.py:95-154`
+> - Vấn đề: bucket chỉ theo raw bearer token, nên nhiều token giả tạo các bucket mới; đồng thời middleware giữ raw credential trong memory.
+> - Đổi thành: băm token trước khi dùng làm key và áp bucket thứ hai theo source IP (tối đa 5× per-token limit, trần 900/min); test xác nhận token rotation bị chặn.
+
 > [Mức độ: Medium] [Performance / reliability] Tổng giới hạn RAM khai báo vượt mức dự phòng được ghi trong compose
 > - Tìm thấy ở: `docker/docker-compose.sqlite.yml:148-191`
 > - Vấn đề: giới hạn mặc định cộng lại là API 192 MiB + worker 512 MiB + Telegram Bot API 128 MiB + Caddy 64 MiB = 896 MiB. Comment chỉ cộng 768 MiB và nói còn khoảng 256 MiB; thực tế chỉ còn 128 MiB cho kernel, Docker và các tiến trình khác trên VPS 1 GiB. Các dịch vụ cùng chạm giới hạn có thể đẩy host vào áp lực bộ nhớ/OOM.
@@ -80,13 +85,13 @@ Phase 1 findings and implementation record. Code changes were applied locally in
 - `Depends(`/`Security(`: có dependencies auth trên các route nghiệp vụ; `/media` kiểm tra signed capability riêng. CORS middleware và `allow_origins`/`allow_credentials` không được khai báo; SPA dùng same-origin.
 - `TrustedHostMiddleware`: đã thêm với allowlist production lấy từ `TRUSTED_HOSTS`; domain public xác nhận là `streamkeeper.phucndh.site`. Host test chỉ tự bật trong development. HTTPS được kết thúc ở Cloudflare Tunnel; Caddy phát HSTS qua response.
 - Production docs: `/docs`, `/redoc`, `/openapi.json` được tắt khi `ENV=production` tại `backend/apps/api/main.py:92-99`.
-- Rate limiting: middleware sliding-window mặc định 180 request/phút áp vào API (`backend/apps/api/middleware.py:76-150`, `backend/packages/core/settings.py:29`). Nó chủ ý bỏ qua streaming/SSE/node endpoints; node upload có giới hạn kích thước riêng.
+- Rate limiting: sliding window mặc định 180 request/phút mỗi bearer token và tối đa 900/phút mỗi source IP; raw bearer được băm trước khi lưu trong bộ nhớ. Streaming/SSE/node endpoints được bỏ qua có chủ đích; node upload có giới hạn kích thước riêng.
 - Secrets grep: `SECRET_KEY`/Telegram token được inject qua compose env interpolation; không thấy literal secret trong source. API key được hash trước lưu database (`backend/apps/api/auth.py:19-23,63`). Không thể chứng minh runtime logs/image layers không chứa secret chỉ từ grep source.
 - Lúc audit ban đầu, npm/PyPI bị sandbox chặn. Sau đó dependency được khóa và kiểm tra: `npm audit` báo 0 vulnerabilities; `pip-audit --strict` trên dependency production export từ `uv.lock` báo không có known vulnerabilities. Một lần thử lại `npm audit` trong lượt xác minh cuối không truy cập được registry; package manifest/lockfile không đổi kể từ lần audit pass trước đó.
 
 ## Kết quả kiểm tra hiện trạng
 
-- Backend sau thay đổi: `uv run --locked --no-sync pytest -q -p no:cacheprovider` — **328 passed**, 1 warning còn lại là Starlette TestClient/httpx deprecation. Không có test fail/skip; mock `AsyncClient` đã được chỉnh để loại coroutine warning.
+- Backend sau thay đổi: `uv run --locked --no-sync pytest -q -p no:cacheprovider` — **330 passed**, 1 warning còn lại là Starlette TestClient/httpx deprecation. Không có test fail/skip; mock `AsyncClient` đã được chỉnh để loại coroutine warning.
 - Frontend: `npm run lint` — 0 errors, 5 warnings; 2 warnings ở `node-detail-modal.tsx` (Fast Refresh export và dependency `node` trong `useEffect`), 3 warnings Fast Refresh trong `auth0.tsx`. `npm run typecheck` — pass.
 - `uv run --extra dev pytest -q` không dùng được vì uv cố truy cập PyPI trong môi trường network bị chặn; chạy test trực tiếp bằng virtualenv có sẵn thành công như trên.
 - `docker compose config -q` thành công với overlay SQLite và production, dùng biến môi trường giả lập. Không chạy được `scripts/measure.sh` hoặc `scripts/healthcheck.sh`: Docker Engine pipe không khả dụng trên máy local, và production SSH/deploy bị cấm trong yêu cầu. Vì vậy không có benchmark before/after.
