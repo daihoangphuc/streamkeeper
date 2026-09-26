@@ -85,7 +85,7 @@ Phase 1 findings and implementation record. Code changes were applied locally in
 
 Các fix đã commit riêng theo nhóm: schema fail-closed, media error redaction, trusted-host allowlist, dependency/runtime hardening, video preload, Alembic healthcheck, và tài liệu. CI khóa backend bằng `uv.lock`, chạy dependency audits, và chặn deploy khi Trivy phát hiện High/Critical. Image backend chạy UID 10001; lệnh chuẩn bị quyền chỉ thay đổi owner metadata trên các thư mục runtime cần ghi, không xóa hoặc ghi đè nội dung volume. Tổng memory cap stack mặc định được giảm xuống 768 MiB. Caddy phát HSTS không bật `includeSubDomains`/`preload`.
 
-Kiểm tra bổ sung: Ruff pass; frontend lint pass với 5 cảnh báo có sẵn; frontend typecheck và build pass. Compose config validation pass. Không thay schema DB, token/secret, retention policy, hay public API response shape.
+Kiểm tra bổ sung: Ruff pass; frontend lint pass với 5 cảnh báo có sẵn; frontend typecheck và build pass. Compose config validation pass. Regression HTTP qua ASGI xác nhận `Range: bytes=10-19` và suffix range đều trả 206 đúng body/`Content-Range`; Starlette đang khóa ở `1.7.0` (CVE-2025-62727 đã được vá từ `0.49.1`). Không thay schema DB, token/secret, retention policy, hay public API response shape.
 
 ## Giới hạn Phase 4
 

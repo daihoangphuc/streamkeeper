@@ -6,8 +6,9 @@ import tempfile
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from fastapi import Request
+from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.testclient import TestClient
 
 from apps.api.routers._telegram_media import (
     segment_index_for_time,
@@ -38,6 +39,30 @@ def _range_request(header_value: str) -> Request:
             "query_string": b"",
         }
     )
+
+
+def test_file_response_serves_real_http_byte_ranges(tmp_path):
+    """Exercise Starlette's locked FileResponse over ASGI, not just its class."""
+    payload = bytes(range(256))
+    media_path = tmp_path / "sample.mp4"
+    media_path.write_bytes(payload)
+    test_app = FastAPI()
+
+    @test_app.get("/media")
+    async def media():
+        return FileResponse(media_path, media_type="video/mp4", headers={"Accept-Ranges": "bytes"})
+
+    client = TestClient(test_app)
+    response = client.get("/media", headers={"Range": "bytes=10-19"})
+    assert response.status_code == 206
+    assert response.headers["content-range"] == "bytes 10-19/256"
+    assert response.headers["accept-ranges"] == "bytes"
+    assert response.content == payload[10:20]
+
+    suffix = client.get("/media", headers={"Range": "bytes=-4"})
+    assert suffix.status_code == 206
+    assert suffix.headers["content-range"] == "bytes 252-255/256"
+    assert suffix.content == payload[-4:]
 
 
 async def _seed_object(**kwargs) -> None:
