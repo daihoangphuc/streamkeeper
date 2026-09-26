@@ -4,15 +4,13 @@ import asyncio
 import uuid
 
 import pytest
-
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from apps.api.main import app
 from apps.api.auth import hash_api_key
+from apps.api.main import app
 from packages.db.models import Base, EdgeNodeToken, Platform, RecordingSession, Target, User
-from packages.db.session import engine
-from packages.db.session import session_scope
+from packages.db.session import engine, session_scope
 
 
 @pytest.fixture(autouse=True)
@@ -41,6 +39,8 @@ def test_node_tokens_are_scoped_revocable_and_uploads_validated(monkeypatch):
     token_a, token_b = a.json()["worker_token"], b.json()["worker_token"]
     node_a, node_b = a.json()["node_id"], b.json()["node_id"]
     auth_a = {"x-node-auth": token_a}
+    assert client.post("/api/v1/nodes/heartbeat", headers={"x-node-auth": token_b},
+                       json={"node_name": "forged-name"}).status_code == 200
     assert client.post("/api/v1/nodes/register", headers={"x-node-auth": "legacy-shared-secret"},
                        json={"node_name": f"untrusted-{uuid.uuid4().hex[:6]}"}).status_code == 401
     assert client.post("/api/v1/nodes/register", headers=auth_a,

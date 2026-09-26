@@ -6,9 +6,9 @@ from sqlalchemy import distinct, func, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import get_current_user
+from packages.core.logging import get_logger
 from packages.db.models import RecordingSession, Target, User, UserTarget
 from packages.db.session import get_session
-from packages.core.logging import get_logger
 
 router = APIRouter(prefix="/api/v1/overview", tags=["overview"])
 log = get_logger("api.overview")

@@ -75,7 +75,9 @@ function Overview() {
         .get<SessionOut[]>("/api/v1/sessions", { query: { limit: 50 } })
         .then((res) => res.data)
         .catch(() => [] as SessionOut[]),
-      api.get<{ live_count: number; recording_count: number }>("/api/v1/overview/snapshot").then((res) => res.data),
+      api
+        .get<{ live_count: number; recording_count: number }>("/api/v1/overview/snapshot")
+        .then((res) => res.data),
     ]);
 
     // Luu targets vao cache dung key qk.targets() de khi user click sang tab Targets la co ngay lap tuc 0ms
@@ -106,7 +108,14 @@ function Overview() {
       if (target) targetByRecording.set(r.id, target);
     }
 
-    return { targets, sessions, recordings, targetByRecording, liveCount: snapshot.live_count, recordingCount: snapshot.recording_count };
+    return {
+      targets,
+      sessions,
+      recordings,
+      targetByRecording,
+      liveCount: snapshot.live_count,
+      recordingCount: snapshot.recording_count,
+    };
   });
 
   const targets = state.data?.targets ?? [];
@@ -124,7 +133,8 @@ function Overview() {
   // recordingSessions chi dem session thuc su co ffmpeg dang ghi — dung cho KPI
   // "Dang ghi" de khop voi so slot tren trang /nodes.
   const liveCount = state.data?.liveCount ?? liveTargets.length;
-  const recordingCount = state.data?.recordingCount ?? activeSessions.filter((s) => s.status === "recording").length;
+  const recordingCount =
+    state.data?.recordingCount ?? activeSessions.filter((s) => s.status === "recording").length;
   const pageStorage = recordings.reduce((sum, r) => sum + (r.file_size_bytes ?? 0), 0);
   const pageDuration = recordings.reduce((sum, r) => sum + (r.duration_seconds ?? 0), 0);
 

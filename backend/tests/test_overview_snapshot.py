@@ -4,15 +4,13 @@ import asyncio
 import uuid
 
 import pytest
-
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from apps.api.main import app
 from apps.api.auth import hash_api_key
+from apps.api.main import app
 from packages.db.models import Base, Platform, RecordingSession, Target, User, UserTarget
-from packages.db.session import engine
-from packages.db.session import session_scope
+from packages.db.session import engine, session_scope
 
 
 @pytest.fixture(autouse=True)

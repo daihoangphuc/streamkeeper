@@ -135,7 +135,11 @@ function NodesRoute() {
     setWorkerAuthToken(result.worker_token);
     setProvisionedOnce(true);
     await queryClient.invalidateQueries({ queryKey: ["worker-nodes"] });
-    toast.success(lang === "vi" ? "Đã cấp token riêng. Hãy sao chép lệnh ngay; token chỉ hiện một lần." : "Node token issued. Copy the command now; this token is shown only once.");
+    toast.success(
+      lang === "vi"
+        ? "Đã cấp token riêng. Hãy sao chép lệnh ngay; token chỉ hiện một lần."
+        : "Node token issued. Copy the command now; this token is shown only once.",
+    );
   };
 
   const revokeNode = async (id: string) => {
@@ -159,7 +163,11 @@ function NodesRoute() {
       setCustomMaxSlots(node.max_slots);
       setProvisionedOnce(true);
       setShowSetupModal(true);
-      toast.success(lang === "vi" ? "Token mới hiển thị một lần trong hướng dẫn. Cập nhật cấu hình và khởi động lại node." : "The new token is shown once in setup. Update the worker config and restart it.");
+      toast.success(
+        lang === "vi"
+          ? "Token mới hiển thị một lần trong hướng dẫn. Cập nhật cấu hình và khởi động lại node."
+          : "The new token is shown once in setup. Update the worker config and restart it.",
+      );
     } catch (err) {
       toast.error(describeApiError(err).message);
     }
@@ -448,7 +456,11 @@ function NodesRoute() {
                         >
                           {lang === "vi" ? "Thu hồi node này" : "Revoke node"}
                         </button>
-                        <button onClick={() => void rotateNode(node)} title={lang === "vi" ? "Xoay vòng token 90 ngày" : "Rotate 90-day token"} className="rounded px-2 py-1 text-[11px] font-medium text-amber-500 hover:bg-amber-500/10">
+                        <button
+                          onClick={() => void rotateNode(node)}
+                          title={lang === "vi" ? "Xoay vòng token 90 ngày" : "Rotate 90-day token"}
+                          className="rounded px-2 py-1 text-[11px] font-medium text-amber-500 hover:bg-amber-500/10"
+                        >
                           {lang === "vi" ? "Xoay token" : "Rotate token"}
                         </button>
                       </div>
@@ -716,10 +728,22 @@ function NodesRoute() {
                           ? "Mỗi node cần token riêng do Master cấp; token chỉ hiển thị một lần và hết hạn sau 90 ngày."
                           : "Each node needs its own Master-issued token. It is shown once and expires after 90 days."}
                       </p>
-                      <Button size="sm" onClick={() => void issueNodeToken()} disabled={provisionedOnce}>
-                        {lang === "vi" ? "Tạo node và cấp token riêng" : "Create node and issue token"}
+                      <Button
+                        size="sm"
+                        onClick={() => void issueNodeToken()}
+                        disabled={provisionedOnce}
+                      >
+                        {lang === "vi"
+                          ? "Tạo node và cấp token riêng"
+                          : "Create node and issue token"}
                       </Button>
-                      {provisionedOnce && <p className="text-[11px] font-semibold text-amber-500">{lang === "vi" ? "Token sẽ không hiển thị lại. Hãy lưu lệnh khởi chạy an toàn." : "This token will not be shown again. Save the launch command securely."}</p>}
+                      {provisionedOnce && (
+                        <p className="text-[11px] font-semibold text-amber-500">
+                          {lang === "vi"
+                            ? "Token sẽ không hiển thị lại. Hãy lưu lệnh khởi chạy an toàn."
+                            : "This token will not be shown again. Save the launch command securely."}
+                        </p>
+                      )}
                       <div className="relative">
                         <input
                           type={showPlainToken ? "text" : "password"}

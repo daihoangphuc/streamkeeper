@@ -5,15 +5,25 @@ import asyncio
 import hashlib
 import os
 import re
+import secrets
 import shutil
 import tempfile
 import time
 import uuid
-import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile, status, Request
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Request,
+    UploadFile,
+    status,
+)
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,6 +33,7 @@ from apps.api.export_jobs import export_jobs
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
 from packages.db.models import (
+    EdgeNodeToken,
     Platform,
     RecordingFile,
     RecordingSession,
@@ -31,7 +42,6 @@ from packages.db.models import (
     UserRecording,
     UserTarget,
     WorkerNode,
-    EdgeNodeToken,
 )
 from packages.db.session import get_session
 from packages.storage.telegram_client import TelegramFloodWaitError
@@ -761,7 +771,6 @@ async def upload_segment(
     from packages.storage import get_storage
     storage = get_storage()
 
-    import shutil
     import tempfile
     with tempfile.NamedTemporaryFile(delete=False, suffix=".media") as tmp:
         # copyfileobj la IO dong bo: voi segment hang chuc MB, chay truc tiep
@@ -1254,7 +1263,6 @@ async def get_node_detail(
     )
     completed_count = (await db.execute(completed_stmt)).scalar() or 0
 
-    settings = get_settings()
     env_config = {
         "NODE_NAME": node.node_name,
         "NODE_REGION": node.region,

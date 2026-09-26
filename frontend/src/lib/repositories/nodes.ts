@@ -19,8 +19,19 @@ const ACTIVE_SESSION_STATES = new Set(["pending", "claimed", "recording", "final
  * edge-worker tự gọi, không đi qua console nên không nằm ở đây).
  */
 export const nodesRepository = {
-  async provision(payload: { node_name: string; region?: string; max_slots?: number }): Promise<{ node_id: string; worker_token: string; expires_at: string }> {
-    return (await api.post<{ node_id: string; worker_token: string; expires_at: string }>("/api/v1/nodes/provision", payload)).data;
+  async provision(payload: {
+    node_name: string;
+    region?: string;
+    max_slots?: number;
+  }): Promise<{ node_id: string; node_name: string; worker_token: string; expires_at: string }> {
+    return (
+      await api.post<{
+        node_id: string;
+        node_name: string;
+        worker_token: string;
+        expires_at: string;
+      }>("/api/v1/nodes/provision", payload)
+    ).data;
   },
 
   async revoke(id: string): Promise<void> {
@@ -28,7 +39,12 @@ export const nodesRepository = {
   },
 
   async rotate(id: string): Promise<{ worker_token: string; expires_at: string }> {
-    return (await api.post<{ worker_token: string; expires_at: string }>(`/api/v1/nodes/${id}/rotate-token`, undefined)).data;
+    return (
+      await api.post<{ worker_token: string; expires_at: string }>(
+        `/api/v1/nodes/${id}/rotate-token`,
+        undefined,
+      )
+    ).data;
   },
   async list(): Promise<WorkerNodeWithInfo[]> {
     if (isMockEnabled()) {
