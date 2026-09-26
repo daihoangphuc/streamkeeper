@@ -6,8 +6,8 @@ Phase 1 findings and implementation record. Code changes were applied locally in
 
 > [Mức độ: High] [Reliability] API khởi động tiếp tục sau khi kiểm tra tương thích schema thất bại
 > - Tìm thấy ở: `backend/apps/api/main.py:38-43`
-> - Vấn đề: `ensure_schema_compatibility()` có thể bổ sung bảng/cột cần thiết nhưng mọi exception đều chỉ được ghi warning; API vẫn khởi động và có thể phục vụ request trên schema thiếu hoặc không tương thích.
-> - Đổi thành: để lỗi schema làm lifespan thất bại (container không healthy) trong production; chỉ bỏ qua lỗi nếu có mã lỗi được xác định rõ là không ảnh hưởng tính đúng đắn.
+> - Vấn đề: API và unified worker trước đây có thể tiếp tục chạy sau khi kiểm tra compatibility lỗi, dẫn tới xử lý request/job trên schema không xác định.
+> - Đổi thành: để lỗi `ensure_schema_compatibility()` làm startup thất bại ở cả API (`backend/apps/api/main.py`) và worker (`backend/apps/worker/main.py`); có regression tests cho cả hai.
 
 > [Mức độ: High] [Security / supply chain] Backend không khóa phiên bản dependency và chưa có kết quả CVE audit
 > - Tìm thấy ở: `backend/pyproject.toml:10-23`, `docker/backend.Dockerfile:26-33`

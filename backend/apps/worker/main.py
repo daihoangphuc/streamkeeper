@@ -38,11 +38,12 @@ async def _supervised_loop(name: str, loop_fn: Callable[[], Awaitable[None]]) ->
 async def main() -> None:
     configure_logging()
     log.info("worker.start_unified")
-    try:
-        from packages.db.session import ensure_schema_compatibility
-        await ensure_schema_compatibility()
-    except Exception as exc:
-        log.warning("db.schema_compat_check_failed", error=str(exc))
+    from packages.db.session import ensure_schema_compatibility
+
+    # Do not start background jobs against a schema we failed to verify. The
+    # API has the same fail-closed startup guard; the deploy migration runs
+    # before either service is started.
+    await ensure_schema_compatibility()
     try:
         await asyncio.gather(
             _supervised_loop("poller", poller_run),
