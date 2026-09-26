@@ -130,9 +130,7 @@ class Settings(BaseSettings):
     # Distributed Edge Workers
     edge_node_auth_secret: str = ""
     edge_node_heartbeat_timeout_seconds: int = 45
-    # FAIL-CLOSED mac dinh: khi EDGE_NODE_AUTH_SECRET rong, node khong token se
-    # bi tu choi thay vi duoc "dang ky mo". Chi BAT co nay tren moi truong
-    # dev/lab da cach ly.
+    # Deprecated compatibility values; edge workers use per-node DB tokens.
     edge_node_allow_open_registration: bool = False
 
     # Recorder worker

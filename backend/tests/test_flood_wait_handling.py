@@ -171,11 +171,17 @@ def test_upload_segment_returns_429_with_retry_after(monkeypatch, _db_with_user)
     sess_id = asyncio.run(_make_session())
 
     client = TestClient(app)
+    provisioned = client.post(
+        "/api/v1/nodes/provision",
+        headers={"Authorization": "Bearer flood-test-key-456"},
+        json={"node_name": "flood-node", "region": "sg"},
+    )
+    assert provisioned.status_code == 200
     resp = client.post(
         "/api/v1/nodes/upload-segment",
         data={"session_id": sess_id, "filename": "seg_00000.ts"},
-        files={"file": ("seg_00000.ts", b"z" * 64, "video/mp2t")},
-        headers={"x-node-auth": "flood-test-key-456"},
+        files={"file": ("seg_00000.ts", bytes([0x47]) + b"z" * 187, "video/mp2t")},
+        headers={"x-node-auth": provisioned.json()["worker_token"]},
     )
     assert resp.status_code == 429
     body = resp.json()

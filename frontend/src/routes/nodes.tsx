@@ -22,7 +22,7 @@ import {
   EyeOff,
   SlidersHorizontal,
 } from "lucide-react";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 
 import { useLang } from "@/lib/i18n";
@@ -55,57 +55,13 @@ function NodesRoute() {
   const [editingSlotsNodeId, setEditingSlotsNodeId] = useState<string | null>(null);
   const [tempSlotsValue, setTempSlotsValue] = useState<number>(10);
   const [workerAuthToken, setWorkerAuthToken] = useState("");
+  const [provisionedOnce, setProvisionedOnce] = useState(false);
+  const [revokingNodeId, setRevokingNodeId] = useState<string | null>(null);
   const [showPlainToken, setShowPlainToken] = useState(false);
   const [customNodeName, setCustomNodeName] = useState("");
   const [customNodeRegion, setCustomNodeRegion] = useState("");
   const [customMaxSlots, setCustomMaxSlots] = useState(10);
   const [nodeToDelete, setNodeToDelete] = useState<WorkerNode | null>(null);
-
-  const { data: authSecretData } = useQuery<{
-    auth_token: string;
-    fingerprint: string;
-    is_configured: boolean;
-  }>({
-    queryKey: ["node-auth-secret"],
-    queryFn: async () => {
-      try {
-        return await nodesRepository.authSecret();
-      } catch {
-        return { auth_token: "", fingerprint: "", is_configured: false };
-      }
-    },
-    staleTime: 60000,
-  });
-
-  const [typedMatchesSecret, setTypedMatchesSecret] = useState<boolean | null>(null);
-
-  // So khớp token người dùng dán vào với fingerprint SHA-256 (12 hex đầu) do
-  // master trả về. crypto.subtle cần secure context (https/localhost); nếu
-  // không khả dụng thì bỏ qua việc cảnh báo thay vì báo sai.
-  useEffect(() => {
-    const token = workerAuthToken.trim();
-    const fingerprint = authSecretData?.fingerprint;
-    if (!token || !fingerprint || !crypto?.subtle) {
-      setTypedMatchesSecret(null);
-      return;
-    }
-    let cancelled = false;
-    void crypto.subtle
-      .digest("SHA-256", new TextEncoder().encode(token))
-      .then((buf) => {
-        if (cancelled) return;
-        const hex = Array.from(new Uint8Array(buf))
-          .map((b) => b.toString(16).padStart(2, "0"))
-          .join("");
-        setTypedMatchesSecret(hex.startsWith(fingerprint));
-      })
-      .catch(() => {
-        if (!cancelled) setTypedMatchesSecret(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [workerAuthToken, authSecretData]);
 
   const {
     data: nodes = [],
@@ -167,6 +123,47 @@ function NodesRoute() {
       toast.error(describeApiError(err).message);
     },
   });
+
+  const issueNodeToken = async () => {
+    const nodeName = customNodeName.trim() || `edge-${crypto.randomUUID().slice(0, 8)}`;
+    const result = await nodesRepository.provision({
+      node_name: nodeName,
+      region: customNodeRegion.trim() || "default",
+      max_slots: Math.max(1, Math.min(100, customMaxSlots || 5)),
+    });
+    setCustomNodeName(result.node_name);
+    setWorkerAuthToken(result.worker_token);
+    setProvisionedOnce(true);
+    await queryClient.invalidateQueries({ queryKey: ["worker-nodes"] });
+    toast.success(lang === "vi" ? "Đã cấp token riêng. Hãy sao chép lệnh ngay; token chỉ hiện một lần." : "Node token issued. Copy the command now; this token is shown only once.");
+  };
+
+  const revokeNode = async (id: string) => {
+    setRevokingNodeId(id);
+    try {
+      await nodesRepository.revoke(id);
+      toast.success(lang === "vi" ? "Đã thu hồi token node" : "Node token revoked");
+    } catch (err) {
+      toast.error(describeApiError(err).message);
+    } finally {
+      setRevokingNodeId(null);
+    }
+  };
+
+  const rotateNode = async (node: WorkerNode) => {
+    try {
+      const result = await nodesRepository.rotate(node.id);
+      setWorkerAuthToken(result.worker_token);
+      setCustomNodeName(node.node_name);
+      setCustomNodeRegion(node.region);
+      setCustomMaxSlots(node.max_slots);
+      setProvisionedOnce(true);
+      setShowSetupModal(true);
+      toast.success(lang === "vi" ? "Token mới hiển thị một lần trong hướng dẫn. Cập nhật cấu hình và khởi động lại node." : "The new token is shown once in setup. Update the worker config and restart it.");
+    } catch (err) {
+      toast.error(describeApiError(err).message);
+    }
+  };
 
   const onlineNodes = nodes.filter((n) => n.is_online);
   const totalSlots = nodes.reduce((acc, n) => acc + (n.is_online ? n.max_slots : 0), 0);
@@ -443,6 +440,17 @@ function NodesRoute() {
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
+                        <button
+                          onClick={() => void revokeNode(node.id)}
+                          disabled={revokingNodeId === node.id}
+                          title={lang === "vi" ? "Thu hồi node này ngay" : "Revoke this node now"}
+                          className="rounded px-2 py-1 text-[11px] font-medium text-rose-500 hover:bg-rose-500/10 disabled:opacity-50"
+                        >
+                          {lang === "vi" ? "Thu hồi node này" : "Revoke node"}
+                        </button>
+                        <button onClick={() => void rotateNode(node)} title={lang === "vi" ? "Xoay vòng token 90 ngày" : "Rotate 90-day token"} className="rounded px-2 py-1 text-[11px] font-medium text-amber-500 hover:bg-amber-500/10">
+                          {lang === "vi" ? "Xoay token" : "Rotate token"}
+                        </button>
                       </div>
                     </div>
 
@@ -705,9 +713,13 @@ function NodesRoute() {
                       </div>
                       <p className="text-[11px] text-muted-foreground">
                         {lang === "vi"
-                          ? "Master không trả secret dạng plain text (chỉ trả fingerprint SHA-256 để đối chiếu). Dán EDGE_NODE_AUTH_SECRET từ env của Master, hoặc dùng API Key (sk_...) của tài khoản. Master chưa cấu hình secret thì node KHÔNG token sẽ bị từ chối (fail-closed) — trừ khi bật EDGE_NODE_ALLOW_OPEN_REGISTRATION trên Master."
-                          : "The Master never returns the secret in plain text (only a SHA-256 fingerprint to compare against). Paste EDGE_NODE_AUTH_SECRET from the Master's env, or use your account API Key (sk_...). Without a configured secret, a tokenless node is rejected (fail-closed) — unless EDGE_NODE_ALLOW_OPEN_REGISTRATION is enabled on the Master."}
+                          ? "Mỗi node cần token riêng do Master cấp; token chỉ hiển thị một lần và hết hạn sau 90 ngày."
+                          : "Each node needs its own Master-issued token. It is shown once and expires after 90 days."}
                       </p>
+                      <Button size="sm" onClick={() => void issueNodeToken()} disabled={provisionedOnce}>
+                        {lang === "vi" ? "Tạo node và cấp token riêng" : "Create node and issue token"}
+                      </Button>
+                      {provisionedOnce && <p className="text-[11px] font-semibold text-amber-500">{lang === "vi" ? "Token sẽ không hiển thị lại. Hãy lưu lệnh khởi chạy an toàn." : "This token will not be shown again. Save the launch command securely."}</p>}
                       <div className="relative">
                         <input
                           type={showPlainToken ? "text" : "password"}
@@ -719,16 +731,6 @@ function NodesRoute() {
                           className="w-full rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-mono text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
                         />
                       </div>
-                      {workerAuthToken.trim() &&
-                        authSecretData?.is_configured &&
-                        typedMatchesSecret === false &&
-                        !workerAuthToken.trim().startsWith("sk_") && (
-                          <p className="text-[11px] font-medium text-amber-500">
-                            {lang === "vi"
-                              ? "⚠️ Token này không khớp EDGE_NODE_AUTH_SECRET hiện tại của Master và không phải API Key (sk_...). Node sẽ bị từ chối đăng ký (401) — trừ khi bạn đã set EDGE_NODE_AUTH_SECRET trên Master đúng bằng giá trị này."
-                              : "⚠️ This token matches neither the Master's current EDGE_NODE_AUTH_SECRET nor a user API Key (sk_...). The node will be rejected (401) — unless you set EDGE_NODE_AUTH_SECRET on the Master to exactly this value."}
-                          </p>
-                        )}
                     </div>
 
                     {/* Tùy chỉnh Node (Tên, Khu vực, Slots) */}

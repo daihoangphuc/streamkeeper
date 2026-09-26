@@ -118,10 +118,15 @@ def test_refresh_stream_returns_candidates_and_live(monkeypatch, _db):
     monkeypatch.setattr("apps.api.routers.discovery.get_adapter", fake_get_adapter)
 
     client = TestClient(app)
+    provisioned = client.post(
+        "/api/v1/nodes/provision", headers={"Authorization": f"Bearer {KEY}"},
+        json={"node_name": "edge-test-node", "region": "sg"},
+    )
+    assert provisioned.status_code == 200
     resp = client.post(
         "/api/v1/nodes/refresh-stream",
         json={"node_name": "edge-test-node", "session_id": _db["session_id"]},
-        headers={"x-node-auth": KEY},
+        headers={"x-node-auth": provisioned.json()["worker_token"]},
     )
     assert resp.status_code == 200
     data = resp.json()
@@ -133,15 +138,18 @@ def test_refresh_stream_returns_candidates_and_live(monkeypatch, _db):
 
 def test_refresh_stream_rejects_foreign_node(monkeypatch, _db):
     client = TestClient(app)
+    provisioned = client.post(
+        "/api/v1/nodes/provision", headers={"Authorization": f"Bearer {KEY}"},
+        json={"node_name": "some-other-node", "region": "sg"},
+    )
+    assert provisioned.status_code == 200
     resp = client.post(
         "/api/v1/nodes/refresh-stream",
         json={"node_name": "some-other-node", "session_id": _db["session_id"]},
-        headers={"x-node-auth": KEY},
+        headers={"x-node-auth": provisioned.json()["worker_token"]},
     )
     assert resp.status_code == 200
-    data = resp.json()
-    assert data["candidates"] == []
-    assert data["is_live"] is False
+    assert resp.json() == {"candidates": [], "is_live": False}
 
 
 def test_seg_regex():

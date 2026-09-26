@@ -65,6 +65,7 @@ async def _flush_checks(results: list[tuple[object, bool, str | None, str | None
     now = _now()
     async with session_scope() as session:
         for tid, is_live, avatar_url, display_name in results:
+            before = (await session.execute(select(Target.is_live).where(Target.id == tid))).scalar_one_or_none()
             values: dict[str, Any] = {
                 "is_live": is_live,
                 "last_checked_at": now,
@@ -83,6 +84,9 @@ async def _flush_checks(results: list[tuple[object, bool, str | None, str | None
                 .where(Target.id == tid)
                 .values(**values)
             )
+            if before is not None and bool(before) != bool(is_live):
+                log.info("target.live_transition", target_id=str(tid), is_live_before=bool(before),
+                         is_live_after=bool(is_live), at=now.isoformat())
 
 
 async def _record_failure(target_id, message: str, threshold: int) -> None:

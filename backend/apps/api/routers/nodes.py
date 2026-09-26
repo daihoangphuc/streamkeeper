@@ -3,17 +3,17 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import hmac
 import os
 import re
 import shutil
 import tempfile
 import time
 import uuid
+import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile, status, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,6 +31,7 @@ from packages.db.models import (
     UserRecording,
     UserTarget,
     WorkerNode,
+    EdgeNodeToken,
 )
 from packages.db.session import get_session
 from packages.storage.telegram_client import TelegramFloodWaitError
@@ -187,65 +188,61 @@ class NodeUpdateRequest(BaseModel):
 
 
 _open_registration_warned = False
+_NODE_RATE: dict[str, list[float]] = {}
+_NODE_SCOPES = ["heartbeat", "jobs", "progress", "upload", "export"]
 
 
-async def _verify_node_auth(token: str | None, db: AsyncSession) -> bool:
-    global _open_registration_warned
-    expected = (get_settings().edge_node_auth_secret or "").strip()
-    clean_token = (token or "").strip()
+class AuthenticatedNode:
+    def __init__(self, node: WorkerNode, scopes: list[str]):
+        self.node = node
+        self.scopes = scopes
 
-    # 1. Matching configured EDGE_NODE_AUTH_SECRET (Khuyen nghi cho production)
-    if expected and clean_token and hmac.compare_digest(clean_token, expected):
-        return True
 
-    # 2. Fallback tuong thich: Matching valid User API Key (e.g. sk_...)
-    # Giup dam bao 100% khong gay loi cho cac edge node dang dung API key
-    # hoac khi nguoi dung cau hinh node bang API key cua tai khoan.
-    if clean_token:
-        from apps.api.auth import hash_api_key
-        key_hash = hash_api_key(clean_token)
-        user_res = await db.execute(select(User.id).where(User.api_key_hash == key_hash))
-        if user_res.scalar_one_or_none() is not None:
-            return True
-
-    # 3. Khong co secret: FAIL-CLOSED — tu choi mac dinh. Truoc day day la
-    # "dang ky mo" (fail-open): tren deployment public, bat ky ai cung register
-    # node, claim job va upload du lieu tuy y vao Telegram storage. Gio chi mo
-    # khi nguoi van hanh BAT co EDGE_NODE_ALLOW_OPEN_REGISTRATION=true
-    # (moi truong dev/lab da cach ly).
-    if not expected:
-        if get_settings().edge_node_allow_open_registration:
-            if not _open_registration_warned:
-                log.warning(
-                    "node_auth_open_registration",
-                    hint=(
-                        "EDGE_NODE_ALLOW_OPEN_REGISTRATION is enabled; any node can register and "
-                        "claim jobs. Only use this on isolated dev/lab environments."
-                    ),
-                )
-                _open_registration_warned = True
-            return True
-        log.warning(
-            "node_auth_closed_no_secret",
-            hint=(
-                "EDGE_NODE_AUTH_SECRET is not set and open registration is disabled; node "
-                "requests are rejected. Set EDGE_NODE_AUTH_SECRET (production) or "
-                "EDGE_NODE_ALLOW_OPEN_REGISTRATION=true (dev/lab)."
-            ),
-        )
-        return False
-
-    return False
+def _hash_node_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
 async def require_node_auth(
+    request: Request,
     x_node_auth: str | None = Header(None),
     db: AsyncSession = Depends(get_session),
-) -> None:
-    """FastAPI dependency enforcing edge worker node authentication."""
-    if not await _verify_node_auth(x_node_auth, db):
-        log.warning("node_auth_unauthorized", token_provided=bool(x_node_auth))
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid node auth token")
+) -> AuthenticatedNode:
+    """Authenticate a per-node bearer token; shared bootstrap keys never authorize work."""
+    clean = (x_node_auth or "").strip()
+    if not clean:
+        raise HTTPException(status_code=401, detail="Invalid node auth token")
+    token_row = (await db.execute(select(EdgeNodeToken).where(
+        EdgeNodeToken.token_hash == _hash_node_token(clean), EdgeNodeToken.revoked_at.is_(None),
+        EdgeNodeToken.expires_at > datetime.now(UTC),
+    ))).scalar_one_or_none()
+    if token_row is None:
+        log.warning("node_auth_unauthorized", token_provided=True)
+        raise HTTPException(status_code=401, detail="Invalid node auth token")
+    node = await db.get(WorkerNode, token_row.node_id)
+    if node is None:
+        raise HTTPException(status_code=401, detail="Invalid node auth token")
+    now_mono = time.monotonic()
+    recent = [t for t in _NODE_RATE.get(str(node.id), []) if t > now_mono - 60]
+    if request.url.path.endswith(("/heartbeat", "/claim-job", "/claim-export-job")):
+        limit = 120 if request.url.path.endswith("/heartbeat") else 60
+        if len(recent) >= limit:
+            raise HTTPException(status_code=429, detail="Node rate limit exceeded", headers={"Retry-After": "60"})
+        recent.append(now_mono)
+        _NODE_RATE[str(node.id)] = recent
+    token_row.last_used_at = datetime.now(UTC)
+    await db.commit()
+    path = request.url.path
+    required_scope = (
+        "heartbeat" if path.endswith("/heartbeat") else
+        "jobs" if path.endswith(("/claim-job", "/refresh-stream", "/claim-export-job")) else
+        "progress" if path.endswith(("/report-progress", "/finish-job")) else
+        "upload" if path.endswith(("/upload-segment", "/upload-manifest", "/upload-export-file")) else
+        "export" if path.endswith(("/report-export-progress", "/fail-export-job")) else None
+    )
+    if required_scope is None or required_scope not in (token_row.scopes or []):
+        raise HTTPException(status_code=403, detail="Node token scope does not allow this action")
+    log.info("edge_node.request", node_id=str(node.id), node_name=node.node_name, path=request.url.path)
+    return AuthenticatedNode(node, list(token_row.scopes or []))
 
 
 @router.get("/auth-secret", response_model=dict[str, Any])
@@ -281,45 +278,38 @@ async def register_node(
 ) -> dict[str, Any]:
     """Registers or re-authenticates an Edge Worker Node."""
     token = req.auth_token or x_node_auth
-    if not await _verify_node_auth(token, db):
+    if not token:
         log.warning("node_register_unauthorized", node_name=req.node_name, token_provided=bool(token))
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid node auth token")
+    existing = (await db.execute(select(EdgeNodeToken).where(
+        EdgeNodeToken.token_hash == _hash_node_token(token.strip()),
+        EdgeNodeToken.revoked_at.is_(None), EdgeNodeToken.expires_at > datetime.now(UTC),
+    ))).scalar_one_or_none()
+    if existing is None:
+        log.warning("node_register_unauthorized", node_name=req.node_name, token_provided=True)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid node auth token")
 
     now = datetime.now(UTC)
-    res = await db.execute(select(WorkerNode).where(WorkerNode.node_name == req.node_name))
-    node = res.scalar_one_or_none()
+    node = await db.get(WorkerNode, existing.node_id)
+    if node is None or req.node_name != node.node_name:
+        raise HTTPException(status_code=403, detail="Node token identity mismatch")
 
-    if node:
-        node.hostname = req.hostname or node.hostname
-        node.ip_address = req.ip_address or node.ip_address
-        node.version = req.version or node.version
-        if req.system_info:
-            node.system_info = req.system_info
+    node.hostname = req.hostname or node.hostname
+    node.ip_address = req.ip_address or node.ip_address
+    node.version = req.version or node.version
+    if req.system_info:
+        node.system_info = req.system_info
         # max_slots/region la config do admin kiem soat tu UI (PATCH) va duoc
         # edge worker tu dong sync lai qua heartbeat (max_slots). Ghi de bang
         # env cua worker moi lan node restart lam mat cau hinh admin da chinh,
         # nen chi dat 2 gia tri nay khi node DUOC TAO MOI; muon doi tren node
         # da co: dung PATCH, hoac xoa node roi cho no dang ky lai.
-        node.status = "online"
-        node.last_heartbeat_at = now
-        node.updated_at = now
-    else:
-        node = WorkerNode(
-            node_name=req.node_name,
-            hostname=req.hostname,
-            ip_address=req.ip_address,
-            region=req.region,
-            max_slots=req.max_slots,
-            version=req.version,
-            system_info=req.system_info,
-            status="online",
-            last_heartbeat_at=now,
-        )
-        db.add(node)
-
+    node.status = "online"
+    node.last_heartbeat_at = now
+    node.updated_at = now
     await db.commit()
     await db.refresh(node)
-    log.info("node_registered", node_name=node.node_name, region=node.region)
+    log.info("node_registered", node_id=str(node.id), node_name=node.node_name, region=node.region)
     return {
         "status": "ok",
         "node_id": str(node.id),
@@ -329,18 +319,39 @@ async def register_node(
     }
 
 
+@router.post("/provision", response_model=dict[str, Any])
+async def provision_node(
+    req: NodeRegisterRequest,
+    _user: User = Depends(require_role(["admin", "owner"])),
+    db: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """Create a node and issue its one-time, node-scoped worker credential."""
+    if (await db.execute(select(WorkerNode.id).where(WorkerNode.node_name == req.node_name))).scalar_one_or_none():
+        raise HTTPException(status_code=409, detail="Node name already exists")
+    now = datetime.now(UTC)
+    node = WorkerNode(node_name=req.node_name, region=req.region, max_slots=req.max_slots,
+                      hostname=req.hostname, version=req.version, status="online")
+    db.add(node)
+    await db.flush()
+    token = secrets.token_urlsafe(48)
+    db.add(EdgeNodeToken(node_id=node.id, token_hash=_hash_node_token(token), scopes=_NODE_SCOPES,
+                         expires_at=now + timedelta(days=90)))
+    await db.commit()
+    log.info("edge_node.provisioned", node_id=str(node.id), node_name=node.node_name)
+    return {"node_id": str(node.id), "node_name": node.node_name, "worker_token": token,
+            "expires_at": (now + timedelta(days=90)).isoformat()}
+
+
 @router.post("/heartbeat", response_model=dict[str, Any])
 async def heartbeat_node(
     req: NodeHeartbeatRequest,
-    _auth: None = Depends(require_node_auth),
+    auth: AuthenticatedNode = Depends(require_node_auth),
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Receives periodic telemetry (CPU, RAM, Disk, Active slots) from an edge worker."""
     now = datetime.now(UTC)
-    res = await db.execute(select(WorkerNode).where(WorkerNode.node_name == req.node_name))
-    node = res.scalar_one_or_none()
-    if not node:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Node not registered")
+    node = auth.node
+    node_name = node.node_name
 
     node.cpu_usage_pct = req.cpu_usage_pct
     node.memory_usage_pct = req.memory_usage_pct
@@ -369,7 +380,7 @@ async def heartbeat_node(
                     update(RecordingSession)
                     .where(
                         RecordingSession.id.in_(valid_uuids),
-                        RecordingSession.worker_id == req.node_name,
+                        RecordingSession.worker_id == node_name,
                     )
                     .values(heartbeat_at=now)
                 )
@@ -391,7 +402,7 @@ async def heartbeat_node(
         reconcile_query = (
             select(RecordingSession)
             .where(
-                RecordingSession.worker_id == req.node_name,
+                RecordingSession.worker_id == node_name,
                 RecordingSession.status.in_(("claimed", "recording")),
                 or_(
                     RecordingSession.started_at < claim_grace,
@@ -404,12 +415,12 @@ async def heartbeat_node(
             if orphaned_sess.id not in valid_uuids:
                 orphaned_sess.status = "failed"
                 orphaned_sess.phase = "failed"
-                orphaned_sess.error_message = f"orphaned: dropped by node {req.node_name} after restart/crash"
+                orphaned_sess.error_message = f"orphaned: dropped by node {node_name} after restart/crash"
                 orphaned_sess.ended_at = now
                 log.warning(
                     "heartbeat.reconciled_orphaned_session",
                     session_id=str(orphaned_sess.id),
-                    node_name=req.node_name,
+                    node_name=node_name,
                 )
     except Exception as exc:
         log.warning("heartbeat.reconcile_orphans_failed", error=str(exc))
@@ -426,7 +437,7 @@ async def heartbeat_node(
 @router.post("/claim-job", response_model=dict[str, Any])
 async def claim_job_for_node(
     req: ClaimJobRequest,
-    _auth: None = Depends(require_node_auth),
+    auth: AuthenticatedNode = Depends(require_node_auth),
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Allows an Edge Worker to atomically claim the oldest pending recording session."""
@@ -434,20 +445,19 @@ async def claim_job_for_node(
     # Node PHAI da dang ky. Truoc day check la `if node and node.status in (...)`:
     # khi admin da xoa node (row khong ton tai) thi check bi bo qua va node "ma"
     # van nhan duoc job trong khi heartbeat cua no da bi 404.
-    res = await db.execute(select(WorkerNode).where(WorkerNode.node_name == req.node_name))
-    node = res.scalar_one_or_none()
-    if node is None:
-        return {"has_job": False, "reason": "node not registered"}
+    node = auth.node
+    node_name = node.node_name
     if node.status in ("paused", "draining", "offline"):
         return {"has_job": False, "reason": f"node is {node.status}"}
 
     query = select(RecordingSession).where(
         RecordingSession.status == "pending",
         RecordingSession.stop_requested.is_(False),
+        or_(RecordingSession.worker_id.is_(None), RecordingSession.worker_id == node_name),
     )
-    if req.region and req.region != "default":
+    if node.region and node.region != "default":
         query = query.where(
-            or_(RecordingSession.node_region == req.region, RecordingSession.node_region.is_(None))
+            or_(RecordingSession.node_region == node.region, RecordingSession.node_region.is_(None))
         )
     query = query.order_by(RecordingSession.created_at).limit(1)
 
@@ -472,7 +482,7 @@ async def claim_job_for_node(
         .values(
             status="claimed",
             phase="claimed",
-            worker_id=req.node_name,
+            worker_id=node_name,
             heartbeat_at=now,
             started_at=now,
         )
@@ -481,6 +491,8 @@ async def claim_job_for_node(
         await db.rollback()
         return {"has_job": False}
     await db.commit()
+    log.info("edge_node.job_claimed", node_id=str(node.id), node_name=node.node_name,
+             session_id=str(session_id), at=now.isoformat())
 
     # Fetch Target details (doc nhanh, ngoai transaction claim da commit)
     target_res = await db.execute(select(Target).where(Target.id == row.target_id))
@@ -558,7 +570,7 @@ async def claim_job_for_node(
 @router.post("/refresh-stream", response_model=dict[str, Any])
 async def refresh_stream_for_node(
     req: RefreshStreamRequest,
-    _auth: None = Depends(require_node_auth),
+    auth: AuthenticatedNode = Depends(require_node_auth),
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Cấp lại danh sách stream URL CHO MOT SESSION DANG GHI cua chinh node nay.
@@ -576,7 +588,7 @@ async def refresh_stream_for_node(
     sess_res = await db.execute(select(RecordingSession).where(RecordingSession.id == session_uuid))
     sess = sess_res.scalar_one_or_none()
     if not sess or sess.status not in ("claimed", "recording") or (
-        sess.worker_id and sess.worker_id != req.node_name
+        sess.worker_id != auth.node.node_name
     ):
         # Session khong ton tai / khong con ghi / khong phai cua node nay:
         # bao node dung lai thay vi cap URL cho job ma.
@@ -646,7 +658,7 @@ async def refresh_stream_for_node(
 @router.post("/report-progress", response_model=dict[str, Any])
 async def report_progress(
     req: ProgressReportRequest,
-    _auth: None = Depends(require_node_auth),
+    auth: AuthenticatedNode = Depends(require_node_auth),
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Updates live progress metrics for a session handled by an edge node."""
@@ -658,20 +670,24 @@ async def report_progress(
     now = datetime.now(UTC)
     sess_res = await db.execute(select(RecordingSession).where(RecordingSession.id == session_uuid))
     sess = sess_res.scalar_one_or_none()
-    if not sess or sess.status in ("failed", "completed", "finished", "stopped"):
+    if not sess:
+        return {"status": "ok", "should_stop": True}
+    if sess.worker_id != auth.node.node_name:
+        raise HTTPException(status_code=403, detail="Session belongs to another node")
+    if sess.status in ("failed", "completed", "finished", "stopped"):
         return {"status": "ok", "should_stop": True}
 
     # Ownership: session khong con thuoc node goi (worker_id khac, hoac da bi
     # clear sau auto-failover) thi bao node DUNG LAI thay vi cho no ghi de
     # progress/heartbeat cua node dang that su giu session.
-    if sess.worker_id != req.node_name:
+    if sess.worker_id != auth.node.node_name:
         log.info(
             "report_progress_not_owner",
             session_id=req.session_id,
             owner=sess.worker_id,
-            reporter=req.node_name,
+            reporter=auth.node.node_name,
         )
-        return {"status": "ok", "should_stop": True}
+        raise HTTPException(status_code=403, detail="Session belongs to another node")
 
     # Edge worker bao progress dau tien = ffmpeg da thuc su ghi: nang "claimed"
     # len "recording" de trang thai phan anh that (truoc day session do edge
@@ -691,6 +707,9 @@ async def report_progress(
         update(RecordingSession).where(RecordingSession.id == session_uuid).values(**values)
     )
     await db.commit()
+    if sess.status == "claimed":
+        log.info("edge_job.status_transition", node_id=str(auth.node.id), session_id=req.session_id,
+                 status_before="claimed", status_after="recording", committed=True, at=now.isoformat())
     return {"status": "ok", "should_stop": bool(sess.stop_requested)}
 
 
@@ -699,7 +718,7 @@ async def upload_segment(
     session_id: str = Form(...),
     filename: str = Form(...),
     file: UploadFile = File(...),
-    _auth: None = Depends(require_node_auth),
+    auth: AuthenticatedNode = Depends(require_node_auth),
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Receives a recorded .ts segment from an Edge Node and stores it in Telegram Storage."""
@@ -712,14 +731,30 @@ async def upload_segment(
     if not _SEG_FILENAME_RE.match(filename):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid segment filename")
 
-    # Session phai ton tai: chan day segment vao key UUID tuy y khong lien quan
-    # den bat ky phien ghi nao. (Ownership theo node khong kiem tra o day vi
-    # request khong mang node_name — bo sung nho cap nhat wire protocol edge
-    # worker, tranh lam vo uploads cua fleet cu trong luc rollout.)
-    sess_res = await db.execute(
-        select(RecordingSession.id).where(RecordingSession.id == uuid.UUID(session_id))
+    max_size = 64 * 1024 * 1024
+    data = await file.read(max_size + 1)
+    if len(data) > max_size:
+        raise HTTPException(status_code=413, detail="Upload too large")
+    ts_magic = (len(data) >= 188 and len(data) % 188 == 0
+                and all(data[offset] == 0x47 for offset in range(0, min(len(data), 5 * 188), 188)))
+    detected_type = (
+        "video/mp2t" if ts_magic else
+        "image/jpeg" if data.startswith(b"\xff\xd8\xff") else
+        "image/png" if data.startswith(b"\x89PNG\r\n\x1a\n") else
+        "image/webp" if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP" else
+        None
     )
-    if sess_res.scalar_one_or_none() is None:
+    expected_exts = {"video/mp2t": {".ts"}, "image/jpeg": {".jpg", ".jpeg"},
+                     "image/png": {".png"}, "image/webp": {".webp"}}
+    detected_ext = os.path.splitext(filename)[1]
+    if (detected_type is None or file.content_type != detected_type
+            or detected_ext not in expected_exts[detected_type]
+            or (detected_type.startswith("image/") and len(data) > 8 * 1024 * 1024)):
+        raise HTTPException(status_code=415, detail="Invalid media content")
+
+    sess_res = await db.execute(select(RecordingSession).where(RecordingSession.id == uuid.UUID(session_id)))
+    owned_session = sess_res.scalar_one_or_none()
+    if owned_session is None or owned_session.worker_id != auth.node.node_name:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
 
     storage_key = f"{session_id}/{filename}"
@@ -728,29 +763,18 @@ async def upload_segment(
 
     import shutil
     import tempfile
-    with tempfile.NamedTemporaryFile(delete=False, suffix=".ts") as tmp:
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".media") as tmp:
         # copyfileobj la IO dong bo: voi segment hang chuc MB, chay truc tiep
         # tren event loop se chan moi request khac cua API trong suot lan doc.
-        await asyncio.to_thread(shutil.copyfileobj, file.file, tmp)
+        tmp.write(data)
         tmp_path = tmp.name
 
     try:
-        if filename.endswith(".ts"):
-            content_type = "video/mp2t"
-        elif filename.endswith(".webp"):
-            content_type = "image/webp"
-        elif filename.endswith((".jpg", ".jpeg")):
-            content_type = "image/jpeg"
-        elif filename.endswith(".png"):
-            content_type = "image/png"
-        else:
-            content_type = "application/octet-stream"
-
         from packages.db.storage_routing import get_session_storage_credentials
         chat_id, bot_token = await get_session_storage_credentials(db, uuid.UUID(session_id))
 
         res = await storage.upload_file(
-            tmp_path, storage_key, content_type=content_type, chat_id=chat_id, bot_token=bot_token
+            tmp_path, storage_key, content_type=detected_type, chat_id=chat_id, bot_token=bot_token
         )
 
         return {"status": "ok", "key": storage_key, "size_bytes": res.size_bytes}
@@ -776,7 +800,7 @@ async def upload_segment(
 async def upload_manifest(
     session_id: str = Form(...),
     manifest_content: str = Form(...),
-    _auth: None = Depends(require_node_auth),
+    auth: AuthenticatedNode = Depends(require_node_auth),
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Receives the final index.m3u8 manifest from an Edge Node and uploads to Telegram Storage."""
@@ -788,11 +812,12 @@ async def upload_manifest(
 
     # Doi xung voi upload-segment: manifest chi nhan duoc khi session that su
     # ton tai (retained flush sau flood van hop le vi session khong bi xoa).
-    sess_res = await db.execute(
-        select(RecordingSession.id).where(RecordingSession.id == uuid.UUID(session_id))
-    )
-    if sess_res.scalar_one_or_none() is None:
+    sess_res = await db.execute(select(RecordingSession).where(RecordingSession.id == uuid.UUID(session_id)))
+    owned_session = sess_res.scalar_one_or_none()
+    if owned_session is None or owned_session.worker_id != auth.node.node_name:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+    if len(manifest_content.encode("utf-8")) > 2 * 1024 * 1024 or not manifest_content.lstrip().startswith("#EXTM3U"):
+        raise HTTPException(status_code=415, detail="Invalid HLS manifest")
 
     storage_key = f"{session_id}/index.m3u8"
     from packages.storage import get_storage
@@ -839,7 +864,7 @@ async def upload_manifest(
 @router.post("/finish-job", response_model=dict[str, Any])
 async def finish_job(
     req: FinishJobRequest,
-    _auth: None = Depends(require_node_auth),
+    auth: AuthenticatedNode = Depends(require_node_auth),
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Marks a session as finished or failed and creates RecordingFile record."""
@@ -863,18 +888,14 @@ async def finish_job(
     # chan khi worker_id la None (session vua duoc redispatch ve pending: node
     # cu tra footage that da ghi duoc — nguoi finish dau tien thang) va KHONG
     # chan trang thai terminal vi retained flush can chuyen failed -> finished.
-    if (
-        sess.worker_id
-        and sess.worker_id != req.node_name
-        and sess.status in ("claimed", "recording", "finalizing", "processing")
-    ):
+    if sess.worker_id != auth.node.node_name:
         log.warning(
             "finish_job.ownership_rejected",
             session_id=req.session_id,
             owner=sess.worker_id,
-            reporter=req.node_name,
+            reporter=auth.node.node_name,
         )
-        return {"status": "ignored", "final_status": sess.status}
+        raise HTTPException(status_code=403, detail="Session belongs to another node")
 
     effective_status = req.status
     error_msg = req.error_message
@@ -891,6 +912,7 @@ async def finish_job(
                 segments=req.segment_count,
             )
 
+    previous_status = sess.status
     sess.status = effective_status
     sess.ended_at = now
     sess.error_message = error_msg
@@ -920,6 +942,8 @@ async def finish_job(
             db.add(UserRecording(user_id=uid, recording_file_id=file_rec.id))
 
     await db.commit()
+    log.info("edge_job.status_transition", node_id=str(auth.node.id), session_id=req.session_id,
+             status_before=previous_status, status_after=effective_status, committed=True, at=now.isoformat())
     return {"status": "ok", "final_status": effective_status}
 
 
@@ -927,14 +951,11 @@ async def finish_job(
 @router.post("/claim-export-job", response_model=dict[str, Any])
 async def claim_export_job(
     req: ExportJobClaimRequest,
-    _auth: None = Depends(require_node_auth),
+    auth: AuthenticatedNode = Depends(require_node_auth),
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Allows an Edge Worker Node to claim an in-flight export remuxing job."""
-    res = await db.execute(select(WorkerNode).where(WorkerNode.node_name == req.node_name))
-    node = res.scalar_one_or_none()
-    if node is None:
-        return {"has_job": False, "reason": "node not registered"}
+    node = auth.node
     if node.status in ("paused", "draining", "offline"):
         return {"has_job": False, "reason": f"node is {node.status}"}
 
@@ -942,11 +963,11 @@ async def claim_export_job(
     if not job or not job.playlist_url:
         return {"has_job": False}
 
-    job.worker_id = req.node_name
+    job.worker_id = node.node_name
     job.state = "running"
     job.phase = "remuxing"
     job.updated_at = time.monotonic()
-    log.info("export.claimed_by_node", job_id=job.job_id, node_name=req.node_name)
+    log.info("export.claimed_by_node", job_id=job.job_id, node_id=str(node.id), node_name=node.node_name)
 
     playlist_url = job.playlist_url
     if playlist_url.startswith("/media/"):
@@ -966,10 +987,10 @@ async def claim_export_job(
 @router.post("/report-export-progress", response_model=dict[str, Any])
 async def report_export_progress(
     req: ExportProgressRequest,
-    _auth: None = Depends(require_node_auth),
+    auth: AuthenticatedNode = Depends(require_node_auth),
 ) -> dict[str, Any]:
     job = export_jobs.get(req.job_id)
-    if job:
+    if job and job.worker_id == auth.node.node_name:
         if req.out_time_seconds > 0:
             export_jobs.set_progress(req.job_id, req.out_time_seconds)
         elif req.percent > 0:
@@ -983,12 +1004,15 @@ async def report_export_progress(
 async def upload_export_file(
     job_id: str = Form(...),
     file: UploadFile = File(...),
-    _auth: None = Depends(require_node_auth),
+    auth: AuthenticatedNode = Depends(require_node_auth),
 ) -> dict[str, Any]:
     """Receives completed remuxed MP4 from an Edge Node."""
     job = export_jobs.get(job_id)
-    if not job:
+    if not job or job.worker_id != auth.node.node_name:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+
+    if file.content_type not in ("video/mp4", "application/mp4"):
+        raise HTTPException(status_code=415, detail="Invalid MP4 content type")
 
     tmp_root = tempfile.gettempdir()
     tmp_dir = tempfile.mkdtemp(prefix="sk-export-", dir=tmp_root)
@@ -997,8 +1021,28 @@ async def upload_export_file(
 
     # Ghi file MP4 (co the hang GB) bang IO dong se chan event loop cua API:
     # day xuong thread pool giong nhu upload-segment.
-    with open(out_path, "wb") as fh:
-        await asyncio.to_thread(shutil.copyfileobj, file.file, fh)
+    data = await file.read(1024 * 1024 * 1024 + 1)
+    if len(data) > 1024 * 1024 * 1024 or len(data) < 12 or data[4:8] != b"ftyp":
+        raise HTTPException(status_code=415, detail="Invalid or oversized MP4")
+    written = 0
+    try:
+        with open(out_path, "wb") as fh:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > 1024 * 1024 * 1024:
+                    raise HTTPException(status_code=413, detail="Upload too large")
+                fh.write(chunk)
+    except Exception:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise
+    with open(out_path, "rb") as fh:
+        header = fh.read(12)
+    if written < 12 or header[4:8] != b"ftyp":
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise HTTPException(status_code=415, detail="Invalid MP4 content")
 
     file_size = os.path.getsize(out_path)
     export_jobs.set_done(job_id, out_path, file_size)
@@ -1009,10 +1053,60 @@ async def upload_export_file(
 @router.post("/fail-export-job", response_model=dict[str, Any])
 async def fail_export_job(
     req: ExportFailRequest,
-    _auth: None = Depends(require_node_auth),
+    auth: AuthenticatedNode = Depends(require_node_auth),
 ) -> dict[str, Any]:
-    export_jobs.set_failed(req.job_id, req.error)
+    job = export_jobs.get(req.job_id)
+    if job and job.worker_id == auth.node.node_name:
+        export_jobs.set_failed(req.job_id, req.error)
     return {"status": "ok"}
+
+
+@router.post("/{node_id}/revoke", response_model=dict[str, Any])
+async def revoke_node_tokens(
+    node_id: str,
+    _user: User = Depends(require_role(["admin", "owner"])),
+    db: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    try:
+        node_uuid = uuid.UUID(node_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid node UUID")
+    now = datetime.now(UTC)
+    result = await db.execute(update(EdgeNodeToken).where(
+        EdgeNodeToken.node_id == node_uuid, EdgeNodeToken.revoked_at.is_(None)
+    ).values(revoked_at=now))
+    if not result.rowcount:
+        exists = await db.get(WorkerNode, node_uuid)
+        if exists is None:
+            raise HTTPException(status_code=404, detail="Node not found")
+    await db.commit()
+    log.warning("edge_node.tokens_revoked", node_id=str(node_uuid), revoked_count=result.rowcount)
+    return {"status": "ok", "revoked_count": result.rowcount}
+
+
+@router.post("/{node_id}/rotate-token", response_model=dict[str, Any])
+async def rotate_node_token(
+    node_id: str,
+    _user: User = Depends(require_role(["admin", "owner"])),
+    db: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    try:
+        node_uuid = uuid.UUID(node_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid node UUID")
+    node = await db.get(WorkerNode, node_uuid)
+    if node is None:
+        raise HTTPException(status_code=404, detail="Node not found")
+    now = datetime.now(UTC)
+    await db.execute(update(EdgeNodeToken).where(
+        EdgeNodeToken.node_id == node_uuid, EdgeNodeToken.revoked_at.is_(None)
+    ).values(revoked_at=now))
+    token = secrets.token_urlsafe(48)
+    db.add(EdgeNodeToken(node_id=node_uuid, token_hash=_hash_node_token(token), scopes=_NODE_SCOPES,
+                         expires_at=now + timedelta(days=90)))
+    await db.commit()
+    log.warning("edge_node.token_rotated", node_id=str(node_uuid))
+    return {"worker_token": token, "expires_at": (now + timedelta(days=90)).isoformat()}
 
 
 # Admin Fleet Management Endpoints
@@ -1167,7 +1261,7 @@ async def get_node_detail(
         "MAX_CONCURRENT_SLOTS": node.max_slots,
         "HEARTBEAT_INTERVAL": 10,
         "SCRATCH_DIR": "/tmp/streamkeeper-edge",
-        "EDGE_NODE_AUTH_CONFIGURED": bool(settings.edge_node_auth_secret),
+        "EDGE_NODE_SCOPED_TOKENS": True,
     }
 
     effective_system_info = node.system_info if (node.system_info and isinstance(node.system_info, dict) and len(node.system_info) > 0) else _build_fallback_system_info(node)

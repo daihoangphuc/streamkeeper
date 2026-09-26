@@ -836,13 +836,19 @@ class EdgeWorkerNode:
         try:
             res = await client.post("/api/v1/nodes/register", json=payload)
             if res.status_code == 200:
+                issued = res.json().get("worker_token")
+                if issued:
+                    self.token = issued
+                    # Continue with the one-time node credential; the shared bootstrap
+                    # secret is never used for operational calls after registration.
+                    client.headers["x-node-auth"] = issued
                 log.info("edge_node_registered_success", node_name=self.node_name, master=self.master_url)
                 return True
             if res.status_code == 401:
                 log.error(
                     "edge_node_auth_unauthorized",
                     node_name=self.node_name,
-                    hint="WORKER_AUTH_TOKEN does not match EDGE_NODE_AUTH_SECRET or a valid User API Key on Master",
+                    hint="WORKER_AUTH_TOKEN must be the unexpired token issued specifically for this node",
                 )
             elif res.status_code in (502, 503, 504):
                 log.warning(

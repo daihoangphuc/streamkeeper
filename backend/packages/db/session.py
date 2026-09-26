@@ -78,6 +78,9 @@ async def ensure_schema_compatibility() -> None:
             if "worker_nodes" not in tables:
                 from packages.db.models import WorkerNode
                 WorkerNode.__table__.create(sync_conn, checkfirst=True)
+            from packages.db.models import EdgeNodeToken
+            if "edge_node_tokens" not in tables:
+                EdgeNodeToken.__table__.create(sync_conn, checkfirst=True)
             if "user_targets" in tables:
                 cols = [c["name"] for c in inspector.get_columns("user_targets")]
                 if "status" not in cols:

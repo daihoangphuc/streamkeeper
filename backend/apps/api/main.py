@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from apps.api.middleware import ContextMiddleware, RateLimitMiddleware
+from apps.api.middleware import ContextMiddleware, NodeUploadLimitMiddleware, RateLimitMiddleware
 from apps.api.routers import (
     audit,
     discovery,
@@ -14,6 +14,7 @@ from apps.api.routers import (
     health,
     media,
     nodes,
+    overview,
     organizations,
     platforms,
     proxies,
@@ -99,6 +100,7 @@ app = FastAPI(
 )
 app.add_middleware(RateLimitMiddleware)
 app.add_middleware(ContextMiddleware)
+app.add_middleware(NodeUploadLimitMiddleware)
 app.include_router(health.router)
 app.include_router(platforms.router)
 app.include_router(discovery.router)
@@ -111,8 +113,8 @@ app.include_router(media.router, prefix="/api/v1")
 app.include_router(media.router, prefix="/api")
 app.include_router(events.router)
 app.include_router(nodes.router)
+app.include_router(overview.router)
 app.include_router(proxies.router)
 app.include_router(users.router)
 app.include_router(audit.router)
 app.include_router(organizations.router)
-

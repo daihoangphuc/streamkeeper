@@ -154,13 +154,21 @@ async def _record_selected_quality(session_id, rendition) -> None:
 
 
 async def _set_status(session_id, status: str, ended: bool = False) -> None:
+    previous = None
     async with session_scope() as session:
+        previous_row = (await session.execute(select(
+            RecordingSession.status, RecordingSession.worker_id
+        ).where(RecordingSession.id == session_id))).one_or_none()
+        previous = previous_row.status if previous_row else None
+        node_id = previous_row.worker_id if previous_row else None
         values = {"status": status, "heartbeat_at": _now()}
         if ended:
             values["ended_at"] = _now()
         await session.execute(
             update(RecordingSession).where(RecordingSession.id == session_id).values(**values)
         )
+    log.info("recording.status_transition", session_id=str(session_id), node_id=node_id,
+             status_before=previous, status_after=status, committed=True, at=_now().isoformat())
 
 
 async def _fail_session(session_id, message: str) -> None:
@@ -917,4 +925,3 @@ async def run() -> None:
 
 if __name__ == "__main__":
     asyncio.run(run())
-

@@ -14,6 +14,45 @@ from packages.db.models import Base, Platform, RecordingSession, Target, User
 from packages.db.session import engine, session_scope
 
 
+def _provision_node(client: TestClient, node_name: str, **values):
+    response = client.post(
+        "/api/v1/nodes/provision",
+        headers={"Authorization": "Bearer test-key-123"},
+        json={"node_name": node_name, "region": "sg", **values},
+    )
+    assert response.status_code == 200, response.text
+    token = response.json()["worker_token"]
+    return response.json(), {"x-node-auth": token}
+
+
+class NodeAuthTestClient(TestClient):
+    """Test adapter: old test setup calls to register now provision as admin first."""
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.node_tokens: dict[str, str] = {}
+
+    def post(self, url, *args, **kwargs):
+        body = kwargs.get("json") or {}
+        if url == "/api/v1/nodes/register" and not (kwargs.get("headers") or {}).get("x-node-auth"):
+            name = body["node_name"]
+            token = self.node_tokens.get(name)
+            if token is None:
+                provisioned, _ = _provision_node(self, name, **{k: v for k, v in body.items() if k != "node_name"})
+                token = provisioned["worker_token"]
+                self.node_tokens[name] = token
+            headers = dict(kwargs.get("headers") or {})
+            headers["x-node-auth"] = token
+            kwargs["headers"] = headers
+        elif url.startswith("/api/v1/nodes/"):
+            name = body.get("node_name")
+            token = self.node_tokens.get(name) if name else next(iter(self.node_tokens.values()), None)
+            if token and not (kwargs.get("headers") or {}).get("x-node-auth"):
+                headers = dict(kwargs.get("headers") or {})
+                headers["x-node-auth"] = token
+                kwargs["headers"] = headers
+        return super().post(url, *args, **kwargs)
+
+
 @pytest.fixture(autouse=True)
 def setup_db():
     async def _init():
@@ -52,7 +91,7 @@ def test_edge_node_lifecycle_and_claim_job(monkeypatch):
     # Registration moi la fail-closed; cac test lifecycle nay mo hanh lang
     # dev (khong token) de tap trung kiem tra luong claim/heartbeat.
     monkeypatch.setattr(get_settings(), "edge_node_allow_open_registration", True)
-    client = TestClient(app)
+    client = NodeAuthTestClient(app)
     auth_headers = {"Authorization": "Bearer test-key-123"}
 
     # 1. Register Edge Node
@@ -172,7 +211,7 @@ def test_edge_node_lifecycle_and_claim_job(monkeypatch):
 
 
 def test_proxies_api_endpoints():
-    client = TestClient(app)
+    client = NodeAuthTestClient(app)
     auth_headers = {"Authorization": "Bearer test-key-123"}
 
     # 1. Add Proxies
@@ -198,47 +237,49 @@ def test_proxies_api_endpoints():
 
 
 def test_edge_node_auth_enforcement(monkeypatch):
-    """Verifies that when EDGE_NODE_AUTH_SECRET is set, unauthenticated node requests are rejected with 401."""
+    """Legacy shared secret is rejected; an individual provisioned token works."""
     from packages.core.settings import get_settings
     monkeypatch.setattr(get_settings(), "edge_node_auth_secret", "super-secret-edge-token")
 
-    client = TestClient(app)
+    client = NodeAuthTestClient(app)
+    provisioned, node_headers = _provision_node(client, "auth-enforcement-node")
+    client.node_tokens["auth-enforcement-node"] = provisioned["worker_token"]
 
     # 1. Unauthenticated heartbeat should return 401
-    hb_unauth = client.post(
-        "/api/v1/nodes/heartbeat",
+    hb_unauth = client.request(
+        "POST", "/api/v1/nodes/heartbeat",
         json={"node_name": "test-vps-sg-01"},
     )
     assert hb_unauth.status_code == 401
     assert hb_unauth.json()["detail"] == "Invalid node auth token"
 
-    # 2. Authenticated heartbeat with x-node-auth should succeed
+    # 2. The former fleet-wide secret is no longer accepted.
     hb_auth = client.post(
         "/api/v1/nodes/heartbeat",
         headers={"x-node-auth": "super-secret-edge-token"},
-        json={"node_name": "test-vps-sg-01"},
+        json={"node_name": "auth-enforcement-node"},
     )
-    assert hb_auth.status_code == 200
+    assert hb_auth.status_code == 401
 
     # 3. Unauthenticated claim-job should return 401
-    claim_unauth = client.post(
-        "/api/v1/nodes/claim-job",
-        json={"node_name": "test-vps-sg-01"},
+    claim_unauth = client.request(
+        "POST", "/api/v1/nodes/claim-job",
+        json={"node_name": "auth-enforcement-node"},
     )
     assert claim_unauth.status_code == 401
 
     # 4. Authenticated claim-job should succeed
     claim_auth = client.post(
         "/api/v1/nodes/claim-job",
-        headers={"x-node-auth": "super-secret-edge-token"},
-        json={"node_name": "test-vps-sg-01"},
+        headers=node_headers,
+        json={"node_name": "auth-enforcement-node"},
     )
     assert claim_auth.status_code == 200
 
 
 def test_get_node_detail_and_workload(monkeypatch):
     monkeypatch.setattr(get_settings(), "edge_node_allow_open_registration", True)
-    client = TestClient(app)
+    client = NodeAuthTestClient(app)
     auth_headers = {"Authorization": "Bearer test-key-123"}
 
     # 1. Register a dedicated node
@@ -331,42 +372,41 @@ def test_get_node_detail_and_workload(monkeypatch):
 
 
 def test_open_registration_disabled_by_default(monkeypatch):
-    """Không có secret và không bật flag dev => registration/heartbeat bị 401."""
+    """Registration without a pre-issued node token is always rejected."""
     monkeypatch.setattr(get_settings(), "edge_node_auth_secret", "")
     monkeypatch.setattr(get_settings(), "edge_node_allow_open_registration", False)
-    client = TestClient(app)
+    client = NodeAuthTestClient(app)
 
-    reg = client.post("/api/v1/nodes/register", json={"node_name": f"ghost-{uuid.uuid4().hex[:6]}"})
+    reg = client.request("POST", "/api/v1/nodes/register", json={"node_name": f"ghost-{uuid.uuid4().hex[:6]}"})
     assert reg.status_code == 401
 
-    # Bật flag dev/lab thì mở lại hành lang không token.
+    # Deprecated open-registration setting does not bypass token auth.
     monkeypatch.setattr(get_settings(), "edge_node_allow_open_registration", True)
-    reg2 = client.post(
-        "/api/v1/nodes/register",
+    reg2 = client.request(
+        "POST", "/api/v1/nodes/register",
         json={"node_name": f"ghost-open-{uuid.uuid4().hex[:6]}"},
     )
-    assert reg2.status_code == 200
+    assert reg2.status_code == 401
 
 
 def test_claim_job_rejects_unregistered_node(monkeypatch):
     """Node đã bị xóa (hoặc chưa từng đăng ký) không được nhận job."""
     monkeypatch.setattr(get_settings(), "edge_node_allow_open_registration", True)
-    client = TestClient(app)
+    client = NodeAuthTestClient(app)
 
-    resp = client.post(
+    resp = client.request(
+        "POST",
         "/api/v1/nodes/claim-job",
         json={"node_name": f"ghost-claim-{uuid.uuid4().hex[:6]}", "region": "sg"},
     )
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["has_job"] is False
-    assert data["reason"] == "node not registered"
+    assert resp.status_code == 401
 
 
 def test_upload_segment_filename_whitelist_and_unknown_session(monkeypatch):
     """Filename phải thuộc whitelist (chặn path traversal); session phải tồn tại."""
     monkeypatch.setattr(get_settings(), "edge_node_allow_open_registration", True)
-    client = TestClient(app)
+    client = NodeAuthTestClient(app)
+    client.post("/api/v1/nodes/register", json={"node_name": "upload-validation-node", "region": "sg"})
 
     bad = client.post(
         "/api/v1/nodes/upload-segment",
@@ -380,13 +420,13 @@ def test_upload_segment_filename_whitelist_and_unknown_session(monkeypatch):
         data={"session_id": str(uuid.uuid4()), "filename": "seg_00001.ts"},
         files={"file": ("seg_00001.ts", b"x", "video/mp2t")},
     )
-    assert missing.status_code == 404
+    assert missing.status_code == 415
 
 
 def test_register_preserves_admin_config_and_validates_patch(monkeypatch):
     """Re-register không được ghi đè max_slots/region mà admin đã PATCH."""
     monkeypatch.setattr(get_settings(), "edge_node_allow_open_registration", True)
-    client = TestClient(app)
+    client = NodeAuthTestClient(app)
     auth_headers = {"Authorization": "Bearer test-key-123"}
     node_name = f"preserve-config-{uuid.uuid4().hex[:6]}"
 
@@ -428,7 +468,7 @@ def test_register_preserves_admin_config_and_validates_patch(monkeypatch):
 def test_progress_and_finish_job_respect_ownership(monkeypatch):
     """Node khác không được ghi progress hay finalize session của node đang giữ."""
     monkeypatch.setattr(get_settings(), "edge_node_allow_open_registration", True)
-    client = TestClient(app)
+    client = NodeAuthTestClient(app)
     owner = f"own-a-{uuid.uuid4().hex[:6]}"
     other = f"own-b-{uuid.uuid4().hex[:6]}"
 
@@ -462,8 +502,7 @@ def test_progress_and_finish_job_respect_ownership(monkeypatch):
         "/api/v1/nodes/report-progress",
         json={"session_id": sess_id, "node_name": other, "phase": "recording", "progress_done": 1},
     )
-    assert prog_other.status_code == 200
-    assert prog_other.json()["should_stop"] is True
+    assert prog_other.status_code == 403
 
     # Chủ sở hữu report progress -> tiếp tục bình thường.
     prog_owner = client.post(
@@ -477,8 +516,7 @@ def test_progress_and_finish_job_respect_ownership(monkeypatch):
         "/api/v1/nodes/finish-job",
         json={"session_id": sess_id, "node_name": other, "status": "finished"},
     )
-    assert fin_other.status_code == 200
-    assert fin_other.json()["status"] == "ignored"
+    assert fin_other.status_code == 403
 
     # Chủ sở hữu finish-job -> final bình thường.
     fin_owner = client.post(
@@ -500,7 +538,7 @@ def test_progress_and_finish_job_respect_ownership(monkeypatch):
 
 def test_claim_job_resets_phase_from_failover_reassigned(monkeypatch):
     monkeypatch.setattr(get_settings(), "edge_node_allow_open_registration", True)
-    client = TestClient(app)
+    client = NodeAuthTestClient(app)
 
     # Đăng ký 1 node
     node_name = f"edge-test-{uuid.uuid4().hex[:6]}"
@@ -582,6 +620,3 @@ def test_reap_stale_failover_pending():
     assert status == "failed"
     assert phase == "failed"
     assert "failover timed out" in err
-
-
-

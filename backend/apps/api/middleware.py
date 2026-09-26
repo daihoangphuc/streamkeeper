@@ -168,3 +168,34 @@ class RateLimitMiddleware:
 
         history.append(now)
         await self.app(scope, receive, send)
+
+
+class NodeUploadLimitMiddleware:
+    """Reject oversized declared node uploads before multipart parsing/spooling."""
+
+    _LIMITS = {
+        "/api/v1/nodes/upload-segment": 65 * 1024 * 1024,
+        "/api/v1/nodes/upload-export-file": 1025 * 1024 * 1024,
+        "/api/v1/nodes/upload-manifest": 3 * 1024 * 1024,
+    }
+
+    def __init__(self, app) -> None:  # noqa: ANN001
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:  # noqa: ANN001
+        if scope["type"] == "http" and scope.get("path") in self._LIMITS:
+            headers = {k.lower(): v for k, v in scope.get("headers", [])}
+            raw_length = headers.get(b"content-length")
+            if raw_length:
+                try:
+                    too_large = int(raw_length) > self._LIMITS[scope["path"]]
+                except ValueError:
+                    too_large = True
+                if too_large:
+                    body = b'{"detail":"Upload too large"}'
+                    await send({"type": "http.response.start", "status": 413,
+                                "headers": [(b"content-type", b"application/json"),
+                                            (b"content-length", str(len(body)).encode())]})
+                    await send({"type": "http.response.body", "body": body})
+                    return
+        await self.app(scope, receive, send)
