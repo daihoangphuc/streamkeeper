@@ -10,7 +10,7 @@ to a Telegram bot (chunked, deduplicated) or local disk. English/Vietnamese UI.
 streamkeeper/
 ├── backend/     # FastAPI API + poller + recorder/postprocess workers (Python 3.13)
 ├── frontend/    # React 19 + Vite SPA dashboard (TanStack Router/Query)
-├── docker/      # docker-compose (postgres + sqlite variants), Dockerfiles, Caddy
+├── docker/      # SQLite Compose stack, Dockerfiles, Caddy
 └── scripts/     # DevOps & benchmark scripts (healthcheck.sh, measure.sh)
 ```
 
@@ -152,7 +152,7 @@ StreamKeeper sử dụng GitHub Actions kết hợp GitHub Container Registry (G
    Image được gắn tag `:latest` và `:<sha>`, sau đó push lên GHCR.
 2. **Deploy ở VPS (SCP + SSH)**: Workflow tự động copy 2 file compose (`docker/docker-compose.sqlite.yml` và `docker/docker-compose.sqlite.prod.yml`) lên VPS bằng `appleboy/scp-action` (không cần `git clone` toàn bộ repo trên VPS). Sau đó VPS kéo (pull) image pre-built từ GHCR và khởi chạy bằng Docker Compose overlay.
 3. **Không tốn tài nguyên VPS**: VPS **KHÔNG** cần repository code, **KHÔNG** chạy bất kỳ câu lệnh `docker build` hay biên dịch mã nguồn nào, giúp tiết kiệm 100% CPU và RAM khi deploy.
-4. **An toàn dữ liệu**: Các volume dữ liệu (`sqlite_data`, `tg_cache`, `./media`, `scratch`, `caddy_data`) tuyệt đối không bị đụng tới hay xóa trong quá trình redeploy.
+4. **An toàn dữ liệu**: Deploy không xóa hoặc ghi đè nội dung trong `sqlite_data`, `tg_bot_api_data`, `tg_cache`, `scratch` hoặc `./media`. Trước khi migrate, bootstrap chỉ cập nhật owner metadata của `sqlite_data`, `scratch` và `tg_cache` để API/worker chạy bằng UID 10001 có thể ghi dữ liệu.
 
 ### Danh sách GitHub Secrets cần thiết
 
