@@ -66,7 +66,7 @@ Phase 1 findings and implementation record. Code changes were applied locally in
 
 ## Kết quả kiểm tra hiện trạng
 
-- Backend sau thay đổi: `uv run --locked --no-sync pytest -q` — **318 passed**, 3 warnings (Starlette TestClient deprecation, coroutine warning trong `test_discovery_speed.py`, và pytest cache không ghi được do quyền filesystem). Không có test fail/skip.
+- Backend sau thay đổi: `uv run --locked --no-sync pytest -q -p no:cacheprovider` — **320 passed**, 1 warning còn lại là Starlette TestClient/httpx deprecation. Không có test fail/skip; mock `AsyncClient` đã được chỉnh để loại coroutine warning.
 - Frontend: `npm run lint` — 0 errors, 5 warnings; 2 warnings ở `node-detail-modal.tsx` (Fast Refresh export và dependency `node` trong `useEffect`), 3 warnings Fast Refresh trong `auth0.tsx`. `npm run typecheck` — pass.
 - `uv run --extra dev pytest -q` không dùng được vì uv cố truy cập PyPI trong môi trường network bị chặn; chạy test trực tiếp bằng virtualenv có sẵn thành công như trên.
 - `docker compose config -q` thành công với overlay SQLite và production, dùng biến môi trường giả lập. Không chạy được `scripts/measure.sh` hoặc `scripts/healthcheck.sh`: Docker Engine pipe không khả dụng trên máy local, và production SSH/deploy bị cấm trong yêu cầu. Vì vậy không có benchmark before/after.
