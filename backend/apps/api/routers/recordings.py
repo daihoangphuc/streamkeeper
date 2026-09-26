@@ -963,7 +963,13 @@ async def storyboard_vtt(
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=500, detail=f"cannot load manifest: {exc}")
+        log.error(
+            "recording.manifest_load_failed",
+            recording_id=str(recording_id),
+            storage_key=row.storage_key,
+            error=str(exc),
+        )
+        raise HTTPException(status_code=500, detail="Unable to load recording manifest") from None
 
     import re as _re
 
@@ -1098,5 +1104,4 @@ async def cleanup_empty_recordings(
     await session.commit()
     log.info("recordings.empty_cleaned", deleted_files=len(file_ids), updated_sessions=len(sess_ids))
     return {"status": "ok", "deleted_files": len(file_ids), "updated_sessions": len(sess_ids)}
-
 

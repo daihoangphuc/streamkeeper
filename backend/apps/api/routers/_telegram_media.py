@@ -734,7 +734,8 @@ async def _load_manifest_body(store: TelegramStorage, key: str, settings: Settin
                 await asyncio.to_thread(os.remove, partial_path)
             except Exception:  # noqa: BLE001
                 pass
-        raise HTTPException(status_code=500, detail=f"Failed to fetch manifest from Telegram: {e}") from e
+        log.error("telegram.manifest_fetch_failed", key=key, error=str(e))
+        raise HTTPException(status_code=500, detail="Unable to load media manifest") from None
 
 
 async def segment_index_for_time(
@@ -856,7 +857,8 @@ async def serve_media_telegram(
     try:
         file_path = await get_or_refresh_file_path(obj, store.client, settings)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to resolve Telegram file path: {e}")
+        log.error("telegram.file_path_resolve_failed", key=key, error=str(e))
+        raise HTTPException(status_code=500, detail="Unable to resolve media file") from None
 
     # Neu file co san tren local disk (tu volume telegram-bot-api), phuc vu truc tiep
     if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path):

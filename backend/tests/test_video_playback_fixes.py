@@ -134,6 +134,41 @@ async def test_serve_media_telegram_cold_segment_without_range_still_streams():
 
 
 @pytest.mark.asyncio
+async def test_media_error_response_does_not_echo_telegram_bot_token(monkeypatch):
+    from fastapi import HTTPException
+
+    from apps.api.routers import _telegram_media as module
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        store = TelegramStorage(_settings(tmpdir))
+        await _seed_object(
+            storage_key="twitch/foo/sess1/seg_00000.ts",
+            file_id="tg_file_id_0",
+            state="uploaded",
+            size_bytes=20,
+            content_type="video/mp2t",
+        )
+
+        async def fail_with_sensitive_url(*_args, **_kwargs):
+            raise RuntimeError("request to https://api.telegram.org/bot123456:ABC-DEF/getFile failed")
+
+        monkeypatch.setattr(module, "get_or_refresh_file_path", fail_with_sensitive_url)
+        with pytest.raises(HTTPException) as exc_info:
+            await serve_media_telegram(
+                store, "twitch/foo/sess1/seg_00000.ts", "1", "sig", dl=0, p=1
+            )
+
+        assert exc_info.value.detail == "Unable to resolve media file"
+        assert "123456:ABC-DEF" not in exc_info.value.detail
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
 async def test_segment_index_for_time_accumulates_extinf():
     """time_seconds -> segment index via real #EXTINF durations, not a fixed guess."""
     with tempfile.TemporaryDirectory() as tmpdir:
