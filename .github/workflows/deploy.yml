@@ -24,7 +24,7 @@ env:
 
 jobs:
   # ────────────────────────────────────────────────────────────────
-  # QUALITY GATE — lint + typecheck + test + frontend production build.
+  # QUALITY GATE — lint + typecheck + tests + dependency audits.
   # Skipped hoàn toàn khi chạy rollback-only (rollback_tag được nhập).
   # Quality, dependency audit and image scan must pass before deploy.
   # ────────────────────────────────────────────────────────────────
@@ -62,7 +62,7 @@ jobs:
           uvx --python 3.13 pip-audit --strict --requirement /tmp/backend-requirements.txt
 
   frontend_quality:
-    name: Frontend quality (audit, lint, typecheck, build)
+    name: Frontend quality (audit, lint, typecheck)
     if: github.event_name == 'push' || github.event.inputs.rollback_tag == ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -93,12 +93,9 @@ jobs:
         working-directory: frontend
         run: npm run typecheck
 
-      - name: Frontend production build
-        working-directory: frontend
-        run: npm run build
-
   # ────────────────────────────────────────────────────────────────
-  # BUILD — song song qua matrix, cache layer bằng GHA cache, tag SHA + latest
+  # BUILD — production frontend build runs inside the Caddy image build;
+  # both images build in parallel with cached layers, tagged SHA + latest.
   # ────────────────────────────────────────────────────────────────
   build:
     name: Build & push (${{ matrix.component }})
