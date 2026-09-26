@@ -9,7 +9,7 @@ import random
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import case, exists, or_, select, update
+from sqlalchemy import case, exists, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from packages.adapters.base import AdapterError, ResolvedTarget
@@ -36,15 +36,15 @@ def _as_utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
-def _is_due(target: Target, now: datetime) -> bool:
+def _is_due(target: Target, now: datetime, interval_seconds: int | None = None) -> bool:
     return target.last_checked_at is None or (
         now - _as_utc(target.last_checked_at)
-    ).total_seconds() >= _poll_interval_seconds(target)
+    ).total_seconds() >= _poll_interval_seconds(target, interval_seconds)
 
 
-def _poll_interval_seconds(target: Target) -> int:
+def _poll_interval_seconds(target: Target, interval_seconds: int | None = None) -> int:
     """Back off per target after adapter failures, capped at five minutes."""
-    base = max(1, int(target.check_interval_seconds))
+    base = max(1, int(interval_seconds or target.check_interval_seconds))
     failures = max(0, int(getattr(target, "consecutive_failures", 0) or 0))
     if failures == 0:
         return base
@@ -166,6 +166,20 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
                 )
             ).scalars().all()
         )
+        # check_interval_seconds is stored on UserTarget. A target can be
+        # shared across users, so use the shortest requested interval while
+        # polling once for everyone. Aggregate in one query instead of doing
+        # a per-target lookup in the cycle.
+        user_intervals = dict(
+            (
+                await session.execute(
+                    select(
+                        UserTarget.target_id,
+                        func.min(UserTarget.check_interval_seconds),
+                    ).group_by(UserTarget.target_id)
+                )
+            ).all()
+        )
         # Tu dong giai phong phien stale (khong co heartbeat > 60s) truoc khi doc active_ids:
         # Neu mot worker (master hoac edge) bi killed ma khong bao cao finish, phien se bi ket
         # o 'claimed' hoac 'recording' khien poller tu choi ghi tiep du streamer van dang live.
@@ -248,9 +262,10 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
         # Jitter phai nam NGOAI semaphore. Truoc day no o ben trong, nghia la
         # mot slot concurrency bi giu suot thoi gian ngu ma khong lam gi ca --
         # voi poller_max_concurrency=3 thi trung binh ~25% nang luc bi dot bo.
-        await asyncio.sleep(random.uniform(0, _poll_jitter_seconds(
-            _poll_interval_seconds(target)
-        )))  # spread requests and avoid a synchronized burst
+        interval = user_intervals.get(target.id, target.check_interval_seconds)
+        await asyncio.sleep(
+            random.uniform(0, _poll_jitter_seconds(_poll_interval_seconds(target, interval)))
+        )  # spread requests and avoid a synchronized burst
         async with sem:
             platform_code = target.platform.code
             adapter = registry.get(platform_code)
@@ -288,7 +303,10 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
             ):
                 to_open.append((target.id, status.room_id))
 
-    due = [t for t in targets if _is_due(t, now)]
+    due = [
+        t for t in targets
+        if _is_due(t, now, user_intervals.get(t.id, t.check_interval_seconds))
+    ]
     await asyncio.gather(*(handle(t) for t in due))
     # Mot transaction cho ca chu ky thay vi mot transaction moi target.
     await _flush_checks(checks)

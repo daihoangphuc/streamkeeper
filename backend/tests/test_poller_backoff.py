@@ -28,6 +28,13 @@ def test_failed_target_is_not_due_until_its_backoff_window_expires():
     assert _is_due(target, checked_at + timedelta(seconds=241)) is True
 
 
+def test_user_requested_interval_overrides_legacy_target_default():
+    checked_at = datetime.now(UTC) - timedelta(seconds=20)
+    target = _target(interval=60, last_checked_at=checked_at)
+
+    assert _is_due(target, datetime.now(UTC), interval_seconds=15) is True
+
+
 def test_poll_jitter_is_bounded_and_scales_with_interval():
     assert _poll_jitter_seconds(5) == 0.5
     assert _poll_jitter_seconds(60) == 5.0
