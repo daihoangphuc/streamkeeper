@@ -351,12 +351,12 @@ jobs:
 
               # Start and wait for the API before starting its dependents. Use
               # --no-deps because bootstrap has already completed explicitly.
-              if ! $COMPOSE up -d --no-build --no-deps --wait --wait-timeout 120 api; then
+              if ! $COMPOSE up -d --no-build --no-deps --wait --wait-timeout 300 api; then
                 echo "ERROR: API failed to start or become healthy."
                 return 1
               fi
 
-              if ! $COMPOSE up -d --no-build --no-deps --remove-orphans --wait --wait-timeout 120 worker telegram-bot-api caddy; then
+              if ! $COMPOSE up -d --no-build --no-deps --remove-orphans --wait --wait-timeout 300 worker telegram-bot-api caddy; then
                 echo "ERROR: remaining compose services failed to start or become healthy."
                 return 1
               fi
@@ -396,7 +396,13 @@ jobs:
                 sed -i '/^IMAGE_TAG=/d' docker/.env
                 echo "IMAGE_TAG=${PREV_TAG}" >> docker/.env
                 $COMPOSE pull
-                $COMPOSE up -d --no-build --remove-orphans --wait --wait-timeout 120 || true
+                # Restore the API first without activating its one-shot
+                # sqlite-bootstrap dependency, then restore the dependents.
+                if $COMPOSE up -d --no-build --no-deps --wait --wait-timeout 300 api; then
+                  $COMPOSE up -d --no-build --no-deps --remove-orphans --wait --wait-timeout 300 worker telegram-bot-api caddy || true
+                else
+                  echo "ERROR: API did not become healthy after rollback."
+                fi
               else
                 echo "No previous known-good tag available — nothing to roll back to."
               fi

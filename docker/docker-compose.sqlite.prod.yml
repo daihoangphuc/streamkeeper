@@ -15,7 +15,9 @@ services:
       interval: 10s
       timeout: 5s
       retries: 6
-      start_period: 20s
+      # SQLite startup checks can wait on writes from the still-running worker
+      # during deploy. Give the API enough time to finish its schema guard.
+      start_period: 180s
 
   worker:
     build: !reset null
