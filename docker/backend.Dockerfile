@@ -18,19 +18,19 @@ RUN uv venv /opt/venv
 ENV VIRTUAL_ENV=/opt/venv \
     PATH="/opt/venv/bin:$PATH"
 
-# Copy pyproject.toml first and create stub packages to cache third-party dependencies installation
-COPY backend/pyproject.toml ./
-RUN mkdir -p apps packages locales && \
-    touch apps/__init__.py packages/__init__.py
+# Copy project metadata and lockfile first so dependency layers are reproducible
+# and remain cached while application source changes.
+COPY backend/pyproject.toml backend/uv.lock ./
 
-# Install dependencies using uv with BuildKit cache
+# Install only locked production dependencies into the runtime venv. The app
+# source is imported from WORKDIR, so the project wheel/build backend is not
+# needed in the runtime environment.
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv pip install --no-cache .
+    uv sync --locked --no-dev --no-install-project
 
-# Copy backend source code and install it without reinstalling dependencies
+# Copy application source after installing locked third-party dependencies.
 COPY backend/ ./
-RUN --mount=type=cache,target=/root/.cache/uv \
-    uv pip install --no-deps --no-cache .
 
 # Precompile bytecode to optimize container startup time
 RUN python -m compileall -b /opt/venv /app
@@ -51,6 +51,11 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 
+RUN addgroup --system --gid 10001 streamkeeper \
+    && adduser --system --uid 10001 --ingroup streamkeeper --no-create-home streamkeeper \
+    && mkdir -p /data/streamkeeper /data/media /data/tmp /data/tg-cache \
+    && chown -R 10001:10001 /data/streamkeeper /data/media /data/tmp /data/tg-cache
+
 COPY --from=builder /usr/local/bin/ffmpeg /usr/local/bin/ffprobe /usr/local/bin/
 
 COPY --from=builder /opt/venv /opt/venv
@@ -58,9 +63,9 @@ COPY --from=builder /opt/venv /opt/venv
 WORKDIR /app
 COPY backend/ ./
 
+USER 10001:10001
+
 EXPOSE 8000
 
 # Default entrypoint is the API; compose overrides `command` per service.
 CMD ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-server-header"]
-
-

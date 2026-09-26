@@ -27,11 +27,7 @@ jobs:
   # QUALITY GATE — lint + typecheck + test, chạy SONG SONG với build để không
   # làm tăng tổng thời gian pipeline; deploy bị chặn nếu gate fail.
   # Skipped hoàn toàn khi chạy rollback-only (rollback_tag được nhập).
-  # Đã verify trên codebase hiện tại: ruff ✔, eslint (0 errors) ✔, tsc ✔, 307/307 test ✔
-  # QUALITY GATE — lint + typecheck, chạy SONG SONG với build để không
-  # làm tăng tổng thời gian pipeline; deploy bị chặn nếu gate fail.
-  # Skipped hoàn toàn khi chạy rollback-only (rollback_tag được nhập).
-  # Đã verify trên codebase hiện tại: ruff ✔, eslint (0 errors) ✔, tsc ✔.
+  # Quality, dependency audit and image scan must pass before deploy.
   # ────────────────────────────────────────────────────────────────
   quality:
     name: Quality gate (lint, typecheck, tests)
@@ -52,11 +48,19 @@ jobs:
 
       - name: Pytest (backend)
         working-directory: backend
-        # 307 test, ~35s, KHÔNG cần Docker/ffmpeg (đã verify chạy sạch).
+        # Network-free tests; không cần Docker/ffmpeg.
         # `--extra dev`: pytest/pytest-asyncio nằm trong
         # [project.optional-dependencies] (không phải [dependency-groups]).
         # uv tự dựng .venv riêng trong runner CI, không đụng .venv local.
-        run: uv run --extra dev pytest -q
+        run: |
+          uv sync --locked --extra dev --no-install-project
+          uv run --locked --no-sync pytest -q
+
+      - name: Backend dependency audit
+        working-directory: backend
+        run: |
+          uv export --locked --no-dev --no-emit-project --format requirements-txt --output-file /tmp/backend-requirements.txt
+          uvx --python 3.13 pip-audit --strict --requirement /tmp/backend-requirements.txt
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -68,6 +72,10 @@ jobs:
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci --no-audit --no-fund
+
+      - name: Frontend dependency audit
+        working-directory: frontend
+        run: npm audit --audit-level=high
 
       - name: ESLint (frontend)
         working-directory: frontend
@@ -143,9 +151,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.component }}
 
   # ────────────────────────────────────────────────────────────────
-  # SECURITY SCAN — Trivy quét 2 image vừa build. Chạy song song, KHÔNG
-  # chặn deploy (deploy không `needs` job này). Khi muốn nâng cấp thành
-  # gate cứng: đặt exit-code: "1" và thêm scan vào needs của deploy.
+  # SECURITY SCAN — Trivy quét 2 image vừa build; High/Critical block deploy.
   # ────────────────────────────────────────────────────────────────
   scan:
     name: Trivy scan (${{ matrix.component }})
@@ -175,14 +181,14 @@ jobs:
           REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
           echo "ref=${{ env.REGISTRY }}/${REPO_LOWER}/${{ matrix.image_name }}:${{ github.sha }}" >> "$GITHUB_OUTPUT"
 
-      - name: Trivy image scan (report only, không fail pipeline)
+      - name: Trivy image scan
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ steps.img.outputs.ref }}
           format: table
           severity: CRITICAL,HIGH
           ignore-unfixed: true
-          exit-code: "0"
+          exit-code: "1"
 
 
   # ────────────────────────────────────────────────────────────────
@@ -191,10 +197,10 @@ jobs:
   # ────────────────────────────────────────────────────────────────
   deploy:
     name: Deploy to VPS
-    needs: [build, quality]
+    needs: [build, quality, scan]
     # Chạy sau khi build+quality success HOẶC khi cả hai bị skip có chủ đích
     # (rollback-only run). Không bao giờ chạy nếu build/quality thực sự fail.
-    if: always() && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.quality.result == 'success' || needs.quality.result == 'skipped')
+    if: always() && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.quality.result == 'success' || needs.quality.result == 'skipped') && (needs.scan.result == 'success' || needs.scan.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     # GitHub Environment: vào Settings > Environments > production để bật
@@ -317,6 +323,13 @@ jobs:
               # suppresses errexit inside the function. Check critical deploy
               # steps explicitly so a failed migration cannot be reported as
               # a healthy deploy merely because the old API still answers.
+              # Migrate existing mutable volumes to the backend's unprivileged
+              # UID before running Alembic or starting the new API/worker image.
+              if ! $COMPOSE run --rm --no-deps --user 0:0 api python -m apps.bootstrap prepare-runtime-permissions; then
+                echo "ERROR: writable data volume permissions could not be prepared."
+                return 1
+              fi
+
               if ! $COMPOSE run --rm api alembic upgrade head; then
                 echo "ERROR: database migration failed; aborting deployment."
                 return 1

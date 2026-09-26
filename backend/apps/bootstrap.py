@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 from pathlib import Path
 
 import sqlalchemy
@@ -17,6 +18,8 @@ from sqlalchemy import select
 from apps.api.auth import generate_api_key, hash_api_key
 from packages.db.models import Base, Platform, User
 from packages.db.session import engine, session_scope
+
+RUNTIME_DATA_ROOTS = ("/data/streamkeeper", "/data/tmp", "/data/tg-cache")
 
 
 def _alembic_head_revision() -> str:
@@ -64,6 +67,28 @@ async def bootstrap_sqlite() -> None:
         if existing is None:
             session.add(Platform(code="tiktok", display_name="TikTok",
                                  adapter_class="packages.adapters.tiktok.adapter.TikTokAdapter"))
+
+
+def prepare_runtime_permissions() -> None:
+    """Give the unprivileged app user ownership of its writable data volumes.
+
+    Compose runs this once from the root-only sqlite-bootstrap service before
+    starting the API/worker. Only application-owned mutable data is included;
+    the Telegram archive volume is read-only to StreamKeeper and is not walked.
+    """
+    if os.name != "posix" or os.geteuid() != 0:
+        raise RuntimeError("runtime volume permissions must be prepared by root on Linux")
+
+    uid = gid = 10001
+    for root in RUNTIME_DATA_ROOTS:
+        if not os.path.isdir(root):
+            os.makedirs(root, exist_ok=True)
+        for current, dirs, files in os.walk(root, followlinks=False):
+            for name in (*dirs, *files):
+                path = os.path.join(current, name)
+                if not os.path.islink(path):
+                    os.chown(path, uid, gid, follow_symlinks=False)
+            os.chown(current, uid, gid, follow_symlinks=False)
 
 
 async def create_user(email: str) -> None:
@@ -275,6 +300,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="StreamKeeper bootstrap")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("init-sqlite", help="Idempotently create the SQLite schema")
+    sub.add_parser("prepare-runtime-permissions", help="Set app ownership on writable runtime volumes")
     sub.add_parser("list-users", help="List all users and their configured Telegram storage channel")
     create = sub.add_parser("create-user", help="Create a user and print its API key")
     create.add_argument("email")
@@ -287,6 +313,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "init-sqlite":
         asyncio.run(bootstrap_sqlite())
+    elif args.command == "prepare-runtime-permissions":
+        prepare_runtime_permissions()
     elif args.command == "list-users":
         asyncio.run(list_users())
     elif args.command == "create-user":
