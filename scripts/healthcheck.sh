@@ -36,9 +36,10 @@ else
   bad "Image tag không đồng bộ:\n$tags"
 fi
 
-info "3. Migration ở HEAD (0010)"
-cur=$($COMPOSE exec -T api alembic current 2>/dev/null | grep -oE '[0-9]{4} \(head\)' || true)
-if [ -n "$cur" ]; then
+info "3. Migration ở Alembic HEAD"
+cur=$($COMPOSE exec -T api alembic current 2>/dev/null || true)
+head_count=$(printf '%s\n' "$cur" | grep -Ec '^[^[:space:]]+ \(head\)$' || true)
+if [ "$head_count" -eq 1 ]; then
   ok "Alembic: $cur"
 else
   bad "Alembic KHÔNG ở head. Kết quả: $($COMPOSE exec -T api alembic current 2>&1 | tail -1)"
