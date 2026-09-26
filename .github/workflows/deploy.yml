@@ -24,8 +24,7 @@ env:
 
 jobs:
   # ────────────────────────────────────────────────────────────────
-  # QUALITY GATE — lint + typecheck + test, chạy SONG SONG với build để không
-  # làm tăng tổng thời gian pipeline; deploy bị chặn nếu gate fail.
+  # QUALITY GATE — lint + typecheck + test + frontend production build.
   # Skipped hoàn toàn khi chạy rollback-only (rollback_tag được nhập).
   # Quality, dependency audit and image scan must pass before deploy.
   # ────────────────────────────────────────────────────────────────
@@ -85,11 +84,16 @@ jobs:
         working-directory: frontend
         run: npm run typecheck
 
+      - name: Frontend production build
+        working-directory: frontend
+        run: npm run build
+
   # ────────────────────────────────────────────────────────────────
   # BUILD — song song qua matrix, cache layer bằng GHA cache, tag SHA + latest
   # ────────────────────────────────────────────────────────────────
   build:
     name: Build & push (${{ matrix.component }})
+    needs: quality
     # Skipped entirely when this run is a pure rollback (rollback_tag set)
     if: github.event_name == 'push' || github.event.inputs.rollback_tag == ''
     runs-on: ubuntu-latest
