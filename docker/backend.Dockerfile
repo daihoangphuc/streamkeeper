@@ -29,6 +29,14 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/venv
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --no-install-project
 
+# uv bootstrap installs pip in the project venv on some base-image versions.
+# The runtime uses only locked application dependencies, never pip or setuptools.
+RUN rm -rf /opt/venv/lib/python3.13/site-packages/pip \
+           /opt/venv/lib/python3.13/site-packages/pip-*.dist-info \
+           /opt/venv/lib/python3.13/site-packages/setuptools \
+           /opt/venv/lib/python3.13/site-packages/setuptools-*.dist-info \
+           /opt/venv/lib/python3.13/site-packages/_distutils_hack
+
 # Copy application source after installing locked third-party dependencies.
 COPY backend/ ./
 
@@ -50,6 +58,17 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
+
+# Runtime never installs packages. Remove the base image's pip/setuptools
+# tooling and pip-vendored libraries from the final image; app dependencies
+# are already installed from uv.lock in /opt/venv.
+RUN rm -rf /usr/local/lib/python3.13/site-packages/pip \
+           /usr/local/lib/python3.13/site-packages/pip-*.dist-info \
+           /usr/local/lib/python3.13/site-packages/setuptools \
+           /usr/local/lib/python3.13/site-packages/setuptools-*.dist-info \
+           /usr/local/lib/python3.13/site-packages/_distutils_hack \
+           /usr/local/lib/python3.13/ensurepip \
+           /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.13
 
 RUN addgroup --system --gid 10001 streamkeeper \
     && adduser --system --uid 10001 --ingroup streamkeeper --no-create-home streamkeeper \

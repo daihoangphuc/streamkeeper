@@ -142,6 +142,8 @@ jobs:
           context: .
           file: ${{ matrix.dockerfile }}
           platforms: linux/amd64
+          pull: true
+          no-cache: true
           push: true
           tags: |
             ${{ steps.prep.outputs.image_repo }}/${{ matrix.image_name }}:latest

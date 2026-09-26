@@ -14,7 +14,7 @@ ENV NODE_OPTIONS=--max-old-space-size=2048
 # src/lib/api-types.ts, khong sinh code tu openapi.json nua.
 RUN npm run build
 
-FROM caddy:2
+FROM caddy:2.11.4-alpine
 # gzip  -> GNU gzip (busybox gzip khong co -k)
 # brotli/zstd -> nen san .br/.zst ngay tai build-time.
 # Toi uu: findutils + xargs -P chay da luong (multi-core) tai CI thay vi vong lap don luong.
@@ -31,4 +31,3 @@ RUN set -eux; \
             zstd -15 -q -f --keep "$1" \
         ' _ {} && \
     echo "precompressed: $(find /srv -name '*.br' | wc -l) br / $(find /srv -name '*.zst' | wc -l) zst / $(find /srv -name '*.gz' | wc -l) gz"
-
