@@ -1,20 +1,16 @@
 # StreamKeeper
 
-Multi-platform live-stream auto-recorder with a **TikTok-first** backend. Add a
-creator by username; when they go live it is recorded end-to-end to a seekable
-MP4 with a thumbnail and metadata, stored in S3-compatible object storage, and
-exposed through a documented REST API. Adding a second platform is one adapter
-module + one `platforms` row (see `ADAPTER_GUIDE.md`).
+Multi-platform live-stream auto-recorder with a **TikTok-first** backend. The
+current production stack records HLS and stores it in Telegram, with SQLite WAL,
+a React dashboard and a documented REST API. Local and S3 storage adapters are
+also available in code. Adding a platform uses one adapter module + one
+`platforms` row (see `ADAPTER_GUIDE.md`).
 
-> **Deployment reality check (2026-09):** the *production* stack today is
+> **Production deployment:** the stack is
 > `docker/docker-compose.sqlite.yml` + `docker-compose.sqlite.prod.yml` —
 > **SQLite (WAL) + Telegram cold storage + ONE unified worker** that runs the
 > poller, recorder, post-process and maintenance loops in a single process,
-> plus optional remote Edge Worker nodes. The Postgres/Redis/Garage/2×recorder
-> topology shown in the mermaid diagram below is the original design the
-> recorder code still supports (its `FOR UPDATE SKIP LOCKED` branch), not what
-> is currently deployed. `DOCUMENTATION_VI.md` section 1 describes that older
-> layout as well.
+> plus optional remote Edge Worker nodes.
 
 The API and the small status page are bilingual: **English / Vietnamese**,
 selectable per request via `?lang=en` / `?lang=vi`, the `Accept-Language`
@@ -24,48 +20,47 @@ header, or the `DEFAULT_LANGUAGE` env var.
 
 ```mermaid
 flowchart LR
-  Client["API consumer / Dashboard"] -->|REST + API key + SSE| API["API (FastAPI)"]
-  API --> DB[(PostgreSQL)]
+  Client["API consumer / Dashboard"] --> Caddy["Caddy / SPA"]
+  Caddy -->|REST + API key + SSE| API["API (FastAPI)"]
+  API --> DB[(SQLite WAL)]
   Poller["Live poller"] -->|check_live via adapters| Platform["Platform webcast API"]
   Poller --> DB
-  DB -->|"SELECT ... FOR UPDATE SKIP LOCKED"| RW["Recorder worker"]
+  DB -->|session claim| RW["Unified worker"]
   RW -->|spawn + supervise| FF["FFmpeg"]
   FF -->|pull FLV / HLS| Platform
-  RW -->|.mkv segments| Scratch[(scratch disk)]
-  RW -->|in-process Queue| PP["Post-process worker"]
-  Scratch --> PP
-  PP -->|concat/remux + thumb + probe + upload| S3[(S3 / Local Media)]
-  PP --> DB
-  PP -->|webhook| Notify["Webhook / Telegram / Discord"]
+  RW -->|HLS segments| Scratch[(scratch volume)]
+  RW -->|chunked upload| TG["Telegram archive"]
+  Caddy -->|signed request + cache hit| Cache[(tg_cache volume)]
+  TG -->|cache miss| API
+  RW --> DB
 ```
 
-Two main python services (in `docker/docker-compose.yml`):
+Production services (in `docker/docker-compose.sqlite.yml`):
 
 1. **API** (`apps/api`) - stateless CRUD, SSE event fan-out + API-key auth.
-2. **Unified Worker** (`apps/worker/main.py`) - runs poller, recorder worker, postprocess worker, and retention loops concurrently in a single event loop.
+2. **Unified Worker** (`apps/worker/main.py`) - runs poller, recorder, postprocess, retention, backup and reconciliation loops in one async process.
+3. **Local Bot API Server** - handles large Telegram files and shares its data volume with playback.
+4. **Caddy** - serves the SPA and reads cached media directly from the shared cache volume.
 
-## Quick start
+## Quick start (SQLite + Telegram)
 
 ```bash
-cp .env.example .env            # fill SECRET_KEY, S3 keys, etc.
-cd docker
-docker compose up -d --build    # postgres, redis, garage, migrate, api, poller,
-                                # 2x recorder-worker, postprocess-worker, caddy
-
-# Or dont use cache
-docker compose build --no-cache && docker compose up -d                    
+# Create docker/.env with SECRET_KEY, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
+docker compose -f docker/docker-compose.sqlite.yml up -d --build
 
 # create a user + API key (printed once) -- stack phải đang chạy (sau `up -d`)
-docker compose exec api python -m apps.bootstrap create-user you@example.com
+docker compose -f docker/docker-compose.sqlite.yml exec api python -m apps.bootstrap create-user you@example.com
 
 # add a TikTok target
-curl -X POST localhost/api/v1/targets \
+curl -X POST localhost:8080/api/v1/targets \
   -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" \
   -d '{"platform":"tiktok","username":"someone"}'
 ```
 
-Interactive API docs: `http://localhost/docs`. Localized status page:
-`http://localhost/?lang=vi`.
+Dashboard: `http://localhost:8080/`. The production environment disables
+`/docs`, `/redoc` and `/openapi.json`; they are available only in development.
+For VPS deployment, use the CI workflow and both base + production compose
+files; the VPS pulls prebuilt images and never builds from source.
 
 ## API surface (v1)
 
@@ -80,13 +75,14 @@ Interactive API docs: `http://localhost/docs`. Localized status page:
 | GET | `/api/v1/sessions/{id}` | session detail |
 | GET | `/api/v1/recordings` | list (filters + pagination) |
 | GET | `/api/v1/recordings/{id}` | recording detail |
-| GET | `/api/v1/recordings/{id}/download` | 302 -> presigned URL |
+| GET | `/api/v1/recordings/{id}/download` | file: 302 or URL JSON; HLS: 409, create an export job |
 | DELETE | `/api/v1/recordings/{id}` | delete recording |
 | POST/GET/DELETE | `/api/v1/webhooks` | webhook management |
 | GET | `/api/v1/platforms` | registered platforms |
 | GET | `/healthz` `/readyz` `/metrics` | ops |
 
-All mutating routes require `Authorization: Bearer <api-key>`.
+User routes require `Authorization: Bearer <api-key>`; edge node routes use
+individual node tokens and media uses short-lived signed URLs.
 
 ## Language switching (EN/VI)
 
@@ -97,11 +93,11 @@ All mutating routes require `Authorization: Bearer <api-key>`.
 
 ## Tests
 
-`tests/` are network-free and DB-free (i18n, adapter registry, dummy adapter):
+`tests/` are network-free and use a temporary SQLite database:
 
 ```bash
-pip install -e '.[dev]'
-pytest
+uv sync --locked --extra dev
+uv run --locked pytest
 ```
 
 ## Assumptions & production defaults
@@ -109,12 +105,11 @@ pytest
 - **Auth**: API keys (SHA-256 hashed at rest); the schema is multi-tenant-ready
   (`users`, `user_targets`) though v1 usage may be single-tenant. JWT can be
   layered on without schema changes.
-- **Storage**: Garage by default (self-hosted, S3-compatible). Swap the `S3_*`
-  env vars for Cloudflare R2 / Backblaze B2 with no code change.
-- **Recorder scale-out**: recorder workers share a `scratch` volume in the
-  bundled compose file so any worker can finalize/recover a session; in a
-  multi-host deployment give each host its own scratch and orphan recovery keys
-  off the local segments as described in the spec.
+- **Storage**: production uses Telegram as cold storage and a bounded local
+  playback cache. Local and S3-compatible adapters remain available in code.
+- **Recorder scale**: one unified worker is the default for the 1 CPU / 1 GB
+  production host. Optional edge nodes use scoped node credentials and upload
+  through the node API.
 - **TikTok access** is isolated behind `packages/adapters/tiktok/` with a
   config-driven fallback chain (own scraper -> alt strategy -> optional managed
   provider) and a per-target circuit breaker. It is best-effort and expected to
@@ -123,12 +118,14 @@ pytest
 
 ## Guardrails honored
 
-- Not MinIO (archived 2026) - Garage / R2 / B2 instead.
+- SQLite WAL + Telegram + a unified worker are the documented production stack;
+  PostgreSQL/Redis topology is legacy/development code.
 - Recording is a supervised process with DB heartbeat + orphan recovery, not a
   Celery/ARQ task.
 - FFmpeg is always invoked with an argument list, never `shell=True`.
 - No secrets in code - everything via env.
-- Live writes go to `.mkv`; the seekable `.mp4` is produced only at finalize.
+- Production writes HLS segments and uploads them incrementally; finalize builds
+  the VOD manifest and playback assets.
 - Stream URLs are treated as short-lived/signed and re-resolved per segment.
 - A stream-flowing ffprobe check runs before committing to a recording.
 

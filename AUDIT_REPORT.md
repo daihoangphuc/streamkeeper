@@ -1,0 +1,90 @@
+# StreamKeeper Production Readiness Audit
+
+Phase 1 audit only. No application, deployment, or data files were changed. The findings below are ranked for the deployed SQLite + Telegram stack and the stated 1 CPU / 1 GB VPS budget.
+
+## Findings
+
+> [Mức độ: High] [Reliability] API khởi động tiếp tục sau khi kiểm tra tương thích schema thất bại
+> - Tìm thấy ở: `backend/apps/api/main.py:38-43`
+> - Vấn đề: `ensure_schema_compatibility()` có thể bổ sung bảng/cột cần thiết nhưng mọi exception đều chỉ được ghi warning; API vẫn khởi động và có thể phục vụ request trên schema thiếu hoặc không tương thích.
+> - Đổi thành: để lỗi schema làm lifespan thất bại (container không healthy) trong production; chỉ bỏ qua lỗi nếu có mã lỗi được xác định rõ là không ảnh hưởng tính đúng đắn.
+
+> [Mức độ: High] [Security / supply chain] Backend không khóa phiên bản dependency và chưa có kết quả CVE audit
+> - Tìm thấy ở: `backend/pyproject.toml:10-23`, `docker/backend.Dockerfile:26-33`
+> - Vấn đề: backend khai báo các khoảng phiên bản tối thiểu và Docker cài trực tiếp từ `pyproject.toml`; repository không có `uv.lock`. Build có thể kéo dependency khác nhau theo thời điểm, không thể xác nhận phiên bản Starlette/FastAPI đã vá chỉ từ source, và chưa có kết quả backend CVE audit.
+> - Đổi thành: commit `uv.lock`, cài production dependency từ lock ở Docker build, và để CI chạy `pip-audit` trên đúng lockfile trước khi build/push.
+
+> [Mức độ: Medium] [Security] Image backend chạy bằng root
+> - Tìm thấy ở: `docker/backend.Dockerfile:43-64`
+> - Vấn đề: runtime stage không tạo/chuyển sang user riêng; tiến trình API và worker mặc định chạy bằng root trong container.
+> - Đổi thành: tạo user/group hệ thống không có shell, cấp quyền chỉ trên các thư mục cần ghi (`/data`, scratch và export temp), rồi thêm `USER` trước `CMD`.
+
+> [Mức độ: High] [Security] Error detail của media có thể phản hồi URL Bot API chứa token
+> - Tìm thấy ở: `backend/apps/api/routers/_telegram_media.py:737,859`; `backend/apps/api/routers/recordings.py:966`
+> - Vấn đề: các `HTTPException.detail` nối trực tiếp exception text từ HTTP client; lỗi HTTP có thể chứa URL Bot API với bot token trong path và trả lại cho caller.
+> - Đổi thành: log lỗi qua structured logger (đã có bộ lọc Telegram token) và trả thông báo chung, không nối exception vào response.
+
+> [Mức độ: Medium] [Security] Caddy chưa phát Strict-Transport-Security
+> - Tìm thấy ở: `docker/Caddyfile:10-18`
+> - Vấn đề: Caddy đặt một số security headers nhưng không có HSTS. TLS được kết thúc phía Cloudflare Tunnel theo comment; browser vì thế không nhận HSTS từ cấu hình này.
+> - Đổi thành: thêm `Strict-Transport-Security` với thời hạn phù hợp cho domain HTTPS production sau khi xác nhận mọi hostname dùng HTTPS; không bật `includeSubDomains`/`preload` nếu chưa xác nhận phạm vi domain.
+
+> [Mức độ: Medium] [Performance / reliability] Tổng giới hạn RAM khai báo vượt mức dự phòng được ghi trong compose
+> - Tìm thấy ở: `docker/docker-compose.sqlite.yml:148-191`
+> - Vấn đề: giới hạn mặc định cộng lại là API 192 MiB + worker 512 MiB + Telegram Bot API 128 MiB + Caddy 64 MiB = 896 MiB. Comment chỉ cộng 768 MiB và nói còn khoảng 256 MiB; thực tế chỉ còn 128 MiB cho kernel, Docker và các tiến trình khác trên VPS 1 GiB. Các dịch vụ cùng chạm giới hạn có thể đẩy host vào áp lực bộ nhớ/OOM.
+> - Đổi thành: đặt giới hạn mặc định tổng không quá 768 MiB, tính cả Telegram Bot API (ví dụ API 160 MiB, worker 448 MiB, Bot API 96 MiB, Caddy 64 MiB), rồi cập nhật comment và xác nhận worker còn đủ headroom với số phiên ghi hình dự kiến.
+
+> [Mức độ: Medium] [Video playback] Player yêu cầu tải trước toàn bộ nội dung
+> - Tìm thấy ở: `frontend/src/components/video-player.tsx:556-564`
+> - Vấn đề: `<video preload="auto">` có thể khiến browser tải nhiều dữ liệu video trước khi người dùng bấm phát; điều này tăng băng thông/cache churn và tạo tải cạnh tranh trên máy chủ nhỏ. Poster đã có sẵn.
+> - Đổi thành: dùng `preload="metadata"`; giữ poster hiện tại và chỉ bắt đầu tải nội dung phát khi người dùng yêu cầu.
+
+> [Mức độ: High] [Operations] Healthcheck không nhận dạng revision Alembic có tên migration
+> - Tìm thấy ở: `scripts/healthcheck.sh:39-44`; migration head hiện là `0020_edge_node_tokens`
+> - Vấn đề: regex cũ chỉ nhận dạng `NNNN (head)` nhưng Alembic in `0020_edge_node_tokens (head)`, nên healthcheck báo lỗi dù DB ở HEAD.
+> - Đổi thành: kiểm tra đúng một dòng revision kết thúc bằng `(head)`; báo fail nếu không có hoặc có nhiều head.
+
+> [Mức độ: Medium] [Documentation] Hướng dẫn tiếng Việt mô tả stack và cấu hình production cũ
+> - Tìm thấy ở: `backend/DOCUMENTATION_VI.md:90-118`, `122-146`, `189-220`; đối chiếu `README.md` phần deployment reality check và `docker/docker-compose.sqlite.yml`
+> - Vấn đề: tài liệu tiếng Việt vẫn mô tả PostgreSQL/Redis/Garage, nhiều recorder worker và mặc định storage local/S3; cấu hình production hiện tại là SQLite + Telegram + một unified worker. README có ghi kiến trúc cũ là legacy, nhưng hướng dẫn vận hành chi tiết vẫn chứa lệnh/cấu hình không khớp stack production.
+> - Đổi thành: chuyển các đoạn PostgreSQL/Redis/Garage sang mục legacy/development có nhãn rõ ràng; viết lại quick start, env, migration, backup, storage và vận hành VPS theo compose SQLite hiện tại.
+
+## Kiểm tra bảo mật theo lệnh yêu cầu
+
+- Route decorators: phát hiện route API ở `backend/apps/api/routers/`. Các CRUD route dùng `Depends(get_current_user)` hoặc `Depends(require_role(...))`; node worker route dùng `Depends(require_node_auth)`. `/media` dùng chữ ký URL HMAC/credential node theo `backend/apps/api/routers/media.py`; health endpoints là ngoại lệ công khai có chủ đích. SSE cấp ticket ngắn hạn thay vì đưa API key thô vào URL (`backend/apps/api/routers/events.py`, `frontend/src/lib/events-stream.ts`).
+- `Depends(`/`Security(`: có dependencies auth trên các route nghiệp vụ; `/media` kiểm tra signed capability riêng. CORS middleware và `allow_origins`/`allow_credentials` không được khai báo; SPA dùng same-origin.
+- `TrustedHostMiddleware`/`HTTPSRedirectMiddleware`: không tìm thấy. Caddy bind theo compose mặc định vào loopback và đứng sau Cloudflare Tunnel; Caddy config chưa đặt HSTS (finding ở trên).
+- Production docs: `/docs`, `/redoc`, `/openapi.json` được tắt khi `ENV=production` tại `backend/apps/api/main.py:92-99`.
+- Rate limiting: middleware sliding-window mặc định 180 request/phút áp vào API (`backend/apps/api/middleware.py:76-150`, `backend/packages/core/settings.py:29`). Nó chủ ý bỏ qua streaming/SSE/node endpoints; node upload có giới hạn kích thước riêng.
+- Secrets grep: `SECRET_KEY`/Telegram token được inject qua compose env interpolation; không thấy literal secret trong source. API key được hash trước lưu database (`backend/apps/api/auth.py:19-23,63`). Không thể chứng minh runtime logs/image layers không chứa secret chỉ từ grep source.
+- `npm audit --omit=dev --audit-level=high`: không hoàn tất vì kết nối tới npm registry bị sandbox chặn; không có kết luận CVE. `pip-audit`: module chưa cài và PyPI không truy cập được; chưa có kết quả backend CVE audit (xem finding dependency ở trên).
+
+## Kết quả kiểm tra hiện trạng
+
+- Backend: `backend/.venv/Scripts/python.exe -m pytest -q` — **312 passed**, 3 warnings (Starlette TestClient deprecation, coroutine warning trong `test_discovery_speed.py`, và pytest cache không ghi được do quyền filesystem). Không có test fail/skip.
+- Frontend: `npm run lint` — 0 errors, 5 warnings; 2 warnings ở `node-detail-modal.tsx` (Fast Refresh export và dependency `node` trong `useEffect`), 3 warnings Fast Refresh trong `auth0.tsx`. `npm run typecheck` — pass.
+- `uv run --extra dev pytest -q` không dùng được vì uv cố truy cập PyPI trong môi trường network bị chặn; chạy test trực tiếp bằng virtualenv có sẵn thành công như trên.
+- Không chạy `scripts/measure.sh` hoặc `scripts/healthcheck.sh`: chúng truy vấn Docker/HTTP/host metrics trên một stack thực đang chạy, thuộc Phase 4 và chưa có sự chấp thuận để chuyển khỏi Phase 1.
+
+## Hạng mục đã kiểm tra, chưa ghi nhận lỗi hiện tại
+
+- Video Range: local media trả `FileResponse`; Telegram cold Range được materialize vào cache rồi trả `FileResponse`, còn đường streaming không quảng bá `Accept-Ranges`. Có test riêng trong `backend/tests/test_video_playback_fixes.py`. Parser Range là của dependency Starlette, nhưng phiên bản backend không khóa nên vẫn cần xử lý qua finding dependency.
+- Telegram download/cache: production compose chạy `aiogram/telegram-bot-api:10.3` (prod overlay), `TELEGRAM_LOCAL=true`; cache volume dùng chung với Caddy. Không thấy đường đi bắt buộc tải toàn bộ video qua cloud Bot API mỗi lần phát.
+- Fast-start: remux/export dùng `-movflags +faststart` trong `backend/apps/api/routers/recordings.py` và edge worker. Thumbnails và seek storyboard đã được triển khai.
+- SQLite: WAL, busy timeout 60s, cache 8 MiB, engine async; PostgreSQL pool mặc định 1 + overflow 1. Chưa có bằng chứng N+1 hoặc writer-lock incident từ static audit.
+- Vite bật `autoCodeSplitting`; thumbnail component dùng lazy loading; TanStack Query có `staleTime=30s`, `gcTime=10m` và SSE invalidation. HLS/transcode pipeline tồn tại; chưa có benchmark chứng minh cần thêm rendition/transcode trên 1 CPU.
+- Có sweeper scratch và reconciliation/finalize theo trạng thái upload; retention và deletion đang có guard/state logic. Chưa thấy cơ sở để kết luận dọn nhầm recording đang chạy trong lượt audit tĩnh.
+- CI có quality job chạy Ruff, pytest, ESLint và TypeScript trước deploy. Trivy chỉ báo cáo, không chặn deploy; chưa xếp thành finding riêng vì quality gate có sẵn và scan không thay thế lockfile/audit dependency.
+
+## Kế hoạch ưu tiên đề xuất — chờ xác nhận trước Phase 3
+
+1. Fail closed khi schema compatibility check lỗi; bổ sung regression test. (Không đổi schema.)
+2. Khóa dependency backend và thêm CVE scan gate; xử lý mọi CVE High/Critical được công cụ xác nhận.
+3. Giảm/cân chỉnh RAM caps tổng trên stack 1 GiB; đo lại bằng `measure.sh` sau khi được duyệt.
+4. Chuyển player sang `preload="metadata"`.
+5. Chạy non-root runtime và thêm HSTS cho domain HTTPS production.
+6. Đồng bộ tài liệu tiếng Việt và nhãn migration healthcheck.
+
+**Việc cần quyết định của người dùng trước khi thực hiện:** các thay đổi code/compose ở trên. Đặc biệt, HSTS cần xác nhận domain HTTPS và phạm vi subdomain; dependency audit có thể tìm ra CVE cần quyết định nâng cấp. Chưa có đề xuất thay đổi schema, token/secret, retention, hay public API contract trong Phase 1.
+
+**Giới hạn trong lượt audit:** không truy cập production VPS, không chạy deploy/SSH, không đụng volume dữ liệu; dependency vulnerability scan không hoàn tất do thiếu công cụ/network; benchmark production không chạy ở Phase 1. Không có benchmark before/after nên chưa có số liệu cải thiện hiệu năng.
