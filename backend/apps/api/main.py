@@ -36,11 +36,12 @@ is_prod = settings.env == "production"
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    try:
-        from packages.db.session import ensure_schema_compatibility
-        await ensure_schema_compatibility()
-    except Exception as exc:
-        log.warning("db.schema_compat_check_failed", error=str(exc))
+    from packages.db.session import ensure_schema_compatibility
+
+    # Do not serve requests against a schema we failed to verify. The deploy
+    # workflow applies Alembic first; this compatibility check is a final
+    # fail-closed guard for older SQLite files.
+    await ensure_schema_compatibility()
 
     try:
         from apps.api.export_jobs import cleanup_orphan_export_dirs
