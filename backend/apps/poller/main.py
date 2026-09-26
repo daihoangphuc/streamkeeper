@@ -39,7 +39,21 @@ def _as_utc(value: datetime) -> datetime:
 def _is_due(target: Target, now: datetime) -> bool:
     return target.last_checked_at is None or (
         now - _as_utc(target.last_checked_at)
-    ).total_seconds() >= max(1, target.check_interval_seconds)
+    ).total_seconds() >= _poll_interval_seconds(target)
+
+
+def _poll_interval_seconds(target: Target) -> int:
+    """Back off per target after adapter failures, capped at five minutes."""
+    base = max(1, int(target.check_interval_seconds))
+    failures = max(0, int(getattr(target, "consecutive_failures", 0) or 0))
+    if failures == 0:
+        return base
+    return min(300, base * (2 ** min(failures, 4)))
+
+
+def _poll_jitter_seconds(interval: int) -> float:
+    """Spread a cycle's requests over time without delaying checks by much."""
+    return min(5.0, max(0.0, interval * 0.1))
 
 
 async def build_registry() -> AdapterRegistry:
@@ -234,7 +248,9 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
         # Jitter phai nam NGOAI semaphore. Truoc day no o ben trong, nghia la
         # mot slot concurrency bi giu suot thoi gian ngu ma khong lam gi ca --
         # voi poller_max_concurrency=3 thi trung binh ~25% nang luc bi dot bo.
-        await asyncio.sleep(random.uniform(0, 0.5))  # jitter to avoid thundering herd
+        await asyncio.sleep(random.uniform(0, _poll_jitter_seconds(
+            _poll_interval_seconds(target)
+        )))  # spread requests and avoid a synchronized burst
         async with sem:
             platform_code = target.platform.code
             adapter = registry.get(platform_code)
