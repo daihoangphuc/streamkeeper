@@ -9,6 +9,16 @@ Phase 1 findings and implementation record. Code changes were applied locally in
 > - Vấn đề: API và unified worker trước đây có thể tiếp tục chạy sau khi kiểm tra compatibility lỗi, dẫn tới xử lý request/job trên schema không xác định.
 > - Đổi thành: để lỗi `ensure_schema_compatibility()` làm startup thất bại ở cả API (`backend/apps/api/main.py`) và worker (`backend/apps/worker/main.py`); có regression tests cho cả hai.
 
+> [Mức độ: High] [Reliability / dedup] Finalize coi lỗi đọc trạng thái upload là chưa có object
+> - Tìm thấy ở: `backend/apps/postprocess_worker/finalize.py:88-119`
+> - Vấn đề: `uploaded_objects()` bắt mọi lỗi DB rồi trả map rỗng; lần finalize tiếp có thể upload lại toàn bộ segment đã có trên archive, phá idempotency và tạo object trùng.
+> - Đổi thành: để lỗi DB đi vào retry hiện có của finalize; chỉ tiếp tục khi trạng thái upload đã đọc thành công.
+
+> [Mức độ: Medium] [Reliability / recorder] Lỗi check live bị xem như livestream đã kết thúc
+> - Tìm thấy ở: `backend/apps/recorder_worker/main.py:354-359`
+> - Vấn đề: mọi exception từ adapter bị nuốt và trả `still_live=False`; lỗi mạng/WAF tạm thời sau khi ffmpeg thoát có thể kết thúc recording dù chưa xác nhận streamer offline.
+> - Đổi thành: `TargetNotFoundError` kết thúc phiên; `AdapterError` retryable được log và cho phép refresh rendition tiếp theo; exception không mong đợi truyền ra handler phiên.
+
 > [Mức độ: High] [Security / supply chain] Backend không khóa phiên bản dependency và chưa có kết quả CVE audit
 > - Tìm thấy ở: `backend/pyproject.toml:10-23`, `docker/backend.Dockerfile:26-33`
 > - Vấn đề: backend khai báo các khoảng phiên bản tối thiểu và Docker cài trực tiếp từ `pyproject.toml`; repository không có `uv.lock`. Build có thể kéo dependency khác nhau theo thời điểm, không thể xác nhận phiên bản Starlette/FastAPI đã vá chỉ từ source, và chưa có kết quả backend CVE audit.
@@ -76,7 +86,7 @@ Phase 1 findings and implementation record. Code changes were applied locally in
 
 ## Kết quả kiểm tra hiện trạng
 
-- Backend sau thay đổi: `uv run --locked --no-sync pytest -q -p no:cacheprovider` — **324 passed**, 1 warning còn lại là Starlette TestClient/httpx deprecation. Không có test fail/skip; mock `AsyncClient` đã được chỉnh để loại coroutine warning.
+- Backend sau thay đổi: `uv run --locked --no-sync pytest -q -p no:cacheprovider` — **328 passed**, 1 warning còn lại là Starlette TestClient/httpx deprecation. Không có test fail/skip; mock `AsyncClient` đã được chỉnh để loại coroutine warning.
 - Frontend: `npm run lint` — 0 errors, 5 warnings; 2 warnings ở `node-detail-modal.tsx` (Fast Refresh export và dependency `node` trong `useEffect`), 3 warnings Fast Refresh trong `auth0.tsx`. `npm run typecheck` — pass.
 - `uv run --extra dev pytest -q` không dùng được vì uv cố truy cập PyPI trong môi trường network bị chặn; chạy test trực tiếp bằng virtualenv có sẵn thành công như trên.
 - `docker compose config -q` thành công với overlay SQLite và production, dùng biến môi trường giả lập. Không chạy được `scripts/measure.sh` hoặc `scripts/healthcheck.sh`: Docker Engine pipe không khả dụng trên máy local, và production SSH/deploy bị cấm trong yêu cầu. Vì vậy không có benchmark before/after.
