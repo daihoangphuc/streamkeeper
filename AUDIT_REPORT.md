@@ -74,6 +74,11 @@ Phase 1 findings and implementation record. Code changes were applied locally in
 > - Vấn đề: regex cũ chỉ nhận dạng `NNNN (head)` nhưng Alembic in `0020_edge_node_tokens (head)`, nên healthcheck báo lỗi dù DB ở HEAD.
 > - Đổi thành: kiểm tra đúng một dòng revision kết thúc bằng `(head)`; báo fail nếu không có hoặc có nhiều head.
 
+> [Mức độ: High] [Operations / backup retention] Snapshot SQLite tích lũy vô hạn trên storage Telegram local
+> - Tìm thấy ở: `backend/apps/postprocess_worker/maintenance.py:22-25,133-135,155-171`
+> - Vấn đề: worker upload snapshot mỗi 6 giờ, tối đa 18 MiB mỗi file; không có cleanup. Local Bot API lưu các file archive trên `tg_bot_api_data`, nên dung lượng máy chủ tăng liên tục (tối đa xấp xỉ 72 MiB/ngày trước compression).
+> - Đổi thành: cấu hình thời hạn giữ backup và xóa snapshot quá hạn trong khi giữ ít nhất một backup mới nhất. Cần người dùng chọn retention trước khi triển khai logic xóa.
+
 > [Mức độ: Medium] [Documentation] Hướng dẫn tiếng Việt mô tả stack và cấu hình production cũ
 > - Tìm thấy ở: `backend/DOCUMENTATION_VI.md:90-118`, `122-146`, `189-220`; đối chiếu `README.md` phần deployment reality check và `docker/docker-compose.sqlite.yml`
 > - Vấn đề: tài liệu tiếng Việt vẫn mô tả PostgreSQL/Redis/Garage, nhiều recorder worker và mặc định storage local/S3; cấu hình production hiện tại là SQLite + Telegram + một unified worker. README có ghi kiến trúc cũ là legacy, nhưng hướng dẫn vận hành chi tiết vẫn chứa lệnh/cấu hình không khớp stack production.
@@ -112,6 +117,8 @@ Phase 1 findings and implementation record. Code changes were applied locally in
 Các fix đã commit riêng theo nhóm: schema fail-closed, media error redaction, trusted-host allowlist, dependency/runtime hardening, video preload, Alembic healthcheck, CI gate, và tài liệu. CI khóa backend bằng `uv.lock`, chạy backend/frontend checks, audits và frontend production build trước khi build/push image; Trivy chặn deploy khi phát hiện High/Critical. Image backend chạy UID 10001; lệnh chuẩn bị quyền chỉ thay đổi owner metadata trên các thư mục runtime cần ghi, không xóa hoặc ghi đè nội dung volume. Tổng memory cap stack mặc định được giảm xuống 768 MiB. Caddy phát HSTS không bật `includeSubDomains`/`preload`.
 
 Kiểm tra bổ sung: Ruff pass; frontend lint pass với 5 cảnh báo có sẵn; frontend typecheck và build pass. Compose config validation pass. Regression HTTP qua ASGI xác nhận `Range: bytes=10-19` và suffix range đều trả 206 đúng body/`Content-Range`; Starlette đang khóa ở `1.7.0` (CVE-2025-62727 đã được vá từ `0.49.1`). Không thay schema DB, token/secret, retention policy, hay public API response shape.
+
+**Chờ quyết định trước khi hoàn tất:** chọn thời hạn giữ SQLite backup (ví dụ 7 ngày, 30 ngày, hoặc không tự xóa). Không tự triển khai vì thao tác này xóa dữ liệu archive và yêu cầu gốc bắt buộc xin xác nhận trước.
 
 ## Giới hạn Phase 4
 
