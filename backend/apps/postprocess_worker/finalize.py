@@ -92,28 +92,25 @@ async def uploaded_objects(base: str) -> dict[str, tuple[int, str]]:
     nhung segment da upload thanh cong (idempotent retry) thay vi upload lai
     ca ban ghi; size dung de tinh dung luong tong.
     """
-    try:
-        # Edge worker up theo key trần "<sid>/seg_*.ts", master theo
-        # "<platform>/<user>/<sid>/seg_*.ts". Phải khớp cả 2, nếu không
-        # uploaded_names rỗng -> retry up lại toàn bộ + reconcile mù.
-        sid = base.rsplit("/", 1)[-1]
-        async with session_scope() as session:
-            rows = (
-                await session.execute(
-                    select(
-                        TelegramObject.storage_key,
-                        TelegramObject.size_bytes,
-                        TelegramObject.state,
-                    ).where(
-                        or_(
-                            TelegramObject.storage_key.like(f"{base}/seg_%"),
-                            TelegramObject.storage_key.like(f"{sid}/seg_%"),
-                        )
+    # Edge worker up theo key trần "<sid>/seg_*.ts", master theo
+    # "<platform>/<user>/<sid>/seg_*.ts". Phải khớp cả 2, nếu không
+    # uploaded_names rỗng -> retry up lại toàn bộ + reconcile mù.
+    sid = base.rsplit("/", 1)[-1]
+    async with session_scope() as session:
+        rows = (
+            await session.execute(
+                select(
+                    TelegramObject.storage_key,
+                    TelegramObject.size_bytes,
+                    TelegramObject.state,
+                ).where(
+                    or_(
+                        TelegramObject.storage_key.like(f"{base}/seg_%"),
+                        TelegramObject.storage_key.like(f"{sid}/seg_%"),
                     )
                 )
-            ).all()
-    except Exception:  # noqa: BLE001
-        return {}
+            )
+        ).all()
     return {key.rsplit("/", 1)[-1]: (int(size or 0), state) for key, size, state in rows}
 
 

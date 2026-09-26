@@ -6,11 +6,13 @@ chung lam mat ban ghi vinh vien, va stale-key 1h cho phep finalize 2 lan.
 """
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
 
+from apps.postprocess_worker import finalize as finalize_module
 from apps.postprocess_worker.finalize import claim_finalize, release_finalize_lease
 from apps.postprocess_worker.jobs import finalize_session
 from apps.worker.queue import finalize_queue
@@ -43,6 +45,22 @@ async def _make_session(status: str = "recording", retry_count: int = 0) -> obje
         session.add(rec)
         await session.flush()
         return rec.id
+
+
+@pytest.mark.asyncio
+async def test_uploaded_objects_propagates_database_errors(monkeypatch):
+    class BrokenSession:
+        async def execute(self, _statement):
+            raise RuntimeError("database unavailable")
+
+    @asynccontextmanager
+    async def broken_session_scope():
+        yield BrokenSession()
+
+    monkeypatch.setattr(finalize_module, "session_scope", broken_session_scope)
+
+    with pytest.raises(RuntimeError, match="database unavailable"):
+        await finalize_module.uploaded_objects("tiktok/example/session-id")
 
 
 @pytest.mark.asyncio
