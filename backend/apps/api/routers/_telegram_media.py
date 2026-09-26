@@ -246,16 +246,24 @@ def _schedule_cache_copy(key: str, file_path: str, store: TelegramStorage) -> No
     async def _copy() -> None:
         cache_path = store.cache_path_for(key)
         try:
-            if await asyncio.to_thread(os.path.exists, cache_path):
-                return
-            size = await asyncio.to_thread(os.path.getsize, file_path)
-            if size > _CACHE_COPY_MAX_BYTES:
-                return
-            await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
-            partial_path = cache_path + ".partial"
-            await asyncio.to_thread(shutil.copyfile, file_path, partial_path)
-            await _finalize_cache_file(partial_path, cache_path, store, store.settings)
-            log.info("telegram.cache_copy_done", key=key, size=size)
+            async with _KeyLock(key):
+                if await asyncio.to_thread(os.path.exists, cache_path):
+                    return
+                size = await asyncio.to_thread(os.path.getsize, file_path)
+                if size > _CACHE_COPY_MAX_BYTES:
+                    return
+                await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
+                partial_path = cache_path + ".partial"
+                try:
+                    await asyncio.to_thread(shutil.copyfile, file_path, partial_path)
+                    await _finalize_cache_file(partial_path, cache_path, store, store.settings)
+                    log.info("telegram.cache_copy_done", key=key, size=size)
+                finally:
+                    if await asyncio.to_thread(os.path.exists, partial_path):
+                        try:
+                            await asyncio.to_thread(os.remove, partial_path)
+                        except OSError:
+                            pass
         except Exception as exc:  # noqa: BLE001
             log.warning("telegram.cache_copy_failed", key=key, error=str(exc))
 
@@ -873,16 +881,40 @@ async def serve_media_telegram(
         _schedule_cache_copy(key, file_path, store)
         return FileResponse(file_path, headers=headers, media_type=media_type)
 
-    # Range request tren segment CHUA co trong cache: StreamingResponse phia duoi
-    # bo qua header Range (khong tua duoc trong file dang stream, phai tai tu byte 0),
-    # nen materialize ca segment vao cache dia roi tra FileResponse — Starlette tu
-    # cat 206 Partial Content cho request nay va moi Range sau do la disk-served.
+    # HLS segments that miss both shared volumes must be downloaded to disk
+    # before the response starts. Streaming a remote Telegram body directly can
+    # fail after response headers have been sent; Cloudflare then reports an
+    # opaque 520 and hls.js cannot distinguish it from a broken connection. A
+    # completed FileResponse gives the browser a real 200/206, and later seeks
+    # are served from Caddy's shared file cache. Local Bot API files took the
+    # fast FileResponse path above, so they are unaffected.
     range_header = ((request.headers.get("range") if request is not None else "") or "").strip()
-    if range_header and ext in (".ts", ".mp4"):
-        try:
-            await _download_key_to_cache(store, key, settings, prefetched_obj=obj)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("telegram.range_materialize_failed", key=key, error=str(exc))
+    if ext == ".ts" or (range_header and ext == ".mp4"):
+        last_error: Exception | None = None
+        for attempt in range(3):
+            try:
+                await _download_key_to_cache(store, key, settings, prefetched_obj=obj)
+                if not await asyncio.to_thread(os.path.exists, cache_path):
+                    raise FileNotFoundError("segment was not materialized")
+                if obj.size_bytes > 0:
+                    actual_size = await asyncio.to_thread(os.path.getsize, cache_path)
+                    if actual_size != obj.size_bytes:
+                        await asyncio.to_thread(os.remove, cache_path)
+                        raise RuntimeError(
+                            f"incomplete segment ({actual_size}/{obj.size_bytes} bytes)"
+                        )
+                last_error = None
+                break
+            except Exception as exc:  # noqa: BLE001
+                last_error = exc
+                log.warning(
+                    "telegram.segment_materialize_retry",
+                    key=key,
+                    attempt=attempt + 1,
+                    error=str(exc),
+                )
+                if attempt < 2:
+                    await asyncio.sleep(0.25 * (2 ** attempt))
         if await asyncio.to_thread(os.path.exists, cache_path):
             if ext == ".ts":
                 task = asyncio.create_task(
@@ -897,8 +929,15 @@ async def serve_media_telegram(
             if dl:
                 headers["Content-Disposition"] = f'attachment; filename="{os.path.basename(key)}"'
             return FileResponse(cache_path, headers=headers, media_type=media_type)
-        # Materialize that bai -> roi xuong nhanh stream cu duoi (van co response, chi la
-        # request Range nay tam chua tua duoc trong segment).
+
+        if ext == ".ts":
+            log.error("telegram.segment_materialize_failed", key=key, error=str(last_error or "missing"))
+            raise HTTPException(status_code=502, detail="Unable to load media segment") from None
+
+        # MP4 Range request materialization failed. Keep the previous streaming
+        # fallback for compatibility, though it cannot satisfy this Range.
+        if last_error:
+            log.warning("telegram.range_materialize_failed", key=key, error=str(last_error))
 
     async def response_generator():
         # Kích hoạt prefetch NGAY khi bắt đầu stream segment hiện tại, để trong suốt
@@ -955,6 +994,7 @@ async def serve_media_telegram(
 
                 if f:
                     await asyncio.to_thread(f.close)
+                    f = None
                     if not write_failed:
                         await _finalize_cache_file(partial_path, cache_path, store, settings)
                         # Dồn 100% băng thông cho segment đang xem: chỉ prefetch segment tiếp theo
@@ -963,19 +1003,25 @@ async def serve_media_telegram(
                             task = asyncio.create_task(_prefetch_next(key, settings.telegram_prefetch_segments, store, settings))
                             _PREFETCH_TASKS.add(task)
                             task.add_done_callback(_PREFETCH_TASKS.discard)
+            except asyncio.CancelledError:
+                # A seek commonly cancels the segment request that is no longer
+                # needed. Do not retain a partial file or open descriptor for it.
+                raise
             except Exception as e:
                 log.error("telegram.streaming_response_failed", key=key, error=str(e))
+                raise
+            finally:
                 if f:
                     try:
                         await asyncio.to_thread(f.close)
                     except Exception:
                         pass
+                    f = None
                 if await asyncio.to_thread(os.path.exists, partial_path):
                     try:
                         await asyncio.to_thread(os.remove, partial_path)
                     except Exception:
                         pass
-                raise e
 
     # Do not advertise Accept-Ranges for StreamingResponse (which ignores range headers),
     # but provide Content-Length for proper protocol compliance.

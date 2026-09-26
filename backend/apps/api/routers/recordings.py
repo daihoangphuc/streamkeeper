@@ -33,6 +33,7 @@ from packages.db.models import (
     RecordingFile,
     RecordingSession,
     Target,
+    TelegramObject,
     User,
     UserRecording,
     UserTarget,
@@ -610,6 +611,127 @@ async def _run_export_ffmpeg(job_id: str, args: list[str]):
         raise
 
 
+async def _write_cached_export_playlist(storage, storage_key: str, out_dir: str) -> str | None:
+    """Build an ffmpeg playlist that reads warmed Telegram segments from disk.
+
+    Export already downloads each HLS segment into the shared cache. Sending
+    ffmpeg back through the signed HTTP media route adds a request and proxy
+    overhead per segment, so use a local playlist when every referenced file
+    is present. Keep the HTTP playlist as a safe fallback for partial caches.
+    """
+    from apps.api.routers._telegram_media import _load_manifest_body
+
+    try:
+        body = await _load_manifest_body(storage, storage_key, get_settings())
+        prefix = storage.prefix_of(storage_key)
+        rewritten: list[str] = []
+        found = 0
+        for line in body.splitlines():
+            uri = line.strip()
+            if not uri or uri.startswith("#"):
+                rewritten.append(line)
+                continue
+            # HLS segment URIs are relative to the manifest. Strip an optional
+            # query string before mapping into the cache volume.
+            relative = uri.split("?", 1)[0].split("#", 1)[0]
+            key = f"{prefix}/{relative}"
+            segment_path = storage.cache_path_for(key)
+            if not await asyncio.to_thread(os.path.isfile, segment_path):
+                return None
+            rewritten.append(segment_path)
+            found += 1
+        if not found:
+            return None
+        local_playlist = os.path.join(out_dir, "export.m3u8")
+
+        def write_playlist() -> None:
+            with open(local_playlist, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(rewritten) + "\n")
+
+        await asyncio.to_thread(write_playlist)
+        return local_playlist
+    except Exception as exc:  # noqa: BLE001
+        log.debug("export.local_playlist_unavailable", error=str(exc))
+        return None
+
+
+async def _write_botapi_export_playlist(storage, storage_key: str, out_dir: str) -> str | None:
+    """Use Telegram Bot API's shared local files directly when they are present.
+
+    The API and local Bot API share the same data volume in production. Copying
+    every large segment into the LRU cache before remuxing creates avoidable
+    read/write I/O; ffmpeg can read these immutable source files directly.
+    Remote Bot API deployments fall back to the warmed-cache playlist path.
+    """
+    from apps.api.routers._telegram_media import _load_manifest_body, get_or_refresh_file_path
+    from packages.db.session import session_scope
+
+    try:
+        settings = get_settings()
+        body = await _load_manifest_body(storage, storage_key, settings)
+        prefix = storage.prefix_of(storage_key)
+        entries: list[tuple[str, str]] = []
+        for line in body.splitlines():
+            uri = line.strip()
+            if not uri or uri.startswith("#"):
+                entries.append((line, ""))
+                continue
+            relative = uri.split("?", 1)[0].split("#", 1)[0]
+            entries.append((line, f"{prefix}/{relative}"))
+
+        keys = {key for _, key in entries if key}
+        if not keys:
+            return None
+        async with session_scope() as session:
+            requested_keys = list(keys)
+            rows = []
+            # Stay below older SQLite bind-variable limits on long recordings.
+            for start in range(0, len(requested_keys), 500):
+                rows.extend(
+                    (
+                        await session.execute(
+                            select(TelegramObject).where(
+                                TelegramObject.storage_key.in_(requested_keys[start : start + 500]),
+                                TelegramObject.state == "uploaded",
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+        objects = {obj.storage_key: obj for obj in rows}
+        local_paths: dict[str, str] = {}
+        slots = asyncio.Semaphore(max(1, settings.export_prewarm_concurrency))
+
+        async def resolve_local_path(key: str) -> tuple[str, str] | None:
+            obj = objects.get(key)
+            if not obj or not obj.file_id:
+                return None
+            async with slots:
+                path = await get_or_refresh_file_path(obj, storage.client, settings)
+                if not os.path.isabs(path) or not await asyncio.to_thread(os.path.isfile, path):
+                    return None
+                return key, path.replace("\\", "/")
+
+        resolved = await asyncio.gather(*(resolve_local_path(key) for key in keys))
+        if any(item is None for item in resolved):
+            return None
+        local_paths.update(item for item in resolved if item is not None)
+
+        rewritten = [local_paths[key] if key else line for line, key in entries]
+        local_playlist = os.path.join(out_dir, "export-local.m3u8")
+
+        def write_playlist() -> None:
+            with open(local_playlist, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(rewritten) + "\n")
+
+        await asyncio.to_thread(write_playlist)
+        return local_playlist
+    except Exception as exc:  # noqa: BLE001
+        log.debug("export.botapi_playlist_unavailable", error=str(exc))
+        return None
+
+
 def _export_job_cancelled(job_id: str) -> bool:
     """True neu job da o trang thai terminal truoc khi ffmpeg chay.
 
@@ -649,6 +771,7 @@ async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, fil
 
     tmp_dir = None
     success = False
+    botapi_local_playlist = False
     try:
         # 3. Kiểm tra đĩa (uu tien RAM disk /dev/shm de giam Disk I/O theo TASK 2)
         tmp_root = _export_tmp_root()
@@ -703,19 +826,30 @@ async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, fil
                 return
             export_jobs.set_running(job_id)
             log.info("export.local_processing_started", job_id=job_id)
-            try:
-                from apps.api.routers._telegram_media import warm_export_cache
+            tmp_dir = tempfile.mkdtemp(prefix="sk-export-", dir=tmp_root)
+            export_jobs.set_work_dir(job_id, tmp_dir)
+            botapi_playlist = await _write_botapi_export_playlist(storage, storage_key, tmp_dir)
+            if botapi_playlist:
+                # Bot API's source volume is already local and complete, so let
+                # ffmpeg read it directly without copying every byte to tg-cache.
+                playlist = botapi_playlist
+                botapi_local_playlist = True
+                export_jobs.set_download_progress(job_id, 1, 1)
+                log.info("export.botapi_local_playlist_enabled", job_id=job_id)
+            else:
+                try:
+                    from apps.api.routers._telegram_media import warm_export_cache
 
-                await warm_export_cache(
-                    storage,
-                    storage_key,
-                    get_settings(),
-                    on_progress=lambda d, t: export_jobs.set_download_progress(
-                        job_id, d, t
-                    ),
-                )
-            except Exception as exc:  # noqa: BLE001
-                log.warning("export.warm_skipped", job_id=job_id, error=str(exc))
+                    await warm_export_cache(
+                        storage,
+                        storage_key,
+                        get_settings(),
+                        on_progress=lambda d, t: export_jobs.set_download_progress(
+                            job_id, d, t
+                        ),
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("export.warm_skipped", job_id=job_id, error=str(exc))
             if _export_job_cancelled(job_id):
                 log.info("export.cancelled_during_warm", job_id=job_id)
                 return
@@ -728,11 +862,22 @@ async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, fil
             log.info("export.cancelled_while_queued", job_id=job_id)
             return
 
-        tmp_dir = tempfile.mkdtemp(prefix="sk-export-", dir=tmp_root)
-        # Dang ky ngay, truoc khi ffmpeg chay. Ke tu day
-        # cleanup_orphan_export_dirs() se bo qua thu muc nay.
-        export_jobs.set_work_dir(job_id, tmp_dir)
+        if tmp_dir is None:
+            tmp_dir = tempfile.mkdtemp(prefix="sk-export-", dir=tmp_root)
+            # Dang ky ngay, truoc khi ffmpeg chay. Ke tu day
+            # cleanup_orphan_export_dirs() se bo qua thu muc nay.
+            export_jobs.set_work_dir(job_id, tmp_dir)
         out_path = os.path.join(tmp_dir, f"recording-{recording_id}.mp4")
+
+        if (
+            not getattr(storage, "supports_local_path", False)
+            and hasattr(storage, "cache_path_for")
+            and not botapi_local_playlist
+        ):
+            local_playlist = await _write_cached_export_playlist(storage, storage_key, tmp_dir)
+            if local_playlist:
+                playlist = local_playlist
+                log.info("export.local_playlist_enabled", job_id=job_id)
 
         # 5. Chạy ffmpeg
         args = _export_ffmpeg_args_with_progress(playlist, out_path, copy_audio=True)

@@ -33,8 +33,6 @@ export const Route = createFileRoute("/recordings/$id")({
 
 type Bundle = {
   recording: RecordingOut;
-  session: SessionOut | null;
-  target: TargetOut | null;
   playback: { url: string; format?: string } | null;
 };
 
@@ -57,15 +55,9 @@ function RecordingDetail() {
         ? Promise.resolve(cachedPlayback)
         : recordingsRepository.playback(id).catch(() => null),
     ]);
-    let session: SessionOut | null = null;
-    let target: TargetOut | null = null;
-    try {
-      session = await sessionsRepository.get(recording.session_id);
-      if (session) target = await targetsRepository.get(session.target_id);
-    } catch {
-      // A missing parent session/target must not blank out the recording page.
-    }
-    return { recording, session, target, playback: playbackResult };
+    // Keep the player out of the critical path for session/target metadata.
+    // The video can mount as soon as recording + signed playback URL are ready.
+    return { recording, playback: playbackResult };
   });
 
   const [busy, setBusy] = useState<"delete" | "export" | null>(null);
@@ -79,8 +71,33 @@ function RecordingDetail() {
   const [exportDurationMs, setExportDurationMs] = useState<number | null>(null);
 
   const recording = state.data?.recording;
-  const target = state.data?.target ?? null;
-  const session = state.data?.session ?? null;
+  const [session, setSession] = useState<SessionOut | null>(null);
+  const [target, setTarget] = useState<TargetOut | null>(null);
+  const sessionId = recording?.session_id ?? null;
+
+  useEffect(() => {
+    let cancelled = false;
+    setSession(null);
+    setTarget(null);
+    if (!sessionId) return;
+
+    void (async () => {
+      try {
+        const loadedSession = await sessionsRepository.get(sessionId);
+        if (cancelled) return;
+        setSession(loadedSession);
+        if (!loadedSession) return;
+        const loadedTarget = await targetsRepository.get(loadedSession.target_id);
+        if (!cancelled) setTarget(loadedTarget);
+      } catch {
+        // Parent metadata is secondary; it must not delay or blank playback.
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId]);
   // Tien trinh xoa (SSE recording.delete_progress) — truoc day FE khong ve gi.
   const deleteProgress = useDeleteProgress(id);
 
@@ -298,7 +315,7 @@ function RecordingDetail() {
         </div>
       ) : null}
       <Topbar
-        title={storageKeyLabel(recording.storage_key)}
+        title={tr("page.recording.title")}
         subtitle={`${recording.format} · ${recording.storage_tier} · ${recording.id}`}
         actions={
           <div className="flex items-center gap-2">
@@ -399,11 +416,49 @@ function RecordingDetail() {
               poster={recording.thumbnail_url}
               storyboardUrl={segmented ? recordingsRepository.urls.storyboard(recording.id) : null}
             />
-            <div className="space-y-1 border-t border-border p-5">
-              <div className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
-                storage_key
+            <div className="space-y-4 border-t border-border p-5">
+              <div>
+                <h1 className="text-lg font-semibold leading-snug">
+                  {storageKeyLabel(recording.storage_key)}
+                </h1>
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                  <span>{fmtAgo(recording.created_at)}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{fmtDuration(recording.duration_seconds)}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{fmtBytes(recording.file_size_bytes)}</span>
+                </div>
               </div>
-              <div className="break-all font-mono text-xs">{recording.storage_key}</div>
+              {target ? (
+                <Link
+                  to="/targets/$id"
+                  params={{ id: target.id }}
+                  className="flex min-w-0 items-center gap-3 border-t border-border/70 pt-4 hover:text-primary"
+                >
+                  <TargetAvatar
+                    username={target.username}
+                    displayName={target.display_name}
+                    avatarUrl={target.avatar_url}
+                    live={target.is_live}
+                    size={40}
+                  />
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-medium">
+                      {target.display_name || `@${target.username}`}
+                    </div>
+                    <div className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <PlatformDot platform={target.platform} />@{target.username} ·{" "}
+                      {target.platform}
+                    </div>
+                  </div>
+                </Link>
+              ) : null}
+              <details className="border-t border-border/70 pt-3">
+                <summary className="cursor-pointer font-mono text-[11px] uppercase tracking-widest text-muted-foreground hover:text-foreground">
+                  storage_key
+                </summary>
+                <div className="mt-2 break-all font-mono text-xs">{recording.storage_key}</div>
+              </details>
             </div>
           </section>
 
@@ -427,34 +482,8 @@ function RecordingDetail() {
 
             <section className="panel p-5">
               <div className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-                source
+                recording session
               </div>
-              {target ? (
-                <Link
-                  to="/targets/$id"
-                  params={{ id: target.id }}
-                  className="mt-3 flex items-center gap-3 hover:text-primary"
-                >
-                  <TargetAvatar
-                    username={target.username}
-                    displayName={target.display_name}
-                    avatarUrl={target.avatar_url}
-                    live={target.is_live}
-                    size={36}
-                  />
-                  <div className="min-w-0">
-                    <div className="truncate text-sm font-medium">@{target.username}</div>
-                    <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
-                      <PlatformDot platform={target.platform} />
-                      {target.platform}
-                    </div>
-                  </div>
-                </Link>
-              ) : (
-                <div className="mt-3 text-xs text-muted-foreground">
-                  {tr("target.unknownTarget")}
-                </div>
-              )}
               {session ? (
                 <div className="mt-4 space-y-2 text-xs">
                   <div className="flex items-center gap-2">

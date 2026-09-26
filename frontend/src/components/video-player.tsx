@@ -1,10 +1,21 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Loader2, Play } from "lucide-react";
+import { AlertTriangle, Loader2, Maximize, Pause, Play, Volume2, VolumeX } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { api, apiUrl, describeApiError } from "@/lib/api-client";
 import { recordingsRepository } from "@/lib/repositories";
 
 type PlaybackSource = { url: string; format: string };
+
+function formatPlayerTime(value: number): string {
+  if (!Number.isFinite(value) || value < 0) return "0:00";
+  const seconds = Math.floor(value);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const remainder = String(seconds % 60).padStart(2, "0");
+  return hours > 0
+    ? `${hours}:${String(minutes).padStart(2, "0")}:${remainder}`
+    : `${minutes}:${remainder}`;
+}
 
 // --- Storyboard sprite (scrubbing preview, khop contract backend
 // packages/core/storyboard.py): VTT sprite co header
@@ -132,9 +143,10 @@ export function RecordingPlayer({
   className?: string;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const playerRef = useRef<HTMLDivElement | null>(null);
   const loadStartRef = useRef<number>(0);
-  // Nguong throttle cho buffer bar: timeupdate ~4Hz, chi re-render khi % doi
-  // du lon de nhin thay ( tranh render lien tuc lam giat player ).
+  // Keep the progress thumb responsive on long recordings without rendering
+  // on every timeupdate tick; buffered range changes much less frequently.
   const playedRef = useRef(0);
   const bufferedRef = useRef(0);
   const [source, setSource] = useState<PlaybackSource | null>(null);
@@ -151,12 +163,19 @@ export function RecordingPlayer({
   // Storyboard VTT cho scrubbing preview (hover timeline).
   const [story, setStory] = useState<StoryData | null>(null);
   const [hoverPreview, setHoverPreview] = useState<{ time: number; xPct: number } | null>(null);
+  const pendingSeekRef = useRef<number | null>(null);
   // Chặn spam click nút "Thử lại": mỗi click là 1 request playback mới.
   const [retrying, setRetrying] = useState(false);
   // true ngay sau lần phát ĐẦU TIÊN và giữ nguyên: overlay play giữa màn hình
   // chỉ tồn tại trước lần phát đầu (sau đó native controls đảm nhiệm play/pause),
   // nhờ đó không bao giờ có 2 nút play cùng lúc ở bất kỳ trạng thái nào.
   const [hasStarted, setHasStarted] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [playbackRate, setPlaybackRate] = useState(1);
+  const [volume, setVolume] = useState(1);
 
   // B1: xin URL phat. Thumbnail xin SONG SONG (khong doi playback) de man
   // hinh co hinh anh ngay, thay vi den thui trong khi cho manifest + segment
@@ -168,6 +187,12 @@ export function RecordingPlayer({
     setSource(null);
     setPosterUrl(null);
     setHasStarted(false);
+    setIsPlaying(false);
+    setCurrentTime(0);
+    setDuration(0);
+    setPlaybackRate(1);
+    setVolume(1);
+    setIsMuted(false);
     setBufferedPct(0);
     setPlayedPct(0);
     playedRef.current = 0;
@@ -236,11 +261,15 @@ export function RecordingPlayer({
     let destroyed = false;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let hls: any = null;
+    let fatalRetryTimer: number | null = null;
 
     const isHls = source.format === "hls" || source.url.includes(".m3u8");
 
     const onWaiting = () => setIsBuffering(true);
-    const onPlay = () => setHasStarted(true);
+    const onPlay = () => {
+      setHasStarted(true);
+      setIsPlaying(true);
+    };
     // hls.config KHÔNG được ghi đè tại đây: nó là bản copy chốt lúc new Hls(...)
     // nên mọi mutation sau đó là vô hiệu (dead code đã bị xoá).
     const onPlaying = () => {
@@ -252,14 +281,17 @@ export function RecordingPlayer({
     };
     const onSeeked = () => setIsBuffering(false);
     const onCanPlay = () => setIsBuffering(false);
-    const onPause = () => setIsBuffering(false);
+    const onPause = () => {
+      setIsBuffering(false);
+      setIsPlaying(false);
+    };
     // Thanh buffer that: cap nhat % da dem (buffered) + % da xem (played).
     const updateBufferBar = () => {
       try {
         const dur = video.duration;
         if (!dur || !Number.isFinite(dur) || dur <= 0) return;
         const played = Math.min(100, (video.currentTime / dur) * 100);
-        if (Math.abs(played - playedRef.current) >= 0.5) {
+        if (Math.abs(played - playedRef.current) >= 0.01) {
           playedRef.current = played;
           setPlayedPct(played);
         }
@@ -292,6 +324,13 @@ export function RecordingPlayer({
     };
     const onProgress = () => updateBufferBar();
     const onTimeUpdate = () => updateBufferBar();
+    const onTimeDisplay = () => {
+      const next = Math.floor(video.currentTime);
+      setCurrentTime((prev) => (prev === next ? prev : next));
+    };
+    const onDurationChange = () => {
+      if (Number.isFinite(video.duration)) setDuration(video.duration);
+    };
 
     // YouTube-style seek-ahead prefetch: khi user tua, gửi hint đến backend
     // để chủ động tải trước segment xung quanh vị trí seek vào cache đĩa.
@@ -321,6 +360,9 @@ export function RecordingPlayer({
     video.addEventListener("pause", onPause);
     video.addEventListener("progress", onProgress);
     video.addEventListener("timeupdate", onTimeUpdate);
+    video.addEventListener("timeupdate", onTimeDisplay);
+    video.addEventListener("loadedmetadata", onDurationChange);
+    video.addEventListener("durationchange", onDurationChange);
 
     if (!isHls || video.canPlayType("application/vnd.apple.mpegurl")) {
       // Phat truc tiep MP4 hoac Safari/iOS native HLS
@@ -336,12 +378,33 @@ export function RecordingPlayer({
             return;
           }
           hls = new Hls({
-            // Segment nam tren Telegram: toi uu timeout de fail-fast va retry ngay
-            manifestLoadingTimeOut: 10_000,
-            manifestLoadingMaxRetry: 3,
-            levelLoadingTimeOut: 10_000,
-            levelLoadingMaxRetry: 3,
-            fragLoadingTimeOut: 30_000,
+            // Retry media requests with bounded exponential backoff. 520/5xx
+            // responses are transient often enough that stopping at the first
+            // fatal loader error makes a successful seek look like a dead player.
+            manifestLoadPolicy: {
+              default: {
+                maxTimeToFirstByteMs: 10_000,
+                maxLoadTimeMs: 30_000,
+                timeoutRetry: { maxNumRetry: 2, retryDelayMs: 300, maxRetryDelayMs: 1_000 },
+                errorRetry: { maxNumRetry: 4, retryDelayMs: 500, maxRetryDelayMs: 4_000 },
+              },
+            },
+            playlistLoadPolicy: {
+              default: {
+                maxTimeToFirstByteMs: 10_000,
+                maxLoadTimeMs: 30_000,
+                timeoutRetry: { maxNumRetry: 2, retryDelayMs: 300, maxRetryDelayMs: 1_000 },
+                errorRetry: { maxNumRetry: 4, retryDelayMs: 500, maxRetryDelayMs: 4_000 },
+              },
+            },
+            fragLoadPolicy: {
+              default: {
+                maxTimeToFirstByteMs: 10_000,
+                maxLoadTimeMs: 60_000,
+                timeoutRetry: { maxNumRetry: 3, retryDelayMs: 300, maxRetryDelayMs: 1_000 },
+                errorRetry: { maxNumRetry: 5, retryDelayMs: 500, maxRetryDelayMs: 4_000 },
+              },
+            },
             enableWorker: true,
             lowLatencyMode: false,
             // Cho phep demux tung phan ngay khi chunk 64KB dang truyen ve -> co frame phat ngay!
@@ -368,8 +431,6 @@ export function RecordingPlayer({
             maxBufferHole: 0.5,
             // Giam do tre tim fragment khi tua video (tua nhanh, khong bi do)
             maxFragLookUpTolerance: 0.1,
-            fragLoadingMaxRetry: 3,
-            fragLoadingRetryDelay: 300,
           });
 
           // Tu phuc hoi loi mang va media de video khong bi ngat dot ngot
@@ -381,13 +442,23 @@ export function RecordingPlayer({
             response?: { code?: number };
           };
           let mediaErrors = 0;
+          // Treat transport failures as consecutive failures. A 520 or transient
+          // Telegram/CDN hiccup should not poison the whole playback session
+          // after an earlier seek recovered successfully.
+          hls.on(Hls.Events.FRAG_LOADED, () => {
+            netErrors = 0;
+            mediaErrors = 0;
+          });
           hls.on(Hls.Events.ERROR, (_evt: unknown, data: HlsErrorPayload) => {
             console.error("[HLS Error]", data);
             if (!data?.fatal) return;
             if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
               netErrors++;
               const status = data.response?.code;
-              if (status === 403 || status === 404 || status === 500 || netErrors > 3) {
+              // 403/404 usually mean an expired/invalid signed URL or missing
+              // segment. 5xx (including Cloudflare 520) can be transient, so
+              // let hls.js retry and restart loading before showing a hard error.
+              if (status === 403 || status === 404 || netErrors > 3) {
                 setError(
                   `Lỗi tải dữ liệu video (${status || "Network"}): ${data.details ?? "Không tải được manifest hoặc segment"}. Link ký có thể đã hết hạn — bấm Thử lại để xin URL mới.`,
                 );
@@ -398,8 +469,18 @@ export function RecordingPlayer({
                 }
                 return;
               }
-              // Thu ket noi lai va tiep tuc load segment
-              hls.startLoad();
+              // HLS.js has exhausted its bounded per-request retries. Restart
+              // at the current playhead after a short backoff; immediate
+              // startLoad() can create a tight fatal-error loop on a dead origin.
+              if (fatalRetryTimer) window.clearTimeout(fatalRetryTimer);
+              const retryAt = video.currentTime;
+              fatalRetryTimer = window.setTimeout(
+                () => {
+                  fatalRetryTimer = null;
+                  if (!destroyed) hls.startLoad(retryAt);
+                },
+                Math.min(3000, 500 * 2 ** (netErrors - 1)),
+              );
             } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
               // recover 1-2 lần, quá N lần thì destroy có hướng dẫn thay vì kẹt.
               mediaErrors++;
@@ -434,6 +515,7 @@ export function RecordingPlayer({
 
     return () => {
       destroyed = true;
+      if (fatalRetryTimer) window.clearTimeout(fatalRetryTimer);
       if (seekHintTimer) window.clearTimeout(seekHintTimer);
       video.removeEventListener("waiting", onWaiting);
       video.removeEventListener("seeking", onSeeking);
@@ -444,6 +526,9 @@ export function RecordingPlayer({
       video.removeEventListener("pause", onPause);
       video.removeEventListener("progress", onProgress);
       video.removeEventListener("timeupdate", onTimeUpdate);
+      video.removeEventListener("timeupdate", onTimeDisplay);
+      video.removeEventListener("loadedmetadata", onDurationChange);
+      video.removeEventListener("durationchange", onDurationChange);
       if (hls) {
         hls.destroy();
       }
@@ -521,6 +606,7 @@ export function RecordingPlayer({
         case "KeyM":
           e.preventDefault();
           video.muted = !video.muted;
+          setIsMuted(video.muted);
           showSeekFeedback(video.muted ? "Tắt tiếng" : "Bật tiếng");
           break;
       }
@@ -545,22 +631,25 @@ export function RecordingPlayer({
   };
 
   return (
-    <div className="flex flex-col w-full overflow-hidden">
+    <div ref={playerRef} className="group relative flex w-full flex-col overflow-hidden">
       <div
         className={cn(
-          "relative aspect-video w-full overflow-hidden bg-black flex items-center justify-center",
+          "group relative aspect-video w-full overflow-hidden bg-black flex items-center justify-center",
           className,
         )}
         style={{ aspectRatio: "16 / 9" }}
       >
         <video
           ref={videoRef}
-          // Trước lần phát đầu: ẩn native controls để chỉ có overlay play duy nhất.
-          // Sau khi đã phát: native controls đảm nhiệm play/pause/tua (không overlay).
-          controls={hasStarted || undefined}
+          controls={false}
           playsInline
           preload="metadata"
           poster={poster ?? posterUrl ?? undefined}
+          onClick={togglePlay}
+          onDoubleClick={() => {
+            if (!document.fullscreenElement) void playerRef.current?.requestFullscreen?.();
+            else void document.exitFullscreen?.();
+          }}
           className="h-full w-full max-h-full max-w-full object-contain bg-black m-auto block"
         />
 
@@ -576,6 +665,100 @@ export function RecordingPlayer({
               <Play className="h-8 w-8 fill-current ml-1" />
             </div>
           </button>
+        ) : null}
+
+        {!loading && !error ? (
+          <div
+            className={cn(
+              "absolute inset-x-0 bottom-0 z-20 flex items-center gap-3 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-4 pb-3 pt-9 text-white transition-opacity",
+              isPlaying
+                ? "opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100"
+                : "opacity-100",
+            )}
+          >
+            <button
+              type="button"
+              onClick={togglePlay}
+              aria-label={isPlaying ? "Tạm dừng" : "Phát video"}
+              className="rounded-full p-1.5 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              {isPlaying ? (
+                <Pause className="h-5 w-5 fill-current" />
+              ) : (
+                <Play className="h-5 w-5 fill-current" />
+              )}
+            </button>
+            <span className="min-w-[5.5rem] font-mono text-xs tabular-nums">
+              {formatPlayerTime(currentTime)} / {formatPlayerTime(duration)}
+            </span>
+            <div className="ml-auto flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const video = videoRef.current;
+                  if (!video) return;
+                  video.muted = !video.muted;
+                  setIsMuted(video.muted);
+                }}
+                aria-label={isMuted ? "Bật âm thanh" : "Tắt tiếng"}
+                className="rounded-full p-1.5 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                {isMuted || volume === 0 ? (
+                  <VolumeX className="h-5 w-5" />
+                ) : (
+                  <Volume2 className="h-5 w-5" />
+                )}
+              </button>
+              <input
+                aria-label="Âm lượng"
+                type="range"
+                min="0"
+                max="1"
+                step="0.05"
+                value={volume}
+                onChange={(event) => {
+                  const next = Number(event.currentTarget.value);
+                  const video = videoRef.current;
+                  if (!video) return;
+                  video.volume = next;
+                  video.muted = next === 0;
+                  setVolume(next);
+                  setIsMuted(video.muted);
+                }}
+                className="h-1 w-16 cursor-pointer accent-primary"
+              />
+              <select
+                aria-label="Tốc độ phát"
+                value={playbackRate}
+                onChange={(event) => {
+                  const next = Number(event.currentTarget.value);
+                  if (videoRef.current) videoRef.current.playbackRate = next;
+                  setPlaybackRate(next);
+                }}
+                className="h-8 rounded bg-black/45 px-1.5 text-xs text-white outline-none hover:bg-black/70 focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                {[0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((rate) => (
+                  <option key={rate} value={rate} className="bg-black text-white">
+                    {rate === 1 ? "Tốc độ" : `${rate}×`}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!document.fullscreenElement) {
+                    void playerRef.current?.requestFullscreen?.();
+                  } else {
+                    void document.exitFullscreen?.();
+                  }
+                }}
+                aria-label="Toàn màn hình"
+                className="rounded-full p-1.5 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                <Maximize className="h-5 w-5" />
+              </button>
+            </div>
+          </div>
         ) : null}
 
         {loading ? (
@@ -655,7 +838,7 @@ export function RecordingPlayer({
           Bo sung cho native controls (khong thay the): nhin la biet tua co ket
           khong ma khong can mo DevTools. Hover hien scrubbing preview. */}
       <div
-        className="relative h-1.5 w-full cursor-pointer bg-muted/40"
+        className="relative h-1.5 w-full touch-none cursor-pointer bg-muted/40 transition-[height] hover:h-2.5 focus-visible:h-2.5"
         role="slider"
         tabIndex={0}
         aria-label="Tien do dem"
@@ -693,17 +876,35 @@ export function RecordingPlayer({
           }
         }}
         onMouseLeave={() => setHoverPreview(null)}
-        onClick={(e) => {
+        onPointerDown={(e) => {
           const video = videoRef.current;
-          if (!video) return;
-          const el = e.currentTarget;
-          const rect = el.getBoundingClientRect();
-          const xPct = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-          const dur = video.duration;
-          if (dur && Number.isFinite(dur) && dur > 0) {
-            video.currentTime = xPct * dur;
-            void video.play().catch(() => {});
+          if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          const rect = e.currentTarget.getBoundingClientRect();
+          const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+          pendingSeekRef.current = ratio * video.duration;
+          setHoverPreview({ time: pendingSeekRef.current, xPct: ratio * 100 });
+        }}
+        onPointerMove={(e) => {
+          if (e.buttons === 0) return;
+          const video = videoRef.current;
+          if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+          pendingSeekRef.current = ratio * video.duration;
+          setHoverPreview({ time: pendingSeekRef.current, xPct: ratio * 100 });
+        }}
+        onPointerUp={(e) => {
+          const video = videoRef.current;
+          const rect = e.currentTarget.getBoundingClientRect();
+          if (video && Number.isFinite(video.duration) && video.duration > 0) {
+            const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+            video.currentTime = pendingSeekRef.current ?? ratio * video.duration;
           }
+          pendingSeekRef.current = null;
+        }}
+        onPointerCancel={() => {
+          pendingSeekRef.current = null;
         }}
       >
         <div

@@ -1,13 +1,14 @@
 """Video playback fixes: Range support on cold segments, seek-hint time -> segment
 resolution, manifest VOD fast-path (skip session DB check), and the bounded
 on-the-fly manifest synthesis."""
+import asyncio
 import os
 import tempfile
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.testclient import TestClient
 
 from apps.api.routers._telegram_media import (
@@ -125,8 +126,8 @@ async def test_serve_media_telegram_range_materializes_uncached_segment():
 
 
 @pytest.mark.asyncio
-async def test_serve_media_telegram_cold_segment_without_range_still_streams():
-    """No Range header -> keep the streaming tee-to-cache behaviour."""
+async def test_serve_media_telegram_cold_segment_materializes_before_response():
+    """A cold HLS fragment is complete before response headers are sent."""
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
 
@@ -152,7 +153,88 @@ async def test_serve_media_telegram_cold_segment_without_range_still_streams():
         store.client.stream_file = fake_stream
 
         response = await serve_media_telegram(store, key, "123", "sig", dl=0, p=1)
-        assert isinstance(response, StreamingResponse)
+        assert isinstance(response, FileResponse)
+        assert response.path == store.cache_path_for(key)
+        assert os.path.getsize(response.path) == len(payload)
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_cold_hls_segment_retries_failure_and_returns_http_error_before_streaming():
+    """Upstream failures become retryable HTTP responses, not truncated 200s."""
+    from fastapi import HTTPException
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        store = TelegramStorage(_settings(tmpdir))
+        await store.ensure_bucket()
+        key = "twitch/foo/sess1/seg_00011.ts"
+        await _seed_object(
+            storage_key=key,
+            file_id="tg_file_id_11",
+            state="uploaded",
+            size_bytes=20,
+            content_type="video/mp2t",
+            file_path_cache="/nonexistent/bot-api/documents/file_11.ts",
+            file_path_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        )
+        calls = 0
+
+        async def failed_stream(_file_path, chunk_size=256 * 1024):
+            nonlocal calls
+            calls += 1
+            if False:
+                yield b""
+            raise OSError("temporary upstream disconnect")
+
+        store.client.stream_file = failed_stream
+        with pytest.raises(HTTPException) as exc:
+            await serve_media_telegram(store, key, "123", "sig", dl=0, p=1)
+
+        assert exc.value.status_code == 502
+        assert calls == 3
+        assert not os.path.exists(store.cache_path_for(key) + ".partial")
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_cancelled_remote_stream_cleans_partial_cache_file():
+    """A cancelled non-HLS stream does not retain a partial file or descriptor."""
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        store = TelegramStorage(_settings(tmpdir))
+        await store.ensure_bucket()
+        key = "twitch/foo/sess1/recording.mp4"
+        remote_path = "/nonexistent/bot-api/documents/file_11.ts"
+        await _seed_object(
+            storage_key=key,
+            file_id="tg_file_id_11",
+            state="uploaded",
+            size_bytes=20,
+            content_type="video/mp4",
+            file_path_cache=remote_path,
+            file_path_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        )
+
+        async def fake_stream(_file_path, chunk_size=256 * 1024):
+            yield b"partial fragment bytes"
+            await asyncio.Event().wait()
+
+        store.client.stream_file = fake_stream
+        response = await serve_media_telegram(store, key, "123", "sig", dl=0, p=0)
+        iterator = response.body_iterator
+        assert await anext(iterator) == b"partial fragment bytes"
+        await iterator.aclose()
+
+        assert not os.path.exists(store.cache_path_for(key) + ".partial")
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
