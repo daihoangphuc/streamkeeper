@@ -202,7 +202,9 @@ async def test_empty_or_invalid_json_does_not_trip_circuit_breaker() -> None:
     mock_resp.text = ""
     mock_resp.raise_for_status = MagicMock()
 
-    mock_httpx_client = AsyncMock()
+    # httpx.Client.cookies.clear() is synchronous; AsyncMock here turns that
+    # call into an unawaited coroutine and creates a misleading test warning.
+    mock_httpx_client = MagicMock()
     mock_httpx_client.get = AsyncMock(return_value=mock_resp)
     client._get_client = MagicMock(return_value=mock_httpx_client)
 
