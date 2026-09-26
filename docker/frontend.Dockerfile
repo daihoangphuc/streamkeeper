@@ -21,7 +21,12 @@ RUN apk add --no-cache git
 RUN go install github.com/caddyserver/xcaddy/cmd/xcaddy@${XCADDY_VERSION}
 # Build standard Caddy modules with the patched Go toolchain. Keep the Caddy
 # release pinned while rebuilding its Go stdlib and modules at current patch.
-RUN xcaddy build ${CADDY_VERSION} --output /usr/bin/caddy
+RUN xcaddy build ${CADDY_VERSION} \
+    --with golang.org/x/crypto@v0.55.0 \
+    --with golang.org/x/net@v0.56.0 \
+    --with golang.org/x/text@v0.39.0 \
+    --with google.golang.org/grpc@v1.83.2 \
+    --output /usr/bin/caddy
 
 FROM caddy:2.11.4-alpine
 COPY --from=caddy-builder /usr/bin/caddy /usr/bin/caddy
