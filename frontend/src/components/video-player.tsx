@@ -550,7 +550,9 @@ export function RecordingPlayer({
                     : "Link phát hết hạn hoặc segment không còn khả dụng.";
                 failPlayback(
                   `Không tải được video (${status || "Network"}, ${data.details ?? "network error"}). ${reason} Bấm Thử lại để tiếp tục tại vị trí hiện tại.`,
-                  data.frag && Number.isFinite(data.frag.start) && Number.isFinite(data.frag.duration)
+                  data.frag &&
+                    Number.isFinite(data.frag.start) &&
+                    Number.isFinite(data.frag.duration)
                     ? data.frag.start! + data.frag.duration! + 0.05
                     : undefined,
                 );
@@ -581,7 +583,9 @@ export function RecordingPlayer({
               }
             } else {
               resumeAfterRecoveryRef.current = resumeAfterRecoveryRef.current || !video.paused;
-              failPlayback(`Lỗi phát HLS: ${data.details ?? "unknown"}. Bấm Thử lại để tiếp tục tại vị trí hiện tại.`);
+              failPlayback(
+                `Lỗi phát HLS: ${data.details ?? "unknown"}. Bấm Thử lại để tiếp tục tại vị trí hiện tại.`,
+              );
             }
           });
           hls.loadSource(source.url);
@@ -724,9 +728,8 @@ export function RecordingPlayer({
       retryPositionRef.current = position;
     } else if (retryPositionRef.current === null) {
       const video = videoRef.current;
-      retryPositionRef.current = video && Number.isFinite(video.currentTime)
-        ? video.currentTime
-        : currentTime;
+      retryPositionRef.current =
+        video && Number.isFinite(video.currentTime) ? video.currentTime : currentTime;
     }
     resumeAfterRecoveryRef.current = resume || resumeAfterRecoveryRef.current || isPlaying;
     setRetrying(true);
