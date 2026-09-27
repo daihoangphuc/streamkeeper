@@ -103,6 +103,7 @@
 			@cached file /srv{path}
 			handle @cached {
 				root * /srv
+				header X-StreamKeeper-Media-Source "local-cache"
 				# Explicit types: the Caddy image's mime table is thin, and the
 				# global X-Content-Type-Options: nosniff makes a wrong/missing
 				# Content-Type break <img> rendering outright.

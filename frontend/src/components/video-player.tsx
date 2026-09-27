@@ -264,6 +264,10 @@ export function RecordingPlayer({
     let fatalRetryTimer: number | null = null;
 
     const isHls = source.format === "hls" || source.url.includes(".m3u8");
+    let seekStartedAt: number | null = null;
+    let seekTargetSeconds = 0;
+    let seekGeneration = 0;
+    let seekAwaitingFrame = false;
 
     const onWaiting = () => setIsBuffering(true);
     const onPlay = () => {
@@ -274,13 +278,46 @@ export function RecordingPlayer({
     // nên mọi mutation sau đó là vô hiệu (dead code đã bị xoá).
     const onPlaying = () => {
       setIsBuffering(false);
+      seekAwaitingFrame = false;
       if (!ttffDoneRef.current && loadStartRef.current) {
         ttffDoneRef.current = true;
-        setTtffMs(Math.round(performance.now() - loadStartRef.current));
+        const elapsedMs = Math.round(performance.now() - loadStartRef.current);
+        setTtffMs(elapsedMs);
+        console.info("[streamkeeper.playback] first-frame", {
+          recordingId,
+          format: source.format,
+          durationMs: elapsedMs,
+        });
       }
     };
-    const onSeeked = () => setIsBuffering(false);
-    const onCanPlay = () => setIsBuffering(false);
+    const onSeeked = () => {
+      if (seekStartedAt === null) return;
+
+      const startedAt = seekStartedAt;
+      const targetSeconds = seekTargetSeconds;
+      const generation = seekGeneration;
+      seekStartedAt = null;
+      const reportSeek = () => {
+        // A later seek can supersede this callback while the browser is still
+        // presenting the frame for the earlier one.
+        if (generation !== seekGeneration) return;
+        seekAwaitingFrame = false;
+        setIsBuffering(false);
+        console.info("[streamkeeper.playback] seek-frame", {
+          recordingId,
+          targetSeconds: Number(targetSeconds.toFixed(2)),
+          durationMs: Math.round(performance.now() - startedAt),
+        });
+      };
+      if (typeof video.requestVideoFrameCallback === "function") {
+        video.requestVideoFrameCallback(reportSeek);
+      } else {
+        window.requestAnimationFrame(reportSeek);
+      }
+    };
+    const onCanPlay = () => {
+      if (!seekAwaitingFrame) setIsBuffering(false);
+    };
     const onPause = () => {
       setIsBuffering(false);
       setIsPlaying(false);
@@ -337,6 +374,10 @@ export function RecordingPlayer({
     let seekHintTimer: number | null = null;
     const onSeeking = () => {
       setIsBuffering(true);
+      seekGeneration += 1;
+      seekAwaitingFrame = true;
+      seekStartedAt = performance.now();
+      seekTargetSeconds = video.currentTime;
       if (isHls && video.currentTime > 0) {
         if (seekHintTimer) window.clearTimeout(seekHintTimer);
         seekHintTimer = window.setTimeout(() => {

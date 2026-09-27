@@ -352,12 +352,20 @@ async def _download_key_to_cache(
     settings: Settings,
     prefetched_obj: TelegramObject | None = None,
 ) -> None:
-    """Keo mot segment tu Telegram vao cache dia neu chua co."""
+    """Keo mot segment tu Telegram vao cache dia neu chua co.
+
+    Emit a compact timing record for cache fills. ``source`` distinguishes a
+    local Bot API file copy from a network download so playback latency can be
+    tied to the actual origin instead of inferred from CPU/RAM usage.
+    """
     cache_path = store.cache_path_for(key)
     if await asyncio.to_thread(os.path.exists, cache_path):
+        log.debug("playback.cache_fill_skipped", key=key, outcome="already_cached")
         return
+    started = time.perf_counter()
     async with _KeyLock(key):
         if await asyncio.to_thread(os.path.exists, cache_path):
+            log.debug("playback.cache_fill_skipped", key=key, outcome="filled_by_concurrent_request")
             return
         obj = prefetched_obj
         if obj is None:
@@ -370,6 +378,11 @@ async def _download_key_to_cache(
         if not obj or not obj.file_id:
             return
         file_path = await get_or_refresh_file_path(obj, store.client, settings)
+        source = (
+            "local_bot_api"
+            if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path)
+            else "telegram_http"
+        )
         await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
         partial_path = cache_path + ".partial"
         try:
@@ -391,6 +404,13 @@ async def _download_key_to_cache(
                 except OSError:
                     pass
             raise
+        log.info(
+            "playback.cache_fill_complete",
+            key=key,
+            source=source,
+            size_bytes=await asyncio.to_thread(os.path.getsize, cache_path),
+            duration_ms=round((time.perf_counter() - started) * 1000, 1),
+        )
 
 
 async def warm_playback_cache(
@@ -440,9 +460,12 @@ async def warm_playback_cache(
                     except Exception as exc:  # noqa: BLE001
                         log.debug("playback.warm_one_failed", key=target_obj.storage_key, error=str(exc))
 
-            # The bounded first batch is the only eager warm. Rolling prefetch
-            # and seek-specific warming take over after playback starts.
-            await asyncio.gather(*(one(obj) for obj in objects))
+            # Warm the first segment alone before spending bandwidth on the
+            # following segments. The player may request it as soon as the
+            # signed URL arrives, so concurrent eager downloads only compete
+            # with the segment needed to produce the first frame.
+            await one(objects[0])
+            await asyncio.gather(*(one(obj) for obj in objects[1:]))
 
             log.info("playback.warm_done", prefix=prefix, segments=len(objects))
         except Exception as exc:  # noqa: BLE001
@@ -533,7 +556,11 @@ async def warm_seek_cache(
                     except Exception as exc:  # noqa: BLE001
                         log.debug("seek.warm_one_failed", key=target_obj.storage_key, error=str(exc))
 
-            await asyncio.gather(*(one(o) for o in to_warm))
+            # Finish the requested segment before warming its look-ahead
+            # window. The player can share the same key lock without being
+            # queued behind unrelated segments from the seek window.
+            await one(to_warm[0])
+            await asyncio.gather(*(one(o) for o in to_warm[1:]))
             log.info("seek.warm_done", prefix=prefix, target=target_segment, warmed=len(to_warm))
         except Exception as exc:  # noqa: BLE001
             log.warning("seek.warm_failed", prefix=prefix, target=target_segment, error=str(exc))
@@ -853,6 +880,7 @@ async def serve_media_telegram(
             _PREFETCH_TASKS.add(task)
             task.add_done_callback(_PREFETCH_TASKS.discard)
 
+        headers["X-StreamKeeper-Media-Source"] = "local-cache"
         return FileResponse(cache_path, headers=headers, media_type=media_type)
 
     async with session_scope() as session:
@@ -879,6 +907,7 @@ async def serve_media_telegram(
             task.add_done_callback(_PREFETCH_TASKS.discard)
         # Park file in tg_cache so Caddy's file_server can serve it directly on next request (0ms, 0% Python CPU)
         _schedule_cache_copy(key, file_path, store)
+        headers["X-StreamKeeper-Media-Source"] = "local-bot-api"
         return FileResponse(file_path, headers=headers, media_type=media_type)
 
     # HLS segments that miss both shared volumes must be downloaded to disk
@@ -925,6 +954,7 @@ async def serve_media_telegram(
             headers = {
                 "Accept-Ranges": "bytes",
                 "Cache-Control": "public, max-age=604800, stale-while-revalidate=86400, immutable",
+                "X-StreamKeeper-Media-Source": "telegram-cache-fill",
             }
             if dl:
                 headers["Content-Disposition"] = f'attachment; filename="{os.path.basename(key)}"'

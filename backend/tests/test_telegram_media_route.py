@@ -44,6 +44,7 @@ async def test_serve_media_telegram_segment_from_cache():
         assert isinstance(response, FileResponse)
         assert response.media_type == "video/mp2t"
         assert response.headers.get("Accept-Ranges") == "bytes"
+        assert response.headers.get("X-StreamKeeper-Media-Source") == "local-cache"
 
     # Clean up test DB
     async with engine.begin() as conn:

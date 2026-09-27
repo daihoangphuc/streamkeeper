@@ -36,7 +36,7 @@ def test_ascii_sorting_order():
 
 
 @pytest.mark.asyncio
-async def test_prefetch_next_segments():
+async def test_prefetch_next_segments(tmp_path):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
 
@@ -44,6 +44,7 @@ async def test_prefetch_next_segments():
         telegram_bot_token="123456:ABC-DEF",
         telegram_chat_id="-1001234567890",
         telegram_api_base="https://api.telegram.org",
+        telegram_cache_dir=str(tmp_path),
         telegram_prefetch_segments=3,
     )
     storage = TelegramStorage(settings)
@@ -139,7 +140,12 @@ async def test_prefetch_next_segments():
     # Test 4: warm_seek_cache (YouTube-style seek-ahead)
     from unittest.mock import patch
 
-    from apps.api.routers._telegram_media import _SEEK_WARM_TASKS, warm_seek_cache
+    from apps.api.routers._telegram_media import (
+        _PLAYBACK_WARM_TASKS,
+        _SEEK_WARM_TASKS,
+        warm_playback_cache,
+        warm_seek_cache,
+    )
     downloaded_keys = []
     async def mock_download(st, k, sett, prefetched_obj=None):
         downloaded_keys.append(k)
@@ -157,6 +163,26 @@ async def test_prefetch_next_segments():
     assert not any("seg_00098.ts" in k for k in downloaded_keys)
     assert downloaded_keys[0] == "session_1/seg_00100.ts"
     assert len(downloaded_keys) > 0
+
+    # Playback warming must fetch the first segment before its look-ahead
+    # window, so prewarming does not consume bandwidth ahead of first frame.
+    playback_keys = []
+
+    async def mock_playback_download(_store, key, _settings, prefetched_obj=None):
+        playback_keys.append(key)
+
+    with patch("apps.api.routers._telegram_media._download_key_to_cache", side_effect=mock_playback_download):
+        await warm_playback_cache(storage, "session_2/index.m3u8", settings, max_segments=3)
+        task = _PLAYBACK_WARM_TASKS.get("session_2")
+        if task:
+            await task
+
+    assert playback_keys[0] == "session_2/seg_00001.ts"
+    assert playback_keys == [
+        "session_2/seg_00001.ts",
+        "session_2/seg_00002.ts",
+        "session_2/seg_00003.ts",
+    ]
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)

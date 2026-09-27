@@ -105,6 +105,9 @@ services:
       THUMBNAIL_FORMAT: ${THUMBNAIL_FORMAT:-webp}
       THUMBNAIL_WEBP_QUALITY: ${THUMBNAIL_WEBP_QUALITY:-80}
       THUMBNAIL_WEBP_COMPRESSION_LEVEL: ${THUMBNAIL_WEBP_COMPRESSION_LEVEL:-4}
+      # Explicitly set this to http://telegram-bot-api:8081 only after the bot
+      # has been migrated from Telegram cloud API (see backend/OPERATIONS.md).
+      # Keep the cloud default to avoid an unplanned bot migration on deploy.
       TELEGRAM_API_BASE: ${TELEGRAM_API_BASE:-https://api.telegram.org}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?TELEGRAM_BOT_TOKEN is required}
       TELEGRAM_BOT_TOKENS: ${TELEGRAM_BOT_TOKENS:-}
@@ -113,9 +116,13 @@ services:
       TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:-}
       TELEGRAM_USERBOT_SESSION: ${TELEGRAM_USERBOT_SESSION:-}
       TELEGRAM_CACHE_DIR: /data/tg-cache
-      TELEGRAM_CACHE_MAX_GB: 2.0
+      # Keep the disk-backed playback cache bounded, but allow operators to
+      # size it for the actual free SSD capacity instead of hard-coding 2 GiB.
+      TELEGRAM_CACHE_MAX_GB: ${TELEGRAM_CACHE_MAX_GB:-2.0}
       TELEGRAM_MIN_UPLOAD_INTERVAL: 1.2
-      TELEGRAM_PREFETCH_SEGMENTS: ${TELEGRAM_PREFETCH_SEGMENTS:-6}
+      # The player buffers at most ~24s; three 10s segments keep useful
+      # look-ahead without fetching a minute of video the viewer may skip.
+      TELEGRAM_PREFETCH_SEGMENTS: ${TELEGRAM_PREFETCH_SEGMENTS:-3}
       # Nhip goi Bot API. Truoc day bien nay nam trong .env nhung KHONG duoc
       # liet ke o day nen khong bao gio toi duoc container.
       TELEGRAM_MIN_API_INTERVAL: ${TELEGRAM_MIN_API_INTERVAL:-0.05}

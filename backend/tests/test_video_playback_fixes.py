@@ -109,6 +109,7 @@ async def test_serve_media_telegram_range_materializes_uncached_segment():
 
         assert isinstance(response, FileResponse)
         assert response.headers.get("Accept-Ranges") == "bytes"
+        assert response.headers.get("X-StreamKeeper-Media-Source") == "telegram-cache-fill"
         cache_path = store._get_cache_path(key)
         assert os.path.exists(cache_path)
         with open(cache_path, "rb") as fh:
@@ -120,6 +121,7 @@ async def test_serve_media_telegram_range_materializes_uncached_segment():
         )
         assert isinstance(response2, FileResponse)
         assert response2.path == cache_path
+        assert response2.headers.get("X-StreamKeeper-Media-Source") == "local-cache"
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)

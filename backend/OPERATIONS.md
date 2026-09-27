@@ -2,6 +2,44 @@
 
 Run Master commands from `~/streamkeeper` on the Master VPS. Run the edge commands on the specific VPS that hosts that worker; the Master only accepts pull requests and cannot stop a remote edge container.
 
+## Diagnose slow recording playback
+
+For a slow first play or seek, compare one recording with a cold cache and
+again after the requested segments have been loaded. In browser DevTools, inspect
+the `.m3u8` request and the requested `seg_*.ts` response. The
+`X-StreamKeeper-Media-Source` response header identifies `local-cache`,
+`local-bot-api`, or `telegram-cache-fill`; Caddy cache hits are served directly
+from disk and do not pass through the API. The player also writes
+`[streamkeeper.playback] first-frame` and `seek-frame` timing records to the
+browser console.
+
+On the Master, inspect the structured worker/API logs for
+`playback.cache_fill_complete`. It reports the segment key, source
+(`local_bot_api` or `telegram_http`), bytes and fetch duration. Existing
+`telegram.cache_eviction` entries indicate when the bounded hot cache is
+removing old files. Never print the full environment or bot token while checking
+the effective `TELEGRAM_API_BASE` value.
+
+`TELEGRAM_CACHE_MAX_GB` can raise the hot-cache ceiling without a code build.
+Set it only within the VPS's free disk budget; the cache is disposable, but a
+limit larger than available disk can still fill the volume. Playback look-ahead
+defaults to three segments to cover the player's 12–24 second buffer without
+pulling six segments ahead on every cache miss.
+
+The Compose default remains `https://api.telegram.org` to avoid silently
+migrating a live bot during deploy. The local Bot API container is useful for
+local file paths only when API and worker use `http://telegram-bot-api:8081`.
+Before switching a production bot, verify old recording `file_id` lookups and a
+new upload in a controlled environment. Schedule the cloud-to-local Bot API
+`logOut` and endpoint change together; Telegram requires logging out from the
+cloud server before starting the local server. Keep the previous API base for
+rollback, noting Telegram's documented 10-minute wait before returning to the
+cloud API ([Bot API `logOut`](https://core.telegram.org/bots/api#logout)).
+
+Do not add a CDN unless cold/warm measurements show that local cache misses or
+VPS egress remain the bottleneck after this check. Any CDN cache policy must
+preserve media signature validation.
+
 ## Check Master migration and worker authentication
 
 ```bash
