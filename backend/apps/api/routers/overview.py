@@ -35,11 +35,13 @@ async def overview_snapshot(
     live_count = select(func.count(distinct(live_targets.c.target_id))).where(
         live_targets.c.target_id.in_(select(scoped_targets.c.target_id))
     ).scalar_subquery()
-    recording_count = select(func.count(RecordingSession.id)).select_from(RecordingSession).join(
-        Target, Target.id == RecordingSession.target_id
-    ).where(RecordingSession.status == "recording")
-    if user.role not in ("owner", "admin"):
-        recording_count = recording_count.join(UserTarget, UserTarget.target_id == Target.id).where(UserTarget.user_id == user.id)
+    # Keep the recording counter inside the same visible target scope as live_count.
+    # This excludes orphaned historical sessions for archived targets while still
+    # allowing admins to see recordings for targets owned by every account.
+    recording_count = select(func.count(RecordingSession.id)).where(
+        RecordingSession.status == "recording",
+        RecordingSession.target_id.in_(select(scoped_targets.c.target_id)),
+    )
     row = (await db.execute(select(live_count.label("live_count"), recording_count.scalar_subquery().label("recording_count")))).one()
     result = {"live_count": int(row.live_count or 0), "recording_count": int(row.recording_count or 0)}
     log.info("overview.snapshot", user_id=str(user.id), **result)
