@@ -164,8 +164,13 @@ export function RecordingPlayer({
   const [story, setStory] = useState<StoryData | null>(null);
   const [hoverPreview, setHoverPreview] = useState<{ time: number; xPct: number } | null>(null);
   const pendingSeekRef = useRef<number | null>(null);
+  const retryPositionRef = useRef<number | null>(null);
+  const recoveryPositionRef = useRef<number | null>(null);
+  const failedSegmentEndRef = useRef<number | null>(null);
+  const resumeAfterRecoveryRef = useRef(false);
   // Chặn spam click nút "Thử lại": mỗi click là 1 request playback mới.
   const [retrying, setRetrying] = useState(false);
+  const [canSkipFailedSegment, setCanSkipFailedSegment] = useState(false);
   // true ngay sau lần phát ĐẦU TIÊN và giữ nguyên: overlay play giữa màn hình
   // chỉ tồn tại trước lần phát đầu (sau đó native controls đảm nhiệm play/pause),
   // nhờ đó không bao giờ có 2 nút play cùng lúc ở bất kỳ trạng thái nào.
@@ -189,6 +194,11 @@ export function RecordingPlayer({
     setHasStarted(false);
     setIsPlaying(false);
     setCurrentTime(0);
+    retryPositionRef.current = null;
+    recoveryPositionRef.current = null;
+    failedSegmentEndRef.current = null;
+    setCanSkipFailedSegment(false);
+    resumeAfterRecoveryRef.current = false;
     setDuration(0);
     setPlaybackRate(1);
     setVolume(1);
@@ -273,12 +283,16 @@ export function RecordingPlayer({
     const onPlay = () => {
       setHasStarted(true);
       setIsPlaying(true);
+      resumeAfterRecoveryRef.current = true;
     };
     // hls.config KHÔNG được ghi đè tại đây: nó là bản copy chốt lúc new Hls(...)
     // nên mọi mutation sau đó là vô hiệu (dead code đã bị xoá).
     const onPlaying = () => {
       setIsBuffering(false);
       seekAwaitingFrame = false;
+      setError(null);
+      failedSegmentEndRef.current = null;
+      setCanSkipFailedSegment(false);
       if (!ttffDoneRef.current && loadStartRef.current) {
         ttffDoneRef.current = true;
         const elapsedMs = Math.round(performance.now() - loadStartRef.current);
@@ -366,7 +380,22 @@ export function RecordingPlayer({
       setCurrentTime((prev) => (prev === next ? prev : next));
     };
     const onDurationChange = () => {
-      if (Number.isFinite(video.duration)) setDuration(video.duration);
+      if (!Number.isFinite(video.duration)) return;
+      setDuration(video.duration);
+      const recoveryPosition = recoveryPositionRef.current;
+      if (recoveryPosition === null) return;
+      recoveryPositionRef.current = null;
+      video.currentTime = Math.max(0, Math.min(recoveryPosition, video.duration - 0.05));
+      if (resumeAfterRecoveryRef.current) {
+        resumeAfterRecoveryRef.current = false;
+        window.setTimeout(() => {
+          if (!destroyed) {
+            void video.play().catch((err: unknown) => {
+              console.warn("Play failed after stream recovery:", err);
+            });
+          }
+        }, 0);
+      }
     };
 
     // YouTube-style seek-ahead prefetch: khi user tua, gửi hint đến backend
@@ -481,8 +510,22 @@ export function RecordingPlayer({
             type?: string;
             details?: string;
             response?: { code?: number };
+            frag?: { start?: number; duration?: number };
           };
           let mediaErrors = 0;
+          const failPlayback = (message: string, skipTo?: number) => {
+            retryPositionRef.current = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+            failedSegmentEndRef.current = skipTo ?? null;
+            setCanSkipFailedSegment(skipTo !== undefined);
+            setIsBuffering(false);
+            setIsPlaying(false);
+            setError(message);
+            try {
+              hls.destroy();
+            } catch (err) {
+              void err;
+            }
+          };
           // Treat transport failures as consecutive failures. A 520 or transient
           // Telegram/CDN hiccup should not poison the whole playback session
           // after an earlier seek recovered successfully.
@@ -500,14 +543,17 @@ export function RecordingPlayer({
               // segment. 5xx (including Cloudflare 520) can be transient, so
               // let hls.js retry and restart loading before showing a hard error.
               if (status === 403 || status === 404 || netErrors > 3) {
-                setError(
-                  `Lỗi tải dữ liệu video (${status || "Network"}): ${data.details ?? "Không tải được manifest hoặc segment"}. Link ký có thể đã hết hạn — bấm Thử lại để xin URL mới.`,
+                resumeAfterRecoveryRef.current = resumeAfterRecoveryRef.current || !video.paused;
+                const reason =
+                  status !== 403 && status !== 404
+                    ? "Máy chủ media đang lỗi tạm thời."
+                    : "Link phát hết hạn hoặc segment không còn khả dụng.";
+                failPlayback(
+                  `Không tải được video (${status || "Network"}, ${data.details ?? "network error"}). ${reason} Bấm Thử lại để tiếp tục tại vị trí hiện tại.`,
+                  data.frag && Number.isFinite(data.frag.start) && Number.isFinite(data.frag.duration)
+                    ? data.frag.start! + data.frag.duration! + 0.05
+                    : undefined,
                 );
-                try {
-                  hls.destroy();
-                } catch (err) {
-                  void err;
-                }
                 return;
               }
               // HLS.js has exhausted its bounded per-request retries. Restart
@@ -528,22 +574,14 @@ export function RecordingPlayer({
               if (mediaErrors <= 2) {
                 hls.recoverMediaError();
               } else {
-                setError(
-                  `Lỗi giải mã video (${data.details ?? "media error"}): đã thử phục hồi ${mediaErrors} lần. Bấm Thử lại.`,
+                resumeAfterRecoveryRef.current = resumeAfterRecoveryRef.current || !video.paused;
+                failPlayback(
+                  `Lỗi giải mã video (${data.details ?? "media error"}): đã thử phục hồi ${mediaErrors} lần. Bấm Thử lại để tiếp tục tại vị trí hiện tại.`,
                 );
-                try {
-                  hls.destroy();
-                } catch (err) {
-                  void err;
-                }
               }
             } else {
-              setError(`Lỗi phát HLS: ${data.details ?? "unknown"}`);
-              try {
-                hls.destroy();
-              } catch (err) {
-                void err;
-              }
+              resumeAfterRecoveryRef.current = resumeAfterRecoveryRef.current || !video.paused;
+              failPlayback(`Lỗi phát HLS: ${data.details ?? "unknown"}. Bấm Thử lại để tiếp tục tại vị trí hiện tại.`);
             }
           });
           hls.loadSource(source.url);
@@ -612,6 +650,7 @@ export function RecordingPlayer({
             void video.play();
             showSeekFeedback("Phát");
           } else {
+            resumeAfterRecoveryRef.current = false;
             video.pause();
             showSeekFeedback("Tạm dừng");
           }
@@ -663,12 +702,63 @@ export function RecordingPlayer({
     if (video.paused) {
       void video.play().catch((err) => {
         console.warn("Play failed:", err);
+        if (err instanceof DOMException && err.name === "NotSupportedError") {
+          retryPositionRef.current = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+          resumeAfterRecoveryRef.current = true;
+          setError("Luồng video bị gián đoạn. Bấm Thử lại để phát tiếp tại vị trí hiện tại.");
+          setIsPlaying(false);
+          setIsBuffering(false);
+        }
       });
       showSeekFeedback("Phát");
     } else {
+      resumeAfterRecoveryRef.current = false;
       video.pause();
       showSeekFeedback("Tạm dừng");
     }
+  };
+
+  const retryPlayback = (position?: number, resume = false) => {
+    if (retrying) return;
+    if (position !== undefined) {
+      retryPositionRef.current = position;
+    } else if (retryPositionRef.current === null) {
+      const video = videoRef.current;
+      retryPositionRef.current = video && Number.isFinite(video.currentTime)
+        ? video.currentTime
+        : currentTime;
+    }
+    resumeAfterRecoveryRef.current = resume || resumeAfterRecoveryRef.current || isPlaying;
+    setRetrying(true);
+    setError(null);
+    setLoading(true);
+    ttffDoneRef.current = false;
+    loadStartRef.current = typeof performance !== "undefined" ? performance.now() : 0;
+    void recordingsRepository
+      .playback(recordingId)
+      .then((pb) => {
+        const url = (pb as { url?: string })?.url;
+        if (!url) {
+          setError("Backend không trả về URL phát.");
+          return;
+        }
+        recoveryPositionRef.current = retryPositionRef.current;
+        retryPositionRef.current = null;
+        failedSegmentEndRef.current = null;
+        setCanSkipFailedSegment(false);
+        setSource({
+          url: apiUrl(url),
+          format: (pb as { format?: string }).format ?? "mp4",
+        });
+      })
+      .catch((err) => {
+        const described = describeApiError(err);
+        setError(`${described.title}: ${described.message}`);
+      })
+      .finally(() => {
+        setLoading(false);
+        setRetrying(false);
+      });
   };
 
   return (
@@ -835,38 +925,24 @@ export function RecordingPlayer({
               <button
                 type="button"
                 disabled={retrying}
-                onClick={() => {
-                  if (retrying) return;
-                  setRetrying(true);
-                  setError(null);
-                  setLoading(true);
-                  ttffDoneRef.current = false;
-                  loadStartRef.current = typeof performance !== "undefined" ? performance.now() : 0;
-                  // Xin playback mới (link ký mới) rồi phát lại từ đầu.
-                  void recordingsRepository
-                    .playback(recordingId)
-                    .then((pb) => {
-                      const url = (pb as { url?: string })?.url;
-                      if (url)
-                        setSource({
-                          url: apiUrl(url),
-                          format: (pb as { format?: string }).format ?? "mp4",
-                        });
-                      else setError("Backend không trả về URL phát.");
-                    })
-                    .catch((err) => {
-                      const described = describeApiError(err);
-                      setError(`${described.title}: ${described.message}`);
-                    })
-                    .finally(() => {
-                      setLoading(false);
-                      setRetrying(false);
-                    });
-                }}
+                onClick={() => retryPlayback()}
                 className="mt-3 rounded-full bg-primary px-4 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {retrying ? "Đang thử…" : "Thử lại"}
               </button>
+              {canSkipFailedSegment && failedSegmentEndRef.current !== null ? (
+                <button
+                  type="button"
+                  disabled={retrying}
+                  onClick={() => {
+                    const skipTo = failedSegmentEndRef.current;
+                    if (skipTo !== null) retryPlayback(skipTo, true);
+                  }}
+                  className="ml-2 mt-3 rounded-full border border-white/30 px-4 py-1.5 text-xs font-semibold text-white hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Bỏ qua đoạn lỗi
+                </button>
+              ) : null}
             </div>
           </div>
         ) : null}

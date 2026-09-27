@@ -10,6 +10,7 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
+import httpx
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from sqlalchemy import func, select
@@ -188,7 +189,13 @@ async def _evict_cache_if_needed(cache_dir: str, max_gb: float):
         await asyncio.to_thread(_evict_cache_sync, cache_dir, max_gb)
 
 
-async def get_or_refresh_file_path(obj: TelegramObject, client: TelegramClient, settings: Settings) -> str:
+async def get_or_refresh_file_path(
+    obj: TelegramObject,
+    client: TelegramClient,
+    settings: Settings,
+    *,
+    force_refresh: bool = False,
+) -> str:
     now = _utc_now()
     # SQLite tra ve datetime KHONG co tzinfo, Postgres thi CO. So sanh truc tiep
     # se nem TypeError: can't compare offset-naive and offset-aware datetimes,
@@ -198,7 +205,7 @@ async def get_or_refresh_file_path(obj: TelegramObject, client: TelegramClient, 
     cached_exp = obj.file_path_expires_at
     if cached_exp is not None and cached_exp.tzinfo is None:
         cached_exp = cached_exp.replace(tzinfo=timezone.utc)
-    if obj.file_path_cache and cached_exp and cached_exp > now:
+    if not force_refresh and obj.file_path_cache and cached_exp and cached_exp > now:
         # Rows cached before path normalization may hold a bot-api-relative
         # path; map them onto the shared volume on the way out.
         return _to_local_path(settings, obj.file_path_cache)
@@ -351,6 +358,8 @@ async def _download_key_to_cache(
     key: str,
     settings: Settings,
     prefetched_obj: TelegramObject | None = None,
+    *,
+    refresh_file_path: bool = False,
 ) -> None:
     """Keo mot segment tu Telegram vao cache dia neu chua co.
 
@@ -377,7 +386,9 @@ async def _download_key_to_cache(
                 ).scalar_one_or_none()
         if not obj or not obj.file_id:
             return
-        file_path = await get_or_refresh_file_path(obj, store.client, settings)
+        file_path = await get_or_refresh_file_path(
+            obj, store.client, settings, force_refresh=refresh_file_path
+        )
         source = (
             "local_bot_api"
             if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path)
@@ -893,7 +904,12 @@ async def serve_media_telegram(
     try:
         file_path = await get_or_refresh_file_path(obj, store.client, settings)
     except Exception as e:
-        log.error("telegram.file_path_resolve_failed", key=key, error=str(e))
+        log.error(
+            "telegram.file_path_resolve_failed",
+            key=key,
+            error_type=type(e).__name__,
+            upstream_status=e.response.status_code if isinstance(e, httpx.HTTPStatusError) else None,
+        )
         raise HTTPException(status_code=500, detail="Unable to resolve media file") from None
 
     # Neu file co san tren local disk (tu volume telegram-bot-api), phuc vu truc tiep
@@ -920,9 +936,19 @@ async def serve_media_telegram(
     range_header = ((request.headers.get("range") if request is not None else "") or "").strip()
     if ext == ".ts" or (range_header and ext == ".mp4"):
         last_error: Exception | None = None
+        refresh_file_path = False
+        file_path_refresh_used = False
         for attempt in range(3):
+            force_refresh_this_attempt = refresh_file_path
+            refresh_file_path = False
             try:
-                await _download_key_to_cache(store, key, settings, prefetched_obj=obj)
+                await _download_key_to_cache(
+                    store,
+                    key,
+                    settings,
+                    prefetched_obj=obj,
+                    refresh_file_path=force_refresh_this_attempt,
+                )
                 if not await asyncio.to_thread(os.path.exists, cache_path):
                     raise FileNotFoundError("segment was not materialized")
                 if obj.size_bytes > 0:
@@ -936,14 +962,36 @@ async def serve_media_telegram(
                 break
             except Exception as exc:  # noqa: BLE001
                 last_error = exc
+                upstream_status = (
+                    exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                )
+                # A Telegram file URL can go stale before our getFile cache TTL.
+                # Resolve it again once on 403/404 and retry the same HLS segment.
+                if upstream_status in (403, 404) and not file_path_refresh_used:
+                    refresh_file_path = True
+                    file_path_refresh_used = True
+                retryable = (
+                    upstream_status in (403, 404, 408, 425, 429, 500, 502, 503, 504)
+                    or isinstance(exc, (httpx.TransportError, OSError, TimeoutError, RuntimeError))
+                )
+                retry_delay = min(0.5 * (2**attempt), 2.0)
                 log.warning(
                     "telegram.segment_materialize_retry",
                     key=key,
                     attempt=attempt + 1,
-                    error=str(exc),
+                    upstream_status=upstream_status,
+                    force_refreshed_path=force_refresh_this_attempt,
+                    refresh_path_next_attempt=refresh_file_path,
+                    retryable=retryable,
+                    retry_delay_seconds=retry_delay if retryable and attempt < 2 else 0,
+                    # HTTPX exceptions include request URLs containing the bot
+                    # token. Keep diagnostics useful without logging secrets.
+                    error_type=type(exc).__name__,
                 )
-                if attempt < 2:
-                    await asyncio.sleep(0.25 * (2 ** attempt))
+                if attempt < 2 and retryable:
+                    await asyncio.sleep(retry_delay)
+                elif not retryable:
+                    break
         if await asyncio.to_thread(os.path.exists, cache_path):
             if ext == ".ts":
                 task = asyncio.create_task(
@@ -961,7 +1009,16 @@ async def serve_media_telegram(
             return FileResponse(cache_path, headers=headers, media_type=media_type)
 
         if ext == ".ts":
-            log.error("telegram.segment_materialize_failed", key=key, error=str(last_error or "missing"))
+            log.error(
+                "telegram.segment_materialize_failed",
+                key=key,
+                error_type=type(last_error).__name__ if last_error else "FileNotFoundError",
+                upstream_status=(
+                    last_error.response.status_code
+                    if isinstance(last_error, httpx.HTTPStatusError)
+                    else None
+                ),
+            )
             raise HTTPException(status_code=502, detail="Unable to load media segment") from None
 
         # MP4 Range request materialization failed. Keep the previous streaming
