@@ -771,10 +771,7 @@ export function RecordingPlayer({
 
         {isBuffering && !loading ? (
           <div className="pointer-events-none absolute inset-0 grid place-items-center bg-black/40 backdrop-blur-[1px]">
-            <div className="flex items-center gap-2 rounded-full bg-background/90 px-3.5 py-1.5 font-mono text-xs text-foreground shadow-md backdrop-blur-md">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
-              <span>Đang đệm video…</span>
-            </div>
+            <Loader2 className="h-8 w-8 animate-spin text-white" />
           </div>
         ) : null}
 
