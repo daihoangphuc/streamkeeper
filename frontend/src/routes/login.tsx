@@ -1,11 +1,13 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo } from "react";
-import { Loader2, Lock, ShieldCheck, Signal } from "lucide-react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { KeyRound, Loader2, Lock, ShieldCheck, Signal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/user-menu";
 import { isApiBaseUrlConfigured } from "@/lib/api-client";
 import { useAuth0 } from "@/lib/auth0";
+import { hasAnyAuthCredential, setApiKeyCredential } from "@/lib/auth-token";
 import { useT } from "@/lib/i18n";
+import { purgeGlobalQueryCache } from "@/lib/queries";
 
 export const Route = createFileRoute("/login")({
   head: () => ({
@@ -23,6 +25,10 @@ function Login() {
   const auth0Loading = auth0.isLoading;
   const auth0Authenticated = auth0.isAuthenticated;
 
+  const [apiKey, setApiKey] = useState("");
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
   const params = useMemo(
     () => (typeof window === "undefined" ? null : new URLSearchParams(window.location.search)),
     [],
@@ -36,6 +42,27 @@ function Login() {
       void navigate({ to: redirect, replace: true });
     }
   }, [auth0Authenticated, navigate, reason, redirect]);
+
+  // Chế độ API-key: nếu đã lưu key thì vào thẳng console.
+  useEffect(() => {
+    if (!reason && hasAnyAuthCredential()) {
+      void navigate({ to: redirect, replace: true });
+    }
+  }, [navigate, reason, redirect]);
+
+  function submitApiKey(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const key = apiKey.trim();
+    if (!key) {
+      setError(tr("page.login.apiKeyRequired"));
+      return;
+    }
+    setError("");
+    setSubmitting(true);
+    purgeGlobalQueryCache();
+    setApiKeyCredential(key);
+    void navigate({ to: redirect, replace: true });
+  }
 
   return (
     <div className="grid-lines relative min-app-frame flex w-full items-center justify-center overflow-y-auto bg-background px-4 py-10">
@@ -59,15 +86,13 @@ function Login() {
 
         <div className="panel space-y-5 p-6 sm:p-8">
           <div>
-            <h1 className="text-xl font-bold tracking-tight">Đăng nhập hệ thống</h1>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Xác thực tài khoản của bạn để truy cập bảng điều khiển StreamKeeper.
-            </p>
+            <h1 className="text-xl font-bold tracking-tight">{tr("page.login.title")}</h1>
+            <p className="mt-1 text-xs text-muted-foreground">{tr("page.login.subtitle")}</p>
           </div>
 
           {reason === "unauthorized" ? (
             <div className="rounded-md border border-warn/40 bg-warn/10 px-3.5 py-2.5 text-xs text-muted-foreground">
-              Phiên làm việc đã hết hạn hoặc không có quyền truy cập. Vui lòng đăng nhập lại.
+              {tr("page.login.reason")}
             </div>
           ) : null}
 
@@ -77,29 +102,70 @@ function Login() {
             </div>
           ) : null}
 
-          <div className="space-y-3 pt-2">
+          <form onSubmit={submitApiKey} className="space-y-3 pt-2">
+            <label htmlFor="api-key" className="block text-xs font-medium">
+              {tr("page.login.apiKey")}
+            </label>
+            <input
+              id="api-key"
+              type="password"
+              autoComplete="current-password"
+              spellCheck={false}
+              value={apiKey}
+              onChange={(event) => {
+                setApiKey(event.target.value);
+                if (error) setError("");
+              }}
+              placeholder={tr("page.login.placeholder")}
+              className="w-full rounded-md border border-border bg-background px-3 py-2.5 font-mono text-sm outline-none transition-colors placeholder:text-muted-foreground/60 focus:border-live"
+            />
+            {error ? <p className="text-xs text-destructive">{error}</p> : null}
             <Button
-              type="button"
+              type="submit"
               size="lg"
-              disabled={auth0Loading || !auth0Configured}
-              onClick={() => auth0Login?.()}
+              disabled={submitting}
               className="w-full flex items-center justify-center gap-2.5 font-medium py-3 text-sm shadow-sm transition-all"
             >
-              {auth0Loading ? (
+              {submitting ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
-                <ShieldCheck className="h-4 w-4" />
+                <KeyRound className="h-4 w-4" />
               )}
-              Đăng nhập với Auth0 (SSO / Google)
+              {tr("page.login.submit")}
             </Button>
-          </div>
+          </form>
+
+          {auth0Configured ? (
+            <>
+              <div className="flex items-center justify-center gap-2 text-[10px] uppercase tracking-widest text-muted-foreground">
+                <span className="h-px flex-1 bg-border/60" />
+                hoặc
+                <span className="h-px flex-1 bg-border/60" />
+              </div>
+              <Button
+                type="button"
+                size="lg"
+                disabled={auth0Loading}
+                onClick={() => auth0Login?.()}
+                className="w-full flex items-center justify-center gap-2.5 font-medium py-3 text-sm shadow-sm transition-all"
+              >
+                {auth0Loading ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <ShieldCheck className="h-4 w-4" />
+                )}
+                Đăng nhập với Auth0 (SSO / Google)
+              </Button>
+            </>
+          ) : null}
 
           <div className="pt-2 border-t border-border/60 flex items-center justify-center gap-2 text-muted-foreground">
             <Lock className="h-3.5 w-3.5" />
             <span className="font-mono text-[10.5px] uppercase tracking-wider">
-              Xác thực OpenID Connect & RBAC
+              {tr("page.login.help")}
             </span>
           </div>
+          <p className="text-center text-[11px] text-muted-foreground">{tr("page.login.note")}</p>
         </div>
 
         <p className="mt-4 text-center font-mono text-[10px] uppercase tracking-widest text-muted-foreground">

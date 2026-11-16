@@ -36,7 +36,7 @@ services:
       ENV: production
       # Always allow the local names used by Docker healthchecks, even when
       # production overrides TRUSTED_HOSTS with only the public domain.
-      TRUSTED_HOSTS: ${TRUSTED_HOSTS:-streamkeeper.phucndh.site},localhost,127.0.0.1,api
+      TRUSTED_HOSTS: ${TRUSTED_HOSTS:-streamkeeper.phucndh.tech},localhost,127.0.0.1,api
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
       DATABASE_URL: sqlite+aiosqlite:////data/streamkeeper/streamkeeper.db
       # glibc mặc định tạo tới 8 arena/CPU cho malloc -> RSS phình vô ích trên
@@ -71,7 +71,7 @@ services:
       ORPHAN_SWEEP_INTERVAL_SECONDS: ${ORPHAN_SWEEP_INTERVAL_SECONDS:-600}
       SSE_IDLE_INTERVAL_SECONDS: ${SSE_IDLE_INTERVAL_SECONDS:-10}
       RECORDER_HEARTBEAT_INTERVAL_SECONDS: ${RECORDER_HEARTBEAT_INTERVAL_SECONDS:-30}
-      POLLER_MAX_CONCURRENCY: ${POLLER_MAX_CONCURRENCY:-4}
+      POLLER_MAX_CONCURRENCY: ${POLLER_MAX_CONCURRENCY:-2}
       POLLER_DEFAULT_INTERVAL_SECONDS: ${POLLER_DEFAULT_INTERVAL_SECONDS:-60}
       SQLITE_MAINTENANCE_INTERVAL_SECONDS: ${SQLITE_MAINTENANCE_INTERVAL_SECONDS:-21600}
       # Dat WARNING khi he thong da chay on dinh: moi dong log la mot luot ghi
@@ -82,18 +82,19 @@ services:
       # lại hành vi cũ, KHÔNG cần build lại image.
       RECORDER_PREFER_QUALITY: ${RECORDER_PREFER_QUALITY:-true}
       RECORDER_MAX_RENDITION_ATTEMPTS: ${RECORDER_MAX_RENDITION_ATTEMPTS:-3}
-      # Số phiên ghi chạy song song.
-      # Ước lượng cũ (~60-100MB/phiên) là SAI. Đo thực tế trên VPS 1GB: 3 phiên
-      # song song = 143 MiB RSS tổng cộng cho cả worker, tức ~35-40 MiB/phiên,
-      # và CPU chỉ 1,9% (ffmpeg chạy -c copy nên không hề giải mã video).
-      # Trần thật không phải RAM mà là băng thông và tốc độ upload lên Telegram
-      # (TELEGRAM_MIN_UPLOAD_INTERVAL=1.2s là một asyncio.Lock TOÀN CỤC dùng
-      # chung cho mọi phiên). 5 là mức an toàn có biên dự phòng.
-      RECORDER_MAX_CONCURRENT_SESSIONS: ${RECORDER_MAX_CONCURRENT_SESSIONS:-5}
+      # Số phiên ghi chạy song song. Đo thực tế: 3 phiên = ~143 MiB RSS cho cả
+      # worker (~40 MiB/phiên), CPU ~1.9% vì ffmpeg dùng -c copy.
+      # Giảm 5 -> 3 để khớp WORKER_MEM_LIMIT=320m và dư headroom trên VPS 1GB;
+      # trần thật là băng thông upload Telegram (TELEGRAM_MIN_UPLOAD_INTERVAL
+      # là asyncio.Lock dùng chung). Tăng lại nếu cần ghi nhiều stream cùng lúc.
+      RECORDER_MAX_CONCURRENT_SESSIONS: ${RECORDER_MAX_CONCURRENT_SESSIONS:-3}
       # Số ngày giữ bản ghi trước khi retention_cleanup tự XOÁ khỏi Telegram.
       # Telegram không tự hết hạn -- đây là chính sách của riêng app này.
       # Đặt số rất lớn (vd 36500) để giữ vĩnh viễn.
       RETENTION_DAYS: ${RETENTION_DAYS:-7}
+      # Snapshot SQLite được upload mỗi 6h. Tự xoá bản cũ sau N ngày (luôn giữ
+      # ít nhất bản mới nhất). Đặt 0 để TẮT tự xoá, hoặc số rất lớn để giữ mãi.
+      SQLITE_BACKUP_RETENTION_DAYS: ${SQLITE_BACKUP_RETENTION_DAYS:-7}
       # Cookie sessionid của một tài khoản TikTok đã đăng nhập. BẮT BUỘC với
       # các phòng live bị giới hạn (room/info trả status_code 4003110).
       # Để trống = truy cập ẩn danh y hệt hành vi cũ, không rủi ro.
@@ -120,16 +121,16 @@ services:
       # size it for the actual free SSD capacity instead of hard-coding 2 GiB.
       TELEGRAM_CACHE_MAX_GB: ${TELEGRAM_CACHE_MAX_GB:-2.0}
       TELEGRAM_MIN_UPLOAD_INTERVAL: 1.2
-      # The player buffers at most ~24s; three 10s segments keep useful
-      # look-ahead without fetching a minute of video the viewer may skip.
-      TELEGRAM_PREFETCH_SEGMENTS: ${TELEGRAM_PREFETCH_SEGMENTS:-3}
+      # Player buffers ~24s; 2 segments (20s) are enough look-ahead on 1 CPU.
+      # 3 was the old default; each prefetch is an outbound HTTPS transfer.
+      TELEGRAM_PREFETCH_SEGMENTS: ${TELEGRAM_PREFETCH_SEGMENTS:-2}
       # Nhip goi Bot API. Truoc day bien nay nam trong .env nhung KHONG duoc
       # liet ke o day nen khong bao gio toi duoc container.
       TELEGRAM_MIN_API_INTERVAL: ${TELEGRAM_MIN_API_INTERVAL:-0.05}
       DEFAULT_LANGUAGE: ${DEFAULT_LANGUAGE:-en}
-      # So segment tai song song ve cache truoc khi remux. 10 la muc toi uu giup
-      # keo nhanh gap 3-4 lan cho video dai (khop default settings.py).
-      EXPORT_PREWARM_CONCURRENCY: ${EXPORT_PREWARM_CONCURRENCY:-10}
+      # So segment tai song song ve cache truoc khi remux. Giam 10 -> 4 de tranh
+      # bão hoà CPU don va bang thong Telegram khi co nguoi xuat video (1 CPU).
+      EXPORT_PREWARM_CONCURRENCY: ${EXPORT_PREWARM_CONCURRENCY:-4}
       # --- Export MP4 tuning (TASK 2) ---------------------------------------
       # true = thu muc tam sk-export-* uu tien RAM disk /dev/shm (tmpfs) de giam
       # Disk I/O; tu fallback ve /tmp khi /dev/shm khong du cho (mặc định Docker
@@ -161,8 +162,9 @@ services:
       - ./media:/data/media
       - tg_cache:/data/tg-cache
       - tg_bot_api_data:/var/lib/telegram-bot-api
-    # Tổng giới hạn mặc định của API + worker + Bot API + Caddy là 768 MiB,
-    # giữ khoảng 256 MiB cho kernel, Docker và page cache trên VPS 1 GiB.
+    # Tổng giới hạn mặc định của API (160m) + worker (320m) + Bot API (96m)
+    # + Caddy (64m) = 640 MiB, giữ ~384 MiB cho kernel, Docker và page cache
+    # trên VPS 1 GiB. sqlite-bootstrap (64m) chỉ chạy một lần lúc khởi tạo.
     mem_reservation: ${API_MEM_RESERVATION:-96m}
     mem_limit: ${API_MEM_LIMIT:-160m}
     depends_on:
@@ -182,9 +184,10 @@ services:
       - ./media:/data/media
       - tg_cache:/data/tg-cache
       - tg_bot_api_data:/var/lib/telegram-bot-api
-    mem_reservation: ${WORKER_MEM_RESERVATION:-160m}
-    mem_limit: ${WORKER_MEM_LIMIT:-448m}
-    # 448m dự kiến đủ cho 5 phiên ghi hình và process nền; đo RSS trước deploy.
+    mem_reservation: ${WORKER_MEM_RESERVATION:-128m}
+    mem_limit: ${WORKER_MEM_LIMIT:-320m}
+    # 320m đủ cho 3 phiên ghi (~143 MiB RSS đo thực tế) + các vòng nền.
+    # Nếu tăng RECORDER_MAX_CONCURRENT_SESSIONS, tăng mem_limit theo.
     pids_limit: ${WORKER_PIDS_LIMIT:-128}
     cpu_shares: 512
     logging: *default-logging

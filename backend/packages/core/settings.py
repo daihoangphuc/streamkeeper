@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     # Core
     env: str = "production"
     api_internal_port: int = 8000
-    trusted_hosts: str = "streamkeeper.phucndh.site,localhost,127.0.0.1,api"
+    trusted_hosts: str = "streamkeeper.phucndh.tech,localhost,127.0.0.1,api"
     secret_key: str = "change-me"
     database_url: str | None = None
     db_pool_size: int = 1
@@ -100,10 +100,10 @@ class Settings(BaseSettings):
     telegram_cache_max_gb: float = 2.0
     # How many segments after the one being served to warm in the background.
     # Keep low: each prefetch is an outbound HTTPS transfer on a 1-core box.
-    telegram_prefetch_segments: int = 3
+    telegram_prefetch_segments: int = 2
     # Export MP4: so segment tai song song tu Telegram truoc khi chay ffmpeg.
-    # 10 luong la muc toi uu giup keo nhanh gap 3-4 lan cho video dai.
-    export_prewarm_concurrency: int = 10
+    # 4 luong du de nhanh ma van khong bao hoa CPU don / bang thong Telegram.
+    export_prewarm_concurrency: int = 4
     # --- Export I/O & encode tuning (TASK 2) -------------------------------
     # true: thu muc lam viec sk-export-* uu tien RAM disk (/dev/shm, tmpfs)
     # de giam nghe Disk I/O khi remux; tu fallback ve tempdir neu khong co
@@ -140,7 +140,7 @@ class Settings(BaseSettings):
     # tuc ~40 MiB/phien (khong phai 60-100 MiB). Voi -c copy, ffmpeg gan nhu
     # khong ton CPU (1.9% cho 3 phien). Tran that su la BANG THONG va toc do
     # upload len archive tier, khong phai RAM.
-    recorder_max_concurrent_sessions: int = 5
+    recorder_max_concurrent_sessions: int = 3
     recorder_local_scratch_dir: str = "/data/tmp"
     recorder_min_free_disk_gb: float = 3
     # 30s van cho 3 nhip truoc khi cham nguong orphan 90s, nhung giam 60% so
@@ -250,12 +250,15 @@ class Settings(BaseSettings):
     discovery_confirm_timeout_seconds: float = 4.0
 
     # Poller
-    poller_max_concurrency: int = 3
+    poller_max_concurrency: int = 2
     poller_default_interval_seconds: int = 60
     poller_circuit_breaker_threshold: int = 5
 
     # Retention & notifications
     retention_days: int = 7
+    # Snapshot SQLite duoc upload moi 6h; tu xoa ban cu sau N ngay (luon giu
+    # it nhat ban moi nhat). 0 = khong tu xoa.
+    sqlite_backup_retention_days: int = 7
     postprocess_concurrency: int = 1
     finalize_queue_maxsize: int = 32
     default_webhook_secret: str = ""

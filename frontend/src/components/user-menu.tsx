@@ -60,7 +60,7 @@ export function ThemeToggle({ className }: { className?: string }) {
  * dài hạn, không có session server-side nên không có gì để revoke từ FE.
  */
 import { useAuth0 } from "@/lib/auth0";
-import { setExplicitAuth0Token } from "@/lib/auth-token";
+import { setApiKeyCredential } from "@/lib/auth-token";
 
 export function SidebarLogout({ className }: { className?: string }) {
   const navigate = useNavigate();
@@ -100,7 +100,8 @@ export function SidebarLogout({ className }: { className?: string }) {
         destructive
         onConfirm={() => {
           setConfirming(false);
-          setExplicitAuth0Token(null);
+          // Xoá cả API key trong localStorage (chế độ 1 user) lẫn token Auth0.
+          setApiKeyCredential(null);
           purgeGlobalQueryCache();
           toast.success("Đã đăng xuất", { description: "Phiên làm việc đã kết thúc an toàn." });
           if (auth0Authenticated && auth0Logout) {

@@ -134,18 +134,18 @@ async def get_or_sync_auth0_user(
     email = (
         payload.get("email")
         or payload.get("https://streamkeeper/email")
-        or payload.get("https://streamkeeper.phucndh.site/email")
+        or payload.get("https://streamkeeper.phucndh.tech/email")
     )
     name = (
         payload.get("name")
         or payload.get("nickname")
         or payload.get("https://streamkeeper/name")
-        or payload.get("https://streamkeeper.phucndh.site/name")
+        or payload.get("https://streamkeeper.phucndh.tech/name")
     )
     picture = (
         payload.get("picture")
         or payload.get("https://streamkeeper/picture")
-        or payload.get("https://streamkeeper.phucndh.site/picture")
+        or payload.get("https://streamkeeper.phucndh.tech/picture")
     )
 
     # If email missing, check id_token payload

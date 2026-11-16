@@ -79,7 +79,7 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
  * - Khung app: `h-screen overflow-hidden` để SIDEBAR ĐỨNG YÊN, chỉ <main> cuộn.
  */
 import { Auth0ProviderWrapper, getAuth0Config, useAuth0 } from "@/lib/auth0";
-import { setExplicitAuth0Token } from "@/lib/auth-token";
+import { hasAnyAuthCredential, hasApiKeyCredential, setExplicitAuth0Token } from "@/lib/auth-token";
 
 function RootContent() {
   const { queryClient } = Route.useRouteContext();
@@ -90,14 +90,15 @@ function RootContent() {
   const isAuth0Loading = auth0.isLoading;
   const isAuth0Authenticated = auth0.isAuthenticated;
 
-  const [tokenHydrated, setTokenHydrated] = useState(!auth0Configured);
+  const [tokenHydrated, setTokenHydrated] = useState(!auth0Configured || hasAnyAuthCredential());
   const isLoginRoute = pathname === "/login";
-  const hasAuth = isAuth0Authenticated;
+  // Single-user API key counts as a valid session even when Auth0 is dormant.
+  const hasAuth = isAuth0Authenticated || hasAnyAuthCredential();
 
   // Hydrate Auth0 access token into memory before queries fire
   useEffect(() => {
     if (!auth0Configured || !isAuth0Authenticated) {
-      if (!isAuth0Authenticated) setTokenHydrated(!auth0Configured);
+      if (!isAuth0Authenticated) setTokenHydrated(!auth0Configured || hasAnyAuthCredential());
       return;
     }
 
@@ -124,7 +125,8 @@ function RootContent() {
       .catch((err) => {
         console.warn("Auth0 token fetch error:", err);
         if (active) {
-          setExplicitAuth0Token(null);
+          // Do not wipe a stored API key when Auth0 silent refresh fails.
+          if (!hasApiKeyCredential()) setExplicitAuth0Token(null);
           // If silent token fetch fails, session needs re-login
           if (!isLoginRoute) {
             void navigate({

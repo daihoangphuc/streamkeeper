@@ -11,7 +11,9 @@ import os
 import shutil
 import sqlite3
 import tempfile
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import select
 
 from packages.core.logging import get_logger
 from packages.core.settings import Settings, get_settings
@@ -152,6 +154,56 @@ async def _run_one_backup(settings: Settings, db_path: str) -> None:
                 pass
 
 
+def _as_utc(value: datetime | None) -> datetime | None:
+    """SQLite can return naive datetimes even for DateTime(timezone=True)."""
+    if value is None:
+        return None
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
+async def prune_old_backups(settings: Settings) -> None:
+    """Xoá snapshot SQLite quá hạn trên archive.
+
+    Chạy sau mỗi lần backup. Luôn giữ lại bản mới nhất dù nó đã cũ, và bỏ qua
+    hoàn toàn khi retention <= 0 (người dùng chủ động tắt tự xoá).
+    """
+    days = int(getattr(settings, "sqlite_backup_retention_days", 7) or 0)
+    if days <= 0:
+        return
+
+    from packages.db.models import TelegramObject
+    from packages.db.session import session_scope
+
+    cutoff = datetime.now(UTC) - timedelta(days=days)
+    async with session_scope() as session:
+        res = await session.execute(
+            select(TelegramObject.storage_key, TelegramObject.created_at)
+            .where(
+                TelegramObject.storage_key.like("backups/%"),
+                TelegramObject.state != "deleted",
+            )
+            .order_by(TelegramObject.created_at.desc())
+        )
+        rows = res.all()
+
+    # rows[0] la backup moi nhat -- khong bao gio xoa no.
+    expired = [
+        key
+        for key, created in rows[1:]
+        if (created_utc := _as_utc(created)) is not None and created_utc < cutoff
+    ]
+    if not expired:
+        return
+
+    storage = get_storage(settings)
+    for key in expired:
+        try:
+            await storage.delete(key)
+            log.info("backup.pruned", key=key)
+        except Exception as exc:  # noqa: BLE001 - best-effort cleanup
+            log.warning("backup.prune_failed", key=key, err=str(exc))
+
+
 async def sqlite_backup_loop() -> None:
     settings = get_settings()
     db_url = settings.database_url or ""
@@ -166,6 +218,7 @@ async def sqlite_backup_loop() -> None:
     while True:
         try:
             await _run_one_backup(settings, db_path)
+            await prune_old_backups(settings)
         except Exception as exc:  # noqa: BLE001
             log.error("backup.loop_error", err=str(exc))
         await asyncio.sleep(SQLITE_BACKUP_INTERVAL_SECONDS)

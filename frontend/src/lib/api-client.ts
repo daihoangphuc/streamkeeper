@@ -15,6 +15,7 @@ import {
   getEffectiveAuthIdToken,
   getEffectiveAuthToken,
   getEffectiveAuthUserEmail,
+  setApiKeyCredential,
   setExplicitAuth0Token,
 } from "@/lib/auth-token";
 import { isAuth0Configured } from "@/lib/auth0";
@@ -407,7 +408,9 @@ export async function apiRequest<T = unknown>(
 
     if (response.status === 401) {
       if (!isAuth0Configured()) {
-        setExplicitAuth0Token(null);
+        // Clear the persisted API key too, otherwise /login immediately
+        // redirects back and the user is stuck in a redirect loop.
+        setApiKeyCredential(null);
       }
       if (!options.suppressUnauthorizedRedirect) unauthorizedHandler();
     }

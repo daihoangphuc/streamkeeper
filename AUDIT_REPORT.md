@@ -42,7 +42,7 @@ Phase 1 findings and implementation record. Code changes were applied locally in
 > [Mức độ: Medium] [Security] API không giới hạn Host header
 > - Tìm thấy ở: `backend/apps/api/main.py` middleware configuration
 > - Vấn đề: thiếu `TrustedHostMiddleware`, khiến API chấp nhận hostname tùy ý qua reverse proxy.
-> - Đổi thành: cấu hình middleware theo allowlist `TRUSTED_HOSTS`; hostname production đã xác nhận là `streamkeeper.phucndh.site`.
+> - Đổi thành: cấu hình middleware theo allowlist `TRUSTED_HOSTS`; hostname production đã xác nhận là `streamkeeper.phucndh.tech`.
 
 > [Mức độ: Medium] [Security / rate limiting] Có thể né giới hạn bằng cách xoay bearer token
 > - Tìm thấy ở: `backend/apps/api/middleware.py:95-154`
@@ -88,7 +88,7 @@ Phase 1 findings and implementation record. Code changes were applied locally in
 
 - Route decorators: phát hiện route API ở `backend/apps/api/routers/`. Các CRUD route dùng `Depends(get_current_user)` hoặc `Depends(require_role(...))`; node worker route dùng `Depends(require_node_auth)`. `/media` dùng chữ ký URL HMAC/credential node theo `backend/apps/api/routers/media.py`; health endpoints là ngoại lệ công khai có chủ đích. SSE cấp ticket ngắn hạn thay vì đưa API key thô vào URL (`backend/apps/api/routers/events.py`, `frontend/src/lib/events-stream.ts`).
 - `Depends(`/`Security(`: có dependencies auth trên các route nghiệp vụ; `/media` kiểm tra signed capability riêng. CORS middleware và `allow_origins`/`allow_credentials` không được khai báo; SPA dùng same-origin.
-- `TrustedHostMiddleware`: đã thêm với allowlist production lấy từ `TRUSTED_HOSTS`; domain public xác nhận là `streamkeeper.phucndh.site`. Host test chỉ tự bật trong development. HTTPS được kết thúc ở Cloudflare Tunnel; Caddy phát HSTS qua response.
+- `TrustedHostMiddleware`: đã thêm với allowlist production lấy từ `TRUSTED_HOSTS`; domain public xác nhận là `streamkeeper.phucndh.tech`. Host test chỉ tự bật trong development. HTTPS được kết thúc ở Cloudflare Tunnel; Caddy phát HSTS qua response.
 - Production docs: `/docs`, `/redoc`, `/openapi.json` được tắt khi `ENV=production` tại `backend/apps/api/main.py:92-99`.
 - Rate limiting: sliding window mặc định 180 request/phút mỗi bearer token và tối đa 900/phút mỗi source IP; raw bearer được băm trước khi lưu trong bộ nhớ. Streaming/SSE/node endpoints được bỏ qua có chủ đích; node upload có giới hạn kích thước riêng.
 - Secrets grep: `SECRET_KEY`/Telegram token được inject qua compose env interpolation; không thấy literal secret trong source. API key được hash trước lưu database (`backend/apps/api/auth.py:19-23,63`). Không thể chứng minh runtime logs/image layers không chứa secret chỉ từ grep source.

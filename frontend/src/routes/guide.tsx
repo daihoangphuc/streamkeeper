@@ -386,7 +386,7 @@ function GuidePage() {
     command: python -m apps.edge_worker.main
     restart: unless-stopped
     environment:
-      - MASTER_API_URL=https://streamkeeper.phucndh.site
+      - MASTER_API_URL=https://streamkeeper.phucndh.tech
       - WORKER_AUTH_TOKEN=sk_your_token_here
       - NODE_NAME=singapore-vps-node-1
       - NODE_REGION=sg

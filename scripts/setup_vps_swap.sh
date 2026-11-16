@@ -31,7 +31,14 @@ else
 
   if ! fallocate -l "${SWAP_SIZE}" "${SWAP_PATH}" 2>/dev/null; then
     echo "⚠️ fallocate không khả dụng, chuyển sang dùng dd (vui lòng chờ vài giây)..."
-    dd if=/dev/zero of="${SWAP_PATH}" bs=1M count=2048 status=progress
+    if [[ "${SWAP_SIZE}" =~ ^([0-9]+)G$ ]]; then
+      SWAP_SIZE_MB=$((BASH_REMATCH[1] * 1024))
+    elif [[ "${SWAP_SIZE}" =~ ^([0-9]+)M$ ]]; then
+      SWAP_SIZE_MB=${BASH_REMATCH[1]}
+    else
+      SWAP_SIZE_MB=2048
+    fi
+    dd if=/dev/zero of="${SWAP_PATH}" bs=1M count="${SWAP_SIZE_MB}" status=progress
   fi
 
   chmod 600 "${SWAP_PATH}"

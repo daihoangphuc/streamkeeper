@@ -43,6 +43,20 @@ khong duoc import - go chung sau nay phai chay `npm install` de sinh lai lock.
 gia tri mac dinh khi build o mode production, nen bundle production khong the
 vo tinh tro ve `localhost` hay bat mock data.
 
+## Dang nhap
+
+Console ho tro 2 che do, tu dong chon theo bien `VITE_AUTH0_*`:
+
+- **API key (mac dinh / 1 nguoi dung):** khong can Auth0. Trang `/login` co o
+  nhap `sk_...`. Key duoc luu trong `localStorage` (khoa `streamkeeper.api_key`)
+  va gui lam `Authorization: Bearer <key>`. Dang xuat xoa key nay. Tao key bang
+  `python -m apps.bootstrap create-user <email>` o backend.
+- **Auth0 OIDC:** bat khi khai bao `VITE_AUTH0_DOMAIN` va `VITE_AUTH0_CLIENT_ID`.
+  Ma Auth0 van duoc giu trong tree nhung se khong bao gio chay khi cac bien nay
+  trong (dormant), de co the bat lai sau nay.
+
+Khi nhan 401 tu backend, client xoa ca key da luu de tranh vong lap redirect.
+
 ## Lenh
 
 ```sh
