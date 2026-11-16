@@ -16,7 +16,10 @@ async def test_telegram_cache_evict():
         media_module._evict_counter = 0
         # Reset both thresholds so this call is guaranteed to run the sweep
         # regardless of what other tests in the same process evicted before.
-        media_module._last_evict_at = 0.0
+        # Use a monotonic-relative value, not 0.0: on a freshly booted CI runner
+        # time.monotonic() can still be < EVICTION_MIN_INTERVAL (60s), which
+        # would silently skip the sweep and make this test fail intermittently.
+        media_module._last_evict_at = time.monotonic() - 3600.0
 
         # Create files
         # Limit we will set: 200 bytes
@@ -71,7 +74,10 @@ async def test_telegram_cache_evict_protects_thumbnails_and_manifest():
     with tempfile.TemporaryDirectory() as tmpdir:
         import apps.api.routers._telegram_media as media_module
         media_module._evict_counter = 0
-        media_module._last_evict_at = 0.0
+        # Use a monotonic-relative value, not 0.0: on a freshly booted CI runner
+        # time.monotonic() can still be < EVICTION_MIN_INTERVAL (60s), which
+        # would silently skip the sweep and make this test fail intermittently.
+        media_module._last_evict_at = time.monotonic() - 3600.0
 
         now = time.time()
         # Tạo file thumbnail và manifest có atime CỰC KỲ CŨ
