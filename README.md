@@ -226,6 +226,12 @@ Kiểm tra sức khỏe hệ thống (one-shot sanity check):
 bash scripts/healthcheck.sh
 ```
 
+Đo ngưỡng chịu tải (tạo tải thật, tăng dần concurrency, đo p50/p95/p99):
+
+```bash
+API_KEY=sk_... BASE_URL=http://127.0.0.1:8080 bash scripts/loadtest.sh
+```
+
 Đo đạc và benchmark RAM / CPU / Latency hệ thống:
 
 ```bash
