@@ -27,9 +27,19 @@ for s in $services; do
   fi
 done
 
-info "2. Cùng một image tag (backend & caddy)"
-tags=$(docker ps --format '{{.Image}}' | grep streamkeeper | sed 's/.*://' | sort -u)
-tagcount=$(echo "$tags" | grep -c . )
+info "2. Cùng một image tag (api/worker/caddy)"
+# Only inspect the three compose-managed services. A standalone edge node (or
+# any other container with "streamkeeper" in its name) may legitimately run a
+# different tag and must not trigger a false alarm here.
+tags=$(
+  for svc in api worker caddy; do
+    cid=$($COMPOSE ps -q "$svc" 2>/dev/null || true)
+    if [ -n "$cid" ]; then
+      docker inspect --format '{{.Config.Image}}' "$cid" 2>/dev/null | sed 's/.*://'
+    fi
+  done | sort -u
+)
+tagcount=$(printf '%s\n' "$tags" | grep -c . || true)
 if [ "$tagcount" -eq 1 ]; then
   ok "Tất cả image cùng tag: $tags"
 else

@@ -15,7 +15,6 @@ import {
   getEffectiveAuthIdToken,
   getEffectiveAuthToken,
   getEffectiveAuthUserEmail,
-  setApiKeyCredential,
   setExplicitAuth0Token,
 } from "@/lib/auth-token";
 import { isAuth0Configured } from "@/lib/auth0";
@@ -407,11 +406,10 @@ export async function apiRequest<T = unknown>(
     const { detail, issues } = extractDetail(parsed);
 
     if (response.status === 401) {
-      if (!isAuth0Configured()) {
-        // Clear the persisted API key too, otherwise /login immediately
-        // redirects back and the user is stuck in a redirect loop.
-        setApiKeyCredential(null);
-      }
+      // Do NOT wipe the persisted key on a single 401: a transient race during
+      // a hard refresh would log the operator out. defaultUnauthorizedHandler
+      // clears only the in-memory token and sends /login?reason=unauthorized,
+      // which deliberately skips the "already logged in" auto-redirect.
       if (!options.suppressUnauthorizedRedirect) unauthorizedHandler();
     }
 

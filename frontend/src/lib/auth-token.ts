@@ -69,6 +69,14 @@ export async function getEffectiveAuthToken(): Promise<string | null> {
     return cachedAuth0Token;
   }
 
+  // Fallback for the same hard-refresh race: if hydration has not run yet,
+  // read the persisted API key directly and promote it into memory.
+  const persisted = readPersistedApiKey();
+  if (persisted) {
+    cachedAuth0Token = persisted;
+    return persisted;
+  }
+
   if (auth0Getter) {
     try {
       const token = await auth0Getter();
@@ -89,7 +97,10 @@ export async function getEffectiveAuthToken(): Promise<string | null> {
  * Synchronous snapshot of whether any authentication credential is present.
  */
 export function hasAnyAuthCredential(): boolean {
-  return !!cachedAuth0Token;
+  // Also read localStorage on every call: module-level hydration can run after
+  // the first render in some chunking orders, which would otherwise look like
+  // "logged out" immediately after a hard refresh.
+  return !!cachedAuth0Token || !!readPersistedApiKey();
 }
 
 /* -------------------------------------------------------------------------- */
