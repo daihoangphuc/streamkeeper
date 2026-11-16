@@ -52,6 +52,13 @@ class TelegramClient:
         self._token_index = 0
         self._chat_id = settings.telegram_chat_id
         self._api_base = settings.telegram_api_base.rstrip("/")
+        # Local Bot API stores files under this dir and `getFile` returns an
+        # ABSOLUTE path. When the file is not visible on our shared volume we
+        # must strip this prefix before requesting /file/bot<token>/<path>,
+        # otherwise the server looks for <data_dir>/var/lib/... and answers 404.
+        self._bot_api_data_dir = (
+            getattr(settings, "telegram_bot_api_data_dir", "") or ""
+        ).rstrip("/")
         self._min_upload_interval = settings.telegram_min_upload_interval
         self._min_api_interval = settings.telegram_min_api_interval
         self._max_retries = settings.telegram_max_retries
@@ -373,24 +380,45 @@ class TelegramClient:
             return
 
         # Khi không có sẵn trên local disk (hoặc dùng remote Bot API), tải qua HTTP.
-        # file_path từ Bot API local có thể có leading slash ("/var/lib/..."),
-        # bắt buộc phải lstrip("/") để tránh double slash ("//var/lib/...") gây 404.
+        # Local Bot API trả file_path TUYỆT ĐỐI ("/var/lib/telegram-bot-api/...").
+        # Đường dẫn /file/bot<token>/ được hiểu là TƯƠNG ĐỐI trong data dir, nên
+        # phải bỏ prefix data dir rồi mới lstrip("/") — nếu không server tìm
+        # <data_dir>/var/lib/... và trả 404 cho mọi segment (playback gãy giữa chừng).
         # Dùng chunk 64KB để TTFB đến trình duyệt nhanh nhất có thể, hls.js progressive demux ngay!
-        clean_path = file_path.lstrip("/")
-        url = f"{self._api_base}/file/bot{self._token}/{clean_path}"
-        masked_url = url.replace(self._token, self._mask(self._token))
+        # Bot API file paths are POSIX-style regardless of host OS. Build two
+        # candidate URLs: stripped data-dir prefix (correct for local mode) and
+        # the original absolute path (some server versions expect it verbatim).
+        candidates: list[str] = []
+        if file_path.startswith("/") and self._bot_api_data_dir:
+            prefix = self._bot_api_data_dir + "/"
+            if file_path.startswith(prefix):
+                candidates.append(file_path[len(prefix):].lstrip("/"))
+        candidates.append(file_path.lstrip("/"))
+        # de-dupe while preserving order
+        candidates = list(dict.fromkeys(candidates))
 
-        try:
-            async with self._client.stream("GET", url) as r:
-                r.raise_for_status()
-                async for chunk in r.aiter_bytes(chunk_size):
-                    yield chunk
-        except httpx.HTTPStatusError as e:
-            log.error("telegram.download_failed", url=masked_url, status_code=e.response.status_code)
-            raise e
-        except httpx.TransportError as e:
-            log.error("telegram.download_transport_error", url=masked_url, error=str(e))
-            raise e
+        last_exc: Exception | None = None
+        for clean_path in candidates:
+            url = f"{self._api_base}/file/bot{self._token}/{clean_path}"
+            masked_url = url.replace(self._token, self._mask(self._token))
+            try:
+                async with self._client.stream("GET", url) as r:
+                    r.raise_for_status()
+                    async for chunk in r.aiter_bytes(chunk_size):
+                        yield chunk
+                return
+            except httpx.HTTPStatusError as e:
+                last_exc = e
+                log.error("telegram.download_failed", url=masked_url, status_code=e.response.status_code)
+                if e.response.status_code == 404 and len(candidates) > 1:
+                    continue  # try the other path form
+                raise
+            except httpx.TransportError as e:
+                last_exc = e
+                log.error("telegram.download_transport_error", url=masked_url, error=str(e))
+                raise
+        if last_exc is not None:
+            raise last_exc
 
     async def delete_message(self, chat_id: str, message_id: int) -> bool:
         try:
