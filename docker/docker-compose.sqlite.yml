@@ -22,7 +22,12 @@ services:
       - sqlite_data:/data/streamkeeper
       - scratch:/data/tmp
       - tg_cache:/data/tg-cache
-    command: ["sh", "-c", "python -m apps.bootstrap prepare-runtime-permissions && python -m apps.bootstrap init-sqlite"]
+    # init-sqlite can CREATE the DB/WAL/SHM files as root when the volume is
+    # empty or the DB was lost. Chown MUST run AFTER it, otherwise the API
+    # (UID 10001) dies with "readonly database" on its schema guard. Use a raw
+    # chown (this service is root) instead of a bootstrap CLI subcommand so the
+    # fix works even if the image layer is stale/older than the source.
+    command: ["sh", "-c", "python -m apps.bootstrap init-sqlite && chown -R 10001:10001 /data/streamkeeper /data/tmp /data/tg-cache"]
     mem_reservation: 16m
     mem_limit: 64m
     pids_limit: 32
