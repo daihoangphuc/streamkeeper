@@ -307,6 +307,9 @@ class TikTokProfileSearch:
                 display_name=worker_data.get("nickname") or handle,
                 avatar_url=worker_data.get("avatar_url"),
                 room_id=_room_id_of(worker_data.get("room_id")),
+                follower_count=_as_int(
+                    worker_data.get("follower_count") or worker_data.get("followerCount")
+                ),
             )
             sug.is_live = bool(worker_data.get("is_live"))
             return sug
@@ -477,6 +480,9 @@ class TikTokProfileSearch:
                     display_name=worker_data.get("nickname") or handle,
                     avatar_url=worker_data.get("avatar_url"),
                     room_id=_room_id_of(worker_data.get("room_id")),
+                    follower_count=_as_int(
+                        worker_data.get("follower_count") or worker_data.get("followerCount")
+                    ),
                 )
                 worker_sug.is_live = bool(worker_data.get("is_live"))
                 if worker_sug.avatar_url:
@@ -514,6 +520,8 @@ class TikTokProfileSearch:
                     suggestion.display_name = worker_sug.display_name
                 if not suggestion.room_id and worker_sug.room_id:
                     suggestion.room_id = worker_sug.room_id
+                if not suggestion.follower_count and worker_sug.follower_count:
+                    suggestion.follower_count = worker_sug.follower_count
         return suggestion
 
     async def _from_api_live(self, handle: str) -> ProfileSuggestion | None:
