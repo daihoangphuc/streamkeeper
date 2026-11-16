@@ -385,14 +385,23 @@ class TelegramClient:
         # phải bỏ prefix data dir rồi mới lstrip("/") — nếu không server tìm
         # <data_dir>/var/lib/... và trả 404 cho mọi segment (playback gãy giữa chừng).
         # Dùng chunk 64KB để TTFB đến trình duyệt nhanh nhất có thể, hls.js progressive demux ngay!
-        # Bot API file paths are POSIX-style regardless of host OS. Build two
-        # candidate URLs: stripped data-dir prefix (correct for local mode) and
-        # the original absolute path (some server versions expect it verbatim).
+        # Bot API file paths are POSIX-style regardless of host OS.
+        # For local mode getFile returns e.g.
+        #   /var/lib/telegram-bot-api/<bot_id>/documents/file_0.ts
+        # The HTTP route /file/bot<token>/<path> is resolved relative to the
+        # server's data dir AND its per-bot dir, so the correct path is only
+        # "documents/file_0.ts" (both the data-dir and bot-id prefixes must be
+        # removed). Keep other forms as fallbacks for differing server versions.
         candidates: list[str] = []
         if file_path.startswith("/") and self._bot_api_data_dir:
             prefix = self._bot_api_data_dir + "/"
             if file_path.startswith(prefix):
-                candidates.append(file_path[len(prefix):].lstrip("/"))
+                rest = file_path[len(prefix):]
+                # Strip the leading <bot_id>/ segment too.
+                parts = rest.split("/", 1)
+                if len(parts) == 2 and parts[0]:
+                    candidates.append(parts[1].lstrip("/"))
+                candidates.append(rest.lstrip("/"))
         candidates.append(file_path.lstrip("/"))
         # de-dupe while preserving order
         candidates = list(dict.fromkeys(candidates))

@@ -40,11 +40,13 @@ async def test_absolute_local_path_is_stripped_before_file_url() -> None:
     chunks = [
         c
         async for c in client.stream_file(
-            "/var/lib/telegram-bot-api/123/dummy/documents/file_0.ts"
+            "/var/lib/telegram-bot-api/123/documents/file_0.ts"
         )
     ]
 
     assert b"".join(chunks) == b"segment-bytes"
     assert len(seen) == 1
-    assert seen[0].endswith("/file/bot123:dummy/123/dummy/documents/file_0.ts")
+    # First candidate must be the correct local-mode form: both the data dir
+    # and the per-bot directory are stripped, leaving documents/file_0.ts.
+    assert seen[0].endswith("/file/bot123:dummy/documents/file_0.ts")
     assert "var/lib" not in seen[0]
