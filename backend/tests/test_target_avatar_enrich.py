@@ -147,6 +147,36 @@ async def test_tiktok_profile_search_uses_worker_resolver() -> None:
 
 
 @pytest.mark.asyncio
+async def test_tiktok_profile_search_falls_back_when_worker_has_no_avatar() -> None:
+    """A live-only Worker (success=True, no avatar) must not suppress HTML backfill."""
+    mock_client = MagicMock()
+    mock_client.resolve_via_worker = AsyncMock(
+        return_value={
+            'success': True,
+            'is_live': False,
+            'room_id': None,
+            'nickname': '',
+            'avatar_url': None,
+        }
+    )
+    mock_client.get_text_once = AsyncMock(return_value='<html></html>')
+    html_sug = ProfileSuggestion(
+        platform_code='tiktok',
+        username='liveonly',
+        display_name='Real Name',
+        avatar_url='https://p16-sign.tiktokcdn.com/real_avatar.jpg',
+    )
+
+    with patch('packages.adapters.tiktok.search._parse_profile_html', return_value=html_sug):
+        res = await TikTokProfileSearch(mock_client).profile('liveonly')
+
+    assert res is not None
+    assert res.avatar_url == 'https://p16-sign.tiktokcdn.com/real_avatar.jpg'
+    assert res.display_name == 'Real Name'
+    mock_client.get_text_once.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_poller_flush_checks_persists_avatar_and_display_name() -> None:
     """Poller loop automatically persists avatar_url & display_name into DB for existing targets."""
     from apps.poller.main import _flush_checks

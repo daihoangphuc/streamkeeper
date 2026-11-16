@@ -463,18 +463,24 @@ class TikTokProfileSearch:
         if not handle:
             return None
 
-        # 1. Thu Cloudflare Worker edge resolver truoc (nhanh, sach WAF/captcha, luon co avatar/nickname).
+        # 1. Cloudflare Worker edge resolver. Many deployments only resolve live
+        #    status (is_live/room_id/stream_url) and return NO avatar/nickname.
+        #    Only short-circuit when it actually carries an avatar — otherwise
+        #    fall through to profile HTML / api-live so /discovery still gets a
+        #    real avatar instead of an initial-letter placeholder.
+        worker_sug: ProfileSuggestion | None = None
         try:
             worker_data = await self.client.resolve_via_worker(handle, timeout=3.0)
             if worker_data and worker_data.get("success"):
-                sug = _suggestion(
+                worker_sug = _suggestion(
                     username=handle,
                     display_name=worker_data.get("nickname") or handle,
                     avatar_url=worker_data.get("avatar_url"),
                     room_id=_room_id_of(worker_data.get("room_id")),
                 )
-                sug.is_live = bool(worker_data.get("is_live"))
-                return sug
+                worker_sug.is_live = bool(worker_data.get("is_live"))
+                if worker_sug.avatar_url:
+                    return worker_sug
         except Exception as exc:  # noqa: BLE001
             log.info("search.worker_profile_miss", username=handle, err=str(exc))
 
@@ -495,6 +501,19 @@ class TikTokProfileSearch:
         # avatar and room id even when the profile HTML is behind a captcha.
         if suggestion is None:
             suggestion = await self._from_api_live(handle)
+
+        # Live-only workers are still useful for live status. Keep their data
+        # as the last resort and fill any fields the HTML/API path missed.
+        if worker_sug is not None:
+            if suggestion is None:
+                suggestion = worker_sug
+            else:
+                if not suggestion.avatar_url and worker_sug.avatar_url:
+                    suggestion.avatar_url = worker_sug.avatar_url
+                if not suggestion.display_name and worker_sug.display_name:
+                    suggestion.display_name = worker_sug.display_name
+                if not suggestion.room_id and worker_sug.room_id:
+                    suggestion.room_id = worker_sug.room_id
         return suggestion
 
     async def _from_api_live(self, handle: str) -> ProfileSuggestion | None:
