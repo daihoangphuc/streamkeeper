@@ -55,8 +55,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/opt/venv/bin:$PATH"
 
+# Patched OS packages: Trivy scans the Debian base image too. `apt-get upgrade`
+# pulls security fixes that exist in the base tag's repos (ignore-unfixed=true
+# in CI means only fixable findings are reported). Keep this in the runtime
+# layer so CVEs in shared libs (curl/openssl/glibc/...) do not block deploy.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
     && rm -rf /var/lib/apt/lists/*
 
 # Runtime never installs packages. Remove the base image's pip/setuptools

@@ -14,18 +14,23 @@ ENV NODE_OPTIONS=--max-old-space-size=2048
 # src/lib/api-types.ts, khong sinh code tu openapi.json nua.
 RUN npm run build
 
-FROM golang:1.26.8-alpine3.23 AS caddy-builder
+FROM golang:1.26.10-alpine3.23 AS caddy-builder
 ARG XCADDY_VERSION=v0.4.5
 ARG CADDY_VERSION=v2.11.4
 RUN apk add --no-cache git
 RUN go install github.com/caddyserver/xcaddy/cmd/xcaddy@${XCADDY_VERSION}
 # Build standard Caddy modules with the patched Go toolchain. Keep the Caddy
 # release pinned while rebuilding its Go stdlib and modules at current patch.
+# Pin patched dependency versions found by Trivy in /usr/bin/caddy (gobinary):
+# go-jose 4.1.6, klauspost/compress 1.18.7, x/net 0.62.0, x/text 0.41.0.
+# Go stdlib fixes come from the 1.26.10 builder tag above.
 RUN xcaddy build ${CADDY_VERSION} \
     --replace golang.org/x/crypto=golang.org/x/crypto@v0.55.0 \
-    --replace golang.org/x/net=golang.org/x/net@v0.56.0 \
-    --replace golang.org/x/text=golang.org/x/text@v0.39.0 \
+    --replace golang.org/x/net=golang.org/x/net@v0.62.0 \
+    --replace golang.org/x/text=golang.org/x/text@v0.41.0 \
     --replace google.golang.org/grpc=google.golang.org/grpc@v1.83.2 \
+    --replace github.com/go-jose/go-jose/v4=github.com/go-jose/go-jose/v4@v4.1.6 \
+    --replace github.com/klauspost/compress=github.com/klauspost/compress@v1.18.7 \
     --output /usr/bin/caddy
 
 FROM caddy:2.11.4-alpine
@@ -33,7 +38,10 @@ COPY --from=caddy-builder /usr/bin/caddy /usr/bin/caddy
 # gzip  -> GNU gzip (busybox gzip khong co -k)
 # brotli/zstd -> nen san .br/.zst ngay tai build-time.
 # Toi uu: findutils + xargs -P chay da luong (multi-core) tai CI thay vi vong lap don luong.
-RUN apk add --no-cache gzip brotli zstd findutils
+# Upgrade Alpine base packages so OS-level Trivy findings do not block deploy.
+# Go-module findings (if any) are handled by the --replace pins above instead.
+RUN apk add --no-cache gzip brotli zstd findutils \
+    && apk upgrade --no-cache
 COPY docker/Caddyfile /etc/caddy/Caddyfile
 COPY --from=build /app/dist /srv
 RUN set -eux; \
