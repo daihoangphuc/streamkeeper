@@ -37,6 +37,11 @@ services:
       context: ..
       dockerfile: docker/backend.Dockerfile
     command: ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-server-header"]
+    # Local Bot API writes documents as uid/gid 101 with mode 0640. Join that
+    # group so UID 10001 can READ them directly from the shared volume; the
+    # HTTP /file/bot<token>/ route answers 404 for every path form on this
+    # server, so disk access is the only working playback path.
+    group_add: ["101"]
     environment:
       ENV: production
       # Always allow the local names used by Docker healthchecks, even when
