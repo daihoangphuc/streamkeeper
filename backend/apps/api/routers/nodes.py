@@ -897,7 +897,7 @@ async def finish_job(
     # chan khi worker_id la None (session vua duoc redispatch ve pending: node
     # cu tra footage that da ghi duoc — nguoi finish dau tien thang) va KHONG
     # chan trang thai terminal vi retained flush can chuyen failed -> finished.
-    if sess.worker_id != auth.node.node_name:
+    if sess.worker_id is not None and sess.worker_id != auth.node.node_name:
         log.warning(
             "finish_job.ownership_rejected",
             session_id=req.session_id,
@@ -927,28 +927,37 @@ async def finish_job(
     sess.error_message = error_msg
 
     if effective_status == "finished" and req.storage_key:
-        file_rec = RecordingFile(
-            session_id=session_uuid,
-            storage_key=req.storage_key,
-            thumbnail_key=req.thumbnail_key,
-            file_size_bytes=req.file_size_bytes,
-            duration_seconds=req.duration_seconds,
-            resolution=req.resolution,
-            format=req.format,
-            segment_count=req.segment_count,
-            state="active",
-        )
-        db.add(file_rec)
-        await db.flush()
-
-        # Lien ket quyen so huu ban ghi cho moi watcher cua target nay
-        watcher_ids = (
+        # Idempotent: the edge node retries finish-job if it loses the HTTP
+        # response after our commit. RecordingFile.session_id is unique, so a
+        # second insert would raise IntegrityError -> 500 -> retry forever.
+        already_recorded = (
             await db.execute(
-                select(UserTarget.user_id).where(UserTarget.target_id == sess.target_id)
+                select(RecordingFile.id).where(RecordingFile.session_id == session_uuid)
             )
-        ).scalars().all()
-        for uid in watcher_ids:
-            db.add(UserRecording(user_id=uid, recording_file_id=file_rec.id))
+        ).scalar_one_or_none()
+        if already_recorded is None:
+            file_rec = RecordingFile(
+                session_id=session_uuid,
+                storage_key=req.storage_key,
+                thumbnail_key=req.thumbnail_key,
+                file_size_bytes=req.file_size_bytes,
+                duration_seconds=req.duration_seconds,
+                resolution=req.resolution,
+                format=req.format,
+                segment_count=req.segment_count,
+                state="active",
+            )
+            db.add(file_rec)
+            await db.flush()
+
+            # Lien ket quyen so huu ban ghi cho moi watcher cua target nay
+            watcher_ids = (
+                await db.execute(
+                    select(UserTarget.user_id).where(UserTarget.target_id == sess.target_id)
+                )
+            ).scalars().all()
+            for uid in watcher_ids:
+                db.add(UserRecording(user_id=uid, recording_file_id=file_rec.id))
 
     await db.commit()
     log.info("edge_job.status_transition", node_id=str(auth.node.id), session_id=req.session_id,

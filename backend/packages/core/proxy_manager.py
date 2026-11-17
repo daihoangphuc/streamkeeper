@@ -311,9 +311,8 @@ class SmartProxyPool:
                 if res.status_code in (200, 204):
                     self.record_success(entry, latency_ms=latency)
                     return True
-                else:
-                    self.record_failure(entry, status_code=res.status_code, error_msg=f"HTTP {res.status_code}")
-                    return False
+                self.record_failure(entry, status_code=res.status_code, error_msg=f"HTTP {res.status_code}")
+                return False
         except Exception as exc:
             self.record_failure(entry, error_msg=str(exc))
             return False

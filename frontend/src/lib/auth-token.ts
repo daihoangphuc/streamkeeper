@@ -55,7 +55,7 @@ export function getEffectiveAuthIdToken(): string | null {
   return cachedAuth0IdToken;
 }
 
-export function getEffectiveAuthEmail(): string | null {
+function getEffectiveAuthEmail(): string | null {
   return cachedAuth0Email;
 }
 

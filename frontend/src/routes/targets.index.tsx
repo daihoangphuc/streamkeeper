@@ -93,7 +93,11 @@ function Targets() {
         (t.display_name ?? "").toLowerCase().includes(needle);
       if (!matchText) return false;
 
-      if (statusFilter === "active") return t.status === "active";
+      if (statusFilter === "active") {
+        // Live backend uses "active"; the dev mock dataset uses "idle"/"recording".
+        // Accept both vocabularies so the filter works in either mode.
+        return t.status === "active" || t.status === "idle" || t.status === "recording";
+      }
       if (statusFilter === "paused") return t.status === "paused";
       if (statusFilter === "live") return Boolean(t.is_live);
       if (statusFilter === "offline") return !t.is_live;
@@ -298,7 +302,8 @@ function TargetRow({ target, onChanged }: { target: TargetOut; onChanged: () => 
       onChanged();
     } catch (err) {
       setError(err);
-      toast.error(describeApiError(err).title, { description: describeApiError(err).message });
+      const info = describeApiError(err);
+      toast.error(info.title, { description: info.message });
       setBusy(null);
     }
   }

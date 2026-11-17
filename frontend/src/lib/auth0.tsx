@@ -1,3 +1,4 @@
+/* eslint-disable react-refresh/only-export-components -- config getter/context hook are consumed across the app */
 import React, { createContext, useContext, useEffect, useMemo } from "react";
 import { Auth0Provider, useAuth0 as useAuth0Raw, type User as Auth0User } from "@auth0/auth0-react";
 import { setAuth0TokenGetter } from "./auth-token";

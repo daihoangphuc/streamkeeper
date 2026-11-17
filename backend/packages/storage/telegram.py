@@ -549,10 +549,15 @@ class TelegramStorage(SignedUrlMixin):
 
                         if failed_items_with_err:
                             async with session_scope() as session:
+                                # One SELECT for all failed rows instead of one per item
+                                # (the list can hold every segment of a recording).
+                                failed_ids = {item.row_id for item, _ in failed_items_with_err}
+                                res_failed = await session.execute(
+                                    select(TelegramObject).where(TelegramObject.id.in_(failed_ids))
+                                )
+                                failed_by_id = {o.id: o for o in res_failed.scalars().all()}
                                 for item, err_msg in failed_items_with_err:
-                                    stmt_update = select(TelegramObject).where(TelegramObject.id == item.row_id)
-                                    res_update = await session.execute(stmt_update)
-                                    o = res_update.scalar_one_or_none()
+                                    o = failed_by_id.get(item.row_id)
                                     if o:
                                         o.attempts += 1
                                         o.last_error = err_msg

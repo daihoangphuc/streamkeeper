@@ -1,6 +1,16 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
+const ACCENT_CLASS = {
+  live: "text-live bg-live/10",
+  record: "text-record bg-record/10",
+  signal: "text-signal bg-signal/10",
+  success: "text-success bg-success/10",
+  warn: "text-warn bg-warn/10",
+  primary: "text-primary bg-primary/10",
+  muted: "text-muted-foreground bg-surface-2",
+} as const;
+
 export interface KpiCardProps {
   icon?: ReactNode;
   label: string;
@@ -11,16 +21,6 @@ export interface KpiCardProps {
 }
 
 export function KpiCard({ icon, label, value, note, accent = "signal", className }: KpiCardProps) {
-  const accentMap = {
-    live: "text-live bg-live/10",
-    record: "text-record bg-record/10",
-    signal: "text-signal bg-signal/10",
-    success: "text-success bg-success/10",
-    warn: "text-warn bg-warn/10",
-    primary: "text-primary bg-primary/10",
-    muted: "text-muted-foreground bg-surface-2",
-  } as const;
-
   return (
     <div className={cn("panel relative overflow-hidden p-4", className)}>
       <div className="flex items-center justify-between gap-2">
@@ -31,7 +31,7 @@ export function KpiCard({ icon, label, value, note, accent = "signal", className
           <span
             className={cn(
               "grid h-7 w-7 shrink-0 place-items-center rounded-md text-sm",
-              accentMap[accent],
+              ACCENT_CLASS[accent],
             )}
           >
             {icon}

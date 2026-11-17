@@ -43,9 +43,7 @@ _API_KEY_RE = re.compile(r"sk_[A-Za-z0-9_-]{20,}")
 
 def _mask_val(val: object) -> object:
     if isinstance(val, str):
-        masked = _BOT_TOKEN_RE.sub("bot[REDACTED]", val)
-        masked = _API_KEY_RE.sub("sk_[REDACTED]", masked)
-        return masked
+        return _API_KEY_RE.sub("sk_[REDACTED]", _BOT_TOKEN_RE.sub("bot[REDACTED]", val))
     if isinstance(val, dict):
         return {k: ("***" if k.lower() in _SENSITIVE_KEY_NAMES else _mask_val(v)) for k, v in val.items()}
     if isinstance(val, list):

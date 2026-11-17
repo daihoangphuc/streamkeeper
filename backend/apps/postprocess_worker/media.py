@@ -56,8 +56,9 @@ async def ffprobe(path: str, *, timeout: float | None = None) -> dict:
         raise SubprocessTimeoutError(f"ffprobe timed out after {timeout:.0f}s on {path}") from None
     data = json.loads(out.decode() or "{}")
     fmt = data.get("format", {})
-    video = next((s for s in data.get("streams", []) if s.get("codec_type") == "video"), {})
-    audio = next((s for s in data.get("streams", []) if s.get("codec_type") == "audio"), {})
+    streams = data.get("streams", [])
+    video = next((s for s in streams if s.get("codec_type") == "video"), {})
+    audio = next((s for s in streams if s.get("codec_type") == "audio"), {})
     width, height = video.get("width"), video.get("height")
     return {
         "duration": float(fmt.get("duration", 0) or 0),

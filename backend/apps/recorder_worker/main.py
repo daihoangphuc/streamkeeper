@@ -63,8 +63,8 @@ async def claim_session(session) -> uuid.UUID | None:
     """Claims a pending recording session with Edge-First Priority.
 
     When one or more remote Edge Worker Nodes are Online and have available slots,
-    the Master Worker grants an 8-second grace window to allow Edge Nodes to claim first.
-    If no Edge Node claims the job within 8 seconds (or if all Edge Nodes are busy/offline),
+    the Master Worker grants a 45-second grace window to allow Edge Nodes to claim first.
+    If no Edge Node claims the job within 45 seconds (or if all Edge Nodes are busy/offline),
     the Master Worker immediately claims the session as a fallback safety net.
     """
     now = _now()
@@ -87,7 +87,8 @@ async def claim_session(session) -> uuid.UUID | None:
     grace_seconds = 45 if edge_nodes_count > 0 else 0
     created_before = now - timedelta(seconds=grace_seconds)
 
-    if get_settings().database_url and get_settings().database_url.startswith("sqlite+"):
+    db_url = get_settings().database_url
+    if db_url and db_url.startswith("sqlite+"):
         row = (await session.execute(
             select(RecordingSession.id).where(
                 RecordingSession.status == "pending",
@@ -236,7 +237,9 @@ async def _stop_watcher(running: dict, poll_seconds: float) -> None:
         await asyncio.sleep(poll_seconds)
 
 
-async def _stream_upload_loop(settings, sdir: str, base: str, session_id) -> None:
+async def _stream_upload_loop(
+    settings, sdir: str, base: str, session_id, *, chat_id=None, bot_token=None
+) -> None:
     """Day segment len storage NGAY TRONG LUC ghi, thay vi doi den finalize.
 
     Vi sao an toan: voi hls_flags temp_file, ffmpeg ghi vao seg_N.ts.tmp roi moi
@@ -275,7 +278,9 @@ async def _stream_upload_loop(settings, sdir: str, base: str, session_id) -> Non
                     continue
                 if size <= 0:
                     continue
-                await storage.upload_file(path, f"{base}/{name}", "video/mp2t")
+                await storage.upload_file(
+                    path, f"{base}/{name}", "video/mp2t", chat_id=chat_id, bot_token=bot_token
+                )
                 uploaded.add(name)
                 if settings.stream_upload_delete_after:
                     try:
@@ -387,6 +392,13 @@ async def run_session(registry, settings, session_id) -> None:
                 external_user_id=target.external_user_id,
                 room_id=rec.room_external_id or (target.metadata_json or {}).get("room_id"),
             )
+            # Streaming upload writes straight to storage; it must use the same
+            # per-user chat/token as finalize, otherwise segments land in the
+            # default system channel and playback 404s (finalize then skips
+            # re-uploading them because TelegramObject rows already exist).
+            from packages.db.storage_routing import get_session_storage_credentials
+
+            user_chat_id, user_bot_token = await get_session_storage_credentials(session, session_id)
         adapter = registry.get(platform_code)
         if adapter is None:
             await _fail_session(session_id, f"no adapter for {platform_code}")
@@ -420,7 +432,14 @@ async def run_session(registry, settings, session_id) -> None:
         uploader = None
         if settings.stream_upload_enabled and settings.recording_format == "hls":
             uploader = asyncio.create_task(
-                _stream_upload_loop(settings, sdir, storage_base, session_id)
+                _stream_upload_loop(
+                    settings,
+                    sdir,
+                    storage_base,
+                    session_id,
+                    chat_id=user_chat_id,
+                    bot_token=user_bot_token,
+                )
             )
         part = 0
         stopped = False
@@ -691,7 +710,7 @@ async def run_session(registry, settings, session_id) -> None:
                 log.error("session.cancel_status_failed", session_id=str(session_id), err=str(exc))
             try:
                 await asyncio.wait_for(_enqueue_finalize(settings, session_id), timeout=2.0)
-            except (TimeoutError, asyncio.TimeoutError, asyncio.CancelledError, Exception) as exc:
+            except (asyncio.CancelledError, Exception) as exc:  # CancelledError is a BaseException
                 log.warning(
                     "session.finalize_enqueue_deferred",
                     session_id=str(session_id),

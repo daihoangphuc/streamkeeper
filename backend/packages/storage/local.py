@@ -16,6 +16,7 @@ import asyncio
 import errno
 import os
 import shutil
+from typing import Any
 
 from packages.core.logging import get_logger
 from packages.core.settings import Settings, get_settings
@@ -85,7 +86,9 @@ class LocalStorage(SignedUrlMixin):
             except FileNotFoundError:
                 pass
 
-    async def upload_file(self, path: str, key: str, content_type: str) -> UploadResult:
+    async def upload_file(
+        self, path: str, key: str, content_type: str, **_kwargs: Any
+    ) -> UploadResult:
         dest = self._abs(key)
         await asyncio.to_thread(self._copy, path, dest)
         return UploadResult(key=key, size_bytes=os.path.getsize(dest))

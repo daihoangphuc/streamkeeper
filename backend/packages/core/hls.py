@@ -11,7 +11,7 @@ def ensure_vod_manifest(body: str) -> str:
     if "#EXT-X-ENDLIST" in body:
         return body
     lines = body.splitlines()
-    out = [ln for ln in lines if ln.strip() != "#EXT-X-ENDLIST"]
+    out = list(lines)
     if not any(ln.startswith("#EXT-X-PLAYLIST-TYPE") for ln in out):
         insert_at = 1 if out and out[0].startswith("#EXTM3U") else 0
         out.insert(insert_at, "#EXT-X-PLAYLIST-TYPE:VOD")

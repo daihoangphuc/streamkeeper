@@ -93,9 +93,9 @@ def get_captcha_solver() -> BaseCaptchaSolver | None:
 
     if provider == "capsolver" and api_key:
         return CapSolverProvider(api_key)
-    elif provider in ("2captcha", "twocaptcha") and api_key:
+    if provider in ("2captcha", "twocaptcha") and api_key:
         return TwoCaptchaProvider(api_key)
-    elif provider == "custom":
+    if provider == "custom":
         webhook_url = getattr(settings, "captcha_solver_webhook_url", "") or ""
         if webhook_url:
             return CustomWebhookSolver(webhook_url, secret=api_key)

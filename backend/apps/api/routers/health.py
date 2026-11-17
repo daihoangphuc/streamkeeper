@@ -28,12 +28,11 @@ async def healthz():
             n = row[0] if row else 0
             if n >= 1:
                 return {"status": "ok", "users": n}
-            else:
-                now = time.time()
-                if now - _last_no_users_log_time >= 30.0:
-                    log.warning("healthz.no_users")
-                    _last_no_users_log_time = now
-                return {"status": "ok", "users": 0, "warning": "no users provisioned"}
+            now = time.time()
+            if now - _last_no_users_log_time >= 30.0:
+                log.warning("healthz.no_users")
+                _last_no_users_log_time = now
+            return {"status": "ok", "users": 0, "warning": "no users provisioned"}
     except Exception as exc:  # noqa: BLE001
         reason = str(exc)
         now = time.time()

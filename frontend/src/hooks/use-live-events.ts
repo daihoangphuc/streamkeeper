@@ -373,6 +373,15 @@ async function start() {
           fType === "recording.finished"
         ) {
           invalidateLiveQueries(["recordings", "overview"]);
+        } else if (
+          fType === "recording.delete_progress" &&
+          (frame.state === "deleted" || frame.state === "active")
+        ) {
+          // Backend emits no dedicated "recording.deleted" event: a delete ends
+          // with a terminal progress frame ("deleted", or "active" + error).
+          // Refresh only then so the row leaves the "deleting" state without
+          // invalidating on every high-frequency progress frame.
+          invalidateLiveQueries(["recordings", "overview"]);
         }
       }
 

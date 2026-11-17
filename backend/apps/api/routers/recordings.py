@@ -950,7 +950,7 @@ async def create_export_job(
     if row.format != "hls":
         raise HTTPException(status_code=400, detail="only HLS recordings need export")
 
-    cached_job = export_jobs.find_cached(recording_id)
+    cached_job = export_jobs.find_cached(recording_id, user.id)
     if cached_job:
         response.status_code = 200
         return {

@@ -8,7 +8,7 @@ nguon su that cho contract chung: ensure_bucket / upload_file / presign_download
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 
 @dataclass
@@ -27,7 +27,11 @@ class Storage(Protocol):
 
     async def ensure_bucket(self) -> None: ...
 
-    async def upload_file(self, path: str, key: str, content_type: str) -> UploadResult: ...
+    # Backend-specific routing kwargs (e.g. Telegram's chat_id/bot_token) are
+    # accepted by every implementation; non-Telegram backends ignore them.
+    async def upload_file(
+        self, path: str, key: str, content_type: str, **kwargs: Any
+    ) -> UploadResult: ...
 
     async def presign_download(self, key: str, download: bool = False) -> str: ...
 

@@ -156,7 +156,8 @@ function WebhookRow({
       onChanged();
     } catch (err) {
       setError(err);
-      toast.error(describeApiError(err).title, { description: describeApiError(err).message });
+      const info = describeApiError(err);
+      toast.error(info.title, { description: info.message });
       setBusy(false);
     }
   }
@@ -204,7 +205,7 @@ function WebhookRow({
         ) : null}
       </div>
       <button
-        onClick={remove}
+        onClick={() => setConfirmOpen(true)}
         disabled={busy}
         aria-label="Delete webhook"
         className="touch-44 grid h-7 w-7 shrink-0 place-items-center rounded border border-border text-muted-foreground transition hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"

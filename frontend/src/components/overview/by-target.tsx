@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { fmtBytes } from "@/lib/format";
 import type { RecordingOut, TargetOut } from "@/lib/api-types";
 
@@ -8,13 +9,17 @@ export function ByTarget({
   recordings: RecordingOut[];
   targetByRecording: Map<string, TargetOut>;
 }) {
-  const totals = new Map<string, number>();
-  for (const r of recordings) {
-    const key = targetByRecording.get(r.id)?.username ?? "không xác định";
-    totals.set(key, (totals.get(key) ?? 0) + (r.file_size_bytes ?? 0));
-  }
-  const rows = [...totals.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
-  const max = Math.max(1, ...rows.map(([, v]) => v));
+  // Pure aggregation over cache-stable props; avoid recomputing on every SSE frame.
+  const { rows, max } = useMemo(() => {
+    const totals = new Map<string, number>();
+    for (const r of recordings) {
+      const key = targetByRecording.get(r.id)?.username ?? "không xác định";
+      totals.set(key, (totals.get(key) ?? 0) + (r.file_size_bytes ?? 0));
+    }
+    const rows = [...totals.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
+    const max = Math.max(1, ...rows.map(([, v]) => v));
+    return { rows, max };
+  }, [recordings, targetByRecording]);
 
   if (rows.length === 0) {
     return (

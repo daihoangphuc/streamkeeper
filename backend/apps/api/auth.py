@@ -99,14 +99,6 @@ async def get_current_user(
         raise HTTPException(status_code=401, detail=t("error.unauthorized", lang))
 
 
-@property
-def _admin_emails() -> set[str]:
-    return get_settings().admin_emails_set
-
-
-ADMIN_EMAILS = get_settings().admin_emails_set
-
-
 def require_role(allowed_roles: list[str] | str) -> Callable:
     """FastAPI dependency to enforce User roles."""
     roles = [allowed_roles] if isinstance(allowed_roles, str) else allowed_roles

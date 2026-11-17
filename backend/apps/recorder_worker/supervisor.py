@@ -232,8 +232,6 @@ async def salvage_tmp_segments(out_dir: str) -> int:
     Ham nay doi ten .tmp -> .ts va noi them mot muc #EXTINF vao playlist de
     doan phim do van nam trong ban ghi cuoi cung.
     """
-    import asyncio
-
     try:
         entries = sorted(os.listdir(out_dir))
     except OSError:
@@ -273,13 +271,10 @@ async def salvage_tmp_segments(out_dir: str) -> int:
             continue
         rescued += 1
         log.info("segment.salvaged", name=name, duration=round(duration, 2))
-    del asyncio
     return rescued
 
 
 async def _probe_duration(path: str, timeout: float = 10.0) -> float:
-    import asyncio
-
     cmd = [
         "ffprobe", "-v", "error",
         "-show_entries", "format=duration",

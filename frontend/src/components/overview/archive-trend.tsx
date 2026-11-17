@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { fmtBytes, fmtDuration } from "@/lib/format";
 import type { RecordingOut } from "@/lib/api-types";
@@ -84,14 +84,50 @@ type TooltipState = {
 
 export function ArchiveTrend({ recordings }: { recordings: RecordingOut[] }) {
   const [tooltip, setTooltip] = useState<TooltipState>(null);
-  const days = buildDailyBuckets(recordings, TREND_DAYS);
-  const maxBytes = Math.max(1, ...days.map((d) => d.bytes));
-  const maxCount = Math.max(1, ...days.map((d) => d.count));
-  const totalBytes = days.reduce((sum, d) => sum + d.bytes, 0);
-  const totalCount = days.reduce((sum, d) => sum + d.count, 0);
-  const totalDuration = days.reduce((sum, d) => sum + d.duration, 0);
-  const activeDays = days.filter((d) => d.count > 0).length;
-  const busiest = days.reduce((best, d) => (d.bytes > best.bytes ? d : best), days[0]);
+
+  // Overview re-renders on every SSE frame. All chart derivations are pure and
+  // depend only on the (cache-stable) recordings array, so compute them once.
+  const {
+    days,
+    maxBytes,
+    maxCount,
+    totalBytes,
+    totalCount,
+    totalDuration,
+    activeDays,
+    busiest,
+    points,
+    linePath,
+  } = useMemo(() => {
+    const days = buildDailyBuckets(recordings, TREND_DAYS);
+    const maxBytes = Math.max(1, ...days.map((d) => d.bytes));
+    const maxCount = Math.max(1, ...days.map((d) => d.count));
+    const totalBytes = days.reduce((sum, d) => sum + d.bytes, 0);
+    const totalCount = days.reduce((sum, d) => sum + d.count, 0);
+    const totalDuration = days.reduce((sum, d) => sum + d.duration, 0);
+    const activeDays = days.filter((d) => d.count > 0).length;
+    const busiest = days.reduce((best, d) => (d.bytes > best.bytes ? d : best), days[0]);
+    // Toạ độ đường gấp khúc "số bản ghi" trong hệ 100x100 (viewBox), rồi đặt
+    // overlay trên khung cột bằng preserveAspectRatio="none".
+    const points = days.map((d, i) => {
+      const x = days.length === 1 ? 50 : (i / (days.length - 1)) * 100;
+      const y = 100 - (d.count / maxCount) * 100;
+      return { x, y, day: d };
+    });
+    const linePath = points.map((p, i) => `${i === 0 ? "M" : "L"}${p.x},${p.y}`).join(" ");
+    return {
+      days,
+      maxBytes,
+      maxCount,
+      totalBytes,
+      totalCount,
+      totalDuration,
+      activeDays,
+      busiest,
+      points,
+      linePath,
+    };
+  }, [recordings]);
 
   if (totalCount === 0) {
     return (
@@ -100,15 +136,6 @@ export function ArchiveTrend({ recordings }: { recordings: RecordingOut[] }) {
       </div>
     );
   }
-
-  // Toạ độ đường gấp khúc "số bản ghi" trong hệ 100x100 (viewBox), rồi đặt
-  // overlay trên khung cột bằng preserveAspectRatio="none".
-  const points = days.map((d, i) => {
-    const x = days.length === 1 ? 50 : (i / (days.length - 1)) * 100;
-    const y = 100 - (d.count / maxCount) * 100;
-    return { x, y, day: d };
-  });
-  const linePath = points.map((p, i) => `${i === 0 ? "M" : "L"}${p.x},${p.y}`).join(" ");
 
   const hoveredDay = tooltip?.day ?? null;
   const activeInfo = hoveredDay ?? busiest;

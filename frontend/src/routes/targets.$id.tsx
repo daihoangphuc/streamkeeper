@@ -83,7 +83,8 @@ function TargetDetail() {
       }
     } catch (err) {
       setActionError(err);
-      toast.error(describeApiError(err).title, { description: describeApiError(err).message });
+      const info = describeApiError(err);
+      toast.error(info.title, { description: info.message });
     } finally {
       setBusy(null);
     }

@@ -260,13 +260,18 @@ function Recordings() {
     if (ids.length === 0) return;
     setDeleting(true);
     const failures: string[] = [];
+    // `id` is a recording UUID; map it back to its storage key for a readable
+    // label in the error toast (the rest of the page does the same).
+    const labelById = new Map(rows.map((r) => [r.recording.id, r.recording.storage_key]));
 
     for (const id of ids) {
       try {
         await recordingsRepository.remove(id);
         recordingsRepository.forgetThumbnail(id);
       } catch (err) {
-        failures.push(`${storageKeyLabel(id)}: ${describeApiError(err).message}`);
+        failures.push(
+          `${storageKeyLabel(labelById.get(id) ?? id)}: ${describeApiError(err).message}`,
+        );
       }
     }
 

@@ -12,6 +12,9 @@ from packages.core.settings import Settings
 
 log = get_logger(__name__)
 
+# Shared retry schedule for bot API calls (read-only in every caller).
+_RETRY_BACKOFF = (1, 2, 5, 10, 30)
+
 
 class TelegramFileTooBigError(Exception):
     """Raised when Telegram Bot API getFile returns a 'file is too big' error."""
@@ -154,7 +157,7 @@ class TelegramClient:
 
     async def _request_with_retry(self, method: str, url_path: str, **kwargs) -> httpx.Response:
         url = f"{self._api_base}{url_path}"
-        backoff = [1, 2, 5, 10, 30]
+        backoff = _RETRY_BACKOFF
         attempts = 0
         max_attempts = self._max_retries
 
@@ -243,7 +246,7 @@ class TelegramClient:
         chosen_chat_id = chat_id or self._chat_id
         url = f"{self._api_base}/bot{chosen_token}/sendDocument"
         masked_url = url.replace(chosen_token, self._mask(chosen_token))
-        backoff = [1, 2, 5, 10, 30]
+        backoff = _RETRY_BACKOFF
         expected_size = await asyncio.to_thread(os.path.getsize, file_path)
 
         last_exc: Exception | None = None

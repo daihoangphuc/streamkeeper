@@ -31,6 +31,14 @@ _SECURITY_HEADERS = (
 )
 
 
+def _decode_header_map(scope) -> dict[str, str]:  # noqa: ANN001 - ASGI scope
+    """Decode raw ASGI headers once (lower-cased names) for per-request lookups."""
+    return {
+        name.decode("latin-1").lower(): value.decode("latin-1")
+        for name, value in (scope.get("headers") or [])
+    }
+
+
 class ContextMiddleware:
     def __init__(self, app) -> None:  # noqa: ANN001 - ASGI app
         self.app = app
@@ -41,8 +49,7 @@ class ContextMiddleware:
             return
 
         settings = get_settings()
-        headers = scope.get("headers") or []
-        header_map = {name.decode("latin-1").lower(): value.decode("latin-1") for name, value in headers}
+        header_map = _decode_header_map(scope)
 
         query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
         lang_values = query.get("lang")
@@ -135,8 +142,7 @@ class RateLimitMiddleware:
             await self.app(scope, receive, send)
             return
 
-        headers = scope.get("headers") or []
-        header_map = {name.decode("latin-1").lower(): value.decode("latin-1") for name, value in headers}
+        header_map = _decode_header_map(scope)
         client_key = self._get_client_key(scope, header_map)
 
         now = time.monotonic()

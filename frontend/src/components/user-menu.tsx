@@ -5,12 +5,12 @@ import { toast } from "sonner";
 import { purgeGlobalQueryCache } from "@/lib/queries";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { themeStore, toggleTheme } from "@/lib/theme";
-import { getLang, setLang } from "@/lib/i18n";
+import { useLang, setLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 /** Nút đổi ngôn ngữ VI/EN cho console (persist localStorage). */
 export function LangToggle({ className }: { className?: string }) {
-  const vi = getLang() === "vi";
+  const vi = useLang() === "vi";
   return (
     <button
       type="button"

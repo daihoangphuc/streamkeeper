@@ -232,12 +232,16 @@ class ExportJobRegistry:
                     log.error("export.cache_unlink_failed", job_id=job_id, file_path=job.file_path, error=str(e))
         return to_delete
 
-    def find_cached(self, recording_id: UUID) -> ExportJob | None:
+    def find_cached(self, recording_id: UUID, user_id: UUID | None = None) -> ExportJob | None:
+        # `user_id=None` keeps the legacy unscoped lookup used by unit tests;
+        # API callers must pass it so a second owner of the same recording is
+        # never handed another user's job (which the poll endpoint then 403s).
         now = time.monotonic()
         candidates = []
         for job in self.jobs.values():
             if (
                 job.recording_id == recording_id
+                and (user_id is None or job.user_id == user_id)
                 and job.state == "done"
                 and job.file_path
                 and os.path.exists(job.file_path)

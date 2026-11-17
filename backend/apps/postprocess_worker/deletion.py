@@ -25,6 +25,20 @@ log = get_logger("postprocess")
 DELETE_PROGRESS_MIN_DELTA = 5
 DELETE_PROGRESS_MIN_INTERVAL = 2.0
 
+
+def _count_object_states(objects, first_error: str | None) -> tuple[int, int, str | None]:
+    """Count deleted vs failed Telegram objects, keeping the first error seen."""
+    failed_count = 0
+    done_count = 0
+    for o in objects:
+        if o.state != "deleted":
+            failed_count += 1
+            if first_error is None and o.last_error:
+                first_error = o.last_error
+        else:
+            done_count += 1
+    return failed_count, done_count, first_error
+
 # Nhip mac dinh; co the ghi de bang DELETE_SWEEP_INTERVAL_SECONDS trong .env.
 # 5.0 giay cu = 17.280 lan danh thuc/ngay va ~35.000 query/ngay (orphan_sweep co
 # 3 JOIN) cho mot su kien xay ra vai lan moi tuan. API van day thang vao hang doi
@@ -151,15 +165,9 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
                         res_chunk = (await session.execute(stmt_objs)).scalars().all()
                         res_objs.extend(res_chunk)
 
-                    failed_count = 0
-                    done_count = 0
-                    for o in res_objs:
-                        if o.state != "deleted":
-                            failed_count += 1
-                            if first_error is None and o.last_error:
-                                first_error = o.last_error
-                        else:
-                            done_count += 1
+                    failed_count, done_count, first_error = _count_object_states(
+                        res_objs, first_error
+                    )
                 else:
                     done_count = total_objects
         else:
@@ -175,15 +183,9 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
                     stmt_objs = select(TelegramObject).where(TelegramObject.storage_key.in_(keys_to_delete))
                     res_objs = (await session.execute(stmt_objs)).scalars().all()
 
-                    failed_count = 0
-                    done_count = 0
-                    for o in res_objs:
-                        if o.state != "deleted":
-                            failed_count += 1
-                            if first_error is None and o.last_error:
-                                first_error = o.last_error
-                        else:
-                            done_count += 1
+                    failed_count, done_count, first_error = _count_object_states(
+                        res_objs, first_error
+                    )
 
                     found_keys = {o.storage_key for o in res_objs}
                     for k in keys_to_delete:

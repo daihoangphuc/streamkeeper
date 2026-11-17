@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from typing import Any
 
 from packages.core.logging import get_logger
 from packages.core.settings import Settings, get_settings
@@ -52,7 +53,9 @@ class ObjectStorage:
             except Exception as exc:  # noqa: BLE001
                 log.warning("storage.bucket_ensure_failed", err=str(exc))
 
-    async def upload_file(self, path: str, key: str, content_type: str) -> UploadResult:
+    async def upload_file(
+        self, path: str, key: str, content_type: str, **_kwargs: Any
+    ) -> UploadResult:
         await asyncio.to_thread(
             self._client.upload_file, path, self.bucket, key, {"ContentType": content_type}
         )
@@ -70,7 +73,25 @@ class ObjectStorage:
             self.settings.s3_presign_expiry_seconds,
         )
 
+    def _delete_prefix_sync(self, prefix: str) -> None:
+        """Delete every object under a prefix (paginated, ≤1000 keys per call)."""
+        paginator = self._client.get_paginator("list_objects_v2")
+        for page in paginator.paginate(Bucket=self.bucket, Prefix=prefix):
+            objects = [{"Key": item["Key"]} for item in page.get("Contents", [])]
+            for start in range(0, len(objects), 1000):
+                self._client.delete_objects(
+                    Bucket=self.bucket, Delete={"Objects": objects[start : start + 1000]}
+                )
+
     async def delete(self, *keys: str) -> None:
         for key in keys:
-            if key:
-                await asyncio.to_thread(self._client.delete_object, Bucket=self.bucket, Key=key)
+            if not key:
+                continue
+            if key.endswith(".m3u8"):
+                # An HLS recording is a whole session prefix (.ts segments,
+                # storyboard, thumbnail), not just the manifest. LocalStorage
+                # rmtree's the directory and TelegramStorage deletes by prefix;
+                # without this, S3 leaks every segment on every delete.
+                parent = key.rsplit("/", 1)[0] if "/" in key else key
+                await asyncio.to_thread(self._delete_prefix_sync, f"{parent}/")
+            await asyncio.to_thread(self._client.delete_object, Bucket=self.bucket, Key=key)

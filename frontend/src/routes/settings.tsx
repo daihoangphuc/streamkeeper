@@ -241,6 +241,31 @@ function BackendDiagnosticsPanel() {
         </div>
       )}
 
+      {test.phase === "partial" && (
+        <div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/5 p-3">
+          <div className="flex items-center gap-2 text-xs font-semibold text-amber-500">
+            <AlertTriangle className="h-4 w-4" />
+            {test.title}
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">{test.message}</p>
+          <div className="grid grid-cols-1 gap-2 pt-1 font-mono text-xs sm:grid-cols-3">
+            {test.probes.map((p) => (
+              <div key={p.name} className="rounded border border-border/60 bg-background/50 p-2">
+                <div className="text-[10px] uppercase tracking-widest text-muted-foreground">
+                  /{p.name}
+                </div>
+                <div className="mt-0.5 font-semibold text-foreground">
+                  HTTP {p.status} ({p.latencyMs}ms)
+                </div>
+              </div>
+            ))}
+          </div>
+          {test.hint && (
+            <div className="mt-2 font-mono text-[11px] text-muted-foreground">{test.hint}</div>
+          )}
+        </div>
+      )}
+
       {test.phase === "error" && (
         <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3">
           <div className="flex items-center gap-2 text-xs font-semibold text-destructive">

@@ -12,7 +12,7 @@ from typing import Any
 from sqlalchemy import case, exists, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
-from packages.adapters.base import AdapterError, ResolvedTarget
+from packages.adapters.base import ResolvedTarget
 from packages.adapters.registry import AdapterRegistry
 from packages.core.logging import configure_logging, get_logger
 from packages.core.metrics import live_checks_total
@@ -255,7 +255,7 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
         )
 
     sem = asyncio.Semaphore(settings.poller_max_concurrency)
-    checks: list[tuple[object, bool]] = []
+    checks: list[tuple[object, bool, str | None, str | None]] = []
     to_open: list[tuple[object, str | None]] = []
 
     async def handle(target: Target) -> None:
@@ -279,11 +279,7 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
             )
             try:
                 status = await adapter.check_live(resolved)
-            except AdapterError as exc:
-                live_checks_total.labels(platform=platform_code, result="error").inc()
-                await _record_failure(target.id, str(exc), settings.poller_circuit_breaker_threshold)
-                return
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001 -- includes AdapterError; identical handling
                 live_checks_total.labels(platform=platform_code, result="error").inc()
                 await _record_failure(target.id, str(exc), settings.poller_circuit_breaker_threshold)
                 return

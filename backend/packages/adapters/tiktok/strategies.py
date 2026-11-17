@@ -360,12 +360,10 @@ class WebScraperStrategy(BaseStrategy):
         worker_avatar = worker_data.get("avatar_url") if worker_checked and worker_data else None
         worker_nickname = worker_data.get("nickname") if worker_checked and worker_data else None
 
-        if worker_checked and not existing_room_id:
-            # Worker confirmed offline and we have no prior room_id to doubt it -> trust
-            return LiveStatus(is_live=False, avatar_url=worker_avatar, display_name=worker_nickname)
-        if worker_checked and existing_room_id:
-            # Both worker AND room/info (checked above) agree: not live -> offline
-            # No need for an expensive fresh HTML scrape
+        if worker_checked:
+            # Either the worker is trusted outright (no prior room_id) or it agrees
+            # with room/info checked above (existing room_id): both paths are offline
+            # and skip the expensive fresh HTML scrape.
             return LiveStatus(is_live=False, avatar_url=worker_avatar, display_name=worker_nickname)
 
         # 2. Only if Worker was NOT available do we fall back to scraping _resolve_room_id
@@ -553,7 +551,8 @@ class WebScraperStrategy(BaseStrategy):
                 has_cookie=bool(self.client.settings.tiktok_cookie_session),
                 has_proxy=bool(self.client.settings.tiktok_proxy_pool_url),
             )
-        stream_headers = self.client.stream_headers()
+        # Refresh headers once at the end so every returned rendition (including
+        # the worker candidate appended above) shares the same final header map.
         for rendition in renditions:
             rendition.headers = stream_headers
         return renditions

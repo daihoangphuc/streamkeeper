@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Activity, ChevronRight, HardDrive, Pause, Play, Radio, Trash2, Film } from "lucide-react";
 import { Topbar } from "@/components/app-shell";
@@ -118,25 +119,60 @@ function Overview() {
     };
   });
 
-  const targets = state.data?.targets ?? [];
-  const sessions = state.data?.sessions ?? [];
-  const recordings = state.data?.recordings ?? [];
-  const targetByRecording = state.data?.targetByRecording ?? new Map<string, TargetOut>();
-
-  const liveTargets = targets.filter((t) => liveOverrides[t.id] ?? t.is_live);
-  // activeSessions bao gom ca pending/claimed/recording — dong bo voi backend
-  // _LIVE_DISPLAY_STATES de panel "Dang phat song" tim duoc session cho moi
-  // live target (tranh hien "chua co session" khi session dang pending/claimed).
-  const activeSessions = sessions.filter(
-    (s) => s.status === "recording" || s.status === "pending" || s.status === "claimed",
-  );
-  // recordingSessions chi dem session thuc su co ffmpeg dang ghi — dung cho KPI
-  // "Dang ghi" de khop voi so slot tren trang /nodes.
-  const liveCount = state.data?.liveCount ?? liveTargets.length;
-  const recordingCount =
-    state.data?.recordingCount ?? activeSessions.filter((s) => s.status === "recording").length;
-  const pageStorage = recordings.reduce((sum, r) => sum + (r.file_size_bytes ?? 0), 0);
-  const pageDuration = recordings.reduce((sum, r) => sum + (r.duration_seconds ?? 0), 0);
+  // Derived view data is pure and depends only on stable inputs. The Overview
+  // re-renders on every SSE frame (liveOverrides), so compute once per change.
+  // Lookup maps replace repeated Array.find() scans inside the row renders below.
+  const {
+    targets,
+    recordings,
+    targetByRecording,
+    liveTargets,
+    activeSessions,
+    liveCount,
+    recordingCount,
+    pageStorage,
+    pageDuration,
+    pausedCount,
+    sessionByTarget,
+    targetById,
+  } = useMemo(() => {
+    const targets = state.data?.targets ?? [];
+    const sessions = state.data?.sessions ?? [];
+    const recordings = state.data?.recordings ?? [];
+    const targetByRecording = state.data?.targetByRecording ?? new Map<string, TargetOut>();
+    const liveTargets = targets.filter((t) => liveOverrides[t.id] ?? t.is_live);
+    // activeSessions bao gom ca pending/claimed/recording — dong bo voi backend
+    // _LIVE_DISPLAY_STATES de panel "Dang phat song" tim duoc session cho moi
+    // live target (tranh hien "chua co session" khi session dang pending/claimed).
+    const activeSessions = sessions.filter(
+      (s) => s.status === "recording" || s.status === "pending" || s.status === "claimed",
+    );
+    // recordingSessions chi dem session thuc su co ffmpeg dang ghi — dung cho KPI
+    // "Dang ghi" de khop voi so slot tren trang /nodes.
+    const liveCount = state.data?.liveCount ?? liveTargets.length;
+    const recordingCount =
+      state.data?.recordingCount ?? activeSessions.filter((s) => s.status === "recording").length;
+    const pageStorage = recordings.reduce((sum, r) => sum + (r.file_size_bytes ?? 0), 0);
+    const pageDuration = recordings.reduce((sum, r) => sum + (r.duration_seconds ?? 0), 0);
+    const pausedCount = targets.filter((t) => t.status === "paused").length;
+    // Ids are unique in the DB, so indexBy() keeps the same result as find().
+    const sessionByTarget = indexBy(activeSessions, (s) => s.target_id);
+    const targetById = indexBy(targets, (t) => t.id);
+    return {
+      targets,
+      recordings,
+      targetByRecording,
+      liveTargets,
+      activeSessions,
+      liveCount,
+      recordingCount,
+      pageStorage,
+      pageDuration,
+      pausedCount,
+      sessionByTarget,
+      targetById,
+    };
+  }, [state.data, liveOverrides]);
 
   return (
     <>
@@ -191,11 +227,7 @@ function Overview() {
           <Kpi
             icon={<Film className="h-4 w-4" />}
             label={tr("overview.pausedTargets")}
-            value={
-              state.initialLoading
-                ? "—"
-                : String(targets.filter((t) => t.status === "paused").length)
-            }
+            value={state.initialLoading ? "—" : String(pausedCount)}
             accent="success"
             note={tr("overview.pausedTargets.note")}
           />
@@ -259,7 +291,7 @@ function Overview() {
             ) : (
               <div className="max-h-[420px] divide-y divide-border overflow-y-auto">
                 {liveTargets.map((t) => {
-                  const sess = activeSessions.find((s) => s.target_id === t.id);
+                  const sess = sessionByTarget.get(t.id);
                   return (
                     <div key={t.id} className="flex items-center gap-3 px-5 py-3.5">
                       <TargetAvatar
@@ -305,7 +337,7 @@ function Overview() {
             <PanelHeader eyebrow="rec" title={tr("overview.activeSessions")} />
             <div className="max-h-[420px] space-y-3 overflow-y-auto px-5 pb-5 pt-3">
               {activeSessions.map((s) => {
-                const t = targets.find((x) => x.id === s.target_id);
+                const t = targetById.get(s.target_id);
                 return (
                   <div key={s.id} className="panel-raised p-3">
                     <div className="flex items-center gap-2">

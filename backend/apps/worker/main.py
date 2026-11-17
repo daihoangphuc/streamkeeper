@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Awaitable, Callable
+from collections.abc import Awaitable, Callable
 
 from apps.poller.main import run as poller_run
 from apps.postprocess_worker.jobs import (

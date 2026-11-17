@@ -7,7 +7,7 @@ import type { RecordingOut } from "@/lib/api-types";
  * readable label from `storage_key` instead of inventing fields.
  */
 
-export function storageKeyFilename(storageKey: string): string {
+function storageKeyFilename(storageKey: string): string {
   const parts = storageKey.split("/").filter(Boolean);
   return parts[parts.length - 1] ?? storageKey;
 }

@@ -75,9 +75,8 @@ async def telegram_reconcile_loop() -> None:
                 # luôn requeue, finalize_session tự fail "no segments" nếu rỗng.
                 # status lấy chung từ query ngoài — không mở thêm session/connection
                 # cho mỗi candidate (N+1 query cũ).
-                if status == "finalizing":
-                    if not await storage_upload_complete(storage, base):
-                        continue
+                if status == "finalizing" and not await storage_upload_complete(storage, base):
+                    continue
                 requeue_ids.append(sid)
 
             if requeue_ids:

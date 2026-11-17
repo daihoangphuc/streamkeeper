@@ -2,6 +2,13 @@
 
 import type { ReactNode } from "react";
 
+const ACCENT_CLASS = {
+  live: "text-live",
+  record: "text-record",
+  signal: "text-signal",
+  success: "text-success",
+} as const;
+
 export function Kpi({
   icon,
   label,
@@ -15,12 +22,6 @@ export function Kpi({
   note: string;
   accent: "live" | "record" | "signal" | "success";
 }) {
-  const accentMap = {
-    live: "text-live",
-    record: "text-record",
-    signal: "text-signal",
-    success: "text-success",
-  } as const;
   return (
     <div className="panel relative overflow-hidden p-4">
       <div className="flex items-center justify-between">
@@ -28,7 +29,7 @@ export function Kpi({
           {label}
         </span>
         <span
-          className={`grid h-7 w-7 place-items-center rounded-md bg-surface-2 ${accentMap[accent]}`}
+          className={`grid h-7 w-7 place-items-center rounded-md bg-surface-2 ${ACCENT_CLASS[accent]}`}
         >
           {icon}
         </span>

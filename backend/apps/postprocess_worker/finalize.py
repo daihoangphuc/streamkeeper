@@ -56,14 +56,36 @@ def write_concat_file(path: str, parts: list[str], session_dir: str) -> None:
 
 # --- HLS finalize helpers ----------------------------------------------------
 
+_SEGMENT_NAME_RE = re.compile(r"^seg_(\d{5})\.ts$")
+
+
+async def _upload_thumbnail_safely(
+    storage, thumb, thumb_key, thumb_type, *, user_chat_id, user_bot_token, session_id
+) -> bool:
+    """Upload the thumbnail without failing the whole recording on error.
+
+    Video is already safe on storage at this point; a missing cover image must
+    not crash finalize before the RecordingFile row is created.
+    """
+    try:
+        await storage.upload_file(
+            thumb, thumb_key, thumb_type, chat_id=user_chat_id, bot_token=user_bot_token
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.warning("finalize.thumbnail_upload_failed", err=str(exc), session_id=str(session_id))
+        return False
+    return True
+
+
 def hls_segments(sdir: str) -> list[str]:
     """Finished segment filenames, sorted. `.tmp` files (ffmpeg still writing)
     are excluded by the strict name match.
     """
-    pattern = re.compile(r"^seg_(\d{5})\.ts$")
     try:
         with os.scandir(sdir) as it:
-            return sorted(entry.name for entry in it if entry.is_file() and pattern.match(entry.name))
+            return sorted(
+                entry.name for entry in it if entry.is_file() and _SEGMENT_NAME_RE.match(entry.name)
+            )
     except OSError:
         return []
 
@@ -76,13 +98,12 @@ def playlist_segments(sdir: str) -> list[str]:
     scratch), danh sach file .ts tren dia KHONG con la toan bo ban ghi. Playlist
     moi la nguon su that.
     """
-    pattern = re.compile(r"^seg_(\d{5})\.ts$")
     try:
         with open(os.path.join(sdir, "index.m3u8"), encoding="utf-8", errors="replace") as fh:
             lines = fh.read().splitlines()
     except OSError:
         return []
-    return sorted(n for n in (ln.strip() for ln in lines) if pattern.match(n))
+    return sorted(n for n in (ln.strip() for ln in lines) if _SEGMENT_NAME_RE.match(n))
 
 
 async def uploaded_objects(base: str) -> dict[str, tuple[int, str]]:
@@ -297,13 +318,14 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             return
         log.info("finalize.claimed", session_id=str(session_id), attempt=attempt)
 
-        on_disk = set(hls_segments(sdir)) if os.path.isdir(sdir) else set()
+        sdir_exists = os.path.isdir(sdir)
+        on_disk = set(hls_segments(sdir)) if sdir_exists else set()
         # Hop dia + playlist: nhung segment da duoc streaming upload day di roi
         # xoa khoi scratch VAN thuoc ve ban ghi nay.
         segments = sorted(on_disk | set(playlist_segments(sdir)))
         parts = (
             sorted(f for f in os.listdir(sdir) if f.endswith(".mkv") and f.startswith("part_"))
-            if os.path.isdir(sdir)
+            if sdir_exists
             else []
         )
         playlist = os.path.join(sdir, "index.m3u8")
@@ -543,21 +565,15 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
                 playlist, video_key, "application/vnd.apple.mpegurl", chat_id=user_chat_id, bot_token=user_bot_token
             )
             if thumb_ok:
-                try:
-                    await storage.upload_file(
-                        thumb, thumb_key, thumb_type, chat_id=user_chat_id, bot_token=user_bot_token
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    # Lỗi upload thumbnail KHÔNG được làm hỏng cả bản ghi: video
-                    # đã an toàn trên storage, chỉ là thiếu ảnh đại diện. Trước
-                    # đây exception ở đây khiến finalize crash trước khi tạo row
-                    # RecordingFile -> bản ghi không hiện trên /recordings.
-                    log.warning(
-                        "finalize.thumbnail_upload_failed",
-                        err=str(exc),
-                        session_id=str(session_id),
-                    )
-                    thumb_ok = False
+                thumb_ok = await _upload_thumbnail_safely(
+                    storage,
+                    thumb,
+                    thumb_key,
+                    thumb_type,
+                    user_chat_id=user_chat_id,
+                    user_bot_token=user_bot_token,
+                    session_id=session_id,
+                )
 
             # Storyboard sprite sheet cho scrubbing preview. Chay SAU khi playlist
             # + toan bo segment da nam tren storage: do la luc duy nhat mot playlist
@@ -624,21 +640,15 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
                 final_mp4, video_key, "video/mp4", chat_id=user_chat_id, bot_token=user_bot_token
             )
             if thumb_ok:
-                try:
-                    await storage.upload_file(
-                        thumb, thumb_key, thumb_type, chat_id=user_chat_id, bot_token=user_bot_token
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    # Lỗi upload thumbnail KHÔNG được làm hỏng cả bản ghi: video
-                    # đã an toàn trên storage, chỉ là thiếu ảnh đại diện. Trước
-                    # đây exception ở đây khiến finalize crash trước khi tạo row
-                    # RecordingFile -> bản ghi không hiện trên /recordings.
-                    log.warning(
-                        "finalize.thumbnail_upload_failed",
-                        err=str(exc),
-                        session_id=str(session_id),
-                    )
-                    thumb_ok = False
+                thumb_ok = await _upload_thumbnail_safely(
+                    storage,
+                    thumb,
+                    thumb_key,
+                    thumb_type,
+                    user_chat_id=user_chat_id,
+                    user_bot_token=user_bot_token,
+                    session_id=session_id,
+                )
 
             media_format = "mp4"
             segment_count = 0
@@ -825,7 +835,7 @@ async def scratch_sweeper_loop() -> None:
             names = await asyncio.to_thread(os.listdir, root)
         except OSError:
             continue
-        candidates: list[tuple[str, UUID]] = []
+        candidates: list[tuple[str, UUID, float]] = []
         for name in names:
             path = os.path.join(root, name)
             if not os.path.isdir(path):
@@ -840,11 +850,14 @@ async def scratch_sweeper_loop() -> None:
                 continue
             if age < max_age:
                 continue
-            candidates.append((path, session_uuid))
+            # Carry each directory's own age into the second pass. Reusing the
+            # loop-local `age` there would apply the LAST candidate's age to
+            # every session, deleting freshly-failed recordings too early.
+            candidates.append((path, session_uuid, age))
         if not candidates:
             continue
         removed = 0
-        for path, session_uuid in candidates:
+        for path, session_uuid, age in candidates:
             try:
                 async with session_scope() as session:
                     row = await session.get(RecordingSession, session_uuid)

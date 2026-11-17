@@ -63,6 +63,7 @@ function RecordingDetail() {
   const [busy, setBusy] = useState<"delete" | "export" | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [actionError, setActionError] = useState<unknown>(null);
+  const actionErrorInfo = actionError ? describeApiError(actionError) : null;
   const [exportJob, setExportJob] = useState<ExportJobOut | null>(null);
   // Chi bam nut tai ve MOT lan cho moi job, du effect co chay lai.
   const downloadedJobRef = useRef<string | null>(null);
@@ -114,7 +115,8 @@ function RecordingDetail() {
       void navigate({ to: "/recordings" });
     } catch (err) {
       setActionError(err);
-      toast.error(describeApiError(err).title, { description: describeApiError(err).message });
+      const info = describeApiError(err);
+      toast.error(info.title, { description: info.message });
       setBusy(null);
     }
   }
@@ -166,7 +168,8 @@ function RecordingDetail() {
       if (job.state === "done") finishExport(job);
     } catch (err) {
       setActionError(err);
-      toast.error(describeApiError(err).title, { description: describeApiError(err).message });
+      const info = describeApiError(err);
+      toast.error(info.title, { description: info.message });
     } finally {
       setBusy(null);
     }
@@ -184,11 +187,10 @@ function RecordingDetail() {
       toast.info("Đã huỷ job export", { description: "Job queued đã được gỡ khỏi hàng đợi." });
     } catch (err) {
       const status = (err as { status?: number })?.status;
-      toast.error(status === 409 ? "Job đang remux, không huỷ được" : describeApiError(err).title, {
+      const info = describeApiError(err);
+      toast.error(status === 409 ? "Job đang remux, không huỷ được" : info.title, {
         description:
-          status === 409
-            ? "ffmpeg -c copy chỉ mất vài giây nữa, vui lòng đợi thêm."
-            : describeApiError(err).message,
+          status === 409 ? "ffmpeg -c copy chỉ mất vài giây nữa, vui lòng đợi thêm." : info.message,
       });
     }
   }
@@ -365,13 +367,11 @@ function RecordingDetail() {
           <ArrowLeft className="h-3.5 w-3.5" /> {tr("page.recording.all")}
         </Link>
 
-        {actionError ? (
+        {actionErrorInfo ? (
           <div className="rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3">
-            <div className="text-xs font-medium text-destructive">
-              {describeApiError(actionError).title}
-            </div>
+            <div className="text-xs font-medium text-destructive">{actionErrorInfo.title}</div>
             <div className="mt-0.5 text-[11px] text-muted-foreground">
-              {describeApiError(actionError).message}
+              {actionErrorInfo.message}
             </div>
           </div>
         ) : null}

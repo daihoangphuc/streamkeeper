@@ -62,8 +62,8 @@ def build_presigned_manifest(body: str, presigned: dict[str, str]) -> str:
                 out.append(f"{m.group(1)}{presigned[raw_uri]}{m.group(3)}")
             else:
                 out.append(line)
-        elif _SEG_URI_RE.match(stripped) and _strip_query(stripped) in presigned:
-            out.append(presigned[_strip_query(stripped)])
+        elif _SEG_URI_RE.match(stripped) and (seg_key := _strip_query(stripped)) in presigned:
+            out.append(presigned[seg_key])
         else:
             out.append(line)
     return "\n".join(out) + "\n"

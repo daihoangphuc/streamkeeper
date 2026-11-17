@@ -1,3 +1,4 @@
+/* eslint-disable react-refresh/only-export-components -- pure getRegionBadge helper is shared with routes/nodes */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Server,
@@ -114,6 +115,9 @@ export function NodeDetailModal({
       setEditMaxSlots(node.max_slots || 5);
       setIsFormDirty(false);
     }
+    // The form must reset only when these primitive fields change; depending on
+    // the node object identity would wipe unsaved edits on the 5s refetch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [node?.id, node?.status, node?.region, node?.max_slots]);
 
   const updateNodeMutation = useMutation({
