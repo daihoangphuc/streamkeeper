@@ -428,14 +428,22 @@ async def warm_playback_cache(
     store: TelegramStorage,
     manifest_key: str,
     settings: Settings,
-    max_segments: int = 3,
+    max_segments: int | None = None,
 ) -> None:
-    """Warm only the first three segments for fast startup.
+    """Warm the VOD's segments so Caddy serves them straight from disk.
 
-    Playback fills the next six segments as it progresses and seek hints warm
-    the destination on demand. Downloading ten minutes up front competed with
-    the segment the player actually needed and wasted Telegram bandwidth/cache
-    space when users skipped elsewhere or left early.
+    The old default warmed only three segments. That was fine for a 10-minute
+    recording (~36-45 segments, covered by warm + look-ahead prefetch) but
+    broke a 1-hour VOD (~218 segments): 90% of the playlist stayed uncached, so
+    each later .ts request fell through to Python, re-resolved its Telegram
+    file path (40min TTL expires on old recordings) and copied 2-3MB from the
+    bot-api volume -- 1-8s per segment observed in production. hls.js could not
+    refill its buffer fast enough and the player spun forever.
+
+    Warm every uploaded segment up to a fraction of the configured cache
+    budget so all requests become Caddy ``file_server`` hits (~0ms). The first
+    segment is still warmed alone so the first frame is never starved. An
+    explicit ``max_segments`` keeps bounded-window callers/tests working.
     """
     prefix = store.prefix_of(manifest_key)
     existing = _PLAYBACK_WARM_TASKS.get(prefix)
@@ -453,11 +461,31 @@ async def warm_playback_cache(
                             TelegramObject.state == "uploaded",
                         )
                         .order_by(TelegramObject.storage_key)
-                        .limit(max_segments)
                     )
                 ).scalars().all()
 
             if not objects:
+                return
+
+            if max_segments is not None:
+                # Explicit bounded window (tests / callers that need one).
+                selected = objects[:max_segments]
+                selected_bytes = sum(o.size_bytes or 0 for o in selected)
+            else:
+                # Warm the whole VOD, but never exceed ~60% of the disk cache
+                # budget in one pass so eviction cannot thrash. A 1h VOD is
+                # ~500MB and fits comfortably in the default 2GB budget.
+                budget = int(settings.telegram_cache_max_gb * (1024 ** 3) * 0.6)
+                selected = []
+                selected_bytes = 0
+                for obj in objects:
+                    size = obj.size_bytes or 0
+                    if selected and selected_bytes + size > budget:
+                        break
+                    selected.append(obj)
+                    selected_bytes += size
+
+            if not selected:
                 return
 
             slots = asyncio.Semaphore(3)
@@ -475,10 +503,15 @@ async def warm_playback_cache(
             # following segments. The player may request it as soon as the
             # signed URL arrives, so concurrent eager downloads only compete
             # with the segment needed to produce the first frame.
-            await one(objects[0])
-            await asyncio.gather(*(one(obj) for obj in objects[1:]))
+            await one(selected[0])
+            await asyncio.gather(*(one(obj) for obj in selected[1:]))
 
-            log.info("playback.warm_done", prefix=prefix, segments=len(objects))
+            log.info(
+                "playback.warm_done",
+                prefix=prefix,
+                segments=len(selected),
+                bytes=selected_bytes,
+            )
         except Exception as exc:  # noqa: BLE001
             log.warning("playback.warm_failed", prefix=prefix, error=str(exc))
         finally:
