@@ -238,22 +238,30 @@ export function Topbar({
   actions?: React.ReactNode;
 }) {
   return (
-    // h-20 (80px) khớp với header sidebar. `shrink-0` là BẮT BUỘC.
-    // Trên mobile (< lg), hàng 1 là Menu + Title/Subtitle, hàng 2 (w-full) là toàn bộ cụm nút (Lang, Theme, Actions)
-    <header className="sticky top-0 z-10 flex min-h-20 shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border bg-background/80 px-4 py-2.5 backdrop-blur sm:px-8 lg:h-20 lg:flex-nowrap lg:py-0">
-      <div className="flex min-w-0 flex-1 items-center gap-3">
+    // Mobile: 2 hàng — (Menu + Title + Lang/Theme) rồi (Actions).
+    // Desktop (lg): vẫn 1 hàng như sidebar. `shrink-0` là BẮT BUỘC để không bị ép.
+    <header className="sticky top-0 z-10 flex min-h-16 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-border bg-background/80 px-4 py-2 backdrop-blur sm:gap-x-4 sm:px-8 lg:h-20 lg:flex-nowrap lg:py-0">
+      <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
         <MobileNav />
         <div className="min-w-0 flex-1">
           <h1 className="page-header-title truncate">{title}</h1>
           {subtitle && <p className="page-header-subtitle truncate">{subtitle}</p>}
         </div>
       </div>
-      {/* Hàng action được phép xuống dòng trên mobile: trang detail có 3 nút hành
-          động + 2 nút Lang/Theme nên dễ vượt quá 100% chiều rộng. */}
-      <div className="flex w-full min-w-0 shrink-0 flex-wrap items-center justify-end gap-1.5 pt-0.5 sm:gap-2 lg:w-auto lg:flex-nowrap lg:pt-0">
+
+      {/*
+        `contents` trên mobile đưa Lang/Theme thẳng vào flex của <header> nên chúng
+        nằm hàng 1 cạnh tiêu đề; cụm actions có w-full tự xuống hàng 2.
+        Từ lg cụm này là flex bình thường: Lang/Theme + actions cùng 1 hàng.
+      */}
+      <div className="contents lg:flex lg:w-auto lg:shrink-0 lg:items-center lg:gap-2">
         <LangToggle />
         <ThemeToggle />
-        {actions}
+        {actions ? (
+          <div className="order-last flex w-full min-w-0 items-center justify-end gap-1.5 sm:gap-2 lg:order-none lg:w-auto">
+            {actions}
+          </div>
+        ) : null}
       </div>
     </header>
   );

@@ -45,6 +45,12 @@ cho mobile. Kiểm chứng bằng `typecheck`, `lint`, `build` và đo DOM trự
 - Topbar actions: `flex-wrap` + `min-w-0`, `lg:flex-nowrap`; nút hành động trên detail
   dùng icon + nhãn `hidden sm:inline`, có `aria-label`/`title` và vùng chạm 44×44.
   → hết tràn ngang, header giảm **165px → 119px**.
+- **Bố trí lại header mobile (theo feedback giao diện)**: trước đây 3 hàng
+  (Menu+tiêu đề → Lang/Theme → Actions). Đổi cụm Lang/Theme dùng `display: contents`
+  trên mobile để nằm chung hàng 1 với Menu+tiêu đề; cụm actions `w-full` tự xuống
+  hàng 2. Từ `lg` cụm trở lại `flex` bình thường, vẫn 1 hàng. Header mobile còn
+  **2 hàng** (cao ~107px), không còn chồng 3 hàng; các trang không có actions chỉ
+  1 hàng (~64px).
 - `Input` / `SelectTrigger` mặc định `touch-44` (44px trên mobile, 36px từ `lg`).
 - Modal (`nodes`, `proxies`, `node-detail-modal`): `max-h-[calc(100dvh-2rem)]` / `92dvh`,
   `p-4 sm:p-6`, `safe-bottom`, close button 44×44 có `aria-label`, tab horizontal scroll.
@@ -104,5 +110,16 @@ Ban đầu chỉ check được user thường vì `/api/v1/users/me` trả 502 
 | `/users` | 16px / 24px | 390 | 0 | 0 |
 | `/guide` | 16px / 24px | 390 | 0 | 0 |
 | `/settings` | 16px / 24px | 390 | 0 | 0 |
+
+### Bố trí header sau khi chỉnh (390px / 1200px)
+
+| Nhóm | Trang | Hàng điều khiển | Chiều cao header |
+|------|-------|-----------------|------------------|
+| Mobile | `/`, `/targets`, `/recordings`, detail pages | `[8, 58]` (2 hàng) | 107–112px |
+| Mobile | `/nodes`, `/proxies`, `/webhooks`, `/users` (admin) | `[8, 58]` (2 hàng) | 107–111px |
+| Mobile | `/discovery`, `/guide`, `/settings` (không có actions) | `[10]` (1 hàng) | 64px |
+| Desktop | `/nodes` @1200px | `[22, 24]` (1 hàng) | 80px |
+
+Tất cả: `scrollWidth = viewport`, `over = 0`.
 
 `typecheck`, `lint`, `build` đều pass sau khi revert mock admin.
