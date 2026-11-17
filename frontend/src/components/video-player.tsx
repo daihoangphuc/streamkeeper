@@ -160,6 +160,9 @@ export function RecordingPlayer({
   // Time-to-First-Frame: tu luc co source den event `playing` dau tien.
   const [ttffMs, setTtffMs] = useState<number | null>(null);
   const ttffDoneRef = useRef(false);
+  // Đảm bảo Chrome không khôi phục currentTime cũ (từ lần reload trước) trước
+  // khi hls.js kịp buffer: chỉ override ĐÚNG 1 lần cho mỗi source load.
+  const initialSeekResetRef = useRef(false);
   // Storyboard VTT cho scrubbing preview (hover timeline).
   const [story, setStory] = useState<StoryData | null>(null);
   const [hoverPreview, setHoverPreview] = useState<{ time: number; xPct: number } | null>(null);
@@ -209,6 +212,7 @@ export function RecordingPlayer({
     bufferedRef.current = 0;
     setTtffMs(null);
     ttffDoneRef.current = false;
+    initialSeekResetRef.current = false;
     loadStartRef.current = typeof performance !== "undefined" ? performance.now() : 0;
 
     // Storyboard VTT: fetch 1 lan / recording, parse toan bo cue theo thoi gian.
@@ -383,7 +387,18 @@ export function RecordingPlayer({
       if (!Number.isFinite(video.duration)) return;
       setDuration(video.duration);
       const recoveryPosition = recoveryPositionRef.current;
-      if (recoveryPosition === null) return;
+      if (recoveryPosition === null) {
+        // Chrome khôi phục currentTime từ lần xem trước khi reload/fresh source.
+        // Nếu giữ lại, hls.js seek tới giây đó TRƯỚC khi có buffer (manifest mới
+        // chỉ có [0, ~0.44s]) -> video kẹt ở readyState=1 "waiting" vô hạn.
+        // Override đúng 1 lần cho mỗi source load; mọi seek sau đó của user được
+        // tôn trọng bình thường (recoveryPosition khác null hoặc đã qua first-frame).
+        if (!initialSeekResetRef.current) {
+          initialSeekResetRef.current = true;
+          if (video.currentTime > 0) video.currentTime = 0;
+        }
+        return;
+      }
       recoveryPositionRef.current = null;
       video.currentTime = Math.max(0, Math.min(recoveryPosition, video.duration - 0.05));
       if (resumeAfterRecoveryRef.current) {
