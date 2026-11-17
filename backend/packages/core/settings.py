@@ -108,7 +108,11 @@ class Settings(BaseSettings):
     # true: thu muc lam viec sk-export-* uu tien RAM disk (/dev/shm, tmpfs)
     # de giam nghe Disk I/O khi remux; tu fallback ve tempdir neu khong co
     # hoac khong du cho trong. Tat de luon dung dia thuong.
-    export_tmp_prefer_shm: bool = True
+    # Mac dinh -> false tren VPS 1GB: export MP4 lon vao /dev/shm (tmpfs) tieu
+    # thụ RAM bang kich thuoc file, canh tranh truc tiep voi recorder/ffmpeg.
+    # Doi sang dia thuong (co san trong container) de doi RAM lay I/O — lua
+    # chon dung cho VPS RAM be. Dat true lai neu co nhieu RAM va it disk I/O.
+    export_tmp_prefer_shm: bool = False
     # Hardware acceleration cho nhanh re-encode fallback (copy_audio=False):
     # "auto" = tu probe ffmpeg (nvenc -> qsv -> vaapi -> libx264),
     # "off" = luon libx264 veryfast, hoac ten encoder cu the.
@@ -209,7 +213,11 @@ class Settings(BaseSettings):
     # Sinh them mot file JPEG (tile 160x90, 10 tile/hang) luc finalize de
     # /storyboard.vtt tra ve anh THAT theo thoi diem hover thay vi cung mot
     # thumbnail tinh cho ca video. Tat -> VTT tu dong roi ve kieu cu.
-    storyboard_enabled: bool = True
+    # Mac dinh TAT: sprite hover-preview yeu cau mot luot ffmpeg quet TOAN BO ban
+    # ghi (keyframe) o finalize. Tren VPS 1 CPU day la CPU burst lon nhat cho mot
+    # tinh nang phu; VTT roi ve thumbnail tinh van hoat dong. Dat true neu thuc
+    # su can preview theo thoi gian va chap nhan chi phi do.
+    storyboard_enabled: bool = False
     # Tran so tile moi sheet: 250 tile -> video 3h lay mau ~43s/hang, sheet
     # 1600x2250px. Tang len anh huong truc tiep thoi gian decode cua finalize.
     # CANH BAO: interval/tiles/xy duoc "nung" vao storyboard.jpg luc finalize
@@ -272,6 +280,11 @@ class Settings(BaseSettings):
     # orphan_sweep chi xu ly truong hop target bi xoa GIUA luc dang ghi -> hiem.
     orphan_sweep_interval_seconds: float = 600.0
     # Nhip poll cua SSE broadcaster khi khong co phien nao active.
+    # Giu 10s: vi khi khong co session, broadcaster LA nguoi duy nhat phat
+    # target.went_live / session.started; tang len 20s lam tre thong bao live
+    # them toi 10s. Hieu nang da duoc cai thien bang cach gop 3 snapshot query
+    # vao MOT transaction (xem events.py::_snapshots_for_user), khong can doi
+    # thoi gian poll.
     sse_idle_interval_seconds: float = 10.0
 
     # --- Do tin cậy postprocess: subprocess timeout & finalize retry ---------

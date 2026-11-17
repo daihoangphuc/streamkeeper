@@ -117,129 +117,195 @@ async def create_event_ticket(user: User = Depends(get_current_user)):
     return await _mint_event_ticket(user)
 
 
-async def _snapshot(user_id: UUID):
-    """Most-recent sessions belonging to this user's targets (bounded)."""
+async def _is_admin_in_session(session, user_id: UUID) -> bool:
+    """Role check using an already-open session (no extra transaction)."""
+    u = await session.get(User, user_id)
+    return u is not None and u.role in ("owner", "admin")
+
+
+async def _snapshot_rows(user_id: UUID, is_admin: bool, session):
+    """Most-recent sessions query body, using caller-supplied session/is_admin."""
+    if is_admin:
+        del_stmt = (
+            select(literal(1))
+            .select_from(RecordingFile)
+            .where(RecordingFile.state == "deleting")
+            .limit(1)
+        )
+    else:
+        del_stmt = (
+            select(literal(1))
+            .select_from(RecordingFile)
+            .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+            .join(Target, Target.id == RecordingSession.target_id)
+            .join(UserTarget, UserTarget.target_id == Target.id)
+            .where(
+                UserTarget.user_id == user_id,
+                RecordingFile.state == "deleting",
+            )
+            .limit(1)
+        )
+    del_res = await session.execute(del_stmt)
+    has_deleting = del_res.scalar() is not None
+
+    if is_admin:
+        stmt = (
+            select(
+                RecordingSession.id,
+                RecordingSession.status,
+                RecordingSession.target_id,
+                RecordingSession.started_at,
+                RecordingSession.error_message,
+                RecordingSession.phase,
+                RecordingSession.progress_done,
+                RecordingSession.progress_total,
+                RecordingSession.progress_bytes_done,
+                RecordingSession.progress_bytes_total,
+                RecordingSession.progress_updated_at,
+                literal(has_deleting).label("deleting_exists"),
+            )
+            .order_by(RecordingSession.created_at.desc())
+            .limit(_RECENT_SESSION_LIMIT)
+        )
+    else:
+        stmt = (
+            select(
+                RecordingSession.id,
+                RecordingSession.status,
+                RecordingSession.target_id,
+                RecordingSession.started_at,
+                RecordingSession.error_message,
+                RecordingSession.phase,
+                RecordingSession.progress_done,
+                RecordingSession.progress_total,
+                RecordingSession.progress_bytes_done,
+                RecordingSession.progress_bytes_total,
+                RecordingSession.progress_updated_at,
+                literal(has_deleting).label("deleting_exists"),
+            )
+            .join(Target, Target.id == RecordingSession.target_id)
+            .join(UserTarget, UserTarget.target_id == Target.id)
+            .where(UserTarget.user_id == user_id)
+            .order_by(RecordingSession.created_at.desc())
+            .limit(_RECENT_SESSION_LIMIT)
+        )
+    return (await session.execute(stmt)).all()
+
+
+async def _live_target_ids(user_id: UUID, is_admin: bool, session) -> set[UUID]:
+    """Live-target query body, using caller-supplied session/is_admin."""
+    if is_admin:
+        stmt = select(Target.id).where(Target.is_live.is_(True))
+    else:
+        stmt = (
+            select(Target.id)
+            .join(UserTarget, UserTarget.target_id == Target.id)
+            .where(UserTarget.user_id == user_id, Target.is_live.is_(True))
+        )
+    return set((await session.execute(stmt)).scalars().all())
+
+
+async def _deleting_rows(user_id: UUID, is_admin: bool, session):
+    """Deleting-recordings query body, using caller-supplied session/is_admin."""
+    if is_admin:
+        stmt = (
+            select(
+                RecordingFile.id,
+                RecordingFile.delete_progress_done,
+                RecordingFile.delete_progress_total,
+                RecordingFile.state,
+                RecordingFile.delete_error,
+            )
+            .where(RecordingFile.state == "deleting")
+        )
+    else:
+        stmt = (
+            select(
+                RecordingFile.id,
+                RecordingFile.delete_progress_done,
+                RecordingFile.delete_progress_total,
+                RecordingFile.state,
+                RecordingFile.delete_error,
+            )
+            .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+            .join(Target, Target.id == RecordingSession.target_id)
+            .join(UserTarget, UserTarget.target_id == Target.id)
+            .where(
+                UserTarget.user_id == user_id,
+                RecordingFile.state == "deleting",
+            )
+        )
+    return (await session.execute(stmt)).all()
+
+
+async def _snapshots_for_user(user_id: UUID):
+    """Run the role check and all three read-only snapshots in ONE transaction.
+
+    Returns ``(rows, live_target_ids, deleting_rows, errors)``. ``errors`` maps
+    "snapshot" / "live" / "deleting" to an error string for any query that
+    failed. Per-query failures are captured (instead of aborting the whole
+    call) so the caller keeps the legacy distinct log messages and the
+    partial-failure behavior of the old separate-transaction helpers.
+    """
+    rows = None
+    live_target_ids: set[UUID] = set()
+    deleting_rows = []
+    errors: dict[str, str] = {}
     async with session_scope() as session:
-        u = await session.get(User, user_id)
-        is_admin = u is not None and u.role in ("owner", "admin")
-
-        if is_admin:
-            del_stmt = (
-                select(literal(1))
-                .select_from(RecordingFile)
-                .where(RecordingFile.state == "deleting")
-                .limit(1)
-            )
-        else:
-            del_stmt = (
-                select(literal(1))
-                .select_from(RecordingFile)
-                .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
-                .join(Target, Target.id == RecordingSession.target_id)
-                .join(UserTarget, UserTarget.target_id == Target.id)
-                .where(
-                    UserTarget.user_id == user_id,
-                    RecordingFile.state == "deleting",
-                )
-                .limit(1)
-            )
-        del_res = await session.execute(del_stmt)
-        has_deleting = del_res.scalar() is not None
-
-        if is_admin:
-            stmt = (
-                select(
-                    RecordingSession.id,
-                    RecordingSession.status,
-                    RecordingSession.target_id,
-                    RecordingSession.started_at,
-                    RecordingSession.error_message,
-                    RecordingSession.phase,
-                    RecordingSession.progress_done,
-                    RecordingSession.progress_total,
-                    RecordingSession.progress_bytes_done,
-                    RecordingSession.progress_bytes_total,
-                    RecordingSession.progress_updated_at,
-                    literal(has_deleting).label("deleting_exists"),
-                )
-                .order_by(RecordingSession.created_at.desc())
-                .limit(_RECENT_SESSION_LIMIT)
-            )
-        else:
-            stmt = (
-                select(
-                    RecordingSession.id,
-                    RecordingSession.status,
-                    RecordingSession.target_id,
-                    RecordingSession.started_at,
-                    RecordingSession.error_message,
-                    RecordingSession.phase,
-                    RecordingSession.progress_done,
-                    RecordingSession.progress_total,
-                    RecordingSession.progress_bytes_done,
-                    RecordingSession.progress_bytes_total,
-                    RecordingSession.progress_updated_at,
-                    literal(has_deleting).label("deleting_exists"),
-                )
-                .join(Target, Target.id == RecordingSession.target_id)
-                .join(UserTarget, UserTarget.target_id == Target.id)
-                .where(UserTarget.user_id == user_id)
-                .order_by(RecordingSession.created_at.desc())
-                .limit(_RECENT_SESSION_LIMIT)
-            )
-        return (await session.execute(stmt)).all()
+        # Role check reuses this session: one transaction per user/cycle total
+        # (down from 2-3 separate read transactions in the original code).
+        is_admin = await _is_admin_in_session(session, user_id)
+        try:
+            rows = await _snapshot_rows(user_id, is_admin, session)
+        except Exception as exc:  # noqa: BLE001
+            errors["snapshot"] = str(exc)
+        try:
+            live_target_ids = await _live_target_ids(user_id, is_admin, session)
+        except Exception as exc:  # noqa: BLE001
+            errors["live"] = str(exc)
+        try:
+            deleting_rows = await _deleting_rows(user_id, is_admin, session)
+        except Exception as exc:  # noqa: BLE001
+            errors["deleting"] = str(exc)
+    return rows, live_target_ids, deleting_rows, errors
 
 
-async def _live_targets_snapshot(user_id: UUID) -> set[UUID]:
-    """Cac target thuoc ve user dang co is_live=True trong bang targets."""
-    async with session_scope() as session:
-        u = await session.get(User, user_id)
-        is_admin = u is not None and u.role in ("owner", "admin")
-        if is_admin:
-            stmt = select(Target.id).where(Target.is_live.is_(True))
-        else:
-            stmt = (
-                select(Target.id)
-                .join(UserTarget, UserTarget.target_id == Target.id)
-                .where(UserTarget.user_id == user_id, Target.is_live.is_(True))
-            )
-        return set((await session.execute(stmt)).scalars().all())
+async def _snapshot(user_id: UUID, is_admin: bool | None = None, session=None):
+    """Most-recent sessions belonging to this user's targets (bounded).
+
+    Kept as a thin compatibility wrapper (imported by tests). When called with
+    just ``user_id`` it computes ``is_admin`` itself and opens its own session;
+    the broadcaster instead passes a precomputed ``is_admin`` plus a shared
+    session so no per-helper User re-fetch or extra transaction is needed.
+    """
+    if session is None:
+        async with session_scope() as owned:
+            return await _snapshot(user_id, is_admin=is_admin, session=owned)
+    if is_admin is None:
+        is_admin = await _is_admin_in_session(session, user_id)
+    return await _snapshot_rows(user_id, is_admin, session)
 
 
-async def _deleting_snapshot(user_id: UUID):
-    """Recordings currently in 'deleting' state belonging to this user."""
-    async with session_scope() as session:
-        u = await session.get(User, user_id)
-        is_admin = u is not None and u.role in ("owner", "admin")
-        if is_admin:
-            stmt = (
-                select(
-                    RecordingFile.id,
-                    RecordingFile.delete_progress_done,
-                    RecordingFile.delete_progress_total,
-                    RecordingFile.state,
-                    RecordingFile.delete_error,
-                )
-                .where(RecordingFile.state == "deleting")
-            )
-        else:
-            stmt = (
-                select(
-                    RecordingFile.id,
-                    RecordingFile.delete_progress_done,
-                    RecordingFile.delete_progress_total,
-                    RecordingFile.state,
-                    RecordingFile.delete_error,
-                )
-                .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
-                .join(Target, Target.id == RecordingSession.target_id)
-                .join(UserTarget, UserTarget.target_id == Target.id)
-                .where(
-                    UserTarget.user_id == user_id,
-                    RecordingFile.state == "deleting",
-                )
-            )
-        return (await session.execute(stmt)).all()
+async def _live_targets_snapshot(
+    user_id: UUID, is_admin: bool | None = None, session=None
+) -> set[UUID]:
+    """Compatibility wrapper: live target ids (see _live_target_ids)."""
+    if session is None:
+        async with session_scope() as owned:
+            return await _live_targets_snapshot(user_id, is_admin=is_admin, session=owned)
+    if is_admin is None:
+        is_admin = await _is_admin_in_session(session, user_id)
+    return await _live_target_ids(user_id, is_admin, session)
+
+
+async def _deleting_snapshot(user_id: UUID, is_admin: bool | None = None, session=None):
+    """Compatibility wrapper: recordings in 'deleting' state (see _deleting_rows)."""
+    if session is None:
+        async with session_scope() as owned:
+            return await _deleting_snapshot(user_id, is_admin=is_admin, session=owned)
+    if is_admin is None:
+        is_admin = await _is_admin_in_session(session, user_id)
+    return await _deleting_rows(user_id, is_admin, session)
 
 
 
@@ -340,11 +406,36 @@ class SSEBroadcaster:
                 active_sessions: set[UUID] = set()
 
                 for user_id in active_users:
+                    # All snapshot queries + the role check share ONE transaction
+                    # (previously each helper opened its own transaction and
+                    # re-fetched the User row).
                     try:
-                        rows = await _snapshot(user_id)
+                        rows, db_live_targets, deleting_rows, snap_errors = (
+                            await _snapshots_for_user(user_id)
+                        )
                     except Exception as exc:  # noqa: BLE001
                         log.warning("sse.snapshot_failed", user_id=str(user_id), err=str(exc))
                         continue
+
+                    if "snapshot" in snap_errors:
+                        log.warning(
+                            "sse.snapshot_failed", user_id=str(user_id), err=snap_errors["snapshot"]
+                        )
+                        continue
+                    if "live" in snap_errors:
+                        log.warning(
+                            "sse.live_snapshot_failed",
+                            user_id=str(user_id),
+                            err=snap_errors["live"],
+                        )
+                        db_live_targets = set()
+                    if "deleting" in snap_errors:
+                        log.warning(
+                            "sse.deleting_snapshot_failed",
+                            user_id=str(user_id),
+                            err=snap_errors["deleting"],
+                        )
+                        deleting_rows = []
 
                     state = self._user_state.setdefault(
                         user_id,
@@ -356,12 +447,6 @@ class SSEBroadcaster:
                             "upload_start_times": {},
                         },
                     )
-
-                    try:
-                        db_live_targets = await _live_targets_snapshot(user_id)
-                    except Exception as exc:  # noqa: BLE001
-                        log.warning("sse.live_snapshot_failed", user_id=str(user_id), err=str(exc))
-                        db_live_targets = set()
 
                     new_live: set[UUID] = set(db_live_targets)
                     new_status: dict[UUID, str] = {}
@@ -522,14 +607,13 @@ class SSEBroadcaster:
                             transitions.append({"type": "target.went_offline", "target_id": str(tid)})
 
                     last_del = state.setdefault("last_delete_progress", {})
+                    # deleting_rows was fetched together with the other snapshots
+                    # in the single combined transaction above. Keep the legacy
+                    # gate so behavior is identical when there is nothing to
+                    # track (no deleting rows and no prior progress state).
                     should_check_deleting = deleting_exists or bool(last_del)
-                    deleting_rows = []
-                    if should_check_deleting:
-                        try:
-                            deleting_rows = await _deleting_snapshot(user_id)
-                        except Exception as exc:  # noqa: BLE001
-                            log.warning("sse.deleting_snapshot_failed", user_id=str(user_id), err=str(exc))
-                            deleting_rows = []
+                    if not should_check_deleting:
+                        deleting_rows = []
 
                     curr_deleting_ids: set[UUID] = set()
 
@@ -667,11 +751,9 @@ class SSEBroadcaster:
                     if stale_uid not in active_users:
                         self._user_state.pop(stale_uid, None)
 
-                # Send keep-alive to all connected subscribers
-                keep_alive = ": keep-alive\n\n"
-                for q in list(self._subscribers.keys()):
-                    if not q.full():
-                        q.put_nowait(keep_alive)
+                # Keep-alive is emitted by the SSE generator's own 15s timeout
+                # (see event_gen below); emitting one here every cycle added
+                # redundant wire traffic, so it was removed.
 
                 # Adaptive interval: ~2s when active, ~10s when idle.
                 # Nhip idle truoc day la 5s: 17.280 chu ky/ngay, moi chu ky la

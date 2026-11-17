@@ -27,8 +27,8 @@ async def kill_proc(proc: asyncio.subprocess.Process) -> None:
         pass
 
 
-async def run(cmd: list[str], *, timeout: float | None = None) -> None:
-    """Chay lenh va doi ket qua, voi tran thoi gian tuyet doi."""
+async def run_capture(cmd: list[str], *, timeout: float | None = None) -> str:
+    """Like ``run`` but return stderr text (ffmpeg prints stream info there)."""
     proc = await asyncio.create_subprocess_exec(
         *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
     )
@@ -37,8 +37,15 @@ async def run(cmd: list[str], *, timeout: float | None = None) -> None:
     except asyncio.TimeoutError:
         await kill_proc(proc)
         raise SubprocessTimeoutError(f"{cmd[0]} timed out after {timeout:.0f}s") from None
+    text = stderr.decode(errors="replace")
     if proc.returncode != 0:
-        raise SubprocessFailedError(f"{cmd[0]} failed ({proc.returncode}): {stderr.decode()[:400]}")
+        raise SubprocessFailedError(f"{cmd[0]} failed ({proc.returncode}): {text[:400]}")
+    return text
+
+
+async def run(cmd: list[str], *, timeout: float | None = None) -> None:
+    """Chay lenh va doi ket qua, voi tran thoi gian tuyet doi."""
+    await run_capture(cmd, timeout=timeout)
 
 
 async def ffprobe(path: str, *, timeout: float | None = None) -> dict:

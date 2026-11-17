@@ -19,7 +19,7 @@ import tempfile
 
 import httpx
 
-from apps.postprocess_worker.media import ffprobe, run
+from apps.postprocess_worker.media import run
 from packages.core.logging import get_logger
 from packages.core.storyboard import (
     StoryboardLayout,
@@ -28,6 +28,42 @@ from packages.core.storyboard import (
 )
 
 log = get_logger("postprocess")
+
+
+def jpeg_dimensions(path: str) -> tuple[int, int] | None:
+    """Read width/height from a JPEG SOFn marker without spawning ffprobe.
+
+    ffmpeg writes a baseline JPEG sprite; its SOF marker is within the first
+    few KB. Returning ``None`` means "could not parse" and is treated as an
+    unknown size (never blocks an otherwise valid sprite).
+    """
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read(65536)
+    except OSError:
+        return None
+    if not data.startswith(b"\xff\xd8"):
+        return None
+    pos = 2
+    while pos + 9 < len(data):
+        if data[pos] != 0xFF:
+            pos += 1
+            continue
+        marker = data[pos + 1]
+        if marker in (0xD8, 0xD9) or 0xD0 <= marker <= 0xD7:
+            pos += 2
+            continue
+        if pos + 4 > len(data):
+            return None
+        length = int.from_bytes(data[pos + 2 : pos + 4], "big")
+        if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+            height = int.from_bytes(data[pos + 5 : pos + 7], "big")
+            width = int.from_bytes(data[pos + 7 : pos + 9], "big")
+            return width, height
+        if length < 2:
+            return None
+        pos += 2 + length
+    return None
 
 # Dong URI tuong doi trong playlist VOD (seg_00001.ts, seg_00001.m4s kem query
 # presigned); khong match dong #EXT* va cung khong match URL tuyet doi
@@ -170,27 +206,18 @@ async def make_storyboard(
         if not os.path.exists(out_path) or os.path.getsize(out_path) == 0:
             log.warning("storyboard.empty_output", key=key)
             return "", key, False
-        # VTT quang ba sheet_width/height tu layout, FE tin de tinh
-        # background-size: neu ffmpeg thuc te ra anh nho hon (thieu keyframe,
-        # fps lam tron thieu frame) thi moi background-position sau diem hut
-        # deu sai. Do ffprobe, lech -> bo sprite, roi ve thumbnail tinh.
-        try:
-            probe = await ffprobe(out_path, timeout=30.0)
-            res = probe.get("resolution") or ""
-            if "x" in res:
-                w_str, h_str = res.split("x", 1)
-                if int(w_str) != layout.sheet_width or int(h_str) != layout.sheet_height:
-                    log.warning(
-                        "storyboard.dim_mismatch",
-                        key=key,
-                        got=res,
-                        want=f"{layout.sheet_width}x{layout.sheet_height}",
-                    )
-                    return "", key, False
-        except Exception:
-            # ffprobe khong doc duoc anh? Khong chan: giu sprite vi file ton
-            # tai va khac 0 byte; crop sai trong truong hop hiem hon mat preview.
-            pass
+        # Keep the dimension guard: missing keyframes / fps rounding can produce a
+        # sheet smaller than the layout, which misaligns every background-position.
+        # Read the JPEG SOF marker directly (no ffprobe subprocess on 1 CPU).
+        actual = await asyncio.to_thread(jpeg_dimensions, out_path)
+        if actual is not None and actual != (layout.sheet_width, layout.sheet_height):
+            log.warning(
+                'storyboard.dim_mismatch',
+                key=key,
+                got=f'{actual[0]}x{actual[1]}',
+                want=f'{layout.sheet_width}x{layout.sheet_height}',
+            )
+            return '', key, False
         ok = True
         return out_path, key, True
     except Exception as exc:  # noqa: BLE001

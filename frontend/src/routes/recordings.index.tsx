@@ -543,6 +543,8 @@ function Recordings() {
                         onMouseEnter={() => {
                           const qc = getGlobalQueryClient();
                           if (qc) {
+                            // Re-hovering must not refetch a fresh signed URL.
+                            if (qc.getQueryData(qk.playback(row.recording.id))) return;
                             void recordingsRepository
                               .playback(row.recording.id)
                               .then((pb) => {
@@ -663,6 +665,8 @@ function RecordingCard({
           onMouseEnter={() => {
             const qc = getGlobalQueryClient();
             if (qc) {
+              // Re-hovering must not refetch a fresh signed URL.
+              if (qc.getQueryData(qk.playback(r.id))) return;
               void recordingsRepository
                 .playback(r.id)
                 .then((pb) => {

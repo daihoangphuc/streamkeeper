@@ -95,24 +95,45 @@ function parseStoryboardVtt(text: string): StoryData | null {
 
 function storyCueForTime(cues: StoryCue[], t: number): StoryCue | null {
   if (cues.length === 0) return null;
-  for (const c of cues) {
-    if (t >= c.start && t < c.end) return c;
+  // Cues are chronological (parsed from VTT, non-overlapping): binary search
+  // for the last cue whose start <= t instead of scanning the whole array.
+  let lo = 0;
+  let hi = cues.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (cues[mid].start <= t) lo = mid + 1;
+    else hi = mid;
   }
+  const k = lo - 1; // last index with start <= t, or -1 if t precedes every cue
+
+  // Dang trong cue: cue cuoi bat dau truoc t la cue chua t (cac cue khong chen nhau).
+  if (k >= 0 && t < cues[k].end) return cues[k];
+
   // Ngoai bien: clamp ve cue GAN NHAT (thay vi luon cues[0]) -- vung gap giua
   // cac cue (lam tron) hoac t vuot duration deu hien tile ke nhat.
-  let best = cues[0];
-  let bestDist = Math.abs(t - cues[0].start);
-  for (const c of cues) {
-    const d = t < c.start ? c.start - t : t >= c.end ? t - c.end : 0;
-    if (d < bestDist) {
-      bestDist = d;
-      best = c;
-    }
-  }
-  return best;
+  const left = k >= 0 ? cues[k] : null;
+  const right = k + 1 < cues.length ? cues[k + 1] : null;
+  if (!left) return right; // t truoc cue dau tien
+  if (!right) return left; // t sau cue cuoi
+  const leftDist = t - left.end; // >= 0 vi khong chua (da loai o tren)
+  const rightDist = right.start - t; // > 0
+  // Hoa thi chon cue truoc de khop hanh vi first-wins cua vong lap cu.
+  return rightDist < leftDist ? right : left;
 }
 
-const hlsModulePromise = typeof window !== "undefined" ? import("hls.js") : null;
+// Lazily import hls.js only when an HLS source is actually attached. Doing this
+// at module scope downloaded the hls.js chunk even for plain MP4 recordings.
+// Memoized so concurrent/repeat calls share a single in-flight import.
+let hlsModulePromise: Promise<typeof import("hls.js")> | null = null;
+function getHlsModule(): Promise<typeof import("hls.js")> {
+  if (!hlsModulePromise) {
+    hlsModulePromise =
+      typeof window !== "undefined"
+        ? import("hls.js")
+        : Promise.reject(new Error("hls.js is browser-only"));
+  }
+  return hlsModulePromise;
+}
 
 /**
  * Trinh phat cho trang chi tiet ban ghi.
@@ -180,7 +201,11 @@ export function RecordingPlayer({
   const [hasStarted, setHasStarted] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
-  const [currentTime, setCurrentTime] = useState(0);
+  // Clock display is written imperatively to a <span> ref so the once-per-second
+  // timeupdate tick no longer re-renders the whole player. currentTimeRef keeps
+  // the same value for the only non-display consumer (the retry fallback).
+  const currentTimeRef = useRef(0);
+  const timeDisplayRef = useRef<HTMLSpanElement | null>(null);
   const [duration, setDuration] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [volume, setVolume] = useState(1);
@@ -196,7 +221,10 @@ export function RecordingPlayer({
     setPosterUrl(null);
     setHasStarted(false);
     setIsPlaying(false);
-    setCurrentTime(0);
+    currentTimeRef.current = 0;
+    // The clock is written imperatively (no React state); reset the DOM text
+    // too, otherwise a new recording briefly shows the previous one's time.
+    if (timeDisplayRef.current) timeDisplayRef.current.textContent = "0:00";
     retryPositionRef.current = null;
     recoveryPositionRef.current = null;
     failedSegmentEndRef.current = null;
@@ -382,7 +410,10 @@ export function RecordingPlayer({
     const onTimeUpdate = () => updateBufferBar();
     const onTimeDisplay = () => {
       const next = Math.floor(video.currentTime);
-      setCurrentTime((prev) => (prev === next ? prev : next));
+      if (next === currentTimeRef.current) return;
+      currentTimeRef.current = next;
+      // Update only the clock text node; no React state update / full re-render.
+      if (timeDisplayRef.current) timeDisplayRef.current.textContent = formatPlayerTime(next);
     };
     const onDurationChange = () => {
       if (!Number.isFinite(video.duration)) return;
@@ -460,7 +491,7 @@ export function RecordingPlayer({
     } else {
       void (async () => {
         try {
-          const mod = await hlsModulePromise!;
+          const mod = await getHlsModule();
           const Hls = mod.default;
           if (destroyed) return;
           if (!Hls.isSupported()) {
@@ -778,7 +809,7 @@ export function RecordingPlayer({
     } else if (retryPositionRef.current === null) {
       const video = videoRef.current;
       retryPositionRef.current =
-        video && Number.isFinite(video.currentTime) ? video.currentTime : currentTime;
+        video && Number.isFinite(video.currentTime) ? video.currentTime : currentTimeRef.current;
     }
     resumeAfterRecoveryRef.current = resume || resumeAfterRecoveryRef.current || isPlaying;
     setRetrying(true);
@@ -872,7 +903,7 @@ export function RecordingPlayer({
               )}
             </button>
             <span className="min-w-[5.5rem] font-mono text-xs tabular-nums">
-              {formatPlayerTime(currentTime)} / {formatPlayerTime(duration)}
+              <span ref={timeDisplayRef}>0:00</span> / {formatPlayerTime(duration)}
             </span>
             <div className="ml-auto flex items-center gap-2">
               <button

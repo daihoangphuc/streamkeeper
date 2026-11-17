@@ -21,6 +21,7 @@ from packages.core.logging import get_logger
 from packages.core.settings import Settings
 from packages.db.models import RecordingFile, RecordingSession, TelegramObject
 from packages.db.session import session_scope
+from packages.storage import cache_accounting
 from packages.storage.telegram import TelegramStorage
 from packages.storage.telegram_client import TelegramClient
 
@@ -29,10 +30,9 @@ log = get_logger(__name__)
 _prefetch_semaphore = asyncio.Semaphore(3)
 _evict_counter = 0
 _evict_lock = asyncio.Lock()
-# Throttle theo thời gian: mỗi lần chạy là MỘT lượt os.walk toàn bộ thư mục
-# cache (hàng nghìn file trên đĩa nhỏ). Cờ "mỗi 50 lần ghi" không đủ — trong
-# lúc xem/prefetch dồn dập 50 lần ghi tới chỉ sau vài giây. Không cho chạy
-# thường hơn 60 giây một lần; sẵn có counter 50 vẫn là điều kiện cần.
+# Cache byte accounting lives in a shared, thread-safe module so both the media
+# routes (writes/eviction) and storage.delete() (record deletion) update it.
+# A full os.walk is only done once per process to seed from existing files.
 _EVICTION_MIN_INTERVAL_SECONDS = 60.0
 _last_evict_at = 0.0
 _PREFETCH_TASKS: set[asyncio.Task] = set()
@@ -87,6 +87,8 @@ async def _finalize_cache_file(partial_path: str, target_path: str, store: Teleg
         # that is success, not a prefetch failure.
         if not await asyncio.to_thread(os.path.exists, target_path):
             raise
+    # Keep the running byte counter in sync before checking the budget.
+    await asyncio.to_thread(cache_accounting.register, target_path)
     await _evict_cache_if_needed(store.cache_dir, settings.telegram_cache_max_gb)
 
 
@@ -141,40 +143,43 @@ async def _session_still_recording(key: str) -> bool:
 
 
 def _evict_cache_sync(cache_dir: str, max_gb: float):
-    files = []
-    total_size = 0
-    for root, _, filenames in os.walk(cache_dir):
-        for name in filenames:
-            if name.endswith(".partial"):
-                continue
-            # Không bao giờ xóa file thumbnail hoặc manifest m3u8: dung lượng cực nhỏ nhưng tối quan trọng
-            # cho trải nghiệm duyệt web và phát video. Chỉ dọn dẹp các video segment (.ts).
-            if name.endswith((".jpg", ".jpeg", ".webp", ".png", ".m3u8")):
-                continue
-            path = os.path.join(root, name)
-            try:
-                stat = os.stat(path)
-                files.append((path, stat.st_atime, stat.st_size))
-                total_size += stat.st_size
-            except OSError:
-                pass
+    """Evict oldest segments when the running counter says we are over budget.
 
+    A full walk is only performed here (and only when over budget) to read
+    atime for LRU victim selection. The byte total itself comes from the
+    running counter, so the frequent "am I over budget?" check in
+    `_evict_cache_if_needed` costs zero filesystem I/O.
+    """
+    file_sizes, cache_bytes, ready, baseline_dir = cache_accounting.snapshot()
+    if not ready or baseline_dir != cache_dir:
+        cache_accounting.scan_baseline(cache_dir)
+        file_sizes, cache_bytes, _, _ = cache_accounting.snapshot()
     limit_bytes = max_gb * 1024 * 1024 * 1024
-    if total_size <= limit_bytes:
+    if cache_bytes <= limit_bytes:
         return
 
-    files.sort(key=lambda x: x[1])  # sort by atime (oldest first)
+    # Refresh atime from disk for the files we know about; drop vanished ones.
+    files = []
+    for path, size in list(file_sizes.items()):
+        try:
+            atime = os.stat(path).st_atime
+        except OSError:
+            cache_accounting.unregister(path)
+            continue
+        files.append((path, atime, size))
+
+    files.sort(key=lambda x: x[1])  # oldest accessed first
     target_size = limit_bytes * 0.8
 
     for path, atime, size in files:
-        if total_size <= target_size:
+        if cache_accounting.snapshot()[1] <= target_size:
             break
         try:
             os.remove(path)
-            total_size -= size
-            log.info("telegram.cache_eviction", path=path, size=size)
         except OSError:
-            pass
+            continue
+        cache_accounting.unregister(path)
+        log.info("telegram.cache_eviction", path=path, size=size)
 
 
 async def _evict_cache_if_needed(cache_dir: str, max_gb: float):
@@ -186,6 +191,13 @@ async def _evict_cache_if_needed(cache_dir: str, max_gb: float):
         if time.monotonic() - _last_evict_at < _EVICTION_MIN_INTERVAL_SECONDS:
             return
         _last_evict_at = time.monotonic()
+        # Seed once per cache dir (files left by a previous process are on disk
+        # but not yet in the counter), then use ONLY the counter for the check.
+        _, _, ready, baseline_dir = cache_accounting.snapshot()
+        if not ready or baseline_dir != cache_dir:
+            await asyncio.to_thread(cache_accounting.scan_baseline, cache_dir)
+        if cache_accounting.snapshot()[1] <= max_gb * 1024 * 1024 * 1024:
+            return  # common case: no full-tree walk at all
         await asyncio.to_thread(_evict_cache_sync, cache_dir, max_gb)
 
 
@@ -205,10 +217,22 @@ async def get_or_refresh_file_path(
     cached_exp = obj.file_path_expires_at
     if cached_exp is not None and cached_exp.tzinfo is None:
         cached_exp = cached_exp.replace(tzinfo=timezone.utc)
-    if not force_refresh and obj.file_path_cache and cached_exp and cached_exp > now:
-        # Rows cached before path normalization may hold a bot-api-relative
-        # path; map them onto the shared volume on the way out.
-        return _to_local_path(settings, obj.file_path_cache)
+    # Rows cached before path normalization may hold a bot-api-relative path;
+    # map them onto the shared volume before deciding whether the TTL matters.
+    cached_path = _to_local_path(settings, obj.file_path_cache) if obj.file_path_cache else ""
+    # An absolute path is a permanent file on the shared bot-api volume
+    # (TELEGRAM_LOCAL=true), not a short-lived remote download URL. Reuse it
+    # forever; the 2400s TTL is only meaningful for relative/remote paths.
+    # `startswith("/")` matters as well as os.path.isabs(): production runs
+    # Linux, but the same code is imported/tested on Windows where a POSIX
+    # path like /var/lib/telegram-bot-api/... is NOT os.path.isabs().
+    is_local_path = bool(cached_path) and (
+        os.path.isabs(cached_path) or cached_path.startswith("/")
+    )
+    if not force_refresh and cached_path and (
+        is_local_path or (cached_exp and cached_exp > now)
+    ):
+        return cached_path
 
     file_path = await client.get_file_path(obj.file_id)
     # Resolve onto the shared volume BEFORE caching: with TELEGRAM_LOCAL=true
@@ -988,6 +1012,7 @@ async def serve_media_telegram(
                     actual_size = await asyncio.to_thread(os.path.getsize, cache_path)
                     if actual_size != obj.size_bytes:
                         await asyncio.to_thread(os.remove, cache_path)
+                        await asyncio.to_thread(cache_accounting.unregister, cache_path)
                         raise RuntimeError(
                             f"incomplete segment ({actual_size}/{obj.size_bytes} bytes)"
                         )
@@ -1117,12 +1142,8 @@ async def serve_media_telegram(
                     f = None
                     if not write_failed:
                         await _finalize_cache_file(partial_path, cache_path, store, settings)
-                        # Dồn 100% băng thông cho segment đang xem: chỉ prefetch segment tiếp theo
-                        # SAU KHI segment này đã tải xong 100% vào cache và người xem đã bắt đầu xem mượt mà.
-                        if ext == ".ts":
-                            task = asyncio.create_task(_prefetch_next(key, settings.telegram_prefetch_segments, store, settings))
-                            _PREFETCH_TASKS.add(task)
-                            task.add_done_callback(_PREFETCH_TASKS.discard)
+                        # Không prefetch lại ở đây: look-ahead đã được xếp từ đầu generator,
+                        # chồng với lượt tải segment hiện tại (xem comment ở đầu generator).
             except asyncio.CancelledError:
                 # A seek commonly cancels the segment request that is no longer
                 # needed. Do not retain a partial file or open descriptor for it.

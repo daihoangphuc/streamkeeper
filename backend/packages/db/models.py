@@ -218,6 +218,10 @@ class RecordingSession(Base):
         # Hot lookups by owning worker: node detail active-session list and the
         # per-node finished count in apps/api/routers/nodes.py.
         Index("idx_recording_sessions_worker_id", "worker_id"),
+        # The SSE broadcaster orders by created_at DESC LIMIT 300 on every poll
+        # (thousands of times/day); keep it indexed so history growth cannot
+        # turn that hot query into a full scan + sort on a 1-CPU VPS.
+        Index("ix_recording_sessions_created_at", "created_at"),
     )
 
 

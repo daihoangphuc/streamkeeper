@@ -198,12 +198,8 @@ def test_make_storyboard_local_happy_path_uploads_existing_file(tmp_path, monkey
         captured["timeout"] = timeout
         open(cmd[-1], "wb").write(b"\xff\xd8fakejpg")  # SOI: file khong 0 byte
 
-    async def fake_probe(path, *, timeout=None):
-        # duration=100 -> interval 1.0, 100 tiles, 10 rows -> 1600x900.
-        return {"duration": 100.0, "resolution": "1600x900", "video_codec": "mjpeg", "audio_codec": None}
-
     monkeypatch.setattr(sb_worker, "run", fake_run)
-    monkeypatch.setattr(sb_worker, "ffprobe", fake_probe)
+    # Fake JPEG has no SOF marker -> jpeg_dimensions() returns None -> no guard block.
     storage = _FakeLocalStorage(str(playlist))
 
     out, k, ok = asyncio.run(sb_worker.make_storyboard(storage, "b", "b/index.m3u8", 100, _settings()))
@@ -225,11 +221,9 @@ def test_make_storyboard_dim_mismatch_degrades_quietly(tmp_path, monkeypatch):
     async def fake_run(cmd, *, timeout=None):
         open(cmd[-1], "wb").write(b"\xff\xd8fakejpg")
 
-    async def fake_probe(path, *, timeout=None):
-        return {"duration": 1.0, "resolution": "160x90", "video_codec": "mjpeg", "audio_codec": None}
-
+    # The sprite is smaller than the layout expects -> the guard must degrade.
     monkeypatch.setattr(sb_worker, "run", fake_run)
-    monkeypatch.setattr(sb_worker, "ffprobe", fake_probe)
+    monkeypatch.setattr(sb_worker, "jpeg_dimensions", lambda _p: (160, 90))
     out, k, ok = asyncio.run(
         sb_worker.make_storyboard(_FakeLocalStorage(str(playlist)), "b", "b/index.m3u8", 100, _settings())
     )

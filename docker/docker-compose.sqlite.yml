@@ -79,6 +79,9 @@ services:
       # --- Nhip cac vong lap nen -------------------------------------------
       DELETE_SWEEP_INTERVAL_SECONDS: ${DELETE_SWEEP_INTERVAL_SECONDS:-60}
       ORPHAN_SWEEP_INTERVAL_SECONDS: ${ORPHAN_SWEEP_INTERVAL_SECONDS:-600}
+      # Giu 10s: broadcaster la nguoi phat target.went_live/session.started,
+      # Tang len 20s lam tre thong bao live toi 10s. Tiet kiem CPU da dat duoc
+      # via gop 3 snapshot query thanh 1 transaction (xem events.py).
       SSE_IDLE_INTERVAL_SECONDS: ${SSE_IDLE_INTERVAL_SECONDS:-10}
       RECORDER_HEARTBEAT_INTERVAL_SECONDS: ${RECORDER_HEARTBEAT_INTERVAL_SECONDS:-30}
       POLLER_MAX_CONCURRENCY: ${POLLER_MAX_CONCURRENCY:-2}
@@ -145,7 +148,16 @@ services:
       # true = thu muc tam sk-export-* uu tien RAM disk /dev/shm (tmpfs) de giam
       # Disk I/O; tu fallback ve /tmp khi /dev/shm khong du cho (mặc định Docker
       # chỉ cấp 64MB) nên an toàn trên VPS 1GB.
-      EXPORT_TMP_PREFER_SHM: ${EXPORT_TMP_PREFER_SHM:-true}
+      # RAM disk (/dev/shm) lam thu muc export tieu thu RAM bang kich thuoc MP4.
+      # Tren VPS 1 GB, uu tien dia thuong de tranh canh tranh voi recorder/ffmpeg.
+      EXPORT_TMP_PREFER_SHM: ${EXPORT_TMP_PREFER_SHM:-false}
+      # Chi sinh sprite storyboard cho ban ghi dai (>=5 phut). Ban ghi ngan da co
+      # thumbnail tinh; bo mot lan ffmpeg quet toan bo VOD cho moi ban ghi ngan.
+      STORYBOARD_MIN_DURATION_SECONDS: ${STORYBOARD_MIN_DURATION_SECONDS:-300}
+      # Mac dinh TAT sprite storyboard: bo mot lan ffmpeg quet toan bo VOD + 1
+      # upload cho moi ban ghi tren VPS 1 CPU. VTT van roi ve thumbnail tinh.
+      # Dat true neu thuc su can hover-preview theo thoi gian.
+      STORYBOARD_ENABLED: ${STORYBOARD_ENABLED:-false}
       # Encoder cho nhanh re-encode fallback khi -c copy that bai.
       # auto = tu probe h264_nvenc/qsv/vaapi, thieu GPU thi dung libx264 veryfast.
       EXPORT_HWACCEL: ${EXPORT_HWACCEL:-auto}

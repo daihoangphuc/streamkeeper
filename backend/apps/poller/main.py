@@ -66,20 +66,31 @@ async def build_registry() -> AdapterRegistry:
     return AdapterRegistry.from_rows([(r[0], r[1]) for r in rows])
 
 
-async def _flush_checks(results: list[tuple[object, bool, str | None, str | None]]) -> None:
+async def _flush_checks(results: list[tuple]) -> None:
     """Ghi ket qua check cua CA CHU KY trong mot transaction duy nhat.
 
     Khi check thanh cong (du live hay offline), neu target truoc do bi loi tam
     thoi (status == 'error') thi tu dong hoi sinh (self-heal) ve 'active'.
     Dong thoi tu dong bo sung avatar_url va display_name neu adapter tra ve
     (dac biet giup cap nhat avatar cho cac target da ton tai tu truoc).
+
+    Each item is ``(id, is_live, avatar_url, display_name)`` or, preferably,
+    ``(id, is_live, avatar_url, display_name, previous_is_live)``. The 5th
+    element lets the caller pass the value it already loaded, removing one
+    SELECT per target per cycle (N+1). The 4-element form is still accepted
+    for backwards compatibility (e.g. existing tests) and falls back to a
+    single query.
     """
     if not results:
         return
     now = _now()
     async with session_scope() as session:
-        for tid, is_live, avatar_url, display_name in results:
-            before = (await session.execute(select(Target.is_live).where(Target.id == tid))).scalar_one_or_none()
+        for item in results:
+            tid, is_live, avatar_url, display_name = item[:4]
+            if len(item) > 4:
+                before = item[4]
+            else:
+                before = (await session.execute(select(Target.is_live).where(Target.id == tid))).scalar_one_or_none()
             values: dict[str, Any] = {
                 "is_live": is_live,
                 "last_checked_at": now,
@@ -184,24 +195,33 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
         # Neu mot worker (master hoac edge) bi killed ma khong bao cao finish, phien se bi ket
         # o 'claimed' hoac 'recording' khien poller tu choi ghi tiep du streamer van dang live.
         stale_cutoff = now - timedelta(seconds=60)
-        stale_res = await session.execute(
-            update(RecordingSession)
-            .where(
-                RecordingSession.status.in_(("claimed", "recording")),
-                or_(
-                    RecordingSession.heartbeat_at.is_(None),
-                    RecordingSession.heartbeat_at < stale_cutoff,
-                ),
+        stale_conds = [
+            RecordingSession.status.in_(("claimed", "recording")),
+            or_(
+                RecordingSession.heartbeat_at.is_(None),
+                RecordingSession.heartbeat_at < stale_cutoff,
+            ),
+        ]
+        # Skip the write entirely when nothing matches. With stable 1-3 targets
+        # this is 0 rows on every 60s cycle, but an UPDATE still opens a write
+        # transaction + WAL entry on SQLite (~2880 no-op writes/day avoided).
+        if (
+            await session.execute(
+                select(RecordingSession.id).where(*stale_conds).limit(1)
             )
-            .values(
-                status="failed",
-                phase="failed",
-                error_message="stale worker timeout: no heartbeat in 60s",
-                ended_at=now,
+        ).first() is not None:
+            stale_res = await session.execute(
+                update(RecordingSession)
+                .where(*stale_conds)
+                .values(
+                    status="failed",
+                    phase="failed",
+                    error_message="stale worker timeout: no heartbeat in 60s",
+                    ended_at=now,
+                )
             )
-        )
-        if stale_res.rowcount:
-            log.warning("poller.reaped_stale_sessions", count=stale_res.rowcount)
+            if stale_res.rowcount:
+                log.warning("poller.reaped_stale_sessions", count=stale_res.rowcount)
 
         # Tu dong giai phong phien 'finalizing' bi ket (khong co cap nhat tien do > 15 phut):
         # Do Telegram flood wait hoac worker bi kill giua chung, phien ket o 'finalizing'
@@ -210,39 +230,46 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
         # của finalize (retry tới 12h). Poller giật thành failed ở đây sẽ bắn
         # webhook RECORDING_FAILED sớm + resurrect state machine rối.
         finalizing_cutoff = now - timedelta(minutes=15)
-        stale_fin = await session.execute(
-            update(RecordingSession)
-            .where(
-                RecordingSession.status == "finalizing",
-                # NULL-safe: phase/error_message đều nullable; `NULL != x`
-                # trong SQL cho ra NULL (= FALSE ở WHERE) nên phải OR thêm
-                # IS NULL, nếu không reaper không bao giờ match session thường.
-                or_(
-                    RecordingSession.phase.is_(None),
-                    RecordingSession.phase != "retrying",
-                ),
-                or_(
-                    RecordingSession.error_message.is_(None),
-                    ~RecordingSession.error_message.ilike("%flood wait%"),
-                ),
-                or_(
-                    RecordingSession.ended_at.is_(None),
-                    RecordingSession.ended_at < finalizing_cutoff,
-                ),
-                or_(
-                    RecordingSession.progress_updated_at.is_(None),
-                    RecordingSession.progress_updated_at < finalizing_cutoff,
-                ),
+        finalizing_conds = [
+            RecordingSession.status == "finalizing",
+            # NULL-safe: phase/error_message đều nullable; `NULL != x`
+            # trong SQL cho ra NULL (= FALSE ở WHERE) nên phải OR thêm
+            # IS NULL, nếu không reaper không bao giờ match session thường.
+            or_(
+                RecordingSession.phase.is_(None),
+                RecordingSession.phase != "retrying",
+            ),
+            or_(
+                RecordingSession.error_message.is_(None),
+                ~RecordingSession.error_message.ilike("%flood wait%"),
+            ),
+            or_(
+                RecordingSession.ended_at.is_(None),
+                RecordingSession.ended_at < finalizing_cutoff,
+            ),
+            or_(
+                RecordingSession.progress_updated_at.is_(None),
+                RecordingSession.progress_updated_at < finalizing_cutoff,
+            ),
+        ]
+        # Same no-op-write guard as the stale reaper above.
+        if (
+            await session.execute(
+                select(RecordingSession.id).where(*finalizing_conds).limit(1)
             )
-            .values(
-                status="failed",
-                phase="failed",
-                error_message="stale finalizing timeout (>15m): freed for active live streams",
-                ended_at=now,
+        ).first() is not None:
+            stale_fin = await session.execute(
+                update(RecordingSession)
+                .where(*finalizing_conds)
+                .values(
+                    status="failed",
+                    phase="failed",
+                    error_message="stale finalizing timeout (>15m): freed for active live streams",
+                    ended_at=now,
+                )
             )
-        )
-        if stale_fin.rowcount:
-            log.warning("poller.reaped_stale_finalizing_sessions", count=stale_fin.rowcount)
+            if stale_fin.rowcount:
+                log.warning("poller.reaped_stale_finalizing_sessions", count=stale_fin.rowcount)
 
         active_ids = set(
             (
@@ -255,7 +282,7 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
         )
 
     sem = asyncio.Semaphore(settings.poller_max_concurrency)
-    checks: list[tuple[object, bool, str | None, str | None]] = []
+    checks: list[tuple] = []
     to_open: list[tuple[object, str | None]] = []
 
     async def handle(target: Target) -> None:
@@ -286,7 +313,9 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
             live_checks_total.labels(
                 platform=platform_code, result="live" if status.is_live else "offline"
             ).inc()
-            checks.append((target.id, status.is_live, status.avatar_url, status.display_name))
+            # Pass the is_live value already loaded on `target` so _flush_checks
+            # does not re-query it for every target (N+1 removed).
+            checks.append((target.id, status.is_live, status.avatar_url, status.display_name, target.is_live))
             # Chi tu dong mo recording session khi target dang "active" hoac "error"
             # (vi sau chu ky nay target "error" da check thanh cong se duoc tu phuc hoi ve "active").
             # Neu target dang "paused" (nguoi dung tam dung), he thong van theo doi

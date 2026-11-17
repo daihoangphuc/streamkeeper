@@ -410,12 +410,11 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
                 probe_target = None
 
             if probe_target is not None:
-                thumb, thumb_key, thumb_type, thumb_ok = await make_thumbnail(
-                    sdir, base, probe_target, settings
-                )
-                probe = await ffprobe(
-                    probe_target,
-                    timeout=float(getattr(settings, "ffprobe_timeout_seconds", 60.0)),
+                # make_thumbnail already decodes the first frame of this segment.
+                # Parse duration/codecs/resolution from that same ffmpeg run
+                # instead of launching a second ffprobe on the same file.
+                thumb, thumb_key, thumb_type, thumb_ok, probe = await make_thumbnail(
+                    sdir, base, probe_target, settings, with_metadata=True
                 )
             else:
                 # Khong con segment nao tren dia (moi thu da luu tru xong).

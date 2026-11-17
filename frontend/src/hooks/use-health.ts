@@ -1,17 +1,16 @@
 /**
- * Client-side polling for the three public Health endpoints.
+ * Client-side polling for the public /healthz endpoint used by the API chip.
  * All requests go through `@/lib/api-client` — no direct fetch anywhere.
+ *
+ * Previously this polled /healthz, /readyz and /metrics every 30s, but the
+ * health chip only ever displayed `healthz.latencyMs`. Generating /metrics
+ * (Prometheus text) cost server CPU and the result was discarded, so the
+ * readyz/metrics probes were removed from this path.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { describeApiError, isApiBaseUrlConfigured } from "@/lib/api-client";
-import {
-  fetchHealthz,
-  fetchMetrics,
-  fetchReadyz,
-  type MetricsResult,
-  type ProbeResult,
-} from "@/lib/health-api";
+import { fetchHealthz, type ProbeResult } from "@/lib/health-api";
 
 export type HealthErrorInfo = {
   title: string;
@@ -22,11 +21,8 @@ export type HealthErrorInfo = {
 export type HealthState = {
   status: "idle" | "loading" | "ok" | "degraded" | "error";
   healthz?: ProbeResult;
-  readyz?: ProbeResult;
-  metrics?: MetricsResult;
   error?: HealthErrorInfo;
-  /** Which probe produced the error, when only one failed. */
-  failedProbe?: "healthz" | "readyz" | "metrics";
+  failedProbe?: "healthz";
   checkedAt?: number;
   configured: boolean;
 };
@@ -65,38 +61,22 @@ export function useHealth(pollMs: number = DEFAULT_POLL_MS) {
 
     setState((prev) => ({ ...prev, status: "loading" }));
 
-    const [healthz, readyz, metrics] = await Promise.allSettled([
-      fetchHealthz(controller.signal),
-      fetchReadyz(controller.signal),
-      fetchMetrics(controller.signal),
-    ]);
+    const [healthz] = await Promise.allSettled([fetchHealthz(controller.signal)]);
 
     if (controller.signal.aborted) return;
 
-    const firstRejection = [healthz, readyz, metrics].find(
-      (r): r is PromiseRejectedResult => r.status === "rejected",
-    );
-    const failedName =
-      healthz.status === "rejected"
-        ? ("healthz" as const)
-        : readyz.status === "rejected"
-          ? ("readyz" as const)
-          : metrics.status === "rejected"
-            ? ("metrics" as const)
-            : undefined;
+    const rejected = healthz.status === "rejected" ? healthz : undefined;
 
     setState({
       configured: true,
       checkedAt: Date.now(),
       healthz: healthz.status === "fulfilled" ? healthz.value : undefined,
-      readyz: readyz.status === "fulfilled" ? readyz.value : undefined,
-      metrics: metrics.status === "fulfilled" ? metrics.value : undefined,
-      failedProbe: failedName,
-      error: firstRejection ? describeApiError(firstRejection.reason) : undefined,
-      status: healthz.status === "rejected" ? "error" : firstRejection ? "degraded" : "ok",
+      failedProbe: rejected ? "healthz" : undefined,
+      error: rejected ? describeApiError(rejected.reason) : undefined,
+      status: rejected ? "error" : "ok",
     });
 
-    if (healthz.status === "rejected") {
+    if (rejected) {
       failures.current += 1;
       if (failures.current >= MAX_FAILURES) setSuspended(true);
     } else {

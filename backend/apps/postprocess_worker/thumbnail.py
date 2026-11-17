@@ -7,14 +7,45 @@ thumbnail, video goc va toan bo luong upload khong bi anh huong.
 from __future__ import annotations
 
 import os
+import re
 
-from apps.postprocess_worker.media import run
+from apps.postprocess_worker.media import run, run_capture
 from packages.core.logging import get_logger
 
 log = get_logger("postprocess")
 
 _THUMB_MIME = {"webp": "image/webp", "jpg": "image/jpeg"}
 _THUMB_FILTER_ARGS = ["-vf", "scale=w='min(640,iw)':h=-2"]
+
+# ffmpeg luôn in thông tin stream (duration / codec / WxH) ra stderr dù chỉ trích
+# 1 frame. Ta tận dụng chính lần chạy đó thay vì gọi thêm một ffprobe subprocess.
+# Ví dụ: "Duration: 00:00:42.10" / "Stream #0:0: Video: h264 (...), 1920x1080"
+_STREAM_VIDEO_RE = re.compile(
+    r"Stream #\d+:\d+[^\n]*?Video:\s*([A-Za-z0-9_.-]+)[^\n]*?,\s*(\d{2,5})x(\d{2,5})"
+)
+_STREAM_AUDIO_RE = re.compile(r"Stream #\d+:\d+[^\n]*?Audio:\s*([A-Za-z0-9_.-]+)")
+_DURATION_RE = re.compile(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)")
+
+
+def source_probe_from_ffmpeg_log(log: str) -> dict:
+    """Extract duration/resolution/codecs from ffmpeg's own stderr banner.
+
+    Returns the same keys as ``media.ffprobe`` so callers can drop a redundant
+    probe. Missing values are ``None``/0; the caller already tolerates that.
+    """
+    video = _STREAM_VIDEO_RE.search(log)
+    audio = _STREAM_AUDIO_RE.search(log)
+    duration = _DURATION_RE.search(log)
+    seconds = 0.0
+    if duration:
+        h, m, s = duration.groups()
+        seconds = int(h) * 3600 + int(m) * 60 + float(s)
+    return {
+        "duration": seconds,
+        "resolution": f"{video.group(2)}x{video.group(3)}" if video else None,
+        "video_codec": video.group(1) if video else None,
+        "audio_codec": audio.group(1) if audio else None,
+    }
 
 
 def thumb_encode_args(fmt: str, settings) -> list[str]:
@@ -39,40 +70,55 @@ def thumb_encode_args(fmt: str, settings) -> list[str]:
 
 
 async def make_thumbnail(
-    sdir: str, base: str, source: str, settings, seek: float | None = None
-) -> tuple[str, str, str, bool]:
-    """Render one thumbnail and return ``(path, storage_key, content_type, ok)``.
+    sdir: str,
+    base: str,
+    source: str,
+    settings,
+    seek: float | None = None,
+    *,
+    with_metadata: bool = False,
+):
+    """Render one thumbnail; optionally return source metadata as a 5th value.
 
-    Falls back to JPG when the WebP encoder is unavailable or fails, so a build
-    of ffmpeg without libwebp degrades to the old behaviour instead of shipping
-    recordings with no thumbnail at all.
+    With ``with_metadata=True`` the ffmpeg stderr banner is parsed for
+    duration/resolution/codecs, so finalize can skip a separate ffprobe of the
+    very same segment. Default 4-tuple return keeps all existing callers/tests
+    unchanged. Falls back to JPG when the WebP encoder is unavailable.
     """
     order = [settings.thumbnail_format]
     if settings.thumbnail_format != "jpg":
         order.append("jpg")
     seek_args = ["-ss", str(seek)] if seek is not None else []
     timeout = float(getattr(settings, "ffmpeg_thumbnail_timeout_seconds", 120.0))
+    runner = run_capture if with_metadata else run
+    last_log = ""
     for fmt in order:
         path = os.path.join(sdir, f"thumb.{fmt}")
         try:
-            await run(
+            output = await runner(
                 ["ffmpeg", "-y", *seek_args, "-i", source, *thumb_encode_args(fmt, settings), path],
                 timeout=timeout,
             )
+            if output:
+                last_log = output
         except Exception as exc:  # noqa: BLE001
             log.warning("thumbnail.failed", fmt=fmt, err=str(exc))
             continue
         if os.path.exists(path) and os.path.getsize(path) > 0:
             if fmt != settings.thumbnail_format:
                 log.warning("thumbnail.fallback_used", fmt=fmt, wanted=settings.thumbnail_format)
-            return path, f"{base}/thumb.{fmt}", _THUMB_MIME[fmt], True
+            result = (path, f"{base}/thumb.{fmt}", _THUMB_MIME[fmt], True)
+            return (*result, source_probe_from_ffmpeg_log(last_log)) if with_metadata else result
         log.warning("thumbnail.empty_output", fmt=fmt)
     # Khong tao duoc thumbnail nao: van tra ve key mac dinh nhung ok=False, ban
     # ghi se co thumbnail_key=None (UI da xu ly truong hop nay tu truoc).
     fmt = settings.thumbnail_format
-    return (
+    result = (
         os.path.join(sdir, f"thumb.{fmt}"),
         f"{base}/thumb.{fmt}",
         _THUMB_MIME[fmt],
         False,
     )
+    if with_metadata:
+        return (*result, source_probe_from_ffmpeg_log(last_log))
+    return result

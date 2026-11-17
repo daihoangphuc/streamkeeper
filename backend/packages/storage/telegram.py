@@ -14,6 +14,7 @@ from packages.core.settings import Settings
 from packages.db.models import TelegramObject
 from packages.db.session import session_scope
 from packages.media_errors import SubprocessFailedError, SubprocessTimeoutError
+from packages.storage import cache_accounting
 from packages.storage.base import UploadResult
 from packages.storage.signing import SignedUrlMixin
 from packages.storage.telegram_client import TelegramClient
@@ -426,6 +427,7 @@ class TelegramStorage(SignedUrlMixin):
             if os.path.exists(cache_path):
                 try:
                     await asyncio.to_thread(os.remove, cache_path)
+                    await asyncio.to_thread(cache_accounting.unregister, cache_path)
                 except Exception as exc:  # noqa: BLE001 - archive deletion remains best-effort
                     log.warning(
                         "telegram.cache_delete_failed",
@@ -469,6 +471,7 @@ class TelegramStorage(SignedUrlMixin):
                     if os.path.exists(c_path):
                         try:
                             await asyncio.to_thread(os.remove, c_path)
+                            await asyncio.to_thread(cache_accounting.unregister, c_path)
                         except Exception as exc:  # noqa: BLE001 - continue deleting archive objects
                             log.warning(
                                 "telegram.cache_delete_failed",

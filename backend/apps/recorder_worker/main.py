@@ -36,6 +36,56 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+# --- Idle-loop cost reduction (single-user / 1-CPU VPS) -----------------------
+# The claim loop used to wake every 2s and, on EVERY pass, ran a COUNT(WorkerNode)
+# (always 0 on deployments without edge nodes) plus a synchronous statvfs on the
+# shared event loop. On an idle day that is ~86k SELECTs and ~43k disk syscalls.
+# Cache both briefly (disk/node availability changes on a scale of minutes, not
+# seconds) and move the disk syscall off the event loop.
+_EDGE_COUNT_TTL_SECONDS = 30.0
+_DISK_FREE_TTL_SECONDS = 30.0
+_CLAIM_IDLE_SLEEP_SECONDS = 8.0   # idle only; keep 2s while sessions are running
+_edge_count_cache: tuple[float, int] | None = None
+_disk_free_cache: tuple[float, float] | None = None
+
+
+async def _online_edge_nodes_count(session) -> int:
+    """Schedulable edge-node count, cached briefly to avoid a query per poll."""
+    global _edge_count_cache
+    now_mono = time.monotonic()
+    if (
+        _edge_count_cache is not None
+        and now_mono - _edge_count_cache[0] < _EDGE_COUNT_TTL_SECONDS
+    ):
+        return _edge_count_cache[1]
+    edge_cutoff = _now() - timedelta(seconds=35)
+    count = (
+        await session.execute(
+            select(func.count(WorkerNode.id)).where(
+                WorkerNode.status == "online",
+                WorkerNode.last_heartbeat_at >= edge_cutoff,
+                WorkerNode.active_slots < WorkerNode.max_slots,
+            )
+        )
+    ).scalar_one_or_none() or 0
+    _edge_count_cache = (now_mono, int(count))
+    return _edge_count_cache[1]
+
+
+async def _free_disk_gb_cached(path: str) -> float:
+    """statvfs in a worker thread, cached briefly (free space changes slowly)."""
+    global _disk_free_cache
+    now_mono = time.monotonic()
+    if (
+        _disk_free_cache is not None
+        and now_mono - _disk_free_cache[0] < _DISK_FREE_TTL_SECONDS
+    ):
+        return _disk_free_cache[1]
+    free = await asyncio.to_thread(supervisor.free_disk_gb, path)
+    _disk_free_cache = (now_mono, free)
+    return free
+
+
 def _pick_proxy(settings) -> str | None:
     """Pick one proxy from the configured comma-separated pool (if any). The
     recorder shells out to ffmpeg, so it must apply the proxy itself -- the
@@ -69,17 +119,10 @@ async def claim_session(session) -> uuid.UUID | None:
     """
     now = _now()
 
-    # Check if there are active online edge worker nodes with free slots
-    edge_cutoff = now - timedelta(seconds=35)
-    edge_nodes_count = (
-        await session.execute(
-            select(func.count(WorkerNode.id)).where(
-                WorkerNode.status == "online",
-                WorkerNode.last_heartbeat_at >= edge_cutoff,
-                WorkerNode.active_slots < WorkerNode.max_slots,
-            )
-        )
-    ).scalar_one_or_none() or 0
+    # Check if there are active online edge worker nodes with free slots.
+    # Cached: this count is 0 on single-node deployments and used to cost one
+    # SELECT on every 2s claim-loop pass (~43k queries/day while idle).
+    edge_nodes_count = await _online_edge_nodes_count(session)
 
     # If edge workers are available, grant a 45-second grace window to let Edge Nodes claim all jobs first.
     # Edge nodes poll every 1.5s and take 4-6s to resolve streams. 45s ensures Edge Nodes absorb all live targets
@@ -898,8 +941,12 @@ async def recover_orphans(settings, running_session_ids: set[uuid.UUID] | None =
 
 
 async def run() -> None:
+    global _edge_count_cache, _disk_free_cache
     configure_logging()
     settings = get_settings()
+    # Fresh caches on every worker start (also keeps in-process tests isolated).
+    _edge_count_cache = None
+    _disk_free_cache = None
     registry = await build_registry()
     await recover_orphans(settings)
     log.info("recorder.start", worker_id=WORKER_ID, platforms=registry.codes())
@@ -927,16 +974,19 @@ async def run() -> None:
             for done_task in [t for t in running if t.done()]:
                 running.pop(done_task, None)
             low_disk = (
-                supervisor.free_disk_gb(settings.recorder_local_scratch_dir)
+                await _free_disk_gb_cached(settings.recorder_local_scratch_dir)
                 < settings.recorder_min_free_disk_gb
             )
+            idle = not running
             if len(running) >= settings.recorder_max_concurrent_sessions or low_disk:
-                await asyncio.sleep(2)
+                # Idle (no active recordings) is the common state on a single-user
+                # box: poll slowly instead of hammering SQLite/disk 43k times/day.
+                await asyncio.sleep(_CLAIM_IDLE_SLEEP_SECONDS if idle else 2)
                 continue
             async with session_scope() as session:
                 session_id = await claim_session(session)
             if session_id is None:
-                await asyncio.sleep(2)
+                await asyncio.sleep(_CLAIM_IDLE_SLEEP_SECONDS if idle else 2)
                 continue
             task = asyncio.create_task(run_session(registry, settings, session_id))
             running[task] = session_id

@@ -2,10 +2,10 @@
  * Real backend health surfaces, replacing the previously hardcoded
  * "124.6 GB of 200 GB · healthy" widget and the fake "api · 24ms" chip.
  *
- * Data comes exclusively from the three public Health routes (doc §5) through
- * `@/lib/api-client`. The documentation marks their response shapes as
+ * Data comes exclusively from the public /healthz route (doc §5) through
+ * `@/lib/api-client`. The documentation marks its response shape as
  * "⚠️ CẦN XÁC NHẬN", so nothing here interprets body fields — we only show what
- * the transport proves: reachability, HTTP status, latency, metric volume.
+ * the transport proves: reachability, HTTP status and round-trip latency.
  */
 
 import { AlertTriangle, Loader2 } from "lucide-react";
