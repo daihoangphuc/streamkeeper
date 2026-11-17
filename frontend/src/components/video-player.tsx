@@ -276,6 +276,7 @@ export function RecordingPlayer({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let hls: any = null;
     let fatalRetryTimer: number | null = null;
+    let watchdogTimer: number | null = null;
 
     const isHls = source.format === "hls" || source.url.includes(".m3u8");
     let seekStartedAt: number | null = null;
@@ -502,8 +503,11 @@ export function RecordingPlayer({
             // thong cho frame phat NGAY, sau do no ra toi da 24s khi on dinh.
             // Khong tai o at 2-5 phut buffer lam nghen bang thong va gay lag
             // khi mo/tua nhu ban cu.
-            maxBufferLength: 12,
-            maxMaxBufferLength: 24,
+            // Mot segment HLS o day ~20s. Dat buffer target >= 1.5 segment de
+            // hls.js luon load it nhat mot fragment va khong bao gio nghi that
+            // buffer khi dang seek (maxBufferLength=12 < 20s lam no tin la du).
+            maxBufferLength: 30,
+            maxMaxBufferLength: 60,
             maxBufferSize: 60 * 1000 * 1000, // 60MB RAM ceiling
             startFragPrefetch: true,
             // Khong tai rendition 1080p khi khung player chi 480px: tiet kiem
@@ -514,8 +518,11 @@ export function RecordingPlayer({
             abrEwmaDefaultEstimate: 5_000_000,
             // Bo qua khoang trong nho <= 0.5s giua cac segment, khong bi dung "Dang dem video..."
             maxBufferHole: 0.5,
-            // Giam do tre tim fragment khi tua video (tua nhanh, khong bi do)
-            maxFragLookUpTolerance: 0.1,
+            // Dung tolerance mac dinh (0.25). Giam xuong 0.1 khien hls.js KHONG
+            // tim thay fragment chua vi tri seek (segment ~20s, EXTINF lech)
+            // -> khong gui request nao ma kẹt o NETWORK_LOADING (buffered chi
+            // con [0, 12s] trong khi currentTime da o 1419s).
+            maxFragLookUpTolerance: 0.25,
           });
 
           // Tu phuc hoi loi mang va media de video khong bi ngat dot ngot
@@ -605,6 +612,28 @@ export function RecordingPlayer({
           });
           hls.loadSource(source.url);
           hls.attachMedia(video);
+
+          // Watchdog: hls.js doi khi kẹt o NETWORK_LOADING sau mot lan seek ma
+          // khong gui request nao (buffered con o dau, currentTime da nhay xa).
+          // Nếu readyState < 2 (khong co frame) trong >4s va dang play, force
+          // startLoad tai vi tri hien tai de nap lai fragment đúng.
+          let stallSince = 0;
+          watchdogTimer = window.setInterval(() => {
+            if (destroyed || video.paused || video.ended || video.readyState >= 2) {
+              stallSince = 0;
+              return;
+            }
+            const now = performance.now();
+            if (!stallSince) stallSince = now;
+            if (now - stallSince >= 4000) {
+              stallSince = 0;
+              try {
+                hls.startLoad(video.currentTime);
+              } catch {
+                /* hls dang destroyed / chua san sang: bo qua */
+              }
+            }
+          }, 1000);
         } catch {
           if (!destroyed) setError("Khong nap duoc hls.js (chay `npm install` sau khi cap nhat).");
         }
@@ -614,6 +643,7 @@ export function RecordingPlayer({
     return () => {
       destroyed = true;
       if (fatalRetryTimer) window.clearTimeout(fatalRetryTimer);
+      if (watchdogTimer !== null) window.clearInterval(watchdogTimer);
       if (seekHintTimer) window.clearTimeout(seekHintTimer);
       video.removeEventListener("waiting", onWaiting);
       video.removeEventListener("seeking", onSeeking);
