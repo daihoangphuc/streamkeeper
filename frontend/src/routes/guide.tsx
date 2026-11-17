@@ -251,7 +251,7 @@ function GuidePage() {
     <>
       <Topbar title={t.topbarTitle} subtitle={t.topbarSubtitle} />
 
-      <div className="space-y-6 p-4 sm:p-6 max-w-7xl mx-auto">
+      <div className="page-container mx-auto w-full max-w-7xl">
         {/* Banner Tổng quan */}
         <section className="panel grid-lines relative overflow-hidden p-4 sm:p-8 rounded-xl">
           <div className="absolute inset-0 bg-gradient-to-br from-primary/10 via-transparent to-accent/10" />

@@ -244,17 +244,13 @@ export function Topbar({
       <div className="flex min-w-0 flex-1 items-center gap-3">
         <MobileNav />
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-lg font-semibold leading-tight tracking-tight sm:text-xl">
-            {title}
-          </h1>
-          {subtitle && (
-            <p className="mt-0.5 truncate text-[11px] text-muted-foreground sm:text-xs">
-              {subtitle}
-            </p>
-          )}
+          <h1 className="page-header-title truncate">{title}</h1>
+          {subtitle && <p className="page-header-subtitle truncate">{subtitle}</p>}
         </div>
       </div>
-      <div className="flex w-full shrink-0 items-center justify-end gap-1.5 pt-0.5 sm:gap-2 lg:w-auto lg:pt-0">
+      {/* Hàng action được phép xuống dòng trên mobile: trang detail có 3 nút hành
+          động + 2 nút Lang/Theme nên dễ vượt quá 100% chiều rộng. */}
+      <div className="flex w-full min-w-0 shrink-0 flex-wrap items-center justify-end gap-1.5 pt-0.5 sm:gap-2 lg:w-auto lg:flex-nowrap lg:pt-0">
         <LangToggle />
         <ThemeToggle />
         {actions}

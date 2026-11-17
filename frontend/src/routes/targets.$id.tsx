@@ -94,7 +94,7 @@ function TargetDetail() {
     return (
       <>
         <Topbar title={tr("page.target.title")} subtitle={tr("page.target.loading")} />
-        <div className="space-y-4 p-6">
+        <div className="page-container">
           <div className="panel h-32 animate-pulse bg-surface-2/40" />
           <div className="panel h-64 animate-pulse bg-surface-2/40" />
         </div>
@@ -106,7 +106,7 @@ function TargetDetail() {
     return (
       <>
         <Topbar title={tr("page.target.title")} subtitle={tr("target.infoSubtitle")} />
-        <div className="p-6">
+        <div className="page-container">
           <div className="panel">
             <LoadError error={targetState.error} onRetry={targetState.refetch} />
           </div>
@@ -131,12 +131,17 @@ function TargetDetail() {
         title={`@${target.username}`}
         subtitle={`${target.platform} · ${target.id}`}
         actions={
-          <div className="flex items-center gap-2">
+          // Trên mobile chỉ hiện icon (có aria-label/title), từ sm hiện cả nhãn —
+          // giữ topbar gọn, tránh phải xuống dòng nhiều lần.
+          <div className="flex items-center gap-1.5 sm:gap-2">
             <Button
               size="sm"
               variant="ghost"
               onClick={() => run("toggle")}
               disabled={busy !== null}
+              aria-label={target.status === "paused" ? tr("common.resume") : tr("common.pause")}
+              title={target.status === "paused" ? tr("common.resume") : tr("common.pause")}
+              className="touch-44"
             >
               {busy === "toggle" ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -145,41 +150,49 @@ function TargetDetail() {
               ) : (
                 <Pause className="h-3.5 w-3.5" />
               )}
-              {target.status === "paused" ? tr("common.resume") : tr("common.pause")}
+              <span className="hidden sm:inline">
+                {target.status === "paused" ? tr("common.resume") : tr("common.pause")}
+              </span>
             </Button>
-            {/* POST /targets/{id}/stop is the only documented live action.
+            {/* POST to the stop endpoint is the only documented live action.
                 There is no "force check" endpoint, so that button was removed. */}
             <Button
               size="sm"
               variant="outline"
               onClick={() => run("stop")}
               disabled={busy !== null || !liveSession}
+              aria-label={tr("common.stop")}
+              title={tr("common.stop")}
+              className="touch-44"
             >
               {busy === "stop" ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
                 <Square className="h-3.5 w-3.5" />
               )}
-              {tr("common.stop")}
+              <span className="hidden sm:inline">{tr("common.stop")}</span>
             </Button>
             <Button
               size="sm"
               variant="ghost"
               onClick={() => setConfirmOpen(true)}
               disabled={busy !== null}
+              aria-label={tr("common.delete")}
+              title={tr("common.delete")}
+              className="touch-44"
             >
               {busy === "delete" ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
                 <Trash2 className="h-3.5 w-3.5" />
               )}
-              {tr("common.delete")}
+              <span className="hidden sm:inline">{tr("common.delete")}</span>
             </Button>
           </div>
         }
       />
 
-      <div className="space-y-6 p-6">
+      <div className="page-container">
         <Link
           to="/targets"
           className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"

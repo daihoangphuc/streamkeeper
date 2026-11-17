@@ -172,20 +172,37 @@ function UsersRoute() {
             : `${total} ${lang === "vi" ? "người dùng" : "users"} · ${lang === "vi" ? `Trang ${page}/${totalPages}` : `Page ${page}/${totalPages}`}`
         }
         actions={
-          <div className="flex items-center gap-2">
-            <Button size="sm" variant="outline" onClick={() => refetch()} disabled={isFetching}>
-              <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} />
-              {lang === "vi" ? "Làm mới" : "Refresh"}
+          // Mobile: icon-only + aria-label để topbar không xuống dòng.
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => refetch()}
+              disabled={isFetching}
+              aria-label={lang === "vi" ? "Làm mới" : "Refresh"}
+              title={lang === "vi" ? "Làm mới" : "Refresh"}
+              className="touch-44"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} />
+              <span className="hidden sm:inline">{lang === "vi" ? "Làm mới" : "Refresh"}</span>
             </Button>
-            <Button size="sm" onClick={() => setIsAddOpen(true)}>
-              <UserPlus className="mr-1.5 h-3.5 w-3.5" />
-              {lang === "vi" ? "Thêm người dùng" : "Add User"}
+            <Button
+              size="sm"
+              onClick={() => setIsAddOpen(true)}
+              aria-label={lang === "vi" ? "Thêm người dùng" : "Add User"}
+              title={lang === "vi" ? "Thêm người dùng" : "Add User"}
+              className="touch-44"
+            >
+              <UserPlus className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">
+                {lang === "vi" ? "Thêm người dùng" : "Add User"}
+              </span>
             </Button>
           </div>
         }
       />
 
-      <div className="space-y-6 p-4 sm:p-6">
+      <div className="page-container">
         {/* Filter / Search bar */}
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-1 items-center gap-2">
@@ -243,7 +260,7 @@ function UsersRoute() {
                 : "No users found matching criteria."}
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="scroll-x">
               <table className="w-full text-left text-sm">
                 <thead>
                   <tr className="border-b border-border bg-muted/30 text-xs font-semibold uppercase text-muted-foreground">

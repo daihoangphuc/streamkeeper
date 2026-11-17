@@ -218,7 +218,7 @@ function NodesRoute() {
         }
       />
 
-      <div className="space-y-6 p-4 sm:p-6">
+      <div className="page-container">
         {/* Metrics Fleet Overview */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <KpiCard
@@ -291,12 +291,14 @@ function NodesRoute() {
                   className="flex flex-col justify-between rounded-xl border border-border bg-surface p-5 shadow-sm transition-all hover:border-primary/40"
                 >
                   <div>
-                    <div className="flex items-start justify-between">
-                      <div>
+                    {/* Mobile: tiêu đề và nhóm nút hành động xếp dọc; từ sm mới nằm ngang.
+                        Nhóm nút được phép xuống dòng để không tràn khỏi card. */}
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                      <div className="min-w-0">
                         <div className="flex items-center gap-2">
                           <button
                             onClick={() => setSelectedDetailNode(node)}
-                            className="font-semibold text-foreground hover:text-primary transition-colors text-left"
+                            className="touch-expand rounded text-left font-semibold text-foreground transition-colors hover:text-primary"
                             title={lang === "vi" ? "Xem full cấu hình" : "View full configuration"}
                           >
                             {node.node_name}
@@ -425,7 +427,7 @@ function NodesRoute() {
                         )}
                       </div>
 
-                      <div className="flex items-center gap-1">
+                      <div className="flex flex-wrap items-center gap-1 sm:justify-end">
                         <button
                           onClick={() => setSelectedDetailNode(node)}
                           title={
@@ -433,7 +435,10 @@ function NodesRoute() {
                               ? "Xem full cấu hình & chi tiết node"
                               : "View full node configuration"
                           }
-                          className="rounded p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+                          aria-label={
+                            lang === "vi" ? "Xem chi tiết node" : "View node configuration"
+                          }
+                          className="touch-44 grid h-8 w-8 place-items-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground sm:h-auto sm:w-auto sm:p-1.5"
                         >
                           <SlidersHorizontal className="h-4 w-4" />
                         </button>
@@ -443,7 +448,8 @@ function NodesRoute() {
                               updateNodeMutation.mutate({ id: node.id, status: "paused" })
                             }
                             title={lang === "vi" ? "Tạm dừng nhận job" : "Pause job claiming"}
-                            className="rounded p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                            aria-label={lang === "vi" ? "Tạm dừng node" : "Pause node"}
+                            className="touch-44 grid h-8 w-8 place-items-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground sm:h-auto sm:w-auto sm:p-1.5"
                           >
                             <PauseCircle className="h-4 w-4" />
                           </button>
@@ -453,14 +459,17 @@ function NodesRoute() {
                               updateNodeMutation.mutate({ id: node.id, status: "online" })
                             }
                             title={lang === "vi" ? "Kích hoạt lại" : "Resume"}
-                            className="rounded p-1.5 text-emerald-500 hover:bg-emerald-500/10"
+                            aria-label={lang === "vi" ? "Kích hoạt node" : "Resume node"}
+                            className="touch-44 grid h-8 w-8 place-items-center rounded text-emerald-500 transition-colors hover:bg-emerald-500/10 sm:h-auto sm:w-auto sm:p-1.5"
                           >
                             <PlayCircle className="h-4 w-4" />
                           </button>
                         )}
                         <button
                           onClick={() => setNodeToDelete(node)}
-                          className="rounded p-1.5 text-muted-foreground hover:bg-rose-500/10 hover:text-rose-500"
+                          aria-label={lang === "vi" ? "Xoá node" : "Delete node"}
+                          title={lang === "vi" ? "Xoá node" : "Delete node"}
+                          className="touch-44 grid h-8 w-8 place-items-center rounded text-muted-foreground transition-colors hover:bg-rose-500/10 hover:text-rose-500 sm:h-auto sm:w-auto sm:p-1.5"
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
@@ -468,14 +477,16 @@ function NodesRoute() {
                           onClick={() => void revokeNode(node.id)}
                           disabled={revokingNodeId === node.id}
                           title={lang === "vi" ? "Thu hồi node này ngay" : "Revoke this node now"}
-                          className="rounded px-2 py-1 text-[11px] font-medium text-rose-500 hover:bg-rose-500/10 disabled:opacity-50"
+                          aria-label={lang === "vi" ? "Thu hồi node" : "Revoke node"}
+                          className="touch-44 rounded px-2 py-1 text-[11px] font-medium text-rose-500 transition-colors hover:bg-rose-500/10 disabled:opacity-50"
                         >
                           {lang === "vi" ? "Thu hồi node này" : "Revoke node"}
                         </button>
                         <button
                           onClick={() => void rotateNode(node)}
                           title={lang === "vi" ? "Xoay vòng token 90 ngày" : "Rotate 90-day token"}
-                          className="rounded px-2 py-1 text-[11px] font-medium text-amber-500 hover:bg-amber-500/10"
+                          aria-label={lang === "vi" ? "Xoay token" : "Rotate token"}
+                          className="touch-44 rounded px-2 py-1 text-[11px] font-medium text-amber-500 transition-colors hover:bg-amber-500/10"
                         >
                           {lang === "vi" ? "Xoay token" : "Rotate token"}
                         </button>
@@ -591,15 +602,17 @@ function NodesRoute() {
                               updateNodeMutation.mutate({ id: node.id, max_slots: tempSlotsValue });
                               setEditingSlotsNodeId(null);
                             }}
-                            className="rounded bg-primary/20 p-1 text-primary hover:bg-primary/30 transition-colors"
+                            className="touch-44 grid h-8 w-8 place-items-center rounded bg-primary/20 text-primary transition-colors hover:bg-primary/30"
                             title={lang === "vi" ? "Lưu" : "Save"}
+                            aria-label={lang === "vi" ? "Lưu" : "Save"}
                           >
                             <Check className="h-3.5 w-3.5" />
                           </button>
                           <button
                             onClick={() => setEditingSlotsNodeId(null)}
-                            className="rounded bg-accent p-1 text-muted-foreground hover:bg-accent/80 transition-colors"
+                            className="touch-44 grid h-8 w-8 place-items-center rounded bg-accent text-muted-foreground transition-colors hover:bg-accent/80"
                             title={lang === "vi" ? "Hủy" : "Cancel"}
+                            aria-label={lang === "vi" ? "Hủy" : "Cancel"}
                           >
                             <X className="h-3.5 w-3.5" />
                           </button>
@@ -614,8 +627,9 @@ function NodesRoute() {
                               setEditingSlotsNodeId(node.id);
                               setTempSlotsValue(node.max_slots);
                             }}
-                            className="opacity-60 transition-all hover:opacity-100 hover:text-primary rounded p-0.5 hover:bg-accent"
+                            className="touch-44 grid h-8 w-8 place-items-center rounded opacity-60 transition-all hover:bg-accent hover:opacity-100 hover:text-primary"
                             title={lang === "vi" ? "Chỉnh sửa số Slots tối đa" : "Edit Max Slots"}
+                            aria-label={lang === "vi" ? "Chỉnh sửa slots" : "Edit slots"}
                           >
                             <Edit2 className="h-3 w-3" />
                           </button>
@@ -640,7 +654,7 @@ function NodesRoute() {
         {/* Multi-Platform Setup Guide Modal */}
         {showSetupModal && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md">
-            <div className="max-w-3xl w-full rounded-2xl border border-border bg-surface p-6 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="safe-bottom flex max-h-[calc(100dvh-2rem)] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-surface p-4 shadow-2xl sm:p-6">
               <div className="flex items-center justify-between pb-4 border-b border-border">
                 <div className="flex items-center gap-2.5">
                   <div className="rounded-lg bg-primary/10 p-2 text-primary">
@@ -659,14 +673,15 @@ function NodesRoute() {
                 </div>
                 <button
                   onClick={() => setShowSetupModal(false)}
-                  className="rounded-lg p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+                  aria-label={lang === "vi" ? "Đóng" : "Close"}
+                  className="touch-44 grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                 >
                   ✕
                 </button>
               </div>
 
               {/* Platform Selector Tabs */}
-              <div className="mt-4 flex flex-wrap gap-2 border-b border-border pb-3">
+              <div className="scroll-x mt-4 flex shrink-0 gap-2 border-b border-border pb-3">
                 {[
                   {
                     id: "docker",
@@ -688,7 +703,7 @@ function NodesRoute() {
                   <button
                     key={tab.id}
                     onClick={() => setSetupTab(tab.id as "docker" | "hf" | "colab" | "koyeb")}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
+                    className={`touch-44 shrink-0 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold transition-all ${
                       setupTab === tab.id
                         ? "bg-primary text-primary-foreground shadow-sm"
                         : "bg-accent/60 text-muted-foreground hover:bg-accent hover:text-foreground"

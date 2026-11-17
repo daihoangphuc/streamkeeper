@@ -23,39 +23,33 @@ export function Kpi({
   accent: "live" | "record" | "signal" | "success";
 }) {
   return (
-    <div className="panel relative overflow-hidden p-4">
-      <div className="flex items-center justify-between">
-        <span className="font-sans text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-          {label}
-        </span>
+    <div className="panel relative min-w-0 overflow-hidden p-4">
+      <div className="flex items-center justify-between gap-2">
+        <span className="metric-label truncate">{label}</span>
         <span
-          className={`grid h-7 w-7 place-items-center rounded-md bg-surface-2 ${ACCENT_CLASS[accent]}`}
+          className={`grid h-7 w-7 shrink-0 place-items-center rounded-md bg-surface-2 ${ACCENT_CLASS[accent]}`}
         >
           {icon}
         </span>
       </div>
       <div className="mt-2 flex items-baseline gap-1">
-        <span className="text-3xl font-bold tabular-nums tracking-tight">{value}</span>
+        <span className="metric-value truncate">{value}</span>
       </div>
-      <div className="mt-1 text-[11px] text-muted-foreground">{note}</div>
+      <div className="metric-note mt-1 truncate">{note}</div>
     </div>
   );
 }
 
 export function TrendStat({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
-    <div className="panel-raised p-3 flex flex-col justify-between min-h-[82px]">
-      <div>
-        <div className="font-sans text-[11px] font-semibold uppercase tracking-wider text-muted-foreground truncate">
-          {label}
-        </div>
-        <div className="mt-1 text-lg font-semibold tabular-nums tracking-tight truncate">
+    <div className="panel-raised flex min-h-[82px] min-w-0 flex-col justify-between p-3">
+      <div className="min-w-0">
+        <div className="metric-label truncate">{label}</div>
+        <div className="mt-1 truncate text-lg font-semibold tabular-nums tracking-tight">
           {value}
         </div>
       </div>
-      <div className="mt-1 text-[10px] text-muted-foreground min-h-[15px] truncate leading-tight">
-        {note || "\u00A0"}
-      </div>
+      <div className="metric-note mt-1 min-h-[15px] truncate leading-tight">{note || "\u00A0"}</div>
     </div>
   );
 }
@@ -70,12 +64,10 @@ export function PanelHeader({
   action?: ReactNode;
 }) {
   return (
-    <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-3">
+    <div className="flex min-w-0 items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
       <div className="min-w-0">
-        <div className="font-sans text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-          {eyebrow}
-        </div>
-        <div className="truncate text-sm font-semibold">{title}</div>
+        <div className="section-eyebrow truncate">{eyebrow}</div>
+        <div className="section-heading truncate">{title}</div>
       </div>
       {action}
     </div>

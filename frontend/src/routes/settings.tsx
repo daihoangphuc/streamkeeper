@@ -45,7 +45,7 @@ function Settings() {
     <>
       <Topbar title={tr("page.settings.title")} subtitle={tr("page.settings.subtitle")} />
 
-      <div className="mx-auto max-w-4xl space-y-6 p-4 sm:p-6">
+      <div className="page-container mx-auto w-full max-w-4xl">
         <Section
           eyebrow="security & account"
           title="Tài khoản Quản trị & Xác thực"

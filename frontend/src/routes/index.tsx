@@ -192,7 +192,7 @@ function Overview() {
         }
       />
 
-      <div className="space-y-6 p-4 sm:p-6">
+      <div className="page-container">
         {state.error ? (
           <div className="panel">
             <LoadError error={state.error} onRetry={state.refetch} />

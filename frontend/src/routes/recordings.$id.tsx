@@ -262,7 +262,7 @@ function RecordingDetail() {
     return (
       <>
         <Topbar title={tr("page.recording.title")} subtitle={tr("page.recording.loading")} />
-        <div className="space-y-4 p-6">
+        <div className="page-container">
           {/* Video player skeleton: hiển thị aspect-ratio đúng với shimmer effect */}
           <div className="panel overflow-hidden">
             <div className="relative aspect-video w-full overflow-hidden bg-black">
@@ -285,7 +285,7 @@ function RecordingDetail() {
     return (
       <>
         <Topbar title={tr("page.recording.title")} subtitle="Thông tin bản ghi" />
-        <div className="p-6">
+        <div className="page-container">
           <div className="panel">
             <LoadError error={state.error} onRetry={state.refetch} />
           </div>
@@ -310,7 +310,7 @@ function RecordingDetail() {
         onConfirm={() => void remove()}
       />
       {deleteProgress ? (
-        <div className="px-6 pt-4">
+        <div className="px-4 pt-4 sm:px-6">
           <div className="panel p-4">
             <DeleteProgressBar progress={deleteProgress} />
           </div>
@@ -320,25 +320,38 @@ function RecordingDetail() {
         title={tr("page.recording.title")}
         subtitle={`${recording.format} · ${recording.storage_tier} · ${recording.id}`}
         actions={
-          <div className="flex items-center gap-2">
-            {/* Removed: a raw <a href="/api/v1/recordings/{id}/playback"> button.
-                A plain browser navigation cannot send the X-API-Key header, so it
-                always answered {"detail":"Invalid or missing API key."}. Playback
-                happens in <RecordingPlayer/> below, which fetches the signed URL
-                through the authenticated api-client. */}
+          // Mobile: icon-only + aria-label để topbar không bị xuống dòng.
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            {/* Removed: a raw link to the playback endpoint. A plain browser
+                navigation cannot send the X-API-Key header, so it always failed.
+                Playback happens in <RecordingPlayer/> below, which fetches the
+                signed URL through the authenticated api-client. */}
             {segmented ? (
-              <Button size="sm" variant="outline" onClick={startExport} disabled={busy !== null}>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={startExport}
+                disabled={busy !== null}
+                aria-label={tr("common.export")}
+                title={tr("common.export")}
+                className="touch-44"
+              >
                 {busy === "export" ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   <FileVideo className="h-3.5 w-3.5" />
                 )}
-                {tr("common.export")}
+                <span className="hidden sm:inline">{tr("common.export")}</span>
               </Button>
             ) : (
-              <Button size="sm" variant="outline" asChild>
-                <a href={recordingsRepository.urls.download(recording.id)}>
-                  <Download className="h-3.5 w-3.5" /> Download
+              <Button size="sm" variant="outline" asChild className="touch-44">
+                <a
+                  href={recordingsRepository.urls.download(recording.id)}
+                  aria-label="Download"
+                  title="Download"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Download</span>
                 </a>
               </Button>
             )}
@@ -347,19 +360,22 @@ function RecordingDetail() {
               variant="ghost"
               onClick={() => setConfirmOpen(true)}
               disabled={busy !== null}
+              aria-label={tr("common.delete")}
+              title={tr("common.delete")}
+              className="touch-44"
             >
               {busy === "delete" ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
                 <Trash2 className="h-3.5 w-3.5" />
               )}
-              {tr("common.delete")}
+              <span className="hidden sm:inline">{tr("common.delete")}</span>
             </Button>
           </div>
         }
       />
 
-      <div className="space-y-6 p-6">
+      <div className="page-container">
         <Link
           to="/recordings"
           className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"

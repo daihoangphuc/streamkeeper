@@ -210,9 +210,9 @@ docker run -d --name streamkeeper-edge \
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-4 backdrop-blur-md animate-in fade-in duration-200">
-      <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl">
+      <div className="safe-bottom flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl">
         {/* Modal Header */}
-        <div className="flex items-center justify-between border-b border-border bg-surface-2/50 px-5 py-4">
+        <div className="flex items-center justify-between gap-3 border-b border-border bg-surface-2/50 px-4 py-3 sm:px-5 sm:py-4">
           <div className="flex items-center gap-3">
             <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary/10 text-primary border border-primary/25 shadow-sm">
               <Server className="h-6 w-6" />
@@ -282,7 +282,8 @@ docker run -d --name streamkeeper-edge \
             </Button>
             <button
               onClick={onClose}
-              className="rounded-lg p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+              aria-label={isVi ? "Đóng" : "Close"}
+              className="touch-44 grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             >
               <X className="h-5 w-5" />
             </button>
@@ -290,7 +291,7 @@ docker run -d --name streamkeeper-edge \
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex border-b border-border bg-background/50 px-5 gap-1 overflow-x-auto">
+        <div className="scroll-x flex gap-1 border-b border-border bg-background/50 px-4 sm:px-5">
           {[
             {
               id: "system",
@@ -308,7 +309,7 @@ docker run -d --name streamkeeper-edge \
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id as "system" | "workloads" | "settings")}
-              className={`border-b-2 px-3.5 py-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
+              className={`touch-44 border-b-2 px-3.5 py-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
                 activeTab === tab.id
                   ? "border-primary text-primary font-semibold"
                   : "border-transparent text-muted-foreground hover:text-foreground"

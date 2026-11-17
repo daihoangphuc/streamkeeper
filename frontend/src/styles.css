@@ -201,7 +201,9 @@
     background-color: var(--color-background);
     font-family: var(--font-sans);
     -webkit-text-size-adjust: 100%;
+    /* KHONG khoá width=device-width: cho phép user zoom trên mobile (a11y). */
     tab-size: 4;
+    -webkit-tap-highlight-color: transparent;
   }
   html.dark {
     color-scheme: dark;
@@ -393,14 +395,37 @@ main > * {
  * luôn đồng bộ tuyệt đối về font chữ, cỡ chữ, line-height và lề padding.
  * ------------------------------------------------------------------ */
 
+/*
+ * page-container: lề + khoảng cách CHUẨN cho mọi trang. Mobile 16px, từ sm 24px.
+ * padding-bottom dùng max() để không bị thanh home indicator của iPhone che.
+ */
 @utility page-container {
   display: flex;
   flex-direction: column;
+  width: 100%; /* cần cho mx-auto + max-w-*: nếu thiếu, flex child co theo max-content */
+  min-width: 0;
   gap: 1.5rem; /* space-y-6 */
   padding: 1rem;
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
   @media (min-width: 640px) {
     padding: 1.5rem;
   }
+}
+
+/* safe-bottom: dùng cho header/modal dính đáy màn hình có home indicator. */
+@utility safe-bottom {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+
+/*
+ * scroll-x: khu vực cuộn ngang (bảng, tab) — luôn có scrollbar mỏng và chặn
+ * overscroll để không kéo cả trang khi vuốt ngang trên mobile.
+ */
+@utility scroll-x {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
 }
 
 @utility page-header-title {

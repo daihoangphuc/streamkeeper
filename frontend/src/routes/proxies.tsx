@@ -170,7 +170,7 @@ function ProxiesRoute() {
         }
       />
 
-      <div className="space-y-6 p-4 sm:p-6">
+      <div className="page-container">
         {/* Overview Cards */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <KpiCard
@@ -246,14 +246,14 @@ function ProxiesRoute() {
               </p>
               <button
                 onClick={() => setShowAddModal(true)}
-                className="mt-4 inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:brightness-110"
+                className="touch-44 mt-4 inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:brightness-110"
               >
                 <Plus className="h-4 w-4" />
                 {lang === "vi" ? "Thêm Proxy ngay" : "Add Proxies"}
               </button>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="scroll-x">
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-border bg-accent/40 text-xs font-semibold uppercase text-muted-foreground">
                   <tr>
@@ -349,14 +349,15 @@ function ProxiesRoute() {
         {/* Add Proxy Modal */}
         {showAddModal && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-            <div className="max-w-lg w-full rounded-2xl border border-border bg-surface p-6 shadow-2xl">
-              <div className="flex items-center justify-between">
-                <h3 className="text-lg font-bold">
+            <div className="safe-bottom max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-2xl border border-border bg-surface p-4 shadow-2xl sm:p-6">
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="section-heading">
                   {lang === "vi" ? "Thêm Proxy Pool" : "Add Proxies to Pool"}
                 </h3>
                 <button
                   onClick={() => setShowAddModal(false)}
-                  className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                  aria-label={lang === "vi" ? "Đóng" : "Close"}
+                  className="touch-44 grid h-9 w-9 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
                 >
                   ✕
                 </button>
@@ -376,14 +377,14 @@ function ProxiesRoute() {
                     "http://user:pass@192.168.1.1:8080\nsocks5://10.0.0.1:1080\nhttp://proxy.example.com:3128"
                   }
                   rows={6}
-                  className="w-full rounded-lg border border-border bg-surface-raised p-3 font-mono text-xs focus:border-primary focus:outline-none"
+                  className="w-full rounded-lg border border-border bg-surface-2 p-3 font-mono text-xs focus:border-primary focus:outline-none"
                 />
               </div>
 
               <div className="mt-6 flex justify-end gap-2">
                 <button
                   onClick={() => setShowAddModal(false)}
-                  className="rounded-md border border-border px-4 py-2 text-sm font-medium hover:bg-accent"
+                  className="touch-44 rounded-md border border-border px-4 py-2 text-sm font-medium hover:bg-accent"
                 >
                   {lang === "vi" ? "Hủy" : "Cancel"}
                 </button>
@@ -404,7 +405,7 @@ function ProxiesRoute() {
                     addProxiesMutation.mutate(list);
                   }}
                   disabled={addProxiesMutation.isPending}
-                  className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:brightness-110 disabled:opacity-50"
+                  className="touch-44 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:brightness-110 disabled:opacity-50"
                 >
                   {addProxiesMutation.isPending
                     ? lang === "vi"
