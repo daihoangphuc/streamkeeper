@@ -610,6 +610,29 @@ export function RecordingPlayer({
               );
             }
           });
+          // [diag] Log chi tiet fragment/buffer de xac dinh vi tri kẹt that su.
+          hls.on(Hls.Events.FRAG_LOADED, (_e: unknown, data: { frag?: { sn?: number; start?: number; duration?: number } }) => {
+            console.info("[sk.diag] FRAG_LOADED", {
+              sn: data.frag?.sn,
+              start: data.frag?.start,
+              duration: data.frag?.duration,
+              videoTime: video.currentTime,
+              readyState: video.readyState,
+            });
+          });
+          hls.on(Hls.Events.FRAG_BUFFERED, (_e: unknown, data: { frag?: { sn?: number; start?: number } }) => {
+            console.info("[sk.diag] FRAG_BUFFERED", {
+              sn: data.frag?.sn,
+              start: data.frag?.start,
+              videoTime: video.currentTime,
+              buffered: Array.from({ length: video.buffered.length }, (_, i) => [
+                video.buffered.start(i),
+                video.buffered.end(i),
+              ]),
+              readyState: video.readyState,
+            });
+          });
+
           hls.loadSource(source.url);
           hls.attachMedia(video);
 
@@ -627,6 +650,14 @@ export function RecordingPlayer({
             if (!stallSince) stallSince = now;
             if (now - stallSince >= 4000) {
               stallSince = 0;
+              console.warn("[sk.diag] WATCHDOG force startLoad", {
+                videoTime: video.currentTime,
+                readyState: video.readyState,
+                buffered: Array.from({ length: video.buffered.length }, (_, i) => [
+                  video.buffered.start(i),
+                  video.buffered.end(i),
+                ]),
+              });
               try {
                 hls.startLoad(video.currentTime);
               } catch {
