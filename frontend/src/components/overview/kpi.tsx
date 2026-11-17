@@ -2,11 +2,21 @@
 
 import type { ReactNode } from "react";
 
+import { cn } from "@/lib/utils";
+
 const ACCENT_CLASS = {
   live: "text-live",
   record: "text-record",
   signal: "text-signal",
   success: "text-success",
+} as const;
+
+/* Channel-strip edge: the only place colour is used structurally. */
+const ACCENT_EDGE = {
+  live: "border-t-live",
+  record: "border-t-record",
+  signal: "border-t-signal",
+  success: "border-t-success",
 } as const;
 
 export function Kpi({
@@ -23,7 +33,9 @@ export function Kpi({
   accent: "live" | "record" | "signal" | "success";
 }) {
   return (
-    <div className="panel relative min-w-0 overflow-hidden p-4">
+    <div
+      className={cn("panel relative min-w-0 overflow-hidden border-t-2 p-4", ACCENT_EDGE[accent])}
+    >
       <div className="flex items-center justify-between gap-2">
         <span className="metric-label truncate">{label}</span>
         <span

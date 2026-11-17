@@ -109,7 +109,7 @@ function Discovery() {
           <div className="absolute inset-0 bg-gradient-to-br from-primary/5 via-transparent to-live/5" />
           <div className="relative p-5 sm:p-8">
             <div className="mx-auto max-w-2xl">
-              <div className="mb-3 flex items-center gap-2 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+              <div className="mb-3 flex items-center gap-2 data-label">
                 <span className="h-1.5 w-1.5 rounded-full bg-primary" />
                 Cross-platform search
               </div>
@@ -281,7 +281,7 @@ function SuggestionCard({
       setState("added");
       toast.success(`Đã thêm @${p.username} vào danh sách theo dõi`, {
         action: {
-          label: "Xem Targets →",
+          label: "Xem Targets",
           onClick: () => {
             void navigate({ to: "/targets" });
           },

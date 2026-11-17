@@ -65,23 +65,23 @@ export const Route = createFileRoute("/users")({
 const ROLE_CONFIG: Record<string, { label: string; color: string }> = {
   owner: {
     label: "Owner",
-    color: "bg-purple-500/15 text-purple-600 dark:text-purple-400 border-purple-500/30",
+    color: "bg-primary/15 text-primary border-primary/30",
   },
   admin: {
     label: "Admin",
-    color: "bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30",
+    color: "bg-signal/15 text-signal border-signal/30",
   },
   member: {
     label: "Member",
-    color: "bg-slate-500/15 text-slate-600 dark:text-slate-400 border-slate-500/30",
+    color: "bg-muted text-muted-foreground border-border",
   },
   operator: {
     label: "Operator",
-    color: "bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30",
+    color: "bg-warn/15 text-warn border-warn/30",
   },
   viewer: {
     label: "Viewer",
-    color: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30",
+    color: "bg-success/15 text-success border-success/30",
   },
 };
 
@@ -245,7 +245,7 @@ function UsersRoute() {
         </div>
 
         {/* Users Table */}
-        <div className="panel overflow-hidden border border-border rounded-lg bg-card shadow-sm">
+        <div className="panel overflow-hidden">
           {isLoading ? (
             <div className="space-y-3 p-6">
               {Array.from({ length: 5 }).map((_, i) => (
@@ -263,7 +263,7 @@ function UsersRoute() {
             <div className="scroll-x">
               <table className="w-full text-left text-sm">
                 <thead>
-                  <tr className="border-b border-border bg-muted/30 text-xs font-semibold uppercase text-muted-foreground">
+                  <tr className="border-b border-border bg-muted/30 data-label">
                     <th className="px-4 py-3">{lang === "vi" ? "Người dùng" : "User"}</th>
                     <th className="px-4 py-3">{lang === "vi" ? "Vai trò" : "Role"}</th>
                     <th className="px-4 py-3">
@@ -341,7 +341,7 @@ function UsersRoute() {
                           {u.is_linked_auth0 || u.auth_subject ? (
                             <Badge
                               variant="outline"
-                              className="text-[11px] font-normal border-emerald-500/40 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 inline-flex items-center gap-1"
+                              className="text-[11px] font-normal border-success/40 text-success bg-success/10 inline-flex items-center gap-1"
                             >
                               <CheckCircle2 className="h-3 w-3" />
                               {lang === "vi" ? "Đã liên kết" : "Connected"}
@@ -349,7 +349,7 @@ function UsersRoute() {
                           ) : (
                             <Badge
                               variant="outline"
-                              className="text-[11px] font-normal border-amber-500/40 text-amber-600 dark:text-amber-400 bg-amber-500/10 inline-flex items-center gap-1"
+                              className="text-[11px] font-normal border-warn/40 text-warn bg-warn/10 inline-flex items-center gap-1"
                             >
                               <Clock className="h-3 w-3" />
                               {lang === "vi" ? "Chờ đăng nhập" : "Pending login"}
@@ -372,7 +372,7 @@ function UsersRoute() {
                         <td className="px-4 py-3 font-mono text-xs text-muted-foreground">
                           {u.telegram_chat_id ? (
                             <span className="inline-flex items-center gap-1 bg-muted px-2 py-0.5 rounded text-[11px]">
-                              <Send className="h-3 w-3 text-blue-500" />
+                              <Send className="h-3 w-3 text-signal" />
                               {u.telegram_chat_id}
                             </span>
                           ) : (
@@ -632,8 +632,8 @@ function CreateUserDialog({
             </div>
           </div>
 
-          <div className="rounded-md border border-blue-500/20 bg-blue-500/5 p-3 flex items-start gap-2.5 text-xs text-muted-foreground">
-            <Info className="h-4 w-4 text-blue-500 shrink-0 mt-0.5" />
+          <div className="rounded-md border border-signal/20 bg-signal/5 p-3 flex items-start gap-2.5 text-xs text-muted-foreground">
+            <Info className="h-4 w-4 text-signal shrink-0 mt-0.5" />
             <span>
               {lang === "vi"
                 ? "Tài khoản sau khi tạo sẽ ở trạng thái 'Chờ đăng nhập'. Khi người dùng đăng nhập tại /login lần đầu, hệ thống sẽ tự động liên kết tài khoản."

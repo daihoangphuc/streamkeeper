@@ -70,7 +70,7 @@ export const Route = createFileRoute("/targets/")({
 const GRID =
   "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 lg:grid-cols-[minmax(0,3fr)_100px_120px_120px_140px_80px] lg:items-center lg:gap-4";
 const CELL = "col-span-2 flex items-center justify-between gap-3 lg:col-span-1 lg:block";
-const LABEL = "font-mono text-[10px] uppercase tracking-wider text-muted-foreground lg:hidden";
+const LABEL = "data-label lg:hidden";
 const PAGE_SIZES = [5, 10, 15, 20, 50] as const;
 
 function Targets() {
@@ -178,9 +178,7 @@ function Targets() {
             </Select>
           </div>
           <div className="flex items-center gap-2">
-            <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-              {tr("page.targets.page")}
-            </span>
+            <span className="data-label">{tr("page.targets.page")}</span>
             <Select value={String(pageSize)} onValueChange={(v) => setPageSize(Number(v))}>
               <SelectTrigger className="h-9 w-[88px] bg-surface">
                 <SelectValue />
@@ -198,9 +196,7 @@ function Targets() {
 
         <section className="panel overflow-hidden">
           {/* Hàng tiêu đề cột chỉ hiện ở desktop; dưới lg nhãn nằm trong từng card. */}
-          <div
-            className={`${GRID} hidden border-b border-border px-5 py-2.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground lg:grid`}
-          >
+          <div className={`${GRID} hidden border-b border-border px-5 py-2.5 data-label lg:grid`}>
             <span>target</span>
             <span>status</span>
             <span>quality</span>
@@ -396,7 +392,7 @@ function TargetRow({ target, onChanged }: { target: TargetOut; onChanged: () => 
             ) : paused ? (
               <Play className="h-3.5 w-3.5" />
             ) : isError ? (
-              <RefreshCw className="h-3.5 w-3.5 text-amber-500" />
+              <RefreshCw className="h-3.5 w-3.5 text-warn" />
             ) : (
               <Pause className="h-3.5 w-3.5" />
             )}

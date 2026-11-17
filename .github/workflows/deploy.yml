@@ -245,7 +245,7 @@ jobs:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_KEY }}
-          source: "docker/docker-compose.sqlite.yml,docker/docker-compose.sqlite.prod.yml,scripts/measure.sh,scripts/healthcheck.sh"
+          source: "docker/docker-compose.sqlite.yml,docker/docker-compose.sqlite.prod.yml,docker/scripts/cleanup_images.sh,scripts/measure.sh,scripts/healthcheck.sh"
           target: "streamkeeper"
           overwrite: true
 
@@ -296,12 +296,9 @@ jobs:
             echo "Disk trước khi pull:"; df -h / | tail -1
 
             # Dọn image cũ TRƯỚC khi pull: VPS đĩa nhỏ, pull vào đĩa gần đầy
-            # là lỗi deploy kinh điển. Giữ lại tag sắp deploy, tag last-good
-            # (để rollback được) và latest. Không đụng image của project khác.
-            docker images --filter "reference=${IMAGE_REPO}/streamkeeper-backend:*" --filter "reference=${IMAGE_REPO}/streamkeeper-caddy:*" --format "{{.ID}} {{.Tag}}" \
-              | grep -v "${IMAGE_TAG}" | grep -v "${PREV_TAG:-^$}" | grep -v "latest" | awk '{print $1}' | sort -u \
-              | xargs -r docker rmi -f 2>/dev/null || true
-            docker image prune -f >/dev/null 2>&1 || true
+            # là lỗi deploy kinh điển. Script giữ tag sắp deploy, tag last-good
+            # (để rollback) và latest; xoá mọi tag dự án còn lại ngay lập tức.
+            bash docker/scripts/cleanup_images.sh
             step "old images cleaned"
 
             echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
@@ -378,7 +375,20 @@ jobs:
               step "containers up + healthy"
               echo "$IMAGE_TAG" > docker/.last_good_tag
 
-              STAT="$($COMPOSE ps --format '{{.Service}} {{.Status}}')"
+              # Migrate Watchtower từ container standalone sang compose service
+              # để có mem_limit 64m + log rotation + WATCHTOWER_CLEANUP=true.
+              # Chạy 1 lần; idempotent và best-effort (không làm fail deploy).
+              if docker container inspect watchtower >/dev/null 2>&1; then
+                echo "Migrating standalone watchtower -> compose service..."
+                docker stop watchtower >/dev/null 2>&1 || true
+                docker rm watchtower >/dev/null 2>&1 || true
+              fi
+              $COMPOSE up -d --no-deps watchtower || echo "WARN: không khởi động được watchtower service"
+              step "watchtower migrated (mem_limit 64m, cleanup on)"
+
+              # Chỉ check các service app: Watchtower có thể tự restart container
+              # khác nên không được làm fail deploy nhầm ở bước này.
+              STAT="$($COMPOSE ps --format '{{.Service}} {{.Status}}' | grep -Ev '^(watchtower|NAME) ' || true)"
               echo "$STAT"
               if echo "$STAT" | grep -qi "restarting"; then
                 echo "A container is restarting after deploy!"

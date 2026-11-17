@@ -63,7 +63,7 @@ export function buildDailyBuckets(recordings: RecordingOut[], days: number): Day
 
 export function TrendLegend() {
   return (
-    <div className="flex items-center gap-3 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+    <div className="flex items-center gap-3 data-label">
       <span className="flex items-center gap-1.5">
         <span className="h-2.5 w-2.5 rounded-sm bg-gradient-to-t from-primary/40 to-primary" />
         dung lượng
@@ -276,7 +276,7 @@ export function ArchiveTrend({ recordings }: { recordings: RecordingOut[] }) {
             className="pointer-events-none fixed z-[9999] -translate-x-1/2 -translate-y-full"
             style={{ left: tooltip.x, top: tooltip.y - 8 }}
           >
-            <div className="rounded-md border border-primary/30 bg-popover px-3 py-2 font-mono text-xs shadow-lg ring-1 ring-black/5">
+            <div className="rounded-md border border-primary/30 bg-popover px-3 py-2 font-mono text-xs shadow-xl ring-1 ring-border">
               <div className="mb-1 font-semibold text-foreground">{tooltip.day.dateStr}</div>
               <div className="space-y-0.5 text-muted-foreground">
                 <div>

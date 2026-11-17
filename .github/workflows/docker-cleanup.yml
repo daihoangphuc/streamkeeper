@@ -1,0 +1,47 @@
+name: Docker image cleanup (VPS)
+
+# Dọn image cũ mỗi ngày để không đầy đĩa 45GB trên VPS 1GB RAM.
+# Chạy riêng với deploy.yml để không làm ảnh hưởng quality gate / build / deploy.
+# Script giữ tag đang chạy + last-good + latest nên không mất khả năng rollback.
+on:
+  schedule:
+    # 03:17 UTC mỗi ngày (07:17 giờ Việt Nam) — trúng lúc ít traffic nhất.
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cleanup:
+    name: Prune old Docker images
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: docker-cleanup-production
+      cancel-in-progress: false
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Copy cleanup script to VPS
+        uses: appleboy/scp-action@v1
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_KEY }}
+          source: "docker/scripts/cleanup_images.sh"
+          target: "streamkeeper"
+          overwrite: true
+
+      - name: Run cleanup on VPS
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_KEY }}
+          command_timeout: 5m
+          script: |
+            set -euo pipefail
+            cd "$HOME/streamkeeper"
+            bash docker/scripts/cleanup_images.sh

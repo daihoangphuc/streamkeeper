@@ -240,7 +240,7 @@ function Overview() {
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <section className="panel lg:col-span-2">
             <PanelHeader
-              eyebrow={`derived · ${TREND_DAYS} ngày`}
+              eyebrow={`${TREND_DAYS} ngày`}
               title={tr("overview.trend.title")}
               action={<TrendLegend />}
             />
@@ -255,7 +255,7 @@ function Overview() {
 
           <section className="panel">
             <PanelHeader
-              eyebrow="derived"
+              eyebrow="Computed"
               title={tr("overview.trend.byTarget").replace("{n}", String(recordings.length))}
             />
             <div className="space-y-3 p-5">
@@ -274,11 +274,11 @@ function Overview() {
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <section className="panel">
             <PanelHeader
-              eyebrow="live"
+              eyebrow="Live"
               title={tr("overview.broadcastingNow")}
               action={
                 <Link to="/targets" className="text-xs text-muted-foreground hover:text-foreground">
-                  All targets →
+                  All targets
                 </Link>
               }
             />
@@ -334,7 +334,7 @@ function Overview() {
           </section>
 
           <section className="panel">
-            <PanelHeader eyebrow="rec" title={tr("overview.activeSessions")} />
+            <PanelHeader eyebrow="Recording" title={tr("overview.activeSessions")} />
             <div className="max-h-[420px] space-y-3 overflow-y-auto px-5 pb-5 pt-3">
               {activeSessions.map((s) => {
                 const t = targetById.get(s.target_id);
@@ -364,16 +364,14 @@ function Overview() {
 
           <section className="panel">
             <PanelHeader
-              eyebrow="sse · /api/v1/events/stream"
+              eyebrow="Event stream"
               title={tr("overview.eventStream")}
               action={
                 <div className="flex items-center gap-1.5">
                   <span
                     className={`h-1.5 w-1.5 rounded-full ${paused ? "bg-muted-foreground" : "pulse-live bg-live"}`}
                   />
-                  <span className="mr-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-                    {paused ? "paused" : "live"}
-                  </span>
+                  <span className="mr-1 data-label">{paused ? "paused" : "live"}</span>
                   <button
                     onClick={togglePaused}
                     title={paused ? "Resume stream" : "Pause stream"}
@@ -417,9 +415,7 @@ function Overview() {
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 text-xs">
-                      <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-                        {fmtTime(e.at)}
-                      </span>
+                      <span className="data-label">{fmtTime(e.at)}</span>
                       <span className="font-mono text-[10px] text-primary">{e.type}</span>
                     </div>
                     <div className="mt-0.5 truncate text-xs">
@@ -441,14 +437,14 @@ function Overview() {
 
         <section className="panel">
           <PanelHeader
-            eyebrow="archive"
+            eyebrow="Archive"
             title={tr("overview.latestRecordings")}
             action={
               <Link
                 to="/recordings"
                 className="text-xs text-muted-foreground hover:text-foreground"
               >
-                Full library →
+                Full library
               </Link>
             }
           />

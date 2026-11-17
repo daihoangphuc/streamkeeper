@@ -108,20 +108,15 @@ export function AppSidebar() {
               to={to}
               title={collapsed ? label : undefined}
               className={cn(
-                "flex items-center gap-3 rounded-md py-2 text-sm transition-colors",
+                "relative flex items-center gap-3 rounded-md py-2 text-sm transition-colors",
                 collapsed ? "justify-center px-0" : "px-3",
                 active
-                  ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                  ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground before:absolute before:top-1/2 before:left-0 before:h-5 before:w-0.5 before:-translate-y-1/2 before:bg-primary"
                   : "text-sidebar-foreground/70 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
               )}
             >
               <Icon className={cn("h-4 w-4 shrink-0", active ? "text-primary" : "")} />
-              {!collapsed && (
-                <>
-                  <span className="flex-1">{label}</span>
-                  {active && <span className="h-1.5 w-1.5 rounded-full bg-primary" />}
-                </>
-              )}
+              {!collapsed && <span className="flex-1">{label}</span>}
             </Link>
           );
         })}
@@ -148,11 +143,7 @@ export function AppSidebar() {
             <PanelLeftClose className="h-4 w-4" />
           )}
         </button>
-        {!collapsed && (
-          <span className="flex-1 truncate font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-            session
-          </span>
-        )}
+        {!collapsed && <span className="flex-1 truncate data-label">session</span>}
         <SidebarLogout />
       </div>
     </aside>
@@ -204,9 +195,9 @@ function MobileNav() {
                 to={to}
                 onClick={() => setOpen(false)}
                 className={cn(
-                  "flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors",
+                  "relative flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors",
                   active
-                    ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                    ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground before:absolute before:top-1/2 before:left-0 before:h-5 before:w-0.5 before:-translate-y-1/2 before:bg-primary"
                     : "text-sidebar-foreground/70 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
                 )}
               >
@@ -218,9 +209,7 @@ function MobileNav() {
         </nav>
         {/* Trên mobile topbar không còn logout nữa nên để ở đây. */}
         <div className="flex shrink-0 items-center justify-between gap-2 border-t border-sidebar-border p-3">
-          <span className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-            session
-          </span>
+          <span className="data-label">session</span>
           <SidebarLogout />
         </div>
       </SheetContent>

@@ -55,16 +55,7 @@ export function PlatformDot({ platform, className }: { platform: string; classNa
 
 export function LiveBadge({ live, className }: { live: boolean; className?: string }) {
   if (!live) {
-    return (
-      <span
-        className={cn(
-          "font-mono text-[10px] uppercase tracking-wider text-muted-foreground",
-          className,
-        )}
-      >
-        offline
-      </span>
-    );
+    return <span className={cn("data-label", className)}>offline</span>;
   }
   return (
     <span

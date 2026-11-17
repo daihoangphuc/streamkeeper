@@ -5,12 +5,19 @@
 @custom-variant dark (&:is(.dark *));
 
 /*
- * StreamKeeper — dark broadcast console.
- * Deep charcoal surfaces, signal-red for LIVE, amber for recording,
- * cyan for data/health. Never edit color literals in components.
+ * StreamKeeper — broadcast signal desk.
+ *
+ * This file is the single source of truth for the visual language. Route files
+ * consume tokens/utilities only; never hard-code a colour or a font family in a
+ * component. See DESIGN_SYSTEM.md for the rationale behind every choice.
+ *
+ * Colour is reserved: tally red = LIVE, amber = REC, cyan = data, green = healthy.
+ * Nothing decorative uses those hues.
  */
 
 @theme inline {
+  /* Radius is a hierarchy, not one value on everything:
+     4px controls -> 6px inputs -> 8px panels -> 12px dialogs. */
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -18,10 +25,11 @@
   --radius-2xl: calc(var(--radius) + 8px);
 
   --font-sans:
-    "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial,
-    sans-serif;
+    "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  --font-display: "Chakra Petch", "IBM Plex Sans", system-ui, sans-serif;
   --font-mono:
-    "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
+    "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
     "Courier New", monospace;
 
   --color-background: var(--background);
@@ -73,118 +81,118 @@
 }
 
 /*
- * Light theme (mac dinh khi khong co class .dark tren <html>).
- * Giu nguyen he mau tin hieu (live/record/signal/success/warn) de badge
- * khong doi y nghia, chi dao nguoc cac lop nen/chu.
+ * Light theme (default when no .dark class on <html>).
+ * Signal hues keep their meaning in both themes; only the surrounding
+ * surface/foreground layers invert. See theme.ts for the source of truth.
  */
 :root {
-  --radius: 0.75rem;
+  --radius: 0.5rem;
 
-  --background: oklch(0.985 0.003 260);
-  --foreground: oklch(0.22 0.015 260);
+  --background: oklch(0.98 0.003 255);
+  --foreground: oklch(0.22 0.015 255);
   --surface: oklch(1 0 0);
-  --surface-2: oklch(0.965 0.005 260);
+  --surface-2: oklch(0.965 0.005 255);
 
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.22 0.015 260);
+  --card-foreground: oklch(0.22 0.015 255);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.22 0.015 260);
+  --popover-foreground: oklch(0.22 0.015 255);
 
-  --primary: oklch(0.62 0.16 52);
+  --primary: oklch(0.62 0.15 62);
   --primary-foreground: oklch(0.99 0.005 60);
-  --secondary: oklch(0.94 0.008 260);
-  --secondary-foreground: oklch(0.24 0.015 260);
-  --muted: oklch(0.95 0.006 260);
-  --muted-foreground: oklch(0.48 0.015 260);
-  --accent: oklch(0.93 0.01 260);
-  --accent-foreground: oklch(0.22 0.015 260);
-  --destructive: oklch(0.55 0.21 22);
-  --destructive-foreground: oklch(0.99 0.005 260);
+  --secondary: oklch(0.94 0.008 255);
+  --secondary-foreground: oklch(0.24 0.015 255);
+  --muted: oklch(0.95 0.006 255);
+  --muted-foreground: oklch(0.48 0.015 255);
+  --accent: oklch(0.93 0.01 255);
+  --accent-foreground: oklch(0.22 0.015 255);
+  --destructive: oklch(0.55 0.21 25);
+  --destructive-foreground: oklch(0.99 0.005 255);
 
-  --border: oklch(0.9 0.008 260);
-  --input: oklch(0.9 0.008 260);
-  --ring: oklch(0.62 0.16 52);
+  --border: oklch(0.89 0.008 255);
+  --input: oklch(0.89 0.008 255);
+  --ring: oklch(0.62 0.15 62);
 
-  --live: oklch(0.58 0.23 24);
+  --live: oklch(0.58 0.22 27);
   --live-foreground: oklch(0.99 0.01 30);
-  --record: oklch(0.66 0.16 60);
-  --record-foreground: oklch(0.99 0.01 60);
-  --signal: oklch(0.58 0.13 210);
-  --signal-foreground: oklch(0.99 0.01 240);
-  --success: oklch(0.58 0.15 155);
-  --success-foreground: oklch(0.99 0.01 155);
-  --warn: oklch(0.66 0.15 85);
-  --warn-foreground: oklch(0.2 0.02 85);
+  --record: oklch(0.68 0.15 68);
+  --record-foreground: oklch(0.2 0.02 68);
+  --signal: oklch(0.58 0.13 220);
+  --signal-foreground: oklch(0.15 0.02 240);
+  --success: oklch(0.58 0.14 155);
+  --success-foreground: oklch(0.15 0.02 155);
+  --warn: oklch(0.68 0.14 88);
+  --warn-foreground: oklch(0.2 0.02 88);
 
-  --chart-1: oklch(0.58 0.23 24);
-  --chart-2: oklch(0.66 0.16 60);
-  --chart-3: oklch(0.58 0.13 210);
-  --chart-4: oklch(0.58 0.15 155);
+  --chart-1: oklch(0.58 0.22 27);
+  --chart-2: oklch(0.68 0.15 68);
+  --chart-3: oklch(0.58 0.13 220);
+  --chart-4: oklch(0.58 0.14 155);
   --chart-5: oklch(0.56 0.17 300);
 
-  --sidebar: oklch(0.97 0.005 260);
-  --sidebar-foreground: oklch(0.28 0.015 260);
-  --sidebar-primary: oklch(0.62 0.16 52);
+  --sidebar: oklch(0.97 0.004 255);
+  --sidebar-foreground: oklch(0.28 0.015 255);
+  --sidebar-primary: oklch(0.62 0.15 62);
   --sidebar-primary-foreground: oklch(0.99 0.005 60);
-  --sidebar-accent: oklch(0.93 0.01 260);
-  --sidebar-accent-foreground: oklch(0.22 0.015 260);
-  --sidebar-border: oklch(0.9 0.008 260);
-  --sidebar-ring: oklch(0.62 0.16 52);
+  --sidebar-accent: oklch(0.93 0.01 255);
+  --sidebar-accent-foreground: oklch(0.22 0.015 255);
+  --sidebar-border: oklch(0.89 0.008 255);
+  --sidebar-ring: oklch(0.62 0.15 62);
 }
 
-/* Broadcast-console palette (dark) — bat khi <html class="dark">. */
+/* Broadcast graphite palette — active when <html class="dark">. */
 .dark {
-  --background: oklch(0.16 0.012 260);
-  --foreground: oklch(0.96 0.005 260);
-  --surface: oklch(0.19 0.014 260);
-  --surface-2: oklch(0.22 0.016 260);
+  --background: oklch(0.135 0.012 255);
+  --foreground: oklch(0.94 0.006 255);
+  --surface: oklch(0.175 0.014 255);
+  --surface-2: oklch(0.215 0.016 255);
 
-  --card: oklch(0.2 0.014 260);
-  --card-foreground: oklch(0.96 0.005 260);
-  --popover: oklch(0.2 0.014 260);
-  --popover-foreground: oklch(0.96 0.005 260);
+  --card: oklch(0.175 0.014 255);
+  --card-foreground: oklch(0.94 0.006 255);
+  --popover: oklch(0.19 0.015 255);
+  --popover-foreground: oklch(0.94 0.006 255);
 
-  --primary: oklch(0.78 0.15 55); /* warm amber — main action */
-  --primary-foreground: oklch(0.18 0.02 60);
-  --secondary: oklch(0.26 0.02 260);
-  --secondary-foreground: oklch(0.96 0.005 260);
-  --muted: oklch(0.24 0.014 260);
-  --muted-foreground: oklch(0.65 0.02 260);
-  --accent: oklch(0.28 0.02 260);
-  --accent-foreground: oklch(0.96 0.005 260);
-  --destructive: oklch(0.62 0.22 22);
-  --destructive-foreground: oklch(0.98 0.005 260);
+  --primary: oklch(0.79 0.14 68); /* tally amber — main action */
+  --primary-foreground: oklch(0.16 0.02 60);
+  --secondary: oklch(0.24 0.016 255);
+  --secondary-foreground: oklch(0.94 0.006 255);
+  --muted: oklch(0.22 0.014 255);
+  --muted-foreground: oklch(0.66 0.016 255);
+  --accent: oklch(0.26 0.018 255);
+  --accent-foreground: oklch(0.94 0.006 255);
+  --destructive: oklch(0.62 0.22 25);
+  --destructive-foreground: oklch(0.98 0.005 255);
 
-  --border: oklch(0.28 0.014 260);
-  --input: oklch(0.28 0.014 260);
-  --ring: oklch(0.78 0.15 55);
+  --border: oklch(0.27 0.015 255);
+  --input: oklch(0.27 0.015 255);
+  --ring: oklch(0.79 0.14 68);
 
-  /* status signals */
-  --live: oklch(0.65 0.24 24); /* red = LIVE */
+  /* status signals — reserved for status only */
+  --live: oklch(0.63 0.22 27);
   --live-foreground: oklch(0.98 0.01 30);
-  --record: oklch(0.78 0.17 60); /* amber = recording */
-  --record-foreground: oklch(0.16 0.02 60);
-  --signal: oklch(0.78 0.14 210); /* cyan = data */
+  --record: oklch(0.79 0.15 70);
+  --record-foreground: oklch(0.16 0.02 70);
+  --signal: oklch(0.76 0.13 220);
   --signal-foreground: oklch(0.14 0.02 240);
-  --success: oklch(0.72 0.17 155);
+  --success: oklch(0.73 0.15 155);
   --success-foreground: oklch(0.14 0.02 155);
-  --warn: oklch(0.78 0.16 85);
-  --warn-foreground: oklch(0.16 0.02 85);
+  --warn: oklch(0.8 0.14 92);
+  --warn-foreground: oklch(0.16 0.02 92);
 
-  --chart-1: oklch(0.65 0.24 24);
-  --chart-2: oklch(0.78 0.17 60);
-  --chart-3: oklch(0.78 0.14 210);
-  --chart-4: oklch(0.72 0.17 155);
+  --chart-1: oklch(0.63 0.22 27);
+  --chart-2: oklch(0.79 0.15 70);
+  --chart-3: oklch(0.76 0.13 220);
+  --chart-4: oklch(0.73 0.15 155);
   --chart-5: oklch(0.68 0.18 300);
 
-  --sidebar: oklch(0.14 0.012 260);
-  --sidebar-foreground: oklch(0.85 0.01 260);
-  --sidebar-primary: oklch(0.78 0.15 55);
+  --sidebar: oklch(0.115 0.011 255);
+  --sidebar-foreground: oklch(0.85 0.01 255);
+  --sidebar-primary: oklch(0.79 0.14 68);
   --sidebar-primary-foreground: oklch(0.16 0.02 60);
-  --sidebar-accent: oklch(0.22 0.014 260);
-  --sidebar-accent-foreground: oklch(0.96 0.005 260);
-  --sidebar-border: oklch(0.24 0.012 260);
-  --sidebar-ring: oklch(0.78 0.15 55);
+  --sidebar-accent: oklch(0.2 0.014 255);
+  --sidebar-accent-foreground: oklch(0.95 0.006 255);
+  --sidebar-border: oklch(0.23 0.013 255);
+  --sidebar-ring: oklch(0.79 0.14 68);
 
   color-scheme: dark;
 }
@@ -196,7 +204,6 @@
     border-color: var(--color-border);
   }
   html {
-    /* Khong ep dark nua: theme do class .dark tren <html> quyet dinh. */
     color-scheme: light;
     background-color: var(--color-background);
     font-family: var(--font-sans);
@@ -217,7 +224,7 @@
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
-  /* Đảm bảo toàn bộ form controls, button, input, select, dialog luôn kế thừa font-sans đồng bộ */
+  /* Mọi form control, button, input, select, dialog đều kế thừa font-sans. */
   button,
   input,
   optgroup,
@@ -229,19 +236,40 @@
     font-variation-settings: inherit;
   }
 
+  .font-display,
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+  }
+
   .font-mono,
   code,
   kbd,
   samp,
   pre {
     font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
 
   .font-sans {
     font-family: var(--font-sans);
   }
 
-  /* Đảm bảo toàn bộ các button, link, switch, tabs, controls luôn hiển thị con trỏ bàn tay */
+  /* Một focus ring thống nhất, nhìn rõ bằng keyboard. */
+  :where(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 2px;
+    border-radius: var(--radius-sm);
+  }
+
+  ::selection {
+    background: color-mix(in oklab, var(--color-primary) 35%, transparent);
+    color: var(--color-foreground);
+  }
+
+  /* Con trỏ bàn tay cho mọi control tương tác. */
   button:not(:disabled),
   [role="button"]:not([aria-disabled="true"]),
   [role="tab"]:not([aria-disabled="true"]),
@@ -263,7 +291,6 @@
     cursor: pointer;
   }
 
-  /* Trạng thái disabled hiển thị con trỏ cấm */
   button:disabled,
   [role="button"][aria-disabled="true"],
   [role="tab"][aria-disabled="true"],
@@ -273,8 +300,21 @@
   [data-disabled] {
     cursor: not-allowed !important;
   }
+
+  /* Tôn trọng prefers-reduced-motion: tắt mọi hiệu ứng không thiết yếu. */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
 }
 
+/* Instrument panel: flat, one hairline, no blanket shadow. */
 @utility panel {
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
@@ -285,6 +325,16 @@
   background-color: var(--color-surface-2);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
+}
+
+/* Terminal / log readout used by node diagnostics. */
+@utility terminal {
+  background-color: color-mix(in oklab, var(--color-background) 92%, black);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.6;
 }
 
 @utility grid-lines {
@@ -320,8 +370,6 @@
 
 @utility scanline {
   position: relative;
-}
-@utility scanline {
   &::after {
     content: "";
     position: absolute;
@@ -339,14 +387,9 @@
 }
 
 /* ------------------------------------------------------------------ *
- * Responsive helpers (mobile-first). Desktop giữ nguyên: mọi rule dưới
- * đây hoặc chỉ áp dụng dưới breakpoint lg, hoặc trùng giá trị desktop.
+ * Responsive helpers (mobile-first). Desktop giữ nguyên.
  * ------------------------------------------------------------------ */
 
-/*
- * Khung app full-height: 100dvh tránh bị thanh địa chỉ trình duyệt mobile
- * che mất nội dung phía dưới; 100vh giữ làm fallback cho trình duyệt cũ.
- */
 .app-frame {
   height: 100vh;
   height: 100dvh;
@@ -356,10 +399,7 @@
   min-height: 100dvh;
 }
 
-/*
- * touch-expand: giữ nguyên hình dạng các nút icon nhỏ (24–32px) nhưng mở
- * rộng vùng chạm thực tế ra ~44x44px bằng pseudo-element trong suốt.
- */
+/* Giữ icon nhỏ (24–32px) nhưng mở vùng chạm ra ~44x44px bằng pseudo-element. */
 @utility touch-expand {
   position: relative;
   &::before {
@@ -369,10 +409,7 @@
   }
 }
 
-/*
- * touch-44: vùng chạm tối thiểu 44x44px dưới breakpoint lg (điện thoại và
- * tablet); từ lg trở lên giữ nguyên kích thước desktop như trước.
- */
+/* Vùng chạm tối thiểu 44x44px dưới lg; từ lg giữ kích thước desktop. */
 @utility touch-44 {
   @media (max-width: 1023.98px) {
     min-height: 2.75rem;
@@ -380,31 +417,22 @@
   }
 }
 
-/*
- * Safety net chống tràn ngang: các khối con trực tiếp của <main> (khung app)
- * không được phép đòi bề rộng lớn hơn chính <main>, kể cả khi bên trong có
- * chuỗi dài không-bẻ-dòng. Không thay đổi layout desktop.
- */
+/* Chống tràn ngang: con trực tiếp của <main> không vượt quá <main>. */
 main > * {
   min-width: 0;
 }
 
 /* ------------------------------------------------------------------ *
- * Unified Typography & Page Layout Tokens (Design System)
- * Đảm bảo 100% tất cả các trang (hiện tại và trang mới sau này)
- * luôn đồng bộ tuyệt đối về font chữ, cỡ chữ, line-height và lề padding.
+ * Unified typography & layout tokens — áp dụng cho mọi trang.
  * ------------------------------------------------------------------ */
 
-/*
- * page-container: lề + khoảng cách CHUẨN cho mọi trang. Mobile 16px, từ sm 24px.
- * padding-bottom dùng max() để không bị thanh home indicator của iPhone che.
- */
+/* Lề + khoảng cách chuẩn: 16px mobile, 24px từ sm. */
 @utility page-container {
   display: flex;
   flex-direction: column;
-  width: 100%; /* cần cho mx-auto + max-w-*: nếu thiếu, flex child co theo max-content */
+  width: 100%;
   min-width: 0;
-  gap: 1.5rem; /* space-y-6 */
+  gap: 1.5rem;
   padding: 1rem;
   padding-bottom: max(1rem, env(safe-area-inset-bottom));
   @media (min-width: 640px) {
@@ -412,15 +440,10 @@ main > * {
   }
 }
 
-/* safe-bottom: dùng cho header/modal dính đáy màn hình có home indicator. */
 @utility safe-bottom {
   padding-bottom: max(1rem, env(safe-area-inset-bottom));
 }
 
-/*
- * scroll-x: khu vực cuộn ngang (bảng, tab) — luôn có scrollbar mỏng và chặn
- * overscroll để không kéo cả trang khi vuốt ngang trên mobile.
- */
 @utility scroll-x {
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
@@ -429,64 +452,81 @@ main > * {
 }
 
 @utility page-header-title {
-  font-size: 1.125rem;
-  line-height: 1.25;
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  line-height: 1.2;
   font-weight: 600;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.01em;
   @media (min-width: 640px) {
-    font-size: 1.25rem;
+    font-size: 1.5rem;
   }
 }
 
 @utility page-header-subtitle {
-  font-size: 0.6875rem; /* 11px */
+  font-size: 0.75rem;
   color: var(--color-muted-foreground);
   margin-top: 0.125rem;
   @media (min-width: 640px) {
-    font-size: 0.75rem; /* 12px */
+    font-size: 0.8125rem;
   }
 }
 
 @utility section-heading {
-  font-size: 0.9375rem; /* 15px */
+  font-family: var(--font-display);
+  font-size: 1rem;
+  line-height: 1.25;
   font-weight: 600;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.01em;
   color: var(--color-foreground);
   @media (min-width: 640px) {
-    font-size: 1rem; /* 16px */
+    font-size: 1.125rem;
   }
 }
 
+/* Sentence case, không ALL-CAPS: nhãn là thông tin, không phải trang trí. */
 @utility section-eyebrow {
   font-family: var(--font-mono);
-  font-size: 0.625rem; /* 10px */
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
   color: var(--color-muted-foreground);
 }
 
 @utility metric-label {
   font-family: var(--font-sans);
-  font-size: 0.6875rem; /* 11px */
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.01em;
   color: var(--color-muted-foreground);
 }
 
 @utility metric-value {
-  font-size: 1.5rem; /* 24px */
+  font-family: var(--font-display);
+  font-size: 1.75rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
   color: var(--color-foreground);
   @media (min-width: 640px) {
-    font-size: 1.875rem; /* 30px */
+    font-size: 2.25rem;
   }
 }
 
 @utility metric-note {
-  font-size: 0.6875rem; /* 11px */
+  font-size: 0.6875rem;
+  color: var(--color-muted-foreground);
+}
+
+/*
+ * data-label: the one label treatment for the whole console.
+ * Sentence case (never ALL-CAPS), mono, quiet — replaces the many ad-hoc
+ * "font-mono text-[10px] uppercase tracking-wider" strings in route files.
+ */
+@utility data-label {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  letter-spacing: 0.01em;
   color: var(--color-muted-foreground);
 }

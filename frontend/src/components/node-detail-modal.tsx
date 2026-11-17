@@ -214,7 +214,7 @@ docker run -d --name streamkeeper-edge \
         {/* Modal Header */}
         <div className="flex items-center justify-between gap-3 border-b border-border bg-surface-2/50 px-4 py-3 sm:px-5 sm:py-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary/10 text-primary border border-primary/25 shadow-sm">
+            <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-primary/10 text-primary border border-primary/25">
               <Server className="h-6 w-6" />
             </div>
             <div>
@@ -225,21 +225,21 @@ docker run -d --name streamkeeper-edge \
                 <span
                   className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                     node.is_online
-                      ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25"
-                      : "bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/25"
+                      ? "bg-success/15 text-success border border-success/25"
+                      : "bg-destructive/15 text-destructive border border-destructive/25"
                   }`}
                 >
                   {node.is_online ? (
                     <>
                       <span className="relative flex h-2 w-2">
-                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                        <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-success opacity-75"></span>
+                        <span className="relative inline-flex rounded-full h-2 w-2 bg-success"></span>
                       </span>
                       {isVi ? "Trực tuyến (Online)" : "Online"}
                     </>
                   ) : (
                     <>
-                      <span className="h-2 w-2 rounded-full bg-rose-500" />
+                      <span className="h-2 w-2 rounded-full bg-destructive" />
                       {isVi ? "Ngoại tuyến (Offline)" : "Offline"}
                     </>
                   )}
@@ -367,11 +367,7 @@ docker run -d --name streamkeeper-edge \
                   <div className="h-2 w-full overflow-hidden rounded-full bg-accent">
                     <div
                       className={`h-full transition-all duration-300 ${
-                        cpuPct > 80
-                          ? "bg-rose-500"
-                          : cpuPct > 50
-                            ? "bg-amber-500"
-                            : "bg-emerald-500"
+                        cpuPct > 80 ? "bg-destructive" : cpuPct > 50 ? "bg-warn" : "bg-success"
                       }`}
                       style={{ width: `${Math.min(100, Math.max(2, cpuPct))}%` }}
                     />
@@ -413,7 +409,7 @@ docker run -d --name streamkeeper-edge \
                 <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                      <Layers className="h-4 w-4 text-emerald-500" />
+                      <Layers className="h-4 w-4 text-success" />
                       {isVi ? "Bộ nhớ RAM & Swap" : "Memory (RAM & Swap)"}
                     </span>
                     <span className="font-mono text-sm font-bold text-foreground">
@@ -424,11 +420,7 @@ docker run -d --name streamkeeper-edge \
                   <div className="h-2 w-full overflow-hidden rounded-full bg-accent">
                     <div
                       className={`h-full transition-all duration-300 ${
-                        memPct > 85
-                          ? "bg-rose-500"
-                          : memPct > 65
-                            ? "bg-amber-500"
-                            : "bg-emerald-500"
+                        memPct > 85 ? "bg-destructive" : memPct > 65 ? "bg-warn" : "bg-success"
                       }`}
                       style={{ width: `${Math.min(100, Math.max(2, memPct))}%` }}
                     />
@@ -447,7 +439,7 @@ docker run -d --name streamkeeper-edge \
                       <span className="text-muted-foreground">
                         {isVi ? "Còn trống:" : "Available:"}
                       </span>
-                      <strong className="text-emerald-500 font-mono">
+                      <strong className="text-success font-mono">
                         {mem?.available_gb ? `${mem.available_gb} GB` : "--"}
                       </strong>
                     </div>
@@ -466,7 +458,7 @@ docker run -d --name streamkeeper-edge \
                 <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                      <HardDrive className="h-4 w-4 text-blue-400" />
+                      <HardDrive className="h-4 w-4 text-signal" />
                       {isVi ? "Ổ đĩa & Lưu trữ" : "Storage & Disk"}
                     </span>
                     <span className="font-mono text-sm font-bold text-foreground">
@@ -477,7 +469,7 @@ docker run -d --name streamkeeper-edge \
                   <div className="h-2 w-full overflow-hidden rounded-full bg-accent">
                     <div
                       className={`h-full transition-all duration-300 ${
-                        diskPct !== null && diskPct > 85 ? "bg-rose-500" : "bg-blue-500"
+                        diskPct !== null && diskPct > 85 ? "bg-destructive" : "bg-signal"
                       }`}
                       style={{ width: `${Math.min(100, Math.max(0, diskPct ?? 0))}%` }}
                     />
@@ -496,7 +488,7 @@ docker run -d --name streamkeeper-edge \
                       <span className="text-muted-foreground">
                         {isVi ? "Dung lượng trống:" : "Free Disk:"}
                       </span>
-                      <strong className="text-emerald-500 font-mono">{diskFreeGb} GB</strong>
+                      <strong className="text-success font-mono">{diskFreeGb} GB</strong>
                     </div>
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="text-muted-foreground">
@@ -558,7 +550,7 @@ docker run -d --name streamkeeper-edge \
                 {/* Software Stack & Runtime */}
                 <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-3">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                    <Terminal className="h-3.5 w-3.5 text-emerald-500" />
+                    <Terminal className="h-3.5 w-3.5 text-success" />
                     {isVi ? "Công cụ & Thời gian Chạy (Uptime)" : "Software Stack & Uptime"}
                   </h4>
                   <div className="space-y-2 text-xs divide-y divide-border/40">
@@ -571,7 +563,7 @@ docker run -d --name streamkeeper-edge \
                     <div className="flex items-center justify-between py-1">
                       <span className="text-muted-foreground">FFmpeg Engine:</span>
                       <span
-                        className="font-mono text-emerald-500 font-semibold text-[11px] truncate max-w-[200px]"
+                        className="font-mono text-success font-semibold text-[11px] truncate max-w-[200px]"
                         title={runtime?.ffmpeg_version}
                       >
                         {runtime?.ffmpeg_version || "--"}
@@ -655,7 +647,7 @@ docker run -d --name streamkeeper-edge \
 
               {activeSessions.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-border bg-surface-2/20 p-8 text-center space-y-2">
-                  <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-500/70" />
+                  <CheckCircle2 className="mx-auto h-8 w-8 text-success/70" />
                   <p className="text-sm font-semibold text-foreground">
                     {isVi ? "Node đang ở trạng thái nhàn rỗi (Idle)" : "Node is currently idle"}
                   </p>
@@ -680,8 +672,8 @@ docker run -d --name streamkeeper-edge \
                           <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold uppercase text-primary border border-primary/20">
                             {sess.platform_code || "stream"}
                           </span>
-                          <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-500 flex items-center gap-1">
-                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                          <span className="rounded-full bg-success/15 px-2 py-0.5 text-[10px] font-semibold text-success flex items-center gap-1">
+                            <span className="h-1.5 w-1.5 rounded-full bg-success animate-pulse" />
                             {sess.status}
                           </span>
                         </div>
@@ -723,7 +715,7 @@ docker run -d --name streamkeeper-edge \
                           title={isVi ? "Sao chép Session ID" : "Copy Session ID"}
                         >
                           {copiedKey === `sess-${sess.session_id}` ? (
-                            <Check className="h-3.5 w-3.5 text-emerald-500" />
+                            <Check className="h-3.5 w-3.5 text-success" />
                           ) : (
                             <Copy className="h-3.5 w-3.5" />
                           )}
@@ -846,8 +838,8 @@ docker run -d --name streamkeeper-edge \
                 </div>
               </div>
 
-              <div className="rounded-xl bg-black/90 p-4 font-mono text-xs text-emerald-400 border border-border/40">
-                <div className="flex items-center justify-between pb-2 text-[10px] uppercase text-muted-foreground border-b border-white/10 mb-2">
+              <div className="terminal p-4 text-success">
+                <div className="mb-2 flex items-center justify-between border-b border-border pb-2 data-label">
                   <span className="flex items-center gap-1.5">
                     <Terminal className="h-3.5 w-3.5 text-primary" />
                     {isVi ? "Lệnh Docker Run khởi chạy node này" : "Docker Run Command"}
@@ -857,7 +849,7 @@ docker run -d --name streamkeeper-edge \
                     className="flex items-center gap-1 text-primary hover:underline font-bold"
                   >
                     {copiedKey === "docker-cmd" ? (
-                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      <Check className="h-3.5 w-3.5 text-success" />
                     ) : (
                       <Copy className="h-3.5 w-3.5" />
                     )}

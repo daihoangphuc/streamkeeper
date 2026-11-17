@@ -470,7 +470,7 @@ function RecordingDetail() {
                 </Link>
               ) : null}
               <details className="border-t border-border/70 pt-3">
-                <summary className="cursor-pointer font-mono text-[11px] uppercase tracking-widest text-muted-foreground hover:text-foreground">
+                <summary className="cursor-pointer data-label hover:text-foreground">
                   storage_key
                 </summary>
                 <div className="mt-2 break-all font-mono text-xs">{recording.storage_key}</div>
@@ -480,9 +480,7 @@ function RecordingDetail() {
 
           <div className="space-y-6">
             <section className="panel p-5">
-              <div className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-                metadata
-              </div>
+              <div className="data-label">metadata</div>
               <dl className="mt-3 space-y-2 text-xs">
                 <Field label="duration" value={fmtDuration(recording.duration_seconds)} />
                 <Field label="file_size_bytes" value={fmtBytes(recording.file_size_bytes)} />
@@ -497,9 +495,7 @@ function RecordingDetail() {
             </section>
 
             <section className="panel p-5">
-              <div className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-                recording session
-              </div>
+              <div className="data-label">recording session</div>
               {session ? (
                 <div className="mt-4 space-y-2 text-xs">
                   <div className="flex items-center gap-2">
@@ -563,7 +559,7 @@ function ExportJobPanel({
       }`}
     >
       <div className="flex items-center justify-between gap-3">
-        <div className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+        <div className="data-label">
           export mp4 · <span className="text-signal">{job.job_id.slice(0, 8)}</span>
         </div>
         <div className="flex items-center gap-3">

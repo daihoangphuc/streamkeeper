@@ -288,7 +288,7 @@ function NodesRoute() {
               {nodes.map((node) => (
                 <div
                   key={node.id}
-                  className="flex flex-col justify-between rounded-xl border border-border bg-surface p-5 shadow-sm transition-all hover:border-primary/40"
+                  className="panel flex flex-col justify-between p-5 transition-colors hover:border-primary/40"
                 >
                   <div>
                     {/* Mobile: tiêu đề và nhóm nút hành động xếp dọc; từ sm mới nằm ngang.
@@ -309,14 +309,14 @@ function NodesRoute() {
                             // hiển thị riêng thay vì đội lốt "Online".
                             if (!node.is_online) {
                               return (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/10 px-2 py-0.5 text-xs font-medium text-rose-600 dark:text-rose-400">
+                                <span className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive">
                                   <XCircle className="h-3 w-3" /> Offline
                                 </span>
                               );
                             }
                             if (node.status === "paused" || node.status === "draining") {
                               return (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-600 dark:text-amber-400">
+                                <span className="inline-flex items-center gap-1 rounded-full bg-warn/10 px-2 py-0.5 text-xs font-medium text-warn">
                                   <PauseCircle className="h-3 w-3" />
                                   {node.status === "paused"
                                     ? lang === "vi"
@@ -329,7 +329,7 @@ function NodesRoute() {
                               );
                             }
                             return (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                              <span className="inline-flex items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-xs font-medium text-success">
                                 <CheckCircle2 className="h-3 w-3" /> Online
                               </span>
                             );
@@ -386,7 +386,7 @@ function NodesRoute() {
                             {node.system_info.memory?.total_gb && (
                               <span className="inline-flex items-center gap-1 rounded bg-accent/70 px-2 py-0.5 text-foreground border border-border/50">
                                 <span>RAM:</span>
-                                <strong className="text-emerald-500 font-bold">
+                                <strong className="text-success font-bold">
                                   {node.system_info.memory.total_gb}G
                                 </strong>
                                 {node.system_info.memory.swap_total_gb ? (
@@ -399,7 +399,7 @@ function NodesRoute() {
                             {node.system_info.disk?.total_gb && (
                               <span className="inline-flex items-center gap-1 rounded bg-accent/70 px-2 py-0.5 text-foreground border border-border/50">
                                 <span>Disk:</span>
-                                <strong className="text-blue-400 font-bold">
+                                <strong className="text-signal font-bold">
                                   {node.system_info.disk.total_gb}G
                                 </strong>
                                 <span className="text-muted-foreground text-[10px]">
@@ -460,7 +460,7 @@ function NodesRoute() {
                             }
                             title={lang === "vi" ? "Kích hoạt lại" : "Resume"}
                             aria-label={lang === "vi" ? "Kích hoạt node" : "Resume node"}
-                            className="touch-44 grid h-8 w-8 place-items-center rounded text-emerald-500 transition-colors hover:bg-emerald-500/10 sm:h-auto sm:w-auto sm:p-1.5"
+                            className="touch-44 grid h-8 w-8 place-items-center rounded text-success transition-colors hover:bg-success/10 sm:h-auto sm:w-auto sm:p-1.5"
                           >
                             <PlayCircle className="h-4 w-4" />
                           </button>
@@ -469,7 +469,7 @@ function NodesRoute() {
                           onClick={() => setNodeToDelete(node)}
                           aria-label={lang === "vi" ? "Xoá node" : "Delete node"}
                           title={lang === "vi" ? "Xoá node" : "Delete node"}
-                          className="touch-44 grid h-8 w-8 place-items-center rounded text-muted-foreground transition-colors hover:bg-rose-500/10 hover:text-rose-500 sm:h-auto sm:w-auto sm:p-1.5"
+                          className="touch-44 grid h-8 w-8 place-items-center rounded text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive sm:h-auto sm:w-auto sm:p-1.5"
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
@@ -478,7 +478,7 @@ function NodesRoute() {
                           disabled={revokingNodeId === node.id}
                           title={lang === "vi" ? "Thu hồi node này ngay" : "Revoke this node now"}
                           aria-label={lang === "vi" ? "Thu hồi node" : "Revoke node"}
-                          className="touch-44 rounded px-2 py-1 text-[11px] font-medium text-rose-500 transition-colors hover:bg-rose-500/10 disabled:opacity-50"
+                          className="touch-44 rounded px-2 py-1 text-[11px] font-medium text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-50"
                         >
                           {lang === "vi" ? "Thu hồi node này" : "Revoke node"}
                         </button>
@@ -486,7 +486,7 @@ function NodesRoute() {
                           onClick={() => void rotateNode(node)}
                           title={lang === "vi" ? "Xoay vòng token 90 ngày" : "Rotate 90-day token"}
                           aria-label={lang === "vi" ? "Xoay token" : "Rotate token"}
-                          className="touch-44 rounded px-2 py-1 text-[11px] font-medium text-amber-500 transition-colors hover:bg-amber-500/10"
+                          className="touch-44 rounded px-2 py-1 text-[11px] font-medium text-warn transition-colors hover:bg-warn/10"
                         >
                           {lang === "vi" ? "Xoay token" : "Rotate token"}
                         </button>
@@ -504,9 +504,9 @@ function NodesRoute() {
                           <div
                             className={`h-full ${
                               (node.cpu_usage_pct ?? 0) > 80
-                                ? "bg-rose-500"
+                                ? "bg-destructive"
                                 : (node.cpu_usage_pct ?? 0) > 50
-                                  ? "bg-amber-500"
+                                  ? "bg-warn"
                                   : "bg-primary"
                             }`}
                             style={{
@@ -527,10 +527,10 @@ function NodesRoute() {
                           <div
                             className={`h-full ${
                               (node.memory_usage_pct ?? 0) > 80
-                                ? "bg-rose-500"
+                                ? "bg-destructive"
                                 : (node.memory_usage_pct ?? 0) > 50
-                                  ? "bg-amber-500"
-                                  : "bg-emerald-500"
+                                  ? "bg-warn"
+                                  : "bg-success"
                             }`}
                             style={{
                               width: `${Math.min(100, Math.max(2, node.memory_usage_pct ?? 0))}%`,
@@ -555,7 +555,7 @@ function NodesRoute() {
                           {node.system_info?.disk?.percent !== undefined && (
                             <div
                               className={`h-full ${
-                                node.system_info.disk.percent > 85 ? "bg-rose-500" : "bg-blue-500"
+                                node.system_info.disk.percent > 85 ? "bg-destructive" : "bg-signal"
                               }`}
                               style={{
                                 width: `${Math.min(100, Math.max(2, node.system_info.disk.percent))}%`,
@@ -686,17 +686,17 @@ function NodesRoute() {
                   {
                     id: "docker",
                     label: "🐳 Docker (VPS / Codespaces / PC)",
-                    color: "text-blue-400",
+                    color: "text-signal",
                   },
                   {
                     id: "hf",
                     label: "🤗 Hugging Face Spaces (Free 24/7)",
-                    color: "text-amber-400",
+                    color: "text-warn",
                   },
                   {
                     id: "colab",
                     label: "🧠 Google Colab & Kaggle (30GB RAM)",
-                    color: "text-emerald-400",
+                    color: "text-success",
                   },
                   { id: "koyeb", label: "⚡ Koyeb & PaaS Cloud", color: "text-purple-400" },
                 ].map((tab) => (
@@ -705,7 +705,7 @@ function NodesRoute() {
                     onClick={() => setSetupTab(tab.id as "docker" | "hf" | "colab" | "koyeb")}
                     className={`touch-44 shrink-0 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold transition-all ${
                       setupTab === tab.id
-                        ? "bg-primary text-primary-foreground shadow-sm"
+                        ? "bg-primary text-primary-foreground"
                         : "bg-accent/60 text-muted-foreground hover:bg-accent hover:text-foreground"
                     }`}
                   >
@@ -725,9 +725,9 @@ function NodesRoute() {
                     </p>
 
                     {/* Auth Token Input */}
-                    <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 space-y-2">
+                    <div className="rounded-xl border border-warn/30 bg-warn/5 p-3 space-y-2">
                       <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-amber-400">
+                        <span className="text-xs font-semibold text-warn">
                           🔑{" "}
                           {lang === "vi"
                             ? "WORKER_AUTH_TOKEN (dán từ env của Master)"
@@ -769,7 +769,7 @@ function NodesRoute() {
                           : "Create node and issue token"}
                       </Button>
                       {provisionedOnce && (
-                        <p className="text-[11px] font-semibold text-amber-500">
+                        <p className="text-[11px] font-semibold text-warn">
                           {lang === "vi"
                             ? "Token sẽ không hiển thị lại. Hãy lưu lệnh khởi chạy an toàn."
                             : "This token will not be shown again. Save the launch command securely."}
@@ -829,7 +829,7 @@ function NodesRoute() {
                       </div>
                     </div>
 
-                    <div className="rounded-xl bg-black/90 p-4 font-mono text-xs text-emerald-400 border border-border/40">
+                    <div className="terminal p-4 text-success">
                       <div className="flex items-center justify-between pb-2 text-[10px] uppercase text-muted-foreground">
                         <span>
                           1. {lang === "vi" ? "Lệnh khởi chạy Edge Worker" : "Launch Edge Worker"}
@@ -882,7 +882,7 @@ function NodesRoute() {
                         &nbsp;&nbsp;-e MAX_CONCURRENT_SLOTS=
                         {customMaxSlots > 0 ? customMaxSlots : 10} \<br />
                         {workerAuthToken.trim() && (
-                          <span className="text-amber-400">
+                          <span className="text-warn">
                             &nbsp;&nbsp;-e WORKER_AUTH_TOKEN="
                             {showPlainToken
                               ? workerAuthToken.trim()
@@ -898,7 +898,7 @@ function NodesRoute() {
                       </code>
                     </div>
 
-                    <div className="rounded-xl bg-black/90 p-4 font-mono text-xs text-cyan-400 border border-border/40">
+                    <div className="terminal p-4 text-signal">
                       <div className="flex items-center justify-between pb-2 text-[10px] uppercase text-muted-foreground">
                         <span>
                           2.{" "}
@@ -950,7 +950,7 @@ function NodesRoute() {
                         : "Create a free Docker Space on Hugging Face. Each Space includes 2 CPU, 16GB RAM running 24/7 with zero credit card required."}
                     </p>
 
-                    <div className="rounded-xl bg-black/90 p-4 font-mono text-xs text-amber-300 border border-border/40">
+                    <div className="terminal p-4 text-record">
                       <div className="flex items-center justify-between pb-2 text-[10px] uppercase text-muted-foreground">
                         <span>Nội dung file Dockerfile</span>
                         <button
@@ -1014,7 +1014,7 @@ function NodesRoute() {
                         : "Run directly in Google Colab or Kaggle Notebook to leverage 30GB RAM and Google Fiber networking."}
                     </p>
 
-                    <div className="rounded-xl bg-black/90 p-4 font-mono text-xs text-emerald-300 border border-border/40">
+                    <div className="terminal p-4 text-success">
                       <div className="flex items-center justify-between pb-2 text-[10px] uppercase text-muted-foreground">
                         <span>Mã Notebook 1-Click (.ipynb)</span>
                         <button

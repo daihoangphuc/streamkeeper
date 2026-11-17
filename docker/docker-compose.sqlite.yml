@@ -2,6 +2,7 @@ name: streamkeeper
 
 # Giới hạn log Docker: json-file mặc định KHÔNG có trần dung lượng, nên trên VPS
 # ổ nhỏ log có thể ăn hết đĩa và làm ffmpeg/SQLite ghi lỗi. 10MB x 3 file/service.
+# Áp dụng cho MỌI service trong file này, kể cả watchtower (đây là anchor dùng chung).
 x-logging: &default-logging
   driver: "json-file"
   options:
@@ -245,6 +246,27 @@ services:
     mem_limit: ${CADDY_MEM_LIMIT:-64m}
     depends_on:
       - api
+    logging: *default-logging
+
+  # Watchtower từng chạy bằng `docker run` standalone nên KHÔNG có giới hạn RAM
+  # (đo thực tế: 12.5 MiB / 956 MiB) và KHÔNG có log rotation. Đưa vào compose để
+  # dùng chung cấu hình: 64 MiB RAM, 10MB x 3 log, --cleanup khi update image.
+  # App dùng tag commit SHA cố định nên Watchtower KHÔNG tự update api/worker/caddy
+  # (migration + healthcheck vẫn do CI đảm nhiệm).
+  watchtower:
+    image: containrrr/watchtower:latest
+    # Tránh làm deploy fail nếu Docker Hub rate-limit: chỉ pull khi chưa có local.
+    pull_policy: if_not_present
+    restart: unless-stopped
+    environment:
+      DOCKER_API_VERSION: "1.44"
+      WATCHTOWER_CLEANUP: "true"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: --interval 300 --cleanup --include-restarting
+    mem_reservation: 16m
+    mem_limit: ${WATCHTOWER_MEM_LIMIT:-64m}
+    pids_limit: 32
     logging: *default-logging
 
 volumes:

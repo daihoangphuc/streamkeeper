@@ -1183,7 +1183,7 @@ export function RecordingPlayer({
           {ttffMs !== null ? (
             <span
               title="Time-to-First-Frame: tu luc mo player den frame dau tien"
-              className={ttffMs < 1000 ? "text-green-500" : "text-amber-500"}
+              className={ttffMs < 1000 ? "text-success" : "text-warn"}
             >
               TTFF {(ttffMs / 1000).toFixed(2)}s
             </span>

@@ -8,3 +8,4 @@ bun.lock
 routeTree.gen.ts
 src/lib/api-schema.gen.ts
 openapi.json
+FE_RESPONSIVE_AUDIT.md

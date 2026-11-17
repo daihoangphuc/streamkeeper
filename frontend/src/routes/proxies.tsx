@@ -158,7 +158,7 @@ function ProxiesRoute() {
               disabled={testProxiesMutation.isPending || proxies.length === 0}
             >
               <Zap
-                className={`h-3.5 w-3.5 text-amber-500 ${testProxiesMutation.isPending ? "animate-spin" : ""}`}
+                className={`h-3.5 w-3.5 text-warn ${testProxiesMutation.isPending ? "animate-spin" : ""}`}
               />{" "}
               {lang === "vi" ? "Test Ping" : "Test Ping"}
             </Button>
@@ -216,7 +216,7 @@ function ProxiesRoute() {
         </div>
 
         {/* Proxy List Table */}
-        <div className="rounded-xl border border-border bg-surface shadow-sm">
+        <div className="panel">
           <div className="flex items-center justify-between border-b border-border p-4">
             <h2 className="text-base font-semibold">
               {lang === "vi" ? "Danh sách Proxy Pool" : "Active Proxy Pool"}
@@ -255,7 +255,7 @@ function ProxiesRoute() {
           ) : (
             <div className="scroll-x">
               <table className="w-full text-left text-sm">
-                <thead className="border-b border-border bg-accent/40 text-xs font-semibold uppercase text-muted-foreground">
+                <thead className="border-b border-border bg-accent/40 data-label">
                   <tr>
                     <th className="p-3 pl-4">Proxy URL</th>
                     <th className="p-3">Protocol</th>
@@ -275,10 +275,10 @@ function ProxiesRoute() {
                         <span
                           className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium font-sans ${
                             p.status === "healthy"
-                              ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                              ? "bg-success/10 text-success"
                               : p.status === "cooldown"
-                                ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
-                                : "bg-rose-500/10 text-rose-600 dark:text-rose-400"
+                                ? "bg-warn/10 text-warn"
+                                : "bg-destructive/10 text-destructive"
                           }`}
                         >
                           {p.status === "healthy" && <CheckCircle2 className="h-3 w-3" />}
@@ -293,10 +293,10 @@ function ProxiesRoute() {
                           <span
                             className={
                               p.latency_ms < 500
-                                ? "text-emerald-500 font-semibold"
+                                ? "text-success font-semibold"
                                 : p.latency_ms < 1500
-                                  ? "text-amber-500 font-semibold"
-                                  : "text-rose-500 font-semibold"
+                                  ? "text-warn font-semibold"
+                                  : "text-destructive font-semibold"
                             }
                           >
                             {p.latency_ms} ms
@@ -319,8 +319,8 @@ function ProxiesRoute() {
                         </div>
                       </td>
                       <td className="p-3 text-muted-foreground">
-                        <span className="text-emerald-500 font-bold">{p.success_count}</span> /{" "}
-                        <span className="text-rose-500 font-bold">{p.failure_count}</span>
+                        <span className="text-success font-bold">{p.success_count}</span> /{" "}
+                        <span className="text-destructive font-bold">{p.failure_count}</span>
                       </td>
                       <td className="p-3 pr-4 text-right">
                         <button
@@ -333,7 +333,7 @@ function ProxiesRoute() {
                               deleteProxyMutation.mutate(p.url);
                             }
                           }}
-                          className="rounded p-1 text-muted-foreground hover:bg-rose-500/10 hover:text-rose-500"
+                          className="rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>

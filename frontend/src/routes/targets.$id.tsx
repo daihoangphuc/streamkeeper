@@ -355,9 +355,7 @@ function TargetDetail() {
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <div className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-        {label}
-      </div>
+      <div className="data-label">{label}</div>
       <div className="mt-0.5 truncate text-sm font-semibold">{value}</div>
     </div>
   );
@@ -366,9 +364,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 function PanelHeader({ kicker, title }: { kicker: string; title: string }) {
   return (
     <div>
-      <div className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-        {kicker}
-      </div>
+      <div className="data-label">{kicker}</div>
       <div className="truncate text-sm font-semibold">{title}</div>
     </div>
   );

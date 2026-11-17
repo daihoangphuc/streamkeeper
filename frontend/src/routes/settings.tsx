@@ -47,7 +47,7 @@ function Settings() {
 
       <div className="page-container mx-auto w-full max-w-4xl">
         <Section
-          eyebrow="security & account"
+          eyebrow="Security & account"
           title="Tài khoản Quản trị & Xác thực"
           icon={<ShieldCheck className="h-4 w-4" />}
         >
@@ -55,7 +55,7 @@ function Settings() {
         </Section>
 
         <Section
-          eyebrow="diagnostics"
+          eyebrow="Diagnostics"
           title="Kết nối & Kiểm tra Backend"
           icon={<Server className="h-4 w-4" />}
         >
@@ -84,9 +84,7 @@ function Section({
           {icon}
         </span>
         <div>
-          <div className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-            {eyebrow}
-          </div>
+          <div className="data-label">{eyebrow}</div>
           <div className="text-sm font-semibold">{title}</div>
         </div>
       </div>
@@ -113,7 +111,7 @@ function AdminAccountPanel() {
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
         <div className="rounded-md border border-border bg-surface-2/40 p-3">
-          <div className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground flex items-center gap-1.5">
+          <div className="data-label flex items-center gap-1.5">
             <User className="h-3 w-3 text-primary" />
             Email Quản trị
           </div>
@@ -123,7 +121,7 @@ function AdminAccountPanel() {
         </div>
 
         <div className="rounded-md border border-border bg-surface-2/40 p-3">
-          <div className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground flex items-center gap-1.5">
+          <div className="data-label flex items-center gap-1.5">
             <ShieldCheck className="h-3 w-3 text-primary" />
             Vai trò (Role)
           </div>
@@ -189,9 +187,7 @@ function BackendDiagnosticsPanel() {
     <div className="space-y-4">
       {/* Base URL (env-driven, read-only) */}
       <div className="rounded-md border border-border bg-surface-2/40 px-3 py-2">
-        <div className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-          base url
-        </div>
+        <div className="data-label">base url</div>
         <div className="mt-0.5 flex items-center gap-2">
           <span
             className={`truncate font-mono text-sm ${configured ? "text-foreground" : "text-destructive"}`}
@@ -221,17 +217,15 @@ function BackendDiagnosticsPanel() {
       </div>
 
       {test.phase === "ok" && (
-        <div className="space-y-2 rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3">
-          <div className="flex items-center gap-2 text-xs font-semibold text-emerald-500">
+        <div className="space-y-2 rounded-md border border-success/30 bg-success/5 p-3">
+          <div className="flex items-center gap-2 text-xs font-semibold text-success">
             <CheckCircle2 className="h-4 w-4" />
             Backend đang trực tuyến và phản hồi tốt
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 font-mono text-xs">
             {test.probes.map((p) => (
               <div key={p.name} className="rounded border border-border/60 bg-background/50 p-2">
-                <div className="text-[10px] uppercase tracking-widest text-muted-foreground">
-                  /{p.name}
-                </div>
+                <div className="data-label">/{p.name}</div>
                 <div className="mt-0.5 font-semibold text-foreground">
                   HTTP {p.status} ({p.latencyMs}ms)
                 </div>
@@ -242,8 +236,8 @@ function BackendDiagnosticsPanel() {
       )}
 
       {test.phase === "partial" && (
-        <div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/5 p-3">
-          <div className="flex items-center gap-2 text-xs font-semibold text-amber-500">
+        <div className="space-y-2 rounded-md border border-warn/40 bg-warn/5 p-3">
+          <div className="flex items-center gap-2 text-xs font-semibold text-warn">
             <AlertTriangle className="h-4 w-4" />
             {test.title}
           </div>
@@ -251,9 +245,7 @@ function BackendDiagnosticsPanel() {
           <div className="grid grid-cols-1 gap-2 pt-1 font-mono text-xs sm:grid-cols-3">
             {test.probes.map((p) => (
               <div key={p.name} className="rounded border border-border/60 bg-background/50 p-2">
-                <div className="text-[10px] uppercase tracking-widest text-muted-foreground">
-                  /{p.name}
-                </div>
+                <div className="data-label">/{p.name}</div>
                 <div className="mt-0.5 font-semibold text-foreground">
                   HTTP {p.status} ({p.latencyMs}ms)
                 </div>

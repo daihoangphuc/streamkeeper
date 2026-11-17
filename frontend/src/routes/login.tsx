@@ -78,9 +78,7 @@ function Login() {
           </div>
           <div className="leading-tight">
             <div className="text-base font-bold tracking-tight">StreamKeeper</div>
-            <div className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-              broadcast console
-            </div>
+            <div className="data-label">broadcast console</div>
           </div>
         </div>
 
@@ -124,7 +122,7 @@ function Login() {
               type="submit"
               size="lg"
               disabled={submitting}
-              className="w-full flex items-center justify-center gap-2.5 font-medium py-3 text-sm shadow-sm transition-all"
+              className="w-full flex items-center justify-center gap-2.5 font-medium py-3 text-sm transition-colors"
             >
               {submitting ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -137,7 +135,7 @@ function Login() {
 
           {auth0Configured ? (
             <>
-              <div className="flex items-center justify-center gap-2 text-[10px] uppercase tracking-widest text-muted-foreground">
+              <div className="flex items-center justify-center gap-2 data-label">
                 <span className="h-px flex-1 bg-border/60" />
                 hoặc
                 <span className="h-px flex-1 bg-border/60" />
@@ -147,7 +145,7 @@ function Login() {
                 size="lg"
                 disabled={auth0Loading}
                 onClick={() => auth0Login?.()}
-                className="w-full flex items-center justify-center gap-2.5 font-medium py-3 text-sm shadow-sm transition-all"
+                className="w-full flex items-center justify-center gap-2.5 font-medium py-3 text-sm transition-colors"
               >
                 {auth0Loading ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -161,15 +159,13 @@ function Login() {
 
           <div className="pt-2 border-t border-border/60 flex items-center justify-center gap-2 text-muted-foreground">
             <Lock className="h-3.5 w-3.5" />
-            <span className="font-mono text-[10.5px] uppercase tracking-wider">
-              {tr("page.login.help")}
-            </span>
+            <span className="font-mono text-[10.5px]">{tr("page.login.help")}</span>
           </div>
           <p className="text-center text-[11px] text-muted-foreground">{tr("page.login.note")}</p>
         </div>
 
-        <p className="mt-4 text-center font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-          StreamKeeper • Secure Broadcast Recording
+        <p className="mt-4 text-center font-mono text-[10px] text-muted-foreground">
+          Secure broadcast recording
         </p>
       </div>
     </div>

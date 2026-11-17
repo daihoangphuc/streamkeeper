@@ -67,7 +67,7 @@ const LIST_GRID =
 // lại xếp lưới 2 cột dạng "nhãn: giá trị". Đủ 6 cột như bản desktop, không ẩn gì.
 const LIST_CELL =
   "col-start-2 flex items-center justify-between gap-3 lg:col-start-auto lg:block lg:min-w-0";
-const LIST_LABEL = "font-mono text-[10px] uppercase tracking-wider text-muted-foreground lg:hidden";
+const LIST_LABEL = "data-label lg:hidden";
 const ALL = "__all__";
 
 type Joined = {
@@ -351,9 +351,7 @@ function Recordings() {
         {/* Bo loc: tu khoa · target (server-side) · khoang ngày · số dòng mỗi trang */}
         <section className="panel flex flex-wrap items-end gap-3 p-4">
           <div className="relative min-w-[220px] flex-1">
-            <label className="mb-1 block font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-              tìm kiếm
-            </label>
+            <label className="mb-1 block data-label">tìm kiếm</label>
             <Search className="pointer-events-none absolute left-3 top-[30px] h-4 w-4 text-muted-foreground" />
             <Input
               value={query}
@@ -364,9 +362,7 @@ function Recordings() {
           </div>
 
           <div className="w-full min-w-[180px] sm:w-auto">
-            <label className="mb-1 block font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-              target
-            </label>
+            <label className="mb-1 block data-label">target</label>
             <Select
               value={targetId ?? ALL}
               onValueChange={(v) => setTargetId(v === ALL ? null : v)}
@@ -386,9 +382,7 @@ function Recordings() {
           </div>
 
           <div>
-            <label className="mb-1 block font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-              {tr("recordings.fromDate")}
-            </label>
+            <label className="mb-1 block data-label">{tr("recordings.fromDate")}</label>
             <Input
               type="date"
               value={from}
@@ -399,9 +393,7 @@ function Recordings() {
           </div>
 
           <div>
-            <label className="mb-1 block font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-              {tr("recordings.toDate")}
-            </label>
+            <label className="mb-1 block data-label">{tr("recordings.toDate")}</label>
             <Input
               type="date"
               value={to}
@@ -412,9 +404,7 @@ function Recordings() {
           </div>
 
           <div className="w-[120px]">
-            <label className="mb-1 block font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-              {tr("recordings.perPage")}
-            </label>
+            <label className="mb-1 block data-label">{tr("recordings.perPage")}</label>
             <Select value={String(limit)} onValueChange={(v) => setLimit(Number(v))}>
               <SelectTrigger className="bg-surface">
                 <SelectValue />
@@ -513,7 +503,7 @@ function Recordings() {
             <div
               className={cn(
                 LIST_GRID,
-                "hidden border-b border-border px-5 py-2.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground lg:grid",
+                "hidden border-b border-border px-5 py-2.5 data-label lg:grid",
               )}
             >
               <span />
