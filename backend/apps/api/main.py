@@ -21,6 +21,7 @@ from apps.api.routers import (
     proxies,
     recordings,
     sessions,
+    system,
     targets,
     users,
     webhooks,
@@ -127,3 +128,4 @@ app.include_router(proxies.router)
 app.include_router(users.router)
 app.include_router(audit.router)
 app.include_router(organizations.router)
+app.include_router(system.router)

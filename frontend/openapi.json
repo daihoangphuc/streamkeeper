@@ -2095,7 +2095,7 @@
           "recordings"
         ],
         "summary": "Storyboard Vtt",
-        "description": "WebVTT scrubbing preview.\n\nCo sprite sheet (ban ghi MOI sau khi finalize sinh `<base>/storyboard.jpg`):\nmoi cue dai `interval` giay, payload `sprite.jpg#xywh=x,y,160,90` -- FE crop\ntile tuong ung bang CSS (media fragment trong <img> khong phai duong chay\nda browser). Khong co sprite: roi ve contract cu -- moi cue = 1 HLS segment\n(EXTINF that) voi cung mot thumbnail URL da ky.",
+        "description": "WebVTT scrubbing preview.\n\nCo sprite sheet (ban ghi MOI sau khi finalize sinh `<base>/storyboard.jpg`):\nmoi cue dai `interval` giay, payload `sprite.jpg#xywh=x,y,160,90` -- FE crop\ntile tuong ung bang CSS (media fragment trong <img> khong phai duong chay\nda browser). Khong co sprite: roi ve contract cu -- moi cue = 1 HLS segment\n(EXTINF that) voi cung mot thumbnail URL da ky.\n\nLUU Y: layout duoc tai tinh tu settings hien tai, trong khi sprite da \"nung\"\nluc finalize. Doi STORYBOARD_MAX_TILES/MIN_DURATION_SECONDS sau khi da co\nban ghi se lam cue lech tile cu -- xem canh bao trong settings.py.",
         "operationId": "storyboard_vtt_api_v1_recordings__recording_id__storyboard_vtt_get",
         "parameters": [
           {
@@ -2959,6 +2959,100 @@
         }
       }
     },
+    "/api/v1/nodes/provision": {
+      "post": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "Provision Node",
+        "description": "Create a node and issue its one-time, node-scoped worker credential.",
+        "operationId": "provision_node_api_v1_nodes_provision_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-Auth0-Id-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Auth0-Id-Token"
+            }
+          },
+          {
+            "name": "X-Auth0-User-Email",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Auth0-User-Email"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeRegisterRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Provision Node Api V1 Nodes Provision Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/nodes/heartbeat": {
       "post": {
         "tags": [
@@ -3639,6 +3733,190 @@
         }
       }
     },
+    "/api/v1/nodes/{node_id}/revoke": {
+      "post": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "Revoke Node Tokens",
+        "operationId": "revoke_node_tokens_api_v1_nodes__node_id__revoke_post",
+        "parameters": [
+          {
+            "name": "node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Node Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-Auth0-Id-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Auth0-Id-Token"
+            }
+          },
+          {
+            "name": "X-Auth0-User-Email",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Auth0-User-Email"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Revoke Node Tokens Api V1 Nodes  Node Id  Revoke Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/{node_id}/rotate-token": {
+      "post": {
+        "tags": [
+          "nodes"
+        ],
+        "summary": "Rotate Node Token",
+        "operationId": "rotate_node_token_api_v1_nodes__node_id__rotate_token_post",
+        "parameters": [
+          {
+            "name": "node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Node Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-Auth0-Id-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Auth0-Id-Token"
+            }
+          },
+          {
+            "name": "X-Auth0-User-Email",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Auth0-User-Email"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Rotate Node Token Api V1 Nodes  Node Id  Rotate Token Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/nodes": {
       "get": {
         "tags": [
@@ -3991,6 +4269,92 @@
                   "type": "object",
                   "additionalProperties": true,
                   "title": "Response Delete Node Api V1 Nodes  Node Id  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/overview/snapshot": {
+      "get": {
+        "tags": [
+          "overview"
+        ],
+        "summary": "Overview Snapshot",
+        "description": "Return both counters in one SQL statement so they share one DB snapshot.",
+        "operationId": "overview_snapshot_api_v1_overview_snapshot_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-Auth0-Id-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Auth0-Id-Token"
+            }
+          },
+          {
+            "name": "X-Auth0-User-Email",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Auth0-User-Email"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "integer"
+                  },
+                  "title": "Response Overview Snapshot Api V1 Overview Snapshot Get"
                 }
               }
             }
@@ -5985,6 +6349,331 @@
           }
         }
       }
+    },
+    "/api/v1/system/config": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "System Config",
+        "description": "Return an allowlisted view of effective settings.\n\nSecret values are never revealed: they are shown only as ``******`` when\nconfigured (empty when unset). Fields outside ``_CONFIG_SCHEMA`` cannot be\nreturned even if new secrets are added to ``Settings`` later.",
+        "operationId": "system_config_api_v1_system_config_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-Auth0-Id-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Auth0-Id-Token"
+            }
+          },
+          {
+            "name": "X-Auth0-User-Email",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Auth0-User-Email"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemConfigOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/status": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "System Status",
+        "description": "Live process/host/DB snapshot for the dashboard status cards.",
+        "operationId": "system_status_api_v1_system_status_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-Auth0-Id-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Auth0-Id-Token"
+            }
+          },
+          {
+            "name": "X-Auth0-User-Email",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Auth0-User-Email"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemStatusOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/logs/ticket": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Get Log Ticket",
+        "description": "Mint a short-lived HMAC ticket for EventSource (no Authorization header).",
+        "operationId": "get_log_ticket_api_v1_system_logs_ticket_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-Auth0-Id-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Auth0-Id-Token"
+            }
+          },
+          {
+            "name": "X-Auth0-User-Email",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Auth0-User-Email"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogTicketOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/logs/stream": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Stream Logs",
+        "description": "Tail the in-memory structlog buffer as SSE (API process + admin only).",
+        "operationId": "stream_logs_api_v1_system_logs_stream_get",
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Uid"
+            }
+          },
+          {
+            "name": "exp",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Exp"
+            }
+          },
+          {
+            "name": "sig",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Sig"
+            }
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "DEBUG",
+              "title": "Level"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Q"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -6186,6 +6875,61 @@
         ],
         "title": "Body_upload_segment_api_v1_nodes_upload_segment_post"
       },
+      "CgroupOut": {
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "title": "Available",
+            "default": false
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "memory_limit_mb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Limit Mb"
+          },
+          "memory_used_mb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Used Mb"
+          },
+          "cpu_cores_quota": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Cores Quota"
+          }
+        },
+        "type": "object",
+        "title": "CgroupOut"
+      },
       "ClaimJobRequest": {
         "properties": {
           "node_name": {
@@ -6210,6 +6954,176 @@
         ],
         "title": "ClaimJobRequest"
       },
+      "ConfigGroupOut": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigItemOut"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "label",
+          "items"
+        ],
+        "title": "ConfigGroupOut"
+      },
+      "ConfigItemOut": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "value": {
+            "title": "Value"
+          },
+          "sensitive": {
+            "type": "boolean",
+            "title": "Sensitive",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "label"
+        ],
+        "title": "ConfigItemOut"
+      },
+      "CountsOut": {
+        "properties": {
+          "users": {
+            "type": "integer",
+            "title": "Users"
+          },
+          "targets": {
+            "type": "integer",
+            "title": "Targets"
+          },
+          "live_targets": {
+            "type": "integer",
+            "title": "Live Targets"
+          },
+          "active_sessions": {
+            "type": "integer",
+            "title": "Active Sessions"
+          },
+          "recordings": {
+            "type": "integer",
+            "title": "Recordings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "users",
+          "targets",
+          "live_targets",
+          "active_sessions",
+          "recordings"
+        ],
+        "title": "CountsOut"
+      },
+      "CpuOut": {
+        "properties": {
+          "percent": {
+            "type": "number",
+            "title": "Percent"
+          },
+          "load_avg_1m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Load Avg 1M"
+          },
+          "load_avg_5m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Load Avg 5M"
+          },
+          "load_avg_15m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Load Avg 15M"
+          },
+          "logical_cores": {
+            "type": "integer",
+            "title": "Logical Cores"
+          }
+        },
+        "type": "object",
+        "required": [
+          "percent",
+          "logical_cores"
+        ],
+        "title": "CpuOut"
+      },
+      "DatabaseOut": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "latency_ms": {
+            "type": "number",
+            "title": "Latency Ms"
+          },
+          "backend": {
+            "type": "string",
+            "title": "Backend"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "latency_ms",
+          "backend"
+        ],
+        "title": "DatabaseOut"
+      },
       "DeleteProxyRequest": {
         "properties": {
           "url": {
@@ -6222,6 +7136,39 @@
           "url"
         ],
         "title": "DeleteProxyRequest"
+      },
+      "DiskUsageOut": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "total_mb": {
+            "type": "number",
+            "title": "Total Mb"
+          },
+          "used_mb": {
+            "type": "number",
+            "title": "Used Mb"
+          },
+          "free_mb": {
+            "type": "number",
+            "title": "Free Mb"
+          },
+          "percent": {
+            "type": "number",
+            "title": "Percent"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "total_mb",
+          "used_mb",
+          "free_mb",
+          "percent"
+        ],
+        "title": "DiskUsageOut"
       },
       "EventType": {
         "type": "string",
@@ -6534,6 +7481,57 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
+      "HostOut": {
+        "properties": {
+          "platform": {
+            "type": "string",
+            "title": "Platform"
+          },
+          "python_version": {
+            "type": "string",
+            "title": "Python Version"
+          },
+          "cpu_count": {
+            "type": "integer",
+            "title": "Cpu Count"
+          },
+          "cpu_model": {
+            "type": "string",
+            "title": "Cpu Model"
+          },
+          "uptime_seconds": {
+            "type": "number",
+            "title": "Uptime Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "platform",
+          "python_version",
+          "cpu_count",
+          "cpu_model",
+          "uptime_seconds"
+        ],
+        "title": "HostOut"
+      },
+      "LogTicketOut": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "expires_at": {
+            "type": "integer",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "url",
+          "expires_at"
+        ],
+        "title": "LogTicketOut"
+      },
       "MediaUrlOut": {
         "properties": {
           "url": {
@@ -6547,6 +7545,34 @@
         ],
         "title": "MediaUrlOut",
         "description": "URL da ky tra ve dang JSON khi client khong the nhan 302 (fetch)."
+      },
+      "MemoryOut": {
+        "properties": {
+          "total_mb": {
+            "type": "number",
+            "title": "Total Mb"
+          },
+          "used_mb": {
+            "type": "number",
+            "title": "Used Mb"
+          },
+          "available_mb": {
+            "type": "number",
+            "title": "Available Mb"
+          },
+          "percent": {
+            "type": "number",
+            "title": "Percent"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total_mb",
+          "used_mb",
+          "available_mb",
+          "percent"
+        ],
+        "title": "MemoryOut"
       },
       "NodeActiveSessionItem": {
         "properties": {
@@ -7254,6 +8280,44 @@
         "title": "PlaybackOut",
         "description": "URL cho player + dinh dang de SPA biet dua cho hls.js hay <video src>."
       },
+      "ProcessOut": {
+        "properties": {
+          "pid": {
+            "type": "integer",
+            "title": "Pid"
+          },
+          "uptime_seconds": {
+            "type": "number",
+            "title": "Uptime Seconds"
+          },
+          "cpu_percent": {
+            "type": "number",
+            "title": "Cpu Percent"
+          },
+          "rss_mb": {
+            "type": "number",
+            "title": "Rss Mb"
+          },
+          "vms_mb": {
+            "type": "number",
+            "title": "Vms Mb"
+          },
+          "threads": {
+            "type": "integer",
+            "title": "Threads"
+          }
+        },
+        "type": "object",
+        "required": [
+          "pid",
+          "uptime_seconds",
+          "cpu_percent",
+          "rss_mb",
+          "vms_mb",
+          "threads"
+        ],
+        "title": "ProcessOut"
+      },
       "ProfileSearchOut": {
         "properties": {
           "query": {
@@ -7767,6 +8831,124 @@
           "created_at"
         ],
         "title": "SessionOut"
+      },
+      "SwapOut": {
+        "properties": {
+          "total_mb": {
+            "type": "number",
+            "title": "Total Mb"
+          },
+          "used_mb": {
+            "type": "number",
+            "title": "Used Mb"
+          },
+          "percent": {
+            "type": "number",
+            "title": "Percent"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total_mb",
+          "used_mb",
+          "percent"
+        ],
+        "title": "SwapOut"
+      },
+      "SystemConfigOut": {
+        "properties": {
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigGroupOut"
+            },
+            "type": "array",
+            "title": "Groups"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "generated_at",
+          "groups",
+          "total"
+        ],
+        "title": "SystemConfigOut"
+      },
+      "SystemStatusOut": {
+        "properties": {
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At"
+          },
+          "env": {
+            "type": "string",
+            "title": "Env"
+          },
+          "process": {
+            "$ref": "#/components/schemas/ProcessOut"
+          },
+          "host": {
+            "$ref": "#/components/schemas/HostOut"
+          },
+          "cpu": {
+            "$ref": "#/components/schemas/CpuOut"
+          },
+          "memory": {
+            "$ref": "#/components/schemas/MemoryOut"
+          },
+          "swap": {
+            "$ref": "#/components/schemas/SwapOut"
+          },
+          "disks": {
+            "items": {
+              "$ref": "#/components/schemas/DiskUsageOut"
+            },
+            "type": "array",
+            "title": "Disks"
+          },
+          "cgroup": {
+            "$ref": "#/components/schemas/CgroupOut"
+          },
+          "database": {
+            "$ref": "#/components/schemas/DatabaseOut"
+          },
+          "workers": {
+            "$ref": "#/components/schemas/WorkersOut"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/CountsOut"
+          },
+          "log_buffer": {
+            "type": "integer",
+            "title": "Log Buffer"
+          }
+        },
+        "type": "object",
+        "required": [
+          "generated_at",
+          "env",
+          "process",
+          "host",
+          "cpu",
+          "memory",
+          "swap",
+          "disks",
+          "cgroup",
+          "database",
+          "workers",
+          "counts",
+          "log_buffer"
+        ],
+        "title": "SystemStatusOut"
       },
       "TargetCreate": {
         "properties": {
@@ -8517,6 +9699,36 @@
           "is_enabled"
         ],
         "title": "WebhookOut"
+      },
+      "WorkersOut": {
+        "properties": {
+          "registered": {
+            "type": "integer",
+            "title": "Registered"
+          },
+          "online": {
+            "type": "integer",
+            "title": "Online"
+          },
+          "last_heartbeat_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Heartbeat At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "registered",
+          "online"
+        ],
+        "title": "WorkersOut"
       }
     }
   }

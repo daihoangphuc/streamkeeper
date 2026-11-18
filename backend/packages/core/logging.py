@@ -8,6 +8,8 @@ import re
 
 import structlog
 
+from packages.core.log_hub import log_hub
+
 _correlation_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "correlation_id", default=None
 )
@@ -70,6 +72,63 @@ def _inject_context(logger, method_name, event_dict):  # noqa: ANN001
     return event_dict
 
 
+_MAX_FIELD_CHARS = 300
+_MAX_FIELDS = 12
+_MAX_COLLECTION_ITEMS = 20
+
+
+def _safe_log_value(value: object, depth: int = 0) -> object:
+    """Trim arbitrary log values before they reach an SSE consumer.
+
+    Log events routinely carry ORM objects, exceptions and big payloads. The
+    live log viewer only needs a readable preview, so cap strings and nested
+    collections instead of trying to JSON-serialize everything.
+    """
+    if depth > 2:
+        return "...[depth]"
+    if value is None or isinstance(value, bool | int | float):
+        return value
+    if isinstance(value, str):
+        text = value.replace("\n", " ")
+        return text[:_MAX_FIELD_CHARS] + "…" if len(text) > _MAX_FIELD_CHARS else text
+    if isinstance(value, dict):
+        return {
+            str(k)[:60]: _safe_log_value(v, depth + 1)
+            for k, v in list(value.items())[:_MAX_COLLECTION_ITEMS]
+        }
+    if isinstance(value, (list, tuple, set)):
+        return [_safe_log_value(v, depth + 1) for v in list(value)[:_MAX_COLLECTION_ITEMS]]
+    text = str(value)
+    return text[:_MAX_FIELD_CHARS] + "…" if len(text) > _MAX_FIELD_CHARS else text
+
+
+def _capture_log(logger, method_name, event_dict):  # noqa: ANN001
+    """Mirror the masked event into the in-memory hub used by the log stream.
+
+    Runs *after* ``_mask_secrets`` so credentials are redacted before the data
+    is exposed over SSE. Must never raise: a broken diagnostics sink must not
+    take down request logging.
+    """
+    try:
+        fields: dict[str, object] = {}
+        for key, value in event_dict.items():
+            if key in ("event", "level", "timestamp"):
+                continue
+            if len(fields) >= _MAX_FIELDS:
+                fields["_truncated"] = True
+                break
+            fields[str(key)[:60]] = _safe_log_value(value)
+        log_hub.publish(
+            ts=str(event_dict.get("timestamp") or ""),
+            level=str(event_dict.get("level") or method_name or "info").upper(),
+            event=str(event_dict.get("event") or ""),
+            fields=fields,
+        )
+    except Exception:  # noqa: BLE001
+        pass
+    return event_dict
+
+
 def configure_logging() -> None:
     global _configured
     if _configured:
@@ -89,6 +148,7 @@ def configure_logging() -> None:
             structlog.processors.TimeStamper(fmt="iso"),
             _inject_context,
             _mask_secrets,
+            _capture_log,
             structlog.processors.JSONRenderer(),
         ],
         wrapper_class=structlog.make_filtering_bound_logger(level),

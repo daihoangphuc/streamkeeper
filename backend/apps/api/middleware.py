@@ -125,10 +125,11 @@ class RateLimitMiddleware:
             return
 
         path = scope.get("path", "")
-        # Bỏ qua health check, media streaming, SSE events và edge worker nodes
+        # Bỏ qua health check, media streaming, SSE streams và edge worker nodes
         if (
             not path.startswith("/api/")
             or path.startswith("/api/v1/events")
+            or path.startswith("/api/v1/system/logs/stream")
             or path.startswith("/api/v1/nodes")
             or path.startswith("/media")
             or path == "/healthz"

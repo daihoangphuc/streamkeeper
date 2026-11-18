@@ -35,6 +35,14 @@ export type PlaybackOut = Schemas["PlaybackOut"];
 export type MediaUrlOut = Schemas["MediaUrlOut"];
 export type EventsTicketOut = Schemas["EventsTicketOut"];
 
+/* --------------------- system diagnostics (/system) ------------------------ */
+
+export type SystemStatusOut = Schemas["SystemStatusOut"];
+export type SystemConfigOut = Schemas["SystemConfigOut"];
+export type ConfigGroupOut = Schemas["ConfigGroupOut"];
+export type ConfigItemOut = Schemas["ConfigItemOut"];
+export type LogTicketOut = Schemas["LogTicketOut"];
+
 /* -------------------------- edge nodes (/nodes) --------------------------- */
 
 export type WorkerNodeOut = Schemas["NodeResponse"];

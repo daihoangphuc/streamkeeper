@@ -47,6 +47,12 @@ and Caddy. The SQLite database file is created automatically by the `sqlite-boot
 
 Open the dashboard at **http://localhost:8080**.
 
+Admins (owner/admin) also have a **System** page at `/system`: live server
+status (CPU/RAM/disk/DB), an allowlisted settings view with secrets masked as
+`******`, and a real-time SSE log stream of the API process. The log stream uses
+a short-lived HMAC ticket (never a raw API key in the URL); worker logs remain
+available via `docker logs worker`.
+
 Create your first user + API key (one time):
 
 ```bash

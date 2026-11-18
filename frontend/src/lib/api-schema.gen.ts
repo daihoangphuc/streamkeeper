@@ -340,6 +340,10 @@ export interface paths {
          *     tile tuong ung bang CSS (media fragment trong <img> khong phai duong chay
          *     da browser). Khong co sprite: roi ve contract cu -- moi cue = 1 HLS segment
          *     (EXTINF that) voi cung mot thumbnail URL da ky.
+         *
+         *     LUU Y: layout duoc tai tinh tu settings hien tai, trong khi sprite da "nung"
+         *     luc finalize. Doi STORYBOARD_MAX_TILES/MIN_DURATION_SECONDS sau khi da co
+         *     ban ghi se lam cue lech tile cu -- xem canh bao trong settings.py.
          */
         get: operations["storyboard_vtt_api_v1_recordings__recording_id__storyboard_vtt_get"];
         put?: never;
@@ -504,6 +508,26 @@ export interface paths {
          * @description Registers or re-authenticates an Edge Worker Node.
          */
         post: operations["register_node_api_v1_nodes_register_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nodes/provision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Provision Node
+         * @description Create a node and issue its one-time, node-scoped worker credential.
+         */
+        post: operations["provision_node_api_v1_nodes_provision_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -729,6 +753,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/nodes/{node_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke Node Tokens */
+        post: operations["revoke_node_tokens_api_v1_nodes__node_id__revoke_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nodes/{node_id}/rotate-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rotate Node Token */
+        post: operations["rotate_node_token_api_v1_nodes__node_id__rotate_token_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/nodes": {
         parameters: {
             query?: never;
@@ -775,6 +833,26 @@ export interface paths {
          * @description Updates edge node configuration or control state (pause/drain/resume).
          */
         patch: operations["update_node_api_v1_nodes__node_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/overview/snapshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Overview Snapshot
+         * @description Return both counters in one SQL statement so they share one DB snapshot.
+         */
+        get: operations["overview_snapshot_api_v1_overview_snapshot_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/proxies": {
@@ -1020,6 +1098,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * System Config
+         * @description Return an allowlisted view of effective settings.
+         *
+         *     Secret values are never revealed: they are shown only as ``******`` when
+         *     configured (empty when unset). Fields outside ``_CONFIG_SCHEMA`` cannot be
+         *     returned even if new secrets are added to ``Settings`` later.
+         */
+        get: operations["system_config_api_v1_system_config_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * System Status
+         * @description Live process/host/DB snapshot for the dashboard status cards.
+         */
+        get: operations["system_status_api_v1_system_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/logs/ticket": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Log Ticket
+         * @description Mint a short-lived HMAC ticket for EventSource (no Authorization header).
+         */
+        get: operations["get_log_ticket_api_v1_system_logs_ticket_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/logs/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream Logs
+         * @description Tail the in-memory structlog buffer as SSE (API process + admin only).
+         */
+        get: operations["stream_logs_api_v1_system_logs_stream_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1090,6 +1252,22 @@ export interface components {
             /** File */
             file: string;
         };
+        /** CgroupOut */
+        CgroupOut: {
+            /**
+             * Available
+             * @default false
+             */
+            available: boolean;
+            /** Version */
+            version?: string | null;
+            /** Memory Limit Mb */
+            memory_limit_mb?: number | null;
+            /** Memory Used Mb */
+            memory_used_mb?: number | null;
+            /** Cpu Cores Quota */
+            cpu_cores_quota?: number | null;
+        };
         /** ClaimJobRequest */
         ClaimJobRequest: {
             /** Node Name */
@@ -1097,10 +1275,83 @@ export interface components {
             /** Region */
             region?: string | null;
         };
+        /** ConfigGroupOut */
+        ConfigGroupOut: {
+            /** Name */
+            name: string;
+            /** Label */
+            label: string;
+            /** Items */
+            items: components["schemas"]["ConfigItemOut"][];
+        };
+        /** ConfigItemOut */
+        ConfigItemOut: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Value */
+            value?: unknown;
+            /**
+             * Sensitive
+             * @default false
+             */
+            sensitive: boolean;
+        };
+        /** CountsOut */
+        CountsOut: {
+            /** Users */
+            users: number;
+            /** Targets */
+            targets: number;
+            /** Live Targets */
+            live_targets: number;
+            /** Active Sessions */
+            active_sessions: number;
+            /** Recordings */
+            recordings: number;
+        };
+        /** CpuOut */
+        CpuOut: {
+            /** Percent */
+            percent: number;
+            /** Load Avg 1M */
+            load_avg_1m?: number | null;
+            /** Load Avg 5M */
+            load_avg_5m?: number | null;
+            /** Load Avg 15M */
+            load_avg_15m?: number | null;
+            /** Logical Cores */
+            logical_cores: number;
+        };
+        /** DatabaseOut */
+        DatabaseOut: {
+            /** Ok */
+            ok: boolean;
+            /** Latency Ms */
+            latency_ms: number;
+            /** Backend */
+            backend: string;
+            /** Error */
+            error?: string | null;
+        };
         /** DeleteProxyRequest */
         DeleteProxyRequest: {
             /** Url */
             url: string;
+        };
+        /** DiskUsageOut */
+        DiskUsageOut: {
+            /** Path */
+            path: string;
+            /** Total Mb */
+            total_mb: number;
+            /** Used Mb */
+            used_mb: number;
+            /** Free Mb */
+            free_mb: number;
+            /** Percent */
+            percent: number;
         };
         /**
          * EventType
@@ -1230,6 +1481,26 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** HostOut */
+        HostOut: {
+            /** Platform */
+            platform: string;
+            /** Python Version */
+            python_version: string;
+            /** Cpu Count */
+            cpu_count: number;
+            /** Cpu Model */
+            cpu_model: string;
+            /** Uptime Seconds */
+            uptime_seconds: number;
+        };
+        /** LogTicketOut */
+        LogTicketOut: {
+            /** Url */
+            url: string;
+            /** Expires At */
+            expires_at: number;
+        };
         /**
          * MediaUrlOut
          * @description URL da ky tra ve dang JSON khi client khong the nhan 302 (fetch).
@@ -1237,6 +1508,17 @@ export interface components {
         MediaUrlOut: {
             /** Url */
             url: string;
+        };
+        /** MemoryOut */
+        MemoryOut: {
+            /** Total Mb */
+            total_mb: number;
+            /** Used Mb */
+            used_mb: number;
+            /** Available Mb */
+            available_mb: number;
+            /** Percent */
+            percent: number;
         };
         /** NodeActiveSessionItem */
         NodeActiveSessionItem: {
@@ -1495,6 +1777,21 @@ export interface components {
             /** Format */
             format: string;
         };
+        /** ProcessOut */
+        ProcessOut: {
+            /** Pid */
+            pid: number;
+            /** Uptime Seconds */
+            uptime_seconds: number;
+            /** Cpu Percent */
+            cpu_percent: number;
+            /** Rss Mb */
+            rss_mb: number;
+            /** Vms Mb */
+            vms_mb: number;
+            /** Threads */
+            threads: number;
+        };
         /**
          * ProfileSearchOut
          * @description Envelope for a typeahead answer.
@@ -1719,6 +2016,50 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** SwapOut */
+        SwapOut: {
+            /** Total Mb */
+            total_mb: number;
+            /** Used Mb */
+            used_mb: number;
+            /** Percent */
+            percent: number;
+        };
+        /** SystemConfigOut */
+        SystemConfigOut: {
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /** Groups */
+            groups: components["schemas"]["ConfigGroupOut"][];
+            /** Total */
+            total: number;
+        };
+        /** SystemStatusOut */
+        SystemStatusOut: {
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /** Env */
+            env: string;
+            process: components["schemas"]["ProcessOut"];
+            host: components["schemas"]["HostOut"];
+            cpu: components["schemas"]["CpuOut"];
+            memory: components["schemas"]["MemoryOut"];
+            swap: components["schemas"]["SwapOut"];
+            /** Disks */
+            disks: components["schemas"]["DiskUsageOut"][];
+            cgroup: components["schemas"]["CgroupOut"];
+            database: components["schemas"]["DatabaseOut"];
+            workers: components["schemas"]["WorkersOut"];
+            counts: components["schemas"]["CountsOut"];
+            /** Log Buffer */
+            log_buffer: number;
         };
         /** TargetCreate */
         TargetCreate: {
@@ -1978,6 +2319,15 @@ export interface components {
             target_id?: string | null;
             /** Is Enabled */
             is_enabled: boolean;
+        };
+        /** WorkersOut */
+        WorkersOut: {
+            /** Registered */
+            registered: number;
+            /** Online */
+            online: number;
+            /** Last Heartbeat At */
+            last_heartbeat_at?: string | null;
         };
     };
     responses: never;
@@ -3122,6 +3472,45 @@ export interface operations {
             };
         };
     };
+    provision_node_api_v1_nodes_provision_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "X-Auth0-Id-Token"?: string | null;
+                "X-Auth0-User-Email"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeRegisterRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     heartbeat_node_api_v1_nodes_heartbeat_post: {
         parameters: {
             query?: never;
@@ -3529,6 +3918,80 @@ export interface operations {
             };
         };
     };
+    revoke_node_tokens_api_v1_nodes__node_id__revoke_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "X-Auth0-Id-Token"?: string | null;
+                "X-Auth0-User-Email"?: string | null;
+            };
+            path: {
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rotate_node_token_api_v1_nodes__node_id__rotate_token_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "X-Auth0-Id-Token"?: string | null;
+                "X-Auth0-User-Email"?: string | null;
+            };
+            path: {
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_nodes_api_v1_nodes_get: {
         parameters: {
             query?: never;
@@ -3661,6 +4124,41 @@ export interface operations {
                 content: {
                     "application/json": {
                         [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    overview_snapshot_api_v1_overview_snapshot_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "X-Auth0-Id-Token"?: string | null;
+                "X-Auth0-User-Email"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: number;
                     };
                 };
             };
@@ -4430,6 +4928,140 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrgMemberOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    system_config_api_v1_system_config_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "X-Auth0-Id-Token"?: string | null;
+                "X-Auth0-User-Email"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemConfigOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    system_status_api_v1_system_status_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "X-Auth0-Id-Token"?: string | null;
+                "X-Auth0-User-Email"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemStatusOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_log_ticket_api_v1_system_logs_ticket_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "X-Auth0-Id-Token"?: string | null;
+                "X-Auth0-User-Email"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogTicketOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stream_logs_api_v1_system_logs_stream_get: {
+        parameters: {
+            query: {
+                uid: string;
+                exp: string;
+                sig: string;
+                level?: string;
+                q?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
