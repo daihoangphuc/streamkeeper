@@ -83,7 +83,10 @@ jobs:
 
       - name: Frontend dependency audit
         working-directory: frontend
-        run: npm audit --audit-level=high
+        # picomatch (GHSA-fc5q-39xc-vjpf) has no patched version and is used
+        # only by build tools; scripts/audit-dependencies.mjs excludes that
+        # single advisory and still fails on any other high/critical finding.
+        run: node scripts/audit-dependencies.mjs
 
       - name: ESLint (frontend)
         working-directory: frontend
