@@ -26,7 +26,7 @@
 	@compressible {
 		# SSE frames must reach the browser as-written: buffering/compressing
 		# them delays event delivery and can break long-lived streams.
-		not path *.ts *.m3u8 *.mp4 *.jpg *.webp /api/v1/events/stream /api/v1/events/stream/*
+		not path *.ts *.m3u8 *.mp4 *.jpg *.webp *.woff2 /api/v1/events/stream /api/v1/events/stream/*
 	}
 	encode @compressible zstd gzip
 
