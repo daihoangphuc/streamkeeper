@@ -24,7 +24,9 @@
 	# còn là phương án dự phòng cho response ĐỘNG từ API (JSON), gần như không
 	# còn chạm tới static asset nữa.
 	@compressible {
-		not path *.ts *.m3u8 *.mp4 *.jpg *.webp
+		# SSE frames must reach the browser as-written: buffering/compressing
+		# them delays event delivery and can break long-lived streams.
+		not path *.ts *.m3u8 *.mp4 *.jpg *.webp /api/v1/events/stream /api/v1/events/stream/*
 	}
 	encode @compressible zstd gzip
 
@@ -42,7 +44,7 @@
 	handle @assets {
 		root * /srv
 		file_server {
-			precompressed br gzip zstd
+			precompressed br zstd gzip
 		}
 	}
 
@@ -135,7 +137,7 @@
 		root * /srv
 		try_files {path} /index.html
 		file_server {
-			precompressed br gzip zstd
+			precompressed br zstd gzip
 		}
 	}
 }
