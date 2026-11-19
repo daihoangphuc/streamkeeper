@@ -239,8 +239,21 @@ async def require_node_auth(
             raise HTTPException(status_code=429, detail="Node rate limit exceeded", headers={"Retry-After": "60"})
         recent.append(now_mono)
         _NODE_RATE[str(node.id)] = recent
-    token_row.last_used_at = datetime.now(UTC)
-    await db.commit()
+    # Throttle the "last used" heartbeat: one UPDATE/COMMIT per token per window
+    # instead of one per request. Everything else in require_node_auth is read-only.
+    now_utc = datetime.now(UTC)
+    last_used = token_row.last_used_at
+    if last_used is not None and last_used.tzinfo is None:
+        last_used = last_used.replace(tzinfo=UTC)
+    flush_after = float(get_settings().node_token_last_used_flush_seconds)
+    stale = (
+        last_used is None
+        or flush_after <= 0
+        or (now_utc - last_used).total_seconds() >= flush_after
+    )
+    if stale:
+        token_row.last_used_at = now_utc
+        await db.commit()
     path = request.url.path
     required_scope = (
         "heartbeat" if path.endswith("/heartbeat") else

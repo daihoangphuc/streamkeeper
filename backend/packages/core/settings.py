@@ -141,6 +141,10 @@ class Settings(BaseSettings):
     # Distributed Edge Workers
     edge_node_auth_secret: str = ""
     edge_node_heartbeat_timeout_seconds: int = 45
+    # require_node_auth used to UPDATE last_used_at + commit on EVERY node request,
+    # amplifying writes into the same SQLite file the worker writes. Flush at most
+    # once per token per this window; 0 restores the old write-every-request behaviour.
+    node_token_last_used_flush_seconds: float = 60.0
     # Deprecated compatibility values; edge workers use per-node DB tokens.
     edge_node_allow_open_registration: bool = False
 
