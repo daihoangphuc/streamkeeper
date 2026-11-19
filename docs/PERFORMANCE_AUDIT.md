@@ -230,8 +230,9 @@ khi deploy; mỗi finding **1 commit riêng**, không đổi API contract hay h�
 
 ### F4 — số đo thật (quyết định: GIỮ 0022)
 
-Benchmark local (`sqlite3`, 6.000 dòng INSERT/transaction, 9 lần chạy/đợt, đổi thứ tự để giảm
-nhiễu; hai DB chỉ khác index `idx_recording_sessions_created_at_desc`):
+Benchmark local (`scripts/perf_migration_0022.py`; `sqlite3`, 6.000 dòng INSERT/transaction,
+9 lần chạy/đợt, đổi thứ tự để giảm nhiễu; hai DB chỉ khác index
+`idx_recording_sessions_created_at_desc`):
 
 | Đợt | Không có index trùng | Có index trùng | Chênh |
 |---|---|---|---|
