@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import random
 from typing import AsyncIterator
 
 import httpx
@@ -14,6 +15,16 @@ log = get_logger(__name__)
 
 # Shared retry schedule for bot API calls (read-only in every caller).
 _RETRY_BACKOFF = (1, 2, 5, 10, 30)
+
+
+def _retry_backoff_delay(attempt: int, backoff: tuple[int, ...] = _RETRY_BACKOFF) -> float:
+    """Jitter fixed backoff so parallel failures do not retry in lockstep.
+
+    A server-supplied ``retry_after`` (429) is deliberately NOT jittered: it is
+    an explicit instruction from Telegram and must be honoured verbatim.
+    """
+    base = backoff[min(max(attempt, 1) - 1, len(backoff) - 1)]
+    return base * random.uniform(0.8, 1.2)
 
 
 class TelegramFileTooBigError(Exception):
@@ -201,7 +212,7 @@ class TelegramClient:
                         attempt=attempts,
                     )
                     if attempts < max_attempts:
-                        sleep_time = backoff[min(attempts - 1, len(backoff) - 1)]
+                        sleep_time = _retry_backoff_delay(attempts, backoff)
                         await asyncio.sleep(sleep_time)
                         continue
                     response.raise_for_status()
@@ -228,7 +239,7 @@ class TelegramClient:
                     attempt=attempts,
                 )
                 if attempts < max_attempts:
-                    sleep_time = backoff[min(attempts - 1, len(backoff) - 1)]
+                    sleep_time = _retry_backoff_delay(attempts, backoff)
                     await asyncio.sleep(sleep_time)
                     continue
                 raise e
@@ -307,7 +318,7 @@ class TelegramClient:
                         status_code=response.status_code,
                         attempt=attempt,
                     )
-                    await asyncio.sleep(backoff[min(attempt - 1, len(backoff) - 1)])
+                    await asyncio.sleep(_retry_backoff_delay(attempt, backoff))
                     last_exc = RuntimeError(f"telegram {response.status_code}")
                     continue
 

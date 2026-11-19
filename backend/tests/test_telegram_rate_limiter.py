@@ -4,7 +4,25 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from packages.core.settings import Settings
-from packages.storage.telegram_client import TelegramClient
+from packages.storage.telegram_client import TelegramClient, _retry_backoff_delay
+
+
+def test_retry_backoff_delay_is_jittered_and_bounded(monkeypatch):
+    """Fixed retry delays must be jittered (±20%), with the cap preserved."""
+    monkeypatch.setattr(
+        "packages.storage.telegram_client.random.uniform", lambda _lo, _hi: 0.8
+    )
+    assert _retry_backoff_delay(1) == pytest.approx(0.8)
+
+    monkeypatch.setattr(
+        "packages.storage.telegram_client.random.uniform", lambda _lo, _hi: 1.2
+    )
+    assert _retry_backoff_delay(3) == pytest.approx(6.0)   # base 5s
+    assert _retry_backoff_delay(999) == pytest.approx(36.0)  # capped at base 30s
+
+    monkeypatch.undo()
+    samples = {_retry_backoff_delay(2) for _ in range(20)}
+    assert len(samples) > 1
 
 
 @pytest.mark.asyncio
