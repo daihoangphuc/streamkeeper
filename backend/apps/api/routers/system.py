@@ -483,32 +483,54 @@ async def _database_status() -> tuple[DatabaseOut, CountsOut, WorkersOut]:
         return db, empty, WorkersOut(registered=0, online=0)
 
 
+# Short-lived snapshot cache. Auth is checked by the dependency BEFORE this
+# function runs, so nothing leaks between users. Single-flight lock prevents a
+# burst of dashboard polls from running psutil.cpu_percent(interval=0.15) N times.
+_status_cache: tuple[float, SystemStatusOut] | None = None
+_status_cache_lock = asyncio.Lock()
+
+
 @router.get("/status", response_model=SystemStatusOut)
 async def system_status(
     _user: User = Depends(require_role(["admin", "owner"])),
 ) -> SystemStatusOut:
     """Live process/host/DB snapshot for the dashboard status cards."""
+    global _status_cache
     settings = get_settings()
-    host, cpu, memory, swap = await asyncio.to_thread(_host_info)
-    process = await asyncio.to_thread(_process_info)
-    disks = await asyncio.to_thread(_disks, settings)
-    cgroup = await asyncio.to_thread(_cgroup_info)
-    db, counts, workers = await _database_status()
-    return SystemStatusOut(
-        generated_at=datetime.now(UTC),
-        env=settings.env,
-        process=process,
-        host=host,
-        cpu=cpu,
-        memory=memory,
-        swap=swap,
-        disks=disks,
-        cgroup=cgroup,
-        database=db,
-        workers=workers,
-        counts=counts,
-        log_buffer=log_hub.current_seq(),
-    )
+    now = time.monotonic()
+    cached = _status_cache
+    if cached is not None and cached[0] > now:
+        return cached[1]
+
+    async with _status_cache_lock:
+        now = time.monotonic()
+        cached = _status_cache
+        if cached is not None and cached[0] > now:
+            return cached[1]
+
+        host, cpu, memory, swap = await asyncio.to_thread(_host_info)
+        process = await asyncio.to_thread(_process_info)
+        disks = await asyncio.to_thread(_disks, settings)
+        cgroup = await asyncio.to_thread(_cgroup_info)
+        db, counts, workers = await _database_status()
+        result = SystemStatusOut(
+            generated_at=datetime.now(UTC),
+            env=settings.env,
+            process=process,
+            host=host,
+            cpu=cpu,
+            memory=memory,
+            swap=swap,
+            disks=disks,
+            cgroup=cgroup,
+            database=db,
+            workers=workers,
+            counts=counts,
+            log_buffer=log_hub.current_seq(),
+        )
+        ttl = float(settings.system_status_cache_ttl_seconds)
+        _status_cache = (now + ttl, result) if ttl > 0 else None
+        return result
 
 
 # --------------------------------------------------------------------------- #
