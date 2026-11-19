@@ -24,6 +24,15 @@ log = get_logger("postprocess")
 
 DELETE_PROGRESS_MIN_DELTA = 5
 DELETE_PROGRESS_MIN_INTERVAL = 2.0
+# Older SQLite builds cap bind variables at 999; playback uses the same 500
+# chunk size (apps/api/routers/recordings.py:689). One query per chunk keeps
+# retention from failing with "too many SQL variables" on a large backlog.
+_SQLITE_BIND_CHUNK = 500
+
+
+def _chunk_ids(ids: list[UUID], size: int = _SQLITE_BIND_CHUNK):
+    for start in range(0, len(ids), size):
+        yield ids[start : start + size]
 
 
 def _count_object_states(objects, first_error: str | None) -> tuple[int, int, str | None]:
@@ -259,15 +268,17 @@ async def retention_cleanup() -> None:
         log.info("retention.cleanup", queued=0, total_expired=0, retention_days=settings.retention_days)
         return
 
-    # Session 2: Update state to deleting for all candidates
+    # Session 2: Update state to deleting for all candidates (chunked, still one
+    # transaction — no commit per chunk).
     async with session_scope() as session:
-        stmt = select(RecordingFile).where(RecordingFile.id.in_(expired_ids))
-        res = await session.execute(stmt)
-        for f in res.scalars().all():
-            f.state = "deleting"
-            f.delete_progress_done = 0
-            f.delete_error = None
-            session.add(f)
+        for chunk in _chunk_ids(expired_ids):
+            stmt = select(RecordingFile).where(RecordingFile.id.in_(chunk))
+            res = await session.execute(stmt)
+            for f in res.scalars().all():
+                f.state = "deleting"
+                f.delete_progress_done = 0
+                f.delete_error = None
+                session.add(f)
 
     # Enqueue outside DB session
     queued_ids: list[UUID] = []
@@ -282,11 +293,12 @@ async def retention_cleanup() -> None:
     # Session 3: Revert failed ones back to active in a short session
     if failed_ids:
         async with session_scope() as session:
-            stmt = select(RecordingFile).where(RecordingFile.id.in_(failed_ids))
-            res = await session.execute(stmt)
-            for f in res.scalars().all():
-                f.state = "active"
-                session.add(f)
+            for chunk in _chunk_ids(failed_ids):
+                stmt = select(RecordingFile).where(RecordingFile.id.in_(chunk))
+                res = await session.execute(stmt)
+                for f in res.scalars().all():
+                    f.state = "active"
+                    session.add(f)
 
     log.info("retention.cleanup", queued=len(queued_ids), total_expired=len(expired_ids), retention_days=settings.retention_days)
 

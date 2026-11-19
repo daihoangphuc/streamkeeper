@@ -9,11 +9,23 @@ import pytest
 
 from apps.api.routers import _telegram_media
 from apps.api.routers._telegram_media import get_or_refresh_file_path
+from apps.postprocess_worker.deletion import _chunk_ids
 from apps.postprocess_worker.storyboard import jpeg_dimensions
 from apps.postprocess_worker.thumbnail import source_probe_from_ffmpeg_log
 from apps.recorder_worker import main as recorder_main
 from packages.core.settings import Settings
 from packages.storage import cache_accounting
+
+
+def test_retention_chunk_ids_stay_below_sqlite_bind_limit():
+    """Regression: retention must never build an IN() with >500 bind variables."""
+    from uuid import uuid4
+
+    ids = [uuid4() for _ in range(1201)]
+    chunks = list(_chunk_ids(ids))
+    assert [len(c) for c in chunks] == [500, 500, 201]
+    assert [item for c in chunks for item in c] == ids
+    assert list(_chunk_ids([])) == []
 
 
 @pytest.mark.asyncio
