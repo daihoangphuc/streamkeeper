@@ -65,7 +65,7 @@ export function useLang(): Lang {
 
 export function useT(): (key: I18nKey) => string {
   const lang = useLang();
-  return (key) => dict[lang]?.[key] ?? dict.vi[key] ?? key;
+  return (key) => translate(key, lang);
 }
 
 /** Tim chuoi da co san o lang khac de migrate nhanh: t("key") hoac co dinh. */
@@ -241,12 +241,27 @@ const vi = {
 type ViDict = typeof vi;
 const dict: { vi: ViDict; en: Partial<ViDict> } = { vi, en: {} };
 let enLoad: Promise<void> | null = null;
-function ensureEn(): Promise<void> | null {
+
+/** Load the lazy English chunk. A failed import is discarded so a later
+ * setLang("en") can retry (e.g. in a tab that survived a deploy). */
+function ensureEn(): Promise<void> {
   if (!enLoad) {
-    enLoad = import("./i18n.en").then((m) => {
-      dict.en = m.default as unknown as Partial<ViDict>;
-      listeners.forEach((l) => l());
-    });
+    enLoad = import("./i18n.en")
+      .then((m) => {
+        dict.en = m.default as unknown as Partial<ViDict>;
+        listeners.forEach((l) => l());
+      })
+      .catch((error: unknown) => {
+        // Reset first: caching a rejected promise would make EN unavailable for
+        // the whole session and surface as an unhandled rejection.
+        enLoad = null;
+        console.warn("[i18n] English chunk failed to load, using VI", error);
+      });
   }
   return enLoad;
+}
+
+/** Pure lookup shared by useT() and the retry regression test. */
+export function translate(key: I18nKey, lang: Lang = getLang()): string {
+  return dict[lang]?.[key] ?? dict.vi[key] ?? key;
 }

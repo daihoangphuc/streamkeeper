@@ -16,6 +16,22 @@ if (!rootElement) {
   throw new Error('Root element "#root" was not found in index.html');
 }
 
+// A tab opened before a deploy can reference a chunk hash that no longer exists.
+// Vite emits this event when a dynamic import fails; reload exactly once so the
+// fresh index.html points at the current chunks. The sessionStorage flag stops
+// a reload loop if the asset is still unavailable after the reload.
+const PRELOAD_RELOAD_FLAG = "streamkeeper.preloadReloaded";
+window.addEventListener("vite:preloadError", (event) => {
+  event.preventDefault();
+  try {
+    if (sessionStorage.getItem(PRELOAD_RELOAD_FLAG) === "1") return;
+    sessionStorage.setItem(PRELOAD_RELOAD_FLAG, "1");
+  } catch {
+    // Private mode may deny sessionStorage; still attempt the single reload.
+  }
+  window.location.reload();
+});
+
 createRoot(rootElement).render(
   <StrictMode>
     <RouterProvider router={router} />
