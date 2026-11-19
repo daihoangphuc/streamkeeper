@@ -84,3 +84,47 @@ async def test_heartbeat_is_still_emitted(monkeypatch):
     assert beat.startswith(": keep-alive")
     await iterator.aclose()
     assert hub._waiters == set()
+
+
+@pytest.mark.asyncio
+async def test_log_published_between_subscribe_and_snapshot_is_delivered(monkeypatch):
+    """Reviewer repro: publish right after the snapshot, then stay silent.
+
+    The old code snapshotted before subscribing, so this entry had seq > cursor
+    but never set the subscriber's Event -- it was only delivered if another
+    log happened to arrive later.
+    """
+    hub = LogHub(capacity=50)
+    real_snapshot = hub.snapshot
+
+    def snapshot_then_publish(limit=100):
+        result = real_snapshot(limit=limit)
+        _publish(hub, "gap-log")
+        return result
+
+    monkeypatch.setattr(hub, "snapshot", snapshot_then_publish)
+    monkeypatch.setattr(system_module, "log_hub", hub)
+    monkeypatch.setattr(
+        system_module,
+        "_authenticate_log_ticket",
+        AsyncMock(return_value=SimpleNamespace(id=uuid.uuid4())),
+    )
+    request = SimpleNamespace(is_disconnected=AsyncMock(return_value=False))
+    response = await system_module.stream_logs(request, "u", "e", "s", level="DEBUG", q="")
+    iterator = response.body_iterator
+
+    hello = await asyncio.wait_for(iterator.__anext__(), 1)
+    assert json.loads(hello[6:])["type"] == "hello"
+
+    events: list[str] = []
+    for _ in range(4):
+        frame = await asyncio.wait_for(iterator.__anext__(), 1)
+        if frame.startswith("data: "):
+            payload = json.loads(frame[6:])
+            if "event" in payload:
+                events.append(payload["event"])
+        if "gap-log" in events:
+            break
+    assert events == ["gap-log"]
+    await iterator.aclose()
+    assert hub._waiters == set()

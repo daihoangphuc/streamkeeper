@@ -618,19 +618,37 @@ async def stream_logs(
     if user is None:
         raise HTTPException(status_code=401, detail="unauthorized")
 
-    seq, backlog = log_hub.snapshot(limit=200)
-    log.info("system.logs.stream_opened", user_id=str(user.id), backlog=len(backlog))
-
     async def event_gen():
-        # Subscribe BEFORE yielding the backlog: a log published between the
-        # snapshot and the first wait must still wake this stream.
+        # Subscribe FIRST, then take the backlog snapshot. A log published in
+        # that window sets this waiter's Event and is picked up by the initial
+        # drain below, so it can no longer fall through the cracks.
         waiter = log_hub.subscribe()
         try:
+            seq, backlog = log_hub.snapshot(limit=200)
+            log.info("system.logs.stream_opened", user_id=str(user.id), backlog=len(backlog))
+            cursor = seq
+
+            async def drain():
+                nonlocal cursor
+                while True:
+                    batch = log_hub.since(cursor, limit=100)
+                    if not batch:
+                        break
+                    for entry in batch:
+                        cursor = max(cursor, entry.seq)
+                        if _log_matches(entry, level, q):
+                            yield _log_payload(entry)
+                    if len(batch) < 100:
+                        break
+
             yield "data: " + json.dumps({"type": "hello", "seq": seq}) + "\n\n"
             for entry in backlog:
                 if _log_matches(entry, level, q):
                     yield _log_payload(entry)
-            cursor = seq
+            # Cover publishes racing with subscribe()/snapshot()/backlog streaming.
+            async for frame in drain():
+                yield frame
+
             last_beat = _monotonic()
             # Event-driven: no 0.4s busy-poll (2.5 wakeups/s/subscriber idle).
             while True:
@@ -640,18 +658,12 @@ async def stream_logs(
                     # 15s timeout doubles as the SSE heartbeat when no logs arrive.
                     await asyncio.wait_for(waiter.event.wait(), timeout=15.0)
                     waiter.event.clear()
-                    while True:
-                        batch = log_hub.since(cursor, limit=100)
-                        if not batch:
-                            break
-                        for entry in batch:
-                            cursor = max(cursor, entry.seq)
-                            if _log_matches(entry, level, q):
-                                yield _log_payload(entry)
-                        if len(batch) < 100:
-                            break
                 except TimeoutError:
                     pass
+                # Drain on EVERY path including timeout: a publish landing between
+                # wait() returning and clear() would otherwise be lost.
+                async for frame in drain():
+                    yield frame
                 if _monotonic() - last_beat >= 15.0:
                     yield ": keep-alive\n\n"
                     last_beat = _monotonic()
