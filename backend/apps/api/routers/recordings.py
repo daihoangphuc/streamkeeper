@@ -774,9 +774,13 @@ async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, fil
     botapi_local_playlist = False
     try:
         # 3. Kiểm tra đĩa (uu tien RAM disk /dev/shm de giam Disk I/O theo TASK 2)
+        # statvfs is a synchronous syscall; keep it off the single API event loop.
+        def _free_bytes(path: str) -> int:
+            return shutil.disk_usage(path).free
+
         tmp_root = _export_tmp_root()
         try:
-            free_bytes = shutil.disk_usage(tmp_root).free
+            free_bytes = await asyncio.to_thread(_free_bytes, tmp_root)
         except OSError:
             free_bytes = 0
         needed = int((file_size_bytes or 0) * 1.5) + 512 * 1024 * 1024
@@ -785,9 +789,11 @@ async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, fil
             default_tmp = tempfile.gettempdir()
             if tmp_root != default_tmp:
                 try:
-                    if shutil.disk_usage(default_tmp).free >= needed:
+                    # One statvfs instead of two: values can differ between calls.
+                    fallback_free = await asyncio.to_thread(_free_bytes, default_tmp)
+                    if fallback_free >= needed:
                         tmp_root = default_tmp
-                        free_bytes = shutil.disk_usage(default_tmp).free
+                        free_bytes = fallback_free
                     else:
                         export_jobs.set_failed(job_id, "not enough disk space to build the export file")
                         return
@@ -894,7 +900,7 @@ async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, fil
             )
             try:
                 if os.path.exists(out_path):
-                    os.remove(out_path)
+                    await asyncio.to_thread(os.remove, out_path)
             except OSError:
                 pass
             proc, err = await _run_export_ffmpeg(
@@ -907,7 +913,7 @@ async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, fil
         if proc.returncode != 0 or not os.path.isfile(out_path):
             try:
                 if os.path.exists(out_path):
-                    os.remove(out_path)
+                    await asyncio.to_thread(os.remove, out_path)
             except OSError:
                 pass
             hw = await asyncio.to_thread(_detect_hw_h264_encoder)
@@ -925,7 +931,8 @@ async def _run_export_job(job_id: str, recording_id: UUID, storage_key: str, fil
             )
             export_jobs.set_failed(job_id, "export failed")
         else:
-            export_jobs.set_done(job_id, out_path, os.path.getsize(out_path))
+            out_size = await asyncio.to_thread(os.path.getsize, out_path)
+            export_jobs.set_done(job_id, out_path, out_size)
             success = True
 
     except Exception as exc:
