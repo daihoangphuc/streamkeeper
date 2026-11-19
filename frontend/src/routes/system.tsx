@@ -562,7 +562,11 @@ function LogPanel() {
             const detail = Object.keys(ev.fields).length ? JSON.stringify(ev.fields) : "";
             const time = ev.ts ? new Date(ev.ts).toLocaleTimeString() : "";
             return (
-              <div key={ev.seq} className="flex gap-2 border-b border-white/5 py-0.5">
+              <div
+                key={ev.seq}
+                className="flex gap-2 border-b border-white/5 py-0.5"
+                style={{ contentVisibility: "auto", containIntrinsicSize: "0 20px" }}
+              >
                 <span className="shrink-0 text-slate-500">{time}</span>
                 <span className={cn("w-16 shrink-0 font-semibold", levelColor(ev.level))}>
                   {ev.level}
