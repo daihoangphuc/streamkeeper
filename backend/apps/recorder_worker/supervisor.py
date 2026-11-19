@@ -177,6 +177,27 @@ def segment_names(out_dir: str) -> list[str]:
 
 
 
+def segment_names_cached(out_dir: str, cache: dict) -> list[str]:
+    """segment_names() with a per-caller cache invalidated by directory mtime.
+
+    ffmpeg renames `.tmp` -> final name (and the uploader deletes uploaded
+    segments); both operations change the directory mtime_ns. While mtime is
+    unchanged the directory contents cannot have changed, so reusing the last
+    sorted list is behaviourally identical to a fresh scandir -- but costs one
+    stat syscall instead of scanning every entry.
+    """
+    try:
+        stamp = os.stat(out_dir).st_mtime_ns
+    except OSError:
+        return []
+    hit = cache.get(out_dir)
+    if hit is not None and hit[0] == stamp:
+        return list(hit[1])
+    names = segment_names(out_dir)
+    cache[out_dir] = (stamp, names)
+    return list(names)
+
+
 def playlist_segment_names(out_dir: str) -> list[str]:
     """Segment ten trong index.m3u8 -- nguon su that DUY NHAT ve nhung gi da ghi.
 

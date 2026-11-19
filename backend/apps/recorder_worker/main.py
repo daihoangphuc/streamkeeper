@@ -304,11 +304,14 @@ async def _stream_upload_loop(
         log.warning("stream_upload.bucket_failed", err=str(exc), session_id=str(session_id))
         return
     uploaded: set[str] = set()
+    # Per-session cache: directory mtime invalidates it, so the uploaded set and
+    # its ordering are identical to a fresh scandir every tick.
+    name_cache: dict[str, tuple[int, list[str]]] = {}
     keep_tail = max(0, int(settings.stream_upload_keep_tail))
     while True:
         await asyncio.sleep(settings.stream_upload_interval_seconds)
         try:
-            names = supervisor.segment_names(sdir)
+            names = supervisor.segment_names_cached(sdir, name_cache)
             ready = names[: len(names) - keep_tail] if keep_tail else names
             for name in ready:
                 if name in uploaded:
