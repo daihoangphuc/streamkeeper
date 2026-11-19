@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import tailwindcss from "@tailwindcss/vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
@@ -12,6 +13,30 @@ import { defineConfig, loadEnv } from "vite";
 // files next to the API reverse proxy, so there is no Node process in prod.
 // Building a static bundle keeps the deploy pipeline and the memory budget
 // exactly as they were.
+
+// Zero-dependency equivalent of rollup-plugin-visualizer: enabled only when
+// PERF_ANALYZE_OUT is set, so production/CI builds are byte-for-byte unchanged.
+function perfBundleReport() {
+  return {
+    name: "perf-bundle-report",
+    apply: "build" as const,
+    generateBundle(
+      _options: unknown,
+      bundle: Record<string, { type: string; code?: string; modules?: Record<string, unknown> }>,
+    ) {
+      const out = process.env.PERF_ANALYZE_OUT;
+      if (!out) return;
+      const report = Object.entries(bundle).map(([name, item]) => ({
+        name,
+        type: item.type,
+        bytes: item.code?.length ?? 0,
+        modules: Object.keys(item.modules ?? {}).filter((m) => m.includes("/node_modules/")),
+      }));
+      writeFileSync(out, JSON.stringify(report, null, 2), "utf-8");
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   // loadEnv reads .env files (Vite does NOT expose them on process.env here).
   const env = loadEnv(mode, process.cwd(), "");
@@ -35,6 +60,7 @@ export default defineConfig(({ mode }) => {
       }),
       react(),
       tailwindcss(),
+      perfBundleReport(),
     ],
     resolve: {
       alias: { "@": path.resolve(__dirname, "./src") },
