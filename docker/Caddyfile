@@ -52,13 +52,19 @@
 	@favicon path /favicon.svg /favicon.ico
 	header @favicon Cache-Control "public, max-age=604800"
 
+	# Self-hosted fonts: no hash in the filename, so never `immutable`. Without
+	# this matcher /fonts/* would fall into @spa below and be sent `no-cache`,
+	# revalidating all 20 woff2 files on every page load.
+	@fonts path /fonts/*
+	header @fonts Cache-Control "public, max-age=604800"
+
 	# index.html (và mọi đường dẫn SPA fallback về index.html) PHẢI luôn được
 	# revalidate, nếu không người dùng sẽ dính bản HTML cũ trỏ tới file /assets
 	# đã bị xoá sau deploy (màn hình trắng). "no-cache" = vẫn cache nhưng luôn
 	# hỏi lại server (304 rất nhẹ) -> đây cũng là điều kiện để Cloudflare dám
 	# cache /assets/* mạnh tay mà không sợ lệch phiên bản.
 	@spa {
-		not path /api/* /media/* /assets/* /favicon.svg /favicon.ico
+		not path /api/* /media/* /assets/* /fonts/* /favicon.svg /favicon.ico
 	}
 	header @spa Cache-Control "no-cache"
 
