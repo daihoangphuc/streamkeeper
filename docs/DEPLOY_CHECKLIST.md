@@ -8,11 +8,13 @@ COMPOSE="docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-com
 
 ## a) Trước deploy (trên bản đang chạy)
 
-- **Caddy validate — CHƯA XÁC MINH** trên máy review (Docker daemon không chạy). Tự chạy trên VPS:
+- **Caddy validate — ĐÃ XÁC MINH trên máy review** với đúng tag production `caddy:2.11.4-alpine`
+  (từ `docker/frontend.Dockerfile:36`): kết quả `Valid configuration`. Warning
+  "input is not formatted" là có sẵn từ trước (cũng xuất hiện ở `b91afff`), không phải lỗi.
+  Lệnh để tự chạy lại:
 
-  ```bash
-  docker run --rm -e API_UPSTREAM=api:8000 \
-    -v "$(pwd)/docker/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2 \
+  ```powershell
+  docker run --rm -v "${PWD}\docker\Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11.4-alpine `
     caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
   ```
 

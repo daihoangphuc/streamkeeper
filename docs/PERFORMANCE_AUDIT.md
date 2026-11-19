@@ -11,7 +11,7 @@
 7. Soak 660 s: RSS **69,7 → 71,9 MB**, handle 192 → 180, task 52, stop_flag 10 — **không có leak**.
 8. Log stream: wakeup lúc idle **2,47 → 0/s**; độ trễ publish→detect **405 → 50 ms** (proxy, bị giới hạn bởi granularity 0,5 s của benchmark).
 9. Test **386 → 393 passed**; ruff/typecheck/lint/build pass; smoke **14/14 route HTTP 200**, 11 asset initial đều tồn tại.
-10. Production RAM/CPU, p95 thật qua Caddy, finalize→Telegram thật, image size: vẫn **CHƯA ĐO** (không có Docker daemon/VPS). Không bịa số.
+10. Production RAM/CPU, p95 thật qua Caddy, finalize→Telegram thật, image size: vẫn **CHƯA ĐO** (không có VPS). `caddy validate` đã chạy local với tag production: **Valid configuration**. Không bịa số.
 
 ---
 
@@ -126,7 +126,8 @@
 | `PRAGMA mmap_size` | Vẫn **Đề xuất**, chưa đo I/O ủng hộ → không thêm |
 | RAM/CPU production (OOM) | **CHƯA ĐO** — Docker daemon unavailable |
 | p50/p95/p99 production qua Caddy + auth thật | **CHƯA ĐO** |
-| Stream end → Telegram thật, image size, `caddy validate` | **CHƯA ĐO** |
+| Stream end → Telegram thật, image size | **CHƯA ĐO** |
+| `caddy validate` (tag `caddy:2.11.4-alpine`) | **ĐÃ XÁC MINH: Valid configuration** (warning format có sẵn từ `b91afff`) |
 | Upload benchmark dùng fake server + file ngẫu nhiên | Là **proxy** cho throughput/hash/RAM, không phải Telegram thật |
 | ffmpeg dùng nguồn local HTTP | Là **proxy** cho `-c copy`, không phải TikTok CDN |
 | Log wakeup benchmark dùng primitive của code | Là **proxy**, không phải SSE client production |
@@ -263,7 +264,7 @@ query liên quan (`recent_300`, `by_target_recent`, `claimable`) không thoái l
 | Initial JS+CSS raw | `python scripts/perf_bundle.py` | **654.632 B** (baseline 656.054 B → −1.422 B) |
 | Initial JS+CSS gzip | cùng script | **191.660 B** (baseline 191.536 B → +124 B, +0,06%) |
 
-Không có tăng đáng kể so với baseline. Chưa validate Caddyfile bằng `caddy validate`
-(không có binary/docker daemon trên máy review); thay bằng test cấu hình tĩnh ở F6 và lệnh trong
-`docs/DEPLOY_CHECKLIST.md`. Lưu ý: `ruff check scripts/` còn 46 lỗi **có sẵn** ở các harness perf cũ
-(không nằm trong gate CI `ruff check backend/`); file mới `scripts/perf_migration_0022.py` sạch.
+Không có tăng đáng kể so với baseline. Caddyfile đã validate bằng đúng tag production
+`caddy:2.11.4-alpine` trên máy review: `Valid configuration` (chi tiết ở `docs/DEPLOY_CHECKLIST.md`).
+Lưu ý: `ruff check scripts/` còn 46 lỗi **có sẵn** ở các harness perf cũ (không nằm trong gate CI
+`ruff check backend/`); file mới `scripts/perf_migration_0022.py` sạch.
