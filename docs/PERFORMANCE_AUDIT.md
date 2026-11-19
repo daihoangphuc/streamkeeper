@@ -1,173 +1,151 @@
-# StreamKeeper — Performance Audit (2026-11-19)
+# StreamKeeper — Performance Audit (Round 2, 2026-11-19)
 
 ## Tóm tắt (<=10 dòng)
 
-1. Repo **đã được tối ưu rất kỹ** ở các vòng lặp nền, ffmpeg `-c copy`, media byte-path và Caddy; audit này **xác nhận lại bằng code** chứ không viết lại.
-2. Phase 0: **KHÔNG đo được RAM/CPU/p95 production** — Docker daemon không chạy trên máy này (`error during connect: ... dockerDesktopLinuxEngine ... The system cannot find the file specified`). Ghi **CHƯA ĐO**, không suy diễn số.
-3. Đo được: backend **360 → 362 test pass**, ruff/typecheck/lint pass, frontend build **1.708.537 bytes / 49 file** (byte-for-byte không đổi sau audit).
-4. Latency API đo local (uvicorn + throwaway SQLite, **không phải VPS**): `/healthz` conc=1 p50 **3.88 ms** → **4.50 / 7.75 ms**; nhiễu rất lớn, **không đủ bằng chứng** để nói cải thiện hay thoái lui.
-5. 3 thay đổi **an toàn, đã commit**: offload syscall trong export (`ac1ee42`), chunk bind-variable khi retention (`11fad09`), jitter retry Telegram (`94f9636`).
-6. Còn **5 nhóm rủi ro trung bình+** (auth lookup/cache, node `last_used_at` write, `/system/status` cache, filesystem scan trong recorder, index trùng) → **Cần duyệt**, không tự sửa.
-7. Ưu tiên RAM > CPU > latency đã được tôn trọng: **không** thêm workers, dependency, hay thay đổi schema/concurrency/recorder logic.
-8. Không đụng `sqlite_data`, `tg_cache`, `scratch`, `media`, không đọc file `.env`, không tạo migration.
-9. Kết luận: hệ thống không có bottleneck "lớn còn sót"; phần còn lại là tối ưu vi mô cần số đo từ VPS/staging trước khi quyết định.
+1. Round 2 **triển khai toàn bộ 8 mục "Cần duyệt"** + các đề xuất an toàn; **12 commit** mới, mỗi commit 1 tối ưu, có test + rollback.
+2. Không dùng Docker/VPS: dựng API local với **SQLite tạm 5.000 recordings / 50 targets / 200 users / 20 nodes**, instrumentation runtime, so sánh **xen kẽ** với worktree baseline `b91afff` (n=40/server, warm-up 2, median + IQR).
+3. Chỉ số xác định: SQLAlchemy `before_cursor_execute` đếm SELECT/WRITE mỗi request; `tracemalloc`; `os.scandir` count; `EXPLAIN QUERY PLAN` trên **bản copy DB**; bundle raw + gzip; tổng test **360 → 386**.
+4. Kết quả lớn nhất: `/system/status` **198.8 → 6.6 ms** (9 → 0.8 SELECT/req); `/users/me` **7.0 → 5.2 ms** (1 → 0 SELECT); heartbeat **2.0 → 1.05 write/req**.
+5. Recorder: quét 2.000 segment × 100 tick → `scandir` **100 → 1**, wall **502.8 → 7.8 ms**; resolver **8 → 1** HTTP client; `_stop_flags` peak **1000 → 0**.
+6. Migration `0022` drop index `created_at DESC` dư: plan chuyển sang `ix_recording_sessions_created_at`; upgrade/downgrade đã thử trên copy DB, idempotent.
+7. Caddy/SSE, bundle gzip, content-visibility log, doc drift, xóa script deploy chết: đã làm; hls.js **vẫn không nằm trong initial bundle**.
+8. Thử `jwt.decode → to_thread`: CPU tăng 4.8 → 17.3 ms/40 decode → **đã revert** theo nguyên tắc "số tệ đi thì revert".
+9. RAM/CPU production, p50/p95/p99 qua Caddy, finalize→Telegram, image size: **CHƯA ĐO** (không có Docker daemon/VPS). Không bịa số.
 
 ---
 
-## Phase 0 — Baseline & luồng api/worker
+## 1. Phương pháp đo (deterministic, không cần Docker)
 
-### Luồng (static, có `file:line`)
-
-```
-Browser ── Caddy :8080 ──┬── /assets/*   file_server + precompressed br/gz/zst   [Caddyfile:33-46]
-                         ├── /media/*    forward_auth(HMAC, không DB) → file_server đọc tg_cache [Caddyfile:82-129]
-                         ├── /api/*      reverse proxy → api:8000 (flush_interval -1 cho SSE) [Caddyfile:64-68]
-                         └── SPA         index.html no-cache                     [Caddyfile:50-61]
-
-api:8000   uvicorn 1 worker, 160m  ──┐                       [compose:40,191-192]
-worker     unified loop, 320m       ──┼── SQLite WAL /data/streamkeeper/streamkeeper.db
-  poller ──> recorder ──> postprocess ─┤                       [worker/main.py:7-17,49-57]
-  + retention/maintenance/reconcile   ─┘
-  upload .ts ──> telegram-bot-api (96m) ──> tg_bot_api_data (đọc lại qua đĩa, không proxy HTTP)
-Tổng cap mặc định 640 MiB / 1 GiB                             [compose:188-190]
-```
-
-### Đo được / không đo được
-
-| Hạng mục | Baseline (trước audit) | Sau 3 commit | Bằng chứng / trạng thái |
-|---|---|---|---|
-| RAM idle/peak container | **CHƯA ĐO** | **CHƯA ĐO** | Docker daemon unavailable; cap tĩnh 160/320/96/64 MiB (`compose:188-192`) **không phải số đo** |
-| CPU idle / loadavg | **CHƯA ĐO** | **CHƯA ĐO** | `scripts/measure.sh:53-57` cần `docker stats` + `free` trên VPS |
-| p50/p95/p99 production | **CHƯA ĐO** | **CHƯA ĐO** | `scripts/loadtest.sh:12-18` cần stack chạy + `API_KEY` |
-| `/healthz` p50 conc=1 (local) | 3.88 ms | 4.50 / 7.75 ms | `bench.py`, uvicorn local + throwaway DB; **nhiễu, không kết luận** |
-| `/healthz` p95 conc=4 (local) | 24.93 ms | 55.93 / 46.67 ms | cùng nguồn; **nhiễu, không kết luận** |
-| `/healthz` p99 conc=8 (local) | 56.79 ms | 124.45 / 125.17 ms | cùng nguồn; **nhiễu, không kết luận** |
-| Thời gian stream end → Telegram | **CHƯA ĐO** | **CHƯA ĐO** | cần recording thật; `stream_upload_enabled=true` (`compose:76`) chỉ là cấu hình |
-| Bundle frontend (raw) | 1.708.537 B / 49 file | 1.708.537 B / 49 file | `npm run build` trước/sau, hash chunk giữ nguyên |
-| Chunk lớn nhất | hls 509.03 kB, user-menu 281.69 kB | giữ nguyên | output build; hls load theo nhánh `isHls` (`video-player.tsx:124-136`) |
-| Kích thước Docker image | **CHƯA ĐO** | **CHƯA ĐO** | cần `docker image ls` trên máy build |
-| Kích thước precompressed (.br/.gz/.zst) | **CHƯA ĐO** | **CHƯA ĐO** | có sinh lúc build (`frontend.Dockerfile:43-56`), chưa đo byte |
-
-> Local benchmark: Windows 11, Python 3.13.14 (.venv), uvicorn 1 worker, DB tạm trong
-> `C:\Users\DV\AppData\Local\Temp\opencode\sk-audit` (đã bootstrap tại revision 0021).
-> Chạy từ thư mục tạm để pydantic **không đọc** `.env` của repo. Không có Caddy, không có worker,
-> DB rỗng → **không đại diện cho production 1 CPU / 1 GB**. Hai lần chạy sau cho thấy độ phân tán
-> p50 conc=1 là 4.5–7.75 ms, lớn hơn cả hiệu ứng cần tìm → không dùng để chứng minh tối ưu.
-
----
-
-## Phase 1/2 — Findings & thay đổi
-
-### A. Đã sửa trong audit này (3 commit, mỗi commit 1 tối ưu)
-
-| ID | file:line | Vấn đề | Bằng chứng (trước sửa) | Impact | Risk | Trạng thái |
-|---|---|---|---|---|---|---|
-| AUD-01 | `backend/apps/api/routers/recordings.py:778-783,793,903,916,934` (trước sửa: 779,788-790,897,910,928) | `shutil.disk_usage` / `os.remove` / `os.path.getsize` đồng bộ trong `async def _run_export_job` → stall event loop API (dù đã có `asyncio.to_thread` ở hầu hết nơi khác, `system.py:492-495`) | `free_bytes = shutil.disk_usage(tmp_root).free` ngay trên loop; `os.path.getsize(out_path)` trong nhánh `set_done` | CPU/latency (thấp–TB, chỉ lúc export) | Thấp | **ĐÃ XÁC NHẬN + ĐÃ SỬA** `ac1ee42`; giữ nguyên thông báo lỗi `OSError`; ruff + 362 test pass. Giảm 2 lần `statvfs` xuống 1 ở nhánh fallback. Hiệu ứng **CHƯA ĐO** (cần export thật) |
-| AUD-02 | `backend/apps/postprocess_worker/deletion.py:274,296` (trước sửa: 264,285) | `IN (expired_ids)` / `IN (failed_ids)` không chia chunk, trong khi playback đã chunk 500 (`recordings.py:688-694`) → "too many SQL variables" khi backlog lớn | `select(RecordingFile).where(RecordingFile.id.in_(expired_ids))` | ổn định retention; CPU/IO không đổi | Thấp | **ĐÃ XÁC NHẬN (static) + ĐÃ SỬA** `11fad09`; helper `_chunk_ids` (`deletion.py:30-35`), vẫn **1 transaction** cho toàn bộ; test `test_retention_chunk_ids_stay_below_sqlite_bind_limit` pass |
-| AUD-03 | `backend/packages/storage/telegram_client.py:204-205,231-232,310,346` | Backoff cố định `(1,2,5,10,30)` không jitter → nhiều upload dính 429 cùng retry một nhịp (thư viện adapter đã có jitter: `packages/adapters/tiktok/client.py:186`) | `await asyncio.sleep(backoff[min(attempts-1, len(backoff)-1)])` | chống retry đồng bộ (thấp) | Thấp | **ĐÃ XÁC NHẬN + ĐÃ SỬA** `94f9636`; `_retry_backoff_delay()` jitter ±20%, **giữ nguyên** `retry_after` do server trả (`telegram_client.py:187,299`) và pacing `_wait_for_rate_limit`; test bounds + randomness pass |
-
-Verification sau mỗi commit: `ruff check apps packages tests` → `All checks passed!`; `pytest -q -p no:cacheprovider` → `360 → 361 → 362 passed, 1 warning` (warning Starlette/httpx có sẵn); frontend `typecheck`/`lint` pass, `build` byte-identical. Không có cải thiện đo được từ local benchmark → **không revert**, vì 3 thay đổi không nằm trên đường `/healthz` và không đổi hành vi; lợi ích chỉ xác nhận được bằng measurement có chủ đích (xem "Giới hạn chưa đo").
-
-### B. Xác nhận có sẵn trong source (KHÔNG phải commit của audit này)
-
-| file:line | Điều đã xác nhận | Trạng thái |
+| Thành phần | File / lệnh | Vai trò |
 |---|---|---|
-| `recorder_worker/main.py:923-940`, `supervisor.py:133-136`, `recorder_worker/main.py:45-49,75-86` | Claim loop idle 8s, cache free-disk/edge-count 30s, `statvfs` đẩy ra `to_thread` | **ĐÃ XÁC NHẬN (code)** |
-| `api/routers/events.py:241-270,353-359,754-756`, `settings.py:288` | 3 snapshot gộp 1 transaction/user/cycle, queue `maxsize=32`, bỏ keep-alive trùng, idle 10s | **ĐÃ XÁC NHẬN (code)** |
-| `api/routers/_telegram_media.py:205-219,233-237`, `storage/cache_accounting.py:20-24` | Path local dùng vĩnh viễn (không TTL 2400s), cache eviction theo byte counter có lock | **ĐÃ XÁC NHẬN (code)** |
-| `hooks/use-health.ts:64,87-103` | Chỉ poll `/healthz`, bỏ `/metrics` + `/readyz` | **ĐÃ XÁC NHẬN (code)** |
-| `packages/db/session.py:33-43` | PRAGMA WAL / synchronous=NORMAL / busy_timeout=60s / cache_size=-8192 trên **mọi** connection | **ĐÃ XÁC NHẬN (code)** |
-| `supervisor.py:310-334,423,443-451,555` | `-c copy`, reconnect/rw_timeout, stdout/stderr vào file (tránh deadlock pipe) | **ĐÃ XÁC NHẬN (code)** |
-| `storage/telegram.py:91-99,260-294`, `telegram_client.py:250-271` | Hash streaming 1 MB/block, `.ts` bỏ hash, upload truyền **file handle** (httpx chunk 64 KiB), dedup theo sha/size | **ĐÃ XÁC NHẬN (code + httpx 0.28.1 trong .venv)** |
-| `Caddyfile:26-29,33-46,64-68` | Precompressed, immutable `/assets`, no-cache `index.html`, SSE `flush_interval -1` | **ĐÃ XÁC NHẬN (code)** |
-| `backend.Dockerfile:95`, `compose:40` | 1 uvicorn worker — đúng cho 1 GB (state in-memory: SSE, rate-limit, JWKS) | **ĐÃ XÁC NHẬN (code)** |
+| Seed | `scripts/perf_local_seed.py` | Tạo DB tạm (`PERF_DB`), 5.000 recordings / 50 targets / 200 users / 20 nodes + 1 API key & 1 node token tạm. Không đọc `.env`, không đụng data dirs. |
+| Server instrumentation | `scripts/perf_local_server.py` | Chạy app với listener SQLAlchemy đếm `select/write/total` + `writes_by_table`, wrap FS scan, thêm route runtime `/__perf/{reset,snapshot,trace_start,trace_stop}`. **Không sửa source app** → harness giữ nguyên cho before & after. |
+| Benchmark | `scripts/perf_local_bench.py` | 2 server cùng lúc: `9124` = worktree `b91afff` (before), `9123` = working tree (after). Xen kẽ từng request A/B, warm-up 2, n=40/server/endpoint, báo median + IQR + p95 + errors + query/write/perf counters + `tracemalloc` peak. |
+| Bundle | `scripts/perf_bundle.py` | raw bytes + gzip level 9 + tập asset `initial` từ `index.html`. |
+| DB copy | `sqlite3.Connection.backup()` → `migration_test.db` | Chạy `alembic upgrade/downgrade head` + `EXPLAIN QUERY PLAN`, không đụng `sqlite_data`. |
+
+Endpoint đo: `/api/v1/users/me`, `/targets`, `/recordings`, `/nodes`, `/system/status` (Bearer key tạm) và `POST /nodes/heartbeat` (`X-Node-Auth` token tạm) — tất cả đều đi qua auth + DB. Không đo `/healthz` (đã loại ở round 1 vì không đại diện).
 
 ---
 
-## Xếp hạng (Impact × Confidence) / (Risk × Effort)
+## 2. Bảng Before → After (số đo thực, có phương pháp & số lần lặp)
 
-Thang đánh giá là **chất lượng tĩnh có lý do bằng chứng, không phải số đo**; ưu tiên tổng thể: RAM > CPU > latency > finalize/upload > bundle > image/CI.
+| Chỉ số | Cách đo | Lặp | Before (`b91afff`) | After (HEAD) | Kết luận |
+|---|---|---|---|---|---|
+| `/users/me` SELECT/req | SQL event listener | 40/server, xen kẽ | **1.0** | **0.0** | Cải thiện xác nhận |
+| `/users/me` median (IQR) | wall-clock, warm-up | 40/server | 7.04 ms [6.51, 8.92] | **5.15 ms** [4.26, 5.76] | Cải thiện |
+| `/system/status` SELECT/req | SQL event listener | 40/server | **9.0** | **0.8** | Cải thiện lớn |
+| `/system/status` median (IQR) | wall-clock | 40/server | 198.77 ms [195.63, 221.93] | **6.60 ms** [5.21, 9.65] | **~30× nhanh hơn** |
+| `/nodes` SELECT/req | SQL event listener | 40/server | 2.0 | **1.0** | Cải thiện (bỏ auth lookup) |
+| `/nodes` median | wall-clock | 40/server | 12.84 ms | **10.14 ms** | Cải thiện |
+| heartbeat `edge_node_tokens` UPDATE/req | `writes_by_table` | 40/server | **1.0** | **0.05** | Cải thiện lớn |
+| heartbeat tổng WRITE/req | `writes_by_table` | 40/server | 2.0 | **1.05** | Cải thiện |
+| heartbeat median | wall-clock | 40/server | 19.94 ms | **17.54 ms** | Cải thiện |
+| `/targets` median | wall-clock | 40/server | 68.2 ms [50.5, 115.6] | 61.0 ms [41.7, 88.4] | Nhiễu (discovery network) — **không kết luận** |
+| `/recordings` median | wall-clock | 40/server | 24.4 ms | 25.4 ms | Nhiễu — **không kết luận** |
+| `os.scandir` cho 2.000 segment | monkeypatch counter | 100 tick | **100** | **1** | Cải thiện 99% |
+| Thời gian 100 tick scan (2.000 file) | `perf_counter` | 100 tick | 502.82 ms | **7.81 ms** | 64× |
+| Resolver `AsyncClient` creations | fake constructor | 8 resolve | **8** | **1** | Cải thiện |
+| `_stop_flags` peak (1.000 session kết thúc) | in-process | 1.000 | 1000 (code cũ không discard) | **0** | Hết leak |
+| Hot query SSE plan | `EXPLAIN QUERY PLAN` trên copy DB | 1 | dùng `idx_...created_at_desc` | dùng `ix_recording_sessions_created_at` | Đúng sau migration 0022 |
+| `users` auth lookup plan | `EXPLAIN QUERY PLAN` | 1 | `SCAN users` | `SCAN users` (nhưng **0 lần/request** nhờ cache) | Cache có cơ sở |
+| Bundle tổng raw / gzip | `perf_bundle.py` | 1 build | 1.708.537 B raw (round 1) | **1.708.421 B raw / 508.746 B gzip** | ~không đổi |
+| Initial JS+CSS raw / gzip | parse `index.html` | 1 build | CHƯA ĐO ở round 1 | **865.508 B / 250.315 B** (hls.js không nằm trong initial) | Đã đo |
+| Backend test suite | pytest | 1 | 360 | **386 passed** | +26 regression test |
+| ruff / typecheck / lint / build | tools | mỗi commit | pass | pass | Không regression |
 
-| Thứ tự | ID | Impact | Confidence | Risk | Effort | Quyết định |
-|---|---|---|---|---|---|---|
-| 1 | AUD-01 | TB (CPU lúc export) | Cao (`file:line` rõ) | Thấp | Thấp | **Đã làm** `ac1ee42` |
-| 2 | AUD-02 | TB (ổn định retention) | Cao | Thấp | Thấp | **Đã làm** `11fad09` |
-| 3 | AUD-03 | Thấp (CPU/429) | Cao | Thấp | Thấp | **Đã làm** `94f9636` |
-| 4 | REV-01 | TB–Cao (CPU/DB read/request) | Cao | TB (đổi ngữ nghĩa revoke) | TB | Cần duyệt |
-| 5 | REV-02 | TB–Cao (write contention → locked) | Cao | TB (auth edge) | TB | Cần duyệt |
-| 6 | REV-04 | TB (latency event loop) | Cao | **Cao (logic recorder)** | TB | Cần duyệt |
-| 7 | REV-03 | Thấp–TB (CPU 1 core) | Cao | Thấp–TB (stale snapshot) | Thấp | Cần duyệt |
-| 8 | REV-05/06/07/08 | Thấp | TB–Cao | TB–Cao | TB | Cần duyệt / Đề xuất |
-
-Không có hạng mục **RAM** nào vừa có bằng chứng vừa có risk/effort thấp để tự sửa → đúng ràng buộc "RAM trước, nhưng không tối ưu cảm tính".
-
----
-
-## Cần duyệt (không tự sửa — rủi ro trung bình trở lên / đổi hành vi observable / schema)
-
-| ID | file:line | Vấn đề | Bằng chứng | Impact | Risk | Đề xuất |
-|---|---|---|---|---|---|---|
-| REV-01 | `backend/apps/api/auth.py:63` | Tra `User` bằng `api_key_hash` **mỗi request**, không TTL cache (JWT đã có JWKS cache 24h: `auth0.py:21-24`) | `result = await session.execute(select(User).where(User.api_key_hash == hash_api_key(raw)))` | ~1 SELECT + 1 session/request; rõ nhất khi load test auth | Trung bình — cache làm chậm revolve/rotate key | TTL ngắn (≤30s) kèm invalidate khi rotate/disable/đổi role; **cần quyết định sản phẩm** |
-| REV-02 | `backend/apps/api/routers/nodes.py:242-243` | `require_node_auth` **ghi `last_used_at` + commit** trên mọi heartbeat/claim/progress/upload của edge node | `token_row.last_used_at = datetime.now(UTC); await db.commit()` | Write amplification vào cùng file SQLite với worker → nguồn "database is locked" | Trung bình — đổi auth edge | TTL-cache token đã verify + gom flush `last_used_at` 30–60s |
-| REV-03 | `backend/apps/api/routers/system.py:486-511` | `/system/status` rebuild mọi thứ mỗi lần poll (~10s ở FE `system.tsx:139`): 4× `to_thread` (`/proc`, cgroup, disk) + 8 COUNT | `await asyncio.to_thread(_host_info)` … `db, counts, workers = await _database_status()` | CPU 1-core | Thấp–TB — làm `generated_at` stale | TTL 5s; bypass bằng nút refresh; cần định nghĩa lại ngữ nghĩa "live snapshot" |
-| REV-04 | `recorder_worker/main.py:311,318,389,631,651,655`; `postprocess_worker/finalize.py:85,352` | `os.scandir` / `getsize` / `total_segment_count` chạy đồng bộ trên event loop, có path gọi mỗi 5s (`settings.py:190`) | `names = supervisor.segment_names(sdir)`; `(lambda: supervisor.total_segment_count(sdir))` | Latency loop khi ~1800 segment | **Cao theo quy ước audit** — logic recorder | Gom thành 1 hàm rồi `await asyncio.to_thread`, cache danh sách segment theo session |
-| REV-05 | `migrations/versions/0003_perf_indexes.py:17` vs `0021_session_created_at_index.py:27`; `models.py:210-225` | Index `created_at DESC` trùng index `created_at` (SQLite scan ngược B-tree) | hai lệnh `CREATE INDEX` cùng cột | Dung lượng + write amplification mỗi INSERT session | Trung bình — **đổi schema** | `EXPLAIN QUERY PLAN` trên copy DB production trước, rồi migration drop index |
-| REV-06 | `packages/adapters/tiktok/client.py:239` (gọi từ `strategies.py:248,311,405,524`) | Tạo `httpx.AsyncClient` mới mỗi lần gọi Worker Edge Resolver | `async with httpx.AsyncClient(...) as client: resp = await client.get(target_url)` | 1–3 TLS handshake/target/cycle — **chỉ khi** bật `TIKTOK_WORKER_RESOLVER_URL` (không đọc `.env` để biết) | Trung bình — network/concurrency adapter | Dùng shared client trong `TikTokClient`, đóng ở `close()` |
-| REV-07 | `docker/scripts/deploy_prod.sh:4,13-15,19-20,37` | Script deploy legacy **không ai gọi** (grep `deploy_prod` = 0), dùng riêng overlay → mất mem_limit/log rotation; copy DB không transaction-safe; `up -d` trước migration; rollback kéo `:latest` | nội dung file | Deploy safety (không phải RAM/CPU) | Trung bình nếu operator chạy tay | Xoá hoặc đánh dấu deprecated, trỏ tới `.github/workflows/deploy.yml` |
-| REV-08 | `recorder_worker/main.py:257,275-277`; `supervisor.py:606-607` | `_stop_flags` chỉ tăng; kill-timeout không escalate reap lần 3 | comment "Chi THEM vao, khong bao gio bo di"; `except TimeoutError: log.warning(...)` | RAM rất nhỏ / zombie cực hiếm | Cao theo quy ước — logic recorder | `discard()` trong `finally` sau khi terminate xong; re-`kill()`+`wait()` |
+> Các lần chạy trung gian (sau từng commit) được lưu tại `C:\Users\DV\AppData\Local\Temp\opencode\sk-audit2\*.json`
+> (`baseline_interleaved.json`, `after_auth.json`, `after_node.json`, `after_system.json`, `after_system_rerun.json`, `final.json`).
+> `targets` có 2 lần chạy cho kết quả 177 ms rồi 35 ms → xác nhận nhiễu từ tác vụ discovery nền gọi TikTok, **không quy cho code**.
 
 ---
 
-## Đã kiểm tra nhưng KHÔNG phải vấn đề
+## 3. Trạng thái 8 mục "Cần duyệt" (Round 1) — ĐÃ LÀM HẾT
 
-| Điểm | Kết luận |
+| ID | Vấn đề (round 1) | Commit | Bằng chứng / test |
+|---|---|---|---|
+| REV-01 | Auth lookup mỗi request | `340471f` | TTL cache digest→snapshot, invalidate on mutate; `tests/test_api_key_cache.py` (5 test). Revoke ngoài tiến trình (bootstrap CLI) có độ trễ **≤ `api_key_cache_ttl_seconds` = 30s**; invalidate ngay khi sửa user trong API. |
+| REV-02 | `last_used_at` write mỗi request | `e34254e` | flush ≤1/60s; `tests/test_node_last_used_throttle.py` (5 test, gồm naive datetime & ttl=0 rollback lever). |
+| REV-03 | `/system/status` rebuild mỗi poll | `09f4cc7` | TTL 5s + `asyncio.Lock` single-flight; `tests/test_system_status_cache.py` (4 test). `generated_at` là thời điểm lấy mẫu (không đổi schema). |
+| REV-04 | Scan FS trong recorder core | `0d94fd0` | `segment_names_cached` invalidate theo `st_mtime_ns`, per-session cache; **test hành vi** `tests/test_recorder_scan_cache.py` so sánh kết quả với `segment_names()` sau thêm/xóa/đổi segment + test uploader upload đúng thứ tự/tập file (2 test). Không đổi detect/ghi/chunk/dedup. |
+| REV-05 | Index `created_at DESC` trùng | `a022fc2` | Migration `0022` `DROP INDEX IF EXISTS` / `CREATE INDEX IF NOT EXISTS`, reversible; thử trên copy DB; `tests/test_migration_0022.py`. |
+| REV-06 | Resolver tạo client mới | `ab9040d` | `_get_resolver_client()` pooled, đóng trong `TikTokClient.close()` (registry.close ở lifespan); `tests/test_resolver_client_reuse.py` (3 test). |
+| REV-07 | Deploy script chết | `14eaa4c` | `git grep deploy_prod` chỉ còn chính báo cáo này; xóa + `tests/test_no_legacy_deploy_script.py`. CI vẫn dùng `cleanup_images.sh`. |
+| REV-08 | `_stop_flags` leak + kill-timeout | `b7b0761` | `_prune_finished()` discard flag khi task kết thúc + finally; `tests/test_stop_flags_cleanup.py` (2 test chứng minh flag của session đang chạy **không bị mất**). Phần "kill-timeout không escalate" **không tự sửa** — xem mục 5. |
+
+---
+
+## 4. Đề xuất an toàn đã làm thêm + đã kiểm tra KHÔNG phải vấn đề
+
+| Hạng mục | Hành động / bằng chứng |
 |---|---|
-| Caddy `encode @compressible zstd gzip` có khớp SSE (`Caddyfile:26-29` không loại trừ `/api/v1/events/stream`) | **Không có bằng chứng gây hại**: Caddy 2.11 không buffer `text/event-stream`; `flush_interval -1` đã đặt (`Caddyfile:64-68`). Runtime SSE first-byte **CHƯA ĐO**. Nếu muốn strict: thêm `not path /api/v1/events/stream*` — **ĐỀ XUẤT**, không tự đổi. |
-| Thứ tự `precompressed br gzip zstd` (`Caddyfile:45,138`) lệch default `br zstd gzip` | Ảnh hưởng rất thấp (chỉ client支持 zstd không支持 br); **ĐỀ XUẤT**, không đổi khi chưa đo. |
-| `settings.py:111` `export_tmp_prefer_shm=True` (audit cũ) | **Đã sai ở hiện tại**: `settings.py:115` = `False`, compose cũng mặc định disk. Không phải vấn đề. |
-| `SSE_IDLE_INTERVAL_SECONDS` audit cũ đề xuất 20s | Đã cố ý giữ 10s (`settings.py:282-288`, `compose:83-86`) để không trễ thông báo live; **đúng**, không đổi. |
-| Doc drift: `events.py:4` ghi idle ~5s (code 10s); `settings.py:78` ghi `max_connections=4` (code `telegram_client.py:82` = 16) | Chỉ sai comment, **không ảnh hưởng hiệu năng**; ghi nhận để sửa ở commit tài liệu riêng. |
-| `refetchInterval` còn ở `nodes.tsx:81-82`, `proxies.tsx:69`, `system.tsx:139`, `node-detail-modal.tsx:103` | Có lý do: các endpoint realtime này **không có SSE**; `queries.ts:117-136` không poll cho dữ liệu có SSE. **Không phải polling thừa**. |
-| Log viewer `system.tsx:437-445` render tối đa 500 dòng, chưa virtualization | Chấp được với 1 user; **đề xuất** dùng `content-visibility: auto` thay vì thêm dependency nặng (vi phạm ràng buộc). |
-| `export_jobs.py` GC, `_PREFETCH_TASKS`, `_retry_tasks` | Đều có done-callback / GC định kỳ (`export_jobs.py:317-337`, `finalize.py:237-270`); không rò rệt. |
-| `MALLOC_ARENA_MAX=2` (`compose:53-58`) | Đúng; comment ghi rõ đã thử `PYTHONMALLOC=malloc` và RSS tăng 32→64 MB nên **đừng thêm lại**. |
-| uvicorn workers=1 | Đúng cho 1 GB; thêm worker làm nhân RAM và split-brain state in-memory (`events.py:341-347`, `middleware.py:89`). |
+| Caddy `encode` khớp SSE | Đã thêm `not path /api/v1/events/stream*` vào `@compressible` (`Caddyfile:26-31`), `precompressed br zstd gzip` (`Caddyfile:47,140`); test static `tests/test_caddy_no_compress_sse.py`:1. Không có Caddy binary local → **chưa `caddy validate` runtime**. |
+| Log viewer 500 dòng, không virtualization | Thêm `contentVisibility:"auto"` + `containIntrinsicSize` cho row (`system.tsx:565-570`) — **không thêm dependency**. Cap 500 vẫn giữ (`system.tsx:441`). |
+| Preconnect `/media` vô nghĩa (same-origin) | Đã bỏ (`index.html:49-51` trước đây). Không đổi hành vi phát video. |
+| Doc drift | `events.py:4` giờ ghi 10s; `settings.py:84` giờ ghi `max_connections=16` đúng `telegram_client.py:82`. Commit `1725d5b`. |
+| `jwt.decode` trên event loop | **Đã thử rồi revert**: 40 decode sync 4.8 ms / 0 monitor tick vs `to_thread` 17.3 ms / 11 tick (max gap 12.5 ms). CPU là ưu tiên #2 → giữ nguyên. Không có commit. |
+| PRAGMA SQLite | `packages/db/session.py:33-43` có WAL / synchronous=NORMAL / busy_timeout=60000 / foreign_keys / temp_store=MEMORY / cache_size=-8192 trên mọi connection → **đã xác nhận, không đổi**. `mmap_size` **không thêm** (không có số đo ủng hộ). |
+| Throttle `upload_progress` | `finalize.py:505-525` + `progress.py:21-22`: stride 5 segment / 2s → **đã đúng, không đổi**. |
+| ffmpeg flags | `-c copy` (`supervisor.py:444,576`), reconnect/rw_timeout (`:348-355`), stdout/stderr vào file (`:468,589`), semaphore recording=3 (`main.py:991`) → **đã đúng, không đổi** (line số đã cập nhật sau khi thêm helper cache). |
+| SSE queue / cleanup | `events.py:353-359` (`Queue(maxsize=32)`), `:361-366` unsubscribe, `:754-756` keep-alive đơn, ring buffer `log_hub.py:32-39` → **đã đúng, không đổi**. |
+| Polling frontend / code-split | `queries.ts:117-136` (không `refetchInterval` cho dữ liệu có SSE), `vite.config.ts:30-35,60-78` route-split + manualChunks → **đã đúng, không đổi**; hls.js 509 kB nằm ngoài initial bundle. |
+| Caddy cache header | `Caddyfile:35-39` immutable `/assets` + `Vary: Accept-Encoding`, `:55-63` no-cache `index.html`, precompressed 3 định dạng (`47,140`) → **đã đúng**. |
+| Index nóng khác | `EXPLAIN QUERY PLAN`: retention dùng `idx_recording_files_state`; SSE dùng `ix_recording_sessions_created_at`; `users.api_key_hash` & `ILIKE '%q%'` vẫn `SCAN` nhưng auth đã cache 0 query/request, typeahead có cache 45s (`discovery.py:325`) → **không đổi schema**. |
+| uvicorn 1 worker | `backend.Dockerfile:95`, `compose:40` → đúng cho 1 GB (state in-memory). **Không thêm worker**. |
 
 ---
 
-## Diff & rollback
+## 5. Còn thật sự cần duyệt / CHƯA ĐO
+
+| Mục | Lý do không tự làm |
+|---|---|
+| `PRAGMA mmap_size` | Không có số đo I/O ủng hộ; trên 1 GB có thể tăng address space. **Đề xuất**, không thêm. |
+| `system.py:625-640` log stream busy-poll 0.4s | Đổi sang Event/Condition đụng SSE log + tần suất hiển thị; impact rất thấp. **Đề xuất**. |
+| Font Google render-blocking (`index.html:27-33`) | Self-host font phải thêm asset (~100 kB) và đổi UI; thuộc base/asset change → cần duyệt. |
+| Pin base image digest (`backend.Dockerfile:1,52`, `frontend.Dockerfile:3,36`, bot-api `:latest`) | Thuộc nhóm **base image** — quy tắc round 2 cấm tự đổi. |
+| `supervisor.py:627-628` kill-timeout không escalate reap lần 3 | Chạm recorder core, không có test hành vi cho đường dẫn hiếm này → **dừng**, không sửa (đúng điều kiện round 2). |
+| RAM idle/peak, CPU, OOM | Docker daemon không chạy (`open //./pipe/dockerDesktopLinuxEngine: ... not found`) → `measure.sh` / `healthcheck.sh` **CHƯA ĐO**. |
+| p50/p95/p99 production (qua Caddy + auth thật) | Cần VPS + `API_KEY`; `loadtest.sh` **CHƯA ĐO**. Số local ở bảng 2 không thay thế. |
+| Stream end → Telegram, finalize/upload timing | Cần recording thật. **CHƯA ĐO**. |
+| Docker image size / CI cache hit / SSE first-byte / precompressed byte | Cần registry + Caddy runtime. **CHƯA ĐO**. |
+
+---
+
+## 6. Diff & rollback
+
+Commit mới (cũ → mới):
 
 ```text
-94f9636  perf(telegram): jitter fixed retry backoff to avoid lockstep retries
-11fad09  perf(retention): chunk IN() queries to stay under SQLite bind limit
-ac1ee42  perf(api): offload export statvfs/remove/getsize off the event loop
+7f323fd perf(tools)     deterministic seed / instrumentation / interleaved benchmark
+340471f perf(auth)      API-key TTL cache + invalidation
+e34254e perf(nodes)     throttle last_used_at 60s
+09f4cc7 perf(system)    single-flight TTL cache /system/status
+0d94fd0 perf(recorder)  mtime-invalidated segment scan
+ab9040d perf(resolver)  shared resolver HTTP client
+b7b0761 perf(recorder)  discard stop flags
+a022fc2 perf(db)        migration 0022 drop redundant DESC index
+14eaa4c chore(deploy)   remove unreferenced deploy_prod.sh
+c9b4f06 perf(caddy)     SSE excluded from encode; br>zstd>gzip
+dee0878 perf(frontend)  content-visibility log rows; drop /media preconnect
+1725d5b docs(perf)      align drifted comments
 ```
-
-Xem chi tiết: `git show <hash>`. Tổng: 5 file source/test, **không** đổi API contract, **không** đổi DB schema,
-**không** thêm dependency, **không** đụng dữ liệu.
 
 Rollback toàn bộ (từ mới nhất):
 
 ```powershell
-git revert 94f9636 11fad09 ac1ee42
-# verify
-.\backend\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider   # backend cwd
-git revert --abort   # nếu conflict / test fail
+git revert 1725d5b dee0878 c9b4f06 14eaa4c a022fc2 b7b0761 ab9040d 0d94fd0 09f4cc7 e34254e 340471f 7f323fd
+cd backend
+.\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider   # verify
+# migration 0022: nếu đã apply trên production, chạy `alembic downgrade 0021` TRƯỚC khi revert code
 ```
 
-Rollback từng phần: `git revert <hash>` tương ứng. Nếu đã deploy image cũ hơn, dùng tag `:<sha>`
-theo quy trình rollback trong `README.md:189-196` (không cần migration ngược).
+Rollback từng phần: `git revert <hash>`. Mọi thay đổi đều backward compatible (env `*_cache_ttl_seconds=0` tắt cache; `node_token_last_used_flush_seconds=0` khôi phục write mỗi request). **Không đổi API contract**, không đụng data dirs, không đọc `.env`.
 
 ---
 
-## Giới hạn chưa đo / cần measurement trên VPS
+## 7. Giới hạn
 
-1. **RAM idle/peak & OOM**: `bash scripts/measure.sh before/after` + `docker stats` — không chạy được ở đây (Docker daemon down). Đây là ưu tiên số 1 theo objective.
-2. **CPU idle**: cùng script; cần so sánh khi đã chạy ổn định >15 phút (`measure.sh:39-40`).
-3. **p50/p95/p99 thật**: `API_KEY=sk_... BASE_URL=http://127.0.0.1:8080 bash scripts/loadtest.sh` (`loadtest.sh:12-18`) — local benchmark trong bảng trên **không thay thế** được con số này.
-4. **stream end → upload Telegram**: cần một recording thật + log `finalize`/`upload_progress` (`README.md:221`).
-5. **Hiệu ứng của AUD-01/02/03**: AUD-01 chỉ phát huy khi export MP4 chạy đồng thời với request khác; AUD-03 chỉ khi có 429/5xx/TransportError. Cần instrumentation hoặc log timing trên staging — hiện **CHƯA ĐO**, không khẳng định mức cải thiện.
-6. **Bundle nén**: mới đo raw bytes; chưa đo `.br/.zst` thực tế do Caddy phục vụ.
-7. **Image size / CI cache hit**: cần `docker image ls`, GitHub Actions cache metrics — **CHƯA ĐO**.
-8. **EXPLAIN QUERY PLAN** cho REV-05 và các query `ILIKE '%q%'` (`discovery.py:260-262`, `recordings.py:349-350`): chạy trên **copy** DB, không đụng `sqlite_data`.
-9. Mọi con số "lần/ngày" trong `PERFORMANCE_ANALYSIS.md` là suy luận từ chu kỳ `sleep`, **không phải measurement**; báo cáo này không dùng chúng làm bằng chứng.
+- Số ở bảng 2 là local Windows + SQLite tạm, không phải VPS 1 CPU/1 GB; dùng để so sánh tương đối before/after, không để suy ra dung lượng RAM production.
+- `tracemalloc peak` đo trong process server qua route instrumentation; giá trị rất nhỏ (0.06–19 MB tuỳ endpoint) và bị nhiễu bởi tác vụ nền → chỉ dùng làm tín hiệu tham khảo.
+- Không chạy `caddy validate`, không đo image size, không đo tải thật — các mục này ghi **CHƯA ĐO**, không ước lượng.
+- Migration 0022 đã thử trên `migration_test.db` (copy của DB seed); vẫn cần chạy `alembic current` trên staging trước khi deploy.
