@@ -35,6 +35,7 @@ def generate_api_key() -> str:
 # revocations call invalidate_api_key_cache(); out-of-process changes (bootstrap
 # CLI) become visible after at most api_key_cache_ttl_seconds.
 _API_KEY_CACHE: dict[str, tuple[float, dict]] = {}
+_API_KEY_CACHE_MAX = 1024
 _API_KEY_CACHE_LOCK = threading.Lock()
 _API_KEY_SNAPSHOT_FIELDS = (
     "id", "email", "name", "picture", "api_key_hash", "role",
@@ -74,12 +75,15 @@ def _api_key_cache_put(key_hash: str, user: User) -> None:
     snapshot = {field: getattr(user, field, None) for field in _API_KEY_SNAPSHOT_FIELDS}
     with _API_KEY_CACHE_LOCK:
         _API_KEY_CACHE[key_hash] = (time.monotonic() + ttl, snapshot)
-        # Bound cardinality even if many keys are rotated in one process lifetime.
-        if len(_API_KEY_CACHE) > 1024:
+        # Hard bound: first drop expired entries, then evict the oldest inserted
+        # ones until we are back under the limit. dict preserves insertion order.
+        if len(_API_KEY_CACHE) > _API_KEY_CACHE_MAX:
             cutoff = time.monotonic()
             for old_key, (exp, _) in list(_API_KEY_CACHE.items()):
                 if exp <= cutoff:
                     _API_KEY_CACHE.pop(old_key, None)
+            while len(_API_KEY_CACHE) > _API_KEY_CACHE_MAX:
+                _API_KEY_CACHE.pop(next(iter(_API_KEY_CACHE)))
 
 
 def is_jwt_token(raw: str) -> bool:

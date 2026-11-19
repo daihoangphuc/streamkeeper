@@ -96,6 +96,37 @@ async def test_invalid_key_is_never_cached():
 
 
 @pytest.mark.asyncio
+async def test_cache_is_hard_bounded_when_all_1100_keys_are_still_live():
+    """1024 live entries must not grow past the cap; oldest inserted goes first."""
+    for i in range(1100):
+        raw = f"sk_bulk_{i}"
+        user = _fake_user()
+        user.api_key_hash = hash_api_key(raw)
+        await authenticate_credential(_CountingSession(user), raw)
+
+    assert len(auth_module._API_KEY_CACHE) == auth_module._API_KEY_CACHE_MAX
+    assert hash_api_key("sk_bulk_0") not in auth_module._API_KEY_CACHE
+    assert hash_api_key("sk_bulk_1099") in auth_module._API_KEY_CACHE
+
+
+@pytest.mark.asyncio
+async def test_expired_entries_are_evicted_before_live_ones(monkeypatch):
+    monkeypatch.setattr(auth_module, "get_settings", lambda: _settings(0.01))
+    user = _fake_user()
+    for i in range(auth_module._API_KEY_CACHE_MAX):
+        await authenticate_credential(_CountingSession(user), f"sk_old_{i}")
+    await asyncio.sleep(0.03)  # all of them are now expired
+
+    monkeypatch.setattr(auth_module, "get_settings", lambda: _settings(30.0))
+    fresh_raw = "sk_fresh"
+    await authenticate_credential(_CountingSession(user), fresh_raw)
+
+    assert len(auth_module._API_KEY_CACHE) == 1
+    assert hash_api_key("sk_old_0") not in auth_module._API_KEY_CACHE
+    assert hash_api_key(fresh_raw) in auth_module._API_KEY_CACHE
+
+
+@pytest.mark.asyncio
 async def test_mutation_endpoint_refetches_session_bound_user(monkeypatch):
     """The cache returns a transient User; mutation handlers must use db.get(User, id)."""
     user_id = uuid.uuid4()
