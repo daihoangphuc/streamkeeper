@@ -50,6 +50,10 @@ class TikTokClient:
         # endpoints but gets the HTML pages 403'd, so we keep one authenticated
         # client and one anonymous client side by side.
         self._clients: dict[tuple[str | None, bool], httpx.AsyncClient] = {}
+        # The Worker Edge Resolver used to create a fresh AsyncClient (and TLS
+        # handshake) on every check_live attempt. One pooled client per adapter
+        # is reused instead; closed in close() together with the others.
+        self._resolver_client_instance: httpx.AsyncClient | None = None
 
     def _proxy(self) -> ProxyEntry | None:
         return self.proxy_pool.get_proxy()
@@ -101,11 +105,25 @@ class TikTokClient:
             self._clients[key] = client
         return client
 
+    def _get_resolver_client(self) -> httpx.AsyncClient:
+        client = self._resolver_client_instance
+        if client is None or client.is_closed:
+            client = httpx.AsyncClient(
+                follow_redirects=True,
+                limits=httpx.Limits(max_keepalive_connections=10, max_connections=20),
+            )
+            self._resolver_client_instance = client
+        return client
+
     async def close(self) -> None:
         for client in list(self._clients.values()):
             if not client.is_closed:
                 await client.aclose()
         self._clients.clear()
+        if self._resolver_client_instance is not None:
+            if not self._resolver_client_instance.is_closed:
+                await self._resolver_client_instance.aclose()
+            self._resolver_client_instance = None
 
     async def __aenter__(self) -> TikTokClient:
         return self
@@ -236,19 +254,20 @@ class TikTokClient:
         u = username.lstrip("@").strip()
         target_url = f"{worker_url}/?username={u}"
         try:
-            async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-                resp = await client.get(target_url)
-                if resp.status_code == 200:
-                    data = resp.json()
-                    if isinstance(data, dict) and data.get("success"):
-                        log.info(
-                            "tiktok.worker_resolver_hit",
-                            username=u,
-                            is_live=data.get("is_live"),
-                            region=data.get("checked_from_region"),
-                        )
-                        return data
-                log.warning("tiktok.worker_resolver_bad_status", username=u, status=resp.status_code)
+            # Per-request timeout keeps the caller's budget; the connection pool
+            # itself is shared across poll cycles (closed in TikTokClient.close).
+            resp = await self._get_resolver_client().get(target_url, timeout=timeout)
+            if resp.status_code == 200:
+                data = resp.json()
+                if isinstance(data, dict) and data.get("success"):
+                    log.info(
+                        "tiktok.worker_resolver_hit",
+                        username=u,
+                        is_live=data.get("is_live"),
+                        region=data.get("checked_from_region"),
+                    )
+                    return data
+            log.warning("tiktok.worker_resolver_bad_status", username=u, status=resp.status_code)
         except Exception as exc:
             log.warning("tiktok.worker_resolver_failed", username=u, error=str(exc))
         return None
