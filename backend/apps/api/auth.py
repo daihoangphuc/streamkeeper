@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+import threading
+import time
 from collections.abc import Callable
+from uuid import UUID
 
 from fastapi import Depends, Header, HTTPException, Request
 from sqlalchemy import select
@@ -22,6 +25,61 @@ def hash_api_key(raw: str) -> str:
 
 def generate_api_key() -> str:
     return "sk_" + secrets.token_urlsafe(32)
+
+
+# ---- API-key auth cache ----------------------------------------------------
+# Key = SHA-256 digest of the raw key (never the raw key itself).
+# Value = (monotonic expiry, immutable scalar snapshot of the User row).
+# A snapshot is returned as a transient User: handlers that MUTATE a user must
+# re-fetch it from the DB by id (see users.py::update_storage_settings). In-process
+# revocations call invalidate_api_key_cache(); out-of-process changes (bootstrap
+# CLI) become visible after at most api_key_cache_ttl_seconds.
+_API_KEY_CACHE: dict[str, tuple[float, dict]] = {}
+_API_KEY_CACHE_LOCK = threading.Lock()
+_API_KEY_SNAPSHOT_FIELDS = (
+    "id", "email", "name", "picture", "api_key_hash", "role",
+    "telegram_chat_id", "telegram_bot_token", "auth_subject",
+)
+
+
+def invalidate_api_key_cache(user_id: UUID | str | None = None) -> None:
+    """Drop cached snapshots, optionally only the ones belonging to one user."""
+    target = str(user_id) if user_id is not None else None
+    with _API_KEY_CACHE_LOCK:
+        if target is None:
+            _API_KEY_CACHE.clear()
+            return
+        stale = [key for key, (_, snap) in _API_KEY_CACHE.items() if str(snap.get("id")) == target]
+        for key in stale:
+            _API_KEY_CACHE.pop(key, None)
+
+
+def _api_key_cache_get(key_hash: str) -> User | None:
+    now = time.monotonic()
+    with _API_KEY_CACHE_LOCK:
+        entry = _API_KEY_CACHE.get(key_hash)
+        if entry is None:
+            return None
+        expires_at, snapshot = entry
+        if expires_at <= now:
+            _API_KEY_CACHE.pop(key_hash, None)
+            return None
+    return User(**snapshot)
+
+
+def _api_key_cache_put(key_hash: str, user: User) -> None:
+    ttl = float(get_settings().api_key_cache_ttl_seconds)
+    if ttl <= 0:
+        return
+    snapshot = {field: getattr(user, field, None) for field in _API_KEY_SNAPSHOT_FIELDS}
+    with _API_KEY_CACHE_LOCK:
+        _API_KEY_CACHE[key_hash] = (time.monotonic() + ttl, snapshot)
+        # Bound cardinality even if many keys are rotated in one process lifetime.
+        if len(_API_KEY_CACHE) > 1024:
+            cutoff = time.monotonic()
+            for old_key, (exp, _) in list(_API_KEY_CACHE.items()):
+                if exp <= cutoff:
+                    _API_KEY_CACHE.pop(old_key, None)
 
 
 def is_jwt_token(raw: str) -> bool:
@@ -60,12 +118,20 @@ async def authenticate_credential(
             raise HTTPException(status_code=401, detail=f"Token verification failed: {exc}")
 
     # 2. Dual-Auth: Fallback về API-Key Authentication
-    result = await session.execute(select(User).where(User.api_key_hash == hash_api_key(raw)))
+    key_hash = hash_api_key(raw)
+    cached = _api_key_cache_get(key_hash)
+    if cached is not None:
+        return cached, "api_key"
+
+    result = await session.execute(select(User).where(User.api_key_hash == key_hash))
     user = result.scalar_one_or_none()
     if user is None:
         raise HTTPException(status_code=401, detail="Unauthorized: Invalid API key")
 
-    return user, "api_key"
+    _api_key_cache_put(key_hash, user)
+    # Return a snapshot too, so cached and uncached calls have identical semantics
+    # (in particular: no session-bound instance that mutation handlers could rely on).
+    return User(**{field: getattr(user, field, None) for field in _API_KEY_SNAPSHOT_FIELDS}), "api_key"
 
 
 async def get_current_user(

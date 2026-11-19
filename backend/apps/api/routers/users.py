@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth import get_current_user, require_role
+from apps.api.auth import get_current_user, invalidate_api_key_cache, require_role
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
 from packages.db.models import RecordingSession, User, UserTarget
@@ -89,19 +89,23 @@ async def update_storage_settings(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ) -> UserStorageSettingsOut:
-    user.telegram_chat_id = payload.telegram_chat_id.strip() if payload.telegram_chat_id else None
+    # get_current_user may return an immutable auth snapshot; always mutate the
+    # session-bound row so the write is actually persisted, then refresh the cache.
+    db_user = await db.get(User, user.id)
+    db_user.telegram_chat_id = payload.telegram_chat_id.strip() if payload.telegram_chat_id else None
     if payload.telegram_bot_token is not None:
         token_clean = payload.telegram_bot_token.strip()
-        user.telegram_bot_token = token_clean if token_clean else None
+        db_user.telegram_bot_token = token_clean if token_clean else None
 
     await db.commit()
-    await db.refresh(user)
+    await db.refresh(db_user)
+    invalidate_api_key_cache(user.id)
 
     settings = get_settings()
     pool_size = len(settings.bot_tokens_pool)
     return UserStorageSettingsOut(
-        telegram_chat_id=user.telegram_chat_id,
-        has_custom_bot_token=bool(user.telegram_bot_token and user.telegram_bot_token.strip()),
+        telegram_chat_id=db_user.telegram_chat_id,
+        has_custom_bot_token=bool(db_user.telegram_bot_token and db_user.telegram_bot_token.strip()),
         is_configured=bool(user.telegram_chat_id and user.telegram_chat_id.strip()),
         bot_pool_size=pool_size,
         system_default_chat_id=settings.telegram_chat_id,
@@ -138,9 +142,11 @@ async def auto_create_channel(
 ) -> dict[str, Any]:
     res = await auto_create_channel_for_user(user.email)
     if res.get("status") == "ok" and res.get("chat_id"):
-        user.telegram_chat_id = res["chat_id"]
+        db_user = await db.get(User, user.id)
+        db_user.telegram_chat_id = res["chat_id"]
         await db.commit()
-        await db.refresh(user)
+        await db.refresh(db_user)
+        invalidate_api_key_cache(user.id)
 
     return res
 
@@ -403,6 +409,7 @@ async def update_user(
 
     await db.commit()
     await db.refresh(target_user)
+    invalidate_api_key_cache(target_user.id)
 
     # Đếm số targets và recordings
     targets_cnt = (
@@ -456,6 +463,7 @@ async def delete_user(
     user_email = target_user.email
     await db.delete(target_user)
     await db.commit()
+    invalidate_api_key_cache(uid)
 
     log.info("admin.user_deleted", user_id=str(uid), email=user_email, operator=current_user.email)
     return {"ok": True, "message": f"Đã xóa người dùng {user_email} thành công."}

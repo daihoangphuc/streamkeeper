@@ -29,6 +29,12 @@ class Settings(BaseSettings):
     max_targets_per_user: int = 25
     rate_limit_api_requests_per_minute: int = 180
     admin_emails: str = "nguyendaihoangphuc24@gmail.com"
+    # API-key authentication cache. The key itself is NEVER stored: only its
+    # SHA-256 digest (already computed for the DB lookup) maps to a user snapshot.
+    # Trade-off: revoking/rotating a key (bootstrap CLI, out of process) takes
+    # up to this many seconds to take effect in a running API process. In-process
+    # user mutations invalidate immediately (see auth.invalidate_api_key_cache).
+    api_key_cache_ttl_seconds: float = 30.0
 
     # Auth0 / OIDC Identity Provider Configuration
     auth0_domain: str = ""
