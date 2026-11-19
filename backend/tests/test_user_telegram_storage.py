@@ -98,6 +98,22 @@ async def test_get_and_update_user_storage(authed_client):
     updated_data = update_res.json()
     assert updated_data["telegram_chat_id"] == "-100999888777"
     assert updated_data["has_custom_bot_token"] is True
+    assert updated_data["is_configured"] is True
+    followup = await authed_client.get("/api/v1/users/me/storage")
+    assert followup.json() == updated_data
+
+    # Clearing the chat id must flip is_configured in the SAME response. The
+    # auth snapshot still holds the old value, so this regressed when the
+    # response read from `user` instead of the freshly committed `db_user`.
+    clear_res = await authed_client.put(
+        "/api/v1/users/me/storage",
+        json={"telegram_chat_id": None, "telegram_bot_token": None},
+    )
+    assert clear_res.status_code == 200
+    cleared = clear_res.json()
+    assert cleared["telegram_chat_id"] is None
+    assert cleared["is_configured"] is False
+    assert (await authed_client.get("/api/v1/users/me/storage")).json() == cleared
 
 
 @pytest.mark.asyncio

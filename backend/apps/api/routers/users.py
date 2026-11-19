@@ -106,7 +106,7 @@ async def update_storage_settings(
     return UserStorageSettingsOut(
         telegram_chat_id=db_user.telegram_chat_id,
         has_custom_bot_token=bool(db_user.telegram_bot_token and db_user.telegram_bot_token.strip()),
-        is_configured=bool(user.telegram_chat_id and user.telegram_chat_id.strip()),
+        is_configured=bool(db_user.telegram_chat_id and db_user.telegram_chat_id.strip()),
         bot_pool_size=pool_size,
         system_default_chat_id=settings.telegram_chat_id,
     )
