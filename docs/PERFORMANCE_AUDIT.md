@@ -199,3 +199,63 @@ Mỗi việc là 1 commit; rollback từng phần bằng `git revert <hash>`, to
 `git revert <các hash round 3 theo thứ tự ngược>`. Không đổi schema (Round 2 đã có migration
 `0022` reversible), không đổi API contract, không đụng data dirs. CSS/new chunks chỉ là asset;
 nếu revert self-host font thì khôi phục 3 `<link>` trong `index.html` (nằm trong commit đó).
+
+---
+
+## 8. Review findings (độc lập, trước deploy)
+
+Reviewer độc lập diff `b91afff..HEAD` (3 vòng perf) tìm 7 điểm. Tất cả đã xử lý xong trước
+khi deploy; mỗi finding **1 commit riêng**, không đổi API contract hay hành vi nghiệp vụ.
+
+| ID | Mức | Kết luận | Commit | Test hồi quy |
+|---|---|---|---|---|
+| F1 | Medium | **ĐÃ SỬA** – subscribe trước snapshot, drain ở mọi nhánh (kể cả `TimeoutError`) | `0248d7d` | `test_log_stream_event_driven.py::test_log_published_between_subscribe_and_snapshot_is_delivered` |
+| F2 | Medium | **ĐÃ SỬA** – `is_configured` đọc `db_user` đã commit | `7653881` | `test_user_telegram_storage.py::test_get_and_update_user_storage` (2 chiều + GET đối chiếu) |
+| F3 | Medium | **KHÔNG PHẢI LỖI** – file trùng hash là font biến thiên; chuẩn hóa CSS + thêm test phân biệt tĩnh/biến thiên | `83c3140` | `test_selfhosted_fonts.py::test_font_weights_are_distinct_for_static_families_and_shared_for_variable` |
+| F4 | Medium | **ĐÃ XỬ LÝ** – giữ `0022`, thêm quy trình downgrade trong README | `da18669` | `test_migration_0022.py` (idempotency, giữ nguyên) + số đo bên dưới |
+| F5 | Low | **ĐÃ SỬA** – reload 1 lần trên `vite:preloadError`; `enLoad` xóa promise reject, retry được | `89c7871` | `frontend/tests/i18n-retry.test.mjs`; `test_frontend_chunk_reload.py` |
+| F6 | Low | **ĐÃ SỬA** – tách matcher `/fonts/*` (`max-age=604800`, không `immutable`), ra khỏi `@spa` | `19363f0` | `test_caddy_no_compress_sse.py::test_font_cache_is_separate_from_spa_and_not_immutable` |
+| F7 | Low | **ĐÃ SỬA** – hard bound 1024, evict oldest sau khi quét hết hạn | `88cece8` | `test_api_key_cache.py::test_cache_is_hard_bounded_when_all_1100_keys_are_still_live`, `::test_expired_entries_are_evicted_before_live_ones` |
+
+### F3 — bằng chứng phản biện (giả positiv)
+
+- File `ibm-plex-sans-400-latin.woff2` trong repo có SHA-256
+  `e2291e842cf5af167122a22881a740c7f2dda7716f1e8cd76680264f4a859470`, **khớp chính xác**
+  file CDN Google Fonts hiện tại (`fonts.gstatic.com/.../zYXzKVEl...1syxeKYY.woff2`).
+- `fontTools`: có bảng `fvar`, trục `wght` **100–700**, `usWeightClass=400` (instance mặc định).
+  Google Fonts trả **cùng một URL woff2 cho cả 400/500/600/700** → 4 file trùng byte là đúng.
+- Các family tĩnh (`chakra-petch`, `ibm-plex-mono`) có hash **khác nhau** từng weight → không có lỗi copy.
+- CSS đã đổi 8 rule trùng lặp thành 2 rule `font-weight: 400 700` (đúng cú pháp font biến thiên);
+  không tải thêm file, không đổi font-family/weight hiển thị.
+
+### F4 — số đo thật (quyết định: GIỮ 0022)
+
+Benchmark local (`sqlite3`, 6.000 dòng INSERT/transaction, 9 lần chạy/đợt, đổi thứ tự để giảm
+nhiễu; hai DB chỉ khác index `idx_recording_sessions_created_at_desc`):
+
+| Đợt | Không có index trùng | Có index trùng | Chênh |
+|---|---|---|---|
+| 1 | 36,39 ms median (35,61 mean) | 40,23 ms median (42,80 mean) | **+10,56%** (chậm hơn khi có index) |
+| 2 | 36,96 ms median (43,37 mean) | 50,04 ms median (60,70 mean) | **+35,37%** |
+
+→ Bỏ index giúp insert nhanh **10,6–35,4%**, vượt rõ ngưỡng 5% đề ra → **giữ 0022**.
+Query plan: 3 query được kiểm tra (`recent_300`, `by_target_recent`, `claimable`); **1/3 đổi index**
+(`recent_300` dùng `ix_recording_sessions_created_at` thay vì `..._desc`), chiến lược `SCAN … USING INDEX`
+không đổi; 2 query còn lại giữ nguyên. Vì vẫn có migration mới, rủi ro rollback đã được xử lý bằng
+mục "Rollback phiên bản cũ" trong `README.md`: chạy `$COMPOSE run --rm --no-deps api alembic downgrade 0021`
+bằng image mới **trước** khi đổi tag về bản cũ.
+
+### Xác minh cuối (sau 7 commit)
+
+| Hạng mục | Lệnh | Kết quả |
+|---|---|---|
+| Backend test | `python -m pytest -q backend/tests` | **400 passed**, 1 warning (Starlette/httpx deprecation, có sẵn) |
+| Lint backend | `python -m ruff check backend/` | All checks passed |
+| Frontend test | `npm test` (trong `frontend/`) | i18n retry regression: OK |
+| Lint / typecheck FE | `npm run lint`, `npm run typecheck` | pass |
+| Build FE | `npm run build` | ✓ built in 2,66 s |
+| Initial JS+CSS raw | `python scripts/perf_bundle.py` | **654.632 B** (baseline 656.054 B → −1.422 B) |
+| Initial JS+CSS gzip | cùng script | **191.660 B** (baseline 191.536 B → +124 B, +0,06%) |
+
+Không có tăng đáng kể so với baseline. Chưa validate Caddyfile bằng `caddy validate`
+(không có binary/docker daemon trên máy review); thay bằng test cấu hình tĩnh ở F6.
