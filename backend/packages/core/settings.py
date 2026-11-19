@@ -80,8 +80,9 @@ class Settings(BaseSettings):
     # 0.35s + 3 luong song song dua thong luong tu ~0.8 segment/s len ~5-8
     # segment/s ma van tu dong cham lai ngay khi Telegram tra 429 dau tien.
     telegram_min_upload_interval: float = 0.35
-    # So sendDocument chay song song. Moi luong la mot ket noi httpx (limits
-    # max_connections=4), nen 3 la tran an toan tren VPS 1 nhan.
+    # So sendDocument chay song song. Moi luong la mot ket noi httpx (pool dung
+    # chung, max_connections=16 trong telegram_client.py), nen 3 la tran an toan
+    # tren VPS 1 nhan.
     telegram_upload_concurrency: int = 3
     # Khi gap 429, nhip upload tu dong gian ra (x1.6, toi da 5s) roi giam dan
     # ve muc toi thieu sau moi chuoi thanh cong. Tat de quay lai nhip co dinh.

@@ -1,7 +1,7 @@
 """GET /api/v1/events/stream -- Server-Sent Events (ADDITIVE, self-contained).
 
 Tối ưu SSE Fan-Out: Một background task duy nhất poll DB định kỳ với adaptive
-interval (~2s khi active, ~5s khi idle) và broadcast events tới các client queues.
+interval (~2s khi active, ~10s khi idle - settings.sse_idle_interval_seconds) và broadcast events tới các client queues.
 
 Auth: EventSource KHONG the gui header, nen truoc day api key raw phai nam
 trong URL (?token=...) -- bi log lai boi moi proxy/CDN tren duong (Cloudflare
