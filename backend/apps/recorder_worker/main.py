@@ -257,6 +257,14 @@ async def _enqueue_finalize(settings, session_id) -> None:
 _stop_flags: set[uuid.UUID] = set()
 
 
+def _prune_finished(running: dict) -> None:
+    """Drop finished tasks and their stop flags (flags are only read by a live session)."""
+    for done_task in [t for t in running if t.done()]:
+        session_id = running.pop(done_task, None)
+        if session_id is not None:
+            _stop_flags.discard(session_id)
+
+
 async def _stop_watcher(running: dict, poll_seconds: float) -> None:
     """Giu _stop_flags dong bo voi cot stop_requested cho cac phien dang chay."""
     while True:
@@ -974,8 +982,7 @@ async def run() -> None:
             # Phai SUA TAI CHO, khong duoc gan lai. _stop_watcher giu tham chieu
             # toi chinh doi tuong dict nay; gan lai se khien no doc mai mot ban
             # sao cu va khong bao gio thay phien moi.
-            for done_task in [t for t in running if t.done()]:
-                running.pop(done_task, None)
+            _prune_finished(running)
             low_disk = (
                 await _free_disk_gb_cached(settings.recorder_local_scratch_dir)
                 < settings.recorder_min_free_disk_gb
@@ -999,6 +1006,7 @@ async def run() -> None:
         tasks = list(running.keys())
         for task in tasks:
             task.cancel()
+            _stop_flags.discard(running[task])
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         await asyncio.gather(sweep, stopper, return_exceptions=True)
