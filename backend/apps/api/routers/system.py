@@ -36,6 +36,9 @@ except ImportError:  # pragma: no cover - exercised only in stripped environment
 
 router = APIRouter(prefix="/api/v1/system", tags=["system"])
 log = get_logger("api.system")
+# Local alias so the SSE heartbeat clock can be tested without patching the
+# global time module (which would also break asyncio's event-loop clock).
+_monotonic = time.monotonic
 
 # --------------------------------------------------------------------------- #
 # Response models (also drive frontend OpenAPI codegen)
@@ -619,26 +622,41 @@ async def stream_logs(
     log.info("system.logs.stream_opened", user_id=str(user.id), backlog=len(backlog))
 
     async def event_gen():
-        yield "data: " + json.dumps({"type": "hello", "seq": seq}) + "\n\n"
-        for entry in backlog:
-            if _log_matches(entry, level, q):
-                yield _log_payload(entry)
-        cursor = seq
-        last_beat = time.monotonic()
+        # Subscribe BEFORE yielding the backlog: a log published between the
+        # snapshot and the first wait must still wake this stream.
+        waiter = log_hub.subscribe()
         try:
+            yield "data: " + json.dumps({"type": "hello", "seq": seq}) + "\n\n"
+            for entry in backlog:
+                if _log_matches(entry, level, q):
+                    yield _log_payload(entry)
+            cursor = seq
+            last_beat = _monotonic()
+            # Event-driven: no 0.4s busy-poll (2.5 wakeups/s/subscriber idle).
             while True:
                 if await request.is_disconnected():
                     break
-                batch = log_hub.since(cursor, limit=100)
-                for entry in batch:
-                    cursor = max(cursor, entry.seq)
-                    if _log_matches(entry, level, q):
-                        yield _log_payload(entry)
-                if time.monotonic() - last_beat >= 15.0:
+                try:
+                    # 15s timeout doubles as the SSE heartbeat when no logs arrive.
+                    await asyncio.wait_for(waiter.event.wait(), timeout=15.0)
+                    waiter.event.clear()
+                    while True:
+                        batch = log_hub.since(cursor, limit=100)
+                        if not batch:
+                            break
+                        for entry in batch:
+                            cursor = max(cursor, entry.seq)
+                            if _log_matches(entry, level, q):
+                                yield _log_payload(entry)
+                        if len(batch) < 100:
+                            break
+                except TimeoutError:
+                    pass
+                if _monotonic() - last_beat >= 15.0:
                     yield ": keep-alive\n\n"
-                    last_beat = time.monotonic()
-                await asyncio.sleep(0.4)
+                    last_beat = _monotonic()
         finally:
+            log_hub.unsubscribe(waiter)
             log.info("system.logs.stream_closed", user_id=str(user.id))
 
     headers = {
