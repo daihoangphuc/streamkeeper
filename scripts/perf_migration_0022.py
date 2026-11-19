@@ -1,12 +1,17 @@
-"""Measure the real cost of migration 0022's duplicate created_at DESC index.
+"""Reference benchmark for a LATER round: cost of the duplicate created_at DESC index.
 
-Run (from repo root):
+Migration 0022 (which dropped that index) was removed from this release: the
+absolute gain is negligible at the real insert rate (~1 session row per stream),
+while a DB stamped 0022 would break `alembic upgrade head` on rollback. This
+script is kept only as a reusable measurement harness, NOT as justification for
+an active migration. Run from repo root:
+
     python scripts/perf_migration_0022.py
 
-Builds two throwaway SQLite DBs whose only difference is the redundant index
-from 0003, inserts ROWS rows per run, and compares EXPLAIN QUERY PLAN for the
-queries that touch recording_sessions. No Docker/VPS needed; numbers are local
-and relative, not production p95.
+Builds two throwaway SQLite DBs whose only difference is index
+`idx_recording_sessions_created_at_desc` from 0003, inserts ROWS rows per run,
+and compares EXPLAIN QUERY PLAN for queries touching recording_sessions.
+No Docker/VPS needed; numbers are local and relative, not production p95.
 """
 from __future__ import annotations
 

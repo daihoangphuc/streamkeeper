@@ -196,9 +196,9 @@ e4fffe0 SQLite contention harness + PRAGMA test (tooling)
 ```
 
 Mỗi việc là 1 commit; rollback từng phần bằng `git revert <hash>`, toàn bộ bằng
-`git revert <các hash round 3 theo thứ tự ngược>`. Không đổi schema (Round 2 đã có migration
-`0022` reversible), không đổi API contract, không đụng data dirs. CSS/new chunks chỉ là asset;
-nếu revert self-host font thì khôi phục 3 `<link>` trong `index.html` (nằm trong commit đó).
+`git revert <các hash round 3 theo thứ tự ngược>`. Không đổi schema (không có migration mới,
+head Alembic vẫn là `0021`), không đổi API contract, không đụng data dirs. CSS/new chunks chỉ là
+asset; nếu revert self-host font thì khôi phục 3 `<link>` trong `index.html` (nằm trong commit đó).
 
 ---
 
@@ -212,7 +212,7 @@ khi deploy; mỗi finding **1 commit riêng**, không đổi API contract hay h�
 | F1 | Medium | **ĐÃ SỬA** – subscribe trước snapshot, drain ở mọi nhánh (kể cả `TimeoutError`) | `0248d7d` | `test_log_stream_event_driven.py::test_log_published_between_subscribe_and_snapshot_is_delivered` |
 | F2 | Medium | **ĐÃ SỬA** – `is_configured` đọc `db_user` đã commit | `7653881` | `test_user_telegram_storage.py::test_get_and_update_user_storage` (2 chiều + GET đối chiếu) |
 | F3 | Medium | **KHÔNG PHẢI LỖI** – file trùng hash là font biến thiên; chuẩn hóa CSS + thêm test phân biệt tĩnh/biến thiên | `83c3140` | `test_selfhosted_fonts.py::test_font_weights_are_distinct_for_static_families_and_shared_for_variable` |
-| F4 | Medium | **ĐÃ XỬ LÝ** – giữ `0022`, thêm quy trình downgrade trong README | `da18669` | `test_migration_0022.py` (idempotency, giữ nguyên) + số đo bên dưới |
+| F4 | Medium | **ĐÃ XỬ LÝ (cập nhật cuối)** – **loại `0022`**, head Alembic về `0021`; không còn rủi ro rollback | (xem commit "remove 0022" ở cuối mục 8) | upgrade từ DB trống & từ bản copy `0021` + EXPLAIN QUERY PLAN bên dưới |
 | F5 | Low | **ĐÃ SỬA** – reload 1 lần trên `vite:preloadError`; `enLoad` xóa promise reject, retry được | `89c7871` | `frontend/tests/i18n-retry.test.mjs`; `test_frontend_chunk_reload.py` |
 | F6 | Low | **ĐÃ SỬA** – tách matcher `/fonts/*` (`max-age=604800`, không `immutable`), ra khỏi `@spa` | `19363f0` | `test_caddy_no_compress_sse.py::test_font_cache_is_separate_from_spa_and_not_immutable` |
 | F7 | Low | **ĐÃ SỬA** – hard bound 1024, evict oldest sau khi quét hết hạn | `88cece8` | `test_api_key_cache.py::test_cache_is_hard_bounded_when_all_1100_keys_are_still_live`, `::test_expired_entries_are_evicted_before_live_ones` |
@@ -228,23 +228,28 @@ khi deploy; mỗi finding **1 commit riêng**, không đổi API contract hay h�
 - CSS đã đổi 8 rule trùng lặp thành 2 rule `font-weight: 400 700` (đúng cú pháp font biến thiên);
   không tải thêm file, không đổi font-family/weight hiển thị.
 
-### F4 — số đo thật (quyết định: GIỮ 0022)
+### F4 — số đo và quyết định cuối: LOẠI 0022
 
-Benchmark local (`scripts/perf_migration_0022.py`; `sqlite3`, 6.000 dòng INSERT/transaction,
-9 lần chạy/đợt, đổi thứ tự để giảm nhiễu; hai DB chỉ khác index
-`idx_recording_sessions_created_at_desc`):
+Benchmark tham khảo (`scripts/perf_migration_0022.py`; `sqlite3`, 6.000 dòng INSERT/transaction,
+9 lần chạy/đợt, đổi thứ tự để giảm nhiễu; script được giữ lại **chỉ làm benchmark tham khảo
+cho đợt sau**, không còn dùng để biện minh cho migration):
 
 | Đợt | Không có index trùng | Có index trùng | Chênh |
 |---|---|---|---|
-| 1 | 36,39 ms median (35,61 mean) | 40,23 ms median (42,80 mean) | **+10,56%** (chậm hơn khi có index) |
-| 2 | 36,96 ms median (43,37 mean) | 50,04 ms median (60,70 mean) | **+35,37%** |
+| 1 | 36,39 ms median (35,61 mean) | 40,23 ms median (42,80 mean) | +10,56% |
+| 2 | 36,96 ms median (43,37 mean) | 50,04 ms median (60,70 mean) | +35,37% |
 
-→ Bỏ index giúp insert nhanh **10,6–35,4%**, vượt rõ ngưỡng 5% đề ra → **giữ 0022**.
-Query plan: 3 query được kiểm tra (`recent_300`, `by_target_recent`, `claimable`); **1/3 đổi index**
-(`recent_300` dùng `ix_recording_sessions_created_at` thay vì `..._desc`), chiến lược `SCAN … USING INDEX`
-không đổi; 2 query còn lại giữ nguyên. Vì vẫn có migration mới, rủi ro rollback đã được xử lý bằng
-mục "Rollback phiên bản cũ" trong `README.md`: chạy `$COMPOSE run --rm --no-deps api alembic downgrade 0021`
-bằng image mới **trước** khi đổi tag về bản cũ.
+Dù có chênh tương đối, **lợi ích tuyệt đối chỉ ~4–13 ms cho 6.000 dòng**, trong khi
+`recording_sessions` thực tế chỉ insert ~1 dòng/phiên stream. Quan trọng hơn: rollback image với
+DB đã ở `0022` sẽ fail ở `alembic upgrade head` (`Can't locate revision identified by '0022'`).
+Vì release này **chưa deploy**, quyết định cuối là **xóa migration 0022 và test của nó**, đưa head
+Alembic về `0021`, bỏ luôn mục downgrade trong README.
+
+Xác nhận sau khi xóa: `alembic heads` = `0021`; `alembic upgrade head` từ DB trống và từ bản copy
+đang ở `0021` đều pass (xem output trong báo cáo deploy). `Base.metadata` vốn đã có
+`ix_recording_sessions_created_at` nên bootstrap không phụ thuộc vào 0022. EXPLAIN QUERY PLAN các
+query liên quan (`recent_300`, `by_target_recent`, `claimable`) không thoái lui: đều là
+`SEARCH/SCAN … USING INDEX`, không có `SCAN recording_sessions` toàn bảng hay temp B-tree mới.
 
 ### Xác minh cuối (sau 7 commit)
 
