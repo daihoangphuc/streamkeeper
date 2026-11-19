@@ -14,7 +14,7 @@ ENV NODE_OPTIONS=--max-old-space-size=2048
 # src/lib/api-types.ts, khong sinh code tu openapi.json nua.
 RUN npm run build
 
-FROM golang:1.26.10-alpine3.23 AS caddy-builder
+FROM golang:1.26.11-alpine3.23 AS caddy-builder
 ARG XCADDY_VERSION=v0.4.5
 ARG CADDY_VERSION=v2.11.4
 RUN apk add --no-cache git
@@ -23,7 +23,7 @@ RUN go install github.com/caddyserver/xcaddy/cmd/xcaddy@${XCADDY_VERSION}
 # release pinned while rebuilding its Go stdlib and modules at current patch.
 # Pin patched dependency versions found by Trivy in /usr/bin/caddy (gobinary):
 # go-jose 4.1.6, klauspost/compress 1.18.7, x/net 0.62.0, x/text 0.41.0.
-# Go stdlib fixes come from the 1.26.10 builder tag above.
+# Go stdlib fixes come from the 1.26.11 builder tag above (CVE-2026-97054).
 RUN xcaddy build ${CADDY_VERSION} \
     --replace golang.org/x/crypto=golang.org/x/crypto@v0.55.0 \
     --replace golang.org/x/net=golang.org/x/net@v0.62.0 \
