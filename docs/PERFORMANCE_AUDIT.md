@@ -212,7 +212,7 @@ khi deploy; mỗi finding **1 commit riêng**, không đổi API contract hay h�
 | F1 | Medium | **ĐÃ SỬA** – subscribe trước snapshot, drain ở mọi nhánh (kể cả `TimeoutError`) | `0248d7d` | `test_log_stream_event_driven.py::test_log_published_between_subscribe_and_snapshot_is_delivered` |
 | F2 | Medium | **ĐÃ SỬA** – `is_configured` đọc `db_user` đã commit | `7653881` | `test_user_telegram_storage.py::test_get_and_update_user_storage` (2 chiều + GET đối chiếu) |
 | F3 | Medium | **KHÔNG PHẢI LỖI** – file trùng hash là font biến thiên; chuẩn hóa CSS + thêm test phân biệt tĩnh/biến thiên | `83c3140` | `test_selfhosted_fonts.py::test_font_weights_are_distinct_for_static_families_and_shared_for_variable` |
-| F4 | Medium | **ĐÃ XỬ LÝ (cập nhật cuối)** – **loại `0022`**, head Alembic về `0021`; không còn rủi ro rollback | (xem commit "remove 0022" ở cuối mục 8) | upgrade từ DB trống & từ bản copy `0021` + EXPLAIN QUERY PLAN bên dưới |
+| F4 | Medium | **ĐÃ XỬ LÝ (cập nhật cuối)** – **loại `0022`**, head Alembic về `0021`; không còn rủi ro rollback | `bef3fbd` | upgrade từ DB trống & từ bản copy `0021` + EXPLAIN QUERY PLAN bên dưới |
 | F5 | Low | **ĐÃ SỬA** – reload 1 lần trên `vite:preloadError`; `enLoad` xóa promise reject, retry được | `89c7871` | `frontend/tests/i18n-retry.test.mjs`; `test_frontend_chunk_reload.py` |
 | F6 | Low | **ĐÃ SỬA** – tách matcher `/fonts/*` (`max-age=604800`, không `immutable`), ra khỏi `@spa` | `19363f0` | `test_caddy_no_compress_sse.py::test_font_cache_is_separate_from_spa_and_not_immutable` |
 | F7 | Low | **ĐÃ SỬA** – hard bound 1024, evict oldest sau khi quét hết hạn | `88cece8` | `test_api_key_cache.py::test_cache_is_hard_bounded_when_all_1100_keys_are_still_live`, `::test_expired_entries_are_evicted_before_live_ones` |
@@ -255,7 +255,7 @@ query liên quan (`recent_300`, `by_target_recent`, `claimable`) không thoái l
 
 | Hạng mục | Lệnh | Kết quả |
 |---|---|---|
-| Backend test | `python -m pytest -q backend/tests` | **400 passed**, 1 warning (Starlette/httpx deprecation, có sẵn) |
+| Backend test | `python -m pytest -q backend/tests` | **399 passed**, 1 warning (Starlette/httpx deprecation, có sẵn). Giảm 1 do xóa `test_migration_0022.py` |
 | Lint backend | `python -m ruff check backend/` | All checks passed |
 | Frontend test | `npm test` (trong `frontend/`) | i18n retry regression: OK |
 | Lint / typecheck FE | `npm run lint`, `npm run typecheck` | pass |
@@ -264,4 +264,6 @@ query liên quan (`recent_300`, `by_target_recent`, `claimable`) không thoái l
 | Initial JS+CSS gzip | cùng script | **191.660 B** (baseline 191.536 B → +124 B, +0,06%) |
 
 Không có tăng đáng kể so với baseline. Chưa validate Caddyfile bằng `caddy validate`
-(không có binary/docker daemon trên máy review); thay bằng test cấu hình tĩnh ở F6.
+(không có binary/docker daemon trên máy review); thay bằng test cấu hình tĩnh ở F6 và lệnh trong
+`docs/DEPLOY_CHECKLIST.md`. Lưu ý: `ruff check scripts/` còn 46 lỗi **có sẵn** ở các harness perf cũ
+(không nằm trong gate CI `ruff check backend/`); file mới `scripts/perf_migration_0022.py` sạch.
