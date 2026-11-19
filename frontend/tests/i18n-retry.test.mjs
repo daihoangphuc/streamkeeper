@@ -36,13 +36,21 @@ try {
   mod.setLang("en");
   await flush();
   assert.equal(calls, 1, "first setLang triggers the import");
-  assert.equal(mod.translate("app.overview", "en"), "Tổng quan", "VI fallback while EN is unavailable");
+  assert.equal(
+    mod.translate("app.overview", "en"),
+    "Tổng quan",
+    "VI fallback while EN is unavailable",
+  );
 
   shouldFail = false;
   mod.setLang("en");
   await flush();
   assert.equal(calls, 2, "failed enLoad must be cleared so setLang retries");
-  assert.equal(mod.translate("app.overview", "en"), "Overview", "retry populates the EN dictionary");
+  assert.equal(
+    mod.translate("app.overview", "en"),
+    "Overview",
+    "retry populates the EN dictionary",
+  );
 } finally {
   fs.rmSync(outFile, { force: true });
   delete globalThis.__loadEnChunk;
