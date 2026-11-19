@@ -195,6 +195,23 @@ Mỗi bản build trên GHCR được gắn tag cố định theo Commit SHA (`:
 3. Nhấn **Run workflow** -> Chọn nhánh hoặc nhập commit SHA mong muốn.
 4. Workflow sẽ kéo đúng tag image tương ứng với SHA đó và deploy lại trên VPS.
 
+**Database revision khi rollback (migration 0022+)**: pipeline deploy luôn chạy
+`alembic upgrade head` bằng image đang deploy. Nếu DB hiện ở revision `0022`
+(trở lên) mà image đích cũ hơn (chỉ biết đến `0021`), bước này sẽ dừng với lỗi
+`Can't locate revision identified by '0022'`. Vì vậy, **trước khi đổi tag về bản cũ**,
+hãy hạ revision bằng chính image mới đang chạy:
+
+```bash
+COMPOSE="docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.prod.yml"
+# Chạy bằng image MỚI (có migration 0022), trước khi Run workflow với SHA cũ:
+$COMPOSE run --rm --no-deps api alembic downgrade 0021
+```
+
+`0022.downgrade` chỉ tạo lại index `idx_recording_sessions_created_at_desc`
+(`CREATE INDEX IF NOT EXISTS`), an toàn trên DB có dữ liệu và chạy lại nhiều lần.
+Sau khi hạ xuống `0021`, image cũ có thể chạy `alembic upgrade head` bình thường.
+Nếu rollback về bản còn cũ hơn nữa, hạ tiếp xuống head tương ứng của bản đó.
+
 ### Cấu hình Port & Tên miền công khai
 
 Mặc định, Caddy publish cổng ở `127.0.0.1:8080:80` để dùng chung với Nginx/Cloudflare Tunnel hoặc reverse proxy sẵn có trên VPS.
