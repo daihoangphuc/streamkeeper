@@ -98,6 +98,17 @@ async def test_security_headers_present() -> None:
     assert "geolocation=()" in resp.headers.get("permissions-policy", "")
 
 
+@pytest.mark.asyncio
+async def test_api_healthz_alias_answers_json_for_caddy_proxy() -> None:
+    """Caddy proxies `/api/*`; ops healthcheck #6 needs a JSON body there."""
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    client = TestClient(app)
+    resp = client.get("/api/healthz")
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "ok"
+
+
 
 @pytest.mark.asyncio
 async def test_webhook_create_rejects_unsafe_ssrf_url() -> None:

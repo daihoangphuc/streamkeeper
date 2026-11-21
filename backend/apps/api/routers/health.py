@@ -42,6 +42,18 @@ async def healthz():
         return JSONResponse({"status": "degraded", "reason": reason}, status_code=503)
 
 
+@router.get("/api/healthz", include_in_schema=False)
+async def healthz_via_api():
+    """Alias so Caddy's `/api/*` reverse_proxy path answers the liveness JSON.
+
+    The health router is mounted without a prefix (`apps/api/main.py:114`), so
+    `/healthz` lives at root and an external `/api/healthz` used to 404. Ops
+    healthcheck #6 probes that path through Caddy and needs a real JSON body to
+    tell a working proxy apart from an SPA fallback (200 HTML) or 502/503.
+    """
+    return await healthz()
+
+
 @router.get("/readyz", include_in_schema=False)
 async def readyz():
     try:
