@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 
 from apps.postprocess_worker import (
+    botapi_gc,
     deletion,
     finalize,
     maintenance,
@@ -84,6 +85,10 @@ PROGRESS_MIN_INTERVAL_SECONDS = progress.PROGRESS_MIN_INTERVAL_SECONDS
 
 # --- reconcile ---
 telegram_reconcile_loop = reconcile.telegram_reconcile_loop
+
+# --- botapi GC ---
+botapi_gc_once = botapi_gc.botapi_gc_once
+botapi_gc_loop = botapi_gc.botapi_gc_loop
 
 # --- thumbnail ---
 _THUMB_MIME = thumbnail._THUMB_MIME

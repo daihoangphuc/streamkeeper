@@ -101,6 +101,14 @@ class Settings(BaseSettings):
     # over HTTP from the bot-api container -- that double proxy was burning a
     # full CPU core and adding a round trip to every single segment.
     telegram_bot_api_data_dir: str = "/var/lib/telegram-bot-api"
+    # Local Bot API keeps every uploaded segment as a real file on this volume;
+    # deleting a Telegram message does NOT remove it. A GC pass removes files
+    # no live TelegramObject references anymore. DRY-RUN BY DEFAULT: set
+    # TELEGRAM_BOT_API_GC_ENABLED=true to actually unlink files. Grace period
+    # reuses retention_days, so a file is only collectible once its recording
+    # is past retention AND every referencing row/Telegram message is deleted.
+    telegram_bot_api_gc_enabled: bool = False
+    telegram_bot_api_gc_interval_seconds: int = 3600
     # Hot cache for segments pulled back from Telegram. Hard ceiling: the VPS
     # disk is small, and an unbounded cache is just a slower disk-full outage.
     telegram_cache_dir: str = "/data/tg-cache"

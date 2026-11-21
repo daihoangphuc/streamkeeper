@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 
 from apps.poller.main import run as poller_run
 from apps.postprocess_worker.jobs import (
+    botapi_gc_loop,
     delete_sweeper_loop,
     postprocess_loop,
     retention_loop,
@@ -55,6 +56,7 @@ async def main() -> None:
             _supervised_loop("telegram_reconcile", telegram_reconcile_loop),
             _supervised_loop("sqlite_backup", sqlite_backup_loop),
             _supervised_loop("sqlite_maintenance", sqlite_maintenance_loop),
+            _supervised_loop("botapi_gc", botapi_gc_loop),
         )
     except asyncio.CancelledError:
         log.info("worker.shutdown_requested")

@@ -26,6 +26,31 @@ limit larger than available disk can still fill the volume. Playback look-ahead
 defaults to three segments to cover the player's 12–24 second buffer without
 pulling six segments ahead on every cache miss.
 
+## Local Bot API volume growth (tg_bot_api_data)
+
+The local Bot API stores every uploaded segment as a real file under
+`TELEGRAM_BOT_API_DATA_DIR` (`/var/lib/telegram-bot-api`). Deleting a Telegram
+message does **not** remove that file, so the volume grows over time. A GC loop
+in the worker (`apps/postprocess_worker/botapi_gc.py`) handles this. It is
+**dry-run by default** and only considers a file collectible when every
+`TelegramObject` referencing it is `deleted`, no live row shares its `file_id`,
+the path resolves inside the data dir, and both the file mtime and the newest
+deletion are older than `retention_days` (7). Each candidate is logged as
+`telegram.botapi_gc_candidate`; the pass ends with `telegram.botapi_gc_complete`.
+
+To enable actual deletion (after reviewing a dry-run pass in the logs):
+
+```
+TELEGRAM_BOT_API_GC_ENABLED=true
+```
+
+in the backend environment (`ENV_BACKEND` secret), then let the worker restart
+on deploy. The loop re-runs every `TELEGRAM_BOT_API_GC_INTERVAL_SECONDS`
+(default 3600) and once at startup. Keep `retention_days` as the grace period:
+lowering it makes both recording deletion and file collection more aggressive.
+Never remove the volume itself — `file_id` values point at these files and
+playback on a cache miss reads them directly.
+
 The Compose default remains `https://api.telegram.org` to avoid silently
 migrating a live bot during deploy. The local Bot API container is useful for
 local file paths only when API and worker use `http://telegram-bot-api:8081`.
