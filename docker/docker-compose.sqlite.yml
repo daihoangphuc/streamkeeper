@@ -134,6 +134,11 @@ services:
       # Keep the disk-backed playback cache bounded, but allow operators to
       # size it for the actual free SSD capacity instead of hard-coding 2 GiB.
       TELEGRAM_CACHE_MAX_GB: ${TELEGRAM_CACHE_MAX_GB:-2.0}
+      # Local Bot API orphan-file GC (dry-run mac dinh). Khai bao o day de bien
+      # tu docker/.env toi duoc container -- neu chi dat trong ENV_BACKEND ma
+      # khong co dong nay thi worker KHONG bao gio thay (xem TELEGRAM_MIN_API_INTERVAL).
+      TELEGRAM_BOT_API_GC_ENABLED: ${TELEGRAM_BOT_API_GC_ENABLED:-false}
+      TELEGRAM_BOT_API_GC_INTERVAL_SECONDS: ${TELEGRAM_BOT_API_GC_INTERVAL_SECONDS:-3600}
       TELEGRAM_MIN_UPLOAD_INTERVAL: 1.2
       # Player buffers ~24s; 2 segments (20s) are enough look-ahead on 1 CPU.
       # 3 was the old default; each prefetch is an outbound HTTPS transfer.
