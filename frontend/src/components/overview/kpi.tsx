@@ -25,16 +25,20 @@ export function Kpi({
   value,
   note,
   accent,
+  hint,
 }: {
   icon: ReactNode;
   label: string;
   value: string;
   note: string;
   accent: "live" | "record" | "signal" | "success";
+  /** Optional native tooltip explaining how the figure is computed. */
+  hint?: string;
 }) {
   return (
     <div
       className={cn("panel relative min-w-0 overflow-hidden border-t-2 p-4", ACCENT_EDGE[accent])}
+      title={hint}
     >
       <div className="flex items-center justify-between gap-2">
         <span className="metric-label truncate">{label}</span>

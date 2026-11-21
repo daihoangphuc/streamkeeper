@@ -18,9 +18,10 @@
 | `worker` | cùng image backend | unified worker: poller + recorder + postprocess + maintenance (extends `api`) | 320 MiB (reservation 128m), `cpu_shares: 512` |
 | `telegram-bot-api` | aiogram 10.3 (local mode) | lưu trữ "lạnh", đọc segment từ volume dùng chung | 96 MiB |
 | `caddy` | Caddy 2.11.4 + SPA tĩnh | reverse proxy, `file_server` phục vụ byte media trực tiếp từ cache | 64 MiB |
+| `watchtower` | containrrr/watchtower:1.7.1 | cập nhật image third-party | 64 MiB |
 | `sqlite-bootstrap` | backend image | one-shot init DB + chown | 64 MiB (chỉ lúc khởi tạo) |
 
-**Tổng cap mặc định = 640 MiB**, để ~384 MiB cho kernel/Docker/page cache trên 1 GiB (`docker-compose.sqlite.yml:175-179`). Con số này hợp lý. Thực tế worker `extends: api` nên kế thừa ~40 biến môi trường (`docker-compose.sqlite.yml:184-203`) — không có vấn đề về RAM, nhưng giải thích tại sao mọi tinh chỉnh đều có mặt ở cả 2 process.
+**Tổng cap mặc định = 704 MiB** (160 + 320 + 96 + 64 + 64), để ~320 MiB cho kernel/Docker/page cache trên 1 GiB (`docker-compose.sqlite.yml:193-196`). Thực tế worker `extends: api` nên kế thừa ~40 biến môi trường — không có vấn đề về RAM, nhưng giải thích tại sao mọi tinh chỉnh đều có mặt ở cả 2 process. Bản gốc ghi 640 MiB là trước khi watchtower được đưa vào compose.
 
 **Đặc điểm thiết kế đã rất "lean" (đừng thay đổi):**
 - Mọi service đều có `json-file` logging cap 10 MB × 3 (`docker-compose.sqlite.yml:3-9`).

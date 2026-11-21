@@ -82,9 +82,13 @@ const vi = {
   "overview.subtitle": "Tín hiệu live, phiên đang ghi và nhịp lưu trữ trong một màn hình.",
   "overview.addTarget": "Thêm target",
   "overview.liveNow": "Live bây giờ",
-  "overview.liveNow.note": "trên {n} targets trong phạm vi hiển thị",
+  "overview.liveNow.note": "{n} targets đang live",
+  "overview.liveNow.hint":
+    "Đếm số TARGET đang live: gồm target có phiên pending/claimed/recording HOẶC target được đánh dấu is_live. Không phải số phiên ghi — nên con số này có thể lớn hơn 'Đang ghi'.",
   "overview.recording": "Đang ghi",
-  "overview.recording.note": "sessions đang ghi · có thể ít hơn live",
+  "overview.recording.note": "trên {n} targets · {l} đang live",
+  "overview.recording.hint":
+    "Đếm số PHIÊN có ffmpeg đang thật sự ghi (status = recording). Target đang live nhưng session còn pending/claimed, hoặc chỉ có cờ is_live, sẽ không tính vào đây — nên số này thường nhỏ hơn 'Live bây giờ'.",
   "overview.archive": "Lưu trữ (trang này)",
   "overview.pausedTargets": "Targets tạm dừng",
   "overview.pausedTargets.note": "status = paused",

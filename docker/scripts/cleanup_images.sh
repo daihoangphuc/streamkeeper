@@ -53,8 +53,16 @@ if [ -n "$IMAGE_REPO" ] && [ -n "$IMAGE_TAG" ]; then
       | sort -u || true
   )
   if [ -n "$REMOVED" ]; then
-    echo "$REMOVED" | xargs -r docker rmi >/dev/null 2>&1 || true
-    echo "Đã xoá $(echo "$REMOVED" | wc -l) image dự án cũ."
+    # docker rmi từ chối image vẫn được giữ bởi container ĐÃ DỪNG; `|| true` cũ
+    # nuốt lỗi rồi vẫn in "Đã xoá" -> image không bao giờ thoát disk.
+    # Chỉ prune container stopped THUỐC PROJECT này (tag old stable).
+    docker container prune -f \
+      --filter 'label=com.docker.compose.project=streamkeeper' >/dev/null 2>&1 || true
+    DELETED=0
+    for id in $REMOVED; do
+      docker rmi "$id" >/dev/null 2>&1 && DELETED=$((DELETED + 1))
+    done
+    echo "Đã xoá ${DELETED}/$(echo "$REMOVED" | wc -l) image dự án cũ."
   else
     echo "Không có image dự án cũ cần xoá."
   fi

@@ -45,27 +45,25 @@ else
   mkswap "${SWAP_PATH}"
   swapon "${SWAP_PATH}"
 
-  if ! grep -q "${SWAP_PATH}" /etc/fstab; then
+  if ! grep -Eq "^[[:space:]]*${SWAP_PATH}[[:space:]]" /etc/fstab; then
     echo "${SWAP_PATH} none swap sw 0 0" >> /etc/fstab
     echo "✅ Đã thêm ${SWAP_PATH} vào /etc/fstab để tự kích hoạt khi khởi động lại VPS."
   fi
 fi
 
 echo "⚙️ Đang tối ưu thông số kernel Linux..."
-sysctl vm.swappiness=10
-sysctl vm.vfs_cache_pressure=50
+# Best-effort runtime apply — kernel container hoá có thể từ chối ghi;
+# set -e ở đầu file sẽ abort nếu để sysctl trần, làm mất luôn bước persist.
+sysctl vm.swappiness=10 || echo "WARN: không set được vm.swappiness lúc chạy (có hiệu lực sau reboot)"
+sysctl vm.vfs_cache_pressure=50 || echo "WARN: không set được vm.vfs_cache_pressure lúc chạy (có hiệu lực sau reboot)"
 
-if ! grep -q "vm.swappiness" /etc/sysctl.conf; then
-  echo "vm.swappiness=10" >> /etc/sysctl.conf
-else
-  sed -i 's/^vm.swappiness=.*/vm.swappiness=10/' /etc/sysctl.conf
-fi
+# Xoá mọi dòng cũ (kể cả dòng bị comment / trùng) rồi ghi lại đúng 1 dòng active.
+# grep -q cũ khớp cả "#vm.swappiness=..." rồi sed không sửa được -> mất setting sau reboot.
+sed -i -E '/^[[:space:]]*#?[[:space:]]*vm\.swappiness[[:space:]]*=/d' /etc/sysctl.conf
+printf 'vm.swappiness=10\n' >> /etc/sysctl.conf
 
-if ! grep -q "vm.vfs_cache_pressure" /etc/sysctl.conf; then
-  echo "vm.vfs_cache_pressure=50" >> /etc/sysctl.conf
-else
-  sed -i 's/^vm.vfs_cache_pressure=.*/vm.vfs_cache_pressure=50/' /etc/sysctl.conf
-fi
+sed -i -E '/^[[:space:]]*#?[[:space:]]*vm\.vfs_cache_pressure[[:space:]]*=/d' /etc/sysctl.conf
+printf 'vm.vfs_cache_pressure=50\n' >> /etc/sysctl.conf
 
 echo ""
 echo "========================================================"

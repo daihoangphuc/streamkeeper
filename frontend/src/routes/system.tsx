@@ -161,7 +161,9 @@ function StatusPanel() {
             <Activity className="h-4 w-4" />
           </span>
           <div>
-            <div className="data-label">Realtime · 10s</div>
+            <div className="data-label" title="Server cache 5s · FE tự refresh mỗi 10s">
+              Realtime · cache 5s · poll 10s
+            </div>
             <div className="text-sm font-semibold">Trạng thái Server / System status</div>
           </div>
         </div>
@@ -257,8 +259,10 @@ function StatusPanel() {
                   <span>{data.counts.recordings} files</span>
                 </div>
                 <div className="mt-1 text-xs text-muted-foreground">
-                  env {data.env} · cgroup {data.cgroup.version ?? "n/a"} · log buffer{" "}
-                  {data.log_buffer}
+                  env {data.env} · cgroup {data.cgroup.version ?? "n/a"} · log events{" "}
+                  <span title="Tổng số sự kiện log đã phát (bộ đệm giữ tối đa 1000 dòng)">
+                    {data.log_buffer}
+                  </span>
                 </div>
               </div>
             </div>
@@ -419,6 +423,14 @@ function LogPanel() {
     return () => window.clearTimeout(id);
   }, [queryInput]);
 
+  // Server chỉ gửi các dòng MỚI khớp filter — nó không thể thu hồi dòng INFO đã
+  // nhận ở level trước. Phải xóa buffer khi đổi level/search thì danh sách mới
+  // phản ánh đúng lựa chọn (nếu không, chọn WARNING+ vẫn thấy toàn INFO cũ).
+  useEffect(() => {
+    setEvents([]);
+    setError(null);
+  }, [level, query]);
+
   useEffect(() => {
     if (paused) return;
     let source: EventSource | null = null;
@@ -503,6 +515,7 @@ function LogPanel() {
           </Badge>
           <select
             aria-label="Log level"
+            title="DEBUG chỉ xuất hiện nếu server chạy với LOG_LEVEL=DEBUG (mặc định INFO)"
             value={level}
             onChange={(e) => setLevel(e.target.value)}
             className="h-9 rounded-md border border-border bg-background px-2 text-xs"
@@ -539,7 +552,7 @@ function LogPanel() {
             className="accent-primary"
           />
           Tự cuộn xuống cuối / Auto-scroll
-          <span className="ml-auto font-mono">{visible.length} / 500</span>
+          <span className="ml-auto font-mono">{visible.length} dòng</span>
         </label>
 
         {error && (

@@ -190,11 +190,13 @@ services:
       - ./media:/data/media
       - tg_cache:/data/tg-cache
       - tg_bot_api_data:/var/lib/telegram-bot-api
-    # Tổng giới hạn mặc định của API (160m) + worker (320m) + Bot API (96m)
-    # + Caddy (64m) = 640 MiB, giữ ~384 MiB cho kernel, Docker và page cache
-    # trên VPS 1 GiB. sqlite-bootstrap (64m) chỉ chạy một lần lúc khởi tạo.
+    # Tổng giới hạn mặc định: API 160m + worker 320m + Bot API 96m
+    # + Caddy 64m + Watchtower 64m = 704 MiB, giữ ~320 MiB cho kernel,
+    # Docker và page cache trên VPS 1 GiB. sqlite-bootstrap (64m) chỉ chạy
+    # một lần lúc khởi tạo. Khớp docker/.env.example:19-20.
     mem_reservation: ${API_MEM_RESERVATION:-96m}
     mem_limit: ${API_MEM_LIMIT:-160m}
+    pids_limit: ${API_PIDS_LIMIT:-128}
     depends_on:
       sqlite-bootstrap:
         condition: service_completed_successfully
@@ -218,6 +220,10 @@ services:
     # Nếu tăng RECORDER_MAX_CONCURRENT_SESSIONS, tăng mem_limit theo.
     pids_limit: ${WORKER_PIDS_LIMIT:-128}
     cpu_shares: 512
+    # Hard cap 1.5 vCPU trên host 2 vCPU: recording dùng -c copy (~1.9% CPU)
+    # nên không bị ảnh hưởng; chỉ throttle các burst re-encode/export, bảo vệ
+    # api + caddy khỏi bị đói CPU. Không đặt cpu_quota/cpu_period cùng lúc.
+    cpus: ${WORKER_CPUS:-1.5}
     logging: *default-logging
   telegram-bot-api:
     image: aiogram/telegram-bot-api:latest
@@ -234,6 +240,7 @@ services:
       - "127.0.0.1:8081:8081"
     mem_reservation: ${TG_BOT_API_MEM_RESERVATION:-40m}
     mem_limit: ${TG_BOT_API_MEM_LIMIT:-96m}
+    pids_limit: ${TG_BOT_API_PIDS_LIMIT:-128}
     logging: *default-logging
   caddy:
     build:
@@ -249,6 +256,7 @@ services:
       - tg_cache:/srv/media:ro
     mem_reservation: ${CADDY_MEM_RESERVATION:-24m}
     mem_limit: ${CADDY_MEM_LIMIT:-64m}
+    pids_limit: ${CADDY_PIDS_LIMIT:-64}
     depends_on:
       - api
     logging: *default-logging

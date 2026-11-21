@@ -72,11 +72,19 @@ else
 fi
 
 info "6. Caddy proxy /api vào backend"
+# Phân biệt 3 trường hợp: 200 + JSON backend = proxy OK;
+# 200 + HTML = SPA fallback (/api/* KHÔNG được proxy);
+# 502/503 = Caddy/backend lỗi -> KHÔNG được tính là OK.
 api_code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/healthz 2>/dev/null || true)
-if [ "$api_code" != "200" ] && [ -n "$api_code" ]; then
-  ok "Caddy proxy /api vào backend (mã $api_code, không phải SPA fallback)"
+api_body=$(curl -s http://127.0.0.1:8080/api/healthz 2>/dev/null || true)
+if [ "$api_code" = "200" ] && printf '%s' "$api_body" | grep -Eq '^[[:space:]]*\{"status"[[:space:]]*:[[:space:]]*"ok"'; then
+  ok "Caddy proxy /api vào backend (mã 200, body: $api_body)"
+elif [ "$api_code" = "200" ]; then
+  bad "HTTP 200 nhưng body không phải JSON backend -> SPA fallback: ${api_body:0:80}"
+elif [ -z "$api_code" ] || [ "$api_code" = "000" ]; then
+  bad "Không kết nối được 127.0.0.1:8080/api/healthz (mã: ${api_code:-none})"
 else
-  bad "Cảnh báo: /api/* có thể không được proxy (mã: ${api_code:-none})"
+  bad "/api/healthz trả mã $api_code (502/503 = backend lỗi) -> KHÔNG tính là proxy OK"
 fi
 
 info "7. SQLite DB sẵn sàng"

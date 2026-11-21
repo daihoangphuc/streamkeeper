@@ -265,7 +265,8 @@ export function ArchiveTrend({ recordings }: { recordings: RecordingOut[] }) {
       </div>
 
       <p className="font-mono text-[10px] text-muted-foreground">
-        Tính từ {recordings.length} bản ghi gần nhất · trục phụ tối đa {maxCount} bản ghi/ngày
+        Tính từ {totalCount} bản ghi trong {TREND_DAYS} ngày · trục phụ tối đa {maxCount} bản
+        ghi/ngày
       </p>
 
       {/* Floating tooltip — render via React Portal vào document.body để tuyệt đối không ảnh hưởng layout / height của component cha */}

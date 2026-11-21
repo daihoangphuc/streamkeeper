@@ -10,9 +10,13 @@ export default {
   "overview.subtitle": "Live signal, active recordings, and archive throughput at a glance.",
   "overview.addTarget": "Add target",
   "overview.liveNow": "Live now",
-  "overview.liveNow.note": "of {n} targets in your visible scope",
+  "overview.liveNow.note": "{n} targets are live",
+  "overview.liveNow.hint":
+    "Counts TARGETS that are live: either a pending/claimed/recording session OR the is_live flag. Not the number of active captures, so it can exceed 'Recording'.",
   "overview.recording": "Recording",
-  "overview.recording.note": "sessions recording · may be fewer than live",
+  "overview.recording.note": "of {n} targets · {l} live",
+  "overview.recording.hint":
+    "Counts SESSIONS with ffmpeg actually writing (status = recording). A live target whose session is still pending/claimed, or that only has the is_live flag, is not counted — hence this is usually lower than 'Live now'.",
   "overview.archive": "Archive (this page)",
   "overview.pausedTargets": "Paused targets",
   "overview.pausedTargets.note": "status = paused",

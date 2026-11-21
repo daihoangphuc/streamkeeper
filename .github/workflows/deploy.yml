@@ -96,6 +96,10 @@ jobs:
         working-directory: frontend
         run: npm run typecheck
 
+      - name: Frontend regression tests
+        working-directory: frontend
+        run: npm test
+
   # ────────────────────────────────────────────────────────────────
   # BUILD — production frontend build runs inside the Caddy image build;
   # both images build in parallel with cached layers, tagged SHA + latest.
@@ -377,6 +381,11 @@ jobs:
             if deploy_and_check; then
               step "containers up + healthy"
               echo "$IMAGE_TAG" > docker/.last_good_tag
+              # Retry cleanup SAU khi container cũ đã bị thay thế: lúc này image
+              # cũ không còn bị container stopped giữ -> giải phóng disk thật.
+              # .last_good_tag đã được ghi nên image rollback vẫn được bảo vệ.
+              bash docker/scripts/cleanup_images.sh
+              step "stale images reclaimed after swap"
 
               # Migrate Watchtower từ container standalone sang compose service
               # để có mem_limit 64m + log rotation + WATCHTOWER_CLEANUP=true.

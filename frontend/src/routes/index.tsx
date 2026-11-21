@@ -38,12 +38,34 @@ export const Route = createFileRoute("/")({
   component: Overview,
 });
 
+/** Số bản ghi cho các panel "gần nhất" — giữ nguyên hành vi cũ. */
 const OVERVIEW_RECORDINGS_LIMIT = 50;
+/** Chart 14 ngày cần TOÀN BỘ bản ghi trong cửa sổ, không phải 50 dòng đầu. */
+const TREND_PAGE_SIZE = 200;
+const TREND_MAX_PAGES = 8; // hard cap 1600 bản ghi — tránh fetch vô hạn trên 1 CPU
+
+async function loadTrendRecordings(): Promise<RecordingOut[]> {
+  // Lấy rộng hơn 14 ngày 2 ngày để không mất bản ghi ở biên do lệch local/UTC;
+  // buildDailyBuckets() tự bỏ các bản ghi ngoài cửa sổ 14 ngày.
+  const dateFrom = new Date(Date.now() - (TREND_DAYS + 2) * 86_400_000).toISOString().slice(0, 10);
+  const out: RecordingOut[] = [];
+  for (let page = 0; page < TREND_MAX_PAGES; page += 1) {
+    const { rows, hasMore } = await recordingsRepository.listPage({
+      limit: TREND_PAGE_SIZE,
+      offset: page * TREND_PAGE_SIZE,
+      date_from: dateFrom,
+    });
+    out.push(...rows);
+    if (!hasMore || rows.length === 0) break;
+  }
+  return out;
+}
 
 type OverviewData = {
   targets: TargetOut[];
   sessions: SessionOut[];
   recordings: RecordingOut[];
+  trendRecordings: RecordingOut[];
   liveCount: number;
   recordingCount: number;
   targetByRecording: Map<string, TargetOut>;
@@ -67,7 +89,7 @@ function Overview() {
     const cachedTargets = qc?.getQueryData<TargetOut[]>(qk.targets());
 
     // 3 request song song, tan dung targets cache neu da co san
-    const [targets, recordings, recentSessions, snapshot] = await Promise.all([
+    const [targets, recordings, recentSessions, snapshot, trendRecordings] = await Promise.all([
       cachedTargets && cachedTargets.length > 0
         ? Promise.resolve(cachedTargets)
         : targetsRepository.list(),
@@ -79,6 +101,7 @@ function Overview() {
       api
         .get<{ live_count: number; recording_count: number }>("/api/v1/overview/snapshot")
         .then((res) => res.data),
+      loadTrendRecordings(),
     ]);
 
     // Luu targets vao cache dung key qk.targets() de khi user click sang tab Targets la co ngay lap tuc 0ms
@@ -113,6 +136,7 @@ function Overview() {
       targets,
       sessions,
       recordings,
+      trendRecordings,
       targetByRecording,
       liveCount: snapshot.live_count,
       recordingCount: snapshot.recording_count,
@@ -125,6 +149,7 @@ function Overview() {
   const {
     targets,
     recordings,
+    trendRecordings,
     targetByRecording,
     liveTargets,
     activeSessions,
@@ -139,6 +164,7 @@ function Overview() {
     const targets = state.data?.targets ?? [];
     const sessions = state.data?.sessions ?? [];
     const recordings = state.data?.recordings ?? [];
+    const trendRecordings = state.data?.trendRecordings ?? recordings;
     const targetByRecording = state.data?.targetByRecording ?? new Map<string, TargetOut>();
     const liveTargets = targets.filter((t) => liveOverrides[t.id] ?? t.is_live);
     // activeSessions bao gom ca pending/claimed/recording — dong bo voi backend
@@ -161,6 +187,7 @@ function Overview() {
     return {
       targets,
       recordings,
+      trendRecordings,
       targetByRecording,
       liveTargets,
       activeSessions,
@@ -207,13 +234,17 @@ function Overview() {
             value={state.initialLoading ? "—" : String(liveCount)}
             accent="live"
             note={tr("overview.liveNow.note").replace("{n}", String(targets.length))}
+            hint={tr("overview.liveNow.hint")}
           />
           <Kpi
             icon={<Activity className="h-4 w-4" />}
             label={tr("overview.recording")}
             value={state.initialLoading ? "—" : String(recordingCount)}
             accent="record"
-            note={tr("overview.recording.note")}
+            note={tr("overview.recording.note")
+              .replace("{n}", String(targets.length))
+              .replace("{l}", String(liveCount))}
+            hint={tr("overview.recording.hint")}
           />
           <Kpi
             icon={<HardDrive className="h-4 w-4" />}
@@ -248,7 +279,7 @@ function Overview() {
               {state.initialLoading ? (
                 <div className="h-56 animate-pulse rounded bg-surface-2" />
               ) : (
-                <ArchiveTrend recordings={recordings} />
+                <ArchiveTrend recordings={trendRecordings} />
               )}
             </div>
           </section>
