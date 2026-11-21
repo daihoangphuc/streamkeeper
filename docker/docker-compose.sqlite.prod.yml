@@ -24,6 +24,13 @@ services:
     image: ${IMAGE_REPO}/streamkeeper-backend:${IMAGE_TAG:-latest}
     restart: unless-stopped
     stop_grace_period: 60s
+    healthcheck:
+      # No procps in the slim runtime image: scan /proc for apps.worker.main.
+      test: ["CMD-SHELL", "python -m apps.worker.healthcheck || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
 
   caddy:
     build: !reset null
@@ -41,3 +48,9 @@ services:
   telegram-bot-api:
     image: aiogram/telegram-bot-api:10.3
     restart: unless-stopped
+
+  # `1.7.1` has the exact same digest as the old `latest` tag
+  # (sha256:6dd50763bbd632a83cb154d5451700530d1e44200b268a4e9488fefdfcf2b038),
+  # so pinning adds reproducibility without changing the running image.
+  watchtower:
+    image: containrrr/watchtower:1.7.1

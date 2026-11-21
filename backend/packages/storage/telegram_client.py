@@ -437,9 +437,14 @@ class TelegramClient:
                 return
             except httpx.HTTPStatusError as e:
                 last_exc = e
-                log.error("telegram.download_failed", url=masked_url, status_code=e.response.status_code)
                 if e.response.status_code == 404 and len(candidates) > 1:
-                    continue  # try the other path form
+                    # Expected while probing alternate path forms (bare file_N vs
+                    # documents/file_N, common after a local -> cloud Bot API move).
+                    # The losing guess must not spam error logs; the next candidate
+                    # normally succeeds.
+                    log.debug("telegram.download_path_miss", url=masked_url, status_code=404)
+                    continue
+                log.error("telegram.download_failed", url=masked_url, status_code=e.response.status_code)
                 raise
             except httpx.TransportError as e:
                 last_exc = e

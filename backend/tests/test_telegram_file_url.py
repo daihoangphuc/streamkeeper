@@ -50,3 +50,50 @@ async def test_absolute_local_path_is_stripped_before_file_url() -> None:
     # and the per-bot directory are stripped, leaving documents/file_0.ts.
     assert seen[0].endswith("/file/bot123:dummy/documents/file_0.ts")
     assert "var/lib" not in seen[0]
+
+
+@pytest.mark.asyncio
+async def test_404_on_nonfinal_candidate_is_debug_not_error(monkeypatch) -> None:
+    """A losing path candidate is a normal probe, not an error-level event."""
+    from packages.storage import telegram_client as tc_module
+
+    events: list[tuple[str, str]] = []
+
+    class FakeLog:
+        def debug(self, event, **kwargs):
+            events.append(("debug", event))
+
+        def info(self, event, **kwargs):
+            events.append(("info", event))
+
+        def warning(self, event, **kwargs):
+            events.append(("warning", event))
+
+        def error(self, event, **kwargs):
+            events.append(("error", event))
+
+    monkeypatch.setattr(tc_module, "log", FakeLog())
+
+    seen: list[str] = []
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        seen.append(str(request.url))
+        if calls == 1:
+            return httpx.Response(404)
+        return httpx.Response(200, content=b"ok")
+
+    client = _client(handler)
+    chunks = [
+        c
+        async for c in client.stream_file(
+            "/var/lib/telegram-bot-api/123/documents/file_0.ts"
+        )
+    ]
+
+    assert b"".join(chunks) == b"ok"
+    assert len(seen) == 2  # first candidate missed, second succeeded
+    assert ("debug", "telegram.download_path_miss") in events
+    assert not any(level == "error" for level, _ in events)
