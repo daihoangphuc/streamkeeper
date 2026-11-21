@@ -104,11 +104,14 @@ class Settings(BaseSettings):
     # Local Bot API keeps every uploaded segment as a real file on this volume;
     # deleting a Telegram message does NOT remove it. A GC pass removes files
     # no live TelegramObject references anymore. DRY-RUN BY DEFAULT: set
-    # TELEGRAM_BOT_API_GC_ENABLED=true to actually unlink files. Grace period
-    # reuses retention_days, so a file is only collectible once its recording
-    # is past retention AND every referencing row/Telegram message is deleted.
+    # TELEGRAM_BOT_API_GC_ENABLED=true to actually unlink files.
+    # The grace period is DECOUPLED from retention_days: using retention directly
+    # silently disabled GC for operators who keep recordings for years (e.g.
+    # 36500 days -> cutoff before the file existed). Keep this short; it is only
+    # a safety margin after a row/Telegram message has been deleted.
     telegram_bot_api_gc_enabled: bool = False
     telegram_bot_api_gc_interval_seconds: int = 3600
+    telegram_bot_api_gc_grace_days: int = 7
     # Hot cache for segments pulled back from Telegram. Hard ceiling: the VPS
     # disk is small, and an unbounded cache is just a slower disk-full outage.
     telegram_cache_dir: str = "/data/tg-cache"

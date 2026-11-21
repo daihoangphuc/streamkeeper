@@ -20,11 +20,12 @@ async def _setup_db() -> None:
         await conn.run_sync(Base.metadata.create_all)
 
 
-def _settings(data_dir: str, *, enabled: bool, retention_days: int = 7):
+def _settings(data_dir: str, *, enabled: bool, retention_days: int = 7, grace_days: int = 7):
     return SimpleNamespace(
         telegram_bot_api_data_dir=data_dir,
         telegram_bot_api_gc_enabled=enabled,
         telegram_bot_api_gc_interval_seconds=3600,
+        telegram_bot_api_gc_grace_days=grace_days,
         retention_days=retention_days,
     )
 
@@ -149,3 +150,19 @@ async def test_shared_file_id_elsewhere_blocks_deletion(tmp_path, monkeypatch):
 
     assert os.path.exists(dead_path)
     assert result.candidates == 0
+
+
+@pytest.mark.asyncio
+async def test_long_retention_does_not_disable_gc_grace(tmp_path, monkeypatch):
+    """Regression: grace must not be tied to retention_days (36500 killed GC)."""
+    data_dir = str(tmp_path / "bot-api")
+    orphan = _old_file(data_dir, "file_long_retention.ts", age_days=30)
+    await _add_row(path=orphan, state="deleted", file_id="fid-long-retention", days_old=30)
+    settings = _settings(data_dir, enabled=True, retention_days=36500, grace_days=7)
+    monkeypatch.setattr(botapi_gc, "get_settings", lambda: settings)
+
+    result = await botapi_gc.botapi_gc_once()
+
+    assert result.candidates == 1
+    assert not os.path.exists(orphan)
+    assert result.deleted == 1

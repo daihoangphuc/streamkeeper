@@ -342,6 +342,13 @@ async def search_profiles(
             )
         )
         _inflight[key] = task
+        # Drop the entry as soon as the search settles. The `finally` below only
+        # pops it when task.done() is already true, but a client disconnect
+        # leaves the task alive behind asyncio.shield() -> without this callback
+        # every aborted, unique typeahead query leaks its Task in the API process.
+        task.add_done_callback(
+            lambda done, k=key: _inflight.pop(k, None) if _inflight.get(k) is done else None
+        )
 
     search_ok = False
     adapter_results: list[ProfileSuggestionOut] = []

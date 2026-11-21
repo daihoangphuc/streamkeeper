@@ -86,34 +86,56 @@ async def botapi_gc_once() -> GCResult:
     settings = get_settings()
     data_dir = settings.telegram_bot_api_data_dir
     enabled = bool(getattr(settings, "telegram_bot_api_gc_enabled", False))
-    grace_days = int(getattr(settings, "retention_days", 7) or 0)
+    # Dedicated grace period, with a fallback for older deployments whose
+    # settings object predates telegram_bot_api_gc_grace_days. Never tie this to
+    # retention_days: an operator keeping recordings for 36500 days would
+    # otherwise disable GC entirely (cutoff before the file ever existed).
+    grace_days = int(
+        getattr(settings, "telegram_bot_api_gc_grace_days", 0) or 0
+    ) or int(getattr(settings, "retention_days", 7) or 0)
     cutoff = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=grace_days)
 
-    # One pass over all referenced rows (deleted and live). A file is a
-    # candidate only if EVERY row that could point at it is deleted.
+    # Select only the columns we actually need, and only rows that carry a local
+    # path. Materializing full TelegramObject entities for the whole table on a
+    # 1 GB VPS turns an hourly housekeeping pass into a multi-MB allocation that
+    # grows with every recording. A file is a candidate only if EVERY row that
+    # could point at it is deleted.
     async with session_scope() as session:
-        rows = (await session.execute(select(TelegramObject))).scalars().all()
+        rows = (
+            await session.execute(
+                select(
+                    TelegramObject.file_path_cache,
+                    TelegramObject.state,
+                    TelegramObject.file_id,
+                    TelegramObject.size_bytes,
+                    TelegramObject.updated_at,
+                    TelegramObject.created_at,
+                ).where(TelegramObject.file_path_cache.isnot(None))
+            )
+        ).all()
 
     live_paths: set[str] = set()
     live_file_ids: set[str] = set()
-    dead_by_path: dict[str, list[TelegramObject]] = {}
-    for obj in rows:
-        path = _resolve_local_path(data_dir, obj.file_path_cache or "")
-        if obj.state != "deleted":
+    dead_by_path: dict[str, list[tuple[str | None, int, datetime | None]]] = {}
+    for cached, state, file_id, size_bytes, updated_at, created_at in rows:
+        path = _resolve_local_path(data_dir, cached or "")
+        if state != "deleted":
             if path:
                 live_paths.add(os.path.realpath(path))
-            if obj.file_id:
-                live_file_ids.add(obj.file_id)
+            if file_id:
+                live_file_ids.add(file_id)
         elif path:
-            dead_by_path.setdefault(os.path.realpath(path), []).append(obj)
+            dead_by_path.setdefault(os.path.realpath(path), []).append(
+                (file_id, size_bytes or 0, updated_at or created_at)
+            )
 
     scanned = 0
-    candidates: list[tuple[str, int, list[TelegramObject]]] = []
+    candidates: list[tuple[str, int, list[str]]] = []
     for real_path, objs in dead_by_path.items():
         scanned += 1
         if real_path in live_paths:  # rule 2: a live row still points here
             continue
-        if any(o.file_id and o.file_id in live_file_ids for o in objs):  # rule 3
+        if any(fid and fid in live_file_ids for fid, _, _ in objs):  # rule 3
             continue
         if not _is_inside(data_dir, real_path):  # rule 1: never leave the volume
             continue
@@ -124,20 +146,26 @@ async def botapi_gc_once() -> GCResult:
         # rule 4: grace period, and the newest deletion must be old enough too
         if mtime > cutoff:
             continue
-        newest_deleted = max((_to_utc_naive(o.updated_at or o.created_at) for o in objs), default=cutoff)
+        newest_deleted = max((_to_utc_naive(ts) for _, _, ts in objs), default=cutoff)
         if newest_deleted > cutoff:
             continue
-        candidates.append((real_path, sum(o.size_bytes or 0 for o in objs), objs))
+        candidates.append(
+            (
+                real_path,
+                sum(size for _, size, _ in objs),
+                sorted({fid for fid, _, _ in objs if fid}),
+            )
+        )
 
     deleted = 0
     failed = 0
     freed = 0
-    for real_path, size, objs in candidates:
+    for real_path, size, file_ids in candidates:
         log.info(
             "telegram.botapi_gc_candidate",
             path=real_path,
             size_bytes=size,
-            file_ids=sorted({o.file_id for o in objs if o.file_id}),
+            file_ids=file_ids,
             enabled=enabled,
         )
         if not enabled:

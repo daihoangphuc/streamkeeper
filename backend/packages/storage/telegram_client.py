@@ -262,99 +262,104 @@ class TelegramClient:
 
         last_exc: Exception | None = None
         last_retry_after: float | None = None
-        for attempt in range(1, self._max_retries + 1):
-            await self._wait_for_rate_limit(is_heavy=True)
-            try:
-                with open(file_path, "rb") as fh:
-                    response = await self._client.post(
-                        url,
-                        files={"document": (filename, fh, content_type)},
-                        data={
-                            "chat_id": chosen_chat_id,
-                            "disable_notification": "true",
-                            # P3 fix: thumbnail WebP khiến Telegram tự nhận dạng là
-                            # ảnh và RE-ENCODE thành photo -> response không có
-                            # 'document' -> finalize raise -> bản ghi KHÔNG hiện
-                            # trên /recordings. Tắt content-type detection để MỌI
-                            # file (ts/m3u8/webp/jpg) đều lưu nguyên dạng document.
-                            "disable_content_type_detection": "true",
-                        },
-                    )
-
-                if response.status_code == 429:
-                    retry_after = 1.0
-                    try:
-                        retry_after = float(
-                            response.json().get("parameters", {}).get("retry_after", 1.0)
+        # _upload_slots used to be created in __init__ and never acquired: the
+        # only real cap lived in each caller. Hold a client-wide slot for the
+        # whole upload (including retry waits) so a future un-semaphored caller
+        # cannot multiply in-flight multipart uploads and blow the 1 GB budget.
+        async with self._upload_slots:
+            for attempt in range(1, self._max_retries + 1):
+                await self._wait_for_rate_limit(is_heavy=True)
+                try:
+                    with open(file_path, "rb") as fh:
+                        response = await self._client.post(
+                            url,
+                            files={"document": (filename, fh, content_type)},
+                            data={
+                                "chat_id": chosen_chat_id,
+                                "disable_notification": "true",
+                                # P3 fix: thumbnail WebP khiến Telegram tự nhận dạng là
+                                # ảnh và RE-ENCODE thành photo -> response không có
+                                # 'document' -> finalize raise -> bản ghi KHÔNG hiện
+                                # trên /recordings. Tắt content-type detection để MỌI
+                                # file (ts/m3u8/webp/jpg) đều lưu nguyên dạng document.
+                                "disable_content_type_detection": "true",
+                            },
                         )
-                    except Exception:
-                        pass
-                    last_retry_after = retry_after
-                    log.warning(
-                        "telegram.rate_limit",
-                        url=masked_url,
-                        retry_after=retry_after,
-                        attempt=attempt,
-                    )
-                    # Flood wait dai (con > mot chu ky nghi cua retry loop) la
-                    # gioi han cap TAI KHOAN: ngu 60s roi gui lai ca file chi
-                    # de nhan them 429 — voi retry_after hang nghin giay thi
-                    # 5 lan thu = 5 lan upload That vat + 5 phut treo moi cuoc
-                    # goi, trong khi ket qua khong doi. Dam lai ngay cho caller
-                    # (finalize pause, API tra 429 cho edge) quyet dinh nghi.
-                    if retry_after > 60.0:
-                        raise TelegramFloodWaitError(
-                            f"sendDocument flood-limited (retry_after={retry_after:.0f}s)",
+
+                    if response.status_code == 429:
+                        retry_after = 1.0
+                        try:
+                            retry_after = float(
+                                response.json().get("parameters", {}).get("retry_after", 1.0)
+                            )
+                        except Exception:
+                            pass
+                        last_retry_after = retry_after
+                        log.warning(
+                            "telegram.rate_limit",
+                            url=masked_url,
                             retry_after=retry_after,
+                            attempt=attempt,
                         )
-                    await asyncio.sleep(min(retry_after, 60.0))
-                    last_exc = RuntimeError(f"429 rate limited (retry_after={retry_after})")
-                    continue
+                        # Flood wait dai (con > mot chu ky nghi cua retry loop) la
+                        # gioi han cap TAI KHOAN: ngu 60s roi gui lai ca file chi
+                        # de nhan them 429 — voi retry_after hang nghin giay thi
+                        # 5 lan thu = 5 lan upload That vat + 5 phut treo moi cuoc
+                        # goi, trong khi ket qua khong doi. Dam lai ngay cho caller
+                        # (finalize pause, API tra 429 cho edge) quyet dinh nghi.
+                        if retry_after > 60.0:
+                            raise TelegramFloodWaitError(
+                                f"sendDocument flood-limited (retry_after={retry_after:.0f}s)",
+                                retry_after=retry_after,
+                            )
+                        await asyncio.sleep(min(retry_after, 60.0))
+                        last_exc = RuntimeError(f"429 rate limited (retry_after={retry_after})")
+                        continue
 
-                if response.status_code >= 500:
+                    if response.status_code >= 500:
+                        log.warning(
+                            "telegram.server_error",
+                            url=masked_url,
+                            status_code=response.status_code,
+                            attempt=attempt,
+                        )
+                        await asyncio.sleep(_retry_backoff_delay(attempt, backoff))
+                        last_exc = RuntimeError(f"telegram {response.status_code}")
+                        continue
+
+                    response.raise_for_status()
+                    result = response.json()
+                    if not result.get("ok"):
+                        raise ValueError(f"Telegram upload failed: {result.get('description')}")
+
+                    doc = result["result"].get("document")
+                    if not doc:
+                        raise ValueError(
+                            "Telegram response has no 'document': the file was probably"
+                            " re-encoded as video/photo. Send .ts/.m3u8 as documents only."
+                        )
+
+                    # Trust nothing: a truncated upload still returns ok=true.
+                    actual = int(doc.get("file_size") or 0)
+                    if actual != expected_size:
+                        raise ValueError(
+                            f"Telegram stored {actual} bytes but the local file is"
+                            f" {expected_size} bytes ({filename}); treating as a failed upload"
+                        )
+
+                    return {
+                        "file_id": doc["file_id"],
+                        "message_id": result["result"]["message_id"],
+                        "chat_id": str(chosen_chat_id),
+                        "file_size": actual,
+                    }
+
+                except httpx.TransportError as exc:
                     log.warning(
-                        "telegram.server_error",
-                        url=masked_url,
-                        status_code=response.status_code,
-                        attempt=attempt,
+                        "telegram.transport_error", url=masked_url, error=str(exc), attempt=attempt
                     )
-                    await asyncio.sleep(_retry_backoff_delay(attempt, backoff))
-                    last_exc = RuntimeError(f"telegram {response.status_code}")
-                    continue
-
-                response.raise_for_status()
-                result = response.json()
-                if not result.get("ok"):
-                    raise ValueError(f"Telegram upload failed: {result.get('description')}")
-
-                doc = result["result"].get("document")
-                if not doc:
-                    raise ValueError(
-                        "Telegram response has no 'document': the file was probably"
-                        " re-encoded as video/photo. Send .ts/.m3u8 as documents only."
-                    )
-
-                # Trust nothing: a truncated upload still returns ok=true.
-                actual = int(doc.get("file_size") or 0)
-                if actual != expected_size:
-                    raise ValueError(
-                        f"Telegram stored {actual} bytes but the local file is"
-                        f" {expected_size} bytes ({filename}); treating as a failed upload"
-                    )
-
-                return {
-                    "file_id": doc["file_id"],
-                    "message_id": result["result"]["message_id"],
-                    "chat_id": str(chosen_chat_id),
-                    "file_size": actual,
-                }
-
-            except httpx.TransportError as exc:
-                log.warning(
-                    "telegram.transport_error", url=masked_url, error=str(exc), attempt=attempt
-                )
-                last_exc = exc
-                await asyncio.sleep(backoff[min(attempt - 1, len(backoff) - 1)])
+                    last_exc = exc
+                    await asyncio.sleep(backoff[min(attempt - 1, len(backoff) - 1)])
 
         # Het so lan thu: neu nguyen nhan cuoi cung van la 429 thi day la FLOOD
         # WAIT cua tai khoan bot (co the keo dai hang gio) — nem loi rieng de
