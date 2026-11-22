@@ -393,6 +393,30 @@ function ConfigPanel() {
 
 const LEVELS = ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] as const;
 
+const LEVEL_ORDER: Record<string, number> = {
+  DEBUG: 10,
+  INFO: 20,
+  WARNING: 30,
+  ERROR: 40,
+  CRITICAL: 50,
+};
+
+/**
+ * Defense-in-depth: server lọc dòng MỚI theo level, nhưng dòng cũ đã nhận vẫn
+ * nằm trong buffer cho tới khi effect clear chạy. Lọc lại ở client giúp đổi
+ * level là ẩn ngay các dòng không khớp, không phụ thuộc timing của SSE.
+ */
+function filterLogEvents(events: SystemLogEvent[], level: string, query: string): SystemLogEvent[] {
+  const min = LEVEL_ORDER[level.toUpperCase()] ?? 20;
+  const needle = query.trim().toLowerCase();
+  return events.filter((ev) => {
+    const evLevel = LEVEL_ORDER[String(ev.level ?? "INFO").toUpperCase()] ?? 20;
+    if (evLevel < min) return false;
+    if (!needle) return true;
+    return `${ev.event ?? ""} ${JSON.stringify(ev.fields ?? {})}`.toLowerCase().includes(needle);
+  });
+}
+
 function levelColor(level: string): string {
   switch (level.toUpperCase()) {
     case "ERROR":
@@ -489,7 +513,8 @@ function LogPanel() {
   }, [events, autoScroll]);
 
   const clear = useCallback(() => setEvents([]), []);
-  const visible = useMemo(() => events, [events]);
+  // Lọc cả ở client: server đã lọc dòng mới, nhưng dòng cũ cần ẩn ngay khi đổi level.
+  const visible = useMemo(() => filterLogEvents(events, level, query), [events, level, query]);
 
   return (
     <section className="panel">

@@ -96,4 +96,50 @@ assert.match(
   "level/query change clears the log buffer",
 );
 
+// ---------------------------------------------------------------------------
+// 4) Behavioral check of the client-side filter: switching to WARNING+ must
+//    hide already-buffered INFO lines immediately, without waiting for SSE.
+// ---------------------------------------------------------------------------
+const logFrom = systemSrc.indexOf("const LEVELS");
+const logTo = systemSrc.indexOf("function levelColor");
+assert.ok(logFrom >= 0 && logTo > logFrom, "system.tsx must expose the log filter");
+const logSlice = systemSrc.slice(logFrom, logTo).replace(/^export /gm, "");
+const logJs = ts.transpileModule(logSlice + "\nglobalThis.__logProbe = { filterLogEvents };", {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+const logProbeFile = path.resolve(here, "../src/routes/__log_filter_probe.mjs");
+fs.writeFileSync(logProbeFile, logJs);
+try {
+  await import(pathToFileURL(logProbeFile).href);
+  const { filterLogEvents } = globalThis.__logProbe;
+  const rows = [
+    { seq: 1, level: "INFO", event: "sse.stream_opened", fields: {} },
+    { seq: 2, level: "WARNING", event: "sse.slow_consumer", fields: { user: "x" } },
+    { seq: 3, level: "ERROR", event: "telegram.download_failed", fields: { status: 404 } },
+  ];
+  assert.deepEqual(
+    filterLogEvents(rows, "WARNING", "").map((e) => e.seq),
+    [2, 3],
+    "WARNING+ hides buffered INFO",
+  );
+  assert.deepEqual(
+    filterLogEvents(rows, "ERROR", "").map((e) => e.seq),
+    [3],
+    "ERROR+ hides WARNING too",
+  );
+  assert.deepEqual(
+    filterLogEvents(rows, "DEBUG", "").map((e) => e.seq),
+    [1, 2, 3],
+    "DEBUG+ keeps all",
+  );
+  assert.deepEqual(
+    filterLogEvents(rows, "DEBUG", "download").map((e) => e.seq),
+    [3],
+    "search still applies",
+  );
+} finally {
+  fs.rmSync(logProbeFile, { force: true });
+  delete globalThis.__logProbe;
+}
+
 console.log("overview chart + system log filter regressions: OK");
