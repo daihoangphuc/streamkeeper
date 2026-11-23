@@ -52,6 +52,19 @@ async def lifespan(_app: FastAPI):
     except OSError as exc:
         log.error("export.orphan_cleanup_failed", error=str(exc))
 
+    # Áp ngân sách cache NGAY khi đổi TELEGRAM_CACHE_MAX_GB / restart. Trước đây
+    # eviction chỉ chạy sau lần GHI cache đầu tiên, nên từ lúc deploy đến lúc có
+    # người xem một segment MỚI thì cache vẫn vượt budget (và _evict_counter chưa
+    # seed sau restart). Chạy 1 pass ở đây để seed bộ đếm + dọn phần thừa.
+    try:
+        from apps.api.routers._telegram_media import _evict_cache_if_needed
+        from packages.core.settings import get_settings
+
+        _settings = get_settings()
+        await _evict_cache_if_needed(_settings.telegram_cache_dir, _settings.telegram_cache_max_gb)
+    except Exception as exc:  # pragma: no cover - best effort, không chặn startup
+        log.warning("cache.startup_eviction_failed", error=str(exc))
+
     # Don rac export job phai chay duoc ca khi KHONG co ai mo tab nao: truoc
     # day fail_stalled/purge_expired nam trong vong poll cua SSE broadcaster,
     # nen dong tab cuoi cung la moi job treo ngung duoc doi chet va thu muc
