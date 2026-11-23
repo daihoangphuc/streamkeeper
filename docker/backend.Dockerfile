@@ -61,8 +61,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # layer so CVEs in shared libs (curl/openssl/glibc/...) do not block deploy.
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl \
-    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
+    && DEBIAN_FRONTEND=noninteractive apt-get dist-upgrade -y \
+    && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
+# Dùng dist-upgrade (không phải upgrade) để lấy cả bản vá cần đổi dependency.
+# Việc đổi dòng này cũng invalidate GHA layer cache (deploy.yml:168-169) —
+# nếu không, lớp apt cũ được tái dùng và Trivy DB mới sẽ báo CVE đã có fix.
 
 # Runtime never installs packages. Remove the base image's pip/setuptools
 # tooling and pip-vendored libraries from the final image; app dependencies
