@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import os
 import random
+import zlib
 from typing import AsyncIterator
 
 import httpx
@@ -65,6 +66,10 @@ class TelegramClient:
         )
         self._token_index = 0
         self._chat_id = settings.telegram_chat_id
+        self._archive_chats: list[str] = list(
+            getattr(settings, "archive_chat_ids_pool", None)
+            or ([settings.telegram_chat_id] if getattr(settings, "telegram_chat_id", None) else [])
+        )
         self._api_base = settings.telegram_api_base.rstrip("/")
         # Local Bot API stores files under this dir and `getFile` returns an
         # ABSOLUTE path. When the file is not visible on our shared volume we
@@ -113,6 +118,18 @@ class TelegramClient:
         token = self._tokens[self._token_index % len(self._tokens)]
         self._token_index += 1
         return token
+
+    def choose_chat_id(
+        self, storage_key: str | None = None, explicit_chat_id: str | None = None
+    ) -> str:
+        """Select archive chat ID; shards consistently by recording prefix when multiple chats are configured."""
+        if explicit_chat_id and str(explicit_chat_id).strip():
+            return str(explicit_chat_id).strip()
+        if len(self._archive_chats) > 1 and storage_key:
+            prefix = storage_key.rsplit("/", 1)[0] if "/" in storage_key else storage_key
+            idx = zlib.crc32(prefix.encode("utf-8")) % len(self._archive_chats)
+            return self._archive_chats[idx]
+        return self._chat_id
 
     # --- adaptive pacing helpers ------------------------------------------
     _MAX_UPLOAD_INTERVAL = 5.0
@@ -301,6 +318,7 @@ class TelegramClient:
                             retry_after=retry_after,
                             attempt=attempt,
                         )
+                        self._note_rate_limited(retry_after)
                         # Flood wait dai (con > mot chu ky nghi cua retry loop) la
                         # gioi han cap TAI KHOAN: ngu 60s roi gui lai ca file chi
                         # de nhan them 429 — voi retry_after hang nghin giay thi
@@ -347,6 +365,7 @@ class TelegramClient:
                             f" {expected_size} bytes ({filename}); treating as a failed upload"
                         )
 
+                    self._note_upload_ok()
                     return {
                         "file_id": doc["file_id"],
                         "message_id": result["result"]["message_id"],

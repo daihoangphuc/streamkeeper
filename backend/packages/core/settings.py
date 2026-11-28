@@ -23,10 +23,11 @@ class Settings(BaseSettings):
     database_url: str | None = None
     db_pool_size: int = 1
     db_max_overflow: int = 1
+    sqlite_cache_size_kb: int = 4096
     default_language: str = "en"
 
-    # Multi-tenant Quota & Rate Limiting (bảo vệ VPS 1GB)
-    max_targets_per_user: int = 25
+    # Multi-tenant Quota & Rate Limiting (bảo vệ VPS 1GB; <= 0 = không giới hạn)
+    max_targets_per_user: int = 200
     rate_limit_api_requests_per_minute: int = 180
     admin_emails: str = "nguyendaihoangphuc24@gmail.com"
     # API-key authentication cache. The key itself is NEVER stored: only its
@@ -67,6 +68,9 @@ class Settings(BaseSettings):
     # nhan boi thong luong upload len Telegram va tranh Flood Wait khi scale nhieu luong.
     telegram_bot_tokens: str = ""
     telegram_chat_id: str = ""          # private channel id, e.g. "-1001234567890"
+    # Tùy chọn sharding nhiều channel lưu trữ (cách nhau bởi dấu phẩy) để chia tải
+    # khi ghi 8-10 luồng đồng thời mà không chạm trần rate-limit 1 channel.
+    telegram_archive_chat_ids: str = ""
     telegram_api_base: str = "https://api.telegram.org"
     telegram_api_id: str = ""
     telegram_api_hash: str = ""
@@ -81,9 +85,9 @@ class Settings(BaseSettings):
     # segment/s ma van tu dong cham lai ngay khi Telegram tra 429 dau tien.
     telegram_min_upload_interval: float = 0.35
     # So sendDocument chay song song. Moi luong la mot ket noi httpx (pool dung
-    # chung, max_connections=16 trong telegram_client.py), nen 3 la tran an toan
-    # tren VPS 1 nhan.
-    telegram_upload_concurrency: int = 3
+    # chung, max_connections=16 trong telegram_client.py). 4 luong + adaptive
+    # pacing du tai cho 8-10 luong ghi hinh dong thoi ma van tu giam nhip khi 429.
+    telegram_upload_concurrency: int = 4
     # Khi gap 429, nhip upload tu dong gian ra (x1.6, toi da 5s) roi giam dan
     # ve muc toi thieu sau moi chuoi thanh cong. Tat de quay lai nhip co dinh.
     telegram_adaptive_rate_limit: bool = True
@@ -116,6 +120,8 @@ class Settings(BaseSettings):
     # disk is small, and an unbounded cache is just a slower disk-full outage.
     telegram_cache_dir: str = "/data/tg-cache"
     telegram_cache_max_gb: float = 2.0
+    # So segment dau moi phien duoc copy san vao tg_cache ngay luc upload (3 x 20s = 60s).
+    telegram_early_cache_segments: int = 3
     # How many segments after the one being served to warm in the background.
     # Keep low: each prefetch is an outbound HTTPS transfer on a 1-core box.
     telegram_prefetch_segments: int = 2
@@ -166,7 +172,8 @@ class Settings(BaseSettings):
     # tuc ~40 MiB/phien (khong phai 60-100 MiB). Voi -c copy, ffmpeg gan nhu
     # khong ton CPU (1.9% cho 3 phien). Tran that su la BANG THONG va toc do
     # upload len archive tier, khong phai RAM.
-    recorder_max_concurrent_sessions: int = 3
+    recorder_max_concurrent_sessions: int = 8
+    recorder_probe_concurrency: int = 3
     recorder_local_scratch_dir: str = "/data/tmp"
     recorder_min_free_disk_gb: float = 3
     # 30s van cho 3 nhip truoc khi cham nguong orphan 90s, nhung giam 60% so
@@ -199,7 +206,7 @@ class Settings(BaseSettings):
     # local nen khong dinh flood-limit cua api.telegram.org; ceiling 18MB/segment
     # o 10s tuong duong ~14.4 Mbps — du da so voi bitrate nguon TikTok. Chi ap
     # dung cho ban ghi MOI; ban ghi cu dai hon van phat binh thuong.
-    hls_segment_seconds: int = 10
+    hls_segment_seconds: int = 20
 
     # --- Streaming upload: cat dinh dung luong scratch ---------------------
     # Truoc day toan bo stream nam tren dia cho den khi live tat moi upload:
@@ -209,7 +216,7 @@ class Settings(BaseSettings):
     # (hls_flags temp_file), nen upload duoc ngay trong luc dang ghi.
     #   stream_upload_enabled=false -> quay lai hanh vi cu, khong can build lai.
     stream_upload_enabled: bool = True
-    stream_upload_interval_seconds: float = 5.0
+    stream_upload_interval_seconds: float = 8.0
     # Chua lai N segment moi nhat tren dia: bien an toan de khong dung vao file
     # ffmpeg vua rename xong / dang ghi .tmp.
     stream_upload_keep_tail: int = 2
@@ -279,9 +286,14 @@ class Settings(BaseSettings):
     # hold the response longer than this.
     discovery_confirm_timeout_seconds: float = 4.0
 
-    # Poller
-    poller_max_concurrency: int = 2
+    # Poller (Smart Tiered Continuous Scheduler)
+    poller_max_concurrency: int = 5
     poller_default_interval_seconds: int = 60
+    poller_tick_seconds: float = 10.0
+    poller_max_batch_per_tick: int = 40
+    poller_skip_active_sessions: bool = True
+    poller_paused_interval_seconds: int = 300
+    poller_tiered_enabled: bool = True
     poller_circuit_breaker_threshold: int = 5
 
     # Retention & notifications
@@ -290,7 +302,7 @@ class Settings(BaseSettings):
     # it nhat ban moi nhat). 0 = khong tu xoa.
     sqlite_backup_retention_days: int = 7
     postprocess_concurrency: int = 1
-    finalize_queue_maxsize: int = 32
+    finalize_queue_maxsize: int = 64
     default_webhook_secret: str = ""
 
     # --- Nhip cac vong lap nen -------------------------------------------
@@ -433,6 +445,15 @@ class Settings(BaseSettings):
         if self.telegram_bot_token and self.telegram_bot_token not in tokens:
             tokens.insert(0, self.telegram_bot_token)
         return tokens
+
+    @property
+    def archive_chat_ids_pool(self) -> list[str]:
+        chats: list[str] = []
+        if self.telegram_archive_chat_ids:
+            chats.extend([c.strip() for c in self.telegram_archive_chat_ids.split(",") if c.strip()])
+        if self.telegram_chat_id and self.telegram_chat_id not in chats:
+            chats.insert(0, self.telegram_chat_id)
+        return chats
 
     @property
     def admin_emails_set(self) -> set[str]:

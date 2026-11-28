@@ -100,13 +100,44 @@ jobs:
         working-directory: frontend
         run: npm test
 
+  gateway_quality:
+    name: Gateway quality (Rust clippy & Pingora tests)
+    if: github.event_name == 'push' || github.event.inputs.rollback_tag == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: gateway
+
+      - name: Ensure native build dependencies (cmake, pkg-config)
+        run: |
+          if ! command -v cmake >/dev/null 2>&1 || ! command -v pkg-config >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake pkg-config build-essential
+          fi
+
+      - name: Clippy (gateway)
+        run: cargo clippy --manifest-path gateway/Cargo.toml --locked --all-targets -- -D warnings
+
+      - name: Cargo test (gateway)
+        run: cargo test --manifest-path gateway/Cargo.toml --locked
+
   # ────────────────────────────────────────────────────────────────
-  # BUILD — production frontend build runs inside the Caddy image build;
+  # BUILD — production frontend + Pingora gateway build runs in frontend.Dockerfile;
   # both images build in parallel with cached layers, tagged SHA + latest.
   # ────────────────────────────────────────────────────────────────
   build:
     name: Build & push (${{ matrix.component }})
-    needs: [backend_quality, frontend_quality]
+    needs: [backend_quality, frontend_quality, gateway_quality]
     # Skipped entirely when this run is a pure rollback (rollback_tag set)
     if: github.event_name == 'push' || github.event.inputs.rollback_tag == ''
     runs-on: ubuntu-latest
@@ -215,10 +246,10 @@ jobs:
   # ────────────────────────────────────────────────────────────────
   deploy:
     name: Deploy to VPS
-    needs: [build, backend_quality, frontend_quality, scan]
+    needs: [build, backend_quality, frontend_quality, gateway_quality, scan]
     # Chạy sau khi build+quality success HOẶC khi cả hai bị skip có chủ đích
     # (rollback-only run). Không bao giờ chạy nếu build/quality thực sự fail.
-    if: always() && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.backend_quality.result == 'success' || needs.backend_quality.result == 'skipped') && (needs.frontend_quality.result == 'success' || needs.frontend_quality.result == 'skipped') && (needs.scan.result == 'success' || needs.scan.result == 'skipped')
+    if: always() && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.backend_quality.result == 'success' || needs.backend_quality.result == 'skipped') && (needs.frontend_quality.result == 'success' || needs.frontend_quality.result == 'skipped') && (needs.gateway_quality.result == 'success' || needs.gateway_quality.result == 'skipped') && (needs.scan.result == 'success' || needs.scan.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     # GitHub Environment: vào Settings > Environments > production để bật
@@ -252,7 +283,7 @@ jobs:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_KEY }}
-          source: "docker/docker-compose.sqlite.yml,docker/docker-compose.sqlite.prod.yml,docker/scripts/cleanup_images.sh,scripts/measure.sh,scripts/healthcheck.sh"
+          source: "docker/docker-compose.sqlite.yml,docker/docker-compose.sqlite.prod.yml,docker/scripts/cleanup_images.sh,scripts/measure.sh,scripts/healthcheck.sh,scripts/setup_vps_swap.sh"
           target: "streamkeeper"
           overwrite: true
 
@@ -387,20 +418,13 @@ jobs:
               bash docker/scripts/cleanup_images.sh
               step "stale images reclaimed after swap"
 
-              # Migrate Watchtower từ container standalone sang compose service
-              # để có mem_limit 64m + log rotation + WATCHTOWER_CLEANUP=true.
-              # Chạy 1 lần; idempotent và best-effort (không làm fail deploy).
-              if docker container inspect watchtower >/dev/null 2>&1; then
-                echo "Migrating standalone watchtower -> compose service..."
-                docker stop watchtower >/dev/null 2>&1 || true
-                docker rm watchtower >/dev/null 2>&1 || true
-              fi
-              $COMPOSE up -d --no-deps watchtower || echo "WARN: không khởi động được watchtower service"
-              step "watchtower migrated (mem_limit 64m, cleanup on)"
+              # Gỡ watchtower cũ (nếu còn chạy từ bản trước) để thu hồi ~64 MiB cap
+              # trên VPS 1 GiB RAM; toàn bộ image đã pin SHA/version từ CI.
+              docker rm -f watchtower streamkeeper-watchtower-1 >/dev/null 2>&1 || true
+              step "stale watchtower removed"
 
-              # Chỉ check các service app: Watchtower có thể tự restart container
-              # khác nên không được làm fail deploy nhầm ở bước này.
-              STAT="$($COMPOSE ps --format '{{.Service}} {{.Status}}' | grep -Ev '^(watchtower|NAME) ' || true)"
+              # Chỉ check các service app đang chạy.
+              STAT="$($COMPOSE ps --format '{{.Service}} {{.Status}}' | grep -Ev '^NAME ' || true)"
               echo "$STAT"
               if echo "$STAT" | grep -qi "restarting"; then
                 echo "A container is restarting after deploy!"

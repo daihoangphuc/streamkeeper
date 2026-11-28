@@ -1,0 +1,33 @@
+[package]
+name = "streamkeeper-gateway"
+version = "0.1.0"
+edition = "2021"
+description = "Lightweight HTTP-only Cloudflare Pingora edge gateway for StreamKeeper"
+
+[dependencies]
+async-trait = "0.1"
+bytes = "1"
+env_logger = "0.11"
+hex = "0.4"
+hmac = "0.12"
+http = "1"
+httpdate = "1"
+log = "0.4"
+percent-encoding = "2"
+pingora-core = { version = "0.9.1", default-features = false }
+pingora-error = "0.9.1"
+pingora-http = "0.9.1"
+pingora-limits = "0.9.1"
+pingora-proxy = { version = "0.9.1", default-features = false }
+sha2 = "0.10"
+subtle = "2"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

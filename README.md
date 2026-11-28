@@ -10,16 +10,20 @@ to a Telegram bot (chunked, deduplicated) or local disk. English/Vietnamese UI.
 streamkeeper/
 ├── backend/     # FastAPI API + poller + recorder/postprocess workers (Python 3.13)
 ├── frontend/    # React 19 + Vite SPA dashboard (TanStack Router/Query)
-├── docker/      # SQLite Compose stack, Dockerfiles, Caddy
+├── gateway/     # Cloudflare Pingora HTTP-only edge gateway (Rust)
+├── docker/      # SQLite Compose stack, Dockerfiles, legacy Caddyfile reference
 └── scripts/     # DevOps & benchmark scripts (healthcheck.sh, measure.sh)
 ```
 
 - **backend/** — stateless REST API, live poller, recorder workers, and background
   post-processing. See [`backend/README.md`](backend/README.md).
 - **frontend/** — single-page dashboard that talks to the API same-origin via a Bearer
-  API key (served by Caddy in production, Vite dev server locally).
-- **docker/** — one Caddy image serves the built SPA and reverse-proxies `/api`, `/media`,
-  `/openapi.json`, and the SSE stream to the API.
+  API key (served by the Pingora gateway in production, Vite dev server locally).
+- **gateway/** — ultra-lean Cloudflare Pingora HTTP gateway (service `caddy` in compose)
+  that serves precompressed SPA assets, verifies media HMAC signatures in-process
+  and streams cached bytes (`Range` 206) straight off disk, enforces edge rate/upload
+  limits, and reverse-proxies `/api` and SSE without buffering.
+- **docker/** — multi-stage images for backend and gateway+SPA plus SQLite compose stack.
 - **scripts/** — operational utility scripts for VPS health check and performance measurement.
 
 ## Run the whole stack (one command)
@@ -152,9 +156,9 @@ StreamKeeper sử dụng GitHub Actions kết hợp GitHub Container Registry (G
 
 ### Kiến trúc & Nguyên lý hoạt động
 
-1. **Build ở CI (GitHub Actions)**: Mỗi khi push lên nhánh `main` (hoặc trigger thủ công qua `workflow_dispatch`), GitHub Actions tự động build 2 image Docker:
+1. **Build ở CI (GitHub Actions)**: Mỗi khi push lên nhánh `main` (hoặc trigger thủ công qua `workflow_dispatch`), GitHub Actions chạy quality gate (`backend_quality`, `frontend_quality`, `gateway_quality`) và build 2 image Docker:
    - `streamkeeper-backend` (dùng chung cho `api`, `worker`, `sqlite-bootstrap`)
-   - `streamkeeper-caddy` (gồm frontend static SPA đã build + Caddy reverse proxy)
+   - `streamkeeper-caddy` (gồm frontend static SPA nén sẵn + Cloudflare Pingora HTTP gateway bằng Rust)
    Image được gắn tag `:latest` và `:<sha>`, sau đó push lên GHCR.
 2. **Deploy ở VPS (SCP + SSH)**: Workflow tự động copy 2 file compose (`docker/docker-compose.sqlite.yml` và `docker/docker-compose.sqlite.prod.yml`) lên VPS bằng `appleboy/scp-action` (không cần `git clone` toàn bộ repo trên VPS). Sau đó VPS kéo (pull) image pre-built từ GHCR và khởi chạy bằng Docker Compose overlay.
 3. **Không tốn tài nguyên VPS**: VPS **KHÔNG** cần repository code, **KHÔNG** chạy bất kỳ câu lệnh `docker build` hay biên dịch mã nguồn nào, giúp tiết kiệm 100% CPU và RAM khi deploy.

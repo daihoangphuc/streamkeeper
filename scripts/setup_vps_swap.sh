@@ -43,12 +43,35 @@ else
 
   chmod 600 "${SWAP_PATH}"
   mkswap "${SWAP_PATH}"
-  swapon "${SWAP_PATH}"
+  swapon -p 10 "${SWAP_PATH}" 2>/dev/null || swapon "${SWAP_PATH}"
 
   if ! grep -Eq "^[[:space:]]*${SWAP_PATH}[[:space:]]" /etc/fstab; then
-    echo "${SWAP_PATH} none swap sw 0 0" >> /etc/fstab
+    echo "${SWAP_PATH} none swap sw,pri=10 0 0" >> /etc/fstab
     echo "✅ Đã thêm ${SWAP_PATH} vào /etc/fstab để tự kích hoạt khi khởi động lại VPS."
   fi
+fi
+
+# Cấu hình zram (nén RAM bằng zstd, priority 100 > swapfile priority 10) để tận dụng
+# 2 vCPU giải nén nhanh gấp ~50x so với đẩy page sang disk khi có burst FFmpeg/export.
+# Best-effort: bỏ qua êm nếu kernel VPS (vd OpenVZ/LXC) không hỗ trợ module zram.
+ZRAM_MB="${ZRAM_SIZE_MB:-384}"
+if ! swapon --show=NAME 2>/dev/null | grep -q "zram"; then
+  if modprobe zram 2>/dev/null && [ -d /sys/block/zram0 ]; then
+    echo "⚙️ Đang kích hoạt zram ${ZRAM_MB}MB (zstd, pri=100)..."
+    swapoff /dev/zram0 2>/dev/null || true
+    echo 1 > /sys/block/zram0/reset 2>/dev/null || true
+    echo zstd > /sys/block/zram0/comp_algorithm 2>/dev/null || true
+    echo "$((ZRAM_MB * 1024 * 1024))" > /sys/block/zram0/disksize 2>/dev/null || true
+    if mkswap /dev/zram0 >/dev/null 2>&1 && swapon -p 100 /dev/zram0 2>/dev/null; then
+      echo "✅ Đã kích hoạt /dev/zram0 (${ZRAM_MB}MB, zstd, pri=100)."
+    else
+      echo "⚠️ Không thể kích hoạt /dev/zram0 trên kernel này (bỏ qua, dùng swapfile)."
+    fi
+  else
+    echo "ℹ️ Kernel không hỗ trợ module zram — giữ nguyên /swapfile."
+  fi
+else
+  echo "✅ zram đã được bật sẵn."
 fi
 
 echo "⚙️ Đang tối ưu thông số kernel Linux..."

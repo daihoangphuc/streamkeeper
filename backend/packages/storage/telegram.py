@@ -198,8 +198,12 @@ class TelegramStorage(SignedUrlMixin):
         filename = key.rsplit("/", 1)[-1]
         try:
             send_kwargs = {}
-            if chat_id is not None:
-                send_kwargs["chat_id"] = chat_id
+            archive_chats = getattr(self.client, "_archive_chats", []) or []
+            chosen_chat_id = chat_id
+            if chosen_chat_id is None and len(archive_chats) > 1:
+                chosen_chat_id = self.client.choose_chat_id(key)
+            if chosen_chat_id is not None:
+                send_kwargs["chat_id"] = chosen_chat_id
             if bot_token is not None:
                 send_kwargs["bot_token"] = bot_token
             res_dict = await self.client.send_document(
@@ -213,24 +217,26 @@ class TelegramStorage(SignedUrlMixin):
                 if obj:
                     obj.file_id = res_dict["file_id"]
                     obj.message_id = res_dict["message_id"]
-                    obj.chat_id = res_dict.get("chat_id") or chat_id or self.client._chat_id
+                    obj.chat_id = res_dict.get("chat_id") or chosen_chat_id or self.client._chat_id
                     obj.state = "uploaded"
                     session.add(obj)
 
-            # Tiny immutable objects and the first 10 segments (~100s) of any recording
-            # are copied into the LRU cache at upload time:
-            # - Thumbnails and manifests live on local disk, so listing pages load instantly (0ms)
-            # - seg_00000.ts .. seg_00009.ts give instant zero-delay playback start and >100s of
-            #   buffer headroom so background prefetch can comfortably warm remaining parts.
-            early_segments = ("seg_00000.ts", "seg_00001.ts", "seg_00002.ts", "seg_00003.ts", "seg_00004.ts",
-                              "seg_00005.ts", "seg_00006.ts", "seg_00007.ts", "seg_00008.ts", "seg_00009.ts")
-            if key.endswith((".webp", ".jpg", ".jpeg", ".png", ".m3u8")) or key.endswith(early_segments):
+            # Tiny immutable objects and the first N segments (~60s at 20s/seg) of any recording
+            # are copied into the LRU cache at upload time and tracked in cache_accounting.
+            early_limit = max(
+                0, int(getattr(self.settings, "telegram_early_cache_segments", 3))
+            )
+            early_segments = tuple(f"seg_{i:05d}.ts" for i in range(early_limit))
+            if key.endswith((".webp", ".jpg", ".jpeg", ".png", ".m3u8")) or (
+                early_segments and key.endswith(early_segments)
+            ):
                 try:
                     cache_path = self._get_cache_path(key)
                     await asyncio.to_thread(
                         os.makedirs, os.path.dirname(cache_path), exist_ok=True
                     )
                     await asyncio.to_thread(shutil.copyfile, path, cache_path)
+                    await asyncio.to_thread(cache_accounting.register, cache_path)
                 except OSError as exc:
                     log.warning("telegram.cache_warm_copy_failed", key=key, error=str(exc))
 

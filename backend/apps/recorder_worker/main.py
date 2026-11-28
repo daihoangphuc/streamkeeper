@@ -245,6 +245,25 @@ async def _heartbeat_loop(session_id, interval: int) -> None:
             )
 
 
+async def _heartbeat_watcher(running: dict, interval: float) -> None:
+    """Batch heartbeat: 1 UPDATE duy nhat cho tat ca phien dang chay."""
+    sleep_for = max(0.01, float(interval))
+    while True:
+        await asyncio.sleep(sleep_for)
+        ids = list(running.values())
+        if not ids:
+            continue
+        try:
+            async with session_scope() as session:
+                await session.execute(
+                    update(RecordingSession)
+                    .where(RecordingSession.id.in_(ids))
+                    .values(heartbeat_at=_now())
+                )
+        except Exception as exc:  # noqa: BLE001
+            log.warning("session.heartbeat_batch_failed", count=len(ids), err=str(exc))
+
+
 async def _enqueue_finalize(settings, session_id) -> None:
     from apps.worker.queue import finalize_queue
     await finalize_queue.put_unique("finalize", str(session_id))
@@ -477,9 +496,8 @@ async def run_session(registry, settings, session_id) -> None:
         async def stop_check() -> bool:
             return session_id in _stop_flags
 
-        heartbeat = asyncio.create_task(
-            _heartbeat_loop(session_id, settings.recorder_heartbeat_interval_seconds)
-        )
+        # Heartbeat duoc gom vao _heartbeat_watcher chung cua worker (1 UPDATE/chu ky)
+        # thay vi mo N task/transaction rieng cho N phien.
         # base phai khop CHINH XAC voi khoa ma finalize_session dung, neu khong
         # playlist se tro toi nhung object khong ton tai.
         storage_base = f"{platform_code}/{resolved.external_username}/{session_id}"
@@ -690,11 +708,6 @@ async def run_session(registry, settings, session_id) -> None:
                 if stopped or not still_live:
                     break
         finally:
-            heartbeat.cancel()
-            try:
-                await heartbeat
-            except asyncio.CancelledError:
-                pass
             if uploader is not None:
                 uploader.cancel()
                 try:
@@ -977,6 +990,9 @@ async def run() -> None:
     stopper = asyncio.create_task(
         _stop_watcher(running, settings.recorder_stop_poll_seconds)
     )
+    heartbeater = asyncio.create_task(
+        _heartbeat_watcher(running, settings.recorder_heartbeat_interval_seconds)
+    )
     try:
         while True:
             # Phai SUA TAI CHO, khong duoc gan lai. _stop_watcher giu tham chieu
@@ -1003,13 +1019,14 @@ async def run() -> None:
     finally:
         sweep.cancel()
         stopper.cancel()
+        heartbeater.cancel()
         tasks = list(running.keys())
         for task in tasks:
             task.cancel()
             _stop_flags.discard(running[task])
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
-        await asyncio.gather(sweep, stopper, return_exceptions=True)
+        await asyncio.gather(sweep, stopper, heartbeater, return_exceptions=True)
         await registry.close()
 
 

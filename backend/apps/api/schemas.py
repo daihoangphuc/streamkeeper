@@ -40,6 +40,13 @@ class TargetCreate(BaseModel):
     display_name: str | None = None
 
 
+class TargetBulkCreate(BaseModel):
+    platform: str = "tiktok"
+    usernames: list[str] = Field(min_length=1, max_length=500)
+    quality_pref: QualityPref | None = None
+    check_interval_seconds: int | None = Field(default=None, ge=5, le=3600)
+
+
 class TargetUpdate(BaseModel):
     enabled: bool | None = None
     quality_pref: QualityPref | None = None
@@ -87,6 +94,13 @@ class TargetOut(BaseModel):
             display_name=getattr(target, "display_name", None),
             avatar_url=getattr(target, "avatar_url", None),
         )
+
+
+class TargetBulkCreateOut(BaseModel):
+    created: list[TargetOut] = Field(default_factory=list)
+    created_count: int = 0
+    existing_count: int = 0
+    quota_limit: int = 0
 
 
 class SessionOut(BaseModel):

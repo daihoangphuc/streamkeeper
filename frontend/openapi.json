@@ -213,6 +213,98 @@
         }
       }
     },
+    "/api/v1/targets/bulk": {
+      "post": {
+        "tags": [
+          "targets"
+        ],
+        "summary": "Create Targets Bulk",
+        "description": "Them hang loat target trong 1 transaction; enrich avatar chay ngam co nhip.",
+        "operationId": "create_targets_bulk_api_v1_targets_bulk_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-Auth0-Id-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Auth0-Id-Token"
+            }
+          },
+          {
+            "name": "X-Auth0-User-Email",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Auth0-User-Email"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TargetBulkCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TargetBulkCreateOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/targets": {
       "post": {
         "tags": [
@@ -8949,6 +9041,80 @@
           "log_buffer"
         ],
         "title": "SystemStatusOut"
+      },
+      "TargetBulkCreate": {
+        "properties": {
+          "platform": {
+            "type": "string",
+            "title": "Platform",
+            "default": "tiktok"
+          },
+          "usernames": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Usernames"
+          },
+          "quality_pref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QualityPref"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "check_interval_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 3600.0,
+                "minimum": 5.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check Interval Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "usernames"
+        ],
+        "title": "TargetBulkCreate"
+      },
+      "TargetBulkCreateOut": {
+        "properties": {
+          "created": {
+            "items": {
+              "$ref": "#/components/schemas/TargetOut"
+            },
+            "type": "array",
+            "title": "Created"
+          },
+          "created_count": {
+            "type": "integer",
+            "title": "Created Count",
+            "default": 0
+          },
+          "existing_count": {
+            "type": "integer",
+            "title": "Existing Count",
+            "default": 0
+          },
+          "quota_limit": {
+            "type": "integer",
+            "title": "Quota Limit",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "TargetBulkCreateOut"
       },
       "TargetCreate": {
         "properties": {

@@ -1,5 +1,7 @@
 import type {
   SessionOut,
+  TargetBulkCreate,
+  TargetBulkCreateOut,
   TargetCreate,
   TargetDeleteOut,
   TargetOut,
@@ -64,6 +66,58 @@ export const targetsRepository = {
       });
     }
     return (await api.post<TargetOut>("/api/v1/targets", payload)).data;
+  },
+
+  async createBulk(payload: TargetBulkCreate): Promise<TargetBulkCreateOut> {
+    if (isMockEnabled()) {
+      return mockCall("POST", "/api/v1/targets/bulk", () => {
+        const cleaned = Array.from(
+          new Set(payload.usernames.map((u) => u.trim().replace(/^@+/, "")).filter(Boolean)),
+        );
+        if (cleaned.length === 0) {
+          throw mockValidationError(
+            "error.target_username_required",
+            "POST",
+            "/api/v1/targets/bulk",
+            "usernames",
+          );
+        }
+        const created: TargetOut[] = [];
+        let createdCount = 0;
+        let existingCount = 0;
+        for (const username of cleaned) {
+          const existing = db.targets.find((t) => t.username === username);
+          if (existing) {
+            existingCount += 1;
+            created.push(clone(existing));
+          } else {
+            const next: TargetOut = {
+              id: uuid("target", db.targets.length + Math.floor(Math.random() * 10000)),
+              platform: payload.platform ?? "tiktok",
+              username,
+              display_name: null,
+              avatar_url: null,
+              status: "active",
+              quality_pref: payload.quality_pref ?? "source",
+              check_interval_seconds: payload.check_interval_seconds ?? 60,
+              last_checked_at: null,
+              last_live_at: null,
+              is_live: false,
+            };
+            db.targets = [next, ...db.targets];
+            created.push(clone(next));
+            createdCount += 1;
+          }
+        }
+        return {
+          created,
+          created_count: createdCount,
+          existing_count: existingCount,
+          quota_limit: 200,
+        };
+      });
+    }
+    return (await api.post<TargetBulkCreateOut>("/api/v1/targets/bulk", payload)).data;
   },
 
   async update(id: string, payload: TargetUpdate): Promise<TargetOut> {

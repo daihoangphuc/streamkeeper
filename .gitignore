@@ -47,3 +47,6 @@ streamkeeper-patch2/
 # Graphify knowledge graph outputs
 graphify-out/
 *.tsbuildinfo
+
+# Rust Pingora gateway build artifacts
+gateway/target/

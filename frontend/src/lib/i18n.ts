@@ -240,6 +240,14 @@ const vi = {
   "target.recordingsList": "Danh sách bản ghi",
   "target.noRecordings": "Chưa có bản ghi nào.",
   "target.unknownTarget": "Không xác định được target.",
+  "targets.bulkButton": "Thêm hàng loạt",
+  "targets.bulkTitle": "Thêm nhiều targets cùng lúc",
+  "targets.bulkDescription":
+    "Dán danh sách @username hoặc URL TikTok (mỗi dòng một tên, hoặc cách nhau bởi dấu phẩy).",
+  "targets.bulkPlaceholder": "@streamer_1\nhttps://www.tiktok.com/@streamer_2\nstreamer_3",
+  "targets.bulkCount": "Đã nhận diện {n} handle hợp lệ",
+  "targets.bulkSubmit": "Thêm {n} targets",
+  "targets.bulkSuccess": "Đã thêm {created} target mới (cập nhật {existing} target đã có).",
 } as const;
 
 type ViDict = typeof vi;

@@ -8,11 +8,28 @@ import os
 import re
 import shutil
 from urllib.parse import urlsplit
+from weakref import WeakKeyDictionary
 
 from packages.adapters.base import StreamRendition
 from packages.core.logging import get_logger
 
 log = get_logger("recorder.supervisor")
+
+_probe_semaphores: WeakKeyDictionary[asyncio.AbstractEventLoop, tuple[int, asyncio.Semaphore]] = WeakKeyDictionary()
+
+
+def _get_probe_semaphore() -> asyncio.Semaphore:
+    """Limit concurrent ffprobe checks per event loop to prevent CPU/RAM spikes."""
+    from packages.core.settings import get_settings
+
+    limit = max(1, int(getattr(get_settings(), "recorder_probe_concurrency", 3)))
+    loop = asyncio.get_running_loop()
+    entry = _probe_semaphores.get(loop)
+    if entry is None or entry[0] != limit:
+        sem = asyncio.Semaphore(limit)
+        _probe_semaphores[loop] = (limit, sem)
+        return sem
+    return entry[1]
 
 _QUALITY_ORDER = {"source": 0, "fhd": 1, "hd": 2, "sd": 3, "audio_only": 4}
 
@@ -438,6 +455,7 @@ async def start_ffmpeg_hls(
         flags += "+discont_start"
     cmd = [
         "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "warning",
+        "-threads", "1", "-probesize", "1000000", "-analyzeduration", "2000000",
         *_ffmpeg_header_args(headers),
         *_input_stream_args(input_protocol),
         "-i", url,
@@ -516,6 +534,7 @@ async def verify_stream_flowing(
     """
     cmd = [
         "ffprobe", "-v", "error",
+        "-probesize", "1000000", "-analyzeduration", "2000000",
         *_ffmpeg_header_args(headers),
         "-rw_timeout", "8000000",  # 8s I/O timeout (us) -> fail fast if the CDN stalls
         "-select_streams", "v",
@@ -526,11 +545,12 @@ async def verify_stream_flowing(
     host = urlsplit(url).netloc or "?"
     proc = None
     try:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-            env=_proxy_env(proxy),
-        )
-        out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        async with _get_probe_semaphore():
+            proc = await asyncio.create_subprocess_exec(
+                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                env=_proxy_env(proxy),
+            )
+            out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
     except asyncio.TimeoutError:
         # Kill thay vi bo ffprobe chay tiep: -rw_timeout chi ap dung cho I/O
         # da mo, khong chan truong hop DNS/treo connect, nen tien trinh co
@@ -570,6 +590,7 @@ async def start_ffmpeg(
     """
     cmd = [
         "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "warning",
+        "-threads", "1", "-probesize", "1000000", "-analyzeduration", "2000000",
         *_ffmpeg_header_args(headers),
         *_input_stream_args(input_protocol),
         "-i", url,

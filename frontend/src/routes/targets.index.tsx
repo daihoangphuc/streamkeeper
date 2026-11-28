@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Compass,
+  ListPlus,
   Loader2,
   Pause,
   Play,
@@ -71,7 +72,7 @@ const GRID =
   "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 lg:grid-cols-[minmax(0,3fr)_100px_120px_120px_140px_80px] lg:items-center lg:gap-4";
 const CELL = "col-span-2 flex items-center justify-between gap-3 lg:col-span-1 lg:block";
 const LABEL = "data-label lg:hidden";
-const PAGE_SIZES = [5, 10, 15, 20, 50] as const;
+const PAGE_SIZES = [5, 10, 15, 20, 50, 100] as const;
 
 function Targets() {
   const tr = useT();
@@ -144,6 +145,10 @@ function Targets() {
               <RefreshCw className={`h-3.5 w-3.5 ${targetsState.loading ? "animate-spin" : ""}`} />{" "}
               {tr("common.refresh")}
             </Button>
+            <BulkAddTargetDialog
+              platforms={platformsState.data ?? []}
+              onCreated={targetsState.refetch}
+            />
             <AddTargetDialog
               platforms={platformsState.data ?? []}
               onCreated={targetsState.refetch}
@@ -599,6 +604,167 @@ function AddTargetDialog({
           </Button>
           <Button onClick={submit} disabled={submitting || !username.trim()}>
             {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null} Add target
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function parseBulkHandles(raw: string): string[] {
+  const tokens = raw.split(/[\n,\s]+/);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const tok of tokens) {
+    const trimmed = tok.trim();
+    if (!trimmed) continue;
+    const match = /\/@([A-Za-z0-9_.-]+)/.exec(trimmed);
+    const clean = (match ? match[1] : trimmed).replace(/^@+/, "").trim();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+function BulkAddTargetDialog({
+  platforms,
+  onCreated,
+}: {
+  platforms: PlatformOut[];
+  onCreated: () => void;
+}) {
+  const tr = useT();
+  const [open, setOpen] = useState(false);
+  const [platform, setPlatform] = useState("tiktok");
+  const [rawText, setRawText] = useState("");
+  const [quality, setQuality] = useState<QualityPref>("source");
+  const [interval, setIntervalValue] = useState("60");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+
+  const parsedHandles = useMemo(() => parseBulkHandles(rawText), [rawText]);
+  const enabledPlatforms = platforms.filter((p) => p.is_enabled);
+  const described = error ? describeApiError(error) : null;
+
+  async function submit() {
+    if (submitting || parsedHandles.length === 0) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      const res = await targetsRepository.createBulk({
+        platform,
+        usernames: parsedHandles,
+        quality_pref: quality,
+        check_interval_seconds: Number(interval),
+      });
+      toast.success(
+        tr("targets.bulkSuccess")
+          .replace("{created}", String(res.created_count))
+          .replace("{existing}", String(res.existing_count)),
+      );
+      setOpen(false);
+      setRawText("");
+      onCreated();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button size="sm" variant="outline">
+          <ListPlus className="h-3.5 w-3.5" /> {tr("targets.bulkButton")}
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{tr("targets.bulkTitle")}</DialogTitle>
+          <DialogDescription>{tr("targets.bulkDescription")}</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          <div className="space-y-1.5">
+            <Label>Platform</Label>
+            <Select value={platform} onValueChange={setPlatform}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {(enabledPlatforms.length > 0
+                  ? enabledPlatforms
+                  : [{ code: "tiktok", display_name: "TikTok", is_enabled: true }]
+                ).map((p) => (
+                  <SelectItem key={p.code} value={p.code}>
+                    {p.display_name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="bulk-target-usernames">Handles / URLs</Label>
+            <textarea
+              id="bulk-target-usernames"
+              rows={6}
+              autoFocus
+              spellCheck={false}
+              value={rawText}
+              onChange={(e) => setRawText(e.target.value)}
+              placeholder={tr("targets.bulkPlaceholder")}
+              className="w-full rounded-md border border-border bg-surface px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            />
+            <p className="font-mono text-[11px] text-muted-foreground">
+              {tr("targets.bulkCount").replace("{n}", String(parsedHandles.length))}
+            </p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label>Quality</Label>
+              <Select value={quality} onValueChange={(v) => setQuality(v as QualityPref)}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="source">source</SelectItem>
+                  <SelectItem value="fhd">fhd (1080p)</SelectItem>
+                  <SelectItem value="hd">hd (720p)</SelectItem>
+                  <SelectItem value="sd">sd</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Check interval</Label>
+              <Select value={interval} onValueChange={setIntervalValue}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="30">30s</SelectItem>
+                  <SelectItem value="60">60s</SelectItem>
+                  <SelectItem value="120">2 phút</SelectItem>
+                  <SelectItem value="300">5 phút</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          {described ? (
+            <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2">
+              <div className="text-xs font-medium text-destructive">{described.title}</div>
+              <div className="mt-0.5 text-[11px] text-muted-foreground">{described.message}</div>
+            </div>
+          ) : null}
+        </div>
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => setOpen(false)} disabled={submitting}>
+            {tr("common.cancel")}
+          </Button>
+          <Button onClick={submit} disabled={submitting || parsedHandles.length === 0}>
+            {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+            {tr("targets.bulkSubmit").replace("{n}", String(parsedHandles.length))}
           </Button>
         </DialogFooter>
       </DialogContent>

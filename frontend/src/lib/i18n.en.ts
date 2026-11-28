@@ -169,4 +169,11 @@ export default {
   "target.recordingsList": "Recordings",
   "target.noRecordings": "No recordings yet.",
   "target.unknownTarget": "Could not identify the target.",
+  "targets.bulkButton": "Bulk add",
+  "targets.bulkTitle": "Bulk add targets",
+  "targets.bulkDescription": "Paste @usernames or TikTok URLs (one per line, or comma-separated).",
+  "targets.bulkPlaceholder": "@streamer_1\nhttps://www.tiktok.com/@streamer_2\nstreamer_3",
+  "targets.bulkCount": "Detected {n} valid handles",
+  "targets.bulkSubmit": "Add {n} targets",
+  "targets.bulkSuccess": "Added {created} new targets ({existing} already tracked).",
 } as const;

@@ -19,4 +19,4 @@ async def test_every_connection_gets_the_required_pragmas():
     assert pragmas["busy_timeout"] == 60000
     assert pragmas["foreign_keys"] == 1
     assert pragmas["temp_store"] == 2           # MEMORY
-    assert pragmas["cache_size"] == -8192
+    assert pragmas["cache_size"] == -4096

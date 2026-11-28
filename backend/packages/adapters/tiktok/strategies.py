@@ -238,6 +238,45 @@ class WebScraperStrategy(BaseStrategy):
 
     name = "web_scraper"
 
+    async def _fetch_api_live_user_room(
+        self, username: str, *, fast: bool
+    ) -> tuple[str | None, str | None, str | None, str | None, bool]:
+        """Query TikTok app-live JSON once (fast=True) or with retries (fast=False).
+
+        Returns ``(room_id, user_id, avatar_url, nickname, authoritative_user_found)``.
+        When ``authoritative_user_found`` is True and ``room_id`` is None, the creator
+        is definitively offline, avoiding expensive HTML scrapes on 200+ targets.
+        """
+        u = username.lstrip("@")
+        fetcher = self.client.get_json_once if fast else self.client.get_json
+        payload = await fetcher(
+            _API_LIVE_ROOM,
+            params={"aid": "1988", "sourceType": "54", "uniqueId": u},
+        )
+        data = (payload.get("data") or {}) if isinstance(payload, dict) else {}
+        api_user = data.get("user")
+        if not isinstance(api_user, dict):
+            api_user = {}
+        live_room = data.get("liveRoom")
+        if not isinstance(live_room, dict):
+            live_room = {}
+
+        raw_room = api_user.get("roomId") or live_room.get("roomId")
+        room_id = str(raw_room) if raw_room and str(raw_room) not in ("0", "") else None
+        raw_uid = api_user.get("id") or api_user.get("uid")
+        user_id = str(raw_uid) if raw_uid else None
+        avatar_url = (
+            api_user.get("avatarMedium")
+            or api_user.get("avatarThumb")
+            or api_user.get("avatarLarger")
+            or None
+        )
+        nickname = api_user.get("nickname") or None
+        authoritative = bool(
+            api_user.get("uniqueId") or api_user.get("id") or api_user.get("secUid") or api_user.get("uid")
+        )
+        return room_id, user_id, avatar_url, nickname, authoritative
+
     async def _resolve_room_id(self, username: str) -> tuple[str | None, str | None]:
         """Return (room_id, external_user_id). Tries the Cloudflare Worker resolver
         first (if configured), then the JSON app-live endpoint, and falls back to
@@ -253,16 +292,13 @@ class WebScraperStrategy(BaseStrategy):
 
         # Attempt 1: app-live user/room JSON endpoint.
         try:
-            payload = await self.client.get_json(
-                _API_LIVE_ROOM,
-                params={"aid": "1988", "sourceType": "54", "uniqueId": u},
+            room_id, user_id, _avatar, _nick, authoritative = await self._fetch_api_live_user_room(
+                u, fast=False
             )
-            data = (payload.get("data") or {}) if isinstance(payload, dict) else {}
-            user = data.get("user") or {}
-            room_id = user.get("roomId") or (data.get("liveRoom", {}) or {}).get("roomId")
-            user_id = user.get("id") or user.get("uid")
-            if room_id and str(room_id) not in ("0", ""):
-                return str(room_id), (str(user_id) if user_id else None)
+            if room_id:
+                return room_id, user_id
+            if authoritative:
+                return None, user_id
         except Exception as exc:  # noqa: BLE001
             log.info("resolve.api_live_miss", username=u, err=str(exc))
 
@@ -366,26 +402,72 @@ class WebScraperStrategy(BaseStrategy):
             # and skip the expensive fresh HTML scrape.
             return LiveStatus(is_live=False, avatar_url=worker_avatar, display_name=worker_nickname)
 
-        # 2. Only if Worker was NOT available do we fall back to scraping _resolve_room_id
-        fresh_room_id, _ = await self._resolve_room_id(target.external_username)
+        # 2. Only if Worker was NOT available do we try JSON app-live fast-path first,
+        #    falling back to HTML scraping only when the JSON endpoint failed/blocked.
+        fresh_room_id: str | None = None
+        api_avatar: str | None = None
+        api_nickname: str | None = None
+        authoritative_offline = False
+        try:
+            fresh_room_id, _uid, api_avatar, api_nickname, authoritative = (
+                await self._fetch_api_live_user_room(target.external_username, fast=False)
+            )
+            if authoritative and not fresh_room_id:
+                authoritative_offline = True
+        except Exception as exc:  # noqa: BLE001
+            log.info("live.api_live_miss", username=target.external_username, err=str(exc))
+
+        if authoritative_offline:
+            return LiveStatus(
+                is_live=False,
+                avatar_url=api_avatar,
+                display_name=api_nickname,
+            )
+
+        if not fresh_room_id:
+            # JSON endpoint returned empty/WAF-blocked: fall back to HTML scrape.
+            try:
+                html = await self.client.get_text(
+                    _LIVE_PAGE.format(username=target.external_username)
+                )
+                fresh_room_id = _extract_room_id(html)
+            except Exception as exc:  # noqa: BLE001
+                log.info("live.live_page_miss", username=target.external_username, err=str(exc))
+
         if not fresh_room_id:
             log.info(
                 "live.no_room_id",
                 username=target.external_username,
                 has_cookie=bool(self.client.settings.tiktok_cookie_session),
             )
-            return LiveStatus(is_live=False)
+            return LiveStatus(
+                is_live=False,
+                avatar_url=api_avatar,
+                display_name=api_nickname,
+            )
 
         try:
             payload = await self.client.get_json(
                 _WEBCAST_ROOM_INFO, params={"aid": "1988", "room_id": fresh_room_id}
             )
             status = _parse_live_status(payload, fallback_room_id=fresh_room_id)
+            update: dict[str, object] = {}
+            if not status.avatar_url and api_avatar:
+                update["avatar_url"] = api_avatar
+            if not status.display_name and api_nickname:
+                update["display_name"] = api_nickname
+            if update:
+                status = status.model_copy(update=update)
             return status
         except Exception as exc:  # noqa: BLE001
             log.info("live.check_fresh_room_failed", room_id=fresh_room_id, err=str(exc))
-            # If room_info fails due to WAF gating but we resolved a valid fresh room_id from HTML/JSON, mark live
-            return LiveStatus(is_live=True, room_id=fresh_room_id)
+            # If room_info fails due to WAF gating but we resolved a valid fresh room_id, mark live
+            return LiveStatus(
+                is_live=True,
+                room_id=fresh_room_id,
+                avatar_url=api_avatar,
+                display_name=api_nickname,
+            )
 
     async def live_status_fast(self, target: ResolvedTarget) -> LiveStatus:
         """JSON-only live confirmation for typeahead, one or two requests.
@@ -425,32 +507,12 @@ class WebScraperStrategy(BaseStrategy):
         api_nickname: str | None = None
         if not room_id:
             try:
-                payload = await self.client.get_json_once(
-                    _API_LIVE_ROOM,
-                    params={"aid": "1988", "sourceType": "54", "uniqueId": target.external_username},
+                room_id, _uid, api_avatar, api_nickname, _authoritative = (
+                    await self._fetch_api_live_user_room(target.external_username, fast=True)
                 )
             except Exception as exc:  # noqa: BLE001 - typeahead must never 500
                 log.info("live_fast.api_live_miss", username=target.external_username, err=str(exc))
                 return LiveStatus(is_live=False)
-            data = (payload.get("data") or {}) if isinstance(payload, dict) else {}
-            # Guard shape: a TikTok rollout can change these nodes to non-dict
-            # (e.g. a list). This runs outside the get_json_once try, so an
-            # AttributeError here would skip the api_live_miss breadcrumb.
-            api_user = data.get("user")
-            if not isinstance(api_user, dict):
-                api_user = {}
-            live_room = data.get("liveRoom")
-            if not isinstance(live_room, dict):
-                live_room = {}
-            api_avatar = (
-                api_user.get("avatarMedium")
-                or api_user.get("avatarThumb")
-                or api_user.get("avatarLarger")
-                or None
-            )
-            api_nickname = api_user.get("nickname") or None
-            raw = api_user.get("roomId") or live_room.get("roomId")
-            room_id = str(raw) if raw and str(raw) not in ("0", "") else None
             if not room_id:
                 # No room at all: definitively offline, no second request needed.
                 return LiveStatus(

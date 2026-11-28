@@ -34,6 +34,10 @@ async def test_start_ffmpeg_hls_args():
 
         # Verify specific arguments
         assert "ffmpeg" in cmd
+        assert "-threads" in cmd
+        assert cmd[cmd.index("-threads") + 1] == "1"
+        assert "-probesize" in cmd
+        assert "-analyzeduration" in cmd
 
         # Ensure reconnect and timeout options exist
         assert "-rw_timeout" in cmd

@@ -33,6 +33,9 @@ backend/tests
 frontend/.tanstack
 frontend/.output
 
+# Rust build artifacts (keep Cargo.toml, Cargo.lock, src/ in build context)
+gateway/target
+
 # Large documentation & metadata folders not needed in Docker build context
 graphify-out
 brain

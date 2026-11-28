@@ -36,12 +36,6 @@ def _as_utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
-def _is_due(target: Target, now: datetime, interval_seconds: int | None = None) -> bool:
-    return target.last_checked_at is None or (
-        now - _as_utc(target.last_checked_at)
-    ).total_seconds() >= _poll_interval_seconds(target, interval_seconds)
-
-
 def _poll_interval_seconds(target: Target, interval_seconds: int | None = None) -> int:
     """Back off per target after adapter failures, capped at five minutes."""
     base = max(1, int(interval_seconds or target.check_interval_seconds))
@@ -49,6 +43,70 @@ def _poll_interval_seconds(target: Target, interval_seconds: int | None = None) 
     if failures == 0:
         return base
     return min(300, base * (2 ** min(failures, 4)))
+
+
+def _effective_poll_interval(
+    target: Target,
+    now: datetime,
+    interval_seconds: int | None = None,
+    settings=None,
+) -> int | None:
+    """Compute effective check interval (seconds), or None to skip polling.
+
+    Applies:
+    - Paused throttling (`poller_paused_interval_seconds`, <= 0 skips after first check)
+    - Hot/Warm/Cold tiering (`poller_tiered_enabled`) based on `last_live_at`
+      when using default intervals so 200+ targets stay responsive without WAF bursts.
+    """
+    base = max(1, int(interval_seconds or target.check_interval_seconds))
+    failures = max(0, int(getattr(target, "consecutive_failures", 0) or 0))
+    if settings is None:
+        return _poll_interval_seconds(target, interval_seconds)
+
+    default_iv = max(1, int(getattr(settings, "poller_default_interval_seconds", 60)))
+    checked_before = target.last_checked_at is not None
+
+    if target.status == "paused" and checked_before and base >= default_iv:
+        paused_iv = int(getattr(settings, "poller_paused_interval_seconds", 300))
+        if paused_iv <= 0:
+            return None
+        base = max(base, paused_iv)
+    elif (
+        bool(getattr(settings, "poller_tiered_enabled", True))
+        and target.status == "active"
+        and failures == 0
+        and checked_before
+        and base >= default_iv
+    ):
+        last_live = getattr(target, "last_live_at", None)
+        if last_live is not None:
+            age_seconds = (now - _as_utc(last_live)).total_seconds()
+            if age_seconds <= 86400:
+                pass  # Hot: lived within 24h -> keep base (60s)
+            elif age_seconds <= 7 * 86400:
+                base = max(base, 120)  # Warm: lived within 7d
+            else:
+                base = max(base, 240)  # Cold: silent > 7d
+        else:
+            base = max(base, 180)  # Never observed live after initial probe
+
+    if failures == 0:
+        return base
+    return min(300, base * (2 ** min(failures, 4)))
+
+
+def _is_due(
+    target: Target,
+    now: datetime,
+    interval_seconds: int | None = None,
+    settings=None,
+) -> bool:
+    effective = _effective_poll_interval(target, now, interval_seconds, settings)
+    if effective is None:
+        return False
+    return target.last_checked_at is None or (
+        now - _as_utc(target.last_checked_at)
+    ).total_seconds() >= effective
 
 
 def _poll_jitter_seconds(interval: int) -> float:
@@ -84,8 +142,37 @@ async def _flush_checks(results: list[tuple]) -> None:
     if not results:
         return
     now = _now()
+    unchanged_offline_ids: list[Any] = []
+    mutated_items: list[tuple] = []
+    for item in results:
+        tid, is_live, avatar_url, display_name = item[:4]
+        if len(item) >= 9:
+            before, prev_status, prev_failures, prev_avatar, prev_display = item[4:9]
+            same_avatar = not avatar_url or avatar_url == prev_avatar
+            same_name = not display_name or display_name == prev_display
+            if (
+                not is_live
+                and not bool(before)
+                and prev_status == "active"
+                and int(prev_failures or 0) == 0
+                and same_avatar
+                and same_name
+            ):
+                unchanged_offline_ids.append(tid)
+                continue
+        mutated_items.append(item)
+
     async with session_scope() as session:
-        for item in results:
+        # 1 single bulk UPDATE per tick for targets that stayed offline with no metadata change.
+        for start in range(0, len(unchanged_offline_ids), 500):
+            chunk = unchanged_offline_ids[start : start + 500]
+            await session.execute(
+                update(Target)
+                .where(Target.id.in_(chunk))
+                .values(last_checked_at=now)
+            )
+
+        for item in mutated_items:
             tid, is_live, avatar_url, display_name = item[:4]
             if len(item) > 4:
                 before = item[4]
@@ -280,6 +367,15 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
                 )
             ).scalars().all()
         )
+        recording_ids = set(
+            (
+                await session.execute(
+                    select(RecordingSession.target_id).where(
+                        RecordingSession.status.in_(("claimed", "recording"))
+                    )
+                )
+            ).scalars().all()
+        )
 
     sem = asyncio.Semaphore(settings.poller_max_concurrency)
     checks: list[tuple] = []
@@ -313,9 +409,18 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
             live_checks_total.labels(
                 platform=platform_code, result="live" if status.is_live else "offline"
             ).inc()
-            # Pass the is_live value already loaded on `target` so _flush_checks
-            # does not re-query it for every target (N+1 removed).
-            checks.append((target.id, status.is_live, status.avatar_url, status.display_name, target.is_live))
+            # Pass existing fields so _flush_checks can batch unchanged offline checks in 1 UPDATE.
+            checks.append((
+                target.id,
+                status.is_live,
+                status.avatar_url,
+                status.display_name,
+                target.is_live,
+                target.status,
+                target.consecutive_failures,
+                target.avatar_url,
+                target.display_name,
+            ))
             # Chi tu dong mo recording session khi target dang "active" hoac "error"
             # (vi sau chu ky nay target "error" da check thanh cong se duoc tu phuc hoi ve "active").
             # Neu target dang "paused" (nguoi dung tam dung), he thong van theo doi
@@ -328,10 +433,21 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
             ):
                 to_open.append((target.id, status.room_id))
 
+    skip_active = bool(getattr(settings, "poller_skip_active_sessions", True))
     due = [
         t for t in targets
-        if _is_due(t, now, user_intervals.get(t.id, t.check_interval_seconds))
+        if not (skip_active and t.id in recording_ids)
+        and _is_due(t, now, user_intervals.get(t.id, t.check_interval_seconds), settings)
     ]
+    due.sort(
+        key=lambda t: (
+            t.last_checked_at is not None,
+            _as_utc(t.last_checked_at) if t.last_checked_at is not None else now,
+        )
+    )
+    max_batch = int(getattr(settings, "poller_max_batch_per_tick", 40))
+    if max_batch > 0 and len(due) > max_batch:
+        due = due[:max_batch]
     await asyncio.gather(*(handle(t) for t in due))
     # Mot transaction cho ca chu ky thay vi mot transaction moi target.
     await _flush_checks(checks)
@@ -352,7 +468,17 @@ async def run() -> None:
                 await poll_cycle(registry, settings)
             except Exception as exc:  # noqa: BLE001
                 log.error("poller.cycle_error", err=str(exc))
-            await asyncio.sleep(settings.poller_default_interval_seconds)
+            tick = max(
+                1.0,
+                float(
+                    getattr(
+                        settings,
+                        "poller_tick_seconds",
+                        getattr(settings, "poller_default_interval_seconds", 60),
+                    )
+                ),
+            )
+            await asyncio.sleep(tick)
     finally:
         await registry.close()
 

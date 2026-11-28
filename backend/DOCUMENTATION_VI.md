@@ -36,13 +36,13 @@ Production dùng `docker/docker-compose.sqlite.yml` cùng overlay
 | Thành phần | Vai trò |
 |---|---|
 | `api` | FastAPI, SQLite WAL, API key/OIDC auth và media URL signing. |
-| `worker` | Một unified async process chạy poller, recorder, post-process, retention, backup và reconcile loops. FFmpeg được spawn theo job. |
+| `worker` | Một unified async process chạy Smart Tiered Poller (10s tick), recorder (tối đa 8+ luồng song song, `-threads 1`), post-process, retention, backup và reconcile loops. |
 | `telegram-bot-api` | Local Bot API Server phục vụ file lớn và cache path trên volume dùng chung. |
-| `caddy` | Serve SPA, proxy API/SSE và xác thực media URL trước khi phục vụ bytes từ cache volume. |
+| `caddy` *(Pingora Gateway)* | Binary Rust xây trên Cloudflare Pingora (HTTP-only, `32 MiB` cap): serve SPA nén sẵn, verify HMAC `/media/*` trực tiếp không qua Python, trả byte `Range` 206 từ `tg_cache` và proxy `/api`/SSE unbuffered. |
 
-Các volume `sqlite_data`, `scratch`, `tg_cache` và `tg_bot_api_data` giữ dữ liệu qua lần cập nhật container. Compose đặt giới hạn RAM riêng cho từng service; tổng giới hạn mặc định khoảng 768 MiB trên VPS 1 GiB.
+Các volume `sqlite_data`, `scratch`, `tg_cache` và `tg_bot_api_data` giữ dữ liệu qua lần cập nhật container. Compose đặt giới hạn RAM riêng cho từng service (`api 128m + worker 448m + bot-api 96m + gateway 32m = 704 MiB` trên VPS 2 vCPU / 1 GiB RAM, khuyến nghị chạy kèm `scripts/setup_vps_swap.sh` để bật zram + swapfile).
 
-Poller ghi trạng thái vào SQLite; unified worker ghi HLS segments vào scratch và upload dần lên Telegram. Khi hoàn tất, backend tạo manifest VOD/thumbnail/storyboard. API ký đường dẫn phát lại; Caddy phục vụ file đã cache trực tiếp và API xử lý cache miss.
+Poller phân tầng Hot/Warm/Cold ghi trạng thái vào SQLite; unified worker ghi HLS segments (`20s`) vào scratch và upload dần lên Telegram với adaptive pacing. Khi hoàn tất, backend tạo manifest VOD/thumbnail. Pingora gateway xác thực HMAC in-process để phục vụ cache hit trực tiếp, còn API chỉ xử lý cache miss, `.m3u8` và `dl=1`.
 
 > Sơ đồ PostgreSQL/Redis/Garage và nhiều worker trong các phần lịch sử là topology phát triển cũ, không phải stack production hiện tại.
 
@@ -81,6 +81,9 @@ Poller ghi trạng thái vào SQLite; unified worker ghi HLS segments vào scrat
 | `STORAGE_BACKEND` | `telegram` | Compose production dùng Telegram cold storage. |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | không có | Bắt buộc; truyền qua `docker/.env`/GitHub secret, không commit. |
 | `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` | rỗng | Cấu hình Local Bot API Server khi cần. |
+| `RECORDER_MAX_CONCURRENT_SESSIONS` | `8` trong compose | Số luồng FFmpeg ghi hình đồng thời trên VPS 2 vCPU / 1 GiB. |
+| `MAX_TARGETS_PER_USER` | `200` trong compose | Số target tối đa mỗi user (`<= 0` = không giới hạn). Hỗ trợ thêm hàng loạt qua `POST /api/v1/targets/bulk`. |
+| `HLS_SEGMENT_SECONDS` | `20` trong compose | Độ dài mỗi segment HLS (giây) để tối ưu số request Telegram Bot API. |
 | `RETENTION_DAYS` | `7` trong compose | Số ngày giữ trước khi maintenance dọn theo chính sách cấu hình. |
 | `TELEGRAM_CACHE_MAX_GB` | `2.0` trong compose | Giới hạn cache playback cục bộ; cache không phải archive gốc. |
 | `RECORDER_LOCAL_SCRATCH_DIR` | `/data/tmp` | Scratch volume cho segment tạm và reconcile. |

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from uuid import UUID
@@ -13,6 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from apps.api.auth import get_current_user
 from apps.api.schemas import (
     SessionOut,
+    TargetBulkCreate,
+    TargetBulkCreateOut,
     TargetCreate,
     TargetDeleteOut,
     TargetOut,
@@ -371,12 +374,28 @@ async def _enrich_profile(session: AsyncSession, target: Target, platform_row: P
         return False
 
 
+_HANDLE_FROM_URL_RE = re.compile(r"/@([A-Za-z0-9_.-]+)")
+
+
+def _normalize_username(raw: str) -> str:
+    """Chuan hoa handle tu @username, username hoac link tiktok.com/@username."""
+    val = (raw or "").strip()
+    if not val:
+        return ""
+    m = _HANDLE_FROM_URL_RE.search(val)
+    if m:
+        val = m.group(1)
+    return val.lstrip("@").strip()
+
+
 async def _enrich_missing_targets_bg(target_ids: list[UUID]) -> None:
     """Chay ngam de nap avatar va display_name cho cac target cu chua co avatar."""
     from packages.db.session import session_scope
     try:
         async with session_scope() as session:
-            for tid in target_ids:
+            for idx, tid in enumerate(target_ids):
+                if idx > 0:
+                    await asyncio.sleep(0.25)
                 target = await session.get(Target, tid)
                 if target and not target.avatar_url:
                     platform_row = await session.get(Platform, target.platform_id)
@@ -388,6 +407,131 @@ async def _enrich_missing_targets_bg(target_ids: list[UUID]) -> None:
         log.warning("targets.bg_enrich_failed", err=str(exc))
 
 
+@router.post("/bulk", response_model=TargetBulkCreateOut, status_code=201)
+async def create_targets_bulk(
+    body: TargetBulkCreate,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    """Them hang loat target trong 1 transaction; enrich avatar chay ngam co nhip."""
+    lang = request.state.lang
+    platform = await _get_platform(session, body.platform, lang)
+
+    usernames: list[str] = []
+    seen: set[str] = set()
+    for raw in body.usernames:
+        norm = _normalize_username(raw)
+        if norm and norm not in seen:
+            seen.add(norm)
+            usernames.append(norm)
+    if not usernames:
+        raise HTTPException(status_code=422, detail=t("error.target_username_required", lang))
+
+    from packages.core.settings import get_settings
+
+    settings = get_settings()
+    quota_limit = int(settings.max_targets_per_user)
+
+    existing_targets_list = (
+        await session.execute(
+            select(Target).where(
+                Target.platform_id == platform.id,
+                Target.external_username.in_(usernames),
+            )
+        )
+    ).scalars().all()
+    existing_by_name = {t.external_username: t for t in existing_targets_list}
+
+    existing_links_set: set[UUID] = set()
+    existing_links_by_tid: dict[UUID, UserTarget] = {}
+    if existing_targets_list:
+        existing_links = (
+            await session.execute(
+                select(UserTarget).where(
+                    UserTarget.user_id == user.id,
+                    UserTarget.target_id.in_([t.id for t in existing_targets_list]),
+                )
+            )
+        ).scalars().all()
+        existing_links_by_tid = {ut.target_id: ut for ut in existing_links}
+        existing_links_set = set(existing_links_by_tid.keys())
+
+    new_links_needed = sum(
+        1 for u in usernames if u not in existing_by_name or existing_by_name[u].id not in existing_links_set
+    )
+    if quota_limit > 0 and new_links_needed > 0:
+        current_count = (
+            await session.execute(
+                select(func.count()).select_from(UserTarget).where(UserTarget.user_id == user.id)
+            )
+        ).scalar_one()
+        if current_count + new_links_needed > quota_limit:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Target quota exceeded (max {quota_limit} targets per user)",
+            )
+
+    quality_val = body.quality_pref.value if body.quality_pref else "source"
+    interval_val = body.check_interval_seconds or 60
+    pairs: list[tuple[Target, UserTarget]] = []
+    created_count = 0
+    existing_count = 0
+    missing_avatar_ids: list[UUID] = []
+
+    for username in usernames:
+        target = existing_by_name.get(username)
+        if target is None:
+            target = Target(
+                platform_id=platform.id,
+                external_username=username,
+                status="active",
+            )
+            session.add(target)
+            await session.flush()
+            existing_by_name[username] = target
+        else:
+            await _revive_target(session, target)
+
+        link = existing_links_by_tid.get(target.id)
+        if link is None:
+            link = UserTarget(
+                user_id=user.id,
+                target_id=target.id,
+                status="active",
+                quality_pref=quality_val,
+                check_interval_seconds=interval_val,
+            )
+            session.add(link)
+            existing_links_by_tid[target.id] = link
+            created_count += 1
+        else:
+            link.status = "active"
+            if body.quality_pref is not None:
+                link.quality_pref = body.quality_pref.value
+            if body.check_interval_seconds is not None:
+                link.check_interval_seconds = body.check_interval_seconds
+            existing_count += 1
+
+        if not target.avatar_url or not target.display_name:
+            missing_avatar_ids.append(target.id)
+        pairs.append((target, link))
+
+    await session.commit()
+    if missing_avatar_ids:
+        asyncio.create_task(_enrich_missing_targets_bg(missing_avatar_ids))
+    live_ids = await _live_target_ids(session)
+    return TargetBulkCreateOut(
+        created=[
+            TargetOut.from_model(t, platform.code, t.id in live_ids, user_target=ut)
+            for t, ut in pairs
+        ],
+        created_count=created_count,
+        existing_count=existing_count,
+        quota_limit=quota_limit,
+    )
+
+
 @router.post("", response_model=TargetOut, status_code=201)
 async def create_target(
     body: TargetCreate,
@@ -397,7 +541,7 @@ async def create_target(
 ):
     lang = request.state.lang
     platform = await _get_platform(session, body.platform, lang)
-    username = body.username.lstrip("@").strip()
+    username = _normalize_username(body.username)
     if not username:
         raise HTTPException(status_code=422, detail=t("error.target_username_required", lang))
     target = (
@@ -429,22 +573,23 @@ async def create_target(
     if link is None:
         from packages.core.settings import get_settings
         settings = get_settings()
-        count = (
-            await session.execute(
-                select(func.count()).select_from(UserTarget).where(UserTarget.user_id == user.id)
-            )
-        ).scalar_one()
-        if count >= settings.max_targets_per_user:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Target quota exceeded (max {settings.max_targets_per_user} targets per user)",
-            )
+        if settings.max_targets_per_user > 0:
+            count = (
+                await session.execute(
+                    select(func.count()).select_from(UserTarget).where(UserTarget.user_id == user.id)
+                )
+            ).scalar_one()
+            if count >= settings.max_targets_per_user:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Target quota exceeded (max {settings.max_targets_per_user} targets per user)",
+                )
         link = UserTarget(
             user_id=user.id,
             target_id=target.id,
             status="active",
             quality_pref=body.quality_pref.value if body.quality_pref else "best",
-            check_interval_seconds=body.check_interval_seconds,
+            check_interval_seconds=body.check_interval_seconds or 60,
         )
         session.add(link)
     else:

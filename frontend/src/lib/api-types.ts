@@ -18,6 +18,8 @@ type Schemas = components["schemas"];
 /* ------------------------------- entities -------------------------------- */
 
 export type TargetCreate = Schemas["TargetCreate"];
+export type TargetBulkCreate = Schemas["TargetBulkCreate"];
+export type TargetBulkCreateOut = Schemas["TargetBulkCreateOut"];
 export type TargetUpdate = Schemas["TargetUpdate"];
 export type TargetOut = Schemas["TargetOut"];
 export type TargetDeleteOut = Schemas["TargetDeleteOut"];

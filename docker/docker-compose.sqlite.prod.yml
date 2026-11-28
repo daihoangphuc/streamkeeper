@@ -37,7 +37,7 @@ services:
     image: ${IMAGE_REPO}/streamkeeper-caddy:${IMAGE_TAG:-latest}
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:80/ || exit 1"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:80/ || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 6
@@ -48,9 +48,3 @@ services:
   telegram-bot-api:
     image: aiogram/telegram-bot-api:10.3
     restart: unless-stopped
-
-  # `1.7.1` has the exact same digest as the old `latest` tag
-  # (sha256:6dd50763bbd632a83cb154d5451700530d1e44200b268a4e9488fefdfcf2b038),
-  # so pinning adds reproducibility without changing the running image.
-  watchtower:
-    image: containrrr/watchtower:1.7.1

@@ -35,10 +35,11 @@ if _is_sqlite:
 
     @event.listens_for(engine.sync_engine, "connect")
     def _sqlite_pragmas(dbapi_connection, _connection_record):
+        cache_kb = max(512, abs(int(getattr(get_settings(), "sqlite_cache_size_kb", 4096))))
         cursor = dbapi_connection.cursor()
         for pragma in ("PRAGMA journal_mode=WAL", "PRAGMA synchronous=NORMAL",
                        "PRAGMA busy_timeout=60000", "PRAGMA foreign_keys=ON",
-                       "PRAGMA temp_store=MEMORY", "PRAGMA cache_size=-8192"):
+                       "PRAGMA temp_store=MEMORY", f"PRAGMA cache_size=-{cache_kb}"):
             cursor.execute(pragma)
         cursor.close()
 SessionFactory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)

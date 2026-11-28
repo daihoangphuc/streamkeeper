@@ -2,7 +2,7 @@ name: streamkeeper
 
 # Giới hạn log Docker: json-file mặc định KHÔNG có trần dung lượng, nên trên VPS
 # ổ nhỏ log có thể ăn hết đĩa và làm ffmpeg/SQLite ghi lỗi. 10MB x 3 file/service.
-# Áp dụng cho MỌI service trong file này, kể cả watchtower (đây là anchor dùng chung).
+# Áp dụng cho MỌI service trong file này (anchor dùng chung).
 x-logging: &default-logging
   driver: "json-file"
   options:
@@ -50,6 +50,8 @@ services:
       TRUSTED_HOSTS: ${TRUSTED_HOSTS:-streamkeeper.phucndh.tech},localhost,127.0.0.1,api
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
       DATABASE_URL: sqlite+aiosqlite:////data/streamkeeper/streamkeeper.db
+      SQLITE_CACHE_SIZE_KB: ${SQLITE_CACHE_SIZE_KB:-4096}
+      MAX_TARGETS_PER_USER: ${MAX_TARGETS_PER_USER:-200}
       # glibc mặc định tạo tới 8 arena/CPU cho malloc -> RSS phình vô ích trên
       # tiến trình Python nhiều thread. Giới hạn còn 2 arena giúp RSS gọn hơn.
       # Đã thử kèm PYTHONMALLOC=malloc nhưng đo thực tế trên VPS cho thấy api
@@ -66,7 +68,7 @@ services:
       # Kiem chung kich thuoc segment that te bang:
       #   docker exec streamkeeper-worker-1 sh -c \
       #     'find /data/tmp -name "seg_*.ts" -printf "%s\n" | sort -n | tail -5'
-      HLS_SEGMENT_SECONDS: ${HLS_SEGMENT_SECONDS:-10}
+      HLS_SEGMENT_SECONDS: ${HLS_SEGMENT_SECONDS:-20}
       HLS_MAX_SEGMENT_MB: 18
       # --- Streaming upload -------------------------------------------------
       # Day segment len Telegram NGAY TRONG LUC ghi thay vi doi live tat.
@@ -74,7 +76,7 @@ services:
       # 11 phut xuong vai giay. Dat false de tro lai hanh vi cu, KHONG can build
       # lai image.
       STREAM_UPLOAD_ENABLED: ${STREAM_UPLOAD_ENABLED:-true}
-      STREAM_UPLOAD_INTERVAL_SECONDS: ${STREAM_UPLOAD_INTERVAL_SECONDS:-5}
+      STREAM_UPLOAD_INTERVAL_SECONDS: ${STREAM_UPLOAD_INTERVAL_SECONDS:-8}
       STREAM_UPLOAD_KEEP_TAIL: ${STREAM_UPLOAD_KEEP_TAIL:-2}
       STREAM_UPLOAD_DELETE_AFTER: ${STREAM_UPLOAD_DELETE_AFTER:-true}
       # --- Nhip cac vong lap nen -------------------------------------------
@@ -85,8 +87,13 @@ services:
       # via gop 3 snapshot query thanh 1 transaction (xem events.py).
       SSE_IDLE_INTERVAL_SECONDS: ${SSE_IDLE_INTERVAL_SECONDS:-10}
       RECORDER_HEARTBEAT_INTERVAL_SECONDS: ${RECORDER_HEARTBEAT_INTERVAL_SECONDS:-30}
-      POLLER_MAX_CONCURRENCY: ${POLLER_MAX_CONCURRENCY:-2}
+      POLLER_MAX_CONCURRENCY: ${POLLER_MAX_CONCURRENCY:-5}
       POLLER_DEFAULT_INTERVAL_SECONDS: ${POLLER_DEFAULT_INTERVAL_SECONDS:-60}
+      POLLER_TICK_SECONDS: ${POLLER_TICK_SECONDS:-10}
+      POLLER_MAX_BATCH_PER_TICK: ${POLLER_MAX_BATCH_PER_TICK:-40}
+      POLLER_SKIP_ACTIVE_SESSIONS: ${POLLER_SKIP_ACTIVE_SESSIONS:-true}
+      POLLER_PAUSED_INTERVAL_SECONDS: ${POLLER_PAUSED_INTERVAL_SECONDS:-300}
+      POLLER_TIERED_ENABLED: ${POLLER_TIERED_ENABLED:-true}
       SQLITE_MAINTENANCE_INTERVAL_SECONDS: ${SQLITE_MAINTENANCE_INTERVAL_SECONDS:-21600}
       # Dat WARNING khi he thong da chay on dinh: moi dong log la mot luot ghi
       # tren box dang nghen I/O.
@@ -96,12 +103,11 @@ services:
       # lại hành vi cũ, KHÔNG cần build lại image.
       RECORDER_PREFER_QUALITY: ${RECORDER_PREFER_QUALITY:-true}
       RECORDER_MAX_RENDITION_ATTEMPTS: ${RECORDER_MAX_RENDITION_ATTEMPTS:-3}
-      # Số phiên ghi chạy song song. Đo thực tế: 3 phiên = ~143 MiB RSS cho cả
-      # worker (~40 MiB/phiên), CPU ~1.9% vì ffmpeg dùng -c copy.
-      # Giảm 5 -> 3 để khớp WORKER_MEM_LIMIT=320m và dư headroom trên VPS 1GB;
-      # trần thật là băng thông upload Telegram (TELEGRAM_MIN_UPLOAD_INTERVAL
-      # là asyncio.Lock dùng chung). Tăng lại nếu cần ghi nhiều stream cùng lúc.
-      RECORDER_MAX_CONCURRENT_SESSIONS: ${RECORDER_MAX_CONCURRENT_SESSIONS:-3}
+      # Số phiên ghi chạy song song trên VPS 2 vCPU / 1 GiB (đã tối ưu -threads 1
+      # và nới worker mem_limit lên 448m + pids_limit 256).
+      RECORDER_MAX_CONCURRENT_SESSIONS: ${RECORDER_MAX_CONCURRENT_SESSIONS:-8}
+      RECORDER_PROBE_CONCURRENCY: ${RECORDER_PROBE_CONCURRENCY:-3}
+      FINALIZE_QUEUE_MAXSIZE: ${FINALIZE_QUEUE_MAXSIZE:-64}
       # Số ngày giữ bản ghi trước khi retention_cleanup tự XOÁ khỏi Telegram.
       # Telegram không tự hết hạn -- đây là chính sách của riêng app này.
       # Đặt số rất lớn (vd 36500) để giữ vĩnh viễn.
@@ -127,6 +133,7 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?TELEGRAM_BOT_TOKEN is required}
       TELEGRAM_BOT_TOKENS: ${TELEGRAM_BOT_TOKENS:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:?TELEGRAM_CHAT_ID is required}
+      TELEGRAM_ARCHIVE_CHAT_IDS: ${TELEGRAM_ARCHIVE_CHAT_IDS:-}
       TELEGRAM_API_ID: ${TELEGRAM_API_ID:-}
       TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:-}
       TELEGRAM_USERBOT_SESSION: ${TELEGRAM_USERBOT_SESSION:-}
@@ -134,12 +141,14 @@ services:
       # Keep the disk-backed playback cache bounded, but allow operators to
       # size it for the actual free SSD capacity instead of hard-coding 2 GiB.
       TELEGRAM_CACHE_MAX_GB: ${TELEGRAM_CACHE_MAX_GB:-2.0}
+      TELEGRAM_EARLY_CACHE_SEGMENTS: ${TELEGRAM_EARLY_CACHE_SEGMENTS:-3}
       # Local Bot API orphan-file GC (dry-run mac dinh). Khai bao o day de bien
       # tu docker/.env toi duoc container -- neu chi dat trong ENV_BACKEND ma
       # khong co dong nay thi worker KHONG bao gio thay (xem TELEGRAM_MIN_API_INTERVAL).
       TELEGRAM_BOT_API_GC_ENABLED: ${TELEGRAM_BOT_API_GC_ENABLED:-false}
       TELEGRAM_BOT_API_GC_INTERVAL_SECONDS: ${TELEGRAM_BOT_API_GC_INTERVAL_SECONDS:-3600}
-      TELEGRAM_MIN_UPLOAD_INTERVAL: 1.2
+      TELEGRAM_MIN_UPLOAD_INTERVAL: ${TELEGRAM_MIN_UPLOAD_INTERVAL:-0.35}
+      TELEGRAM_UPLOAD_CONCURRENCY: ${TELEGRAM_UPLOAD_CONCURRENCY:-4}
       # Player buffers ~24s; 2 segments (20s) are enough look-ahead on 1 CPU.
       # 3 was the old default; each prefetch is an outbound HTTPS transfer.
       TELEGRAM_PREFETCH_SEGMENTS: ${TELEGRAM_PREFETCH_SEGMENTS:-2}
@@ -190,12 +199,11 @@ services:
       - ./media:/data/media
       - tg_cache:/data/tg-cache
       - tg_bot_api_data:/var/lib/telegram-bot-api
-    # Tổng giới hạn mặc định: API 160m + worker 320m + Bot API 96m
-    # + Caddy 64m + Watchtower 64m = 704 MiB, giữ ~320 MiB cho kernel,
-    # Docker và page cache trên VPS 1 GiB. sqlite-bootstrap (64m) chỉ chạy
-    # một lần lúc khởi tạo. Khớp docker/.env.example:19-20.
-    mem_reservation: ${API_MEM_RESERVATION:-96m}
-    mem_limit: ${API_MEM_LIMIT:-160m}
+    # Tổng giới hạn mặc định: API 128m + worker 448m + Bot API 96m
+    # + Gateway (Pingora) 32m = 704 MiB, giữ ~320 MiB cho kernel, Docker và
+    # OS page cache trên VPS 2 vCPU / 1 GiB. Đã gỡ Watchtower để dồn thêm +128m cho worker.
+    mem_reservation: ${API_MEM_RESERVATION:-64m}
+    mem_limit: ${API_MEM_LIMIT:-128m}
     pids_limit: ${API_PIDS_LIMIT:-128}
     depends_on:
       sqlite-bootstrap:
@@ -214,16 +222,15 @@ services:
       - ./media:/data/media
       - tg_cache:/data/tg-cache
       - tg_bot_api_data:/var/lib/telegram-bot-api
-    mem_reservation: ${WORKER_MEM_RESERVATION:-128m}
-    mem_limit: ${WORKER_MEM_LIMIT:-320m}
-    # 320m đủ cho 3 phiên ghi (~143 MiB RSS đo thực tế) + các vòng nền.
-    # Nếu tăng RECORDER_MAX_CONCURRENT_SESSIONS, tăng mem_limit theo.
-    pids_limit: ${WORKER_PIDS_LIMIT:-128}
+    mem_reservation: ${WORKER_MEM_RESERVATION:-160m}
+    mem_limit: ${WORKER_MEM_LIMIT:-448m}
+    # 448m + pids_limit 256 đủ headroom cho 8-10 phiên FFmpeg (-threads 1)
+    # song song cùng các vòng nền Poller/Finalize/Maintenance.
+    pids_limit: ${WORKER_PIDS_LIMIT:-256}
     cpu_shares: 512
-    # Hard cap 1.5 vCPU trên host 2 vCPU: recording dùng -c copy (~1.9% CPU)
-    # nên không bị ảnh hưởng; chỉ throttle các burst re-encode/export, bảo vệ
-    # api + caddy khỏi bị đói CPU. Không đặt cpu_quota/cpu_period cùng lúc.
-    cpus: ${WORKER_CPUS:-1.5}
+    # Trần 1.75 vCPU trên host 2 vCPU: bảo vệ API và Pingora Gateway khỏi bị đói CPU
+    # khi có burst ffmpeg/ffprobe.
+    cpus: ${WORKER_CPUS:-1.75}
     logging: *default-logging
   telegram-bot-api:
     image: aiogram/telegram-bot-api:latest
@@ -248,38 +255,26 @@ services:
       dockerfile: docker/frontend.Dockerfile
     ports:
       - "127.0.0.1:8080:80"
+    environment:
+      GATEWAY_LISTEN: "0.0.0.0:80"
+      API_UPSTREAM: "api:8000"
+      STATIC_ROOT: "/srv"
+      MEDIA_CACHE_ROOT: "/srv/media"
+      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
+      EDGE_NODE_AUTH_SECRET: ${EDGE_NODE_AUTH_SECRET:-}
+      TRUSTED_HOSTS: ${TRUSTED_HOSTS:-streamkeeper.phucndh.tech},localhost,127.0.0.1,api
+      RATE_LIMIT_API_REQUESTS_PER_MINUTE: ${RATE_LIMIT_API_REQUESTS_PER_MINUTE:-180}
+      GATEWAY_THREADS: ${GATEWAY_THREADS:-1}
     # Same LRU cache volume the API uses, mounted read-only at a path that
-    # mirrors the public /media/<key> URL space: Caddy's file_server can then
-    # serve cached media bytes directly instead of proxying them through the
-    # API process (which was saturating a CPU core on busy pages).
+    # mirrors the public /media/<key> URL space: Pingora Gateway verifies
+    # HMAC-SHA256 in-process and serves cached media bytes directly off disk.
     volumes:
       - tg_cache:/srv/media:ro
-    mem_reservation: ${CADDY_MEM_RESERVATION:-24m}
-    mem_limit: ${CADDY_MEM_LIMIT:-64m}
-    pids_limit: ${CADDY_PIDS_LIMIT:-64}
+    mem_reservation: ${CADDY_MEM_RESERVATION:-16m}
+    mem_limit: ${CADDY_MEM_LIMIT:-32m}
+    pids_limit: ${CADDY_PIDS_LIMIT:-32}
     depends_on:
       - api
-    logging: *default-logging
-
-  # Watchtower từng chạy bằng `docker run` standalone nên KHÔNG có giới hạn RAM
-  # (đo thực tế: 12.5 MiB / 956 MiB) và KHÔNG có log rotation. Đưa vào compose để
-  # dùng chung cấu hình: 64 MiB RAM, 10MB x 3 log, --cleanup khi update image.
-  # App dùng tag commit SHA cố định nên Watchtower KHÔNG tự update api/worker/caddy
-  # (migration + healthcheck vẫn do CI đảm nhiệm).
-  watchtower:
-    image: containrrr/watchtower:latest
-    # Tránh làm deploy fail nếu Docker Hub rate-limit: chỉ pull khi chưa có local.
-    pull_policy: if_not_present
-    restart: unless-stopped
-    environment:
-      DOCKER_API_VERSION: "1.44"
-      WATCHTOWER_CLEANUP: "true"
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-    command: --interval 300 --cleanup --include-restarting
-    mem_reservation: 16m
-    mem_limit: ${WATCHTOWER_MEM_LIMIT:-64m}
-    pids_limit: 32
     logging: *default-logging
 
 volumes:

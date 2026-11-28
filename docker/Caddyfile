@@ -1,3 +1,6 @@
+# LEGACY / ROLLBACK REFERENCE: Production runtime da chuyen sang Pingora Rust
+# gateway (`gateway/` + `docker/frontend.Dockerfile`). File nay duoc giu lai
+# lam ban tham chieu hop dong route/cache va rollback khi can.
 # Single-node reverse proxy + static host for the StreamKeeper SPA.
 # Đứng sau Cloudflare Tunnel (HTTP thuần); Cloudflare lo TLS.
 {
