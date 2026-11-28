@@ -2,63 +2,35 @@
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { fmtBytes, fmtDuration } from "@/lib/format";
-import type { RecordingOut } from "@/lib/api-types";
+import type { ArchiveDayOut } from "@/lib/api-types";
 import { TrendStat } from "./kpi";
 
 /** Cửa sổ biểu đồ lưu trữ (ngày). */
 export const TREND_DAYS = 14;
 
-export type DayBucket = {
-  key: string;
+export type DayBucket = ArchiveDayOut & {
   label: string;
   weekday: string;
   dateStr: string;
-  bytes: number;
-  count: number;
-  duration: number;
 };
 
-function dayKey(d: Date) {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
-export function buildDailyBuckets(recordings: RecordingOut[], days: number): DayBucket[] {
+/**
+ * Backend đã gom theo ngày local của viewer (/api/v1/overview/storage).
+ * FE chỉ thêm nhãn hiển thị — không tự cắt trang hay tự tính tổng nữa.
+ */
+export function buildDayBuckets(raw: ArchiveDayOut[]): DayBucket[] {
   const weekdays = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
-  const buckets = new Map<string, DayBucket>();
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-
-  for (let i = days - 1; i >= 0; i -= 1) {
-    const d = new Date(today);
-    d.setDate(d.getDate() - i);
-    const key = dayKey(d);
-    buckets.set(key, {
-      key,
-      label: `${d.getDate()}/${d.getMonth() + 1}`,
-      weekday: weekdays[d.getDay()],
-      dateStr: `${weekdays[d.getDay()]}, ${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`,
-      bytes: 0,
-      count: 0,
-      duration: 0,
-    });
-  }
-
-  for (const r of recordings) {
-    if (!r.created_at) continue;
-    const at = new Date(r.created_at);
-    if (Number.isNaN(at.getTime())) continue;
-    at.setHours(0, 0, 0, 0);
-    const bucket = buckets.get(dayKey(at));
-    if (!bucket) continue; // bản ghi cũ hơn cửa sổ đang vẽ
-    bucket.bytes += r.file_size_bytes ?? 0;
-    bucket.count += 1;
-    bucket.duration += r.duration_seconds ?? 0;
-  }
-
-  return [...buckets.values()];
+  return raw.map((day) => {
+    const [y, m, d] = day.key.split("-").map(Number);
+    const date = new Date(y, m - 1, d);
+    const weekday = weekdays[date.getDay()];
+    return {
+      ...day,
+      label: `${date.getDate()}/${date.getMonth() + 1}`,
+      weekday,
+      dateStr: `${weekday}, ${date.getDate()}/${date.getMonth() + 1}/${date.getFullYear()}`,
+    };
+  });
 }
 
 export function TrendLegend() {
@@ -82,11 +54,11 @@ type TooltipState = {
   y: number;
 } | null;
 
-export function ArchiveTrend({ recordings }: { recordings: RecordingOut[] }) {
+export function ArchiveTrend({ days: rawDays }: { days: ArchiveDayOut[] }) {
   const [tooltip, setTooltip] = useState<TooltipState>(null);
 
   // Overview re-renders on every SSE frame. All chart derivations are pure and
-  // depend only on the (cache-stable) recordings array, so compute them once.
+  // depend only on the (cache-stable) backend buckets, so compute them once.
   const {
     days,
     maxBytes,
@@ -99,7 +71,7 @@ export function ArchiveTrend({ recordings }: { recordings: RecordingOut[] }) {
     points,
     linePath,
   } = useMemo(() => {
-    const days = buildDailyBuckets(recordings, TREND_DAYS);
+    const days = buildDayBuckets(rawDays);
     const maxBytes = Math.max(1, ...days.map((d) => d.bytes));
     const maxCount = Math.max(1, ...days.map((d) => d.count));
     const totalBytes = days.reduce((sum, d) => sum + d.bytes, 0);
@@ -127,7 +99,7 @@ export function ArchiveTrend({ recordings }: { recordings: RecordingOut[] }) {
       points,
       linePath,
     };
-  }, [recordings]);
+  }, [rawDays]);
 
   if (totalCount === 0) {
     return (

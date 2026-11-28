@@ -78,10 +78,13 @@ const vi = {
   "overview.recording.note": "trên {n} targets · {l} đang live",
   "overview.recording.hint":
     "Đếm số PHIÊN có ffmpeg đang thật sự ghi (status = recording). Target đang live nhưng session còn pending/claimed, hoặc chỉ có cờ is_live, sẽ không tính vào đây — nên số này thường nhỏ hơn 'Live bây giờ'.",
-  "overview.archive": "Lưu trữ (trang này)",
+  "overview.archive": "Tổng dung lượng",
+  "overview.archive.hint":
+    "Tổng của mọi bản ghi đã hoàn tất mà tài khoản bạn thấy — không giới hạn số trang, không lọc theo ngày. Biểu đồ bên dưới là riêng 14 ngày gần đây.",
   "overview.pausedTargets": "Targets tạm dừng",
   "overview.pausedTargets.note": "status = paused",
   "overview.trend.title": "Nhịp lưu trữ theo ngày",
+  "overview.trend.unavailable": "Không tải được thống kê lưu trữ",
   "overview.trend.byTarget": "Dung lượng theo target ({n} bản ghi gần nhất)",
   "overview.broadcastingNow": "Đang phát sóng",
   "overview.activeSessions": "Sessions đang hoạt động",

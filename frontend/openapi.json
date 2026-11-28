@@ -3854,6 +3854,109 @@
         }
       }
     },
+    "/api/v1/overview/storage": {
+      "get": {
+        "tags": [
+          "overview"
+        ],
+        "summary": "Overview Storage",
+        "description": "Return real archive totals and the daily window in one ownership scope.\n\nThe old dashboard derived these numbers in the browser from two different\npaginated arrays (50 newest rows vs up to 1600 chart rows), so the KPI and\nthe chart never agreed and the chart silently truncated past 1600 rows.\nAggregating here makes both panels share the exact same scope as\nGET /api/v1/recordings: same admin/owner visibility, no deleted files and no\nzero-byte ghosts. No LIMIT/OFFSET is applied to the totals.\n\n``tz_offsets_minutes`` is JS ``getTimezoneOffset()`` (UTC - local) evaluated\nat each local midnight, with one extra entry for the day after the window.\nUsing one offset per day keeps day buckets correct across DST changes.\n``tz_offset_minutes`` is the legacy single-offset fallback.",
+        "operationId": "overview_storage_api_v1_overview_storage_get",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 31,
+              "minimum": 1,
+              "default": 14,
+              "title": "Days"
+            }
+          },
+          {
+            "name": "tz_offset_minutes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 840,
+              "minimum": -840,
+              "default": 0,
+              "title": "Tz Offset Minutes"
+            }
+          },
+          {
+            "name": "tz_offsets_minutes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              },
+              "default": [],
+              "title": "Tz Offsets Minutes"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-Auth0-Id-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Auth0-Id-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArchiveStorageOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/proxies": {
       "get": {
         "tags": [
@@ -5877,6 +5980,67 @@
           "proxies"
         ],
         "title": "AddProxyRequest"
+      },
+      "ArchiveDayOut": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "duration": {
+            "type": "integer",
+            "title": "Duration"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "bytes",
+          "count",
+          "duration"
+        ],
+        "title": "ArchiveDayOut",
+        "description": "One local calendar day in the archive rhythm chart."
+      },
+      "ArchiveStorageOut": {
+        "properties": {
+          "storage_bytes": {
+            "type": "integer",
+            "title": "Storage Bytes"
+          },
+          "storage_count": {
+            "type": "integer",
+            "title": "Storage Count"
+          },
+          "storage_duration_seconds": {
+            "type": "integer",
+            "title": "Storage Duration Seconds"
+          },
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/ArchiveDayOut"
+            },
+            "type": "array",
+            "title": "Days"
+          }
+        },
+        "type": "object",
+        "required": [
+          "storage_bytes",
+          "storage_count",
+          "storage_duration_seconds",
+          "days"
+        ],
+        "title": "ArchiveStorageOut",
+        "description": "All-time totals plus the per-day window, from one ownership scope."
       },
       "AuditLogListOut": {
         "properties": {

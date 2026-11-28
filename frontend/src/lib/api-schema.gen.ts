@@ -824,6 +824,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/overview/storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Overview Storage
+         * @description Return real archive totals and the daily window in one ownership scope.
+         *
+         *     The old dashboard derived these numbers in the browser from two different
+         *     paginated arrays (50 newest rows vs up to 1600 chart rows), so the KPI and
+         *     the chart never agreed and the chart silently truncated past 1600 rows.
+         *     Aggregating here makes both panels share the exact same scope as
+         *     GET /api/v1/recordings: same admin/owner visibility, no deleted files and no
+         *     zero-byte ghosts. No LIMIT/OFFSET is applied to the totals.
+         *
+         *     ``tz_offsets_minutes`` is JS ``getTimezoneOffset()`` (UTC - local) evaluated
+         *     at each local midnight, with one extra entry for the day after the window.
+         *     Using one offset per day keeps day buckets correct across DST changes.
+         *     ``tz_offset_minutes`` is the legacy single-offset fallback.
+         */
+        get: operations["overview_storage_api_v1_overview_storage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/proxies": {
         parameters: {
             query?: never;
@@ -1186,6 +1218,34 @@ export interface components {
             region?: string | null;
             /** Tags */
             tags?: string[];
+        };
+        /**
+         * ArchiveDayOut
+         * @description One local calendar day in the archive rhythm chart.
+         */
+        ArchiveDayOut: {
+            /** Key */
+            key: string;
+            /** Bytes */
+            bytes: number;
+            /** Count */
+            count: number;
+            /** Duration */
+            duration: number;
+        };
+        /**
+         * ArchiveStorageOut
+         * @description All-time totals plus the per-day window, from one ownership scope.
+         */
+        ArchiveStorageOut: {
+            /** Storage Bytes */
+            storage_bytes: number;
+            /** Storage Count */
+            storage_count: number;
+            /** Storage Duration Seconds */
+            storage_duration_seconds: number;
+            /** Days */
+            days: components["schemas"]["ArchiveDayOut"][];
         };
         /** AuditLogListOut */
         AuditLogListOut: {
@@ -4202,6 +4262,42 @@ export interface operations {
                     "application/json": {
                         [key: string]: number;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    overview_storage_api_v1_overview_storage_get: {
+        parameters: {
+            query?: {
+                days?: number;
+                tz_offset_minutes?: number;
+                tz_offsets_minutes?: number[];
+            };
+            header?: {
+                authorization?: string | null;
+                "X-Auth0-Id-Token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchiveStorageOut"];
                 };
             };
             /** @description Validation Error */

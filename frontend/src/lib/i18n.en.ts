@@ -11,10 +11,13 @@ export default {
   "overview.recording.note": "of {n} targets · {l} live",
   "overview.recording.hint":
     "Counts SESSIONS with ffmpeg actually writing (status = recording). A live target whose session is still pending/claimed, or that only has the is_live flag, is not counted — hence this is usually lower than 'Live now'.",
-  "overview.archive": "Archive (this page)",
+  "overview.archive": "Total storage",
+  "overview.archive.hint":
+    "All finalized recordings visible to your account — no page limit, no date filter. The chart below covers only the last 14 days.",
   "overview.pausedTargets": "Paused targets",
   "overview.pausedTargets.note": "status = paused",
   "overview.trend.title": "Archive throughput by day",
+  "overview.trend.unavailable": "Archive statistics unavailable",
   "overview.trend.byTarget": "Storage by target ({n} recent recordings)",
   "overview.broadcastingNow": "Broadcasting now",
   "overview.activeSessions": "Active sessions",

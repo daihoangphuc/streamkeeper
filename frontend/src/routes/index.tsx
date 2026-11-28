@@ -7,7 +7,7 @@ import { LoadError } from "@/components/load-error";
 import { RecordingThumb } from "@/components/recording-thumb";
 import { TargetAvatar } from "@/components/target-avatar";
 import { fmtAgo, fmtBytes, fmtDuration, fmtTime } from "@/lib/format";
-import type { RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
+import type { ArchiveStorageOut, RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
 import { api } from "@/lib/api-client";
 import { recordingsRepository, sessionsRepository, targetsRepository } from "@/lib/repositories";
 import { getGlobalQueryClient, qk, useRepoQuery } from "@/lib/queries";
@@ -38,34 +38,27 @@ export const Route = createFileRoute("/")({
   component: Overview,
 });
 
-/** Số bản ghi cho các panel "gần nhất" — giữ nguyên hành vi cũ. */
+/** Số bản ghi cho các panel "gần nhất" — KHÔNG dùng cho KPI lưu trữ. */
 const OVERVIEW_RECORDINGS_LIMIT = 50;
-/** Chart 14 ngày cần TOÀN BỘ bản ghi trong cửa sổ, không phải 50 dòng đầu. */
-const TREND_PAGE_SIZE = 200;
-const TREND_MAX_PAGES = 8; // hard cap 1600 bản ghi — tránh fetch vô hạn trên 1 CPU
 
-async function loadTrendRecordings(): Promise<RecordingOut[]> {
-  // Lấy rộng hơn 14 ngày 2 ngày để không mất bản ghi ở biên do lệch local/UTC;
-  // buildDailyBuckets() tự bỏ các bản ghi ngoài cửa sổ 14 ngày.
-  const dateFrom = new Date(Date.now() - (TREND_DAYS + 2) * 86_400_000).toISOString().slice(0, 10);
-  const out: RecordingOut[] = [];
-  for (let page = 0; page < TREND_MAX_PAGES; page += 1) {
-    const { rows, hasMore } = await recordingsRepository.listPage({
-      limit: TREND_PAGE_SIZE,
-      offset: page * TREND_PAGE_SIZE,
-      date_from: dateFrom,
-    });
-    out.push(...rows);
-    if (!hasMore || rows.length === 0) break;
+/** JS getTimezoneOffset() tại mỗi local midnight: ngày cũ nhất → ngày mai. */
+function viewerDayOffsets(days: number): number[] {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const offsets: number[] = [];
+  for (let i = days - 1; i >= -1; i -= 1) {
+    const d = new Date(today);
+    d.setDate(d.getDate() - i);
+    offsets.push(d.getTimezoneOffset());
   }
-  return out;
+  return offsets;
 }
 
 type OverviewData = {
   targets: TargetOut[];
   sessions: SessionOut[];
   recordings: RecordingOut[];
-  trendRecordings: RecordingOut[];
+  storageStats: ArchiveStorageOut | null;
   liveCount: number;
   recordingCount: number;
   targetByRecording: Map<string, TargetOut>;
@@ -87,8 +80,11 @@ function Overview() {
     const qc = getGlobalQueryClient();
     const cachedTargets = qc?.getQueryData<TargetOut[]>(qk.targets());
 
-    // 3 request song song, tan dung targets cache neu da co san
-    const [targets, recordings, recentSessions, snapshot, trendRecordings] = await Promise.all([
+    // 5 request song song, tan dung targets cache neu da co san.
+    // storageStats là nguồn duy nhất cho cả KPI lưu trữ lẫn biểu đồ 14 ngày:
+    // backend tự SUM/GROUP BY cùng scope nên không cắt trang hay lệch phạm vi.
+    // KPI là tổng mọi lúc; biểu đồ là riêng 14 ngày (nhãn của từng panel nói rõ).
+    const [targets, recordings, recentSessions, snapshot, storageStats] = await Promise.all([
       cachedTargets && cachedTargets.length > 0
         ? Promise.resolve(cachedTargets)
         : targetsRepository.list(),
@@ -100,7 +96,17 @@ function Overview() {
       api
         .get<{ live_count: number; recording_count: number }>("/api/v1/overview/snapshot")
         .then((res) => res.data),
-      loadTrendRecordings(),
+      api
+        .get<ArchiveStorageOut>("/api/v1/overview/storage", {
+          query: {
+            days: TREND_DAYS,
+            // Một offset cho mỗi local midnight, theo thứ tự cũ → mới (+ ngày mai).
+            tz_offsets_minutes: viewerDayOffsets(TREND_DAYS),
+          },
+        })
+        .then((res) => res.data)
+        // Panel thống kê được phép hỏng riêng — không kéo cả Overview xuống.
+        .catch(() => null),
     ]);
 
     // Luu targets vao cache dung key qk.targets() de khi user click sang tab Targets la co ngay lap tuc 0ms
@@ -135,7 +141,7 @@ function Overview() {
       targets,
       sessions,
       recordings,
-      trendRecordings,
+      storageStats,
       targetByRecording,
       liveCount: snapshot.live_count,
       recordingCount: snapshot.recording_count,
@@ -148,14 +154,12 @@ function Overview() {
   const {
     targets,
     recordings,
-    trendRecordings,
+    storageStats,
     targetByRecording,
     liveTargets,
     activeSessions,
     liveCount,
     recordingCount,
-    pageStorage,
-    pageDuration,
     pausedCount,
     sessionByTarget,
     targetById,
@@ -163,7 +167,7 @@ function Overview() {
     const targets = state.data?.targets ?? [];
     const sessions = state.data?.sessions ?? [];
     const recordings = state.data?.recordings ?? [];
-    const trendRecordings = state.data?.trendRecordings ?? recordings;
+    const storageStats = state.data?.storageStats ?? null;
     const targetByRecording = state.data?.targetByRecording ?? new Map<string, TargetOut>();
     const liveTargets = targets.filter((t) => liveOverrides[t.id] ?? t.is_live);
     // activeSessions bao gom ca pending/claimed/recording — dong bo voi backend
@@ -177,8 +181,6 @@ function Overview() {
     const liveCount = state.data?.liveCount ?? liveTargets.length;
     const recordingCount =
       state.data?.recordingCount ?? activeSessions.filter((s) => s.status === "recording").length;
-    const pageStorage = recordings.reduce((sum, r) => sum + (r.file_size_bytes ?? 0), 0);
-    const pageDuration = recordings.reduce((sum, r) => sum + (r.duration_seconds ?? 0), 0);
     const pausedCount = targets.filter((t) => t.status === "paused").length;
     // Ids are unique in the DB, so indexBy() keeps the same result as find().
     const sessionByTarget = indexBy(activeSessions, (s) => s.target_id);
@@ -186,14 +188,12 @@ function Overview() {
     return {
       targets,
       recordings,
-      trendRecordings,
+      storageStats,
       targetByRecording,
       liveTargets,
       activeSessions,
       liveCount,
       recordingCount,
-      pageStorage,
-      pageDuration,
       pausedCount,
       sessionByTarget,
       targetById,
@@ -248,11 +248,18 @@ function Overview() {
           <Kpi
             icon={<HardDrive className="h-4 w-4" />}
             label={tr("overview.archive")}
-            value={state.initialLoading ? "—" : fmtBytes(pageStorage)}
+            value={
+              state.initialLoading || !storageStats ? "—" : fmtBytes(storageStats.storage_bytes)
+            }
             accent="signal"
-            note={tr("overview.archiveNote")
-              .replace("{n}", String(recordings.length))
-              .replace("{d}", fmtDuration(pageDuration))}
+            note={
+              !storageStats
+                ? tr("overview.trend.unavailable")
+                : tr("overview.archiveNote")
+                    .replace("{n}", String(storageStats.storage_count))
+                    .replace("{d}", fmtDuration(storageStats.storage_duration_seconds))
+            }
+            hint={tr("overview.archive.hint")}
           />
           <Kpi
             icon={<Film className="h-4 w-4" />}
@@ -264,9 +271,10 @@ function Overview() {
         </section>
 
         {/* Hàng 2: biểu đồ nhịp lưu trữ theo ngày + phân bổ theo target.
-            Cả hai đều tính tại FE từ danh sách recordings đã tải — không có số đo nào
-            được bịa ra và không cần endpoint mới. grid-cols-1 tường minh: nếu thiếu,
-            cột implicit của grid lấy max-content (nhãn ngày) làm tràn mobile. */}
+            Biểu đồ dùng bucket từ /api/v1/overview/storage (không cắt trang, không
+            lệch phạm vi với KPI). Panel target vẫn là 50 bản ghi gần nhất — tiêu đề
+            nói rõ "gần nhất". grid-cols-1 tường minh: nếu thiếu, cột implicit của
+            grid lấy max-content (nhãn ngày) làm tràn mobile. */}
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <section className="panel lg:col-span-2">
             <PanelHeader
@@ -277,8 +285,12 @@ function Overview() {
             <div className="p-5">
               {state.initialLoading ? (
                 <div className="h-56 animate-pulse rounded bg-surface-2" />
+              ) : !storageStats ? (
+                <div className="py-12 text-center text-xs text-muted-foreground">
+                  {tr("overview.trend.unavailable")}
+                </div>
               ) : (
-                <ArchiveTrend recordings={trendRecordings} />
+                <ArchiveTrend days={storageStats.days} />
               )}
             </div>
           </section>
@@ -528,8 +540,8 @@ function Overview() {
 /* ------------------------------------------------------------------ *
  * Biểu đồ "Nhịp lưu trữ theo ngày"
  *
- * Dữ liệu hoàn toàn lấy từ GET /api/v1/recordings (created_at,
- * file_size_bytes, duration_seconds) — không có endpoint thống kê nào nên
- * mọi con số được tính lại ở FE. Cột = dung lượng/ngày, đường gấp khúc =
+ * Dữ liệu lấy từ GET /api/v1/overview/storage — backend SUM/GROUP BY trên
+ * cùng scope với danh sách recordings, không bị cắt ở 1600 bản ghi.
+ * KPI = tổng mọi lúc; biểu đồ = 14 ngày gần đây. Cột = dung lượng/ngày, đường gấp khúc =
  * số bản ghi/ngày (trục phụ), vẽ bằng SVG thuần để không thêm dependency.
  * ------------------------------------------------------------------ */

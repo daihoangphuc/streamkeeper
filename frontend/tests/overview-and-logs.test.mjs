@@ -10,74 +10,66 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
 
 // ---------------------------------------------------------------------------
-// 1) buildDailyBuckets must keep EVERY day in the 14-day window when given all
-//    records (the old bug was a 50-row fetch truncation, not this function).
+// 1) The chart only decorates buckets built by the backend. It must preserve
+//    every key/size/count/duration it receives (no client-side filtering).
 // ---------------------------------------------------------------------------
 const trendSrc = fs.readFileSync(
   path.resolve(root, "src/components/overview/archive-trend.tsx"),
   "utf8",
 );
-const from = trendSrc.indexOf("function dayKey");
+const from = trendSrc.indexOf("export function buildDayBuckets");
 const to = trendSrc.indexOf("export function TrendLegend");
-assert.ok(from >= 0 && to > from, "archive-trend.tsx must expose dayKey/buildDailyBuckets");
+assert.ok(from >= 0 && to > from, "archive-trend.tsx must expose buildDayBuckets");
 const slice = trendSrc.slice(from, to).replace(/^export /gm, "");
-const js = ts.transpileModule(slice + "\nglobalThis.__probe = { buildDailyBuckets, dayKey };", {
+const js = ts.transpileModule(slice + "\nglobalThis.__probe = { buildDayBuckets };", {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const probeFile = path.resolve(here, "../src/components/overview/__trend_probe.mjs");
 fs.writeFileSync(probeFile, js);
 
 try {
-  const { buildDailyBuckets } =
-    (await import(pathToFileURL(probeFile).href)).default ?? globalThis.__probe;
-  const fn = globalThis.__probe.buildDailyBuckets ?? buildDailyBuckets;
-
-  const now = new Date();
-  now.setHours(12, 0, 0, 0);
-  const rows = [];
-  for (let i = 0; i < 14; i += 1) {
-    const d = new Date(now);
-    d.setDate(d.getDate() - i);
-    rows.push({
-      created_at: d.toISOString(),
-      file_size_bytes: 1000 + i,
-      duration_seconds: 60,
-    });
-  }
-  // Một bản ghi cũ hơn cửa sổ phải bị bỏ, không làm lệch 14 ngày.
-  const old = new Date(now);
-  old.setDate(old.getDate() - 30);
-  rows.push({ created_at: old.toISOString(), file_size_bytes: 99999, duration_seconds: 1 });
-
-  const days = fn(rows, 14);
-  assert.equal(days.length, 14, "14 buckets");
-  assert.equal(days.filter((d) => d.count > 0).length, 14, "every day has a bar");
-  assert.equal(
-    days.reduce((s, d) => s + d.count, 0),
-    14,
-    "old record excluded",
+  await import(pathToFileURL(probeFile).href);
+  const { buildDayBuckets } = globalThis.__probe;
+  const raw = [
+    { key: "2026-11-28", bytes: 300, count: 2, duration: 180 },
+    { key: "2026-11-27", bytes: 100, count: 1, duration: 60 },
+  ];
+  const days = buildDayBuckets(raw);
+  assert.equal(days.length, 2, "no bucket is dropped or invented by the FE");
+  assert.deepEqual(
+    days.map((d) => [d.key, d.bytes, d.count, d.duration]),
+    [
+      ["2026-11-28", 300, 2, 180],
+      ["2026-11-27", 100, 1, 60],
+    ],
+    "backend numbers pass through untouched",
   );
+  assert.match(days[0].label, /^28\/11$/, "local label is derived from the key");
 } finally {
   fs.rmSync(probeFile, { force: true });
   delete globalThis.__probe;
 }
 
 // ---------------------------------------------------------------------------
-// 2) Overview must load ALL 14-day rows (paginated listPage + date_from) and
-//    feed THAT array to ArchiveTrend — not the 50-row "recent" page.
+// 2) Overview must use /api/v1/overview/storage for BOTH the storage KPI and
+//    the chart. No client-side paginated loader / 1600-row cap may remain.
 // ---------------------------------------------------------------------------
 const indexSrc = fs.readFileSync(path.resolve(root, "src/routes/index.tsx"), "utf8");
-assert.match(indexSrc, /async function loadTrendRecordings/, "trend loader exists");
+assert.doesNotMatch(indexSrc, /loadTrendRecordings/, "no client-side trend loader");
+assert.doesNotMatch(indexSrc, /TREND_MAX_PAGES|TREND_PAGE_SIZE/, "no silent row cap");
 assert.match(
   indexSrc,
-  /recordingsRepository\.listPage\(\{/,
-  "trend loader uses paginated listPage",
+  /\.get<ArchiveStorageOut>\("\/api\/v1\/overview\/storage"/,
+  "storage aggregate endpoint is used",
 );
-assert.match(indexSrc, /date_from:/, "trend loader bounds by date_from");
+assert.match(indexSrc, /tz_offsets_minutes:/, "per-day viewer offsets are sent");
+assert.match(indexSrc, /viewerDayOffsets/, "offsets are computed per local midnight");
+assert.match(indexSrc, /\.catch\(\(\) => null\)/, "storage panel failure is isolated");
+assert.match(indexSrc, /storageStats\.storage_bytes/, "KPI reads the real all-time total");
 assert.match(
   indexSrc,
-  /<ArchiveTrend recordings=\{trendRecordings\}/,
-  "chart receives the full 14-day array",
+  /<ArchiveTrend days=\{storageStats\.days\}/,
+  "chart and KPI share one source",
 );
 assert.match(
   indexSrc,
@@ -140,6 +132,37 @@ try {
 } finally {
   fs.rmSync(logProbeFile, { force: true });
   delete globalThis.__logProbe;
+}
+
+// ---------------------------------------------------------------------------
+// 5) Query arrays must repeat the key so FastAPI receives one offset per day.
+// ---------------------------------------------------------------------------
+const clientSrc = fs.readFileSync(path.resolve(root, "src/lib/api-client.ts"), "utf8");
+const urlFrom = clientSrc.indexOf("function buildUrl");
+const urlTo = clientSrc.indexOf("export function apiUrl");
+assert.ok(urlFrom >= 0 && urlTo > urlFrom, "api-client.ts must expose buildUrl");
+const urlSlice = clientSrc.slice(urlFrom, urlTo).replace(/^export /gm, "");
+const urlJs = ts.transpileModule(
+  `const getApiBaseUrl = () => "http://api";\n${urlSlice}\nglobalThis.__urlProbe = { buildUrl };`,
+  { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } },
+).outputText;
+const urlProbeFile = path.resolve(here, "../src/lib/__url_probe.mjs");
+fs.writeFileSync(urlProbeFile, urlJs);
+try {
+  await import(pathToFileURL(urlProbeFile).href);
+  const { buildUrl } = globalThis.__urlProbe;
+  const url = buildUrl("/api/v1/overview/storage", {
+    days: 2,
+    tz_offsets_minutes: [0, -60, -60],
+  });
+  assert.equal(
+    url,
+    "http://api/api/v1/overview/storage?days=2&tz_offsets_minutes=0&tz_offsets_minutes=-60&tz_offsets_minutes=-60",
+    "array params are repeated, not stringified as one value",
+  );
+} finally {
+  fs.rmSync(urlProbeFile, { force: true });
+  delete globalThis.__urlProbe;
 }
 
 console.log("overview chart + system log filter regressions: OK");

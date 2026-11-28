@@ -81,8 +81,8 @@ const unauthorizedHandler: UnauthorizedHandler = defaultUnauthorizedHandler;
 
 export type ApiRequestOptions = {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-  /** Query params; undefined/null entries are dropped. */
-  query?: Record<string, string | number | boolean | null | undefined>;
+  /** Query params; undefined/null entries are dropped, arrays repeat the key. */
+  query?: Record<string, string | number | boolean | null | undefined | Array<string | number>>;
   /** JSON body; serialized with `Content-Type: application/json`. */
   body?: unknown;
   /** How to read the response. `auto` follows the Content-Type header. */
@@ -115,7 +115,11 @@ function buildUrl(path: string, query?: ApiRequestOptions["query"]): string {
   const params = new URLSearchParams();
   for (const [k, v] of Object.entries(query)) {
     if (v === undefined || v === null) continue;
-    params.append(k, String(v));
+    if (Array.isArray(v)) {
+      for (const item of v) params.append(k, String(item));
+    } else {
+      params.append(k, String(v));
+    }
   }
   const qs = params.toString();
   return qs ? `${url}?${qs}` : url;
