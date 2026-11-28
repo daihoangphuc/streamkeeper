@@ -1,0 +1,11 @@
+# Historical audits/migrations (superseded by active docs)
+docs/archive/
+
+# Static font licenses, robots, and icon SVGs
+frontend/public/fonts/
+frontend/public/robots.txt
+frontend/public/*.svg
+
+# Auto-generated schema/route bindings
+frontend/src/lib/api-schema.gen.ts
+frontend/src/routeTree.gen.ts
