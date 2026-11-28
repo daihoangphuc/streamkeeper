@@ -155,11 +155,13 @@ jobs:
       - name: Cargo test (gateway)
         run: cargo test --manifest-path gateway/Cargo.toml --locked
 
-      - name: RustSec vulnerability audit (gateway)
-        uses: rustsec/audit-check@v2
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@v2
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          cargo-lock: gateway/Cargo.lock
+          tool: cargo-audit
+
+      - name: RustSec vulnerability audit (gateway)
+        run: cargo audit --file gateway/Cargo.lock
 
   # ────────────────────────────────────────────────────────────────
   # BUILD — production frontend + Pingora gateway build runs in frontend.Dockerfile;
