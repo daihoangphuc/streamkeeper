@@ -71,7 +71,7 @@ const vi = {
   "overview.subtitle": "Tín hiệu live, phiên đang ghi và nhịp lưu trữ trong một màn hình.",
   "overview.addTarget": "Thêm target",
   "overview.liveNow": "Live bây giờ",
-  "overview.liveNow.note": "{n} targets đang live",
+  "overview.liveNow.note": "trên {n} targets",
   "overview.liveNow.hint":
     "Đếm số TARGET đang live: gồm target có phiên pending/claimed/recording HOẶC target được đánh dấu is_live. Không phải số phiên ghi — nên con số này có thể lớn hơn 'Đang ghi'.",
   "overview.recording": "Đang ghi",

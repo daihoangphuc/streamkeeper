@@ -4,7 +4,7 @@ export default {
   "overview.subtitle": "Live signal, active recordings, and archive throughput at a glance.",
   "overview.addTarget": "Add target",
   "overview.liveNow": "Live now",
-  "overview.liveNow.note": "{n} targets are live",
+  "overview.liveNow.note": "of {n} targets",
   "overview.liveNow.hint":
     "Counts TARGETS that are live: either a pending/claimed/recording session OR the is_live flag. Not the number of active captures, so it can exceed 'Recording'.",
   "overview.recording": "Recording",
