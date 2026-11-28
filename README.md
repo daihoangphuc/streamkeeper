@@ -1,217 +1,255 @@
-# StreamKeeper
+<div align="center">
 
-Multi-platform live-stream auto-recorder (TikTok-first) with a real-time React dashboard.
-Detects when a target goes live, records the stream, post-processes the file, and stores it
-to a Telegram bot (chunked, deduplicated) or local disk. English/Vietnamese UI.
+  <img src="frontend/public/logo-icon.svg" alt="StreamKeeper" width="96" />
 
-## Architecture
+  # StreamKeeper
 
+  **Never miss a broadcast.**
+
+  Multi-platform live-stream auto-recorder (TikTok-first) với dashboard realtime.
+  Tự động phát hiện target going live, ghi hình, xử lý file và lưu trữ lên
+  Telegram (chunked, deduplicated) hoặc đĩa local. Giao diện **English / Việt Nam**.
+
+  [![CI / Deploy](https://github.com/daihoangphuc/streamkeeper/actions/workflows/deploy.yml/badge.svg)](https://github.com/daihoangphuc/streamkeeper/actions/workflows/deploy.yml)
+  [![Stars](https://img.shields.io/github/stars/daihoangphuc/streamkeeper?style=social)](https://github.com/daihoangphuc/streamkeeper/stargazers)
+  ![Python](https://img.shields.io/badge/Python-3.13%2B-3776AB?logo=python&logoColor=white)
+  ![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009485?logo=fastapi&logoColor=white)
+  ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white)
+  ![Rust](https://img.shields.io/badge/Rust-Pingora-DEA584?logo=rust&logoColor=white)
+  ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
+  ![i18n](https://img.shields.io/badge/i18n-EN%20%2F%20VI-blueviolet)
+
+  <p>
+    <a href="#-quick-start">🚀 Quick Start</a> ·
+    <a href="#-architecture">🏗️ Architecture</a> ·
+    <a href="#-deployment--vps">🚢 Deployment</a> ·
+    <a href="#-documentation">📚 Docs</a>
+  </p>
+
+</div>
+
+---
+
+## ✨ Features
+
+| | Tính năng | Mô tả |
+| :---: | :--- | :--- |
+| 🎯 | **TikTok-first, dễ mở rộng** | Mỗi nền tảng là một adapter module + một dòng trong bảng `platforms` — thêm platform không đụng vào phần còn lại. |
+| 🔴 | **Phát hiện live & tự ghi hình** | Poller kiểm tra định kỳ, unified worker claim session, spawn và giám sát FFmpeg. Tự phục hồi session mồ côi sau restart. |
+| 🎞️ | **Post-processing pipeline** | HLS/FLV → finalize metadata, retention, backup, alerting và reconciliation — tất cả trong một tiến trình async. |
+| ☁️ | **Telegram cold storage** | Upload theo chunk, deduplicated, kèm local Bot API server cho file lớn. Playback qua HMAC + cache `Range` 206. |
+| 📊 | **Dashboard realtime** | React 19 + TanStack Router/Query + Tailwind v4, SSE logs, chart overview. Trang **System** cho owner/admin: CPU/RAM/disk/DB/heartbeat, settings (secret bị mask), errors và live log stream. |
+| 🔐 | **Dual-Auth** | Auth0 OIDC (RS256 JWKS) song song API key `sk_...` (SHA-256), phân quyền `owner` / `admin`. Log stream dùng HMAC ticket ngắn hạn — không lộ raw key trên URL. |
+| 🪶 | **Edge gateway siêu nhẹ** | Rust + Cloudflare Pingora, chạy non-root (UID 10001), phục vụ SPA nén sẵn, verify HMAC in-process, enforce rate/upload limit, proxy `/api` và SSE không buffer. Tối ưu cho **VPS 1 GB RAM**. |
+| 🌐 | **Song ngữ EN/VI** | Chọn theo `?lang=en` / `?lang=vi`, header `Accept-Language` hoặc biến `DEFAULT_LANGUAGE`. |
+
+### How it works
+
+1. **Detect** — poller gọi `check_live` qua adapter của từng nền tảng.
+2. **Record** — worker claim session, FFmpeg kéo stream FLV/HLS về volume `scratch`.
+3. **Post-process** — finalize, cập nhật DB, áp retention/backup.
+4. **Store** — file được upload chunked lên Telegram (hoặc đĩa local tuỳ cấu hình).
+5. **Playback** — gateway xác thực chữ ký HMAC và stream trực tiếp từ cache `tg_cache`.
+
+---
+
+## 🏗️ Architecture
+
+```mermaid
+flowchart LR
+    Client["Dashboard / API client"] -->|"REST + Auth0 / API key + SSE"| Gateway["Pingora Edge Gateway (Rust) + SPA"]
+    Gateway --> API["API (FastAPI)"]
+    API --> DB[("SQLite WAL")]
+    Poller["Live poller"] -->|"check_live"| Platform["Platform webcast API"]
+    Poller --> DB
+    DB -->|"session claim"| Worker["Unified worker"]
+    Worker -->|"spawn + supervise"| FF["FFmpeg"]
+    FF -->|"pull FLV / HLS"| Platform
+    Worker -->|"HLS segments"| Scratch[("scratch volume")]
+    Worker -->|"chunked upload"| TG["Telegram archive"]
+    Gateway -->|"HMAC verify + cache hit"| Cache[("tg_cache volume")]
+    TG -->|"cache miss"| API
+    Worker --> DB
 ```
+
+```text
 streamkeeper/
 ├── backend/     # FastAPI API + unified worker + 8-module standalone edge_worker (Python 3.13)
-├── frontend/    # React 19 + Vite SPA dashboard (TanStack Router/Query, 0-cycle DAG)
+├── frontend/    # React 19 + Vite SPA (TanStack Router/Query, clean DAG 0-cycle)
 ├── gateway/     # Cloudflare Pingora HTTP-only edge gateway (Rust)
 ├── docker/      # SQLite Compose stack, Dockerfiles
 ├── docs/        # RUNBOOK, DEPLOY_CHECKLIST & archive/ (historical audits)
-└── scripts/     # Ops scripts (healthcheck.sh, measure.sh, loadtest.sh, setup_vps_swap.sh, check_tg.py, rehearse_rollback.py)
+└── scripts/     # Ops scripts (healthcheck, measure, loadtest, swap, check_tg, rollback)
 ```
 
-- **backend/** — stateless REST API, live poller, recorder workers, and background
-  post-processing. See [`backend/README.md`](backend/README.md).
-- **frontend/** — single-page dashboard that talks to the API same-origin via a Bearer
-  API key (served by the Pingora gateway in production, Vite dev server locally).
-- **gateway/** — ultra-lean Cloudflare Pingora HTTP gateway (service `caddy` in compose)
-  that serves precompressed SPA assets, verifies media HMAC signatures in-process
-  and streams cached bytes (`Range` 206) straight off disk, enforces edge rate/upload
-  limits, and reverse-proxies `/api` and SSE without buffering.
-- **docker/** — multi-stage images for backend and gateway+SPA plus SQLite compose stack.
-- **scripts/** — operational utility scripts for VPS health check and performance measurement.
+- **`backend/`** — REST API stateless, live poller, recorder workers, post-processing. Xem [`backend/README.md`](backend/README.md).
+- **`frontend/`** — SPA giao tiếp same-origin qua Bearer API key (Pingora gateway ở production, Vite dev server ở local).
+- **`gateway/`** — service `caddy` trong Compose: SPA nén sẵn, HMAC media in-process, `Range` 206 từ disk, edge rate/upload limit, reverse-proxy `/api` + SSE.
+- **`docker/`** — multi-stage images cho backend và gateway+SPA, kèm SQLite compose stack.
+- **`scripts/`** — tiện ích vận hành VPS và đo hiệu năng.
 
-## Run the whole stack (one command)
+---
 
-> **Máy local (Docker Desktop) — không dùng cho VPS.**
-> Lệnh trên VPS phải truyền cả hai file compose, xem mục "Vận hành trên VPS" bên dưới.
+## 🚀 Quick Start
 
-Requires Docker Desktop.
+> [!WARNING]
+> Các lệnh dưới đây dành cho **máy local (Docker Desktop)**. Trên VPS phải truyền **cả hai** file compose — xem mục [Deployment](#-deployment--vps).
 
-Create `docker/.env` first — the SQLite stack refuses to start without these:
-```
+**Yêu cầu:** Docker Desktop. Tạo `docker/.env` trước — stack SQLite sẽ không khởi động nếu thiếu:
+
+```dotenv
 SECRET_KEY=<random-string>
 TELEGRAM_BOT_TOKEN=<from @BotFather>
 TELEGRAM_CHAT_ID=<your chat or channel id>
 ```
-Recordings are uploaded to Telegram, not stored on local disk. The SQLite
-stack hardcodes `STORAGE_BACKEND=telegram`.
+
+> [!NOTE]
+> Recordings được upload lên Telegram, không lưu trên đĩa local. Stack SQLite hardcode `STORAGE_BACKEND=telegram`.
 
 ```bash
 docker compose -f docker/docker-compose.sqlite.yml up --build -d
 ```
 
-This builds the backend + frontend/Pingora Gateway images and starts the API, the unified worker,
-the local Bot API server, and the Rust Pingora gateway (service name `caddy`, non-root UID 10001). The SQLite database file is created automatically by the `sqlite-bootstrap` service.
+Lệnh này build backend + frontend/Pingora gateway, rồi khởi động API, unified worker, local Bot API server và Pingora gateway (service `caddy`, non-root UID 10001). File SQLite được tạo tự động bởi `sqlite-bootstrap`.
 
-Open the dashboard at **http://localhost:8080**.
+Mở dashboard tại **http://localhost:8080**.
 
-Admins (owner/admin) also have a **System** page at `/system`: live server
-status (CPU/RAM/disk/DB/worker heartbeat), an allowlisted settings view with secrets masked as
-`******`, recent runtime errors/alerts (`/api/v1/system/errors`), and a real-time SSE log stream of the API process. The log stream uses
-a short-lived HMAC ticket (never a raw API key in the URL); worker logs remain
-available via `docker logs worker`.
-
-Create your first user + API key (one time):
+Tạo user + API key lần đầu (chỉ một lần):
 
 ```bash
 docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.prod.yml exec api python -m apps.bootstrap create-user you@example.com
 ```
 
-Useful commands:
+Thêm target đầu tiên:
 
 ```bash
-docker compose -f docker/docker-compose.sqlite.yml logs -f            # tail logs
-docker compose -f docker/docker-compose.sqlite.yml logs -f worker     # worker only
-docker compose -f docker/docker-compose.sqlite.yml down               # stop everything
-docker compose -f docker/docker-compose.sqlite.yml up -d --build api  # rebuild API only
+curl -X POST localhost:8080/api/v1/targets \
+  -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" \
+  -d '{"platform":"tiktok","username":"someone"}'
 ```
 
-## Local development (without Docker)
+**System page** (`/system`, owner/admin): trạng thái server realtime (CPU/RAM/disk/DB/worker heartbeat), settings allowlisted với secret bị mask thành `******`, lỗi/cảnh báo gần đây (`/api/v1/system/errors`) và SSE log stream của tiến trình API. Worker logs xem qua `docker logs worker`.
 
-### 1. Cấu hình biến môi trường (Environment Variables)
+**Lệnh hữu ích:**
 
-Sao chép file cấu hình mẫu ở cả hai thư mục:
+```bash
+docker compose -f docker/docker-compose.sqlite.yml logs -f                 # tail tất cả log
+docker compose -f docker/docker-compose.sqlite.yml logs -f worker          # chỉ worker
+docker compose -f docker/docker-compose.sqlite.yml down                   # dừng mọi thứ
+docker compose -f docker/docker-compose.sqlite.yml up -d --build api      # rebuild riêng API
+```
+
+---
+
+## 💻 Local Development (không dùng Docker)
+
+### 1. Environment variables
 
 ```bash
 cp backend/.env.example backend/.env
 cp frontend/.env.example frontend/.env
 ```
 
-### 2. Thiết lập Backend
-
-Yêu cầu Python 3.13+. Chạy các lệnh sau để tạo môi trường ảo, cài đặt thư viện, khởi tạo cơ sở dữ liệu phát triển local và chạy server:
+### 2. Backend (Python 3.13+)
 
 ```bash
 cd backend
 
-# Tạo và kích hoạt môi trường ảo Python
 python -m venv .venv
-# Trên Windows (PowerShell):
+# Windows (PowerShell):
 .\.venv\Scripts\Activate.ps1
-# Trên Linux/macOS:
+# Linux/macOS:
 # source .venv/bin/activate
 
-# Cài đặt các thư viện (phát triển)
 pip install -e '.[dev]'
 
-# Thiết lập các biến môi trường cho database SQLite local:
-# Trên Windows (PowerShell):
+# Windows (PowerShell):
 $env:ENV = "development"
 $env:SECRET_KEY = "nhap-mot-key-ngau-nhien-bat-ky-vao-day"
 $env:DATABASE_URL = "sqlite+aiosqlite:///./streamkeeper.db"
 $env:STORAGE_BACKEND = "local"
 $env:REDIS_URL = ""
-
-# Trên Linux/macOS (Bash):
+# Linux/macOS (Bash):
 # export ENV="development"
 # export SECRET_KEY="nhap-mot-key-ngau-nhien-bat-ky-vao-day"
 # export DATABASE_URL="sqlite+aiosqlite:///./streamkeeper.db"
 # export STORAGE_BACKEND="local"
 # export REDIS_URL=""
 
-# Khởi tạo cơ sở dữ liệu SQLite
 python -m apps.bootstrap init-sqlite
-
-# Tạo tài khoản người dùng đầu tiên (lưu lại API Key được in ra để đăng nhập)
-python -m apps.bootstrap create-user admin@example.com
-
-# Khởi chạy server FastAPI
+python -m apps.bootstrap create-user admin@example.com   # lưu API Key được in ra
 uvicorn apps.api.main:app --reload --port 9000
 ```
 
-### 3. Thiết lập Frontend
-
-Cài đặt thư viện Node, tạo API Client từ đặc tả openapi, sinh TanStack Routes và chạy server phát triển:
+### 3. Frontend
 
 ```bash
 cd frontend
-
-# Cài đặt các npm packages
 npm install
-
-# Sinh mã nguồn API client dựa trên đặc tả openapi.json (Quan trọng)
-npm run generate:api
-
-# Sinh cấu trúc routes (Quan trọng)
-npm run routes:gen
-
-# Kiểm tra kiểu dữ liệu TypeScript (Tùy chọn)
-npm run typecheck
-
-# Khởi chạy development server (Vite)
+npm run generate:api   # sinh API client từ openapi.json  (bắt buộc)
+npm run routes:gen     # sinh cấu trúc TanStack Router   (bắt buộc)
+npm run typecheck      # tuỳ chọn
 npm run dev
 ```
 
-*Lưu ý: Mặc định Vite dev server cấu hình proxy chuyển tiếp `/api` đến backend tại `http://localhost:9000` (được định nghĩa trong `vite.config.ts`).*
+> [!TIP]
+> Vite dev server mặc định proxy `/api` tới backend `http://localhost:9000` (cấu hình trong `vite.config.ts`).
 
-## CI/CD & Deploy (Production VPS)
+---
 
-StreamKeeper sử dụng GitHub Actions kết hợp GitHub Container Registry (GHCR) và SSH để tự động hóa deploy sản xuất theo tiêu chí **siêu nhẹ cho VPS 1GB RAM**.
+## 🚢 Deployment / VPS
 
-### Kiến trúc & Nguyên lý hoạt động
+StreamKeeper dùng **GitHub Actions + GHCR + SSH/SCP** để deploy production, tối ưu cho **VPS 1 GB RAM**.
 
-1. **Build ở CI (GitHub Actions)**: Mỗi khi push lên nhánh `main` (hoặc trigger thủ công qua `workflow_dispatch`), GitHub Actions chạy quality gate (`backend_quality`, `frontend_quality`, `gateway_quality`) và build 2 image Docker:
-   - `streamkeeper-backend` (dùng chung cho `api`, `worker`, `sqlite-bootstrap`)
-   - `streamkeeper-caddy` (gồm frontend static SPA nén sẵn + Cloudflare Pingora HTTP gateway bằng Rust)
-   Image được gắn tag `:latest` và `:<sha>`, sau đó push lên GHCR.
-2. **Deploy ở VPS (SCP + SSH)**: Workflow tự động copy 2 file compose (`docker/docker-compose.sqlite.yml` và `docker/docker-compose.sqlite.prod.yml`) lên VPS bằng `appleboy/scp-action` (không cần `git clone` toàn bộ repo trên VPS). Sau đó VPS kéo (pull) image pre-built từ GHCR và khởi chạy bằng Docker Compose overlay.
-3. **Không tốn tài nguyên VPS**: VPS **KHÔNG** cần repository code, **KHÔNG** chạy bất kỳ câu lệnh `docker build` hay biên dịch mã nguồn nào, giúp tiết kiệm 100% CPU và RAM khi deploy.
-4. **An toàn dữ liệu**: Deploy không xóa hoặc ghi đè nội dung trong `sqlite_data`, `tg_bot_api_data`, `tg_cache`, `scratch` hoặc `./media`. Trước khi migrate, bootstrap chỉ cập nhật owner metadata của `sqlite_data`, `scratch` và `tg_cache` để API/worker chạy bằng UID 10001 có thể ghi dữ liệu.
+### Pipeline
 
-### Danh sách GitHub Secrets cần thiết
+1. **Build ở CI** — trên push tới `main` (hoặc `workflow_dispatch`), chạy quality gate (`backend_quality`, `frontend_quality`, `gateway_quality`) rồi build 2 image:
+   - `streamkeeper-backend` — dùng chung cho `api`, `worker`, `sqlite-bootstrap`.
+   - `streamkeeper-caddy` — SPA tĩnh nén sẵn + Pingora gateway Rust.
 
-Cấu hình các Secrets sau tại **Settings > Secrets and variables > Actions** trong Repository trên GitHub:
+   Image được tag `:latest` và `:<sha>`, push lên GHCR.
+2. **Deploy ở VPS** — workflow copy 2 file compose bằng `appleboy/scp-action` (không cần `git clone`), VPS pull image pre-built rồi chạy overlay Compose.
+3. **Không tốn tài nguyên VPS** — VPS **KHÔNG** build/biên dịch gì, tiết kiệm 100% CPU & RAM lúc deploy.
+4. **An toàn dữ liệu** — không xoá/ghi đè `sqlite_data`, `tg_bot_api_data`, `tg_cache`, `scratch`, `./media`; bootstrap chỉ cập nhật owner metadata để UID 10001 ghi được.
 
-| Tên Secret | Mô tả |
+### GitHub Secrets
+
+Cấu hình tại **Settings → Secrets and variables → Actions**:
+
+| Secret | Mô tả |
 | :--- | :--- |
-| `VPS_HOST` | Địa chỉ IP hoặc Domain của VPS |
-| `VPS_USER` | Username đăng nhập SSH (ví dụ: `root` hoặc `ubuntu`) |
-| `VPS_KEY` | SSH Private Key dùng để truy cập VPS |
-| `ENV_DOCKER` | Nội dung file `docker/.env`. **Bắt buộc chứa**: `SECRET_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`. Tùy chọn: `RETENTION_DAYS`, `IMAGE_REPO`, `IMAGE_TAG`. Bộ SQLite đã ghi cứng `STORAGE_BACKEND=telegram` nên không cần khai báo lại. |
-| `ENV_BACKEND` | Nội dung file `backend/.env` (nếu có) |
-| `ENV_FRONTEND` | Nội dung file `frontend/.env` (nếu có) |
+| `VPS_HOST` | IP hoặc domain của VPS |
+| `VPS_USER` | User SSH (vd. `root` / `ubuntu`) |
+| `VPS_KEY` | SSH private key |
+| `ENV_DOCKER` | Nội dung `docker/.env` — **bắt buộc** `SECRET_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`. Tuỳ chọn: `RETENTION_DAYS`, `IMAGE_REPO`, `IMAGE_TAG`. Không cần khai báo `STORAGE_BACKEND`. |
+| `ENV_BACKEND` | Nội dung `backend/.env` (nếu có) |
+| `ENV_FRONTEND` | Nội dung `frontend/.env` (nếu có) |
 
-*Lưu ý: Authentication GHCR tự động sử dụng `GITHUB_TOKEN` do GitHub cấp sẵn, không cần tạo secret cá nhân.*
+> [!NOTE]
+> GHCR auth dùng sẵn `GITHUB_TOKEN` do GitHub cấp — không cần tạo secret riêng.
 
-### Khởi tạo User & API Key lần đầu trên VPS
-
-Sau khi deploy thành công lần đầu tiên, SSH vào VPS và chạy lệnh sau để tạo tài khoản quản trị:
+### First admin trên VPS
 
 ```bash
 cd ~/streamkeeper
-docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.prod.yml exec api python -m apps.bootstrap create-user admin@example.com
+docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.prod.yml \
+  exec api python -m apps.bootstrap create-user admin@example.com
 ```
 
-Lệnh này sẽ in ra API Key dùng để đăng nhập trên Dashboard web.
+### Rollback
 
-### Quy trình Rollback phiên bản cũ
+Mỗi build trên GHCR có tag cố định theo commit SHA (`:${{ github.sha }}`). Pipeline tự backup SQLite sau khi dừng writer và tự khôi phục DB + tag cũ nếu smoke test thất bại.
 
-Mỗi bản build trên GHCR được gắn tag cố định theo Commit SHA (`:${{ github.sha }}`). Pipeline cũng tự động backup SQLite sau khi dừng writer và tự động khôi phục DB + tag cũ nếu smoke test thất bại.
+Rollback thủ công: **Actions** → **Build & Deploy to VPS** → **Run workflow** → chọn `environment` (`production` / `staging`) và điền commit SHA vào `rollback_tag`. Chi tiết xem [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
 
-Khi cần rollback thủ công:
-1. Vào tab **Actions** trên GitHub Repository.
-2. Chọn workflow **Build & Deploy to VPS**.
-3. Nhấn **Run workflow** -> Chọn `environment` (`production` hoặc `staging`) và nhập commit SHA mong muốn vào `rollback_tag`.
-4. Chi tiết xử lý sự cố và restore thủ công xem tại [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
+### Port & domain
 
-### Cấu hình Port & Tên miền công khai
-
-Mặc định, Pingora Gateway (service `caddy`) publish cổng nội bộ `127.0.0.1:8080:80` (hoặc `127.0.0.1:8088:80` trên staging) để nhận lưu lượng sau Cloudflare Tunnel hoặc Nginx/TLS terminator trên VPS. Không mở port nội bộ `8081` (`telegram-bot-api`) ra host.
-
-Nếu muốn thay đổi ánh xạ cổng công khai, override phần `ports` của `caddy` trong `docker/docker-compose.sqlite.prod.yml`. TLS công khai được terminate ở tầng edge (Cloudflare / reverse proxy phía trước) truyền qua Pingora HTTP-only gateway.
+Mặc định Pingora gateway (`caddy`) publish `127.0.0.1:8080:80` (hoặc `127.0.0.1:8088:80` trên staging) phía sau Cloudflare Tunnel hoặc Nginx/TLS terminator. **Không mở port `8081`** (`telegram-bot-api`) ra host. TLS được terminate ở edge, gateway chỉ nhận HTTP. Override mục `ports` trong `docker/docker-compose.sqlite.prod.yml` nếu cần đổi ánh xạ.
 
 ### Vận hành trên VPS
 
-Mọi lệnh trên VPS phải truyền CẢ HAI file compose, vì file prod ghi đè
-tên project thành `streamkeeper`. Nếu chỉ truyền một file, Docker Compose
-sẽ tìm project `streamkeeper-sqlite` và báo `service "api" is not running`.
+> [!IMPORTANT]
+> Luôn truyền **cả hai** file compose: file prod đổi tên project thành `streamkeeper`. Nếu chỉ truyền một file, Docker Compose sẽ tìm project `streamkeeper-sqlite` và báo `service "api" is not running`.
 
 ```bash
 cd ~/streamkeeper
@@ -222,48 +260,29 @@ $COMPOSE exec api python -m apps.bootstrap create-user you@example.com
 $COMPOSE restart api worker                              # khởi động lại
 ```
 
-Biến `COMPOSE` chỉ tồn tại trong phiên SSH hiện tại; mở phiên mới phải
-khai báo lại.
+Biến `COMPOSE` chỉ tồn tại trong phiên SSH hiện tại — mở phiên mới phải khai báo lại.
 
-Kiểm tra sức khỏe hệ thống (one-shot sanity check):
-
-```bash
-bash scripts/healthcheck.sh
-```
-
-Đo ngưỡng chịu tải (tạo tải thật, tăng dần concurrency, đo p50/p95/p99):
+**Ops scripts:**
 
 ```bash
-API_KEY=sk_... BASE_URL=http://127.0.0.1:8080 bash scripts/loadtest.sh
-```
-
-Đo đạc và benchmark RAM / CPU / Latency hệ thống:
-
-```bash
+bash scripts/healthcheck.sh                                          # sanity check one-shot
+API_KEY=sk_... BASE_URL=http://127.0.0.1:8080 bash scripts/loadtest.sh  # tải tăng dần, p50/p95/p99
 bash scripts/measure.sh before
 bash scripts/measure.sh after
 diff -u /tmp/sk-measure-before.txt /tmp/sk-measure-after.txt
+$COMPOSE exec -T api python - < scripts/check_tg.py                     # dung lượng đã đẩy lên Telegram
+sudo bash scripts/setup_vps_swap.sh                                    # zram + swap cho VPS 1GB
+python scripts/rehearse_rollback.py                                    # diễn tập rollback DB
 ```
 
-Kiểm tra dung lượng đã đẩy lên Telegram:
+### Dual-Auth & Edge nodes
 
-```bash
-$COMPOSE exec -T api python - < scripts/check_tg.py
-```
+- **Dual-Auth** — Auth0 OIDC (RS256 JWKS) song song API key `sk_...` hash SHA-256, kèm phân quyền `owner` / `admin`.
+- **Edge Worker độc lập** (`backend/apps/edge_worker/`) — 8 module tách biệt hoàn toàn với DB/master settings, chỉ giao tiếp qua Node API với scoped token (`x-node-auth`).
 
-Bật zram + swap khi khởi tạo VPS 1 GB RAM và diễn tập rollback DB:
+---
 
-```bash
-sudo bash scripts/setup_vps_swap.sh
-python scripts/rehearse_rollback.py
-```
-
-### Dual-Auth & Edge Nodes
-
-- **Dual-Auth**: Hỗ trợ Auth0 OIDC (RS256 JWKS) song song với API key (`sk_...`, hash SHA-256), kèm phân quyền `owner`/`admin`.
-- **Edge Worker độc lập (`backend/apps/edge_worker/`)**: Kiến trúc 8 module tách biệt hoàn toàn với DB/master settings, chỉ giao tiếp qua Node API với scoped token (`x-node-auth`).
-
-## Documentation
+## 📚 Documentation
 
 - [Operations & Incident Runbook](docs/RUNBOOK.md)
 - [Deploy Checklist](docs/DEPLOY_CHECKLIST.md)
@@ -271,16 +290,33 @@ python scripts/rehearse_rollback.py
 - [Frontend guide](frontend/README.md)
 - [Tài liệu tiếng Việt](backend/DOCUMENTATION_VI.md)
 - [Adapter guide](backend/ADAPTER_GUIDE.md)
-- [Notice](backend/NOTICE.md)
+- [NOTICE / Third-party references](backend/NOTICE.md)
 - [Historical audits (archive)](docs/archive/)
 
-## Configuration
+Secrets trong `docker/.env` (và `.env` của `backend/`, `frontend/`) đều được **git-ignored** — secret không bao giờ được commit.
 
-Copy the example env files and fill in your values:
+---
 
-```bash
-cp backend/.env.example backend/.env
-cp frontend/.env.example frontend/.env
-```
+## 🤝 Contributing
 
-Secrets in `docker/.env` are git-ignored and never committed.
+1. Fork repo và tạo branch (`feat/...`, `fix/...`).
+2. Cài dependencies rồi chạy quality gate trước khi mở PR:
+   `ruff check backend/`, `pytest -q`, `npm run typecheck && npm run lint && npm run test`, `cargo test`.
+3. Giữ DAG frontend **0 import cycle** và tách component ra khỏi route file.
+4. Mô tả rõ thay đổi + kiểm thử trong PR. Workflow CI sẽ chạy quality gate, dependency audit và image scan trước khi deploy.
+
+---
+
+## ⚠️ Disclaimer
+
+StreamKeeper là dự án **không chính thức**, không liên kết hay được bảo trợ bởi TikTok hoặc bất kỳ nền tảng nào khác. Người vận hành **tự chịu trách nhiệm** tuân thủ ToS của từng nền tảng và pháp luật hiện hành (bản quyền, quyền riêng tư, bảo vệ dữ liệu). Chỉ ghi hình nội dung bạn được phép ghi.
+
+Chi tiết: [`backend/NOTICE.md`](backend/NOTICE.md). Repo hiện chưa có file `LICENSE` chính thức — liên hệ maintainer nếu cần làm rõ điều khoản sử dụng.
+
+---
+
+<div align="center">
+
+**StreamKeeper** · *Never miss a broadcast.*
+
+</div>
