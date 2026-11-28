@@ -90,10 +90,7 @@ pub fn verify_media_access(
     now_unix: i64,
 ) -> bool {
     let expected_token = edge_node_auth_secret.trim();
-    let supplied_token = header_node_auth
-        .or_else(|| query.get("node_token").map(|s| s.as_str()))
-        .map(str::trim)
-        .unwrap_or("");
+    let supplied_token = header_node_auth.map(str::trim).unwrap_or("");
     if !expected_token.is_empty()
         && !supplied_token.is_empty()
         && ct_equal(supplied_token.as_bytes(), expected_token.as_bytes())
@@ -216,12 +213,21 @@ mod tests {
             now
         ));
 
-        // Node auth bypasses exp/sig when configured
+        // Node auth bypasses exp/sig ONLY via x-node-auth header (never query param)
         let empty = HashMap::new();
         assert!(verify_media_access(
             "tiktok/u/s/seg_00005.ts",
             &empty,
             Some("node-secret-token"),
+            secret,
+            "node-secret-token",
+            now
+        ));
+        let query_token = parse_query_last("node_token=node-secret-token");
+        assert!(!verify_media_access(
+            "tiktok/u/s/seg_00005.ts",
+            &query_token,
+            None,
             secret,
             "node-secret-token",
             now

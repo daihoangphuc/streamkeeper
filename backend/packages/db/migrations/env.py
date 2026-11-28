@@ -5,6 +5,7 @@ import asyncio
 from logging.config import fileConfig
 
 from alembic import context
+from sqlalchemy import create_engine
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from packages.core.settings import get_settings
@@ -18,7 +19,7 @@ target_metadata = Base.metadata
 
 
 def get_url() -> str:
-    return get_settings().database_url
+    return config.get_main_option("sqlalchemy.url") or get_settings().database_url
 
 
 def run_migrations_offline() -> None:
@@ -38,6 +39,14 @@ def do_run_migrations(connection) -> None:  # noqa: ANN001
         context.run_migrations()
 
 
+def run_migrations_online_sync(url: str) -> None:
+    engine = create_engine(url, future=True)
+    with engine.connect() as connection:
+        do_run_migrations(connection)
+        connection.commit()
+    engine.dispose()
+
+
 async def run_migrations_online() -> None:
     engine = create_async_engine(get_url(), future=True)
     async with engine.connect() as connection:
@@ -48,4 +57,8 @@ async def run_migrations_online() -> None:
 if context.is_offline_mode():
     run_migrations_offline()
 else:
-    asyncio.run(run_migrations_online())
+    url = get_url()
+    if url and url.startswith("sqlite:") and "+aiosqlite" not in url:
+        run_migrations_online_sync(url)
+    else:
+        asyncio.run(run_migrations_online())

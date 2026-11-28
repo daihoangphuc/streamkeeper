@@ -111,7 +111,7 @@ async def media_auth(
 
     p = 1 if _q("p") in ("1", "true") else 0
     dl = 1 if _q("dl") in ("1", "true") else 0
-    if not _verify_media_access(clean_key, _q("exp"), _q("sig"), p, bool(dl), x_node_auth or _q("node_token")):
+    if not _verify_media_access(clean_key, _q("exp"), _q("sig"), p, bool(dl), x_node_auth):
         log.warning("media.auth_subrequest_denied", key=clean_key, p=p)
         raise HTTPException(status_code=403, detail="invalid or expired link")
     return Response(status_code=204)
@@ -126,13 +126,12 @@ async def serve_media(
     dl: int = Query(0),
     p: int = Query(0),
     x_node_auth: str | None = Header(None),
-    node_token: str | None = Query(None),
 ):
     settings = get_settings()
     store = get_storage(settings)
     clean_key = key.lstrip("/")
 
-    if not _verify_media_access(clean_key, exp, sig, p, bool(dl), x_node_auth or node_token):
+    if not _verify_media_access(clean_key, exp, sig, p, bool(dl), x_node_auth):
         log.warning("media.access_denied", key=clean_key, p=p)
         raise HTTPException(status_code=403, detail="invalid or expired link")
 

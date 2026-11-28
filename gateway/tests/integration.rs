@@ -199,6 +199,7 @@ async fn test_pingora_gateway_end_to_end_behaviors() {
     let secret = "integration-secret-key";
 
     let config = GatewayConfig {
+        env: "test".to_string(),
         listen_addr: format!("127.0.0.1:{gw_port}"),
         api_upstream: format!("127.0.0.1:{upstream_port}"),
         static_root: srv_root,
@@ -206,10 +207,19 @@ async fn test_pingora_gateway_end_to_end_behaviors() {
         secret_key: secret.to_string(),
         edge_node_auth_secret: "node-secret-abc".to_string(),
         trusted_hosts: vec!["localhost".to_string(), "127.0.0.1".to_string()],
+        trust_proxy_headers: false,
         rate_limit_per_min: 4,
         sse_max_inflight_per_ip: 2,
         threads: 1,
     };
+
+    // Fail-fast production secret validation check
+    let mut weak_prod = config.clone();
+    weak_prod.env = "production".to_string();
+    weak_prod.secret_key = "change-me".to_string();
+    assert!(weak_prod.validate().is_err());
+    weak_prod.secret_key = "a-very-strong-random-secret-key-for-prod".to_string();
+    assert!(weak_prod.validate().is_ok());
 
     std::thread::spawn(move || {
         let conf = ServerConf {
@@ -243,6 +253,7 @@ async fn test_pingora_gateway_end_to_end_behaviors() {
     assert_eq!(r_br.headers.get("content-encoding").map(String::as_str), Some("br"));
     assert_eq!(r_br.headers.get("cache-control").map(String::as_str), Some("no-cache"));
     assert_eq!(r_br.headers.get("x-frame-options").map(String::as_str), Some("DENY"));
+    assert!(r_br.headers.contains_key("content-security-policy"));
     assert!(!r_br.headers.contains_key("server"));
     assert_eq!(r_br.body, b"BR-INDEX");
 

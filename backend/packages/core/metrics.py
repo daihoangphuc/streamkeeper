@@ -31,3 +31,31 @@ orphans_recovered_total = Counter(
     "Orphaned sessions recovered on worker boot",
     ["outcome"],
 )
+http_requests_total = Counter(
+    "streamkeeper_http_requests_total",
+    "Total HTTP requests handled by FastAPI",
+    ["method", "status_class"],
+)
+http_request_duration_seconds = Histogram(
+    "streamkeeper_http_request_duration_seconds",
+    "HTTP request latency in seconds",
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0),
+)
+unhandled_exceptions_total = Counter(
+    "streamkeeper_unhandled_exceptions_total",
+    "Exceptions captured by runtime error tracker",
+    ["component", "exc_type"],
+)
+alerts_fired_total = Counter(
+    "streamkeeper_alerts_fired_total",
+    "Operational alerts triggered",
+    ["alert_type", "severity"],
+)
+disk_free_bytes = Gauge(
+    "streamkeeper_disk_free_bytes",
+    "Free disk space in bytes on scratch/data volume",
+)
+worker_heartbeat_timestamp = Gauge(
+    "streamkeeper_worker_heartbeat_timestamp_seconds",
+    "Unix timestamp of the latest unified worker heartbeat",
+)

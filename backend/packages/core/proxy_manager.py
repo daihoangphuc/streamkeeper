@@ -305,7 +305,7 @@ class SmartProxyPool:
         """Asynchronously tests proxy connectivity and measures latency."""
         start = time.perf_counter()
         try:
-            async with httpx.AsyncClient(proxy=entry.url, timeout=timeout, follow_redirects=True) as client:
+            async with httpx.AsyncClient(proxy=entry.url, timeout=timeout, follow_redirects=False) as client:
                 res = await client.get(test_url)
                 latency = (time.perf_counter() - start) * 1000.0
                 if res.status_code in (200, 204):

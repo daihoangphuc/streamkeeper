@@ -37,17 +37,82 @@ def _resolve_level() -> int:
 
 
 _SENSITIVE_KEY_NAMES = frozenset(
-    {"api_key", "secret", "token", "password", "authorization", "cookie", "secret_key"}
+    {
+        "api_key",
+        "apikey",
+        "secret",
+        "token",
+        "password",
+        "passwd",
+        "authorization",
+        "cookie",
+        "secret_key",
+        "telegram_bot_token",
+        "bot_token",
+        "access_token",
+        "refresh_token",
+        "id_token",
+        "worker_token",
+        "node_token",
+        "webhook_secret",
+        "s3_secret_key",
+        "s3_access_key",
+        "tiktok_cookie_session",
+        "userbot_session",
+        "telegram_userbot_session",
+        "private_key",
+    }
 )
+_SENSITIVE_SUBSTRINGS = (
+    "secret",
+    "password",
+    "passwd",
+    "api_key",
+    "apikey",
+    "cookie",
+    "authorization",
+    "private_key",
+    "access_key",
+    "session_str",
+    "bot_token",
+    "access_token",
+    "refresh_token",
+    "id_token",
+    "worker_token",
+    "node_token",
+)
+_SAFE_TOKEN_PREFIXES = ("has_", "total_", "count_", "num_", "is_")
 _BOT_TOKEN_RE = re.compile(r"bot\d+:[A-Za-z0-9_-]+")
+_BARE_BOT_TOKEN_RE = re.compile(r"\b\d{6,12}:[A-Za-z0-9_-]{24,}\b")
 _API_KEY_RE = re.compile(r"sk_[A-Za-z0-9_-]{20,}")
+_BEARER_RE = re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{16,}")
+_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")
+
+
+def _is_sensitive_key(key: str) -> bool:
+    low = key.lower()
+    if low in _SENSITIVE_KEY_NAMES:
+        return True
+    if any(low.startswith(prefix) for prefix in _SAFE_TOKEN_PREFIXES):
+        return False
+    if low.endswith("_token"):
+        return True
+    return any(sub in low for sub in _SENSITIVE_SUBSTRINGS)
+
+
+def _mask_string(val: str) -> str:
+    masked = _BOT_TOKEN_RE.sub("bot[REDACTED]", val)
+    masked = _BARE_BOT_TOKEN_RE.sub("[REDACTED_TOKEN]", masked)
+    masked = _API_KEY_RE.sub("sk_[REDACTED]", masked)
+    masked = _JWT_RE.sub("eyJ[REDACTED]", masked)
+    return _BEARER_RE.sub(r"\1[REDACTED]", masked)
 
 
 def _mask_val(val: object) -> object:
     if isinstance(val, str):
-        return _API_KEY_RE.sub("sk_[REDACTED]", _BOT_TOKEN_RE.sub("bot[REDACTED]", val))
+        return _mask_string(val)
     if isinstance(val, dict):
-        return {k: ("***" if k.lower() in _SENSITIVE_KEY_NAMES else _mask_val(v)) for k, v in val.items()}
+        return {k: ("***" if _is_sensitive_key(str(k)) else _mask_val(v)) for k, v in val.items()}
     if isinstance(val, list):
         return [_mask_val(x) for x in val]
     return val
@@ -55,7 +120,7 @@ def _mask_val(val: object) -> object:
 
 def _mask_secrets(logger, method_name, event_dict):  # noqa: ANN001
     for key, value in list(event_dict.items()):
-        if key.lower() in _SENSITIVE_KEY_NAMES:
+        if _is_sensitive_key(str(key)):
             event_dict[key] = "***"
         else:
             event_dict[key] = _mask_val(value)

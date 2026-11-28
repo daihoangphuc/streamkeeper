@@ -14,7 +14,7 @@ from apps.api.schemas import WebhookCreate, WebhookOut
 from apps.postprocess_worker.notify import _is_safe_url
 from packages.core.i18n import t
 from packages.core.settings import get_settings
-from packages.db.models import User, Webhook
+from packages.db.models import Target, User, UserTarget, Webhook
 from packages.db.session import get_session
 
 router = APIRouter(prefix="/api/v1/webhooks", tags=["webhooks"])
@@ -35,6 +35,15 @@ async def create_webhook(
             status_code=422,
             detail=t("error.unsafe_webhook_url", request.state.lang),
         )
+    if body.target_id is not None:
+        if user.role in ("owner", "admin"):
+            exists_target = await session.get(Target, body.target_id)
+            if exists_target is None:
+                raise HTTPException(status_code=404, detail=t("error.target_not_found", request.state.lang))
+        else:
+            owned = await session.get(UserTarget, {"user_id": user.id, "target_id": body.target_id})
+            if owned is None:
+                raise HTTPException(status_code=404, detail=t("error.target_not_found", request.state.lang))
     secret = body.secret or get_settings().default_webhook_secret or secrets.token_urlsafe(24)
     webhook = Webhook(
         user_id=user.id,

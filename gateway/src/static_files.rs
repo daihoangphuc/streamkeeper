@@ -188,6 +188,11 @@ pub fn apply_security_headers(header: &mut ResponseHeader) -> Result<()> {
         "Permissions-Policy",
         "geolocation=(), camera=(), microphone=(), payment=()",
     )?;
+    header.insert_header("X-Permitted-Cross-Domain-Policies", "none")?;
+    header.insert_header(
+        "Content-Security-Policy",
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' https://*.auth0.com; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+    )?;
     header.insert_header("Strict-Transport-Security", "max-age=31536000")?;
     Ok(())
 }

@@ -407,6 +407,16 @@ async def _enrich_missing_targets_bg(target_ids: list[UUID]) -> None:
         log.warning("targets.bg_enrich_failed", err=str(exc))
 
 
+def _ensure_writer(user: User) -> User:
+    if (getattr(user, "role", None) or "").lower() == "viewer":
+        from packages.core.settings import get_settings
+
+        email = (getattr(user, "email", None) or "").strip().lower()
+        if email not in get_settings().admin_emails_set:
+            raise HTTPException(status_code=403, detail="Forbidden: read-only viewer role")
+    return user
+
+
 @router.post("/bulk", response_model=TargetBulkCreateOut, status_code=201)
 async def create_targets_bulk(
     body: TargetBulkCreate,
@@ -415,6 +425,7 @@ async def create_targets_bulk(
     user: User = Depends(get_current_user),
 ):
     """Them hang loat target trong 1 transaction; enrich avatar chay ngam co nhip."""
+    _ensure_writer(user)
     lang = request.state.lang
     platform = await _get_platform(session, body.platform, lang)
 
@@ -539,6 +550,7 @@ async def create_target(
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
+    _ensure_writer(user)
     lang = request.state.lang
     platform = await _get_platform(session, body.platform, lang)
     username = _normalize_username(body.username)
@@ -679,6 +691,7 @@ async def update_target(
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
+    _ensure_writer(user)
     lang = request.state.lang
     target, user_target = await _owned_target(session, user, target_id, lang)
     if user_target is None:
@@ -734,6 +747,7 @@ async def delete_target(
     2. Removes this user's links to recordings of this target (UserRecording).
     3. Only if nobody else watches it, stops recording and purges files.
     """
+    _ensure_writer(user)
     lang = request.state.lang
     target, user_target = await _owned_target(session, user, target_id, lang)
 
@@ -836,6 +850,7 @@ async def stop_target_recording(
     In multi-tenant mode, this user's UserTarget is paused. If no other watchers
     remain active, the shared recording session is stopped cleanly.
     """
+    _ensure_writer(user)
     lang = request.state.lang
     target, user_target = await _owned_target(session, user, target_id, lang)
     async with _stop_lock(target_id):

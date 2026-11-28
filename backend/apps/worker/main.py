@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import os
+import time
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 
 from apps.poller.main import run as poller_run
 from apps.postprocess_worker.jobs import (
@@ -17,9 +21,47 @@ from apps.postprocess_worker.jobs import (
 )
 from apps.recorder_worker.main import run as recorder_run
 from apps.worker.queue import finalize_queue
+from packages.core.alerts import check_operational_alerts, record_error
 from packages.core.logging import configure_logging, get_logger
+from packages.core.metrics import worker_heartbeat_timestamp
+from packages.core.settings import get_settings
+from packages.core.signals import run_with_graceful_shutdown
 
 log = get_logger("worker")
+_LOOP_CRASHES: dict[str, int] = {}
+
+
+def write_worker_heartbeat(
+    heartbeat_path: str,
+    loop_crashes: dict[str, int] | None = None,
+) -> None:
+    """Atomically write worker heartbeat JSON so container probes detect hung event loops."""
+    now = time.time()
+    path = Path(heartbeat_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    payload = json.dumps({"ts": now, "pid": os.getpid(), "crashes": loop_crashes or {}})
+    tmp.write_text(payload, encoding="utf-8")
+    os.replace(tmp, path)
+    worker_heartbeat_timestamp.set(now)
+
+
+async def _heartbeat_and_alerts_loop() -> None:
+    settings = get_settings()
+    hb_path = str(getattr(settings, "worker_heartbeat_path", "/data/tmp/.worker_heartbeat"))
+    tick = 0
+    while True:
+        try:
+            await asyncio.to_thread(write_worker_heartbeat, hb_path, dict(_LOOP_CRASHES))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("worker.heartbeat_write_failed", err=str(exc))
+        tick += 1
+        if tick % 2 == 1:
+            try:
+                await check_operational_alerts(settings, loop_crashes=_LOOP_CRASHES)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("worker.alert_check_failed", err=str(exc))
+        await asyncio.sleep(15)
 
 
 async def _supervised_loop(name: str, loop_fn: Callable[[], Awaitable[None]]) -> None:
@@ -32,6 +74,8 @@ async def _supervised_loop(name: str, loop_fn: Callable[[], Awaitable[None]]) ->
             log.info("worker.loop_cancelled", name=name)
             raise
         except Exception as exc:  # noqa: BLE001
+            _LOOP_CRASHES[name] = _LOOP_CRASHES.get(name, 0) + 1
+            record_error(f"worker.{name}", exc)
             log.error("worker.loop_crashed", name=name, err=str(exc))
             await asyncio.sleep(5)
 
@@ -45,6 +89,8 @@ async def main() -> None:
     # API has the same fail-closed startup guard; the deploy migration runs
     # before either service is started.
     await ensure_schema_compatibility()
+    _LOOP_CRASHES.clear()
+    settings = get_settings()
     try:
         await asyncio.gather(
             _supervised_loop("poller", poller_run),
@@ -57,12 +103,29 @@ async def main() -> None:
             _supervised_loop("sqlite_backup", sqlite_backup_loop),
             _supervised_loop("sqlite_maintenance", sqlite_maintenance_loop),
             _supervised_loop("botapi_gc", botapi_gc_loop),
+            _supervised_loop("heartbeat_alerts", _heartbeat_and_alerts_loop),
         )
     except asyncio.CancelledError:
         log.info("worker.shutdown_requested")
     finally:
+        try:
+            hb_path = Path(getattr(settings, "worker_heartbeat_path", "/data/tmp/.worker_heartbeat"))
+            if hb_path.exists():
+                hb_path.unlink()
+        except OSError:
+            pass
+        try:
+            if (settings.storage_backend or "").strip().lower() == "telegram":
+                from packages.storage import get_storage
+
+                store = get_storage(settings)
+                close = getattr(getattr(store, "client", None), "close", None)
+                if close is not None:
+                    await close()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("worker.storage_close_failed", err=str(exc))
         log.info("worker.stopped")
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    asyncio.run(run_with_graceful_shutdown(main))

@@ -159,7 +159,7 @@ async def get_current_user(
             session,
             raw,
             id_token=x_auth0_id_token,
-            hint_email=x_auth0_user_email,
+            hint_email=None,
         )
         request.state.auth_type = auth_type
         return user

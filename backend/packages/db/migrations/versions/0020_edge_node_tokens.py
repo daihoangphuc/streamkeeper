@@ -42,5 +42,10 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_index("ix_edge_node_tokens_node_id", table_name="edge_node_tokens")
-    op.drop_table("edge_node_tokens")
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    if "edge_node_tokens" in inspector.get_table_names():
+        indexes = {index["name"] for index in inspector.get_indexes("edge_node_tokens")}
+        if "ix_edge_node_tokens_node_id" in indexes:
+            op.drop_index("ix_edge_node_tokens_node_id", table_name="edge_node_tokens")
+        op.drop_table("edge_node_tokens")

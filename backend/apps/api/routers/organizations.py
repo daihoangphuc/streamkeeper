@@ -123,22 +123,23 @@ async def create_organization(
 
 @router.get("/{org_id}/members", response_model=list[OrgMemberOut])
 async def list_org_members(
-    org_id: str,
+    org_id: uuid.UUID,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ) -> list[OrgMemberOut]:
-    org_uuid = uuid.UUID(org_id)
-    # Ensure current user is in this org
-    check_stmt = select(OrganizationMember).where(
-        OrganizationMember.organization_id == org_uuid,
-        OrganizationMember.user_id == user.id,
-    )
-    check_res = await db.execute(check_stmt)
-    if not check_res.scalar_one_or_none():
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You are not a member of this organization",
+    org_uuid = org_id
+    # Ensure current user is in this org (or platform owner/admin)
+    if user.role not in ("owner", "admin"):
+        check_stmt = select(OrganizationMember).where(
+            OrganizationMember.organization_id == org_uuid,
+            OrganizationMember.user_id == user.id,
         )
+        check_res = await db.execute(check_stmt)
+        if not check_res.scalar_one_or_none():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You are not a member of this organization",
+            )
 
     stmt = (
         select(OrganizationMember, User)

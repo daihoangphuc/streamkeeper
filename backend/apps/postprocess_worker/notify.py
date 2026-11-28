@@ -69,7 +69,7 @@ async def dispatch_event(event_type: str, target_id, payload: dict) -> None:
         }
     ).encode("utf-8")
 
-    async with httpx.AsyncClient(timeout=10.0) as client:
+    async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
         for hook in hooks:
             if event_type not in (hook.event_types or []):
                 continue
@@ -85,7 +85,19 @@ async def dispatch_event(event_type: str, target_id, payload: dict) -> None:
                 "X-StreamKeeper-Event": event_type,
                 "X-StreamKeeper-Signature": _sign(hook.secret, body),
             }
-            try:
-                await client.post(hook.url, content=body, headers=headers)
-            except Exception as exc:  # noqa: BLE001
-                log.warning("notify.failed", url=hook.url, err=str(exc))
+            for attempt in range(3):
+                try:
+                    resp = await client.post(hook.url, content=body, headers=headers)
+                    status_code = getattr(resp, "status_code", None)
+                    if isinstance(status_code, int) and status_code in (429, 500, 502, 503, 504) and attempt < 2:
+                        await asyncio.sleep(0.25 * (2**attempt))
+                        continue
+                    break
+                except httpx.TransportError as exc:
+                    if attempt < 2:
+                        await asyncio.sleep(0.25 * (2**attempt))
+                        continue
+                    log.warning("notify.failed", url=hook.url, err=str(exc))
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("notify.failed", url=hook.url, err=str(exc))
+                    break

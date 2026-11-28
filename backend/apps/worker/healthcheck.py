@@ -8,13 +8,31 @@ apps.worker.healthcheck`` and must not match itself.
 from __future__ import annotations
 
 import glob
+import json
 import os
+import time
+from pathlib import Path
 
 _MARKER = b"apps.worker.main"
+_DEFAULT_HEARTBEAT = "/data/tmp/.worker_heartbeat"
+_MAX_HEARTBEAT_AGE_SECONDS = 120.0
+
+
+def _heartbeat_is_healthy(heartbeat_path: str | None = None) -> bool:
+    path = Path(heartbeat_path or os.environ.get("WORKER_HEARTBEAT_PATH") or _DEFAULT_HEARTBEAT)
+    if not path.is_file():
+        return True
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        ts = float(payload.get("ts", 0.0))
+        return (time.time() - ts) <= _MAX_HEARTBEAT_AGE_SECONDS
+    except (OSError, ValueError, TypeError):
+        return False
 
 
 def main() -> int:
     me = os.getpid()
+    found_proc = False
     for path in glob.glob("/proc/[0-9]*/cmdline"):
         try:
             pid = int(path.split("/")[2])
@@ -25,8 +43,11 @@ def main() -> int:
         except (OSError, ValueError):
             continue
         if _MARKER in cmdline:
-            return 0
-    return 1
+            found_proc = True
+            break
+    if not found_proc:
+        return 1
+    return 0 if _heartbeat_is_healthy() else 1
 
 
 if __name__ == "__main__":

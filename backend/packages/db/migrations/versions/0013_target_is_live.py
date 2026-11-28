@@ -34,5 +34,6 @@ def downgrade() -> None:
 
     if "targets" in tables:
         columns = [c["name"] for c in inspector.get_columns("targets")]
-        if "is_live" in columns and conn.dialect.name != "sqlite":
-            op.execute("ALTER TABLE targets DROP COLUMN is_live;")
+        if "is_live" in columns:
+            with op.batch_alter_table("targets") as batch_op:
+                batch_op.drop_column("is_live")

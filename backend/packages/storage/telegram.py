@@ -316,14 +316,23 @@ class TelegramStorage(SignedUrlMixin):
                 obj.state = "uploading"
                 session.add(obj)
 
-            return await self._split_oversized_segment(path, key, content_type, sha)
+            return await self._split_oversized_segment(
+                path, key, content_type, sha, chat_id=chat_id, bot_token=bot_token
+            )
 
         return await self._upload_single(
             path, key, content_type, size=size, sha=sha, chat_id=chat_id, bot_token=bot_token
         )
 
     async def _split_oversized_segment(
-        self, path: str, key: str, content_type: str, sha_orig: str | None = None
+        self,
+        path: str,
+        key: str,
+        content_type: str,
+        sha_orig: str | None = None,
+        *,
+        chat_id: str | None = None,
+        bot_token: str | None = None,
     ) -> UploadResult:
         size = await asyncio.to_thread(os.path.getsize, path)
         duration = await _get_duration(path)
@@ -347,7 +356,16 @@ class TelegramStorage(SignedUrlMixin):
         proc = await asyncio.create_subprocess_exec(
             *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
         )
-        stdout, stderr = await proc.communicate()
+        split_timeout = float(getattr(self.settings, "ffmpeg_remux_timeout_seconds", 3600.0) or 3600.0)
+        try:
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=split_timeout)
+        except TimeoutError:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+            raise SubprocessFailedError(f"ffmpeg split timed out after {split_timeout:.0f}s")
         if proc.returncode != 0:
             raise SubprocessFailedError(f"ffmpeg split failed ({proc.returncode}): {stderr.decode()[:400]}")
 
@@ -357,41 +375,51 @@ class TelegramStorage(SignedUrlMixin):
         if not part_paths:
             raise RuntimeError(f"ffmpeg split succeeded but no parts were found for pattern {part_pattern}")
 
-        parts = []
-        for p_path in part_paths:
-            p_name = os.path.basename(p_path)
-            p_dur = await _get_duration(p_path)
-            parts.append((p_name, p_dur))
+        try:
+            parts = []
+            for p_path in part_paths:
+                p_name = os.path.basename(p_path)
+                p_dur = await _get_duration(p_path)
+                parts.append((p_name, p_dur))
 
-        # Rewrite manifest
-        manifest_path = os.path.join(dir_name, "index.m3u8")
-        await asyncio.to_thread(_rewrite_manifest_on_split, manifest_path, base_name, parts)
+            # Rewrite manifest
+            manifest_path = os.path.join(dir_name, "index.m3u8")
+            await asyncio.to_thread(_rewrite_manifest_on_split, manifest_path, base_name, parts)
 
-        log.warning(
-            "telegram.segment_split",
-            key=key,
-            parts=len(parts),
-            original_mb=size / (1024 * 1024),
-        )
+            log.warning(
+                "telegram.segment_split",
+                key=key,
+                parts=len(parts),
+                original_mb=size / (1024 * 1024),
+            )
 
-        # Upload parts. Never recurse through upload_file here.
-        total_size = 0
-        key_dir = key.rsplit("/", 1)[0] if "/" in key else ""
-        for p_name, _ in parts:
-            part_key = f"{key_dir}/{p_name}" if key_dir else p_name
-            p_path = os.path.join(dir_name, p_name)
-            p_size = await asyncio.to_thread(os.path.getsize, p_path)
-            if p_size > self.MAX_OBJECT_BYTES:
-                # ffmpeg could not cut any finer (single keyframe in the GOP).
-                # Refuse instead of looping: an unplayable archive is worse than
-                # a failed finalize, because the scratch copy is still on disk.
-                raise RuntimeError(
-                    f"cannot split {key} below the {self.MAX_OBJECT_BYTES} byte Telegram"
-                    f" limit: part {p_name} is still {p_size} bytes. Lower"
-                    f" HLS_SEGMENT_SECONDS or force a shorter keyframe interval."
+            # Upload parts. Never recurse through upload_file here.
+            total_size = 0
+            key_dir = key.rsplit("/", 1)[0] if "/" in key else ""
+            for p_name, _ in parts:
+                part_key = f"{key_dir}/{p_name}" if key_dir else p_name
+                p_path = os.path.join(dir_name, p_name)
+                p_size = await asyncio.to_thread(os.path.getsize, p_path)
+                if p_size > self.MAX_OBJECT_BYTES:
+                    # ffmpeg could not cut any finer (single keyframe in the GOP).
+                    # Refuse instead of looping: an unplayable archive is worse than
+                    # a failed finalize, because the scratch copy is still on disk.
+                    raise RuntimeError(
+                        f"cannot split {key} below the {self.MAX_OBJECT_BYTES} byte Telegram"
+                        f" limit: part {p_name} is still {p_size} bytes. Lower"
+                        f" HLS_SEGMENT_SECONDS or force a shorter keyframe interval."
+                    )
+                res = await self._upload_single(
+                    p_path, part_key, content_type, chat_id=chat_id, bot_token=bot_token
                 )
-            res = await self._upload_single(p_path, part_key, content_type)
-            total_size += res.size_bytes
+                total_size += res.size_bytes
+        finally:
+            for p_path in part_paths:
+                try:
+                    if os.path.exists(p_path):
+                        os.remove(p_path)
+                except OSError:
+                    pass
 
         # Mark parent key as uploaded in DB
         async with session_scope() as session:

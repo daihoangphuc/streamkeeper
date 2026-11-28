@@ -46,14 +46,14 @@ stack hardcodes `STORAGE_BACKEND=telegram`.
 docker compose -f docker/docker-compose.sqlite.yml up --build -d
 ```
 
-This builds the backend + frontend images and starts the API, the unified worker,
-and Caddy. The SQLite database file is created automatically by the `sqlite-bootstrap` service.
+This builds the backend + frontend/Pingora Gateway images and starts the API, the unified worker,
+the local Bot API server, and the Rust Pingora gateway (service name `caddy`, non-root UID 10001). The SQLite database file is created automatically by the `sqlite-bootstrap` service.
 
 Open the dashboard at **http://localhost:8080**.
 
 Admins (owner/admin) also have a **System** page at `/system`: live server
-status (CPU/RAM/disk/DB), an allowlisted settings view with secrets masked as
-`******`, and a real-time SSE log stream of the API process. The log stream uses
+status (CPU/RAM/disk/DB/worker heartbeat), an allowlisted settings view with secrets masked as
+`******`, recent runtime errors/alerts (`/api/v1/system/errors`), and a real-time SSE log stream of the API process. The log stream uses
 a short-lived HMAC ticket (never a raw API key in the URL); worker logs remain
 available via `docker logs worker`.
 
@@ -192,28 +192,19 @@ Lệnh này sẽ in ra API Key dùng để đăng nhập trên Dashboard web.
 
 ### Quy trình Rollback phiên bản cũ
 
-Mỗi bản build trên GHCR được gắn tag cố định theo Commit SHA (`:${{ github.sha }}`). Khi cần rollback về bản commit cũ:
+Mỗi bản build trên GHCR được gắn tag cố định theo Commit SHA (`:${{ github.sha }}`). Pipeline cũng tự động backup SQLite sau khi dừng writer và tự động khôi phục DB + tag cũ nếu smoke test thất bại.
 
+Khi cần rollback thủ công:
 1. Vào tab **Actions** trên GitHub Repository.
 2. Chọn workflow **Build & Deploy to VPS**.
-3. Nhấn **Run workflow** -> Chọn nhánh hoặc nhập commit SHA mong muốn.
-4. Workflow sẽ kéo đúng tag image tương ứng với SHA đó và deploy lại trên VPS.
-
-Không cần hạ revision DB trước khi rollback: release này **không thêm migration mới**,
-head vẫn là `0021`, nên image cũ chạy `alembic upgrade head` bình thường.
+3. Nhấn **Run workflow** -> Chọn `environment` (`production` hoặc `staging`) và nhập commit SHA mong muốn vào `rollback_tag`.
+4. Chi tiết xử lý sự cố và restore thủ công xem tại [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
 
 ### Cấu hình Port & Tên miền công khai
 
-Mặc định, Caddy publish cổng ở `127.0.0.1:8080:80` để dùng chung với Nginx/Cloudflare Tunnel hoặc reverse proxy sẵn có trên VPS.
+Mặc định, Pingora Gateway (service `caddy`) publish cổng nội bộ `127.0.0.1:8080:80` (hoặc `127.0.0.1:8088:80` trên staging) để nhận lưu lượng sau Cloudflare Tunnel hoặc Nginx/TLS terminator trên VPS. Không mở port nội bộ `8081` (`telegram-bot-api`) ra host.
 
-Nếu muốn công khai Caddy trực tiếp ra ngoài Internet trên cổng 80/443:
-- Sửa hoặc override phần `ports` của `caddy` trong `docker/docker-compose.sqlite.prod.yml`:
-  ```yaml
-  ports:
-    - "80:80"
-    - "443:443"
-  ```
-- Hoặc cấu hình thêm Domain name trong `docker/Caddyfile` để Caddy tự động cấp chứng chỉ SSL (Let's Encrypt).
+Nếu muốn thay đổi ánh xạ cổng công khai, override phần `ports` của `caddy` trong `docker/docker-compose.sqlite.prod.yml`. TLS công khai được terminate ở tầng edge (Cloudflare / reverse proxy phía trước) truyền qua Pingora HTTP-only gateway.
 
 ### Vận hành trên VPS
 
@@ -261,6 +252,8 @@ $COMPOSE exec -T api python - < scripts/check_tg.py
 
 ## Documentation
 
+- [Operations & Incident Runbook](docs/RUNBOOK.md)
+- [Deploy Checklist](docs/DEPLOY_CHECKLIST.md)
 - [Backend guide](backend/README.md)
 - [Tài liệu tiếng Việt](backend/DOCUMENTATION_VI.md)
 - [Adapter guide](backend/ADAPTER_GUIDE.md)

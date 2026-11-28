@@ -67,3 +67,18 @@ updates:
       backend-deps:
         patterns:
           - "*"
+
+  # 5) Gateway Rust (Pingora edge gateway)
+  - package-ecosystem: cargo
+    directory: "/gateway"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+      - gateway
+    groups:
+      gateway-deps:
+        patterns:
+          - "*"

@@ -97,12 +97,18 @@ If you still need the worker, rotate its token in `/nodes` and run the generated
 
 `telegram.reconcile.scratch_lost` means an upload retry record exists but its local scratch file is gone. The affected object is marked failed and is no longer retried or warned about every 15 minutes. This cannot recreate missing local footage. Do not remove an edge container while it still holds footage you need; previously emitted log lines remain in Docker's retained log history until normal log rotation.
 
-## SQLite backups
+## SQLite backups & restore
 
-Master logs `backup.success` when the database snapshot is compressed and uploaded. New objects are named `backups/streamkeeper-<timestamp>.db.gz`; decompress a downloaded backup before opening it with SQLite:
+Master logs `backup.success` when the database snapshot passes `PRAGMA quick_check`, is compressed, and is uploaded. New objects are named `backups/streamkeeper-<timestamp>.db.gz`.
+
+To verify and atomically restore a backup (cleaning stale WAL/SHM sidecars):
 
 ```bash
-gzip -dc streamkeeper-<timestamp>.db.gz > streamkeeper-restored.db
+$COMPOSE stop --timeout 120 api worker
+$COMPOSE run --rm --no-deps --user 0:0 api \
+  python -m apps.bootstrap restore-backup /data/streamkeeper/backups/streamkeeper-<timestamp>.db.gz
+$COMPOSE up -d --no-deps --wait api
+$COMPOSE up -d --no-deps --wait worker telegram-bot-api caddy
 ```
 
-Keep the compressed file unchanged as the recovery copy. The upload guard applies to the compressed file size, so a database larger than 18 MiB can still be backed up when its compressed snapshot fits the Telegram download limit.
+See [`../docs/RUNBOOK.md`](../docs/RUNBOOK.md) for complete incident response, rollback, and on-call SOPs.

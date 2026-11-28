@@ -80,7 +80,7 @@ async def _authenticate_ticket(uid: str, exp: str, sig: str) -> User | None:
         return None
     expected = _sse_ticket_sign(str(ticket_user), exp_i)
     if not hmac.compare_digest(expected, sig or ""):
-        log.warning("events.ticket_sig_mismatch", uid=uid, sig=sig, expected=expected)
+        log.warning("events.ticket_sig_mismatch", uid=uid)
         return None
     async with session_scope() as session:
         user = await session.get(User, ticket_user)

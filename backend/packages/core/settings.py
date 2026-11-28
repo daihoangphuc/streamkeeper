@@ -40,8 +40,18 @@ class Settings(BaseSettings):
     # Auth0 / OIDC Identity Provider Configuration
     auth0_domain: str = ""
     auth0_audience: str = ""
+    auth0_client_id: str = ""
     auth0_issuer: str = ""
     auth0_algorithms: list[str] = ["RS256"]
+
+    # Reverse-proxy & Observability / Alerting
+    trust_proxy_headers: bool = False
+    metrics_bearer_token: str = ""
+    worker_heartbeat_path: str = "/data/tmp/.worker_heartbeat"
+    alert_min_free_disk_gb: float = 2.0
+    alert_error_rate_threshold: int = 10
+    alert_cooldown_seconds: int = 1800
+    alert_telegram_chat_id: str = ""
 
     # Object storage (S3-compatible)
     s3_endpoint_url: str = "http://garage:3900"
@@ -373,6 +383,14 @@ class Settings(BaseSettings):
             )
         if self.env == "production" and not self.database_url:
             raise ValueError("DATABASE_URL must be set in production")
+        if (
+            self.env == "production"
+            and (self.auth0_domain or "").strip()
+            and not (self.auth0_audience or "").strip()
+        ):
+            raise ValueError(
+                "AUTH0_AUDIENCE must be set when AUTH0_DOMAIN is configured in production"
+            )
         fmt = (self.recording_format or "").strip().lower()
         if fmt not in ("hls", "mkv"):
             raise ValueError(

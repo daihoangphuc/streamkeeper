@@ -8,6 +8,7 @@ services:
   api:
     build: !reset null
     image: ${IMAGE_REPO}/streamkeeper-backend:${IMAGE_TAG:-latest}
+    cpus: ${API_CPUS:-0.75}
     restart: unless-stopped
     stop_grace_period: 120s
     healthcheck:
@@ -22,6 +23,7 @@ services:
   worker:
     build: !reset null
     image: ${IMAGE_REPO}/streamkeeper-backend:${IMAGE_TAG:-latest}
+    cpus: ${API_CPUS:-0.75}
     restart: unless-stopped
     stop_grace_period: 60s
     healthcheck:
@@ -35,6 +37,7 @@ services:
   caddy:
     build: !reset null
     image: ${IMAGE_REPO}/streamkeeper-caddy:${IMAGE_TAG:-latest}
+    cpus: ${CADDY_CPUS:-0.50}
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:80/ || exit 1"]
@@ -47,4 +50,5 @@ services:
   # để deploy tái lập được và rollback không kéo theo image bay màu.
   telegram-bot-api:
     image: aiogram/telegram-bot-api:10.3
+    cpus: ${TG_BOT_API_CPUS:-0.50}
     restart: unless-stopped

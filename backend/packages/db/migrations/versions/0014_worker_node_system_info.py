@@ -34,5 +34,6 @@ def downgrade() -> None:
 
     if "worker_nodes" in tables:
         columns = [c["name"] for c in inspector.get_columns("worker_nodes")]
-        if "system_info" in columns and conn.dialect.name != "sqlite":
-            op.execute("ALTER TABLE worker_nodes DROP COLUMN system_info;")
+        if "system_info" in columns:
+            with op.batch_alter_table("worker_nodes") as batch_op:
+                batch_op.drop_column("system_info")

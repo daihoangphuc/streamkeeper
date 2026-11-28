@@ -12,7 +12,7 @@ use pingora_error::{Error, ErrorType, OrErr, Result};
 use pingora_http::{RequestHeader, ResponseHeader};
 use pingora_limits::inflight::Guard;
 use pingora_proxy::{ProxyHttp, Session};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::net::lookup_host;
@@ -70,23 +70,38 @@ impl StreamKeeperGateway {
         Ok(addr)
     }
 
-    fn client_ip(session: &Session) -> String {
-        let headers = &session.req_header().headers;
-        if let Some(cf) = headers.get("cf-connecting-ip").and_then(|v| v.to_str().ok()) {
-            let trimmed = cf.trim();
-            if !trimmed.is_empty() {
-                return trimmed.to_string();
+    fn is_trusted_proxy_peer(ip: IpAddr) -> bool {
+        match ip {
+            IpAddr::V4(v4) => v4.is_loopback() || v4.is_private(),
+            IpAddr::V6(v6) => {
+                v6.is_loopback() || ((v6.segments()[0] & 0xfe00) == 0xfc00)
             }
         }
-        if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
-            if let Some(first) = xff.split(',').next().map(str::trim).filter(|s| !s.is_empty()) {
-                return first.to_string();
-            }
-        }
-        session
+    }
+
+    fn client_ip(&self, session: &Session) -> String {
+        let peer_ip = session
             .client_addr()
             .and_then(|sa| sa.as_inet())
-            .map(|inet| inet.ip().to_string())
+            .map(|inet| inet.ip());
+        let trust_forwarded =
+            self.config.trust_proxy_headers || peer_ip.is_some_and(Self::is_trusted_proxy_peer);
+        if trust_forwarded {
+            let headers = &session.req_header().headers;
+            if let Some(cf) = headers.get("cf-connecting-ip").and_then(|v| v.to_str().ok()) {
+                let trimmed = cf.trim();
+                if !trimmed.is_empty() {
+                    return trimmed.to_string();
+                }
+            }
+            if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
+                if let Some(first) = xff.split(',').next().map(str::trim).filter(|s| !s.is_empty()) {
+                    return first.to_string();
+                }
+            }
+        }
+        peer_ip
+            .map(|ip| ip.to_string())
             .unwrap_or_else(|| "unknown".to_string())
     }
 }
@@ -150,7 +165,7 @@ impl ProxyHttp for StreamKeeperGateway {
             return Ok(true);
         }
 
-        let client_ip = Self::client_ip(session);
+        let client_ip = self.client_ip(session);
         let auth_hdr = session
             .req_header()
             .headers
@@ -380,9 +395,13 @@ impl ProxyHttp for StreamKeeperGateway {
     ) -> Result<Box<HttpPeer>> {
         let addr = self.resolve_upstream().await?;
         let mut peer = HttpPeer::new(addr, false, String::new());
+        peer.options.connection_timeout = Some(Duration::from_secs(5));
+        peer.options.write_timeout = Some(Duration::from_secs(60));
         if ctx.is_sse || ctx.is_media {
             // Long-lived SSE streams and cold Telegram downloads must never time out on idle read.
             peer.options.read_timeout = None;
+        } else {
+            peer.options.read_timeout = Some(Duration::from_secs(60));
         }
         Ok(Box::new(peer))
     }
@@ -407,10 +426,8 @@ impl ProxyHttp for StreamKeeperGateway {
         upstream_request: &mut RequestHeader,
         _ctx: &mut Self::CTX,
     ) -> Result<()> {
-        let client_ip = Self::client_ip(session);
-        if upstream_request.headers.get("x-forwarded-for").is_none() {
-            upstream_request.insert_header("X-Forwarded-For", client_ip)?;
-        }
+        let client_ip = self.client_ip(session);
+        upstream_request.insert_header("X-Forwarded-For", client_ip)?;
         Ok(())
     }
 

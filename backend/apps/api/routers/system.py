@@ -23,6 +23,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 
 from apps.api.auth import require_role
+from packages.core.alerts import get_recent_alerts, get_recent_errors
 from packages.core.log_hub import log_hub
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
@@ -153,6 +154,15 @@ class SystemStatusOut(BaseModel):
     workers: WorkersOut
     counts: CountsOut
     log_buffer: int
+    worker_heartbeat_age_seconds: float | None = None
+    recent_errors_count: int = 0
+    recent_alerts_count: int = 0
+
+
+class SystemErrorsOut(BaseModel):
+    generated_at: datetime
+    errors: list[dict[str, Any]]
+    alerts: list[dict[str, Any]]
 
 
 class LogTicketOut(BaseModel):
@@ -525,6 +535,16 @@ async def system_status(
         disks = await asyncio.to_thread(_disks, settings)
         cgroup = await asyncio.to_thread(_cgroup_info)
         db, counts, workers = await _database_status()
+        worker_hb_age: float | None = None
+        hb_path_str = getattr(settings, "worker_heartbeat_path", "/data/tmp/.worker_heartbeat")
+        try:
+            hb_file = Path(hb_path_str)
+            if hb_file.exists():
+                hb_data = json.loads(hb_file.read_text(encoding="utf-8"))
+                worker_hb_age = round(max(0.0, time.time() - float(hb_data.get("ts", 0.0))), 1)
+        except (OSError, ValueError, TypeError):
+            worker_hb_age = None
+
         result = SystemStatusOut(
             generated_at=datetime.now(UTC),
             env=settings.env,
@@ -539,10 +559,25 @@ async def system_status(
             workers=workers,
             counts=counts,
             log_buffer=log_hub.current_seq(),
+            worker_heartbeat_age_seconds=worker_hb_age,
+            recent_errors_count=len(get_recent_errors()),
+            recent_alerts_count=len(get_recent_alerts()),
         )
         ttl = float(settings.system_status_cache_ttl_seconds)
         _status_cache = (now + ttl, result) if ttl > 0 else None
         return result
+
+
+@router.get("/errors", response_model=SystemErrorsOut)
+async def system_errors(
+    _user: User = Depends(require_role(["admin", "owner"])),
+) -> SystemErrorsOut:
+    """Return bounded redacted recent runtime errors and operational alerts."""
+    return SystemErrorsOut(
+        generated_at=datetime.now(UTC),
+        errors=get_recent_errors(),
+        alerts=get_recent_alerts(),
+    )
 
 
 # --------------------------------------------------------------------------- #

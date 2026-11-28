@@ -89,6 +89,8 @@ async def update_storage_settings(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ) -> UserStorageSettingsOut:
+    if (getattr(user, "role", None) or "").lower() == "viewer":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Read-only viewer role")
     # get_current_user may return an immutable auth snapshot; always mutate the
     # session-bound row so the write is actually persisted, then refresh the cache.
     db_user = await db.get(User, user.id)
@@ -140,6 +142,8 @@ async def auto_create_channel(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
+    if (getattr(user, "role", None) or "").lower() == "viewer":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Read-only viewer role")
     res = await auto_create_channel_for_user(user.email)
     if res.get("status") == "ok" and res.get("chat_id"):
         db_user = await db.get(User, user.id)
@@ -277,6 +281,11 @@ async def create_user(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Vai trò '{clean_role}' không hợp lệ. Các vai trò cho phép: {', '.join(sorted(ALLOWED_ROLES))}",
         )
+    if clean_role == "owner" and current_user.role != "owner":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Chỉ owner mới có quyền tạo tài khoản owner.",
+        )
 
     # Kiểm tra trùng email
     existing = (
@@ -381,6 +390,11 @@ async def update_user(
     target_user = (await db.execute(select(User).where(User.id == uid))).scalar_one_or_none()
     if not target_user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Người dùng không tồn tại.")
+    if target_user.role == "owner" and current_user.role != "owner":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Chỉ owner mới có quyền chỉnh sửa tài khoản owner.",
+        )
 
     if payload.role is not None:
         clean_role = payload.role.strip().lower()
@@ -388,6 +402,11 @@ async def update_user(
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Vai trò '{clean_role}' không hợp lệ. Các vai trò cho phép: {', '.join(sorted(ALLOWED_ROLES))}",
+            )
+        if clean_role == "owner" and current_user.role != "owner":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Chỉ owner mới có quyền gán vai trò owner.",
             )
         # Chặn tự hạ quyền nếu là admin/owner duy nhất
         if current_user.id == target_user.id and clean_role not in ("admin", "owner"):
@@ -459,6 +478,11 @@ async def delete_user(
     target_user = (await db.execute(select(User).where(User.id == uid))).scalar_one_or_none()
     if not target_user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Người dùng không tồn tại.")
+    if target_user.role == "owner" and current_user.role != "owner":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Chỉ owner mới có quyền xóa tài khoản owner.",
+        )
 
     user_email = target_user.email
     await db.delete(target_user)

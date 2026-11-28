@@ -533,6 +533,10 @@ async def delete_recording(
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
+    if (getattr(user, "role", None) or "").lower() == "viewer":
+        email = (getattr(user, "email", None) or "").strip().lower()
+        if email not in get_settings().admin_emails_set:
+            raise HTTPException(status_code=403, detail="Forbidden: read-only viewer role")
     from apps.worker.queue import finalize_queue
 
     row = await _owned_recording(session, user, recording_id, request.state.lang)
@@ -1205,12 +1209,20 @@ async def cleanup_empty_recordings(
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ) -> dict:
-    """Purges ghost 0-byte or <= 5s recording files and updates orphan sessions."""
-    # 1. Find all 0-byte recording files owned by user's targets
+    """Purges ghost 0-byte or <= 5s recording files safely via the deletion queue."""
+    if (getattr(user, "role", None) or "").lower() == "viewer":
+        email = (getattr(user, "email", None) or "").strip().lower()
+        if email not in get_settings().admin_emails_set:
+            raise HTTPException(status_code=403, detail="Forbidden: read-only viewer role")
+
+    from apps.worker.queue import finalize_queue
+
+    # 1. Find all 0-byte / empty recording files owned by user's targets (excluding already deleting/deleted)
     if user.role in ("owner", "admin"):
         stmt = (
             select(RecordingFile.id, RecordingFile.session_id)
             .where(
+                RecordingFile.state != "deleted",
                 or_(
                     RecordingFile.file_size_bytes <= 0,
                     RecordingFile.file_size_bytes.is_(None),
@@ -1226,6 +1238,7 @@ async def cleanup_empty_recordings(
             .join(UserTarget, UserTarget.target_id == Target.id)
             .where(
                 UserTarget.user_id == user.id,
+                RecordingFile.state != "deleted",
                 or_(
                     RecordingFile.file_size_bytes <= 0,
                     RecordingFile.file_size_bytes.is_(None),
@@ -1237,16 +1250,18 @@ async def cleanup_empty_recordings(
     file_ids = [r[0] for r in rows]
     sess_ids = list({r[1] for r in rows if r[1]})
 
+    queued_delete_ids: list[str] = []
     if file_ids:
-        await session.execute(delete(RecordingFile).where(RecordingFile.id.in_(file_ids)))
+        await session.execute(delete(UserRecording).where(UserRecording.recording_file_id.in_(file_ids)))
+        await session.execute(
+            update(RecordingFile)
+            .where(RecordingFile.id.in_(file_ids))
+            .values(state="deleting", delete_progress_done=0, delete_error=None)
+        )
+        queued_delete_ids = [str(fid) for fid in file_ids]
     if sess_ids:
         await session.execute(
             update(RecordingSession)
-            # "finished" la trang thai success ma edge worker ghi qua
-            # /nodes/finish-job; "completed" la trang thai ma finalize cua
-            # master worker ghi. Ghost recording co the den tu ca hai duong
-            # nen phai quet ca hai trang thai, neu khong phien "completed"
-            # bi xoa file se nam mai trong Session History ma khong co ban ghi.
             .where(
                 RecordingSession.id.in_(sess_ids),
                 RecordingSession.status.in_(("finished", "completed")),
@@ -1254,5 +1269,7 @@ async def cleanup_empty_recordings(
             .values(status="failed", error_message="Cleaned up: 0 bytes captured")
         )
     await session.commit()
+    for rec_id in queued_delete_ids:
+        await finalize_queue.put_unique("delete_recording", rec_id)
     log.info("recordings.empty_cleaned", deleted_files=len(file_ids), updated_sessions=len(sess_ids))
     return {"status": "ok", "deleted_files": len(file_ids), "updated_sessions": len(sess_ids)}

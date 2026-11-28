@@ -2,7 +2,7 @@ import { writeFileSync } from "node:fs";
 import tailwindcss from "@tailwindcss/vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
-import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineConfig, loadEnv } from "vite";
 
 // StreamKeeper console - STATIC SPA build.
@@ -63,7 +63,7 @@ export default defineConfig(({ mode }) => {
       perfBundleReport(),
     ],
     resolve: {
-      alias: { "@": path.resolve(__dirname, "./src") },
+      alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
     },
     define: {
       "import.meta.env.VITE_API_BASE_URL": JSON.stringify(apiBaseUrl),

@@ -4,7 +4,14 @@
 
 set -uo pipefail
 
-COMPOSE="docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.prod.yml"
+TARGET_ENV="${TARGET_ENV:-production}"
+if [ "$TARGET_ENV" = "staging" ]; then
+  COMPOSE="docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.staging.yml"
+  EDGE_PORT="${EDGE_PORT:-8088}"
+else
+  COMPOSE="docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.prod.yml"
+  EDGE_PORT="${EDGE_PORT:-8080}"
+fi
 
 PASS=0
 FAIL=0
@@ -55,34 +62,45 @@ else
   bad "Alembic KHÔNG ở head. Kết quả: $($COMPOSE exec -T api alembic current 2>&1 | tail -1)"
 fi
 
-info "4. API healthz (nội bộ container)"
+info "4. API healthz & readyz + Worker heartbeat"
 api_health=$($COMPOSE exec -T api curl -fsS http://localhost:8000/healthz 2>/dev/null || true)
 if echo "$api_health" | grep -qi '"status":"ok"'; then
   ok "API: $api_health"
 else
   bad "API healthz lỗi: ${api_health:-no response}"
 fi
-
-info "5. Caddy phục vụ frontend (127.0.0.1:8080)"
-caddy_resp=$(curl -fsS -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/ 2>/dev/null || true)
-if [ "$caddy_resp" = "200" ]; then
-  ok "Caddy trả HTTP 200 tại 127.0.0.1:8080"
+api_ready=$($COMPOSE exec -T api curl -fsS http://localhost:8000/readyz 2>/dev/null || true)
+if echo "$api_ready" | grep -qi '"status":"ready"'; then
+  ok "API readyz: $api_ready"
 else
-  bad "Caddy không trả 200 (mã: ${caddy_resp:-none})"
+  bad "API readyz lỗi: ${api_ready:-no response}"
+fi
+if $COMPOSE exec -T worker python -m apps.worker.healthcheck >/dev/null 2>&1; then
+  ok "Worker heartbeat OK"
+else
+  bad "Worker healthcheck thất bại"
 fi
 
-info "6. Caddy proxy /api vào backend"
+info "5. Pingora Gateway phục vụ frontend (127.0.0.1:${EDGE_PORT})"
+caddy_resp=$(curl -fsS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${EDGE_PORT}/" 2>/dev/null || true)
+if [ "$caddy_resp" = "200" ]; then
+  ok "Gateway trả HTTP 200 tại 127.0.0.1:${EDGE_PORT}"
+else
+  bad "Gateway không trả 200 (mã: ${caddy_resp:-none})"
+fi
+
+info "6. Gateway proxy /api vào backend"
 # Phân biệt 3 trường hợp: 200 + JSON backend = proxy OK;
 # 200 + HTML = SPA fallback (/api/* KHÔNG được proxy);
-# 502/503 = Caddy/backend lỗi -> KHÔNG được tính là OK.
-api_code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/healthz 2>/dev/null || true)
-api_body=$(curl -s http://127.0.0.1:8080/api/healthz 2>/dev/null || true)
+# 502/503 = Gateway/backend lỗi -> KHÔNG được tính là OK.
+api_code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${EDGE_PORT}/api/healthz" 2>/dev/null || true)
+api_body=$(curl -s "http://127.0.0.1:${EDGE_PORT}/api/healthz" 2>/dev/null || true)
 if [ "$api_code" = "200" ] && printf '%s' "$api_body" | grep -Eq '^[[:space:]]*\{"status"[[:space:]]*:[[:space:]]*"ok"'; then
-  ok "Caddy proxy /api vào backend (mã 200, body: $api_body)"
+  ok "Gateway proxy /api vào backend (mã 200, body: $api_body)"
 elif [ "$api_code" = "200" ]; then
   bad "HTTP 200 nhưng body không phải JSON backend -> SPA fallback: ${api_body:0:80}"
 elif [ -z "$api_code" ] || [ "$api_code" = "000" ]; then
-  bad "Không kết nối được 127.0.0.1:8080/api/healthz (mã: ${api_code:-none})"
+  bad "Không kết nối được 127.0.0.1:${EDGE_PORT}/api/healthz (mã: ${api_code:-none})"
 else
   bad "/api/healthz trả mã $api_code (502/503 = backend lỗi) -> KHÔNG tính là proxy OK"
 fi

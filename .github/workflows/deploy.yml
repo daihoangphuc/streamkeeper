@@ -4,8 +4,19 @@ on:
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
+      environment:
+        description: "Target deployment environment"
+        required: false
+        type: choice
+        default: production
+        options:
+          - production
+          - staging
       rollback_tag:
         description: "(Optional) Git SHA / image tag to redeploy WITHOUT rebuilding. Leave empty to build & deploy the latest commit on main."
         required: false
@@ -29,8 +40,8 @@ jobs:
   # Quality, dependency audit and image scan must pass before deploy.
   # ────────────────────────────────────────────────────────────────
   backend_quality:
-    name: Backend quality (lint, tests, dependency audit)
-    if: github.event_name == 'push' || github.event.inputs.rollback_tag == ''
+    name: Backend quality (lint, tests, dependency audit, compose)
+    if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.rollback_tag == ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -58,12 +69,25 @@ jobs:
       - name: Backend dependency audit
         working-directory: backend
         run: |
+          uv python install 3.13
           uv export --locked --no-dev --no-emit-project --format requirements-txt --output-file /tmp/backend-requirements.txt
-          uvx --python 3.13 pip-audit --strict --requirement /tmp/backend-requirements.txt
+          uvx --python 3.13 pip-audit --strict --disable-pip --no-deps --requirement /tmp/backend-requirements.txt
+
+      - name: Validate Docker Compose overlays
+        env:
+          SECRET_KEY: ci-validation-secret-placeholder-32chars
+          TELEGRAM_BOT_TOKEN: 123456:ci-placeholder-token
+          TELEGRAM_CHAT_ID: "-1001234567890"
+          IMAGE_REPO: ghcr.io/example
+          IMAGE_TAG: ci
+        run: |
+          docker compose -f docker/docker-compose.sqlite.yml config -q
+          docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.prod.yml config -q
+          docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.staging.yml config -q
 
   frontend_quality:
     name: Frontend quality (audit, lint, typecheck)
-    if: github.event_name == 'push' || github.event.inputs.rollback_tag == ''
+    if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.rollback_tag == ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -101,8 +125,8 @@ jobs:
         run: npm test
 
   gateway_quality:
-    name: Gateway quality (Rust clippy & Pingora tests)
-    if: github.event_name == 'push' || github.event.inputs.rollback_tag == ''
+    name: Gateway quality (Rust clippy, audit & Pingora tests)
+    if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.rollback_tag == ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -131,6 +155,12 @@ jobs:
       - name: Cargo test (gateway)
         run: cargo test --manifest-path gateway/Cargo.toml --locked
 
+      - name: RustSec vulnerability audit (gateway)
+        uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          cargo-lock: gateway/Cargo.lock
+
   # ────────────────────────────────────────────────────────────────
   # BUILD — production frontend + Pingora gateway build runs in frontend.Dockerfile;
   # both images build in parallel with cached layers, tagged SHA + latest.
@@ -138,8 +168,8 @@ jobs:
   build:
     name: Build & push (${{ matrix.component }})
     needs: [backend_quality, frontend_quality, gateway_quality]
-    # Skipped entirely when this run is a pure rollback (rollback_tag set)
-    if: github.event_name == 'push' || github.event.inputs.rollback_tag == ''
+    # Skipped entirely on PRs or when running a rollback-only dispatch
+    if: github.event_name != 'pull_request' && (github.event_name == 'push' || github.event.inputs.rollback_tag == '')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:
@@ -205,7 +235,7 @@ jobs:
   scan:
     name: Trivy scan (${{ matrix.component }})
     needs: build
-    if: github.event_name == 'push' || github.event.inputs.rollback_tag == ''
+    if: github.event_name != 'pull_request' && (github.event_name == 'push' || github.event.inputs.rollback_tag == '')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -245,19 +275,15 @@ jobs:
   # auto-rollback về last-good tag nếu healthcheck fail
   # ────────────────────────────────────────────────────────────────
   deploy:
-    name: Deploy to VPS
+    name: Deploy to VPS (${{ github.event.inputs.environment || 'production' }})
     needs: [build, backend_quality, frontend_quality, gateway_quality, scan]
-    # Chạy sau khi build+quality success HOẶC khi cả hai bị skip có chủ đích
-    # (rollback-only run). Không bao giờ chạy nếu build/quality thực sự fail.
-    if: always() && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.backend_quality.result == 'success' || needs.backend_quality.result == 'skipped') && (needs.frontend_quality.result == 'success' || needs.frontend_quality.result == 'skipped') && (needs.gateway_quality.result == 'success' || needs.gateway_quality.result == 'skipped') && (needs.scan.result == 'success' || needs.scan.result == 'skipped')
+    # Chạy sau khi build+quality success HOẶC khi rollback-only dispatch; never on PR.
+    if: always() && github.event_name != 'pull_request' && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.backend_quality.result == 'success' || needs.backend_quality.result == 'skipped') && (needs.frontend_quality.result == 'success' || needs.frontend_quality.result == 'skipped') && (needs.gateway_quality.result == 'success' || needs.gateway_quality.result == 'skipped') && (needs.scan.result == 'success' || needs.scan.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    # GitHub Environment: vào Settings > Environments > production để bật
-    # required reviewers (duyệt tay trước khi deploy) nếu cần. Không cấu
-    # hình gì thì hành vi y hệt trước, secrets repo-level vẫn dùng được.
-    environment: production
+    environment: ${{ github.event.inputs.environment || 'production' }}
     concurrency:
-      group: deploy-production
+      group: deploy-${{ github.event.inputs.environment || 'production' }}
       # Không bao giờ cancel deploy đang chạy — xếp hàng run tiếp theo,
       # tránh để VPS ở trạng thái nửa-vỡ.
       cancel-in-progress: false
@@ -270,6 +296,8 @@ jobs:
         run: |
           REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
           echo "image_repo=${{ env.REGISTRY }}/${REPO_LOWER}" >> "$GITHUB_OUTPUT"
+          TARGET_ENV="${{ github.event.inputs.environment || 'production' }}"
+          echo "target_env=${TARGET_ENV}" >> "$GITHUB_OUTPUT"
           if [ -n "${{ github.event.inputs.rollback_tag }}" ]; then
             echo "image_tag=${{ github.event.inputs.rollback_tag }}" >> "$GITHUB_OUTPUT"
             echo "Manual rollback requested -> ${{ github.event.inputs.rollback_tag }}" >> "$GITHUB_STEP_SUMMARY"
@@ -283,7 +311,7 @@ jobs:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_KEY }}
-          source: "docker/docker-compose.sqlite.yml,docker/docker-compose.sqlite.prod.yml,docker/scripts/cleanup_images.sh,scripts/measure.sh,scripts/healthcheck.sh,scripts/setup_vps_swap.sh"
+          source: "docker/docker-compose.sqlite.yml,docker/docker-compose.sqlite.prod.yml,docker/docker-compose.sqlite.staging.yml,docker/scripts/cleanup_images.sh,scripts/measure.sh,scripts/healthcheck.sh,scripts/setup_vps_swap.sh"
           target: "streamkeeper"
           overwrite: true
 
@@ -295,6 +323,7 @@ jobs:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           IMAGE_REPO: ${{ steps.resolve.outputs.image_repo }}
           IMAGE_TAG: ${{ steps.resolve.outputs.image_tag }}
+          TARGET_ENV: ${{ steps.resolve.outputs.target_env }}
           ENV_DOCKER: ${{ secrets.ENV_DOCKER }}
           ENV_BACKEND: ${{ secrets.ENV_BACKEND }}
           ENV_FRONTEND: ${{ secrets.ENV_FRONTEND }}
@@ -303,7 +332,7 @@ jobs:
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_KEY }}
           command_timeout: 20m
-          envs: GHCR_ACTOR,GHCR_TOKEN,IMAGE_REPO,IMAGE_TAG,ENV_DOCKER,ENV_BACKEND,ENV_FRONTEND
+          envs: GHCR_ACTOR,GHCR_TOKEN,IMAGE_REPO,IMAGE_TAG,TARGET_ENV,ENV_DOCKER,ENV_BACKEND,ENV_FRONTEND
           script: |
             set -euo pipefail
 
@@ -312,15 +341,30 @@ jobs:
             STEP_TS=$SECONDS
             step() { local now=$SECONDS; echo "[$(date '+%H:%M:%S')] ✔ $1 — $((now - STEP_TS))s"; STEP_TS=$now; }
 
-            APP_DIR="$HOME/streamkeeper"
+            if [ "${TARGET_ENV}" = "staging" ]; then
+              APP_DIR="$HOME/streamkeeper-staging"
+              OVERLAY="docker/docker-compose.sqlite.staging.yml"
+              EDGE_PORT="8088"
+            else
+              APP_DIR="$HOME/streamkeeper"
+              OVERLAY="docker/docker-compose.sqlite.prod.yml"
+              EDGE_PORT="8080"
+            fi
+
+            mkdir -p "$APP_DIR/docker/scripts" "$APP_DIR/backend" "$APP_DIR/frontend" "$APP_DIR/docker/media" "$APP_DIR/scripts"
+            if [ "${TARGET_ENV}" = "staging" ] && [ -d "$HOME/streamkeeper/docker" ]; then
+              cp -f "$HOME/streamkeeper/docker/docker-compose.sqlite.yml" "$APP_DIR/docker/" 2>/dev/null || true
+              cp -f "$HOME/streamkeeper/docker/docker-compose.sqlite.staging.yml" "$APP_DIR/docker/" 2>/dev/null || true
+              cp -f "$HOME/streamkeeper/docker/scripts/cleanup_images.sh" "$APP_DIR/docker/scripts/" 2>/dev/null || true
+              cp -f "$HOME/streamkeeper/scripts/healthcheck.sh" "$APP_DIR/scripts/" 2>/dev/null || true
+            fi
             cd "$APP_DIR"
-            mkdir -p docker backend frontend docker/media
 
             printf '%s\n' "$ENV_DOCKER"   > docker/.env
             printf '%s\n' "$ENV_BACKEND"  > backend/.env
             printf '%s\n' "$ENV_FRONTEND" > frontend/.env
             chmod 600 docker/.env backend/.env frontend/.env
-            step "env files written"
+            step "env files written ($TARGET_ENV)"
 
             # Tag healthy lần deploy thành công gần nhất — dùng làm mục tiêu
             # rollback tự động nếu deploy này fail.
@@ -341,7 +385,7 @@ jobs:
 
             echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
 
-            COMPOSE="docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.prod.yml"
+            COMPOSE="docker compose -f docker/docker-compose.sqlite.yml -f ${OVERLAY}"
 
             # Fail fast nếu compose file lỗi thay vì fail giữa chừng
             $COMPOSE config -q
@@ -350,32 +394,29 @@ jobs:
             $COMPOSE pull
             step "images pulled"
 
-            # Backup SQLite (transaction-safe bằng sqlite3 backup API) TRƯỚC
-            # khi chạy migration. Lỗi backup chỉ cảnh báo, không chặn deploy
-            # (vd: lần deploy đầu tiên api chưa chạy) — nhưng log rõ để điều tra.
-            BK="streamkeeper-$(date +%Y%m%d_%H%M%S).db"
-            $COMPOSE exec -T api mkdir -p /data/streamkeeper/backups 2>/dev/null || true
-            if $COMPOSE exec -T api python -c "import sqlite3; s=sqlite3.connect('/data/streamkeeper/streamkeeper.db'); d=sqlite3.connect('/data/streamkeeper/backups/${BK}'); s.backup(d); d.close(); s.close()" 2>/dev/null; then
-              echo "DB backed up: ${BK}"
-              $COMPOSE exec -T api sh -c "ls -1t /data/streamkeeper/backups/streamkeeper-*.db 2>/dev/null | tail -n +8 | xargs -r rm -f" 2>/dev/null || true
-            else
-              echo "WARN: DB backup failed/skipped — tiếp tục deploy."
-            fi
-            step "db backup"
+            PRE_REV="$($COMPOSE exec -T api alembic current 2>/dev/null | awk '{print $1}' | head -n1 || true)"
 
-            # Release SQLite locks before bootstrap/migrations and the new
-            # API's schema compatibility check. The old worker can otherwise
-            # keep writing while the replacement API waits on the same DB.
+            # Dừng api + worker TRƯỚC khi backup và migrate để không còn writer giữ khóa WAL
             $COMPOSE stop --timeout 120 api worker
-            step "old api and worker stopped for sqlite migration"
+            step "old api and worker stopped for clean snapshot & migration"
 
+            BK="streamkeeper-$(date +%Y%m%d_%H%M%S).db"
+            BK_PATH="/data/streamkeeper/backups/${BK}"
+            if $COMPOSE run --rm --no-deps --entrypoint python api -c "import os, sqlite3; os.makedirs('/data/streamkeeper/backups', exist_ok=True); db='/data/streamkeeper/streamkeeper.db'; os.path.exists(db) or exit(2); s=sqlite3.connect(db); d=sqlite3.connect('${BK_PATH}'); s.backup(d); d.close(); s.close(); c=sqlite3.connect('${BK_PATH}'); assert c.execute('PRAGMA quick_check').fetchone()[0]=='ok'; c.close()" 2>/dev/null; then
+              echo "Clean offline DB backup verified: ${BK}"
+              $COMPOSE run --rm --no-deps --entrypoint sh api -c "ls -1t /data/streamkeeper/backups/streamkeeper-*.db 2>/dev/null | tail -n +8 | xargs -r rm -f" 2>/dev/null || true
+            else
+              BK=""
+              echo "WARN: Offline DB backup skipped (first deploy or empty DB)."
+            fi
+            step "offline db backup"
+
+            MIGRATED=0
             deploy_and_check () {
               # This function is called in an `if` condition, where Bash
               # suppresses errexit inside the function. Check critical deploy
               # steps explicitly so a failed migration cannot be reported as
               # a healthy deploy merely because the old API still answers.
-              # Bootstrap is a one-shot service. Run it explicitly so later
-              # `up` calls do not try to start it again as an implicit dependency.
               if ! $COMPOSE run --rm --no-deps sqlite-bootstrap; then
                 echo "ERROR: SQLite bootstrap failed."
                 return 1
@@ -385,9 +426,11 @@ jobs:
                 echo "ERROR: database migration failed; aborting deployment."
                 return 1
               fi
+              POST_REV="$($COMPOSE run --rm --no-deps --entrypoint alembic api current 2>/dev/null | awk '{print $1}' | head -n1 || true)"
+              if [ -n "$PRE_REV" ] && [ -n "$POST_REV" ] && [ "$PRE_REV" != "$POST_REV" ]; then
+                MIGRATED=1
+              fi
 
-              # Start and wait for the API before starting its dependents. Use
-              # --no-deps because bootstrap has already completed explicitly.
               if ! $COMPOSE up -d --no-build --no-deps --wait --wait-timeout 300 api; then
                 echo "ERROR: API failed to start or become healthy."
                 return 1
@@ -398,19 +441,22 @@ jobs:
                 return 1
               fi
 
-              # Check thêm ở tầng ứng dụng: "container healthy" chưa chắc
-              # đồng nghĩa "API đang phục vụ traffic đúng".
+              # Smoke test sau deploy: API /healthz, /readyz, Worker healthcheck, và Gateway / + /api/healthz
               for i in $(seq 1 15); do
-                if $COMPOSE exec -T api curl -fsS -H 'Host: localhost' http://127.0.0.1:8000/healthz >/dev/null 2>&1; then
-                  echo "API healthy"; return 0
+                if $COMPOSE exec -T api curl -fsS -H 'Host: localhost' http://127.0.0.1:8000/healthz >/dev/null 2>&1 \
+                   && $COMPOSE exec -T api curl -fsS -H 'Host: localhost' http://127.0.0.1:8000/readyz >/dev/null 2>&1 \
+                   && $COMPOSE exec -T worker python -m apps.worker.healthcheck >/dev/null 2>&1 \
+                   && curl -fsS "http://127.0.0.1:${EDGE_PORT}/" >/dev/null 2>&1 \
+                   && curl -fsS "http://127.0.0.1:${EDGE_PORT}/api/healthz" | grep -q '"status"'; then
+                  echo "Full stack smoke test passed (API + Worker + Gateway :${EDGE_PORT})"; return 0
                 fi
-                echo "waiting api ($i/15)..."; sleep 4
+                echo "waiting full stack smoke test ($i/15)..."; sleep 4
               done
               return 1
             }
 
             if deploy_and_check; then
-              step "containers up + healthy"
+              step "containers up + smoke test passed"
               echo "$IMAGE_TAG" > docker/.last_good_tag
               # Retry cleanup SAU khi container cũ đã bị thay thế: lúc này image
               # cũ không còn bị container stopped giữ -> giải phóng disk thật.
@@ -433,20 +479,27 @@ jobs:
               fi
 
               docker logout ghcr.io || true
-              echo "Deploy completed successfully (tag: ${IMAGE_TAG})."
+              echo "Deploy completed successfully (env: ${TARGET_ENV}, tag: ${IMAGE_TAG})."
 
             else
-              echo "Healthcheck FAILED for tag ${IMAGE_TAG}"
+              echo "Smoke test FAILED for tag ${IMAGE_TAG}"
               docker inspect streamkeeper-api-1 --format '{{json .State.Health}}' || true
               $COMPOSE logs --tail=150 api worker caddy sqlite-bootstrap || true
 
+              $COMPOSE stop --timeout 60 api worker || true
               if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$IMAGE_TAG" ]; then
                 echo "Rolling back automatically to last known-good tag: ${PREV_TAG}"
                 sed -i '/^IMAGE_TAG=/d' docker/.env
                 echo "IMAGE_TAG=${PREV_TAG}" >> docker/.env
                 $COMPOSE pull
-                # Restore the API first without activating its one-shot
-                # sqlite-bootstrap dependency, then restore the dependents.
+                if [ -n "$BK" ] && [ "$MIGRATED" -eq 1 ]; then
+                  echo "Schema revision changed during failed deploy (${PRE_REV} -> ${POST_REV}); restoring pre-deploy SQLite snapshot ${BK}..."
+                  if ! $COMPOSE run --rm --no-deps --user 0:0 api python -m apps.bootstrap restore-backup "${BK_PATH}"; then
+                    echo "WARN: restore-backup CLI unavailable in rollback image; falling back to atomic Python restore."
+                    $COMPOSE run --rm --no-deps --user 0:0 --entrypoint python api -c "import os, shutil, sqlite3; c=sqlite3.connect('${BK_PATH}'); assert c.execute('PRAGMA integrity_check').fetchone()[0]=='ok'; c.close(); db='/data/streamkeeper/streamkeeper.db'; tmp='/data/streamkeeper/streamkeeper.db.restore.tmp'; shutil.copy2('${BK_PATH}', tmp); [os.path.exists(p) and os.remove(p) for p in (db+'-wal', db+'-shm')]; os.replace(tmp, db)" || true
+                  fi
+                  $COMPOSE run --rm --no-deps --user 0:0 --entrypoint chown api -R 10001:10001 /data/streamkeeper || true
+                fi
                 if $COMPOSE up -d --no-build --no-deps --wait --wait-timeout 300 api; then
                   $COMPOSE up -d --no-build --no-deps --remove-orphans --wait --wait-timeout 300 worker telegram-bot-api caddy || true
                 else

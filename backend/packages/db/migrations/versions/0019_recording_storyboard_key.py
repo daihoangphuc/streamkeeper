@@ -14,10 +14,17 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column(
-        "recording_files", sa.Column("storyboard_key", sa.Text(), nullable=True)
-    )
+    bind = op.get_bind()
+    cols = {c["name"] for c in sa.inspect(bind).get_columns("recording_files")}
+    if "storyboard_key" not in cols:
+        op.add_column(
+            "recording_files", sa.Column("storyboard_key", sa.Text(), nullable=True)
+        )
 
 
 def downgrade() -> None:
-    op.drop_column("recording_files", "storyboard_key")
+    bind = op.get_bind()
+    cols = {c["name"] for c in sa.inspect(bind).get_columns("recording_files")}
+    if "storyboard_key" in cols:
+        with op.batch_alter_table("recording_files") as batch_op:
+            batch_op.drop_column("storyboard_key")

@@ -57,8 +57,9 @@ def downgrade() -> None:
 
     if "recording_sessions" in tables:
         columns = [c["name"] for c in inspector.get_columns("recording_sessions")]
-        if "node_region" in columns and conn.dialect.name != "sqlite":
-            op.execute("ALTER TABLE recording_sessions DROP COLUMN node_region;")
+        if "node_region" in columns:
+            with op.batch_alter_table("recording_sessions") as batch_op:
+                batch_op.drop_column("node_region")
 
     if "worker_nodes" in tables:
         op.execute("DROP TABLE IF EXISTS worker_nodes;")

@@ -389,6 +389,7 @@ async def _supervise_segment(
     stop_check=None,
     progress=None,
     no_data_timeout: float = 60.0,
+    disk_low_check=None,
 ) -> tuple[bool, bool]:
     """Wait for ffmpeg to exit, polling ~every 5s for a manual stop request.
 
@@ -404,6 +405,7 @@ async def _supervise_segment(
     still_live=True so the caller can blacklist that rendition and fall back.
     """
     started = time.monotonic()
+    last_disk_check = started
     baseline = progress() if progress is not None else None
     while True:
         try:
@@ -414,8 +416,15 @@ async def _supervise_segment(
                 log.info("session.stop_requested")
                 await supervisor.terminate(proc)
                 return False, True
+            now_m = time.monotonic()
+            if disk_low_check is not None and (now_m - last_disk_check) >= 20.0:
+                last_disk_check = now_m
+                if await disk_low_check():
+                    log.error("recorder.critical_low_disk_stopping_session")
+                    await supervisor.terminate(proc)
+                    return False, True
             if baseline is not None:
-                waited = time.monotonic() - started
+                waited = now_m - started
                 if progress() > baseline:
                     # Bytes are flowing -- stop watching the clock for this spawn.
                     baseline = None
@@ -649,6 +658,22 @@ async def run_session(registry, settings, session_id) -> None:
                         rendition.url, out_path, rendition.headers, proxy=proxy,
                         input_protocol=getattr(rendition, "protocol", None),
                     )
+                async def _disk_critical() -> bool:
+                    free_gb = await _free_disk_gb_cached(settings.recorder_local_scratch_dir)
+                    floor_gb = max(0.5, float(settings.recorder_min_free_disk_gb) * 0.4)
+                    if free_gb < floor_gb:
+                        from packages.core.alerts import emit_alert
+
+                        await emit_alert(
+                            settings,
+                            "recorder_disk_critical",
+                            severity="critical",
+                            title="Recorder scratch disk critically low; stopping active recording safely",
+                            details=f"free_gb={free_gb:.2f} floor_gb={floor_gb:.2f} session_id={session_id}",
+                        )
+                        return True
+                    return False
+
                 log.info("ffmpeg.spawn", out_path=out_desc, pid=getattr(proc, "pid", None))
                 try:
                     still_live, stopped = await _supervise_segment(
@@ -661,6 +686,7 @@ async def run_session(registry, settings, session_id) -> None:
                             if use_hls
                             else None
                         ),
+                        disk_low_check=_disk_critical,
                     )
                 finally:
                     await supervisor.terminate(proc)
@@ -1031,4 +1057,6 @@ async def run() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(run())
+    from packages.core.signals import run_with_graceful_shutdown
+
+    asyncio.run(run_with_graceful_shutdown(run))

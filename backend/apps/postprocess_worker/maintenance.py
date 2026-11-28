@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
+from packages.core.alerts import emit_alert
 from packages.core.logging import get_logger
 from packages.core.settings import Settings, get_settings
 from packages.storage import get_storage
@@ -91,6 +92,15 @@ def _vacuum_into_sync(db_path: str, out_path: str) -> None:
         conn.close()
 
 
+def _quick_check_sync(db_path: str) -> str:
+    conn = sqlite3.connect(db_path)
+    try:
+        row = conn.execute("PRAGMA quick_check").fetchone()
+        return str(row[0]) if row else "unknown"
+    finally:
+        conn.close()
+
+
 def _gzip_file_sync(source_path: str, target_path: str) -> None:
     with open(source_path, "rb") as source, gzip.open(target_path, "wb", compresslevel=6) as target:
         shutil.copyfileobj(source, target)
@@ -110,11 +120,38 @@ async def _run_one_backup(settings: Settings, db_path: str) -> None:
         return
 
     try:
+        db_size = os.path.getsize(db_path)
+        tmp_dir = os.path.dirname(tmp_path) or os.path.dirname(os.path.abspath(db_path))
+        free_bytes = shutil.disk_usage(tmp_dir).free
+        needed_bytes = max(db_size * 2, 100 * 1024 * 1024)
+        if free_bytes < needed_bytes:
+            await emit_alert(
+                settings,
+                "backup_low_disk",
+                severity="critical",
+                title="SQLite backup skipped due to low disk",
+                details=f"free_mb={free_bytes // (1024**2)} needed_mb={needed_bytes // (1024**2)}",
+            )
+            log.error("backup.skipped_low_disk", free_bytes=free_bytes, needed_bytes=needed_bytes)
+            return
+
         # 1. VACUUM INTO via pure sqlite3
         await asyncio.to_thread(_vacuum_into_sync, db_path, tmp_path)
 
         if not os.path.isfile(tmp_path):
             log.error("backup.failed", error="Vacuum completed but file not found")
+            return
+
+        qc = await asyncio.to_thread(_quick_check_sync, tmp_path)
+        if qc.lower() != "ok":
+            await emit_alert(
+                settings,
+                "backup_corrupt",
+                severity="critical",
+                title="SQLite backup snapshot failed quick_check",
+                details=f"result={qc}",
+            )
+            log.error("backup.integrity_check_failed", result=qc)
             return
 
         raw_size = os.path.getsize(tmp_path)

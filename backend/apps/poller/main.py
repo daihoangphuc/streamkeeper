@@ -484,4 +484,6 @@ async def run() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(run())
+    from packages.core.signals import run_with_graceful_shutdown
+
+    asyncio.run(run_with_graceful_shutdown(run))

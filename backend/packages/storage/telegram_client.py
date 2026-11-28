@@ -156,6 +156,10 @@ class TelegramClient:
             return ""
         return val[:6] + "***" if len(val) >= 6 else "***"
 
+    def _redact_url(self, url: str) -> str:
+        import re
+        return re.sub(r"/bot[^/]+/", "/bot***/", url)
+
     async def close(self):
         await self._client.aclose()
 
@@ -194,7 +198,7 @@ class TelegramClient:
         while True:
             attempts += 1
             await self._wait_for_rate_limit(is_heavy)
-            masked_url = url.replace(self._token, self._mask(self._token))
+            masked_url = self._redact_url(url)
             try:
                 response = await self._client.request(method, url, **kwargs)
 
@@ -273,7 +277,7 @@ class TelegramClient:
         chosen_token = bot_token or self._next_token()
         chosen_chat_id = chat_id or self._chat_id
         url = f"{self._api_base}/bot{chosen_token}/sendDocument"
-        masked_url = url.replace(chosen_token, self._mask(chosen_token))
+        masked_url = self._redact_url(url)
         backoff = _RETRY_BACKOFF
         expected_size = await asyncio.to_thread(os.path.getsize, file_path)
 

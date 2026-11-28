@@ -1050,12 +1050,9 @@ async def upload_export_file(
     export_jobs.set_work_dir(job_id, tmp_dir)
     out_path = os.path.join(tmp_dir, f"recording-{job.recording_id}.mp4")
 
-    # Ghi file MP4 (co the hang GB) bang IO dong se chan event loop cua API:
-    # day xuong thread pool giong nhu upload-segment.
-    data = await file.read(1024 * 1024 * 1024 + 1)
-    if len(data) > 1024 * 1024 * 1024 or len(data) < 12 or data[4:8] != b"ftyp":
-        raise HTTPException(status_code=415, detail="Invalid or oversized MP4")
+    max_export_bytes = 1024 * 1024 * 1024
     written = 0
+    header_checked = False
     try:
         with open(out_path, "wb") as fh:
             while True:
@@ -1063,15 +1060,21 @@ async def upload_export_file(
                 if not chunk:
                     break
                 written += len(chunk)
-                if written > 1024 * 1024 * 1024:
+                if written > max_export_bytes:
                     raise HTTPException(status_code=413, detail="Upload too large")
-                fh.write(chunk)
+                await asyncio.to_thread(fh.write, chunk)
+                if not header_checked and written >= 12:
+                    fh.flush()
+                    with open(out_path, "rb") as check_fh:
+                        header = check_fh.read(12)
+                    if header[4:8] != b"ftyp":
+                        raise HTTPException(status_code=415, detail="Invalid MP4 content")
+                    header_checked = True
     except Exception:
         shutil.rmtree(tmp_dir, ignore_errors=True)
         raise
-    with open(out_path, "rb") as fh:
-        header = fh.read(12)
-    if written < 12 or header[4:8] != b"ftyp":
+
+    if not header_checked or written < 12:
         shutil.rmtree(tmp_dir, ignore_errors=True)
         raise HTTPException(status_code=415, detail="Invalid MP4 content")
 

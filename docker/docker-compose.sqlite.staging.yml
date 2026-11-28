@@ -1,0 +1,62 @@
+name: streamkeeper-staging
+
+services:
+  sqlite-bootstrap:
+    build: !reset null
+    image: ${IMAGE_REPO}/streamkeeper-backend:${IMAGE_TAG:-staging}
+    environment:
+      ENV: staging
+
+  api:
+    build: !reset null
+    image: ${IMAGE_REPO}/streamkeeper-backend:${IMAGE_TAG:-staging}
+    cpus: 0.50
+    environment:
+      ENV: staging
+      LOG_LEVEL: ${LOG_LEVEL:-DEBUG}
+      TRUSTED_HOSTS: ${STAGING_TRUSTED_HOSTS:-staging.streamkeeper.phucndh.tech},localhost,127.0.0.1,api
+    restart: unless-stopped
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -H 'Host: localhost' http://127.0.0.1:8000/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+
+  worker:
+    build: !reset null
+    image: ${IMAGE_REPO}/streamkeeper-backend:${IMAGE_TAG:-staging}
+    cpus: 0.75
+    environment:
+      ENV: staging
+      RECORDER_MAX_CONCURRENT_SESSIONS: 2
+    restart: unless-stopped
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD-SHELL", "python -m apps.worker.healthcheck || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+  caddy:
+    build: !reset null
+    image: ${IMAGE_REPO}/streamkeeper-caddy:${IMAGE_TAG:-staging}
+    ports: !override
+      - "127.0.0.1:8088:80"
+    cpus: 0.25
+    environment:
+      ENV: staging
+      TRUSTED_HOSTS: ${STAGING_TRUSTED_HOSTS:-staging.streamkeeper.phucndh.tech},localhost,127.0.0.1,api
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:80/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+
+  telegram-bot-api:
+    image: aiogram/telegram-bot-api:10.3
+    cpus: 0.25
+    restart: unless-stopped

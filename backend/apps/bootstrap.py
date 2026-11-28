@@ -7,8 +7,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import gzip
+import json
 import os
+import shutil
+import sqlite3
 from pathlib import Path
+from typing import Any
 
 import sqlalchemy
 from alembic.config import Config
@@ -296,6 +301,94 @@ async def reset_api_key(email: str) -> None:
     print("")
 
 
+def restore_sqlite_backup(backup_path: str, target_db_path: str | None = None) -> dict[str, Any]:
+    """Verify and atomically restore a SQLite snapshot (.db or .db.gz), removing stale WAL/SHM."""
+    from apps.postprocess_worker.maintenance import sqlite_path_from_url
+    from packages.core.settings import get_settings
+
+    src = Path(backup_path)
+    if not src.is_file():
+        raise FileNotFoundError(f"Backup file not found: {src}")
+
+    if target_db_path is None:
+        resolved = sqlite_path_from_url(get_settings().database_url or "")
+        if not resolved:
+            raise ValueError("DATABASE_URL is not SQLite and --target was not provided")
+        dst = Path(resolved)
+    else:
+        dst = Path(target_db_path)
+
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp_restore = dst.with_name(dst.name + ".restore_tmp")
+
+    try:
+        max_bytes = 2 * 1024 * 1024 * 1024  # 2 GiB safety decompression cap
+        if src.name.endswith(".gz") or src.suffix == ".gz":
+            written = 0
+            with gzip.open(src, "rb") as gz_in, open(tmp_restore, "wb") as out_f:
+                while chunk := gz_in.read(1024 * 1024):
+                    written += len(chunk)
+                    if written > max_bytes:
+                        raise ValueError("Decompressed backup exceeds 2 GiB limit")
+                    out_f.write(chunk)
+        else:
+            shutil.copyfile(src, tmp_restore)
+
+        conn = sqlite3.connect(tmp_restore)
+        try:
+            row = conn.execute("PRAGMA integrity_check").fetchone()
+            integrity = str(row[0]) if row else "unknown"
+            if integrity.lower() != "ok":
+                raise RuntimeError(f"Backup failed PRAGMA integrity_check: {integrity}")
+            tables = {
+                r[0]
+                for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            }
+            required = {"users", "targets", "recording_sessions", "recording_files"}
+            missing = sorted(required - tables)
+            if missing:
+                raise RuntimeError(f"Backup missing core tables: {missing}")
+
+            alembic_ver: str | None = None
+            if "alembic_version" in tables:
+                ver_row = conn.execute("SELECT version_num FROM alembic_version LIMIT 1").fetchone()
+                alembic_ver = str(ver_row[0]) if ver_row else None
+
+            counts = {
+                tbl: int(conn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0])
+                for tbl in ("users", "targets", "recording_sessions", "recording_files")
+            }
+        finally:
+            conn.close()
+
+        if dst.exists():
+            shutil.copy2(dst, dst.with_name(dst.name + ".pre_restore.bak"))
+
+        for sidecar_suffix in ("-wal", "-shm"):
+            sidecar = Path(str(dst) + sidecar_suffix)
+            if sidecar.exists():
+                sidecar.unlink()
+
+        os.replace(tmp_restore, dst)
+        if os.name == "posix" and os.geteuid() == 0:
+            os.chown(dst, 10001, 10001)
+
+        return {
+            "status": "ok",
+            "restored_to": str(dst),
+            "integrity": integrity,
+            "alembic_version": alembic_ver,
+            "counts": counts,
+        }
+    except Exception:
+        if tmp_restore.exists():
+            try:
+                tmp_restore.unlink()
+            except OSError:
+                pass
+        raise
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="StreamKeeper bootstrap")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -310,6 +403,9 @@ def main() -> None:
     sub.add_parser("reset-all", help="Reset all data back to clean state (keeps only users & platforms)")
     sub.add_parser("seed-targets", help="Seed default TikTok targets for the first user")
     sub.add_parser("enrich-targets", help="Enrich avatar and display name for all targets from TikTok")
+    restore_p = sub.add_parser("restore-backup", help="Verify and atomically restore a .db or .db.gz SQLite backup")
+    restore_p.add_argument("backup_path")
+    restore_p.add_argument("--target", dest="target", default=None, help="Override destination SQLite file path")
     args = parser.parse_args()
     if args.command == "init-sqlite":
         asyncio.run(bootstrap_sqlite())
@@ -329,6 +425,9 @@ def main() -> None:
         asyncio.run(seed_targets())
     elif args.command == "enrich-targets":
         asyncio.run(enrich_all_targets())
+    elif args.command == "restore-backup":
+        summary = restore_sqlite_backup(args.backup_path, args.target)
+        print(json.dumps(summary, indent=2))
 
 
 if __name__ == "__main__":

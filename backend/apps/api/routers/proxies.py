@@ -1,12 +1,16 @@
 """API endpoints for Smart Proxy Pool & Captcha Solver management."""
 from __future__ import annotations
 
+import asyncio
+import ipaddress
 from typing import Any
+from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from apps.api.auth import require_role
+from apps.postprocess_worker.notify import _is_safe_url
 from packages.core.captcha_solver import get_captcha_solver
 from packages.core.logging import get_logger
 from packages.core.proxy_manager import get_proxy_pool
@@ -49,6 +53,31 @@ async def list_proxies(
     }
 
 
+def _is_safe_proxy_entry(raw_url: str) -> bool:
+    """Reject empty, non-proxy schemes, or loopback/link-local metadata proxy hosts."""
+    candidate = raw_url.strip()
+    if not candidate:
+        return False
+    if "://" not in candidate:
+        candidate = f"http://{candidate}"
+    try:
+        parsed = urlparse(candidate)
+    except Exception:  # noqa: BLE001
+        return False
+    if parsed.scheme.lower() not in ("http", "https", "socks5", "socks5h", "socks4") or not parsed.hostname:
+        return False
+    host = parsed.hostname.strip().lower()
+    if host in ("localhost", "localhost.localdomain"):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+            return False
+    except ValueError:
+        pass
+    return True
+
+
 @router.post("/proxies", response_model=dict[str, Any])
 async def add_proxies(
     req: AddProxyRequest,
@@ -58,6 +87,8 @@ async def add_proxies(
     pool = get_proxy_pool()
     added = 0
     for raw in req.proxies:
+        if not _is_safe_proxy_entry(raw):
+            raise HTTPException(status_code=422, detail="Unsafe or invalid proxy URL")
         entry = pool.add_proxy(raw, region=req.region, tags=req.tags)
         if entry:
             added += 1
@@ -89,6 +120,8 @@ async def test_all_proxies(
     _user: User = Depends(require_role(["admin", "owner"])),
 ) -> ProxyTestResponse:
     """Asynchronously tests connectivity and measures ping latency for all proxies in the pool."""
+    if not await asyncio.to_thread(_is_safe_url, test_url):
+        raise HTTPException(status_code=422, detail="Unsafe or unresolvable test_url")
     pool = get_proxy_pool()
     results = await pool.test_all_proxies(test_url=test_url)
     healthy = sum(1 for r in results if r.get("status") == "healthy")

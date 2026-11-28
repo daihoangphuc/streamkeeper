@@ -20,8 +20,8 @@ header, or the `DEFAULT_LANGUAGE` env var.
 
 ```mermaid
 flowchart LR
-  Client["API consumer / Dashboard"] --> Caddy["Caddy / SPA"]
-  Caddy -->|REST + API key + SSE| API["API (FastAPI)"]
+  Client["API consumer / Dashboard"] --> Gateway["Pingora Edge Gateway (Rust) / SPA"]
+  Gateway -->|REST + Auth0/API key + SSE| API["API (FastAPI)"]
   API --> DB[(SQLite WAL)]
   Poller["Live poller"] -->|check_live via adapters| Platform["Platform webcast API"]
   Poller --> DB
@@ -30,17 +30,17 @@ flowchart LR
   FF -->|pull FLV / HLS| Platform
   RW -->|HLS segments| Scratch[(scratch volume)]
   RW -->|chunked upload| TG["Telegram archive"]
-  Caddy -->|signed request + cache hit| Cache[(tg_cache volume)]
+  Gateway -->|HMAC verify + cache hit| Cache[(tg_cache volume)]
   TG -->|cache miss| API
   RW --> DB
 ```
 
 Production services (in `docker/docker-compose.sqlite.yml`):
 
-1. **API** (`apps/api`) - stateless CRUD, SSE event fan-out + API-key auth.
-2. **Unified Worker** (`apps/worker/main.py`) - runs poller, recorder, postprocess, retention, backup and reconciliation loops in one async process.
-3. **Local Bot API Server** - handles large Telegram files and shares its data volume with playback.
-4. **Caddy** - serves the SPA and reads cached media directly from the shared cache volume.
+1. **API** (`apps/api`) - stateless CRUD, SSE event fan-out, runtime error tracking & Dual-Auth (Auth0 RS256 JWKS + API key).
+2. **Unified Worker** (`apps/worker/main.py`) - runs poller, recorder, postprocess, retention, backup, alerting and reconciliation loops in one async process.
+3. **Local Bot API Server** - handles large Telegram files internally (no host port exposed) and shares its data volume with playback.
+4. **Pingora Gateway** (`caddy` service, `gateway/`) - non-root Rust HTTP edge gateway serving precompressed SPA assets, verifying media HMAC-SHA256 in-process, and streaming cached Range bytes straight off disk.
 
 ## Quick start (SQLite + Telegram)
 

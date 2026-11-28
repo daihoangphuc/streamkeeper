@@ -56,6 +56,10 @@ fn main() -> ExitCode {
     env_logger::init();
 
     let config = GatewayConfig::from_env();
+    if let Err(err) = config.validate() {
+        eprintln!("streamkeeper-gateway configuration error: {err}");
+        return ExitCode::FAILURE;
+    }
     let listen_addr = config.listen_addr.clone();
     let conf = ServerConf {
         threads: config.threads,
