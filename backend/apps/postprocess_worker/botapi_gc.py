@@ -81,39 +81,10 @@ def _to_utc_naive(value: datetime) -> datetime:
     return value.astimezone(UTC).replace(tzinfo=None)
 
 
-async def botapi_gc_once() -> GCResult:
-    """One GC pass. Safe to call repeatedly; dry-run unless explicitly enabled."""
-    settings = get_settings()
-    data_dir = settings.telegram_bot_api_data_dir
-    enabled = bool(getattr(settings, "telegram_bot_api_gc_enabled", False))
-    # Dedicated grace period, with a fallback for older deployments whose
-    # settings object predates telegram_bot_api_gc_grace_days. Never tie this to
-    # retention_days: an operator keeping recordings for 36500 days would
-    # otherwise disable GC entirely (cutoff before the file ever existed).
-    grace_days = int(
-        getattr(settings, "telegram_bot_api_gc_grace_days", 0) or 0
-    ) or int(getattr(settings, "retention_days", 7) or 0)
-    cutoff = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=grace_days)
-
-    # Select only the columns we actually need, and only rows that carry a local
-    # path. Materializing full TelegramObject entities for the whole table on a
-    # 1 GB VPS turns an hourly housekeeping pass into a multi-MB allocation that
-    # grows with every recording. A file is a candidate only if EVERY row that
-    # could point at it is deleted.
-    async with session_scope() as session:
-        rows = (
-            await session.execute(
-                select(
-                    TelegramObject.file_path_cache,
-                    TelegramObject.state,
-                    TelegramObject.file_id,
-                    TelegramObject.size_bytes,
-                    TelegramObject.updated_at,
-                    TelegramObject.created_at,
-                ).where(TelegramObject.file_path_cache.isnot(None))
-            )
-        ).all()
-
+def _collect_gc_candidates(
+    rows, data_dir: str, cutoff: datetime
+) -> tuple[int, list[tuple[str, int, list[str]]]]:
+    """Run blocking realpath/stat checks off the asyncio event loop."""
     live_paths: set[str] = set()
     live_file_ids: set[str] = set()
     dead_by_path: dict[str, list[tuple[str | None, int, datetime | None]]] = {}
@@ -156,18 +127,17 @@ async def botapi_gc_once() -> GCResult:
                 sorted({fid for fid, _, _ in objs if fid}),
             )
         )
+    return scanned, candidates
 
+
+def _unlink_candidates(
+    candidates: list[tuple[str, int, list[str]]], enabled: bool
+) -> tuple[int, int, int, list[tuple[str, str]]]:
     deleted = 0
     failed = 0
     freed = 0
-    for real_path, size, file_ids in candidates:
-        log.info(
-            "telegram.botapi_gc_candidate",
-            path=real_path,
-            size_bytes=size,
-            file_ids=file_ids,
-            enabled=enabled,
-        )
+    failures: list[tuple[str, str]] = []
+    for real_path, size, _file_ids in candidates:
         if not enabled:
             continue
         try:
@@ -176,7 +146,61 @@ async def botapi_gc_once() -> GCResult:
             freed += size
         except OSError as exc:  # pragma: no cover - depends on FS permissions
             failed += 1
-            log.warning("telegram.botapi_gc_failed", path=real_path, error=str(exc))
+            failures.append((real_path, str(exc)))
+    return deleted, failed, freed, failures
+
+
+async def botapi_gc_once() -> GCResult:
+    """One GC pass. Safe to call repeatedly; dry-run unless explicitly enabled."""
+    settings = get_settings()
+    data_dir = settings.telegram_bot_api_data_dir
+    enabled = bool(getattr(settings, "telegram_bot_api_gc_enabled", False))
+    # Dedicated grace period, with a fallback for older deployments whose
+    # settings object predates telegram_bot_api_gc_grace_days. Never tie this to
+    # retention_days: an operator keeping recordings for 36500 days would
+    # otherwise disable GC entirely (cutoff before the file ever existed).
+    grace_days = int(
+        getattr(settings, "telegram_bot_api_gc_grace_days", 0) or 0
+    ) or int(getattr(settings, "retention_days", 7) or 0)
+    cutoff = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=grace_days)
+
+    # Select only the columns we actually need, and only rows that carry a local
+    # path. Materializing full TelegramObject entities for the whole table on a
+    # 1 GB VPS turns an hourly housekeeping pass into a multi-MB allocation that
+    # grows with every recording. A file is a candidate only if EVERY row that
+    # could point at it is deleted.
+    async with session_scope() as session:
+        rows = (
+            await session.execute(
+                select(
+                    TelegramObject.file_path_cache,
+                    TelegramObject.state,
+                    TelegramObject.file_id,
+                    TelegramObject.size_bytes,
+                    TelegramObject.updated_at,
+                    TelegramObject.created_at,
+                ).where(TelegramObject.file_path_cache.isnot(None))
+            )
+        ).all()
+
+    scanned, candidates = await asyncio.to_thread(
+        _collect_gc_candidates, rows, data_dir, cutoff
+    )
+
+    for real_path, size, file_ids in candidates:
+        log.info(
+            "telegram.botapi_gc_candidate",
+            path=real_path,
+            size_bytes=size,
+            file_ids=file_ids,
+            enabled=enabled,
+        )
+
+    deleted, failed, freed, failures = await asyncio.to_thread(
+        _unlink_candidates, candidates, enabled
+    )
+    for real_path, err in failures:
+        log.warning("telegram.botapi_gc_failed", path=real_path, error=err)
 
     result = GCResult(
         scanned=scanned,

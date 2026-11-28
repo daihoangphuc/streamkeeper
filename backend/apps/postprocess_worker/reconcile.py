@@ -30,8 +30,7 @@ async def telegram_reconcile_loop() -> None:
         # immediately and with no delay, which turns "nothing to do" into a
         # 100%-CPU spin on a one-core box. Park the task instead.
         log.info("telegram.reconcile.disabled", backend=settings.storage_backend)
-        while True:
-            await asyncio.sleep(3600)
+        await asyncio.Event().wait()
 
     while True:
         try:
@@ -116,7 +115,7 @@ async def telegram_reconcile_loop() -> None:
                 scratch_dir = os.path.join(settings.recorder_local_scratch_dir, session_id)
                 scratch_path = os.path.join(scratch_dir, filename)
 
-                if os.path.isfile(scratch_path):
+                if await asyncio.to_thread(os.path.isfile, scratch_path):
                     log.info("telegram.reconcile.retry_upload", key=obj.storage_key, path=scratch_path)
                     try:
                         # Resolve per-user credentials y het cac upload path khac

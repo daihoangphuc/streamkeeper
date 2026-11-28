@@ -7,10 +7,8 @@ pnpm-debug.log*
 
 node_modules
 dist
-dist-ssr
-.output
-.nitro
 .tanstack/**
+*.tsbuildinfo
 *.local
 
 # Editor directories and files

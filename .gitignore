@@ -6,7 +6,13 @@ build/
 dist/
 .venv/
 venv/
+.uv-cache/
+**/.uv-cache/
 .env
+.env.*
+!.env.example
+!**/.env.example
+!frontend/.env.production
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
@@ -18,35 +24,11 @@ tmp/
 .DS_Store
 /docker/media/*
 !/docker/media/.gitkeep
-streamkeeper.zip
-PHASE-A-HLS-PROMPT.md
 *.db*
-# rac tu goi patch hieu nang
-_backup_perf_*/
-sk-perf-p0p1/
-streamkeeper-perf-p0p1.zip
-
-_backup_p2_*/
-sk-perf-p2*/
-streamkeeper-perf-p2*.zip
-
-_backup_*/
-_p3/
-streamkeeper-p3.zip
-
-patch*/
-
-frontend.backup-*/
-
-streamkeeper-patch/
-_backup-*/
-streamkeeper.zip
-
-streamkeeper-patch2/
+*.tsbuildinfo
 
 # Graphify knowledge graph outputs
 graphify-out/
-*.tsbuildinfo
 
 # Rust Pingora gateway build artifacts
 gateway/target/

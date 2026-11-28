@@ -18,7 +18,6 @@ from tenacity import (
     wait_exponential_jitter,
 )
 
-from packages.core.captcha_solver import get_captcha_solver
 from packages.core.logging import get_logger
 from packages.core.proxy_manager import ProxyEntry, get_proxy_pool
 from packages.core.settings import Settings, get_settings
@@ -42,14 +41,16 @@ _DEFAULT_HEADERS = {
 
 
 class TikTokClient:
+    _MAX_CACHED_CLIENTS = 16
+
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
         self.proxy_pool = get_proxy_pool()
-        self.captcha_solver = get_captcha_solver()
         # Keyed by (proxy, with_cookie): the cookie jar helps on the JSON
         # endpoints but gets the HTML pages 403'd, so we keep one authenticated
         # client and one anonymous client side by side.
         self._clients: dict[tuple[str | None, bool], httpx.AsyncClient] = {}
+        self._retired_clients: list[httpx.AsyncClient] = []
         # The Worker Edge Resolver used to create a fresh AsyncClient (and TLS
         # handshake) on every check_live attempt. One pooled client per adapter
         # is reused instead; closed in close() together with the others.
@@ -94,6 +95,11 @@ class TikTokClient:
         key = (proxy_url, with_cookie)
         client = self._clients.get(key)
         if client is None or client.is_closed:
+            if len(self._clients) >= self._MAX_CACHED_CLIENTS:
+                oldest_key = next(iter(self._clients))
+                old = self._clients.pop(oldest_key)
+                if not old.is_closed:
+                    self._retired_clients.append(old)
             headers = self._headers() if with_cookie else dict(_DEFAULT_HEADERS)
             client = httpx.AsyncClient(
                 headers=headers,
@@ -116,10 +122,11 @@ class TikTokClient:
         return client
 
     async def close(self) -> None:
-        for client in list(self._clients.values()):
+        for client in list(self._clients.values()) + self._retired_clients:
             if not client.is_closed:
                 await client.aclose()
         self._clients.clear()
+        self._retired_clients.clear()
         if self._resolver_client_instance is not None:
             if not self._resolver_client_instance.is_closed:
                 await self._resolver_client_instance.aclose()

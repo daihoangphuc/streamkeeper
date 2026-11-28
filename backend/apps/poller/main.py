@@ -14,9 +14,11 @@ from sqlalchemy.exc import IntegrityError
 
 from packages.adapters.base import ResolvedTarget
 from packages.adapters.registry import AdapterRegistry
+from packages.core.alerts import record_error
 from packages.core.logging import configure_logging, get_logger
 from packages.core.metrics import live_checks_total
 from packages.core.settings import get_settings
+from packages.core.timeutil import as_utc
 from packages.db.models import Platform, RecordingSession, Target, UserTarget
 from packages.db.session import session_scope
 
@@ -29,20 +31,20 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _as_utc(value: datetime) -> datetime:
-    """Normalize SQLite's naive values and PostgreSQL TIMESTAMPTZ to UTC."""
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
+_as_utc = as_utc
+
+
+def _apply_failure_backoff(base: int, failures: int) -> int:
+    if failures <= 0:
+        return base
+    return min(300, base * (2 ** min(failures, 4)))
 
 
 def _poll_interval_seconds(target: Target, interval_seconds: int | None = None) -> int:
     """Back off per target after adapter failures, capped at five minutes."""
     base = max(1, int(interval_seconds or target.check_interval_seconds))
     failures = max(0, int(getattr(target, "consecutive_failures", 0) or 0))
-    if failures == 0:
-        return base
-    return min(300, base * (2 ** min(failures, 4)))
+    return _apply_failure_backoff(base, failures)
 
 
 def _effective_poll_interval(
@@ -90,9 +92,7 @@ def _effective_poll_interval(
         else:
             base = max(base, 180)  # Never observed live after initial probe
 
-    if failures == 0:
-        return base
-    return min(300, base * (2 ** min(failures, 4)))
+    return _apply_failure_backoff(base, failures)
 
 
 def _is_due(
@@ -278,10 +278,13 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
                 )
             ).all()
         )
-        # Tu dong giai phong phien stale (khong co heartbeat > 60s) truoc khi doc active_ids:
-        # Neu mot worker (master hoac edge) bi killed ma khong bao cao finish, phien se bi ket
-        # o 'claimed' hoac 'recording' khien poller tu choi ghi tiep du streamer van dang live.
-        stale_cutoff = now - timedelta(seconds=60)
+        # Tu dong giai phong phien stale truoc khi doc active_ids:
+        # Nguong phai >= 2x recorder_orphan_stale_seconds (toi thieu 180s) de khong
+        # chay dua voi recover_orphans (mac dinh 90s) khi recorder restart binh thuong.
+        stale_secs = max(
+            180, int(getattr(settings, "recorder_orphan_stale_seconds", 90)) * 2
+        )
+        stale_cutoff = now - timedelta(seconds=stale_secs)
         stale_conds = [
             RecordingSession.status.in_(("claimed", "recording")),
             or_(
@@ -303,7 +306,7 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
                 .values(
                     status="failed",
                     phase="failed",
-                    error_message="stale worker timeout: no heartbeat in 60s",
+                    error_message=f"stale worker timeout: no heartbeat in {stale_secs}s",
                     ended_at=now,
                 )
             )
@@ -467,6 +470,7 @@ async def run() -> None:
             try:
                 await poll_cycle(registry, settings)
             except Exception as exc:  # noqa: BLE001
+                record_error("poller", exc)
                 log.error("poller.cycle_error", err=str(exc))
             tick = max(
                 1.0,

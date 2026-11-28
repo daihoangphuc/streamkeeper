@@ -73,6 +73,7 @@ class Target(Base):
 
     __table_args__ = (
         UniqueConstraint("platform_id", "external_username", name="uq_target_platform_username"),
+        Index("idx_targets_status", "status"),
     )
 
 
@@ -89,6 +90,10 @@ class User(Base):
     telegram_chat_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     telegram_bot_token: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        Index("ix_users_api_key_hash", "api_key_hash"),
+    )
 
 
 class Organization(Base):
@@ -166,6 +171,10 @@ class UserTarget(Base):
     check_interval_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=60, server_default="60")
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
+    __table_args__ = (
+        Index("ix_user_targets_target_id", "target_id"),
+    )
+
 
 class UserRecording(Base):
     __tablename__ = "user_recordings"
@@ -222,6 +231,8 @@ class RecordingSession(Base):
         # (thousands of times/day); keep it indexed so history growth cannot
         # turn that hot query into a full scan + sort on a 1-CPU VPS.
         Index("ix_recording_sessions_created_at", "created_at"),
+        Index("idx_recording_sessions_target_id", "target_id"),
+        Index("idx_recording_sessions_status", "status"),
     )
 
 
@@ -257,6 +268,7 @@ class RecordingFile(Base):
         # Hot query: delete sweeper (WHERE state='deleting') + retention
         # (WHERE state='active') + SSE deleting snapshot.
         Index("idx_recording_files_state", "state"),
+        Index("idx_recording_files_created_at", "created_at"),
     )
 
 
@@ -271,6 +283,10 @@ class Webhook(Base):
     secret: Mapped[str] = mapped_column(Text, nullable=False)
     is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        Index("ix_webhooks_user_id", "user_id"),
+    )
 
 
 class TelegramObject(Base):

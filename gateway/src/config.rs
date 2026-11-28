@@ -76,16 +76,20 @@ impl GatewayConfig {
     pub fn validate(&self) -> Result<(), String> {
         if self.env.eq_ignore_ascii_case("production") {
             let trimmed = self.secret_key.trim();
-            if trimmed.len() < 16
-                || matches!(
-                    trimmed,
-                    "change-me"
-                        | "change-me-long-random"
-                        | "secret"
-                        | "password"
-                        | "test-only-not-a-secret"
-                )
-            {
+            let lower = trimmed.to_ascii_lowercase();
+            let is_placeholder = matches!(
+                lower.as_str(),
+                "change-me"
+                    | "change-me-long-random"
+                    | "secret"
+                    | "password"
+                    | "test-only-not-a-secret"
+                    | "your-32-byte-hex-secret-key"
+                    | "replace-with-32-byte-random-hex-secret"
+            ) || lower.starts_with("your-")
+                || lower.starts_with("replace-with-")
+                || lower.starts_with("change-me");
+            if trimmed.len() < 16 || is_placeholder {
                 return Err(
                     "SECRET_KEY must be set to a strong random value (>=16 chars) in production"
                         .to_string(),
@@ -102,13 +106,22 @@ impl GatewayConfig {
         let Some(raw) = host_header else {
             return false;
         };
-        let host = strip_port(raw.trim()).to_ascii_lowercase();
+        let host = strip_port(raw.trim());
         if host.is_empty() {
             return false;
         }
-        self.trusted_hosts
-            .iter()
-            .any(|allowed| allowed == "*" || allowed == &host)
+        self.trusted_hosts.iter().any(|allowed| {
+            if allowed == "*" {
+                return true;
+            }
+            if let Some(suffix) = allowed.strip_prefix('*') {
+                // Wildcard `*.example.com` matches subdomains `sub.example.com`, not bare `example.com`.
+                return suffix.starts_with('.')
+                    && host.len() > suffix.len()
+                    && host[host.len() - suffix.len()..].eq_ignore_ascii_case(suffix);
+            }
+            allowed.eq_ignore_ascii_case(host)
+        })
     }
 }
 
@@ -129,7 +142,7 @@ pub fn parse_trusted_hosts(raw: &str) -> Vec<String> {
     if hosts.is_empty() {
         return hosts;
     }
-    for local in ["localhost", "127.0.0.1", "api"] {
+    for local in ["localhost", "127.0.0.1", "[::1]", "api"] {
         if !hosts.iter().any(|h| h == local) {
             hosts.push(local.to_string());
         }
@@ -147,5 +160,33 @@ fn strip_port(host: &str) -> &str {
     match host.rsplit_once(':') {
         Some((name, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => name,
         _ => host,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_wildcard_and_ipv6_trusted_hosts() {
+        let hosts = parse_trusted_hosts("*.streamkeeper.example");
+        assert!(hosts.contains(&"[::1]".to_string()));
+        let cfg = GatewayConfig {
+            env: "production".to_string(),
+            listen_addr: "0.0.0.0:80".to_string(),
+            api_upstream: "api:8000".to_string(),
+            static_root: PathBuf::from("/srv"),
+            media_cache_root: PathBuf::from("/srv/media"),
+            secret_key: "a-very-strong-random-secret-key-prod".to_string(),
+            edge_node_auth_secret: String::new(),
+            trusted_hosts: hosts,
+            trust_proxy_headers: false,
+            rate_limit_per_min: 180,
+            sse_max_inflight_per_ip: 24,
+            threads: 1,
+        };
+        assert!(cfg.is_host_allowed(Some("app.StreamKeeper.Example:443")));
+        assert!(!cfg.is_host_allowed(Some("streamkeeper.example")));
+        assert!(cfg.is_host_allowed(Some("[::1]:8080")));
     }
 }

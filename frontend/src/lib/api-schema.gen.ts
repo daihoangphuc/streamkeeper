@@ -110,11 +110,6 @@ export interface paths {
         /**
          * Delete Target
          * @description Stop watching a target -- and really remove it.
-         *
-         *     Multi-tenant isolation:
-         *     1. Removes this user's link to the target (UserTarget).
-         *     2. Removes this user's links to recordings of this target (UserRecording).
-         *     3. Only if nobody else watches it, stops recording and purges files.
          */
         delete: operations["delete_target_api_v1_targets__target_id__delete"];
         options?: never;
@@ -151,10 +146,7 @@ export interface paths {
         put?: never;
         /**
          * Stop Target Recording
-         * @description Manually stop any in-progress recording for this target *now* for this user.
-         *
-         *     In multi-tenant mode, this user's UserTarget is paused. If no other watchers
-         *     remain active, the shared recording session is stopped cleanly.
+         * @description Manually stop any in-progress recording for this target now for this user.
          */
         post: operations["stop_target_recording_api_v1_targets__target_id__stop_post"];
         delete?: never;
@@ -209,14 +201,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Recordings
-         * @description Loc tu tren BE thay vi chi loc 1 trang o client: q khop storage_key HOAC
-         *     username; date_from/date_to la ngay (YYYY-MM-DD, gioi du lieu UTC).
-         *
-         *     Tra them header ``X-Has-More: 1/0`` (query limit+1 roi cat) de FE biet con
-         *     trang sau khong ma khong can field `total` (giu response_model cu).
-         */
+        /** List Recordings */
         get: operations["list_recordings_api_v1_recordings_get"];
         put?: never;
         post?: never;
@@ -251,14 +236,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Playback Recording
-         * @description URL the player should load, plus the media kind so the SPA knows whether
-         *     to hand it to hls.js or straight to <video src>.
-         *
-         *     HLS needs a prefix-scoped signature: one grant that also covers the hundreds
-         *     of .ts segments sitting next to the manifest.
-         */
+        /** Playback Recording */
         get: operations["playback_recording_api_v1_recordings__recording_id__playback_get"];
         put?: never;
         post?: never;
@@ -332,11 +310,7 @@ export interface paths {
         post?: never;
         /**
          * Cancel Export Job
-         * @description Huy job export dang queued (chua chay ffmpeg).
-         *
-         *     Flow TASK 2 la async (202 + poll), nut Huy giup user thoat hang doi ma
-         *     khong doi worker tu fail_stalled sau 1h. Job running tra 409 (dang remux,
-         *     poll tiep vai giay la xong vi -c copy o nguong I/O).
+         * @description Cancel a queued export job.
          */
         delete: operations["cancel_export_job_api_v1_recordings_export_jobs__job_id__delete"];
         options?: never;
@@ -353,17 +327,7 @@ export interface paths {
         };
         /**
          * Storyboard Vtt
-         * @description WebVTT scrubbing preview.
-         *
-         *     Co sprite sheet (ban ghi MOI sau khi finalize sinh `<base>/storyboard.jpg`):
-         *     moi cue dai `interval` giay, payload `sprite.jpg#xywh=x,y,160,90` -- FE crop
-         *     tile tuong ung bang CSS (media fragment trong <img> khong phai duong chay
-         *     da browser). Khong co sprite: roi ve contract cu -- moi cue = 1 HLS segment
-         *     (EXTINF that) voi cung mot thumbnail URL da ky.
-         *
-         *     LUU Y: layout duoc tai tinh tu settings hien tai, trong khi sprite da "nung"
-         *     luc finalize. Doi STORYBOARD_MAX_TILES/MIN_DURATION_SECONDS sau khi da co
-         *     ban ghi se lam cue lech tile cu -- xem canh bao trong settings.py.
+         * @description WebVTT scrubbing preview (sprite sheet with single-thumbnail per-segment fallback).
          */
         get: operations["storyboard_vtt_api_v1_recordings__recording_id__storyboard_vtt_get"];
         put?: never;
@@ -402,7 +366,7 @@ export interface paths {
         put?: never;
         /**
          * Cleanup Empty Recordings
-         * @description Purges ghost 0-byte or <= 5s recording files and updates orphan sessions.
+         * @description Purges ghost 0-byte or <= 5s recording files safely via the deletion queue.
          */
         post: operations["cleanup_empty_recordings_api_v1_recordings_cleanup_empty_post"];
         delete?: never;
@@ -474,9 +438,6 @@ export interface paths {
         /**
          * Stream
          * @description Forward DB-derived live events to the browser as Server-Sent Events.
-         *
-         *     Xac thuc bang ticket HMAC ngan han (uid+exp+sig) thay vi api key raw trong
-         *     URL: api key dai han khong bao gio roi vao log cua proxy/CDN.
          */
         get: operations["stream_api_v1_events_stream_get"];
         put?: never;
@@ -496,14 +457,7 @@ export interface paths {
         };
         /**
          * Get Node Auth Secret
-         * @description Trả về DẤU VÂN TAY của node auth secret — KHÔNG trả secret plain text.
-         *
-         *     Trước đây endpoint trả full EDGE_NODE_AUTH_SECRET cho mọi Bearer API key
-         *     hợp lệ, tức là bất kỳ ai có API key cũng sao chép được bí mật chia sẻ của
-         *     cả fleet edge node ra khỏi server. Console UI chỉ cần hai thứ: (1) biết
-         *     secret đã cấu hình chưa, (2) kiểm tra token người dùng dán vào có khớp
-         *     không — cả hai đều đáp ứng được bằng fingerprint SHA-256 (12 hex đầu) mà
-         *     không cần lộ secret. `auth_token` giờ chỉ là bản masked để hiển thị.
+         * @description Return masked preview + SHA-256 fingerprint of legacy shared secret without exposing raw secret.
          */
         get: operations["get_node_auth_secret_api_v1_nodes_auth_secret_get"];
         put?: never;
@@ -605,12 +559,7 @@ export interface paths {
         put?: never;
         /**
          * Refresh Stream For Node
-         * @description Cấp lại danh sách stream URL CHO MOT SESSION DANG GHI cua chinh node nay.
-         *
-         *     Edge worker dung endpoint nay de respawn ffmpeg NGOAI cung mot session khi
-         *     CDN ngat luong: thay vi ket thuc session (ban ghi bi vue thanh manh ~2 phut
-         *     + hở giua cac manh), node xin URL moi va ghi tiep voi so segment tiep tuc.
-         *     Tra ve kem `is_live` de node biet luong da ket thuc that su hay chi gap tran.
+         * @description Resolve fresh stream candidates for a currently recording session on this edge node.
          */
         post: operations["refresh_stream_for_node_api_v1_nodes_refresh_stream_post"];
         delete?: never;
@@ -650,7 +599,7 @@ export interface paths {
         put?: never;
         /**
          * Upload Segment
-         * @description Receives a recorded .ts segment from an Edge Node and stores it in Telegram Storage.
+         * @description Receives a recorded .ts segment or thumbnail from an Edge Node and stores it.
          */
         post: operations["upload_segment_api_v1_nodes_upload_segment_post"];
         delete?: never;
@@ -670,7 +619,7 @@ export interface paths {
         put?: never;
         /**
          * Upload Manifest
-         * @description Receives the final index.m3u8 manifest from an Edge Node and uploads to Telegram Storage.
+         * @description Receives the final index.m3u8 manifest from an Edge Node and uploads to storage.
          */
         post: operations["upload_manifest_api_v1_nodes_upload_manifest_post"];
         delete?: never;
@@ -836,7 +785,7 @@ export interface paths {
         };
         /**
          * Get Node Detail
-         * @description Returns full configuration, resource telemetry, and active workloads for a specific Edge Node.
+         * @description Returns full configuration, resource telemetry, and active workloads for an Edge Node.
          */
         get: operations["get_node_detail_api_v1_nodes__node_id__get"];
         put?: never;
@@ -1154,6 +1103,26 @@ export interface paths {
          * @description Live process/host/DB snapshot for the dashboard status cards.
          */
         get: operations["system_status_api_v1_system_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/errors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * System Errors
+         * @description Return bounded redacted recent runtime errors and operational alerts.
+         */
+        get: operations["system_errors_api_v1_system_errors_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2058,6 +2027,22 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** SystemErrorsOut */
+        SystemErrorsOut: {
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /** Errors */
+            errors: {
+                [key: string]: unknown;
+            }[];
+            /** Alerts */
+            alerts: {
+                [key: string]: unknown;
+            }[];
+        };
         /** SystemStatusOut */
         SystemStatusOut: {
             /**
@@ -2080,6 +2065,18 @@ export interface components {
             counts: components["schemas"]["CountsOut"];
             /** Log Buffer */
             log_buffer: number;
+            /** Worker Heartbeat Age Seconds */
+            worker_heartbeat_age_seconds?: number | null;
+            /**
+             * Recent Errors Count
+             * @default 0
+             */
+            recent_errors_count: number;
+            /**
+             * Recent Alerts Count
+             * @default 0
+             */
+            recent_alerts_count: number;
         };
         /** TargetBulkCreate */
         TargetBulkCreate: {
@@ -2211,13 +2208,6 @@ export interface components {
             quality_pref?: components["schemas"]["QualityPref"] | null;
             /** Check Interval Seconds */
             check_interval_seconds?: number | null;
-        };
-        /** TestStorageIn */
-        TestStorageIn: {
-            /** Telegram Chat Id */
-            telegram_chat_id?: string | null;
-            /** Telegram Bot Token */
-            telegram_bot_token?: string | null;
         };
         /** UserAdminOut */
         UserAdminOut: {
@@ -2397,7 +2387,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -2435,7 +2424,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -2468,7 +2456,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -2505,7 +2492,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -2538,7 +2524,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -2575,7 +2560,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path: {
                 target_id: string;
@@ -2610,7 +2594,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path: {
                 target_id: string;
@@ -2645,7 +2628,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path: {
                 target_id: string;
@@ -2680,7 +2662,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path: {
                 target_id: string;
@@ -2719,7 +2700,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path: {
                 target_id: string;
@@ -2754,7 +2734,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path: {
                 target_id: string;
@@ -2793,7 +2772,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -2826,7 +2804,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path: {
                 session_id: string;
@@ -2868,7 +2845,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -2901,7 +2877,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path: {
                 recording_id: string;
@@ -2936,7 +2911,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path: {
                 recording_id: string;
@@ -2971,7 +2945,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path: {
                 recording_id: string;
@@ -3008,7 +2981,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path: {
                 recording_id: string;
@@ -3045,7 +3017,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path: {
                 recording_id: string;
@@ -3080,7 +3051,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path: {
                 recording_id: string;
@@ -3115,7 +3085,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path: {
                 job_id: string;
@@ -3150,7 +3119,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path: {
                 job_id: string;
@@ -3187,7 +3155,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path: {
                 recording_id: string;
@@ -3257,7 +3224,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -3292,7 +3258,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -3325,7 +3290,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -3362,7 +3326,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path: {
                 webhook_id: string;
@@ -3397,7 +3360,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -3430,7 +3392,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -3496,7 +3457,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -3568,7 +3528,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4014,7 +3973,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path: {
                 node_id: string;
@@ -4051,7 +4009,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path: {
                 node_id: string;
@@ -4088,7 +4045,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4121,7 +4077,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path: {
                 node_id: string;
@@ -4156,7 +4111,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path: {
                 node_id: string;
@@ -4193,7 +4147,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path: {
                 node_id: string;
@@ -4234,7 +4187,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4269,7 +4221,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4304,7 +4255,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4343,7 +4293,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4385,7 +4334,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4418,7 +4366,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4453,7 +4400,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4486,7 +4432,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4519,7 +4464,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4556,7 +4500,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4593,7 +4536,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4630,14 +4572,13 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
         };
         requestBody?: {
             content: {
-                "application/json": components["schemas"]["TestStorageIn"] | null;
+                "application/json": components["schemas"]["UserStorageUpdateIn"] | null;
             };
         };
         responses: {
@@ -4669,7 +4610,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4713,7 +4653,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4746,7 +4685,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4783,7 +4721,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path: {
                 user_id: string;
@@ -4818,7 +4755,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path: {
                 user_id: string;
@@ -4855,7 +4791,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path: {
                 user_id: string;
@@ -4899,7 +4834,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4932,7 +4866,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4965,7 +4898,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -5002,7 +4934,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path: {
                 org_id: string;
@@ -5037,7 +4968,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -5070,7 +5000,6 @@ export interface operations {
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -5097,13 +5026,44 @@ export interface operations {
             };
         };
     };
+    system_errors_api_v1_system_errors_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "X-Auth0-Id-Token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemErrorsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_log_ticket_api_v1_system_logs_ticket_get: {
         parameters: {
             query?: never;
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
-                "X-Auth0-User-Email"?: string | null;
             };
             path?: never;
             cookie?: never;

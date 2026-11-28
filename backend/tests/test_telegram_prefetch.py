@@ -184,5 +184,95 @@ async def test_prefetch_next_segments(tmp_path):
         "session_2/seg_00003.ts",
     ]
 
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
+
+@pytest.mark.asyncio
+async def test_key_lock_exclusion() -> None:
+    from apps.api.routers._telegram_media import _KeyLock
+
+    order: list[str] = []
+
+    async def worker(worker_id: int, key: str, delay: float):
+        async with _KeyLock(key):
+            order.append(f"enter_{worker_id}")
+            await asyncio.sleep(delay)
+            order.append(f"exit_{worker_id}")
+
+    await asyncio.gather(worker(1, "same_key", 0.05), worker(2, "same_key", 0.05))
+    assert order in (
+        ["enter_1", "exit_1", "enter_2", "exit_2"],
+        ["enter_2", "exit_2", "enter_1", "exit_1"],
+    )
+
+
+@pytest.mark.asyncio
+async def test_key_lock_concurrency() -> None:
+    from apps.api.routers._telegram_media import _KeyLock
+
+    order: list[str] = []
+
+    async def worker(worker_id: int, key: str, delay: float):
+        async with _KeyLock(key):
+            order.append(f"enter_{worker_id}")
+            await asyncio.sleep(delay)
+            order.append(f"exit_{worker_id}")
+
+    await asyncio.gather(worker(1, "key1", 0.1), worker(2, "key2", 0.1))
+    assert "enter_1" in order[:2]
+    assert "enter_2" in order[:2]
+
+
+@pytest.mark.asyncio
+async def test_key_lock_no_leak() -> None:
+    from apps.api.routers._telegram_media import _KeyLock, _prefetch_key_locks
+
+    key = "leak_test_key"
+    assert key not in _prefetch_key_locks
+    entered_1 = asyncio.Event()
+    release_1 = asyncio.Event()
+
+    async def worker1():
+        async with _KeyLock(key):
+            entered_1.set()
+            await release_1.wait()
+
+    async def worker2():
+        async with _KeyLock(key):
+            pass
+
+    t1 = asyncio.create_task(worker1())
+    await entered_1.wait()
+    assert key in _prefetch_key_locks
+    assert _prefetch_key_locks[key][1] == 1
+
+    t2 = asyncio.create_task(worker2())
+    await asyncio.sleep(0.01)
+    assert _prefetch_key_locks[key][1] == 2
+
+    release_1.set()
+    await asyncio.gather(t1, t2)
+    assert key not in _prefetch_key_locks
+
+
+@pytest.mark.asyncio
+async def test_finalize_cache_file_guard(tmp_path, monkeypatch) -> None:
+    import os
+    from unittest.mock import MagicMock
+
+    from apps.api.routers._telegram_media import _finalize_cache_file
+
+    partial_file = tmp_path / "test.ts.partial"
+    target_file = tmp_path / "test.ts"
+    partial_file.write_text("partial content")
+
+    mock_settings = MagicMock()
+    mock_settings.telegram_cache_max_gb = 1.0
+    mock_store = MagicMock()
+    mock_store.cache_dir = str(tmp_path)
+
+    target_file.write_text("completed content")
+    monkeypatch.setattr(os, "replace", lambda _src, _dst: (_ for _ in ()).throw(FileNotFoundError("Mock")))
+    await _finalize_cache_file(str(partial_file), str(target_file), mock_store, mock_settings)
+
+    target_file.unlink()
+    with pytest.raises(FileNotFoundError):
+        await _finalize_cache_file(str(partial_file), str(target_file), mock_store, mock_settings)

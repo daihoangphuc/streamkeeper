@@ -1,13 +1,18 @@
+"""Print TelegramObject counts and byte sizes grouped by state."""
+from __future__ import annotations
+
 import asyncio
-from sqlalchemy import select, func
-from packages.db.session import SessionFactory
+
+from sqlalchemy import func, select
+
 from packages.db.models import TelegramObject
+from packages.db.session import session_scope
 
 
-async def main():
-    async with SessionFactory() as s:
+async def main() -> None:
+    async with session_scope() as session:
         rows = (
-            await s.execute(
+            await session.execute(
                 select(
                     TelegramObject.state,
                     func.count(),
@@ -19,14 +24,15 @@ async def main():
         if not rows:
             print("KHONG CO OBJECT NAO")
             return
-        for state, n, total, biggest in rows:
-            total = total or 0
-            biggest = biggest or 0
+        for state, count, total, biggest in rows:
+            total_bytes = total or 0
+            biggest_bytes = biggest or 0
             print(
-                f"{state:<10} so_luong={n:<5} "
-                f"tong={total / 1024 / 1024:.1f} MB  "
-                f"lon_nhat={biggest / 1024 / 1024:.2f} MB"
+                f"{state:<10} so_luong={count:<5} "
+                f"tong={total_bytes / 1024 / 1024:.1f} MB  "
+                f"lon_nhat={biggest_bytes / 1024 / 1024:.2f} MB"
             )
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())

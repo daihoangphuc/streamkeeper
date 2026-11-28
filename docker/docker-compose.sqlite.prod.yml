@@ -23,7 +23,7 @@ services:
   worker:
     build: !reset null
     image: ${IMAGE_REPO}/streamkeeper-backend:${IMAGE_TAG:-latest}
-    cpus: ${API_CPUS:-0.75}
+    cpus: ${WORKER_CPUS:-1.75}
     restart: unless-stopped
     stop_grace_period: 60s
     healthcheck:

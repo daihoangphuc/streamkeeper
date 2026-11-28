@@ -51,7 +51,10 @@ services:
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
       DATABASE_URL: sqlite+aiosqlite:////data/streamkeeper/streamkeeper.db
       SQLITE_CACHE_SIZE_KB: ${SQLITE_CACHE_SIZE_KB:-4096}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-1}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-1}
       MAX_TARGETS_PER_USER: ${MAX_TARGETS_PER_USER:-200}
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
       # glibc mặc định tạo tới 8 arena/CPU cho malloc -> RSS phình vô ích trên
       # tiến trình Python nhiều thread. Giới hạn còn 2 arena giúp RSS gọn hơn.
       # Đã thử kèm PYTHONMALLOC=malloc nhưng đo thực tế trên VPS cho thấy api
@@ -69,7 +72,7 @@ services:
       #   docker exec streamkeeper-worker-1 sh -c \
       #     'find /data/tmp -name "seg_*.ts" -printf "%s\n" | sort -n | tail -5'
       HLS_SEGMENT_SECONDS: ${HLS_SEGMENT_SECONDS:-20}
-      HLS_MAX_SEGMENT_MB: 18
+      HLS_MAX_SEGMENT_MB: ${HLS_MAX_SEGMENT_MB:-18}
       # --- Streaming upload -------------------------------------------------
       # Day segment len Telegram NGAY TRONG LUC ghi thay vi doi live tat.
       # Dinh dung luong scratch: ~12GB (3 stream x 3h) -> ~150MB, va finalize tu
@@ -107,7 +110,10 @@ services:
       # và nới worker mem_limit lên 448m + pids_limit 256).
       RECORDER_MAX_CONCURRENT_SESSIONS: ${RECORDER_MAX_CONCURRENT_SESSIONS:-8}
       RECORDER_PROBE_CONCURRENCY: ${RECORDER_PROBE_CONCURRENCY:-3}
+      RECORDER_MIN_FREE_DISK_GB: ${RECORDER_MIN_FREE_DISK_GB:-1.5}
+      POSTPROCESS_CONCURRENCY: ${POSTPROCESS_CONCURRENCY:-1}
       FINALIZE_QUEUE_MAXSIZE: ${FINALIZE_QUEUE_MAXSIZE:-64}
+      DEFAULT_WEBHOOK_SECRET: ${DEFAULT_WEBHOOK_SECRET:-}
       # Số ngày giữ bản ghi trước khi retention_cleanup tự XOÁ khỏi Telegram.
       # Telegram không tự hết hạn -- đây là chính sách của riêng app này.
       # Đặt số rất lớn (vd 36500) để giữ vĩnh viễn.
@@ -120,7 +126,10 @@ services:
       # Để trống = truy cập ẩn danh y hệt hành vi cũ, không rủi ro.
       TIKTOK_COOKIE_SESSION: ${TIKTOK_COOKIE_SESSION:-}
       TIKTOK_PROXY_POOL_URL: ${TIKTOK_PROXY_POOL_URL:-}
+      PROXY_POOL_STRATEGY: ${PROXY_POOL_STRATEGY:-best_score}
+      PROXY_COOLDOWN_SECONDS: ${PROXY_COOLDOWN_SECONDS:-300}
       TIKTOK_WORKER_RESOLVER_URL: ${TIKTOK_WORKER_RESOLVER_URL:-}
+      TIKTOK_MANAGED_API_PROVIDER: ${TIKTOK_MANAGED_API_PROVIDER:-}
       # P3 việc số 2 -- thumbnail WebP. Đặt THUMBNAIL_FORMAT=jpg để rollback.
       # Ảnh .jpg cũ không bị chuyển đổi, vẫn hiển thị bình thường.
       THUMBNAIL_FORMAT: ${THUMBNAIL_FORMAT:-webp}
@@ -147,6 +156,7 @@ services:
       # khong co dong nay thi worker KHONG bao gio thay (xem TELEGRAM_MIN_API_INTERVAL).
       TELEGRAM_BOT_API_GC_ENABLED: ${TELEGRAM_BOT_API_GC_ENABLED:-false}
       TELEGRAM_BOT_API_GC_INTERVAL_SECONDS: ${TELEGRAM_BOT_API_GC_INTERVAL_SECONDS:-3600}
+      TELEGRAM_BOT_API_GC_GRACE_DAYS: ${TELEGRAM_BOT_API_GC_GRACE_DAYS:-7}
       TELEGRAM_MIN_UPLOAD_INTERVAL: ${TELEGRAM_MIN_UPLOAD_INTERVAL:-0.35}
       TELEGRAM_UPLOAD_CONCURRENCY: ${TELEGRAM_UPLOAD_CONCURRENCY:-4}
       # Player buffers ~24s; 2 segments (20s) are enough look-ahead on 1 CPU.
@@ -197,9 +207,11 @@ services:
       AUTH0_ISSUER: ${AUTH0_ISSUER:-}
       # --- Observability & Alerting -----------------------------------------
       TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-false}
+      RATE_LIMIT_API_REQUESTS_PER_MINUTE: ${RATE_LIMIT_API_REQUESTS_PER_MINUTE:-180}
       METRICS_BEARER_TOKEN: ${METRICS_BEARER_TOKEN:-}
       ALERT_MIN_FREE_DISK_GB: ${ALERT_MIN_FREE_DISK_GB:-2.0}
       ALERT_ERROR_RATE_THRESHOLD: ${ALERT_ERROR_RATE_THRESHOLD:-10}
+      ALERT_COOLDOWN_SECONDS: ${ALERT_COOLDOWN_SECONDS:-900}
       ALERT_TELEGRAM_CHAT_ID: ${ALERT_TELEGRAM_CHAT_ID:-}
     volumes:
       - sqlite_data:/data/streamkeeper
@@ -281,6 +293,7 @@ services:
       TRUSTED_HOSTS: ${TRUSTED_HOSTS:-streamkeeper.phucndh.tech},localhost,127.0.0.1,api
       TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-false}
       RATE_LIMIT_API_REQUESTS_PER_MINUTE: ${RATE_LIMIT_API_REQUESTS_PER_MINUTE:-180}
+      GATEWAY_SSE_MAX_INFLIGHT_PER_IP: ${GATEWAY_SSE_MAX_INFLIGHT_PER_IP:-24}
       GATEWAY_THREADS: ${GATEWAY_THREADS:-1}
     # Same LRU cache volume the API uses, mounted read-only at a path that
     # mirrors the public /media/<key> URL space: Pingora Gateway verifies

@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     # Multi-tenant Quota & Rate Limiting (bảo vệ VPS 1GB; <= 0 = không giới hạn)
     max_targets_per_user: int = 200
     rate_limit_api_requests_per_minute: int = 180
-    admin_emails: str = "nguyendaihoangphuc24@gmail.com"
+    admin_emails: str = ""
     # API-key authentication cache. The key itself is NEVER stored: only its
     # SHA-256 digest (already computed for the DB lookup) maps to a user snapshot.
     # Trade-off: revoking/rotating a key (bootstrap CLI, out of process) takes
@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     auth0_client_id: str = ""
     auth0_issuer: str = ""
     auth0_algorithms: list[str] = ["RS256"]
+    auth0_claim_namespace: str = "https://streamkeeper.phucndh.tech"
 
     # Reverse-proxy & Observability / Alerting
     trust_proxy_headers: bool = False
@@ -173,8 +174,6 @@ class Settings(BaseSettings):
     # amplifying writes into the same SQLite file the worker writes. Flush at most
     # once per token per this window; 0 restores the old write-every-request behaviour.
     node_token_last_used_flush_seconds: float = 60.0
-    # Deprecated compatibility values; edge workers use per-node DB tokens.
-    edge_node_allow_open_registration: bool = False
 
     # Recorder worker
     # RAM la tran that nhung tran do CAO HON nhieu so voi uoc luong cu.
@@ -376,9 +375,25 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _require_strong_secret(self) -> Settings:
-        if self.env == "production" and self.secret_key in ("", "change-me"):
+        secret_trimmed = (self.secret_key or "").strip()
+        secret_lower = secret_trimmed.lower()
+        is_placeholder = (
+            secret_lower
+            in (
+                "",
+                "change-me",
+                "change-me-long-random",
+                "secret",
+                "password",
+                "test-only-not-a-secret",
+                "your-32-byte-hex-secret-key",
+                "replace-with-32-byte-random-hex-secret",
+            )
+            or secret_lower.startswith(("your-", "replace-with-", "change-me"))
+        )
+        if self.env == "production" and (len(secret_trimmed) < 16 or is_placeholder):
             raise ValueError(
-                "SECRET_KEY must be set to a strong random value in production. "
+                "SECRET_KEY must be set to a strong random value (>=16 chars) in production. "
                 "Generate one with: python -c \"import secrets; print(secrets.token_hex(32))\""
             )
         if self.env == "production" and not self.database_url:

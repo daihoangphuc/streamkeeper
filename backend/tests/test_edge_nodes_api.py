@@ -9,7 +9,6 @@ from fastapi.testclient import TestClient
 
 from apps.api.auth import hash_api_key
 from apps.api.main import app
-from packages.core.settings import get_settings
 from packages.db.models import Base, Platform, RecordingSession, Target, User
 from packages.db.session import engine, session_scope
 
@@ -87,10 +86,7 @@ def setup_db():
     yield
 
 
-def test_edge_node_lifecycle_and_claim_job(monkeypatch):
-    # Registration moi la fail-closed; cac test lifecycle nay mo hanh lang
-    # dev (khong token) de tap trung kiem tra luong claim/heartbeat.
-    monkeypatch.setattr(get_settings(), "edge_node_allow_open_registration", True)
+def test_edge_node_lifecycle_and_claim_job():
     client = NodeAuthTestClient(app)
     auth_headers = {"Authorization": "Bearer test-key-123"}
 
@@ -277,8 +273,7 @@ def test_edge_node_auth_enforcement(monkeypatch):
     assert claim_auth.status_code == 200
 
 
-def test_get_node_detail_and_workload(monkeypatch):
-    monkeypatch.setattr(get_settings(), "edge_node_allow_open_registration", True)
+def test_get_node_detail_and_workload():
     client = NodeAuthTestClient(app)
     auth_headers = {"Authorization": "Bearer test-key-123"}
 
@@ -373,25 +368,16 @@ def test_get_node_detail_and_workload(monkeypatch):
 
 def test_open_registration_disabled_by_default(monkeypatch):
     """Registration without a pre-issued node token is always rejected."""
+    from packages.core.settings import get_settings
     monkeypatch.setattr(get_settings(), "edge_node_auth_secret", "")
-    monkeypatch.setattr(get_settings(), "edge_node_allow_open_registration", False)
     client = NodeAuthTestClient(app)
 
     reg = client.request("POST", "/api/v1/nodes/register", json={"node_name": f"ghost-{uuid.uuid4().hex[:6]}"})
     assert reg.status_code == 401
 
-    # Deprecated open-registration setting does not bypass token auth.
-    monkeypatch.setattr(get_settings(), "edge_node_allow_open_registration", True)
-    reg2 = client.request(
-        "POST", "/api/v1/nodes/register",
-        json={"node_name": f"ghost-open-{uuid.uuid4().hex[:6]}"},
-    )
-    assert reg2.status_code == 401
 
-
-def test_claim_job_rejects_unregistered_node(monkeypatch):
+def test_claim_job_rejects_unregistered_node():
     """Node đã bị xóa (hoặc chưa từng đăng ký) không được nhận job."""
-    monkeypatch.setattr(get_settings(), "edge_node_allow_open_registration", True)
     client = NodeAuthTestClient(app)
 
     resp = client.request(
@@ -402,9 +388,8 @@ def test_claim_job_rejects_unregistered_node(monkeypatch):
     assert resp.status_code == 401
 
 
-def test_upload_segment_filename_whitelist_and_unknown_session(monkeypatch):
+def test_upload_segment_filename_whitelist_and_unknown_session():
     """Filename phải thuộc whitelist (chặn path traversal); session phải tồn tại."""
-    monkeypatch.setattr(get_settings(), "edge_node_allow_open_registration", True)
     client = NodeAuthTestClient(app)
     client.post("/api/v1/nodes/register", json={"node_name": "upload-validation-node", "region": "sg"})
 
@@ -423,9 +408,8 @@ def test_upload_segment_filename_whitelist_and_unknown_session(monkeypatch):
     assert missing.status_code == 415
 
 
-def test_register_preserves_admin_config_and_validates_patch(monkeypatch):
+def test_register_preserves_admin_config_and_validates_patch():
     """Re-register không được ghi đè max_slots/region mà admin đã PATCH."""
-    monkeypatch.setattr(get_settings(), "edge_node_allow_open_registration", True)
     client = NodeAuthTestClient(app)
     auth_headers = {"Authorization": "Bearer test-key-123"}
     node_name = f"preserve-config-{uuid.uuid4().hex[:6]}"
@@ -465,9 +449,8 @@ def test_register_preserves_admin_config_and_validates_patch(monkeypatch):
     assert node["region"] == "fr"
 
 
-def test_progress_and_finish_job_respect_ownership(monkeypatch):
+def test_progress_and_finish_job_respect_ownership():
     """Node khác không được ghi progress hay finalize session của node đang giữ."""
-    monkeypatch.setattr(get_settings(), "edge_node_allow_open_registration", True)
     client = NodeAuthTestClient(app)
     owner = f"own-a-{uuid.uuid4().hex[:6]}"
     other = f"own-b-{uuid.uuid4().hex[:6]}"
@@ -536,8 +519,7 @@ def test_progress_and_finish_job_respect_ownership(monkeypatch):
     assert fin_owner.json() == {"status": "ok", "final_status": "finished"}
 
 
-def test_claim_job_resets_phase_from_failover_reassigned(monkeypatch):
-    monkeypatch.setattr(get_settings(), "edge_node_allow_open_registration", True)
+def test_claim_job_resets_phase_from_failover_reassigned():
     client = NodeAuthTestClient(app)
 
     # Đăng ký 1 node

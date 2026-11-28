@@ -32,7 +32,7 @@
   # 3. Hạ trần TELEGRAM_CACHE_MAX_GB tạm thời nếu cần rồi khởi động lại api/worker
   ```
 
-### 2.2 OOM hoặc RAM tăng cao bất thường (`api > 128m`, `worker > 448m`, `caddy > 32m`)
+### 2.2 OOM hoặc RAM tăng cao bất thường (`api > 128m`, `worker > 448m`, `caddy` / Pingora Gateway `> 32m`)
 - **Xử lý**:
   ```bash
   docker stats --no-stream

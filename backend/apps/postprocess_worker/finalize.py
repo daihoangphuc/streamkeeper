@@ -318,18 +318,32 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             return
         log.info("finalize.claimed", session_id=str(session_id), attempt=attempt)
 
-        sdir_exists = os.path.isdir(sdir)
-        on_disk = set(hls_segments(sdir)) if sdir_exists else set()
-        # Hop dia + playlist: nhung segment da duoc streaming upload day di roi
-        # xoa khoi scratch VAN thuoc ve ban ghi nay.
-        segments = sorted(on_disk | set(playlist_segments(sdir)))
-        parts = (
-            sorted(f for f in os.listdir(sdir) if f.endswith(".mkv") and f.startswith("part_"))
-            if sdir_exists
-            else []
+        def _scan_session_inputs() -> tuple[
+            set[str], list[str], list[str], str, bool, dict[str, int]
+        ]:
+            sdir_exists = os.path.isdir(sdir)
+            on_disk_set = set(hls_segments(sdir)) if sdir_exists else set()
+            # Hop dia + playlist: nhung segment da duoc streaming upload day di roi
+            # xoa khoi scratch VAN thuoc ve ban ghi nay.
+            segs = sorted(on_disk_set | set(playlist_segments(sdir)))
+            mkv_parts = (
+                sorted(f for f in os.listdir(sdir) if f.endswith(".mkv") and f.startswith("part_"))
+                if sdir_exists
+                else []
+            )
+            pl_path = os.path.join(sdir, "index.m3u8")
+            hls_flag = bool(segs) and os.path.isfile(pl_path)
+            sizes: dict[str, int] = {}
+            for name in on_disk_set:
+                try:
+                    sizes[name] = os.path.getsize(os.path.join(sdir, name))
+                except OSError:
+                    sizes[name] = 0
+            return on_disk_set, segs, mkv_parts, pl_path, hls_flag, sizes
+
+        on_disk, segments, parts, playlist, is_hls, disk_sizes = await asyncio.to_thread(
+            _scan_session_inputs
         )
-        playlist = os.path.join(sdir, "index.m3u8")
-        is_hls = bool(segments) and os.path.isfile(playlist)
 
         if not is_hls and not parts:
             await fail_session(session_id, "no segments to finalize")
@@ -347,19 +361,21 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             # ---- HLS path: no concat, no remux, no second copy of the video ----
             # Chi xet file 0 byte trong so nhung file CON tren dia -- segment da
             # upload xong thi khong con o day nua va khong phai la loi.
-            empty = [
-                n for n in segments
-                if n in on_disk and os.path.getsize(os.path.join(sdir, n)) == 0
-            ]
+            empty = [n for n in segments if n in on_disk and disk_sizes.get(n, 0) == 0]
             if empty:
                 log.warning("finalize.empty_segments", count=len(empty), session_id=str(session_id))
-                segments = [n for n in segments if n not in set(empty)]
-                on_disk -= set(empty)
-                for name in empty:
-                    try:
-                        os.remove(os.path.join(sdir, name))
-                    except OSError:
-                        pass
+                empty_set = set(empty)
+                segments = [n for n in segments if n not in empty_set]
+                on_disk -= empty_set
+
+                def _remove_empty() -> None:
+                    for name in empty:
+                        try:
+                            os.remove(os.path.join(sdir, name))
+                        except OSError:
+                            pass
+
+                await asyncio.to_thread(_remove_empty)
             if not segments:
                 await fail_session(session_id, "no playable segments to finalize")
                 recordings_finished_total.labels(platform=platform_code, result="failed").inc()
@@ -378,10 +394,7 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
 
             def _seg_size(name: str) -> int:
                 if name in on_disk:
-                    try:
-                        return os.path.getsize(os.path.join(sdir, name))
-                    except OSError:
-                        return 0
+                    return disk_sizes.get(name, 0)
                 return remote_sizes.get(name, 0)
 
             total_bytes = sum(_seg_size(n) for n in segments)
@@ -828,13 +841,9 @@ async def scratch_sweeper_loop() -> None:
     settings = get_settings()
     root = settings.recorder_local_scratch_dir
     max_age = settings.scratch_max_age_hours * 3600
-    while True:
-        await asyncio.sleep(settings.scratch_sweep_interval_seconds)
-        try:
-            names = await asyncio.to_thread(os.listdir, root)
-        except OSError:
-            continue
-        candidates: list[tuple[str, UUID, float]] = []
+    def _scan_expired_scratch() -> list[tuple[str, UUID, float]]:
+        names = os.listdir(root)
+        found: list[tuple[str, UUID, float]] = []
         for name in names:
             path = os.path.join(root, name)
             if not os.path.isdir(path):
@@ -852,7 +861,15 @@ async def scratch_sweeper_loop() -> None:
             # Carry each directory's own age into the second pass. Reusing the
             # loop-local `age` there would apply the LAST candidate's age to
             # every session, deleting freshly-failed recordings too early.
-            candidates.append((path, session_uuid, age))
+            found.append((path, session_uuid, age))
+        return found
+
+    while True:
+        await asyncio.sleep(settings.scratch_sweep_interval_seconds)
+        try:
+            candidates = await asyncio.to_thread(_scan_expired_scratch)
+        except OSError:
+            continue
         if not candidates:
             continue
         removed = 0

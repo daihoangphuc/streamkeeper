@@ -138,11 +138,27 @@ async def authenticate_credential(
     return User(**{field: getattr(user, field, None) for field in _API_KEY_SNAPSHOT_FIELDS}), "api_key"
 
 
+def is_admin_user(user: User) -> bool:
+    """Return True if user holds the owner/admin role or is listed in ADMIN_EMAILS."""
+    role = (getattr(user, "role", None) or "").strip().lower()
+    if role in ("owner", "admin"):
+        return True
+    email = (getattr(user, "email", None) or "").strip().lower()
+    return bool(email and email in get_settings().admin_emails_set)
+
+
+def ensure_writer(user: User) -> User:
+    """Reject mutations from read-only viewer accounts unless explicitly admin-exempted."""
+    role = (getattr(user, "role", None) or "").strip().lower()
+    if role == "viewer" and not is_admin_user(user):
+        raise HTTPException(status_code=403, detail="Forbidden: read-only viewer role")
+    return user
+
+
 async def get_current_user(
     request: Request,
     authorization: str | None = Header(default=None),
     x_auth0_id_token: str | None = Header(default=None, alias="X-Auth0-Id-Token"),
-    x_auth0_user_email: str | None = Header(default=None, alias="X-Auth0-User-Email"),
     session: AsyncSession = Depends(get_session),
 ) -> User:
     lang = getattr(request.state, "lang", "en")
@@ -159,7 +175,6 @@ async def get_current_user(
             session,
             raw,
             id_token=x_auth0_id_token,
-            hint_email=None,
         )
         request.state.auth_type = auth_type
         return user
@@ -174,8 +189,12 @@ def require_role(allowed_roles: list[str] | str) -> Callable:
     roles = [allowed_roles] if isinstance(allowed_roles, str) else allowed_roles
 
     async def _role_checker(user: User = Depends(get_current_user)) -> User:
-        admin_emails = get_settings().admin_emails_set
-        if (user.email and user.email.strip().lower() in admin_emails) or user.role == "owner" or user.role in roles:
+        email = (user.email or "").strip().lower()
+        if (
+            (email and email in get_settings().admin_emails_set)
+            or user.role == "owner"
+            or user.role in roles
+        ):
             return user
         raise HTTPException(status_code=403, detail="Forbidden: insufficient role")
     return _role_checker

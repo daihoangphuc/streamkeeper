@@ -13,18 +13,20 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { Topbar } from "@/components/app-shell";
-import { PlatformDot, StatusPill } from "@/components/badges";
+import { PlatformDot } from "@/components/badges";
 import { LoadError } from "@/components/load-error";
-import { RecordingThumb } from "@/components/recording-thumb";
+import { type JoinedRecording, RecordingCard } from "@/components/recordings/recording-card";
+import { prefetchPlayback } from "@/lib/playback-prefetch";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DeleteProgressBar } from "@/components/upload-progress";
 import { useDeleteProgressMap } from "@/hooks/use-live-events";
 import { fmtAgo, fmtBytes, fmtDuration } from "@/lib/format";
 import { describeApiError } from "@/lib/api-client";
-import type { RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
+import type { SessionOut, TargetOut } from "@/lib/api-types";
 import { recordingsRepository, sessionsRepository, targetsRepository } from "@/lib/repositories";
 import { getGlobalQueryClient, qk } from "@/lib/queries";
-import { indexBy, isDeleting, storageKeyLabel } from "@/lib/recording-display";
+import { registerCachePurger } from "@/lib/query-client";
+import { indexBy, storageKeyLabel } from "@/lib/recording-display";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -70,11 +72,7 @@ const LIST_CELL =
 const LIST_LABEL = "data-label lg:hidden";
 const ALL = "__all__";
 
-type Joined = {
-  recording: RecordingOut;
-  session: SessionOut | null;
-  target: TargetOut | null;
-};
+type Joined = JoinedRecording;
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
@@ -92,6 +90,12 @@ function cacheSession(s: SessionOut) {
 }
 let _cachedTargets: TargetOut[] | null = null;
 let _cachedTargetsAt = 0;
+
+registerCachePurger(() => {
+  _sessionCache.clear();
+  _cachedTargets = null;
+  _cachedTargetsAt = 0;
+});
 
 /**
  * GET /api/v1/recordings tra ve mang tho, khong kem target, nen trang tu join
@@ -530,19 +534,7 @@ function Recordings() {
                       <Link
                         to="/recordings/$id"
                         params={{ id: row.recording.id }}
-                        onMouseEnter={() => {
-                          const qc = getGlobalQueryClient();
-                          if (qc) {
-                            // Re-hovering must not refetch a fresh signed URL.
-                            if (qc.getQueryData(qk.playback(row.recording.id))) return;
-                            void recordingsRepository
-                              .playback(row.recording.id)
-                              .then((pb) => {
-                                qc.setQueryData(qk.playback(row.recording.id), pb);
-                              })
-                              .catch(() => {});
-                          }
-                        }}
+                        onMouseEnter={() => prefetchPlayback(row.recording.id)}
                         className="min-w-0"
                       >
                         <div className="truncate text-sm hover:text-primary">
@@ -613,109 +605,5 @@ function Recordings() {
         </div>
       </div>
     </>
-  );
-}
-
-function RecordingCard({
-  row,
-  selected,
-  onToggle,
-  progress,
-  eager = false,
-}: {
-  row: Joined;
-  selected: boolean;
-  onToggle: () => void;
-  eager?: boolean;
-  progress: {
-    percent: number;
-    done: number;
-    total: number;
-    state: string;
-    error: string | null;
-  } | null;
-}) {
-  const tr = useT();
-  const r = row.recording;
-  return (
-    <div
-      // Virtualization-lite: trinh duyet skip layout/paint card ngoai viewport,
-      // DOM van du ~100 node nhung chi phi render gan nhu chi con viewport.
-      // Nang cap day du (react-virtual) khi limit > 200 hoac muon infinite scroll.
-      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 320px" }}
-      className={cn(
-        "panel group overflow-hidden transition hover:border-primary/40",
-        selected && "border-primary/60",
-      )}
-    >
-      <div className="relative">
-        <Link
-          to="/recordings/$id"
-          params={{ id: r.id }}
-          onMouseEnter={() => {
-            const qc = getGlobalQueryClient();
-            if (qc) {
-              // Re-hovering must not refetch a fresh signed URL.
-              if (qc.getQueryData(qk.playback(r.id))) return;
-              void recordingsRepository
-                .playback(r.id)
-                .then((pb) => {
-                  qc.setQueryData(qk.playback(r.id), pb);
-                })
-                .catch(() => {});
-            }
-          }}
-          className="scanline relative block aspect-video overflow-hidden bg-black"
-        >
-          <div className="h-full w-full transition duration-500 group-hover:scale-105">
-            <RecordingThumb
-              recordingId={r.id}
-              thumbnailKey={r.thumbnail_key}
-              thumbnailUrl={r.thumbnail_url}
-              eager={eager}
-            />
-          </div>
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/80 to-transparent" />
-          <span className="absolute left-2 top-2 rounded bg-black/70 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-primary backdrop-blur">
-            {r.format}
-          </span>
-          <span className="absolute bottom-2 right-2 rounded bg-background/85 px-1.5 py-0.5 font-mono text-[10px]">
-            {fmtDuration(r.duration_seconds)}
-          </span>
-          {r.state !== "active" ? (
-            <span className="absolute right-2 top-10">
-              <StatusPill status={isDeleting(r) ? "deleting" : r.state} />
-            </span>
-          ) : null}
-        </Link>
-        <div className="absolute right-2 top-2 rounded bg-background/85 p-1 backdrop-blur">
-          <Checkbox checked={selected} onCheckedChange={onToggle} aria-label="Chọn bản ghi" />
-        </div>
-      </div>
-
-      <div className="space-y-1 p-4">
-        <Link to="/recordings/$id" params={{ id: r.id }} className="block">
-          <div className="truncate text-sm font-medium hover:text-primary">
-            {storageKeyLabel(r.storage_key)}
-          </div>
-        </Link>
-        <div className="flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
-          {row.target ? <PlatformDot platform={row.target.platform} /> : null}
-          <span className="truncate">
-            {row.target ? `@${row.target.username}` : tr("recordings.targetUnknown")}
-          </span>
-        </div>
-        <div className="font-mono text-[11px] text-muted-foreground">
-          {fmtBytes(r.file_size_bytes)} · {r.resolution ?? "—"} · {r.format} · {r.storage_tier}
-        </div>
-        <div className="font-mono text-[11px] text-muted-foreground">{fmtAgo(r.created_at)}</div>
-        {progress ? (
-          <DeleteProgressBar
-            progress={{ ...progress, recording_id: r.id, at: Date.now() }}
-            className="pt-1"
-          />
-        ) : null}
-      </div>
-    </div>
   );
 }

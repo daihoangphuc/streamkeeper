@@ -47,7 +47,7 @@ async def lifespan(_app: FastAPI):
 
     try:
         from apps.api.export_jobs import cleanup_orphan_export_dirs
-        count = cleanup_orphan_export_dirs()
+        count = await asyncio.to_thread(cleanup_orphan_export_dirs)
         log.info("export.orphan_cleanup", deleted_count=count)
     except OSError as exc:
         log.error("export.orphan_cleanup_failed", error=str(exc))

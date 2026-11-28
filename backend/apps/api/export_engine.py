@@ -1,0 +1,531 @@
+"""HLS -> MP4 export remux engine, hardware encoder probe, and fallback VTT builder."""
+from __future__ import annotations
+
+import asyncio
+import os
+import shutil
+import subprocess
+import tempfile
+from collections.abc import Awaitable
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import select
+
+from apps.api.export_jobs import export_jobs
+from packages.core.hls import parse_extinf_segments
+from packages.core.logging import get_logger
+from packages.core.security import sign_scoped_ticket, verify_scoped_ticket
+from packages.core.storyboard import format_vtt_ts
+from packages.db.models import TelegramObject
+from packages.db.session import session_scope
+from packages.storage import get_storage
+
+log = get_logger("api.recordings")
+
+EXPORT_TTL_SECONDS = 300
+_export_slot = asyncio.Semaphore(1)
+_ACTIVE_EXPORT_TASKS: set[asyncio.Task[Any]] = set()
+_ACTIVE_BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
+_HW_ENCODER_CACHE: str | None | bool = None  # None=unprobed, False=software-only
+
+
+def spawn_background_task(coro: Awaitable[Any]) -> asyncio.Task[Any]:
+    """Create a background task and retain a strong reference until completion."""
+    task = asyncio.create_task(coro)
+    _ACTIVE_BACKGROUND_TASKS.add(task)
+    task.add_done_callback(_ACTIVE_BACKGROUND_TASKS.discard)
+    return task
+
+
+def export_sign(recording_id: str, exp: int, secret: str) -> str:
+    return sign_scoped_ticket("export", recording_id, exp, secret or "change-me")
+
+
+def export_verify(recording_id: str, exp: str, sig: str, secret: str) -> bool:
+    return verify_scoped_ticket("export", recording_id, exp, sig, secret or "change-me")
+
+
+def export_tmp_root(settings: Any) -> str:
+    """Prefer `/dev/shm` for export workdirs when enabled and writable, else system tempdir."""
+    try:
+        if settings.export_tmp_prefer_shm:
+            shm = "/dev/shm"
+            if os.path.isdir(shm) and os.access(shm, os.W_OK | os.X_OK):
+                return shm
+    except Exception:  # noqa: BLE001
+        pass
+    return tempfile.gettempdir()
+
+
+def _ffmpeg_encoder_list() -> str:
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return ""
+    try:
+        return (
+            subprocess.run(
+                [ffmpeg, "-hide_banner", "-encoders"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            ).stdout
+            or ""
+        )
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def detect_hw_h264_encoder(settings: Any | None = None) -> str | None:
+    """Probe available hardware H.264 encoder (nvenc/qsv/vaapi) once per process."""
+    global _HW_ENCODER_CACHE
+    if _HW_ENCODER_CACHE is not None:
+        return _HW_ENCODER_CACHE or None
+    try:
+        mode = (getattr(settings, "export_hwaccel", None) or "auto").strip().lower()
+    except Exception:  # noqa: BLE001
+        mode = "auto"
+    if mode in ("off", "none", "disable", "disabled"):
+        _HW_ENCODER_CACHE = False
+        return None
+    encoders = _ffmpeg_encoder_list()
+    if mode not in ("auto", ""):
+        if mode.startswith("h264_") and mode in encoders:
+            _HW_ENCODER_CACHE = mode
+            return mode
+        log.warning("export.hwaccel_unavailable", requested=mode)
+        _HW_ENCODER_CACHE = False
+        return None
+    for cand in ("h264_nvenc", "h264_qsv", "h264_vaapi"):
+        if cand in encoders:
+            _HW_ENCODER_CACHE = cand
+            return cand
+    _HW_ENCODER_CACHE = False
+    return None
+
+
+def export_ffmpeg_args(playlist: str, out_path: str, copy_audio: bool = True) -> list[str]:
+    """Build ffmpeg argv to remux an HLS playlist into a faststart MP4 file."""
+    audio_args = (
+        ["-c:a", "copy", "-bsf:a", "aac_adtstoasc"]
+        if copy_audio
+        else ["-c:a", "aac", "-b:a", "128k"]
+    )
+    return [
+        "ffmpeg",
+        "-y",
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-allowed_extensions",
+        "ALL",
+        "-protocol_whitelist",
+        "file,http,https,tcp,tls,crypto",
+        "-i",
+        playlist,
+        "-c:v",
+        "copy",
+        *audio_args,
+        "-movflags",
+        "+faststart",
+        "-threads",
+        "0",
+        "-max_muxing_queue_size",
+        "4096",
+        "-f",
+        "mp4",
+        out_path,
+    ]
+
+
+def export_reencode_args(playlist: str, out_path: str, hw_encoder: str | None = None) -> list[str]:
+    """Build ffmpeg fallback argv when video stream copy fails."""
+    video_args = (
+        ["-c:v", hw_encoder]
+        if hw_encoder and hw_encoder.startswith("h264_")
+        else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"]
+    )
+    return [
+        "ffmpeg",
+        "-y",
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-allowed_extensions",
+        "ALL",
+        "-protocol_whitelist",
+        "file,http,https,tcp,tls,crypto",
+        "-i",
+        playlist,
+        *video_args,
+        "-c:a",
+        "aac",
+        "-b:a",
+        "128k",
+        "-movflags",
+        "+faststart",
+        "-threads",
+        "0",
+        "-max_muxing_queue_size",
+        "4096",
+        "-f",
+        "mp4",
+        out_path,
+    ]
+
+
+def export_ffmpeg_args_with_progress(
+    playlist: str, out_path: str, copy_audio: bool = True
+) -> list[str]:
+    argv = export_ffmpeg_args(playlist, out_path, copy_audio=copy_audio)
+    return [argv[0], "-progress", "pipe:1", "-nostats", *argv[1:]]
+
+
+def parse_ffmpeg_progress_line(line: str) -> float | None:
+    """Return processed seconds from an ffmpeg `-progress` `out_time_ms=` line."""
+    line = line.strip()
+    if line.startswith("out_time_ms="):
+        val = line.split("=", 1)[1].strip()
+        if val == "N/A":
+            return None
+        try:
+            return float(val) / 1000000.0
+        except ValueError:
+            return None
+    return None
+
+
+async def run_export_ffmpeg(job_id: str, args: list[str]):
+    """Run ffmpeg and report `-progress` seconds; returns `(proc, stderr_bytes)`."""
+    proc = None
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *args,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        last_written = -1.0
+        while True:
+            line_bytes = await proc.stdout.readline()
+            if not line_bytes:
+                break
+            secs = parse_ffmpeg_progress_line(line_bytes.decode("utf-8", "replace"))
+            if secs is not None and secs - last_written >= 1.0:
+                export_jobs.set_progress(job_id, secs)
+                last_written = secs
+        _, err = await proc.communicate()
+        return proc, err
+    except BaseException:
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+        raise
+
+
+def _write_text_sync(path: str, content: str) -> None:
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(content)
+
+
+async def write_cached_export_playlist(
+    storage: Any, storage_key: str, out_dir: str, settings: Any
+) -> str | None:
+    """Build a local ffmpeg playlist referencing warmed segments in `storage.cache_dir`."""
+    from apps.api.routers import _telegram_media as tm
+
+    try:
+        body = await tm._load_manifest_body(storage, storage_key, settings)
+        prefix = storage.prefix_of(storage_key)
+        rewritten: list[str] = []
+        found = 0
+        for line in body.splitlines():
+            uri = line.strip()
+            if not uri or uri.startswith("#"):
+                rewritten.append(line)
+                continue
+            relative = uri.split("?", 1)[0].split("#", 1)[0]
+            key = f"{prefix}/{relative}"
+            segment_path = storage.cache_path_for(key)
+            if not await asyncio.to_thread(os.path.isfile, segment_path):
+                return None
+            rewritten.append(segment_path)
+            found += 1
+        if not found:
+            return None
+        local_playlist = os.path.join(out_dir, "export.m3u8")
+        await asyncio.to_thread(_write_text_sync, local_playlist, "\n".join(rewritten) + "\n")
+        return local_playlist
+    except Exception as exc:  # noqa: BLE001
+        log.debug("export.local_playlist_unavailable", error=str(exc))
+        return None
+
+
+async def write_botapi_export_playlist(
+    storage: Any, storage_key: str, out_dir: str, settings: Any
+) -> str | None:
+    """Build a local playlist pointing directly at Telegram Bot API shared-volume files."""
+    from apps.api.routers import _telegram_media as tm
+
+    try:
+        body = await tm._load_manifest_body(storage, storage_key, settings)
+        prefix = storage.prefix_of(storage_key)
+        entries: list[tuple[str, str]] = []
+        for line in body.splitlines():
+            uri = line.strip()
+            if not uri or uri.startswith("#"):
+                entries.append((line, ""))
+                continue
+            relative = uri.split("?", 1)[0].split("#", 1)[0]
+            entries.append((line, f"{prefix}/{relative}"))
+
+        keys = {key for _, key in entries if key}
+        if not keys:
+            return None
+        async with session_scope() as session:
+            requested_keys = list(keys)
+            rows = []
+            for start in range(0, len(requested_keys), 500):
+                rows.extend(
+                    (
+                        await session.execute(
+                            select(TelegramObject).where(
+                                TelegramObject.storage_key.in_(requested_keys[start : start + 500]),
+                                TelegramObject.state == "uploaded",
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+        objects = {obj.storage_key: obj for obj in rows}
+        local_paths: dict[str, str] = {}
+        slots = asyncio.Semaphore(max(1, settings.export_prewarm_concurrency))
+
+        async def resolve_local_path(key: str) -> tuple[str, str] | None:
+            obj = objects.get(key)
+            if not obj or not obj.file_id:
+                return None
+            async with slots:
+                path = await tm.get_or_refresh_file_path(obj, storage.client, settings)
+                if not os.path.isabs(path) or not await asyncio.to_thread(os.path.isfile, path):
+                    return None
+                return key, path.replace("\\", "/")
+
+        resolved = await asyncio.gather(*(resolve_local_path(key) for key in keys))
+        if any(item is None for item in resolved):
+            return None
+        local_paths.update(item for item in resolved if item is not None)
+
+        rewritten = [local_paths[key] if key else line for line, key in entries]
+        local_playlist = os.path.join(out_dir, "export-local.m3u8")
+        await asyncio.to_thread(_write_text_sync, local_playlist, "\n".join(rewritten) + "\n")
+        return local_playlist
+    except Exception as exc:  # noqa: BLE001
+        log.debug("export.botapi_playlist_unavailable", error=str(exc))
+        return None
+
+
+def export_job_cancelled(job_id: str) -> bool:
+    """Return True if an export job reached terminal `failed` before ffmpeg began."""
+    job = export_jobs.get(job_id)
+    return job is not None and job.state == "failed"
+
+
+async def _remove_if_exists(path: str) -> None:
+    if await asyncio.to_thread(os.path.exists, path):
+        await asyncio.to_thread(os.remove, path)
+
+
+async def run_export_job(
+    job_id: str,
+    recording_id: UUID,
+    storage_key: str,
+    file_size_bytes: int | None,
+    settings: Any,
+) -> None:
+    """Execute serialized HLS -> MP4 export job with audio/video fallback and scratch cleanup."""
+    acquired = False
+
+    async def _acquire_export_slot() -> bool:
+        nonlocal acquired
+        try:
+            await _export_slot.acquire()
+        except Exception as exc:
+            log.error("export.job_failed", job_id=job_id, recording_id=str(recording_id), error=str(exc))
+            export_jobs.set_failed(job_id, str(exc))
+            return False
+        acquired = True
+        return True
+
+    tmp_dir: str | None = None
+    success = False
+    botapi_local_playlist = False
+    try:
+        def _free_bytes(path: str) -> int:
+            return shutil.disk_usage(path).free
+
+        tmp_root = export_tmp_root(settings)
+        try:
+            free_bytes = await asyncio.to_thread(_free_bytes, tmp_root)
+        except OSError:
+            free_bytes = 0
+        needed = int((file_size_bytes or 0) * 1.5) + 512 * 1024 * 1024
+        if free_bytes and free_bytes < needed:
+            default_tmp = tempfile.gettempdir()
+            if tmp_root != default_tmp:
+                try:
+                    fallback_free = await asyncio.to_thread(_free_bytes, default_tmp)
+                    if fallback_free >= needed:
+                        tmp_root = default_tmp
+                        free_bytes = fallback_free
+                    else:
+                        export_jobs.set_failed(job_id, "not enough disk space to build the export file")
+                        return
+                except OSError as exc:
+                    export_jobs.set_failed(job_id, f"cannot verify disk space for export: {exc}")
+                    return
+            else:
+                export_jobs.set_failed(job_id, "not enough disk space to build the export file")
+                return
+
+        storage = get_storage()
+        if getattr(storage, "supports_local_path", False) or hasattr(storage, "resolve"):
+            playlist = storage.resolve(storage_key)
+            if not await asyncio.to_thread(os.path.isfile, playlist):
+                export_jobs.set_failed(job_id, "manifest not found")
+                return
+        else:
+            if not hasattr(storage, "presign_prefix"):
+                export_jobs.set_failed(job_id, "export is not supported by this storage backend")
+                return
+            signed = await storage.presign_prefix(storage_key)
+            playlist = f"http://127.0.0.1:{settings.api_internal_port}{signed}"
+
+            if not await _acquire_export_slot():
+                return
+            if export_job_cancelled(job_id):
+                log.info("export.cancelled_while_queued", job_id=job_id)
+                return
+            export_jobs.set_running(job_id)
+            log.info("export.local_processing_started", job_id=job_id)
+            tmp_dir = await asyncio.to_thread(tempfile.mkdtemp, prefix="sk-export-", dir=tmp_root)
+            export_jobs.set_work_dir(job_id, tmp_dir)
+            botapi_playlist = await write_botapi_export_playlist(storage, storage_key, tmp_dir, settings)
+            if botapi_playlist:
+                playlist = botapi_playlist
+                botapi_local_playlist = True
+                export_jobs.set_download_progress(job_id, 1, 1)
+                log.info("export.botapi_local_playlist_enabled", job_id=job_id)
+            else:
+                try:
+                    from apps.api.routers._telegram_media import warm_export_cache
+
+                    await warm_export_cache(
+                        storage,
+                        storage_key,
+                        settings,
+                        on_progress=lambda d, tot: export_jobs.set_download_progress(job_id, d, tot),
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("export.warm_skipped", job_id=job_id, error=str(exc))
+            if export_job_cancelled(job_id):
+                log.info("export.cancelled_during_warm", job_id=job_id)
+                return
+
+        if not acquired and not await _acquire_export_slot():
+            return
+        if export_job_cancelled(job_id):
+            log.info("export.cancelled_while_queued", job_id=job_id)
+            return
+
+        if tmp_dir is None:
+            tmp_dir = await asyncio.to_thread(tempfile.mkdtemp, prefix="sk-export-", dir=tmp_root)
+            export_jobs.set_work_dir(job_id, tmp_dir)
+        out_path = os.path.join(tmp_dir, f"recording-{recording_id}.mp4")
+
+        if (
+            not getattr(storage, "supports_local_path", False)
+            and hasattr(storage, "cache_path_for")
+            and not botapi_local_playlist
+        ):
+            local_playlist = await write_cached_export_playlist(storage, storage_key, tmp_dir, settings)
+            if local_playlist:
+                playlist = local_playlist
+                log.info("export.local_playlist_enabled", job_id=job_id)
+
+        args = export_ffmpeg_args_with_progress(playlist, out_path, copy_audio=True)
+        proc, err = await run_export_ffmpeg(job_id, args)
+
+        if proc.returncode != 0 or not await asyncio.to_thread(os.path.isfile, out_path):
+            log.warning(
+                "export.copy_audio_failed",
+                recording_id=str(recording_id),
+                returncode=proc.returncode,
+                stderr=err.decode("utf-8", "replace")[-800:],
+            )
+            try:
+                await _remove_if_exists(out_path)
+            except OSError:
+                pass
+            proc, err = await run_export_ffmpeg(
+                job_id,
+                export_ffmpeg_args_with_progress(playlist, out_path, copy_audio=False),
+            )
+
+        if proc.returncode != 0 or not await asyncio.to_thread(os.path.isfile, out_path):
+            try:
+                await _remove_if_exists(out_path)
+            except OSError:
+                pass
+            hw = await asyncio.to_thread(detect_hw_h264_encoder, settings)
+            re_argv = export_reencode_args(playlist, out_path, hw_encoder=hw)
+            re_argv = [re_argv[0], "-progress", "pipe:1", "-nostats", *re_argv[1:]]
+            log.warning("export.retry_full_reencode", recording_id=str(recording_id), hw=hw or "libx264")
+            proc, err = await run_export_ffmpeg(job_id, re_argv)
+
+        if proc.returncode != 0 or not await asyncio.to_thread(os.path.isfile, out_path):
+            log.error(
+                "export.ffmpeg_failed",
+                recording_id=str(recording_id),
+                returncode=proc.returncode,
+                stderr=err.decode("utf-8", "replace")[-2000:],
+            )
+            export_jobs.set_failed(job_id, "export failed")
+        else:
+            out_size = await asyncio.to_thread(os.path.getsize, out_path)
+            export_jobs.set_done(job_id, out_path, out_size)
+            success = True
+
+    except Exception as exc:
+        log.error("export.job_failed", job_id=job_id, recording_id=str(recording_id), error=str(exc))
+        export_jobs.set_failed(job_id, str(exc))
+    finally:
+        if acquired:
+            _export_slot.release()
+        if not success and tmp_dir and await asyncio.to_thread(os.path.exists, tmp_dir):
+            await asyncio.to_thread(shutil.rmtree, tmp_dir, ignore_errors=True)
+
+
+def build_fallback_storyboard_vtt(manifest_body: str, thumb_url: str | None) -> str | None:
+    """Build per-segment fallback WebVTT using shared `#EXTINF` parser and VTT timestamp formatter."""
+    segments = parse_extinf_segments(manifest_body)
+    if not segments:
+        return None
+    cues: list[tuple[float, float]] = []
+    cursor = 0.0
+    for _uri, dur in segments[:500]:
+        cues.append((cursor, cursor + dur))
+        cursor += dur
+    payload = thumb_url or ""
+    out = ["WEBVTT", ""]
+    for start, end in cues:
+        out.append(f"{format_vtt_ts(start)} --> {format_vtt_ts(end)}")
+        out.append(payload)
+        out.append("")
+    return "\n".join(out) + "\n"

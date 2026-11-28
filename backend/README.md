@@ -102,18 +102,26 @@ uv run --locked pytest
 
 ## Assumptions & production defaults
 
-- **Auth**: API keys (SHA-256 hashed at rest); the schema is multi-tenant-ready
-  (`users`, `user_targets`) though v1 usage may be single-tenant. JWT can be
-  layered on without schema changes.
+- **Auth & RBAC**: Dual-Auth supporting Auth0 RS256 JWKS JWTs and SHA-256 hashed
+  API keys (`sk_...`), with role-based admin checks (`owner`/`admin`) and ownership
+  scoping via `user_targets`.
+- **Modular layout**: shared network/SSRF (`packages/core/net.py`), time
+  (`packages/core/timeutil.py`), and crypto/masking (`packages/core/security.py`)
+  utilities; decomposed API services (`target_service`, `sse_broadcaster`,
+  `export_engine`, `runtime_probes`); chunking logic in
+  `packages/storage/telegram_splitter.py`; and a standalone 8-module
+  `apps/edge_worker/` agent (`config`, `telemetry`, `tiktok_resolver`, `retained`,
+  `exporter`, `recorder`, `node`, `main`) with zero DB/master-settings coupling.
 - **Storage**: production uses Telegram as cold storage and a bounded local
   playback cache. Local and S3-compatible adapters remain available in code.
 - **Recorder scale**: one unified worker is the default for the 1 CPU / 1 GB
   production host. Optional edge nodes use scoped node credentials and upload
   through the node API.
 - **TikTok access** is isolated behind `packages/adapters/tiktok/` with a
-  config-driven fallback chain (own scraper -> alt strategy -> optional managed
-  provider) and a per-target circuit breaker. It is best-effort and expected to
-  need maintenance; flip `TIKTOK_MANAGED_API_PROVIDER` to delegate signing.
+  config-driven fallback chain (`OwnScraperStrategy` -> optional
+  `ManagedProviderStrategy`) and a per-target circuit breaker. It is best-effort and
+  expected to need maintenance; configure `TIKTOK_MANAGED_API_PROVIDER` to delegate
+  signing.
 - The bundled **dummy** adapter lets you exercise the full pipeline offline.
 
 ## Guardrails honored

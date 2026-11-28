@@ -132,4 +132,16 @@ async def ensure_schema_compatibility() -> None:
                 AuditLog.__table__.create(sync_conn, checkfirst=True)
             if "targets" in tables:
                 sync_conn.execute(sqlalchemy.text("UPDATE targets SET check_interval_seconds = 60 WHERE check_interval_seconds < 60"))
+                sync_conn.execute(sqlalchemy.text("CREATE INDEX IF NOT EXISTS idx_targets_status ON targets(status)"))
+            if "users" in tables:
+                sync_conn.execute(sqlalchemy.text("CREATE INDEX IF NOT EXISTS ix_users_api_key_hash ON users(api_key_hash)"))
+            if "user_targets" in tables:
+                sync_conn.execute(sqlalchemy.text("CREATE INDEX IF NOT EXISTS ix_user_targets_target_id ON user_targets(target_id)"))
+            if "recording_sessions" in tables:
+                sync_conn.execute(sqlalchemy.text("CREATE INDEX IF NOT EXISTS idx_recording_sessions_target_id ON recording_sessions(target_id)"))
+                sync_conn.execute(sqlalchemy.text("CREATE INDEX IF NOT EXISTS idx_recording_sessions_status ON recording_sessions(status)"))
+            if "recording_files" in tables:
+                sync_conn.execute(sqlalchemy.text("CREATE INDEX IF NOT EXISTS idx_recording_files_created_at ON recording_files(created_at)"))
+            if "webhooks" in tables:
+                sync_conn.execute(sqlalchemy.text("CREATE INDEX IF NOT EXISTS ix_webhooks_user_id ON webhooks(user_id)"))
         await conn.run_sync(_check)

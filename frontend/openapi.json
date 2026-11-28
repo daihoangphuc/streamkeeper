@@ -45,22 +45,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "responses": {
@@ -171,22 +155,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "responses": {
@@ -252,22 +220,6 @@
                 }
               ],
               "title": "X-Auth0-Id-Token"
-            }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
             }
           }
         ],
@@ -344,22 +296,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "requestBody": {
@@ -432,22 +368,6 @@
                 }
               ],
               "title": "X-Auth0-Id-Token"
-            }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
             }
           }
         ],
@@ -529,22 +449,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "responses": {
@@ -620,22 +524,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "responses": {
@@ -709,22 +597,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "requestBody": {
@@ -765,7 +637,7 @@
           "targets"
         ],
         "summary": "Delete Target",
-        "description": "Stop watching a target -- and really remove it.\n\nMulti-tenant isolation:\n1. Removes this user's link to the target (UserTarget).\n2. Removes this user's links to recordings of this target (UserRecording).\n3. Only if nobody else watches it, stops recording and purges files.",
+        "description": "Stop watching a target -- and really remove it.",
         "operationId": "delete_target_api_v1_targets__target_id__delete",
         "parameters": [
           {
@@ -808,22 +680,6 @@
                 }
               ],
               "title": "X-Auth0-Id-Token"
-            }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
             }
           }
         ],
@@ -900,22 +756,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "responses": {
@@ -952,7 +792,7 @@
           "targets"
         ],
         "summary": "Stop Target Recording",
-        "description": "Manually stop any in-progress recording for this target *now* for this user.\n\nIn multi-tenant mode, this user's UserTarget is paused. If no other watchers\nremain active, the shared recording session is stopped cleanly.",
+        "description": "Manually stop any in-progress recording for this target now for this user.",
         "operationId": "stop_target_recording_api_v1_targets__target_id__stop_post",
         "parameters": [
           {
@@ -995,22 +835,6 @@
                 }
               ],
               "title": "X-Auth0-Id-Token"
-            }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
             }
           }
         ],
@@ -1121,22 +945,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "responses": {
@@ -1216,22 +1024,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "responses": {
@@ -1264,7 +1056,6 @@
           "recordings"
         ],
         "summary": "List Recordings",
-        "description": "Loc tu tren BE thay vi chi loc 1 trang o client: q khop storage_key HOAC\nusername; date_from/date_to la ngay (YYYY-MM-DD, gioi du lieu UTC).\n\nTra them header ``X-Has-More: 1/0`` (query limit+1 roi cat) de FE biet con\ntrang sau khong ma khong can field `total` (giu response_model cu).",
         "operationId": "list_recordings_api_v1_recordings_get",
         "parameters": [
           {
@@ -1389,22 +1180,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "responses": {
@@ -1484,22 +1259,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "responses": {
@@ -1573,22 +1332,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "responses": {
@@ -1621,7 +1364,6 @@
           "recordings"
         ],
         "summary": "Playback Recording",
-        "description": "URL the player should load, plus the media kind so the SPA knows whether\nto hand it to hls.js or straight to <video src>.\n\nHLS needs a prefix-scoped signature: one grant that also covers the hundreds\nof .ts segments sitting next to the manifest.",
         "operationId": "playback_recording_api_v1_recordings__recording_id__playback_get",
         "parameters": [
           {
@@ -1664,22 +1406,6 @@
                 }
               ],
               "title": "X-Auth0-Id-Token"
-            }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
             }
           }
         ],
@@ -1766,22 +1492,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "responses": {
@@ -1867,22 +1577,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "responses": {
@@ -1958,22 +1652,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "responses": {
@@ -2048,22 +1726,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "responses": {
@@ -2094,7 +1756,7 @@
           "recordings"
         ],
         "summary": "Cancel Export Job",
-        "description": "Huy job export dang queued (chua chay ffmpeg).\n\nFlow TASK 2 la async (202 + poll), nut Huy giup user thoat hang doi ma\nkhong doi worker tu fail_stalled sau 1h. Job running tra 409 (dang remux,\npoll tiep vai giay la xong vi -c copy o nguong I/O).",
+        "description": "Cancel a queued export job.",
         "operationId": "cancel_export_job_api_v1_recordings_export_jobs__job_id__delete",
         "parameters": [
           {
@@ -2137,22 +1799,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "responses": {
@@ -2187,7 +1833,7 @@
           "recordings"
         ],
         "summary": "Storyboard Vtt",
-        "description": "WebVTT scrubbing preview.\n\nCo sprite sheet (ban ghi MOI sau khi finalize sinh `<base>/storyboard.jpg`):\nmoi cue dai `interval` giay, payload `sprite.jpg#xywh=x,y,160,90` -- FE crop\ntile tuong ung bang CSS (media fragment trong <img> khong phai duong chay\nda browser). Khong co sprite: roi ve contract cu -- moi cue = 1 HLS segment\n(EXTINF that) voi cung mot thumbnail URL da ky.\n\nLUU Y: layout duoc tai tinh tu settings hien tai, trong khi sprite da \"nung\"\nluc finalize. Doi STORYBOARD_MAX_TILES/MIN_DURATION_SECONDS sau khi da co\nban ghi se lam cue lech tile cu -- xem canh bao trong settings.py.",
+        "description": "WebVTT scrubbing preview (sprite sheet with single-thumbnail per-segment fallback).",
         "operationId": "storyboard_vtt_api_v1_recordings__recording_id__storyboard_vtt_get",
         "parameters": [
           {
@@ -2230,22 +1876,6 @@
                 }
               ],
               "title": "X-Auth0-Id-Token"
-            }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
             }
           }
         ],
@@ -2345,7 +1975,7 @@
           "recordings"
         ],
         "summary": "Cleanup Empty Recordings",
-        "description": "Purges ghost 0-byte or <= 5s recording files and updates orphan sessions.",
+        "description": "Purges ghost 0-byte or <= 5s recording files safely via the deletion queue.",
         "operationId": "cleanup_empty_recordings_api_v1_recordings_cleanup_empty_post",
         "parameters": [
           {
@@ -2378,22 +2008,6 @@
                 }
               ],
               "title": "X-Auth0-Id-Token"
-            }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
             }
           }
         ],
@@ -2461,22 +2075,6 @@
                 }
               ],
               "title": "X-Auth0-Id-Token"
-            }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
             }
           }
         ],
@@ -2550,22 +2148,6 @@
                 }
               ],
               "title": "X-Auth0-Id-Token"
-            }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
             }
           }
         ],
@@ -2646,22 +2228,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "responses": {
@@ -2724,22 +2290,6 @@
                 }
               ],
               "title": "X-Auth0-Id-Token"
-            }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
             }
           }
         ],
@@ -2804,22 +2354,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "responses": {
@@ -2852,7 +2386,7 @@
           "events"
         ],
         "summary": "Stream",
-        "description": "Forward DB-derived live events to the browser as Server-Sent Events.\n\nXac thuc bang ticket HMAC ngan han (uid+exp+sig) thay vi api key raw trong\nURL: api key dai han khong bao gio roi vao log cua proxy/CDN.",
+        "description": "Forward DB-derived live events to the browser as Server-Sent Events.",
         "operationId": "stream_api_v1_events_stream_get",
         "parameters": [
           {
@@ -2911,7 +2445,7 @@
           "nodes"
         ],
         "summary": "Get Node Auth Secret",
-        "description": "Tr\u1ea3 v\u1ec1 D\u1ea4U V\u00c2N TAY c\u1ee7a node auth secret \u2014 KH\u00d4NG tr\u1ea3 secret plain text.\n\nTr\u01b0\u1edbc \u0111\u00e2y endpoint tr\u1ea3 full EDGE_NODE_AUTH_SECRET cho m\u1ecdi Bearer API key\nh\u1ee3p l\u1ec7, t\u1ee9c l\u00e0 b\u1ea5t k\u1ef3 ai c\u00f3 API key c\u0169ng sao ch\u00e9p \u0111\u01b0\u1ee3c b\u00ed m\u1eadt chia s\u1ebb c\u1ee7a\nc\u1ea3 fleet edge node ra kh\u1ecfi server. Console UI ch\u1ec9 c\u1ea7n hai th\u1ee9: (1) bi\u1ebft\nsecret \u0111\u00e3 c\u1ea5u h\u00ecnh ch\u01b0a, (2) ki\u1ec3m tra token ng\u01b0\u1eddi d\u00f9ng d\u00e1n v\u00e0o c\u00f3 kh\u1edbp\nkh\u00f4ng \u2014 c\u1ea3 hai \u0111\u1ec1u \u0111\u00e1p \u1ee9ng \u0111\u01b0\u1ee3c b\u1eb1ng fingerprint SHA-256 (12 hex \u0111\u1ea7u) m\u00e0\nkh\u00f4ng c\u1ea7n l\u1ed9 secret. `auth_token` gi\u1edd ch\u1ec9 l\u00e0 b\u1ea3n masked \u0111\u1ec3 hi\u1ec3n th\u1ecb.",
+        "description": "Return masked preview + SHA-256 fingerprint of legacy shared secret without exposing raw secret.",
         "operationId": "get_node_auth_secret_api_v1_nodes_auth_secret_get",
         "parameters": [
           {
@@ -2944,22 +2478,6 @@
                 }
               ],
               "title": "X-Auth0-Id-Token"
-            }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
             }
           }
         ],
@@ -3090,22 +2608,6 @@
                 }
               ],
               "title": "X-Auth0-Id-Token"
-            }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
             }
           }
         ],
@@ -3275,7 +2777,7 @@
           "nodes"
         ],
         "summary": "Refresh Stream For Node",
-        "description": "C\u1ea5p l\u1ea1i danh s\u00e1ch stream URL CHO MOT SESSION DANG GHI cua chinh node nay.\n\nEdge worker dung endpoint nay de respawn ffmpeg NGOAI cung mot session khi\nCDN ngat luong: thay vi ket thuc session (ban ghi bi vue thanh manh ~2 phut\n+ h\u1edf giua cac manh), node xin URL moi va ghi tiep voi so segment tiep tuc.\nTra ve kem `is_live` de node biet luong da ket thuc that su hay chi gap tran.",
+        "description": "Resolve fresh stream candidates for a currently recording session on this edge node.",
         "operationId": "refresh_stream_for_node_api_v1_nodes_refresh_stream_post",
         "parameters": [
           {
@@ -3399,7 +2901,7 @@
           "nodes"
         ],
         "summary": "Upload Segment",
-        "description": "Receives a recorded .ts segment from an Edge Node and stores it in Telegram Storage.",
+        "description": "Receives a recorded .ts segment or thumbnail from an Edge Node and stores it.",
         "operationId": "upload_segment_api_v1_nodes_upload_segment_post",
         "parameters": [
           {
@@ -3461,7 +2963,7 @@
           "nodes"
         ],
         "summary": "Upload Manifest",
-        "description": "Receives the final index.m3u8 manifest from an Edge Node and uploads to Telegram Storage.",
+        "description": "Receives the final index.m3u8 manifest from an Edge Node and uploads to storage.",
         "operationId": "upload_manifest_api_v1_nodes_upload_manifest_post",
         "parameters": [
           {
@@ -3873,22 +3375,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "responses": {
@@ -3965,22 +3451,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "responses": {
@@ -4049,22 +3519,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "responses": {
@@ -4101,7 +3555,7 @@
           "nodes"
         ],
         "summary": "Get Node Detail",
-        "description": "Returns full configuration, resource telemetry, and active workloads for a specific Edge Node.",
+        "description": "Returns full configuration, resource telemetry, and active workloads for an Edge Node.",
         "operationId": "get_node_detail_api_v1_nodes__node_id__get",
         "parameters": [
           {
@@ -4143,22 +3597,6 @@
                 }
               ],
               "title": "X-Auth0-Id-Token"
-            }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
             }
           }
         ],
@@ -4232,22 +3670,6 @@
                 }
               ],
               "title": "X-Auth0-Id-Token"
-            }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
             }
           }
         ],
@@ -4334,22 +3756,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "responses": {
@@ -4417,22 +3823,6 @@
                 }
               ],
               "title": "X-Auth0-Id-Token"
-            }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
             }
           }
         ],
@@ -4504,22 +3894,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "responses": {
@@ -4585,22 +3959,6 @@
                 }
               ],
               "title": "X-Auth0-Id-Token"
-            }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
             }
           }
         ],
@@ -4677,22 +4035,6 @@
                 }
               ],
               "title": "X-Auth0-Id-Token"
-            }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
             }
           }
         ],
@@ -4784,22 +4126,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "responses": {
@@ -4865,22 +4191,6 @@
                 }
               ],
               "title": "X-Auth0-Id-Token"
-            }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
             }
           }
         ],
@@ -4949,22 +4259,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "responses": {
@@ -5030,22 +4324,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "responses": {
@@ -5108,22 +4386,6 @@
                 }
               ],
               "title": "X-Auth0-Id-Token"
-            }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
             }
           }
         ],
@@ -5198,22 +4460,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "requestBody": {
@@ -5286,22 +4532,6 @@
                 }
               ],
               "title": "X-Auth0-Id-Token"
-            }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
             }
           }
         ],
@@ -5378,22 +4608,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "requestBody": {
@@ -5402,7 +4616,7 @@
               "schema": {
                 "anyOf": [
                   {
-                    "$ref": "#/components/schemas/TestStorageIn"
+                    "$ref": "#/components/schemas/UserStorageUpdateIn"
                   },
                   {
                     "type": "null"
@@ -5477,22 +4691,6 @@
                 }
               ],
               "title": "X-Auth0-Id-Token"
-            }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
             }
           }
         ],
@@ -5625,22 +4823,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "responses": {
@@ -5704,22 +4886,6 @@
                 }
               ],
               "title": "X-Auth0-Id-Token"
-            }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
             }
           }
         ],
@@ -5806,22 +4972,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "responses": {
@@ -5894,22 +5044,6 @@
                 }
               ],
               "title": "X-Auth0-Id-Token"
-            }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
             }
           }
         ],
@@ -5993,22 +5127,6 @@
                 }
               ],
               "title": "X-Auth0-Id-Token"
-            }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
             }
           }
         ],
@@ -6132,22 +5250,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "responses": {
@@ -6212,22 +5314,6 @@
                 }
               ],
               "title": "X-Auth0-Id-Token"
-            }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
             }
           }
         ],
@@ -6296,22 +5382,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "requestBody": {
@@ -6362,6 +5432,7 @@
             "required": true,
             "schema": {
               "type": "string",
+              "format": "uuid",
               "title": "Org Id"
             }
           },
@@ -6395,22 +5466,6 @@
                 }
               ],
               "title": "X-Auth0-Id-Token"
-            }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
             }
           }
         ],
@@ -6482,22 +5537,6 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
-            }
           }
         ],
         "responses": {
@@ -6564,9 +5603,43 @@
               ],
               "title": "X-Auth0-Id-Token"
             }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemStatusOut"
+                }
+              }
+            }
           },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/errors": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "System Errors",
+        "description": "Return bounded redacted recent runtime errors and operational alerts.",
+        "operationId": "system_errors_api_v1_system_errors_get",
+        "parameters": [
           {
-            "name": "X-Auth0-User-Email",
+            "name": "authorization",
             "in": "header",
             "required": false,
             "schema": {
@@ -6578,7 +5651,23 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Auth0-User-Email"
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-Auth0-Id-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -6588,7 +5677,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SystemStatusOut"
+                  "$ref": "#/components/schemas/SystemErrorsOut"
                 }
               }
             }
@@ -6645,22 +5734,6 @@
                 }
               ],
               "title": "X-Auth0-Id-Token"
-            }
-          },
-          {
-            "name": "X-Auth0-User-Email",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-User-Email"
             }
           }
         ],
@@ -8974,6 +8047,38 @@
         ],
         "title": "SystemConfigOut"
       },
+      "SystemErrorsOut": {
+        "properties": {
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At"
+          },
+          "errors": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Errors"
+          },
+          "alerts": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Alerts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "generated_at",
+          "errors",
+          "alerts"
+        ],
+        "title": "SystemErrorsOut"
+      },
       "SystemStatusOut": {
         "properties": {
           "generated_at": {
@@ -9022,6 +8127,27 @@
           "log_buffer": {
             "type": "integer",
             "title": "Log Buffer"
+          },
+          "worker_heartbeat_age_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worker Heartbeat Age Seconds"
+          },
+          "recent_errors_count": {
+            "type": "integer",
+            "title": "Recent Errors Count",
+            "default": 0
+          },
+          "recent_alerts_count": {
+            "type": "integer",
+            "title": "Recent Alerts Count",
+            "default": 0
           }
         },
         "type": "object",
@@ -9372,34 +8498,6 @@
         },
         "type": "object",
         "title": "TargetUpdate"
-      },
-      "TestStorageIn": {
-        "properties": {
-          "telegram_chat_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Telegram Chat Id"
-          },
-          "telegram_bot_token": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Telegram Bot Token"
-          }
-        },
-        "type": "object",
-        "title": "TestStorageIn"
       },
       "UserAdminOut": {
         "properties": {

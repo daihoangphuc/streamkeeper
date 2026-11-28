@@ -147,7 +147,6 @@ class SmartProxyPool:
         self.default_cooldown_seconds = default_cooldown_seconds
         self.max_consecutive_failures = max_consecutive_failures
         self._proxies: list[ProxyEntry] = []
-        self._lock = asyncio.Lock()
         self._rr_index = 0
 
         if isinstance(raw_proxies, str):
@@ -275,7 +274,9 @@ class SmartProxyPool:
             return
         entry.failure_count += 1
         entry.consecutive_failures += 1
-        entry.last_error = error_msg or f"HTTP {status_code}" if status_code else "Connection error"
+        entry.last_error = error_msg or (
+            f"HTTP {status_code}" if status_code else "Connection error"
+        )
 
         cd_seconds = cooldown_seconds or self.default_cooldown_seconds
         # Immediate cooldown on 403 / 429 rate limit

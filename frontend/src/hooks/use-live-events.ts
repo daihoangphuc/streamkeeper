@@ -1,22 +1,14 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { TargetOut } from "@/lib/api-types";
 import { targetsRepository } from "@/lib/repositories";
-import { isMockEnabled, mockConfigStore } from "@/lib/mock/mock-config";
 import { openEventStream, type EventStreamStatus } from "@/lib/events-stream";
 import { hasAnyAuthCredential, subscribeAuthChange } from "@/lib/auth-token";
-import { getGlobalQueryClient, invalidateLiveQueries, qk } from "@/lib/queries";
-
-/**
- * Activity feed.
- *
- * Two sources, chosen at runtime:
- * - mock on  -> a synthetic feed built from targets loaded via the repository,
- *   so the panel has something to show before the backend exists.
- * - mock off -> the real SSE stream `GET /api/v1/events/stream` (doc §5).
- *
- * The UI treats both identically; `simulated` says which one is live so the
- * panel can label fake activity honestly.
- */
+import { qk } from "@/lib/queries";
+import {
+  getGlobalQueryClient,
+  invalidateLiveQueries,
+  registerCachePurger,
+} from "@/lib/query-client";
 
 export type LiveEvent = {
   id: string;
@@ -26,11 +18,6 @@ export type LiveEvent = {
   message: string;
 };
 
-/**
- * Tien trinh upload len Telegram cua mot session (frame `session.upload_progress`).
- * Backend van luon phat frame nay; truoc day FE chi nem no vao feed hoat dong
- * roi bo qua, nen sau khi bam Stop man hinh dung yen.
- */
 export type UploadProgress = {
   session_id: string;
   target_id: string | null;
@@ -44,7 +31,6 @@ export type UploadProgress = {
   at: number;
 };
 
-/** Tien trinh xoa mot recording (frame `recording.delete_progress`). */
 export type DeleteProgress = {
   recording_id: string;
   done: number;
@@ -59,7 +45,6 @@ type State = {
   events: LiveEvent[];
   liveOverrides: Record<string, boolean>;
   paused: boolean;
-  simulated: boolean;
   status: EventStreamStatus;
   error: string | null;
   uploadProgressByTarget: Record<string, UploadProgress>;
@@ -67,17 +52,18 @@ type State = {
   deleteProgressByRecording: Record<string, DeleteProgress>;
 };
 
-let state: State = {
+const INITIAL_STATE: State = {
   events: [],
   liveOverrides: {},
   paused: false,
-  simulated: isMockEnabled(),
   status: "connecting",
   error: null,
   uploadProgressByTarget: {},
   uploadProgressBySession: {},
   deleteProgressByRecording: {},
 };
+
+let state: State = { ...INITIAL_STATE };
 
 const listeners = new Set<() => void>();
 const subscribe = (cb: () => void) => {
@@ -91,30 +77,43 @@ const set = (patch: Partial<State>) => {
   listeners.forEach((l) => l());
 };
 
-const EVENT_TYPES = [
-  "target.went_live",
-  "recording.started",
-  "recording.completed",
-  "session.heartbeat",
-  "webhook.delivered",
-] as const;
-
-const MESSAGES: Record<string, string[]> = {
-  "target.went_live": ["went live", "stream detected — session queued"],
-  "recording.started": ["recording started at source", "recording started at 1080p"],
-  "recording.completed": ["session archived", "muxed and uploaded"],
-  "recording.failed": ["upstream refused after 3 retries"],
-  "session.heartbeat": ["heartbeat ok", "heartbeat ok · 24m elapsed"],
-  "webhook.delivered": ["webhook → 200 in 118ms", "webhook → 200 in 214ms"],
-};
-
-const pick = <T>(arr: readonly T[]): T => arr[Math.floor(Math.random() * arr.length)];
-
 let counter = 0;
-let timer: ReturnType<typeof setInterval> | null = null;
 let closeStream: (() => void) | null = null;
 let knownTargets: TargetOut[] = [];
-let currentMode: "mock" | "live" | null = null;
+let activeStream = false;
+
+const pendingTimeouts = new Set<number>();
+
+function safeSetTimeout(fn: () => void, ms: number): number {
+  const id = window.setTimeout(() => {
+    pendingTimeouts.delete(id);
+    fn();
+  }, ms);
+  pendingTimeouts.add(id);
+  return id;
+}
+
+function teardown() {
+  for (const id of pendingTimeouts) {
+    window.clearTimeout(id);
+  }
+  pendingTimeouts.clear();
+  if (closeStream) {
+    closeStream();
+    closeStream = null;
+  }
+  activeStream = false;
+}
+
+registerCachePurger(() => {
+  teardown();
+  knownTargets = [];
+  counter = 0;
+  set({
+    ...INITIAL_STATE,
+    status: "disabled",
+  });
+});
 
 function push(event: LiveEvent, live?: boolean) {
   const overrides = { ...state.liveOverrides };
@@ -125,23 +124,6 @@ function push(event: LiveEvent, live?: boolean) {
   set({ events: [event, ...state.events].slice(0, 60), liveOverrides: overrides });
 }
 
-function tick() {
-  if (state.paused || knownTargets.length === 0) return;
-  const target = pick(knownTargets);
-  const type = pick(EVENT_TYPES);
-  push(
-    {
-      id: `sim_${Date.now()}_${++counter}`,
-      at: new Date().toISOString(),
-      type,
-      target: { id: target.id, username: target.username, platform: target.platform },
-      message: pick(MESSAGES[type] ?? [type]),
-    },
-    type === "target.went_live" ? true : type === "recording.completed" ? false : undefined,
-  );
-}
-
-/** Maps a raw SSE frame onto the feed's shape without inventing fields. */
 function frameToEvent(frame: Record<string, unknown>): LiveEvent {
   const type = typeof frame.type === "string" ? frame.type : "event";
   const targetId = typeof frame.target_id === "string" ? frame.target_id : null;
@@ -164,30 +146,10 @@ const num = (v: unknown, fallback = 0): number =>
   typeof v === "number" && Number.isFinite(v) ? v : fallback;
 const str = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback);
 
-const pendingTimeouts = new Set<number>();
-
-function safeSetTimeout(fn: () => void, ms: number): number {
-  const id = window.setTimeout(() => {
-    pendingTimeouts.delete(id);
-    fn();
-  }, ms);
-  pendingTimeouts.add(id);
-  return id;
-}
-
-/**
- * Bat cac frame tien trinh va ghi vao store rieng.
- *
- * Tra ve true neu frame da duoc xu ly nhu mot cap nhat tien trinh (van cho
- * chay tiep vao feed de nguoi dung thay dong lich su).
- */
 function applyProgressFrame(frame: Record<string, unknown>): boolean {
   const type = str(frame.type);
 
   if (type === "session.upload_progress") {
-    // phase="recording" la tien trinh ghi hinh (ffmpeg dang chay), KHONG phai
-    // tien trinh upload — bo qua de khong hien thanh "recording 0% ETA —" sai
-    // lech tren trang /targets. Chi xu ly khi phase la finalizing/uploading/etc.
     const framePhase = str(frame.phase);
     if (framePhase === "recording") return false;
 
@@ -218,7 +180,6 @@ function applyProgressFrame(frame: Record<string, unknown>): boolean {
     return true;
   }
 
-  // Session ket thuc -> don thanh tien trinh sau vai giay de khong dinh mai tren UI.
   if (type === "session.completed" || type === "session.failed") {
     const sessionId = str(frame.session_id);
     const existing = sessionId ? state.uploadProgressBySession[sessionId] : undefined;
@@ -277,46 +238,24 @@ function applyProgressFrame(frame: Record<string, unknown>): boolean {
   return false;
 }
 
-function teardown() {
-  for (const id of pendingTimeouts) {
-    window.clearTimeout(id);
-  }
-  pendingTimeouts.clear();
-  if (timer) {
-    clearInterval(timer);
-    timer = null;
-  }
-  if (closeStream) {
-    closeStream();
-    closeStream = null;
-  }
-}
-
 async function start() {
   if (typeof window === "undefined") return;
-  // Khi mat API key (logout, 401) phai DON stream cu: neu de no chay tiep thi
-  // khi ticket het han, vong reconnect se goi /events/ticket không key -> 401
-  // -> unauthorizedHandler force-reload chinh trang login dang mo. Sau khi
-  // nguoi dung nhap key lai, useEffect chay lai (dep theo apiKey) va ket noi.
-  const mode: "mock" | "live" | null = isMockEnabled() ? "mock" : "live";
-  if (mode === "live" && !hasAnyAuthCredential()) {
+  if (!hasAnyAuthCredential()) {
     teardown();
-    currentMode = null;
-    set({ status: "disabled", simulated: false, error: null });
+    set({ status: "disabled", error: null });
     return;
   }
-  if (mode === currentMode) return;
+  if (activeStream) return;
 
   teardown();
-  currentMode = mode;
-  set({ events: [], simulated: mode === "mock", status: "connecting", error: null });
+  activeStream = true;
+  set({ events: [], status: "connecting", error: null });
 
   const qc = getGlobalQueryClient();
   const cached = qc?.getQueryData<TargetOut[]>(qk.targets());
   if (cached && cached.length > 0) {
     knownTargets = cached;
   } else {
-    // Lấy bất đồng bộ, không chặn luồng kết nối SSE
     void targetsRepository
       .list()
       .then((res) => {
@@ -325,12 +264,6 @@ async function start() {
       .catch(() => {
         knownTargets = [];
       });
-  }
-
-  if (mode === "mock") {
-    set({ status: "open", error: null });
-    timer = setInterval(tick, 3200);
-    return;
   }
 
   closeStream = openEventStream({
@@ -346,15 +279,9 @@ async function start() {
       });
     },
     onFrame: (frame) => {
-      // `hello` la frame mo dau backend gui ngay khi mo stream (events.py) chi de
-      // day byte dau tien qua proxy; no khong phai mot hoat dong nao ca nen
-      // khong dua vao feed.
       if (frame.type === "hello") return;
-      // Tien trinh phai duoc cap nhat ke ca khi feed dang tam dung.
       applyProgressFrame(frame);
 
-      // Chi invalidate query cache khi co thay doi trang thai thuc su
-      // (tuyet doi khong invalidate tren progress frames vi tan suat cao gay nghen mang & lag UI).
       const fType = String(frame.type || "");
       if (fType === "target.went_live" || fType === "target.went_offline") {
         invalidateLiveQueries(["targets", "overview"]);
@@ -377,10 +304,6 @@ async function start() {
           fType === "recording.delete_progress" &&
           (frame.state === "deleted" || frame.state === "active")
         ) {
-          // Backend emits no dedicated "recording.deleted" event: a delete ends
-          // with a terminal progress frame ("deleted", or "active" + error).
-          // Refresh only then so the row leaves the "deleting" state without
-          // invalidating on every high-frequency progress frame.
           invalidateLiveQueries(["recordings", "overview"]);
         }
       }
@@ -399,7 +322,10 @@ async function start() {
       set({ status: "error", error: info.hint ? `${info.message} ${info.hint}` : info.message }),
   });
 
-  if (!closeStream) set({ status: "disabled" });
+  if (!closeStream) {
+    activeStream = false;
+    set({ status: "disabled" });
+  }
 }
 
 export function useLiveEvents() {
@@ -408,12 +334,6 @@ export function useLiveEvents() {
     () => state,
     () => state,
   );
-  // Restart when the mock switch flips so the feed follows the active transport.
-  const mock = useSyncExternalStore(
-    mockConfigStore.subscribe,
-    mockConfigStore.getSnapshot,
-    mockConfigStore.getServerSnapshot,
-  );
   const hasAuth = useSyncExternalStore(
     subscribeAuthChange,
     hasAnyAuthCredential,
@@ -421,13 +341,12 @@ export function useLiveEvents() {
   );
   useEffect(() => {
     void start();
-  }, [mock.enabled, hasAuth]);
+  }, [hasAuth]);
 
   return {
     events: snap.events,
     paused: snap.paused,
     liveOverrides: snap.liveOverrides,
-    simulated: snap.simulated,
     status: snap.status,
     error: snap.error,
     togglePaused: () => set({ paused: !state.paused }),
@@ -435,19 +354,6 @@ export function useLiveEvents() {
   };
 }
 
-/**
- * Các hook dưới đây dùng slice-specific getSnapshot thay vì trả về cả `state`.
- *
- * useSyncExternalStore chỉ re-render khi giá trị getSnapshot đổi (Object.is).
- * Nếu trả cả `state` thì MỌI frame SSE (kể cả upload_progress của target khác
- * hay một event mới vào feed) đều làm re-render mọi component đang dùng hook —
- * mỗi hàng trong /targets gọi useIsLive + useUploadProgress nên một stream dài
- * phát progress 2s/lần là cả danh sách vẽ lại liên tục. Trả đúng slice (một
- * boolean, hoặc entry của đúng target/recording đó — entry giữ nguyên tham
- * chiếu khi các slice khác được cập nhật) thì hàng nào thay đổi hàng đó mới vẽ.
- */
-
-/** Tien trinh upload dang chay cua mot target (null neu khong co). */
 export function useUploadProgress(targetId: string | null | undefined): UploadProgress | null {
   const getSlice = useCallback(
     () => (targetId ? (state.uploadProgressByTarget[targetId] ?? null) : null),
@@ -456,7 +362,6 @@ export function useUploadProgress(targetId: string | null | undefined): UploadPr
   return useSyncExternalStore(subscribe, getSlice, getSlice);
 }
 
-/** Tien trinh xoa dang chay cua mot recording (null neu khong co). */
 export function useDeleteProgress(recordingId: string | null | undefined): DeleteProgress | null {
   const getSlice = useCallback(
     () => (recordingId ? (state.deleteProgressByRecording[recordingId] ?? null) : null),
@@ -465,13 +370,11 @@ export function useDeleteProgress(recordingId: string | null | undefined): Delet
   return useSyncExternalStore(subscribe, getSlice, getSlice);
 }
 
-/** Toan bo map tien trinh xoa — dung cho danh sach /recordings. */
 export function useDeleteProgressMap(): Record<string, DeleteProgress> {
   const getSlice = useCallback(() => state.deleteProgressByRecording, []);
   return useSyncExternalStore(subscribe, getSlice, getSlice);
 }
 
-/** Applies any live override on top of the target's own `is_live` flag. */
 export function useIsLive(t: { id: string; is_live: boolean }) {
   const { id, is_live } = t;
   const getSlice = useCallback(() => state.liveOverrides[id] ?? is_live, [id, is_live]);

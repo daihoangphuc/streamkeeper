@@ -60,7 +60,7 @@ function RecordingDetail() {
     return { recording, playback: playbackResult };
   });
 
-  const [busy, setBusy] = useState<"delete" | "export" | null>(null);
+  const [busy, setBusy] = useState<"delete" | "export" | "download" | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [actionError, setActionError] = useState<unknown>(null);
   const actionErrorInfo = actionError ? describeApiError(actionError) : null;
@@ -141,6 +141,28 @@ function RecordingDetail() {
     a.click();
     a.remove();
     toast.success("File MP4 đã sẵn sàng", { description: "Trình duyệt đang tải file về." });
+  }
+
+  async function startDirectDownload() {
+    if (!recording || busy !== null) return;
+    setBusy("download");
+    setActionError(null);
+    try {
+      const signedUrl = await recordingsRepository.downloadUrl(recording.id);
+      const a = document.createElement("a");
+      a.href = signedUrl;
+      a.rel = "noopener";
+      a.download = "";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } catch (err) {
+      setActionError(err);
+      const info = describeApiError(err);
+      toast.error(info.title, { description: info.message });
+    } finally {
+      setBusy(null);
+    }
   }
 
   /**
@@ -344,15 +366,21 @@ function RecordingDetail() {
                 <span className="hidden sm:inline">{tr("common.export")}</span>
               </Button>
             ) : (
-              <Button size="sm" variant="outline" asChild className="touch-44">
-                <a
-                  href={recordingsRepository.urls.download(recording.id)}
-                  aria-label="Download"
-                  title="Download"
-                >
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void startDirectDownload()}
+                disabled={busy !== null}
+                aria-label="Download"
+                title="Download"
+                className="touch-44"
+              >
+                {busy === "download" ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
                   <Download className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Download</span>
-                </a>
+                )}
+                <span className="hidden sm:inline">Download</span>
               </Button>
             )}
             <Button

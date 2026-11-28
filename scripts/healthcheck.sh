@@ -82,11 +82,11 @@ else
 fi
 
 info "5. Pingora Gateway phục vụ frontend (127.0.0.1:${EDGE_PORT})"
-caddy_resp=$(curl -fsS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${EDGE_PORT}/" 2>/dev/null || true)
-if [ "$caddy_resp" = "200" ]; then
+gw_resp=$(curl -fsS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${EDGE_PORT}/" 2>/dev/null || true)
+if [ "$gw_resp" = "200" ]; then
   ok "Gateway trả HTTP 200 tại 127.0.0.1:${EDGE_PORT}"
 else
-  bad "Gateway không trả 200 (mã: ${caddy_resp:-none})"
+  bad "Gateway không trả 200 (mã: ${gw_resp:-none})"
 fi
 
 info "6. Gateway proxy /api vào backend"

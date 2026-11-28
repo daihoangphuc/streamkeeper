@@ -7,8 +7,6 @@ cannot send an ``Authorization`` header; the raw API key never appears in a URL.
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import hmac
 import json
 import os
 import platform
@@ -19,13 +17,33 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
 from sqlalchemy import func, select
 
-from apps.api.auth import require_role
+from apps.api.auth import is_admin_user, require_role
+from apps.api.runtime_probes import get_worker_heartbeat_path, read_worker_heartbeat_age_sync
+from apps.api.system_schemas import (
+    CgroupOut,
+    ConfigGroupOut,
+    ConfigItemOut,
+    CountsOut,
+    CpuOut,
+    DatabaseOut,
+    DiskUsageOut,
+    HostOut,
+    LogEventOut,
+    LogTicketOut,
+    MemoryOut,
+    ProcessOut,
+    SwapOut,
+    SystemConfigOut,
+    SystemErrorsOut,
+    SystemStatusOut,
+    WorkersOut,
+)
 from packages.core.alerts import get_recent_alerts, get_recent_errors
 from packages.core.log_hub import log_hub
 from packages.core.logging import get_logger
+from packages.core.security import sign_scoped_ticket, verify_scoped_ticket
 from packages.core.settings import get_settings
 from packages.db.models import RecordingFile, RecordingSession, Target, User, WorkerNode
 from packages.db.session import session_scope
@@ -40,142 +58,6 @@ log = get_logger("api.system")
 # Local alias so the SSE heartbeat clock can be tested without patching the
 # global time module (which would also break asyncio's event-loop clock).
 _monotonic = time.monotonic
-
-# --------------------------------------------------------------------------- #
-# Response models (also drive frontend OpenAPI codegen)
-# --------------------------------------------------------------------------- #
-
-
-class ConfigItemOut(BaseModel):
-    key: str
-    label: str
-    value: Any = None
-    sensitive: bool = False
-
-
-class ConfigGroupOut(BaseModel):
-    name: str
-    label: str
-    items: list[ConfigItemOut]
-
-
-class SystemConfigOut(BaseModel):
-    generated_at: datetime
-    groups: list[ConfigGroupOut]
-    total: int
-
-
-class ProcessOut(BaseModel):
-    pid: int
-    uptime_seconds: float
-    cpu_percent: float
-    rss_mb: float
-    vms_mb: float
-    threads: int
-
-
-class HostOut(BaseModel):
-    platform: str
-    python_version: str
-    cpu_count: int
-    cpu_model: str
-    uptime_seconds: float
-
-
-class CpuOut(BaseModel):
-    percent: float
-    load_avg_1m: float | None = None
-    load_avg_5m: float | None = None
-    load_avg_15m: float | None = None
-    logical_cores: int
-
-
-class MemoryOut(BaseModel):
-    total_mb: float
-    used_mb: float
-    available_mb: float
-    percent: float
-
-
-class SwapOut(BaseModel):
-    total_mb: float
-    used_mb: float
-    percent: float
-
-
-class DiskUsageOut(BaseModel):
-    path: str
-    total_mb: float
-    used_mb: float
-    free_mb: float
-    percent: float
-
-
-class CgroupOut(BaseModel):
-    available: bool = False
-    version: str | None = None
-    memory_limit_mb: float | None = None
-    memory_used_mb: float | None = None
-    cpu_cores_quota: float | None = None
-
-
-class DatabaseOut(BaseModel):
-    ok: bool
-    latency_ms: float
-    backend: str
-    error: str | None = None
-
-
-class WorkersOut(BaseModel):
-    registered: int
-    online: int
-    last_heartbeat_at: datetime | None = None
-
-
-class CountsOut(BaseModel):
-    users: int
-    targets: int
-    live_targets: int
-    active_sessions: int
-    recordings: int
-
-
-class SystemStatusOut(BaseModel):
-    generated_at: datetime
-    env: str
-    process: ProcessOut
-    host: HostOut
-    cpu: CpuOut
-    memory: MemoryOut
-    swap: SwapOut
-    disks: list[DiskUsageOut]
-    cgroup: CgroupOut
-    database: DatabaseOut
-    workers: WorkersOut
-    counts: CountsOut
-    log_buffer: int
-    worker_heartbeat_age_seconds: float | None = None
-    recent_errors_count: int = 0
-    recent_alerts_count: int = 0
-
-
-class SystemErrorsOut(BaseModel):
-    generated_at: datetime
-    errors: list[dict[str, Any]]
-    alerts: list[dict[str, Any]]
-
-
-class LogTicketOut(BaseModel):
-    url: str
-    expires_at: int
-
-
-class LogEventOut(BaseModel):
-    seq: int
-    ts: str
-    level: str
-    event: str
-    fields: dict[str, Any]
 
 
 # --------------------------------------------------------------------------- #
@@ -241,7 +123,6 @@ _CONFIG_SCHEMA: dict[str, tuple[str, tuple[tuple[str, str, bool], ...]]] = {
         ("discovery_cache_ttl_seconds", "Discovery cache TTL (s)", False),
         ("discovery_live_check_limit", "Discovery live-check limit", False),
         ("edge_node_heartbeat_timeout_seconds", "Edge heartbeat timeout (s)", False),
-        ("edge_node_allow_open_registration", "Open edge registration", False),
     )),
     "media": ("Media / Ảnh & Storyboard", (
         ("thumbnail_format", "Thumbnail format", False),
@@ -474,29 +355,35 @@ async def _database_status() -> tuple[DatabaseOut, CountsOut, WorkersOut]:
     started = time.perf_counter()
     try:
         async with session_scope() as session:
-            users = (await session.scalar(select(func.count()).select_from(User))) or 0
-            targets = (await session.scalar(select(func.count()).select_from(Target))) or 0
-            live = (await session.scalar(
-                select(func.count()).select_from(Target).where(Target.is_live.is_(True))
-            )) or 0
-            active = (await session.scalar(
+            stmt = select(
+                select(func.count()).select_from(User).scalar_subquery().label("users"),
+                select(func.count()).select_from(Target).scalar_subquery().label("targets"),
+                select(func.count()).select_from(Target).where(Target.is_live.is_(True)).scalar_subquery().label("live"),
                 select(func.count())
                 .select_from(RecordingSession)
                 .where(RecordingSession.status.in_(("pending", "claimed", "recording", "finalizing")))
-            )) or 0
-            recordings = (await session.scalar(select(func.count()).select_from(RecordingFile))) or 0
-            nodes = (await session.scalar(select(func.count()).select_from(WorkerNode))) or 0
-            online = (await session.scalar(
-                select(func.count()).select_from(WorkerNode).where(WorkerNode.status == "online")
-            )) or 0
-            last_hb = await session.scalar(select(func.max(WorkerNode.last_heartbeat_at)))
+                .scalar_subquery()
+                .label("active"),
+                select(func.count()).select_from(RecordingFile).scalar_subquery().label("recordings"),
+                select(func.count()).select_from(WorkerNode).scalar_subquery().label("nodes"),
+                select(func.count()).select_from(WorkerNode).where(WorkerNode.status == "online").scalar_subquery().label("online"),
+                select(func.max(WorkerNode.last_heartbeat_at)).scalar_subquery().label("last_hb"),
+            )
+            row = (await session.execute(stmt)).one()
         latency = round((time.perf_counter() - started) * 1000, 2)
         db = DatabaseOut(ok=True, latency_ms=latency, backend=backend)
         counts = CountsOut(
-            users=int(users), targets=int(targets), live_targets=int(live),
-            active_sessions=int(active), recordings=int(recordings),
+            users=int(row.users or 0),
+            targets=int(row.targets or 0),
+            live_targets=int(row.live or 0),
+            active_sessions=int(row.active or 0),
+            recordings=int(row.recordings or 0),
         )
-        workers = WorkersOut(registered=int(nodes), online=int(online), last_heartbeat_at=last_hb)
+        workers = WorkersOut(
+            registered=int(row.nodes or 0),
+            online=int(row.online or 0),
+            last_heartbeat_at=row.last_hb,
+        )
         return db, counts, workers
     except Exception as exc:  # noqa: BLE001 - diagnostics must report, not crash
         latency = round((time.perf_counter() - started) * 1000, 2)
@@ -535,15 +422,9 @@ async def system_status(
         disks = await asyncio.to_thread(_disks, settings)
         cgroup = await asyncio.to_thread(_cgroup_info)
         db, counts, workers = await _database_status()
-        worker_hb_age: float | None = None
-        hb_path_str = getattr(settings, "worker_heartbeat_path", "/data/tmp/.worker_heartbeat")
-        try:
-            hb_file = Path(hb_path_str)
-            if hb_file.exists():
-                hb_data = json.loads(hb_file.read_text(encoding="utf-8"))
-                worker_hb_age = round(max(0.0, time.time() - float(hb_data.get("ts", 0.0))), 1)
-        except (OSError, ValueError, TypeError):
-            worker_hb_age = None
+        worker_hb_age = await asyncio.to_thread(
+            read_worker_heartbeat_age_sync, get_worker_heartbeat_path(settings)
+        )
 
         result = SystemStatusOut(
             generated_at=datetime.now(UTC),
@@ -586,29 +467,23 @@ async def system_errors(
 
 
 def _log_ticket_sign(user_id: str, exp: int) -> str:
-    secret = (get_settings().secret_key or "change-me").encode("utf-8")
-    return hmac.new(secret, f"logs:{user_id}:{exp}".encode(), hashlib.sha256).hexdigest()
+    secret = get_settings().secret_key or "change-me"
+    return sign_scoped_ticket("logs", user_id, exp, secret)
 
 
 async def _authenticate_log_ticket(uid: str, exp: str, sig: str) -> User | None:
     try:
         import uuid
 
-        exp_i = int(exp)
         ticket_user = uuid.UUID(uid)
     except (TypeError, ValueError):
         return None
-    if exp_i < int(time.time()):
-        return None
-    if not hmac.compare_digest(_log_ticket_sign(str(ticket_user), exp_i), sig or ""):
+    secret = get_settings().secret_key or "change-me"
+    if not verify_scoped_ticket("logs", str(ticket_user), exp, sig, secret):
         return None
     async with session_scope() as session:
         user = await session.get(User, ticket_user)
-        if user is None:
-            return None
-        # Mirror require_role(): owner/admin role OR an admin email.
-        email = (user.email or "").strip().lower()
-        if user.role not in ("owner", "admin") and email not in get_settings().admin_emails_set:
+        if user is None or not is_admin_user(user):
             return None
         return user
 

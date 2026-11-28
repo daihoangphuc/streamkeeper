@@ -10,6 +10,7 @@ session directory, because a recording is a manifest plus hundreds of segments.
 """
 from __future__ import annotations
 
+import asyncio
 import hmac
 import os
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -146,7 +147,7 @@ async def serve_media(
         path = store.resolve(clean_key)
     except ValueError:
         raise HTTPException(status_code=400, detail="bad key")
-    if not os.path.isfile(path):
+    if not await asyncio.to_thread(os.path.isfile, path):
         raise HTTPException(status_code=404, detail="not found")
 
     ext = os.path.splitext(key)[1].lower()
@@ -154,9 +155,12 @@ async def serve_media(
 
     if ext == ".m3u8":
         # Playlists are tiny (a few KB) and must be rewritten per request, so
-        # read and return them inline rather than as a FileResponse.
-        with open(path, "r", encoding="utf-8") as fh:
-            body = _rewrite_manifest(fh.read(), exp, sig)
+        # offload disk read off the event loop before rewriting segment links.
+        def _read_manifest() -> str:
+            with open(path, encoding="utf-8") as fh:
+                return fh.read()
+
+        body = _rewrite_manifest(await asyncio.to_thread(_read_manifest), exp, sig)
         return Response(
             content=body,
             media_type=media_type,

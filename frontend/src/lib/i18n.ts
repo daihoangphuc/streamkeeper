@@ -1,17 +1,5 @@
 /**
- * i18n toi gian cho StreamKeeper console (khong dependency).
- *
- * LY DO TON TAI: toan bo UI truoc day tron EN/VI co dinh (vi du cung mot file
- * co "Live now" ben canh "Chưa có bản ghi nào."). Backend da co he t() voi
- * locales/, FE thi khong co he nao — module nay dung cung khai niem: mot dict
- * VI + EN, key don gian, doi ngon ngu ngay ma khong can reload.
- *
- * Cach dung:
- *   const t = useT();
- *   <Kpi label={t("overview.liveNow")} ... />
- *
- * Migration la dan gian: cac chuoi con lai duoc doi tu tung route sang
- * t("key"); truoc khi doi het, giu chuoi goc trong dict duoi cung key.
+ * i18n tối giản cho StreamKeeper console (không dependency, mặc định VI + lazy-load EN).
  */
 import { useSyncExternalStore } from "react";
 
@@ -22,6 +10,7 @@ const STORAGE_KEY = "streamkeeper.lang";
 const listeners = new Set<() => void>();
 let cached: Lang | null = null;
 let hydrated = false;
+let dictVersion = 0;
 
 function read(): Lang {
   try {
@@ -30,7 +19,7 @@ function read(): Lang {
   } catch {
     /* private mode */
   }
-  return "vi"; // ngon ngu mac dinh cua nguoi dung chinh
+  return "vi";
 }
 
 export function getLang(): Lang {
@@ -38,6 +27,8 @@ export function getLang(): Lang {
   if (!hydrated) {
     cached = read();
     hydrated = true;
+    // Tự động nạp dictionary tiếng Anh ngay nếu phiên trước (sau F5) đang dùng EN.
+    if (cached === "en") void ensureEn();
   }
   return cached as Lang;
 }
@@ -64,21 +55,19 @@ export function useLang(): Lang {
 }
 
 export function useT(): (key: I18nKey) => string {
-  const lang = useLang();
+  const snapshot = useSyncExternalStore(
+    subscribe,
+    () => `${getLang()}:${dictVersion}`,
+    () => "vi:0",
+  );
+  const lang: Lang = snapshot.startsWith("en:") ? "en" : "vi";
   return (key) => translate(key, lang);
 }
 
-/** Tim chuoi da co san o lang khac de migrate nhanh: t("key") hoac co dinh. */
 export type I18nKey = keyof typeof vi;
 
 const vi = {
   "app.overview": "Tổng quan",
-  "app.targets": "Targets",
-  "app.recordings": "Bản ghi",
-  "app.discovery": "Khám phá",
-  "app.webhooks": "Webhooks",
-  "app.settings": "Cài đặt",
-  "app.login": "Đăng nhập",
   "overview.subtitle": "Tín hiệu live, phiên đang ghi và nhịp lưu trữ trong một màn hình.",
   "overview.addTarget": "Thêm target",
   "overview.liveNow": "Live bây giờ",
@@ -103,37 +92,21 @@ const vi = {
   "overview.empty.events": "Chưa có sự kiện nào.",
   "overview.empty.recordings": "Chưa có bản ghi nào.",
   "overview.noSession": "chưa có session",
-  "common.loading": "Đang tải…",
   "common.error": "Không tải được dữ liệu",
   "common.retry": "Thử lại",
   "common.refresh": "Làm mới",
-  "common.save": "Lưu",
-  "common.clear": "Xoá",
   "common.cancel": "Huỷ",
-  "common.search": "Tìm kiếm",
   "common.previous": "Trước",
   "common.next": "Sau",
-  "common.allTargets": "Tất cả targets",
-  "common.allRecordings": "Tất cả recordings",
-  "common.addTarget": "Thêm target",
   "common.delete": "Xoá",
   "common.pause": "Tạm dừng",
   "common.resume": "Tiếp tục",
   "common.stop": "Dừng",
-  "common.download": "Tải xuống",
   "common.export": "Xuất MP4",
-  "common.filter": "Lọc",
-  "common.target": "target",
-  "common.targets": "targets",
   "page.settings.title": "Cài đặt",
   "page.settings.subtitle": "Tài khoản, lưu trữ và tùy chọn console",
   "page.system.title": "Hệ thống",
   "page.system.subtitle": "CPU, RAM, cấu hình và log realtime",
-  "page.settings.apiTitle": "Bảo mật & Xác thực",
-  "page.settings.mockTitle": "Mock API",
-  "page.settings.runtimeTitle": "Runtime configuration (chỉ đọc)",
-  "page.settings.runtimeHint":
-    "Storage backend, chat lượng mặc định, chu kỳ kiểm tra, ngôn ngữ và thông báo được cấu hình bằng biến môi trường của backend, không sửa được từ UI.",
   "page.discovery.title": "Khám phá",
   "page.discovery.subtitle": "Tìm kiếm và theo dõi creator đa nền tảng",
   "page.discovery.heading": "Tìm creator để ghi hình.",
@@ -149,7 +122,6 @@ const vi = {
   "page.discovery.degradedHint":
     "Nguồn tìm kiếm đang gặp sự cố tạm thời (bị giới hạn hoặc chậm) — kết quả có thể thiếu. Vui lòng thử lại.",
   "page.targets.title": "Targets",
-  "page.targets.subtitle": "Loading targets…",
   "page.targets.filterPlaceholder": "Lọc theo username hoặc tên…",
   "page.targets.filterAll": "Tất cả trạng thái",
   "page.targets.filterActive": "Đang hoạt động (Active)",
@@ -159,15 +131,11 @@ const vi = {
   "page.targets.statusFilter": "Trạng thái",
   "page.targets.empty": "Chưa theo dõi target nào. Thêm một handle để bắt đầu ghi hình.",
   "page.targets.emptyFiltered": "Không có target nào khớp “{q}”.",
-  "page.targets.lastChecked": "last checked",
   "page.targets.status": "status",
-  "page.targets.quality": "quality",
-  "page.targets.interval": "interval",
   "page.targets.page": "mỗi trang",
   "page.targets.pageLabel": "{from}–{to} / {total} target",
   "page.recordings.title": "Bản ghi",
   "page.recordings.loading": "Loading recordings…",
-  "page.recordings.empty": "Chưa có bản ghi nào.",
   "page.recordings.filterPlaceholder": "storage key hoặc username…",
   "page.recordings.allTargets": "Tất cả target",
   "page.recordings.deleteTitle": "Xoá {n} bản ghi?",
@@ -210,9 +178,7 @@ const vi = {
   "page.login.help": "API key được lưu trong trình duyệt này",
   "page.login.submit": "Đăng nhập bằng API Key",
   "page.login.note": "Console riêng tư — một người dùng",
-  "page.login.success": "Đăng nhập thành công",
   "overview.archiveNote": "{n} bản ghi · {d}",
-  "overview.simulatedFeed": "simulated feed — đang bật mock API",
   "overview.streamLive": "Luồng sự kiện thời gian thực · SSE {status}",
   "recordings.subtitle": "{n} bản ghi · offset {o}",
   "recordings.allTargets": "Tất cả target",
@@ -224,12 +190,9 @@ const vi = {
   "recordings.emptyPage": "Chưa có bản ghi nào ở trang này.",
   "recordings.emptyFiltered": "Không có bản ghi nào khớp bộ lọc hiện tại.",
   "recordings.targetUnknown": "target không xác định",
-  "recordings.searchLabel": "tìm kiếm",
-  "recordings.targetLabel": "target",
   "recordings.fromDate": "từ ngày",
   "recordings.toDate": "đến ngày",
   "recordings.perPage": "mỗi trang",
-  "recordings.perPageOption": "{n} / trang",
   "targets.subtitlePage": "{total} targets · {live} live · trang {p}/{pages}",
   "target.deletedToast": "Đã xoá @{username}",
   "target.deletedToastDesc": "{sessions} session dừng · {recordings} bản ghi đang xoá",
@@ -239,7 +202,6 @@ const vi = {
   "target.notStarted": "chưa bắt đầu",
   "target.recordingsList": "Danh sách bản ghi",
   "target.noRecordings": "Chưa có bản ghi nào.",
-  "target.unknownTarget": "Không xác định được target.",
   "targets.bulkButton": "Thêm hàng loạt",
   "targets.bulkTitle": "Thêm nhiều targets cùng lúc",
   "targets.bulkDescription":
@@ -261,11 +223,10 @@ function ensureEn(): Promise<void> {
     enLoad = import("./i18n.en")
       .then((m) => {
         dict.en = m.default as unknown as Partial<ViDict>;
+        dictVersion += 1;
         listeners.forEach((l) => l());
       })
       .catch((error: unknown) => {
-        // Reset first: caching a rejected promise would make EN unavailable for
-        // the whole session and surface as an unhandled rejection.
         enLoad = null;
         console.warn("[i18n] English chunk failed to load, using VI", error);
       });

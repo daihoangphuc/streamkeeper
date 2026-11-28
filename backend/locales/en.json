@@ -9,18 +9,7 @@
   "error.webhook_not_found": "Webhook not found.",
   "target.deleted": "Target removed from your watchlist.",
   "target.stop_requested": "Recording stopped. Footage up to now was saved; the target is paused.",
-  "status.title": "StreamKeeper",
-  "status.targets": "Targets",
-  "status.live_now": "Live now",
   "status.recordings": "Recordings",
-  "status.api_docs": "Open API docs",
-  "status.language": "Language",
-  "notify.recording_started": "Recording started",
-  "notify.recording_finished": "Recording finished",
-  "notify.recording_failed": "Recording failed",
-  "notify.target_error": "Target entered an error state",
   "error.target_username_required": "A username is required.",
-  "error.discovery_unsupported": "Search is not available for this platform.",
-  "error.unsafe_webhook_url": "Invalid or unsafe webhook URL.",
-  "target.purged": "Target removed."
+  "error.unsafe_webhook_url": "Invalid or unsafe webhook URL."
 }

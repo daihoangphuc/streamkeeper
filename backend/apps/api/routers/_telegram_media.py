@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from sqlalchemy import func, select
 
 from apps.api.routers.media import MIME, _rewrite_manifest
-from packages.core.hls import ensure_vod_manifest
+from packages.core.hls import ensure_vod_manifest, parse_extinf_segments
 from packages.core.logging import get_logger
 from packages.core.settings import Settings
 from packages.db.models import RecordingFile, RecordingSession, TelegramObject
@@ -171,7 +171,7 @@ def _evict_cache_sync(cache_dir: str, max_gb: float):
     files.sort(key=lambda x: x[1])  # oldest accessed first
     target_size = limit_bytes * 0.8
 
-    for path, atime, size in files:
+    for path, _atime, size in files:
         if cache_accounting.snapshot()[1] <= target_size:
             break
         try:
@@ -303,16 +303,28 @@ def _schedule_cache_copy(key: str, file_path: str, store: TelegramStorage) -> No
     task.add_done_callback(_PREFETCH_TASKS.discard)
 
 
+async def _write_source_to_partial(
+    store: TelegramStorage, file_path: str, partial_path: str
+) -> str:
+    """Copy a Bot API volume file or stream via HTTP into `partial_path`, returning source label."""
+    if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path):
+        await asyncio.to_thread(shutil.copyfile, file_path, partial_path)
+        return "local_bot_api"
+    fh = await asyncio.to_thread(open, partial_path, "wb")
+    try:
+        async for chunk in store.client.stream_file(file_path):
+            await asyncio.to_thread(fh.write, chunk)
+    finally:
+        await asyncio.to_thread(fh.close)
+    return "telegram_http"
+
+
 async def _prefetch_next(key: str, n: int, store: TelegramStorage, settings: Settings):
     current_idx = _parse_segment_index(key)
     if current_idx is None:
         return
 
     prefix = store.prefix_of(key)
-    # Tên file có dạng seg_%05d.ts (zero-padded 5 chữ số) nên thứ tự từ điển
-    # TRÙNG thứ tự số. Giả định này gãy nếu sau này bỏ zero-pad hoặc vượt 99999 segment.
-    # Khi segment bị split nó có dạng seg_00042_p00.ts, thứ tự từ điển (ASCII) vẫn đúng:
-    # "seg_00042.ts" < "seg_00042_p00.ts" < "seg_00043.ts".
     async with session_scope() as session:
         stmt = (
             select(TelegramObject.storage_key)
@@ -333,10 +345,9 @@ async def _prefetch_next(key: str, n: int, store: TelegramStorage, settings: Set
             continue
 
         async def do_prefetch(target_key: str):
+            partial_path: str | None = None
             async with _prefetch_semaphore, _KeyLock(target_key):
                 target_c_path = store.cache_path_for(target_key)
-                # Re-check inside the per-key lock: a concurrent prefetch of the
-                # same segment may have completed while we waited for the lock.
                 if await asyncio.to_thread(os.path.exists, target_c_path):
                     return
                 try:
@@ -350,23 +361,11 @@ async def _prefetch_next(key: str, n: int, store: TelegramStorage, settings: Set
                     file_path = await get_or_refresh_file_path(obj, store.client, settings)
                     await asyncio.to_thread(os.makedirs, os.path.dirname(target_c_path), exist_ok=True)
                     partial_path = target_c_path + ".partial"
-
-                    # Khi telegram-bot-api local co san file tren shared volume, copy truc tiep
-                    # trong 1ms thay vi chay vong lap doc/ghi chunk qua Python.
-                    if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path):
-                        await asyncio.to_thread(shutil.copyfile, file_path, partial_path)
-                    else:
-                        f = await asyncio.to_thread(open, partial_path, "wb")
-                        try:
-                            async for chunk in store.client.stream_file(file_path):
-                                f.write(chunk)
-                        finally:
-                            await asyncio.to_thread(f.close)
-
+                    await _write_source_to_partial(store, file_path, partial_path)
                     await _finalize_cache_file(partial_path, target_c_path, store, settings)
                 except Exception as ex:
                     log.warning("telegram.prefetch_failed", key=target_key, error=str(ex))
-                    if 'partial_path' in locals() and await asyncio.to_thread(os.path.exists, partial_path):
+                    if partial_path and await asyncio.to_thread(os.path.exists, partial_path):
                         try:
                             await asyncio.to_thread(os.remove, partial_path)
                         except Exception:
@@ -385,12 +384,7 @@ async def _download_key_to_cache(
     *,
     refresh_file_path: bool = False,
 ) -> None:
-    """Keo mot segment tu Telegram vao cache dia neu chua co.
-
-    Emit a compact timing record for cache fills. ``source`` distinguishes a
-    local Bot API file copy from a network download so playback latency can be
-    tied to the actual origin instead of inferred from CPU/RAM usage.
-    """
+    """Download one segment from Telegram into the disk cache if not already present."""
     cache_path = store.cache_path_for(key)
     if await asyncio.to_thread(os.path.exists, cache_path):
         log.debug("playback.cache_fill_skipped", key=key, outcome="already_cached")
@@ -413,24 +407,10 @@ async def _download_key_to_cache(
         file_path = await get_or_refresh_file_path(
             obj, store.client, settings, force_refresh=refresh_file_path
         )
-        source = (
-            "local_bot_api"
-            if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path)
-            else "telegram_http"
-        )
         await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
         partial_path = cache_path + ".partial"
         try:
-            # Khi telegram-bot-api local co san file tren shared volume, copy truc tiep 1ms
-            if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path):
-                await asyncio.to_thread(shutil.copyfile, file_path, partial_path)
-            else:
-                f = await asyncio.to_thread(open, partial_path, "wb")
-                try:
-                    async for chunk in store.client.stream_file(file_path):
-                        f.write(chunk)
-                finally:
-                    await asyncio.to_thread(f.close)
+            source = await _write_source_to_partial(store, file_path, partial_path)
             await _finalize_cache_file(partial_path, cache_path, store, settings)
         except BaseException:
             if await asyncio.to_thread(os.path.exists, partial_path):
@@ -719,9 +699,6 @@ def _write_text_sync(path: str, content: str) -> None:
         fh.write(content)
 
 
-_EXTINF_RE = re.compile(r"^#EXTINF:([0-9.]+)")
-
-
 async def _synthesize_manifest_body(
     store: TelegramStorage, key: str, settings: Settings, cache_path: str
 ) -> str:
@@ -857,30 +834,17 @@ async def segment_index_for_time(
 
     elapsed = 0.0
     last_index: int | None = None
-    pending_dur: float | None = None
-    for raw in body.splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        if line.startswith("#EXTINF:"):
-            m = _EXTINF_RE.match(line)
-            pending_dur = float(m.group(1)) if m else 0.0
-            continue
-        if line.startswith("#"):
-            continue
-        if pending_dur is None:
-            continue
-        filename = line.rsplit("/", 1)[-1].split("?")[0]
-        parsed = _parse_segment_index(filename)
-        if parsed and elapsed + pending_dur > time_seconds:
-            return parsed[0]
-        elapsed += pending_dur
-        if parsed:
-            last_index = parsed[0]
-        pending_dur = None
+    if "#EXTINF:" in body:
+        for line_uri, dur in parse_extinf_segments(body):
+            filename = line_uri.rsplit("/", 1)[-1].split("?")[0]
+            parsed = _parse_segment_index(filename)
+            if parsed and elapsed + dur > time_seconds:
+                return parsed[0]
+            elapsed += dur
+            if parsed:
+                last_index = parsed[0]
 
     if last_index is not None:
-        # time_seconds vượt cuối manifest (duration EXTINF lệch thực tế) -> segment cuối
         return last_index
 
     # Fallback: manifest không có #EXTINF nào parse được (hiếm) -> ước lượng đều.

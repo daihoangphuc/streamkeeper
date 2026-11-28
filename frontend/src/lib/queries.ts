@@ -12,8 +12,18 @@
  * API tra ve giu DUNG shape cua useAsyncData (data/error/loading/initialLoading/
  * refetch) de route chi doi dong import, khong phai doi toan bo JSX.
  */
-import { type QueryClient, useQuery, type UseQueryResult } from "@tanstack/react-query";
-import { ApiError } from "@/lib/api-client";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { ApiError } from "@/lib/api-error";
+import type { PlatformOut, TargetOut, WebhookOut } from "@/lib/api-types";
+import {
+  getGlobalQueryClient,
+  invalidateLiveQueries,
+  purgeGlobalQueryCache,
+  setGlobalQueryClient,
+} from "@/lib/query-client";
+import { platformsRepository, targetsRepository, webhooksRepository } from "@/lib/repositories";
+
+export { getGlobalQueryClient, invalidateLiveQueries, purgeGlobalQueryCache, setGlobalQueryClient };
 
 /* ----------------------------- query keys -------------------------------- */
 
@@ -57,63 +67,6 @@ function mapQuery<T>(result: UseQueryResult<T, Error>): AsyncState<T> {
   };
 }
 
-let _globalQueryClient: QueryClient | null = null;
-export function setGlobalQueryClient(qc: QueryClient) {
-  _globalQueryClient = qc;
-}
-export function getGlobalQueryClient(): QueryClient | null {
-  return _globalQueryClient;
-}
-
-export function purgeGlobalQueryCache() {
-  if (_invalidationTimer !== null) {
-    clearTimeout(_invalidationTimer);
-    _invalidationTimer = null;
-  }
-  _pendingKeys.clear();
-  if (_globalQueryClient) {
-    _globalQueryClient.clear();
-  }
-}
-
-let _invalidationTimer: ReturnType<typeof setTimeout> | null = null;
-const _pendingKeys = new Set<string>();
-
-export function invalidateLiveQueries(keys?: string[]) {
-  if (!_globalQueryClient) return;
-  const targetKeys = keys ?? ["targets", "recordings", "overview", "worker-nodes"];
-  targetKeys.forEach((k) => _pendingKeys.add(k));
-
-  if (_invalidationTimer !== null) clearTimeout(_invalidationTimer);
-  _invalidationTimer = setTimeout(() => {
-    if (!_globalQueryClient) return;
-    // invalidateQueries({queryKey:[key]}) chỉ match prefix đúng key đó.
-    // Key thật là ["target", id], ["target-sessions", ...], ["recordings-page", ...],
-    // ["recording", id]... nên match exact sẽ stale vĩnh viễn. Dùng predicate
-    // bao phủ họ key liên quan.
-    const wanted = new Set(_pendingKeys);
-    void _globalQueryClient!.invalidateQueries({
-      predicate: (q) => {
-        const k0 = String(q.queryKey[0] ?? "");
-        if (wanted.has(k0)) return true;
-        if (wanted.has("targets") && (k0 === "target" || k0 === "target-sessions")) return true;
-        if (
-          wanted.has("recordings") &&
-          (k0 === "recordings-page" ||
-            k0 === "recording" ||
-            k0 === "recording-bundle" ||
-            k0 === "playback")
-        )
-          return true;
-        if (wanted.has("overview") && k0.startsWith("overview")) return true;
-        return false;
-      },
-    });
-    _pendingKeys.clear();
-    _invalidationTimer = null;
-  }, 600);
-}
-
 export function useRepoQuery<T>(key: readonly unknown[], loader: () => Promise<T>): AsyncState<T> {
   const result = useQuery<T, Error>({
     queryKey: key,
@@ -136,9 +89,6 @@ export function useRepoQuery<T>(key: readonly unknown[], loader: () => Promise<T
 }
 
 /* --------------------------- domain hooks -------------------------------- */
-
-import { platformsRepository, targetsRepository, webhooksRepository } from "@/lib/repositories";
-import type { PlatformOut, TargetOut, WebhookOut } from "@/lib/api-types";
 
 export function useTargets() {
   return useRepoQuery<TargetOut[]>(qk.targets(), () => targetsRepository.list());

@@ -16,6 +16,21 @@ export const Route = createFileRoute("/login")({
   component: Login,
 });
 
+function sanitizeRedirect(raw: string | null): string {
+  if (!raw) return "/";
+  const trimmed = raw.trim();
+  if (
+    !trimmed.startsWith("/") ||
+    trimmed.startsWith("//") ||
+    trimmed.startsWith("/\\") ||
+    trimmed === "/login" ||
+    trimmed.startsWith("/login?")
+  ) {
+    return "/";
+  }
+  return trimmed;
+}
+
 function Login() {
   const tr = useT();
   const navigate = useNavigate();
@@ -34,7 +49,7 @@ function Login() {
     [],
   );
   const reason = params?.get("reason");
-  const redirect = params?.get("redirect") || "/";
+  const redirect = sanitizeRedirect(params?.get("redirect") ?? null);
 
   // Đã Auth0 authenticated thì tự động vào console.
   useEffect(() => {

@@ -112,3 +112,45 @@ async def test_telegram_upload_file_size_mismatch():
     finally:
         os.unlink(tmp_path)
         await client.close()
+
+
+@pytest.mark.asyncio
+async def test_ts_segment_skips_sha256_and_m3u8_is_hashed(monkeypatch, tmp_path):
+    from sqlalchemy import select
+
+    from packages.core.settings import get_settings
+    from packages.db.models import Base, TelegramObject
+    from packages.db.session import engine, session_scope
+    from packages.storage.telegram import TelegramStorage
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "storage_backend", "telegram")
+    storage = TelegramStorage(settings)
+
+    async def mock_send_document(path, filename, content_type, **_kwargs):
+        return {"file_id": "file_123", "message_id": 456, "chat_id": "chat_789"}
+
+    monkeypatch.setattr(storage.client, "send_document", mock_send_document)
+
+    m3u8_file = tmp_path / "index.m3u8"
+    m3u8_file.write_text("playlist content", encoding="utf-8")
+    ts_file = tmp_path / "seg_00001.ts"
+    ts_file.write_text("ts segment data", encoding="utf-8")
+
+    m3u8_key = f"recordings/test_sha_{tmp_path.name}/index.m3u8"
+    ts_key = f"recordings/test_sha_{tmp_path.name}/seg_00001.ts"
+    await storage.upload_file(str(m3u8_file), m3u8_key, "application/x-mpegURL")
+    await storage.upload_file(str(ts_file), ts_key, "video/MP2T")
+
+    async with session_scope() as session:
+        obj_m3u8 = (
+            await session.execute(select(TelegramObject).where(TelegramObject.storage_key == m3u8_key))
+        ).scalar_one()
+        obj_ts = (
+            await session.execute(select(TelegramObject).where(TelegramObject.storage_key == ts_key))
+        ).scalar_one()
+        assert obj_m3u8.sha256 is not None and len(obj_m3u8.sha256) == 64
+        assert obj_ts.sha256 is None

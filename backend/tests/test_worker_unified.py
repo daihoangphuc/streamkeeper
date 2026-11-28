@@ -18,7 +18,7 @@ async def test_finalize_queue_in_process():
 
 @pytest.mark.asyncio
 async def test_telegram_reconcile_loop_no_spin_on_local():
-    from unittest.mock import AsyncMock, patch
+    from unittest.mock import patch
 
     from apps.postprocess_worker.jobs import telegram_reconcile_loop
     from packages.core.settings import Settings
@@ -27,13 +27,6 @@ async def test_telegram_reconcile_loop_no_spin_on_local():
         storage_backend="local",
         secret_key="my-test-secret-key-that-is-long-enough-for-sure",
     )
-    mock_sleep = AsyncMock(side_effect=asyncio.CancelledError)
-    with patch("apps.postprocess_worker.reconcile.get_settings", return_value=settings), \
-         patch("apps.postprocess_worker.reconcile.asyncio.sleep", mock_sleep):
-
-        try:
-            await telegram_reconcile_loop()
-        except asyncio.CancelledError:
-            pass
-
-        mock_sleep.assert_called_once_with(3600)
+    with patch("apps.postprocess_worker.reconcile.get_settings", return_value=settings):
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(telegram_reconcile_loop(), timeout=0.05)

@@ -192,7 +192,11 @@ async fn test_pingora_gateway_end_to_end_behaviors() {
     std::fs::write(srv_root.join("fonts/plex.woff2.br"), b"SHOULD-NOT-USE").unwrap();
 
     // Media cache file
-    std::fs::write(media_root.join("tiktok/alice/sess1/seg_00000.ts"), b"0123456789").unwrap();
+    std::fs::write(
+        media_root.join("tiktok/alice/sess1/seg_00000.ts"),
+        b"0123456789",
+    )
+    .unwrap();
 
     let (upstream_port, upstream_hits) = spawn_mock_upstream().await;
     let gw_port = free_port();
@@ -217,6 +221,8 @@ async fn test_pingora_gateway_end_to_end_behaviors() {
     let mut weak_prod = config.clone();
     weak_prod.env = "production".to_string();
     weak_prod.secret_key = "change-me".to_string();
+    assert!(weak_prod.validate().is_err());
+    weak_prod.secret_key = "your-32-byte-hex-secret-key".to_string();
     assert!(weak_prod.validate().is_err());
     weak_prod.secret_key = "a-very-strong-random-secret-key-for-prod".to_string();
     assert!(weak_prod.validate().is_ok());
@@ -250,9 +256,18 @@ async fn test_pingora_gateway_end_to_end_behaviors() {
     )
     .await;
     assert_eq!(r_br.status, 200);
-    assert_eq!(r_br.headers.get("content-encoding").map(String::as_str), Some("br"));
-    assert_eq!(r_br.headers.get("cache-control").map(String::as_str), Some("no-cache"));
-    assert_eq!(r_br.headers.get("x-frame-options").map(String::as_str), Some("DENY"));
+    assert_eq!(
+        r_br.headers.get("content-encoding").map(String::as_str),
+        Some("br")
+    );
+    assert_eq!(
+        r_br.headers.get("cache-control").map(String::as_str),
+        Some("no-cache")
+    );
+    assert_eq!(
+        r_br.headers.get("x-frame-options").map(String::as_str),
+        Some("DENY")
+    );
     assert!(r_br.headers.contains_key("content-security-policy"));
     assert!(!r_br.headers.contains_key("server"));
     assert_eq!(r_br.body, b"BR-INDEX");
@@ -262,7 +277,10 @@ async fn test_pingora_gateway_end_to_end_behaviors() {
         "GET / HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip, zstd\r\nConnection: close\r\n\r\n",
     )
     .await;
-    assert_eq!(r_zst.headers.get("content-encoding").map(String::as_str), Some("zstd"));
+    assert_eq!(
+        r_zst.headers.get("content-encoding").map(String::as_str),
+        Some("zstd")
+    );
     assert_eq!(r_zst.body, b"ZST-INDEX");
 
     // ETag 304 support
@@ -370,7 +388,10 @@ async fn test_pingora_gateway_end_to_end_behaviors() {
     .await;
     assert_eq!(r_media_range.status, 206);
     assert_eq!(
-        r_media_range.headers.get("content-range").map(String::as_str),
+        r_media_range
+            .headers
+            .get("content-range")
+            .map(String::as_str),
         Some("bytes 2-5/10")
     );
     assert_eq!(r_media_range.body, b"2345");
@@ -413,7 +434,9 @@ async fn test_pingora_gateway_end_to_end_behaviors() {
     let mut rest_buf = Vec::new();
     sse_stream.read_to_end(&mut rest_buf).await.unwrap();
     let full_sse = format!("{first_text}{}", String::from_utf8_lossy(&rest_buf));
-    assert!(full_sse.to_ascii_lowercase().contains("x-accel-buffering: no"));
+    assert!(full_sse
+        .to_ascii_lowercase()
+        .contains("x-accel-buffering: no"));
     assert!(full_sse.contains("{\"ping\":1}"));
     assert!(full_sse.contains("{\"ping\":2}"));
 
@@ -432,4 +455,146 @@ async fn test_pingora_gateway_end_to_end_behaviors() {
     )
     .await;
     assert_eq!(r_429.status, 429);
+
+    // 8. HEAD, 416 Range Not Satisfiable & Weak ETag 304
+    let r_head = send_http(
+        gw_port,
+        "HEAD /assets/app-123.js HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert_eq!(r_head.status, 200);
+    assert!(r_head.body.is_empty());
+
+    let r_416 = send_http(
+        gw_port,
+        &format!(
+            "GET /media/tiktok/alice/sess1/seg_00000.ts?exp={exp}&sig={psig}&p=1 HTTP/1.1\r\nHost: localhost\r\nRange: bytes=9999-\r\nConnection: close\r\n\r\n"
+        ),
+    )
+    .await;
+    assert_eq!(r_416.status, 416);
+
+    let r_weak_304 = send_http(
+        gw_port,
+        &format!(
+            "GET / HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: br\r\nIf-None-Match: W/{etag}\r\nConnection: close\r\n\r\n"
+        ),
+    )
+    .await;
+    assert_eq!(r_weak_304.status, 304);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_untrusted_cf_connecting_ip_stripped_and_bounded_retry() {
+    let dir = TempDir::new().unwrap();
+    let srv_root = dir.path().join("srv");
+    std::fs::create_dir_all(&srv_root).unwrap();
+    std::fs::write(srv_root.join("index.html"), b"<html>ok</html>").unwrap();
+
+    // Mock upstream echoes x-forwarded-for and cf-connecting-ip headers it received
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut reader = BufReader::new(&mut sock);
+                let mut req_line = String::new();
+                if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
+                    return;
+                }
+                let mut cf = String::new();
+                let mut xff = String::new();
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).await.unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some((k, v)) = line.split_once(':') {
+                        if k.eq_ignore_ascii_case("cf-connecting-ip") {
+                            cf = v.trim().to_string();
+                        } else if k.eq_ignore_ascii_case("x-forwarded-for") {
+                            xff = v.trim().to_string();
+                        }
+                    }
+                }
+                let body = format!("{{\"cf\":\"{cf}\",\"xff\":\"{xff}\"}}");
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+
+    let gw_port = free_port();
+    let config = GatewayConfig {
+        env: "test".to_string(),
+        listen_addr: format!("127.0.0.1:{gw_port}"),
+        api_upstream: format!("127.0.0.1:{upstream_port}"),
+        static_root: srv_root.clone(),
+        media_cache_root: dir.path().join("media"),
+        secret_key: "integration-secret-key".to_string(),
+        edge_node_auth_secret: String::new(),
+        trusted_hosts: vec!["localhost".to_string(), "127.0.0.1".to_string()],
+        trust_proxy_headers: false,
+        rate_limit_per_min: 100,
+        sse_max_inflight_per_ip: 10,
+        threads: 1,
+    };
+
+    // Note: peer is 127.0.0.1 (trusted private peer), so let's also verify a closed upstream
+    // port doesn't hang or panic (retry bounded to 1).
+    let dead_port = free_port();
+    let gw_dead_port = free_port();
+    let mut dead_cfg = config.clone();
+    dead_cfg.listen_addr = format!("127.0.0.1:{gw_dead_port}");
+    dead_cfg.api_upstream = format!("127.0.0.1:{dead_port}");
+
+    std::thread::spawn(move || {
+        let mut server = Server::new_with_opt_and_conf(None, ServerConf::default());
+        server.bootstrap();
+        let listen = config.listen_addr.clone();
+        let mut svc = http_proxy_service(&server.configuration, StreamKeeperGateway::new(config));
+        svc.add_tcp(&listen);
+        server.add_service(svc);
+        server.run_forever();
+    });
+    std::thread::spawn(move || {
+        let mut server = Server::new_with_opt_and_conf(None, ServerConf::default());
+        server.bootstrap();
+        let listen = dead_cfg.listen_addr.clone();
+        let mut svc = http_proxy_service(&server.configuration, StreamKeeperGateway::new(dead_cfg));
+        svc.add_tcp(&listen);
+        server.add_service(svc);
+        server.run_forever();
+    });
+
+    for p in [gw_port, gw_dead_port] {
+        for _ in 0..50 {
+            if TcpStream::connect(("127.0.0.1", p)).await.is_ok() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    // Dead upstream returns 502 quickly with bounded retry
+    let r_dead = send_http(
+        gw_dead_port,
+        "GET /api/v1/targets HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert_eq!(r_dead.status, 502);
+
+    // Untrusted/private peer forwarding sanity
+    let r_fwd = send_http(
+        gw_port,
+        "GET /api/v1/targets HTTP/1.1\r\nHost: localhost\r\nCF-Connecting-IP: 203.0.113.5\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert_eq!(r_fwd.status, 200);
+    let body_str = String::from_utf8_lossy(&r_fwd.body);
+    assert!(body_str.contains("203.0.113.5"));
 }

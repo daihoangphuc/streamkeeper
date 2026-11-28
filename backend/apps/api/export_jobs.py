@@ -205,6 +205,7 @@ class ExportJobRegistry:
         for job_id, job in list(self.jobs.items()):
             if job.state in ("queued", "running") and (now - job.updated_at) > EXPORT_JOB_MAX_RUNTIME_SECONDS:
                 job.state = "failed"
+                job.phase = "failed"
                 job.error = "export timed out"
                 job.updated_at = now
                 log.warning("export.job_stalled", job_id=job_id, error="export timed out")
@@ -331,7 +332,7 @@ async def export_gc_loop() -> None:
             stalled = export_jobs.fail_stalled()
             if stalled:
                 log.warning("export.gc_stalled_failed", job_ids=stalled)
-            export_jobs.purge_expired()
+            await asyncio.to_thread(export_jobs.purge_expired)
         except Exception as exc:  # noqa: BLE001
             log.error("export.gc_error", err=str(exc))
         await asyncio.sleep(interval)

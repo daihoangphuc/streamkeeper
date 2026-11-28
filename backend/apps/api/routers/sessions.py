@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth import get_current_user
+from apps.api.auth import get_current_user, is_admin_user
 from apps.api.schemas import SessionOut
 from packages.core.i18n import t
 from packages.db.models import RecordingSession, Target, User, UserTarget
@@ -29,7 +29,7 @@ async def list_sessions_batch(
 
     Eliminates client-side N+1 roundtrips on Overview/Recordings pages.
     """
-    if user.role in ("owner", "admin"):
+    if is_admin_user(user):
         stmt = (
             select(RecordingSession)
             .join(Target, Target.id == RecordingSession.target_id)
@@ -70,7 +70,7 @@ async def get_session_detail(
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
-    if user.role in ("owner", "admin"):
+    if is_admin_user(user):
         stmt = (
             select(RecordingSession)
             .join(Target, Target.id == RecordingSession.target_id)

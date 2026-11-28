@@ -26,6 +26,7 @@ _jwks_lock = asyncio.Lock()
 # Test override helper for unit tests (mock jwks)
 _TEST_JWKS_OVERRIDE: dict[str, Any] | None = None
 _channel_creation_in_progress: set[str] = set()
+_BG_TASKS: set[asyncio.Task[Any]] = set()
 
 
 def set_test_jwks_override(jwks: dict[str, Any] | None) -> None:
@@ -194,23 +195,26 @@ async def get_or_sync_auth0_user(
     if not sub:
         raise HTTPException(status_code=401, detail="Token missing 'sub' subject claim")
 
+    settings = get_settings()
+    claim_ns = settings.auth0_claim_namespace.rstrip("/")
+
     # Extract profile claims only from cryptographically verified sources.
     email = (
         payload.get("email")
+        or (payload.get(f"{claim_ns}/email") if claim_ns else None)
         or payload.get("https://streamkeeper/email")
-        or payload.get("https://streamkeeper.phucndh.tech/email")
     )
     email_verified = payload.get("email_verified") is not False if email else False
     name = (
         payload.get("name")
         or payload.get("nickname")
+        or (payload.get(f"{claim_ns}/name") if claim_ns else None)
         or payload.get("https://streamkeeper/name")
-        or payload.get("https://streamkeeper.phucndh.tech/name")
     )
     picture = (
         payload.get("picture")
+        or (payload.get(f"{claim_ns}/picture") if claim_ns else None)
         or payload.get("https://streamkeeper/picture")
-        or payload.get("https://streamkeeper.phucndh.tech/picture")
     )
 
     # Verify id_token RS256 signature via JWKS instead of decoding unverified claims.
@@ -227,7 +231,6 @@ async def get_or_sync_auth0_user(
 
     # Fall back to Auth0 /userinfo endpoint (bound to the verified access token).
     if not email and raw_token:
-        settings = get_settings()
         domain = settings.auth0_domain.strip().rstrip("/")
         if domain and _TEST_JWKS_OVERRIDE is None:
             uinfo = await _fetch_userinfo(domain, raw_token)
@@ -265,7 +268,7 @@ async def get_or_sync_auth0_user(
             await session.refresh(user)
 
     # 3. JIT Provision new user if completely absent
-    admin_emails = get_settings().admin_emails_set
+    admin_emails = settings.admin_emails_set
     trusted_email = email if (email and email_verified) else None
     user_email = trusted_email or f"{sub.replace('|', '_')}@auth0.user"
     is_admin = bool(trusted_email and trusted_email in admin_emails)
@@ -298,17 +301,21 @@ async def get_or_sync_auth0_user(
                 )
             ).scalar_one_or_none()
             if old_user is not None:
-                # Merge old_user's targets to this user
+                existing_target_ids = set(
+                    (
+                        await session.execute(
+                            select(UserTarget.target_id).where(UserTarget.user_id == user.id)
+                        )
+                    ).scalars().all()
+                )
                 old_targets = (
                     await session.execute(
                         select(UserTarget).where(UserTarget.user_id == old_user.id)
                     )
                 ).scalars().all()
                 for ut in old_targets:
-                    existing_link = await session.get(
-                        UserTarget, {"user_id": user.id, "target_id": ut.target_id}
-                    )
-                    if not existing_link:
+                    if ut.target_id not in existing_target_ids:
+                        existing_target_ids.add(ut.target_id)
                         session.add(
                             UserTarget(
                                 user_id=user.id,
@@ -318,18 +325,23 @@ async def get_or_sync_auth0_user(
                                 check_interval_seconds=ut.check_interval_seconds,
                             )
                         )
-                # Merge recordings
+                existing_rec_ids = set(
+                    (
+                        await session.execute(
+                            select(UserRecording.recording_file_id).where(
+                                UserRecording.user_id == user.id
+                            )
+                        )
+                    ).scalars().all()
+                )
                 old_recs = (
                     await session.execute(
                         select(UserRecording).where(UserRecording.user_id == old_user.id)
                     )
                 ).scalars().all()
                 for ur in old_recs:
-                    existing_rec = await session.get(
-                        UserRecording,
-                        {"user_id": user.id, "recording_file_id": ur.recording_file_id},
-                    )
-                    if not existing_rec:
+                    if ur.recording_file_id not in existing_rec_ids:
+                        existing_rec_ids.add(ur.recording_file_id)
                         session.add(
                             UserRecording(
                                 user_id=user.id,
@@ -337,18 +349,11 @@ async def get_or_sync_auth0_user(
                             )
                         )
 
-                # Delete old user's links and old user to free up the email and avoid conflicts
                 await session.execute(delete(UserTarget).where(UserTarget.user_id == old_user.id))
                 await session.execute(delete(UserRecording).where(UserRecording.user_id == old_user.id))
                 await session.delete(old_user)
                 await session.flush()
 
-            user.email = trusted_email
-            updated = True
-        elif (
-            trusted_email
-            and "@auth0.user" in user.email
-        ):
             user.email = trusted_email
             updated = True
 
@@ -403,7 +408,9 @@ async def get_or_sync_auth0_user(
             finally:
                 _channel_creation_in_progress.discard(lock_key)
 
-        asyncio.create_task(_bg_create_channel(target_uid, target_email, user_key))
+        bg_task = asyncio.create_task(_bg_create_channel(target_uid, target_email, user_key))
+        _BG_TASKS.add(bg_task)
+        bg_task.add_done_callback(_BG_TASKS.discard)
 
     return user
 
@@ -418,9 +425,9 @@ async def check_user_permission(
     Owner/Admin users have full wild-card access.
     Also checks token scopes/permissions and DB RolePermission mappings.
     """
-    from packages.core.settings import get_settings
+    from apps.api.auth import is_admin_user
 
-    if (user.email and user.email.strip().lower() in get_settings().admin_emails_set) or user.role in ("owner", "admin"):
+    if is_admin_user(user):
         return True
 
     if token_payload:

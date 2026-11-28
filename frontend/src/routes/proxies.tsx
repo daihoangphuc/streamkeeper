@@ -21,6 +21,7 @@ import { api, describeApiError } from "@/lib/api-client";
 import { Topbar } from "@/components/app-shell";
 import { KpiCard } from "@/components/kpi-card";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { AdminGuard } from "@/components/admin-guard";
 
 export const Route = createFileRoute("/proxies")({
@@ -59,6 +60,7 @@ function ProxiesRoute() {
   const queryClient = useQueryClient();
   const [newProxiesText, setNewProxiesText] = useState("");
   const [showAddModal, setShowAddModal] = useState(false);
+  const [proxyToRemove, setProxyToRemove] = useState<string | null>(null);
 
   const { data, isLoading } = useQuery<ProxyPoolResponse>({
     queryKey: ["proxy-pool"],
@@ -324,15 +326,8 @@ function ProxiesRoute() {
                       </td>
                       <td className="p-3 pr-4 text-right">
                         <button
-                          onClick={() => {
-                            if (
-                              confirm(
-                                lang === "vi" ? "Xác nhận xóa proxy này?" : "Remove this proxy?",
-                              )
-                            ) {
-                              deleteProxyMutation.mutate(p.url);
-                            }
-                          }}
+                          onClick={() => setProxyToRemove(p.url)}
+                          aria-label={lang === "vi" ? "Xóa proxy" : "Remove proxy"}
                           className="rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                         >
                           <Trash2 className="h-4 w-4" />
@@ -419,6 +414,24 @@ function ProxiesRoute() {
             </div>
           </div>
         )}
+        <ConfirmDialog
+          open={proxyToRemove !== null}
+          onOpenChange={(open) => {
+            if (!open) setProxyToRemove(null);
+          }}
+          title={lang === "vi" ? "Xác nhận xóa proxy?" : "Remove this proxy?"}
+          description={proxyToRemove ?? ""}
+          confirmLabel={lang === "vi" ? "Xóa" : "Remove"}
+          cancelLabel={lang === "vi" ? "Hủy" : "Cancel"}
+          destructive
+          loading={deleteProxyMutation.isPending}
+          onConfirm={() => {
+            if (!proxyToRemove) return;
+            deleteProxyMutation.mutate(proxyToRemove, {
+              onSettled: () => setProxyToRemove(null),
+            });
+          }}
+        />
       </div>
     </>
   );

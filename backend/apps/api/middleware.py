@@ -12,10 +12,10 @@ slowed every JSON endpoint sharing the same event loop. Starlette stores
 from __future__ import annotations
 
 import hashlib
-import ipaddress
 import json
 import time
 import uuid
+from typing import ClassVar
 from urllib.parse import parse_qs
 
 from starlette.datastructures import MutableHeaders
@@ -24,6 +24,7 @@ from packages.core.alerts import record_error
 from packages.core.i18n import normalize_lang
 from packages.core.logging import bind_correlation, clear_context, get_logger
 from packages.core.metrics import http_request_duration_seconds, http_requests_total
+from packages.core.net import is_trusted_proxy_peer
 from packages.core.settings import get_settings
 
 log = get_logger("api.middleware")
@@ -47,18 +48,6 @@ _STRICT_CSP = (
     "base-uri 'self'; "
     "form-action 'self'"
 )
-
-
-def _is_trusted_proxy_peer(peer_ip: str | None, trust_all: bool) -> bool:
-    if trust_all:
-        return True
-    if not peer_ip:
-        return False
-    try:
-        ip = ipaddress.ip_address(peer_ip.strip())
-        return ip.is_loopback or ip.is_private
-    except ValueError:
-        return peer_ip.strip().lower() in ("localhost", "testclient", "caddy")
 
 
 def _decode_header_map(scope) -> dict[str, str]:  # noqa: ANN001 - ASGI scope
@@ -162,7 +151,7 @@ class RateLimitMiddleware:
         peer_ip = client[0] if client else ""
         trust_proxy = bool(getattr(get_settings(), "trust_proxy_headers", False))
         ip = ""
-        if _is_trusted_proxy_peer(peer_ip, trust_proxy):
+        if is_trusted_proxy_peer(peer_ip, trust_all=trust_proxy):
             ip = (
                 header_map.get("cf-connecting-ip")
                 or header_map.get("x-forwarded-for", "").split(",")[0].strip()
@@ -183,14 +172,12 @@ class RateLimitMiddleware:
             return
 
         path = scope.get("path", "")
-        # Bỏ qua health check, media streaming, SSE streams và edge worker nodes
+        # Skip non-API routes, SSE streams, and scoped edge-node endpoints
         if (
             not path.startswith("/api/")
-            or path.startswith("/api/v1/events")
+            or path.startswith("/api/v1/events/stream")
             or path.startswith("/api/v1/system/logs/stream")
             or path.startswith("/api/v1/nodes")
-            or path.startswith("/media")
-            or path == "/healthz"
         ):
             await self.app(scope, receive, send)
             return
@@ -249,7 +236,7 @@ class RateLimitMiddleware:
 class NodeUploadLimitMiddleware:
     """Reject oversized declared node uploads before multipart parsing/spooling."""
 
-    _LIMITS = {
+    _LIMITS: ClassVar[dict[str, int]] = {
         "/api/v1/nodes/upload-segment": 65 * 1024 * 1024,
         "/api/v1/nodes/upload-export-file": 1025 * 1024 * 1024,
         "/api/v1/nodes/upload-manifest": 3 * 1024 * 1024,

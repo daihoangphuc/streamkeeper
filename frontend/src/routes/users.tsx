@@ -1,45 +1,30 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import {
-  Users as UsersIcon,
-  UserPlus,
-  RefreshCw,
-  Search,
-  Clock,
+  AlertTriangle,
+  Calendar,
   CheckCircle2,
-  Trash2,
+  Clock,
   Edit2,
   Radio,
+  RefreshCw,
+  Search,
   Send,
-  Calendar,
-  AlertTriangle,
-  Loader2,
-  Info,
+  Trash2,
+  UserPlus,
+  Users as UsersIcon,
 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { format } from "date-fns";
 
-import { useLang } from "@/lib/i18n";
-import { describeApiError } from "@/lib/api-client";
-import { usersRepository } from "@/lib/repositories";
-import type { UserAdminItem, UserCreateIn, UserUpdateIn } from "@/lib/repositories/users";
+import { AdminGuard } from "@/components/admin-guard";
 import { Topbar } from "@/components/app-shell";
+import { ConfirmDialog } from "@/components/confirm-dialog";
+import { LoadError } from "@/components/load-error";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
-import { ConfirmDialog } from "@/components/confirm-dialog";
-import { AdminGuard } from "@/components/admin-guard";
-import { useCurrentUser } from "@/lib/use-current-user";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import {
   Select,
   SelectContent,
@@ -47,6 +32,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { CreateUserDialog, EditUserDialog } from "@/components/users/user-dialogs";
+import { describeApiError } from "@/lib/api-client";
+import { useLang } from "@/lib/i18n";
+import { usersRepository } from "@/lib/repositories";
+import type { UserAdminItem, UserCreateIn, UserUpdateIn } from "@/lib/repositories/users";
+import { useCurrentUser } from "@/lib/use-current-user";
 
 export const Route = createFileRoute("/users")({
   head: () => ({
@@ -95,13 +86,11 @@ function UsersRoute() {
   const [page, setPage] = useState(1);
   const pageSize = 20;
 
-  // Dialog states
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserAdminItem | null>(null);
   const [deletingUser, setDeletingUser] = useState<UserAdminItem | null>(null);
 
-  // Queries
-  const { data, isLoading, isFetching, refetch } = useQuery({
+  const { data, error, isLoading, isFetching, refetch } = useQuery({
     queryKey: ["admin-users-list", page, pageSize, searchQuery, selectedRole],
     queryFn: () =>
       usersRepository.list({
@@ -112,7 +101,6 @@ function UsersRoute() {
       }),
   });
 
-  // Mutations
   const createMutation = useMutation({
     mutationFn: (payload: UserCreateIn) => usersRepository.create(payload),
     onSuccess: (newUser) => {
@@ -172,7 +160,6 @@ function UsersRoute() {
             : `${total} ${lang === "vi" ? "người dùng" : "users"} · ${lang === "vi" ? `Trang ${page}/${totalPages}` : `Page ${page}/${totalPages}`}`
         }
         actions={
-          // Mobile: icon-only + aria-label để topbar không xuống dòng.
           <div className="flex items-center gap-1.5 sm:gap-2">
             <Button
               size="sm"
@@ -203,7 +190,6 @@ function UsersRoute() {
       />
 
       <div className="page-container">
-        {/* Filter / Search bar */}
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-1 items-center gap-2">
             <div className="relative flex-1 max-w-sm">
@@ -244,7 +230,6 @@ function UsersRoute() {
           </div>
         </div>
 
-        {/* Users Table */}
         <div className="panel overflow-hidden">
           {isLoading ? (
             <div className="space-y-3 p-6">
@@ -252,6 +237,8 @@ function UsersRoute() {
                 <div key={i} className="h-12 animate-pulse rounded bg-muted/40" />
               ))}
             </div>
+          ) : error ? (
+            <LoadError error={error} onRetry={() => void refetch()} />
           ) : users.length === 0 ? (
             <div className="py-16 text-center text-sm text-muted-foreground">
               <UsersIcon className="mx-auto mb-3 h-10 w-10 opacity-30" />
@@ -425,7 +412,6 @@ function UsersRoute() {
             </div>
           )}
 
-          {/* Pagination */}
           {totalPages > 1 && (
             <div className="flex items-center justify-between border-t border-border px-4 py-3 text-xs text-muted-foreground">
               <span>
@@ -461,7 +447,6 @@ function UsersRoute() {
         </div>
       </div>
 
-      {/* Dialog Thêm người dùng */}
       <CreateUserDialog
         open={isAddOpen}
         onOpenChange={setIsAddOpen}
@@ -470,7 +455,6 @@ function UsersRoute() {
         onSubmit={(payload) => createMutation.mutate(payload)}
       />
 
-      {/* Dialog Sửa người dùng */}
       {editingUser && (
         <EditUserDialog
           user={editingUser}
@@ -487,7 +471,6 @@ function UsersRoute() {
         />
       )}
 
-      {/* Dialog Xác nhận xóa */}
       {deletingUser && (
         <ConfirmDialog
           open={!!deletingUser}
@@ -518,252 +501,5 @@ function UsersRoute() {
         />
       )}
     </>
-  );
-}
-
-function CreateUserDialog({
-  open,
-  onOpenChange,
-  lang,
-  loading,
-  onSubmit,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  lang: string;
-  loading: boolean;
-  onSubmit: (payload: UserCreateIn) => void;
-}) {
-  const [email, setEmail] = useState("");
-  const [name, setName] = useState("");
-  const [role, setRole] = useState("member");
-  const [telegramChatId, setTelegramChatId] = useState("");
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!email.trim() || !email.includes("@")) {
-      toast.error(
-        lang === "vi"
-          ? "Vui lòng nhập địa chỉ email hợp lệ."
-          : "Please enter a valid email address.",
-      );
-      return;
-    }
-    onSubmit({
-      email: email.trim(),
-      name: name.trim() ? name.trim() : null,
-      role,
-      telegram_chat_id: telegramChatId.trim() ? telegramChatId.trim() : null,
-    });
-  };
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <UserPlus className="h-5 w-5 text-primary" />
-            {lang === "vi" ? "Thêm người dùng mới" : "Add New User"}
-          </DialogTitle>
-          <DialogDescription>
-            {lang === "vi"
-              ? "Cấp trước tài khoản và phân quyền cho người dùng đăng nhập bằng Auth0."
-              : "Pre-provision account and role for user logging in via Auth0."}
-          </DialogDescription>
-        </DialogHeader>
-
-        <form onSubmit={handleSubmit} className="space-y-4 py-2">
-          <div className="space-y-1.5">
-            <Label htmlFor="create-email">
-              Email <span className="text-destructive">*</span>
-            </Label>
-            <Input
-              id="create-email"
-              type="email"
-              required
-              placeholder="user@example.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-            <p className="text-[11px] text-muted-foreground">
-              {lang === "vi"
-                ? "Người dùng sẽ đăng nhập bằng tài khoản Auth0/Google có cùng email này."
-                : "The user will log in using an Auth0/Google account matching this email."}
-            </p>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor="create-name">
-              {lang === "vi" ? "Họ và tên (Tùy chọn)" : "Full Name (Optional)"}
-            </Label>
-            <Input
-              id="create-name"
-              placeholder={lang === "vi" ? "Nguyễn Văn A" : "John Doe"}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="create-role">{lang === "vi" ? "Vai trò" : "Role"}</Label>
-              <Select value={role} onValueChange={setRole}>
-                <SelectTrigger id="create-role">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="member">Member</SelectItem>
-                  <SelectItem value="operator">Operator</SelectItem>
-                  <SelectItem value="admin">Admin</SelectItem>
-                  <SelectItem value="owner">Owner</SelectItem>
-                  <SelectItem value="viewer">Viewer</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="create-telegram">Telegram Chat ID</Label>
-              <Input
-                id="create-telegram"
-                placeholder="12345678"
-                value={telegramChatId}
-                onChange={(e) => setTelegramChatId(e.target.value)}
-              />
-            </div>
-          </div>
-
-          <div className="rounded-md border border-signal/20 bg-signal/5 p-3 flex items-start gap-2.5 text-xs text-muted-foreground">
-            <Info className="h-4 w-4 text-signal shrink-0 mt-0.5" />
-            <span>
-              {lang === "vi"
-                ? "Tài khoản sau khi tạo sẽ ở trạng thái 'Chờ đăng nhập'. Khi người dùng đăng nhập tại /login lần đầu, hệ thống sẽ tự động liên kết tài khoản."
-                : "The created account will be in 'Pending login' status until the user logs in for the first time via /login."}
-            </span>
-          </div>
-
-          <DialogFooter className="pt-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => onOpenChange(false)}
-              disabled={loading}
-            >
-              {lang === "vi" ? "Hủy" : "Cancel"}
-            </Button>
-            <Button type="submit" disabled={loading}>
-              {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              {lang === "vi" ? "Thêm người dùng" : "Add User"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function EditUserDialog({
-  user,
-  open,
-  onOpenChange,
-  lang,
-  isSelf,
-  loading,
-  onSubmit,
-}: {
-  user: UserAdminItem;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  lang: string;
-  isSelf: boolean;
-  loading: boolean;
-  onSubmit: (payload: UserUpdateIn) => void;
-}) {
-  const [name, setName] = useState(user.name || "");
-  const [role, setRole] = useState(user.role || "member");
-  const [telegramChatId, setTelegramChatId] = useState(user.telegram_chat_id || "");
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    onSubmit({
-      name: name.trim() ? name.trim() : null,
-      role,
-      telegram_chat_id: telegramChatId.trim() ? telegramChatId.trim() : null,
-    });
-  };
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Edit2 className="h-5 w-5 text-primary" />
-            {lang === "vi" ? "Chỉnh sửa người dùng" : "Edit User"}
-          </DialogTitle>
-          <DialogDescription className="truncate">{user.email}</DialogDescription>
-        </DialogHeader>
-
-        <form onSubmit={handleSubmit} className="space-y-4 py-2">
-          <div className="space-y-1.5">
-            <Label htmlFor="edit-name">{lang === "vi" ? "Họ và tên" : "Full Name"}</Label>
-            <Input
-              id="edit-name"
-              placeholder={lang === "vi" ? "Nguyễn Văn A" : "John Doe"}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="edit-role">{lang === "vi" ? "Vai trò" : "Role"}</Label>
-              <Select value={role} onValueChange={setRole} disabled={isSelf}>
-                <SelectTrigger id="edit-role">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="member">Member</SelectItem>
-                  <SelectItem value="operator">Operator</SelectItem>
-                  <SelectItem value="admin">Admin</SelectItem>
-                  <SelectItem value="owner">Owner</SelectItem>
-                  <SelectItem value="viewer">Viewer</SelectItem>
-                </SelectContent>
-              </Select>
-              {isSelf && (
-                <p className="text-[10px] text-muted-foreground">
-                  {lang === "vi"
-                    ? "Không thể tự đổi vai trò của chính bạn"
-                    : "Cannot change your own role"}
-                </p>
-              )}
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="edit-telegram">Telegram Chat ID</Label>
-              <Input
-                id="edit-telegram"
-                placeholder="12345678"
-                value={telegramChatId}
-                onChange={(e) => setTelegramChatId(e.target.value)}
-              />
-            </div>
-          </div>
-
-          <DialogFooter className="pt-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => onOpenChange(false)}
-              disabled={loading}
-            >
-              {lang === "vi" ? "Hủy" : "Cancel"}
-            </Button>
-            <Button type="submit" disabled={loading}>
-              {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              {lang === "vi" ? "Lưu thay đổi" : "Save Changes"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
   );
 }

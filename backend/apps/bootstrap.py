@@ -168,40 +168,45 @@ async def purge_recordings() -> None:
 
 
 async def reset_all() -> None:
-    """Reset toàn bộ dữ liệu về như mới: xóa recordings, telegram objects, targets, nodes, webhooks.
+    """Reset toàn bộ dữ liệu về như mới: xóa recordings, telegram objects, targets, nodes, webhooks, audit logs, orgs.
     Chỉ giữ lại users (API key) và platforms."""
     async with engine.begin() as conn:
-        await conn.execute(sqlalchemy.text("DELETE FROM recording_files;"))
-        await conn.execute(sqlalchemy.text("DELETE FROM recording_sessions;"))
-        await conn.execute(sqlalchemy.text("DELETE FROM telegram_objects;"))
-        await conn.execute(sqlalchemy.text("DELETE FROM user_targets;"))
-        await conn.execute(sqlalchemy.text("DELETE FROM targets;"))
-        await conn.execute(sqlalchemy.text("DELETE FROM webhooks;"))
-        await conn.execute(sqlalchemy.text("DELETE FROM worker_nodes;"))
+        for table in (
+            "user_recordings",
+            "recording_files",
+            "recording_sessions",
+            "telegram_objects",
+            "user_targets",
+            "targets",
+            "webhooks",
+            "edge_node_tokens",
+            "worker_nodes",
+            "audit_logs",
+            "organization_members",
+            "organizations",
+        ):
+            await conn.execute(sqlalchemy.text(f"DELETE FROM {table};"))
         print("Successfully reset all data (kept users & platforms).")
 
 
-TIKTOK_SEEDS = [
-    "baoboipham18",
-    "loantrinh9",
-    "lylybaodoi.040705",
-    "kurominty",
-    "dianajournal",
-    "dianajathang",
-    "cilla.py",
-    "berena_2106",
-    "gai36_banthuoclao",
-    "inipinanana",
-    "_n.bzang19__",
-    "anndii125",
-    "nhat.nguyen3040",
-]
+TIKTOK_SEEDS: list[str] = []
 
 
-async def seed_targets() -> None:
-    """Thêm lại toàn bộ các target TikTok vào database và tự động lấy Avatar."""
+async def seed_targets(handles: list[str] | None = None) -> None:
+    """Thêm các target TikTok (từ --handles hoặc SEED_TIKTOK_HANDLES) vào database và tự động lấy Avatar."""
     from apps.api.routers.targets import _enrich_profile
     from packages.db.models import Target, UserTarget
+
+    raw_handles = handles if handles is not None else [
+        h.strip().lstrip("@")
+        for h in os.environ.get("SEED_TIKTOK_HANDLES", "").split(",")
+        if h.strip()
+    ]
+    if not raw_handles:
+        raw_handles = list(TIKTOK_SEEDS)
+    if not raw_handles:
+        print("No handles provided (pass --handles or set SEED_TIKTOK_HANDLES).")
+        return
 
     async with session_scope() as session:
         platform = (
@@ -219,7 +224,7 @@ async def seed_targets() -> None:
             return
 
         added_count = 0
-        for handle in TIKTOK_SEEDS:
+        for handle in raw_handles:
             stmt = select(Target).where(
                 Target.platform_id == platform.id, Target.external_username == handle
             )
@@ -250,7 +255,7 @@ async def seed_targets() -> None:
             if ut is None:
                 session.add(UserTarget(user_id=user.id, target_id=target.id))
 
-        print(f"Successfully seeded {len(TIKTOK_SEEDS)} targets ({added_count} new) for user {user.email} with real avatars.")
+        print(f"Successfully seeded {len(raw_handles)} targets ({added_count} new) for user {user.email} with real avatars.")
 
 
 async def enrich_all_targets() -> None:
@@ -401,7 +406,8 @@ def main() -> None:
     reset_k.add_argument("email", nargs="?", default="admin@example.com")
     sub.add_parser("purge-recordings", help="Purge all recording files and sessions (keeps targets & users)")
     sub.add_parser("reset-all", help="Reset all data back to clean state (keeps only users & platforms)")
-    sub.add_parser("seed-targets", help="Seed default TikTok targets for the first user")
+    seed_p = sub.add_parser("seed-targets", help="Seed TikTok targets from --handles or SEED_TIKTOK_HANDLES")
+    seed_p.add_argument("--handles", nargs="*", default=None, help="TikTok handles to seed")
     sub.add_parser("enrich-targets", help="Enrich avatar and display name for all targets from TikTok")
     restore_p = sub.add_parser("restore-backup", help="Verify and atomically restore a .db or .db.gz SQLite backup")
     restore_p.add_argument("backup_path")
@@ -422,7 +428,7 @@ def main() -> None:
     elif args.command == "reset-all":
         asyncio.run(reset_all())
     elif args.command == "seed-targets":
-        asyncio.run(seed_targets())
+        asyncio.run(seed_targets(args.handles))
     elif args.command == "enrich-targets":
         asyncio.run(enrich_all_targets())
     elif args.command == "restore-backup":

@@ -26,3 +26,17 @@ export function LoadError({ error, onRetry }: { error: unknown; onRetry: () => v
     </div>
   );
 }
+
+export function InlineApiError({ error }: { error: unknown }) {
+  if (!error) return null;
+  const info = describeApiError(error);
+  return (
+    <div className="rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3">
+      <div className="text-xs font-medium text-destructive">{info.title}</div>
+      <div className="mt-0.5 text-[11px] text-muted-foreground">{info.message}</div>
+      {info.hint ? (
+        <div className="mt-0.5 font-mono text-[10px] text-muted-foreground/80">{info.hint}</div>
+      ) : null}
+    </div>
+  );
+}

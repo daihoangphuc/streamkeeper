@@ -8,15 +8,14 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
-import ipaddress
 import json
 import socket
-from urllib.parse import urlparse
 
 import httpx
 from sqlalchemy import or_, select
 
 from packages.core.logging import get_logger
+from packages.core.net import is_safe_url
 from packages.db.models import Webhook
 from packages.db.session import session_scope
 
@@ -25,28 +24,7 @@ log = get_logger("notify")
 
 def _is_safe_url(url: str) -> bool:
     """Block SSRF: refuse non-HTTP(S) schemes and private/loopback/link-local hosts."""
-    try:
-        parsed = urlparse(url)
-    except Exception:  # noqa: BLE001
-        return False
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        return False
-    try:
-        infos = socket.getaddrinfo(parsed.hostname, None)
-    except Exception:  # noqa: BLE001
-        return False
-    for info in infos:
-        ip = ipaddress.ip_address(info[4][0])
-        if (
-            ip.is_private
-            or ip.is_loopback
-            or ip.is_link_local
-            or ip.is_reserved
-            or ip.is_multicast
-            or ip.is_unspecified
-        ):
-            return False
-    return True
+    return is_safe_url(url, getaddrinfo_fn=socket.getaddrinfo)
 
 
 def _sign(secret: str, body: bytes) -> str:
@@ -61,6 +39,10 @@ async def dispatch_event(event_type: str, target_id, payload: dict) -> None:
         )
         hooks = (await session.execute(stmt)).scalars().all()
 
+    matching = [h for h in hooks if event_type in (h.event_types or [])]
+    if not matching:
+        return
+
     body = json.dumps(
         {
             "event": event_type,
@@ -70,9 +52,7 @@ async def dispatch_event(event_type: str, target_id, payload: dict) -> None:
     ).encode("utf-8")
 
     async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
-        for hook in hooks:
-            if event_type not in (hook.event_types or []):
-                continue
+        for hook in matching:
             # getaddrinfo la DNS dong bo co the treo vai giay khi resolver
             # cham: chay truc tiep trong ham async nay se chan toan bo event
             # loop cua worker (cung dang giu heartbeat recorder va ffmpeg

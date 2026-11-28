@@ -2,67 +2,48 @@
 
 Static SPA: React 19 + TanStack Router (file-based) + TanStack Query + Tailwind v4 + shadcn/ui.
 
-## Vi sao KHONG dung TanStack Start (SSR)
+## Kiến trúc & Clean DAG 0-cycle
 
-Ban goc tu Lovable la mot app TanStack Start (SSR + nitro, target cloudflare).
-Ha tang production cua StreamKeeper la 1 VPS ~1GB RAM, deploy bang
-`docker/frontend.Dockerfile`: build ra `dist/` roi nhet vao image Caddy, Caddy
-vua serve static vua reverse-proxy `/api` va `/media` sang container `api`.
-Giu SSR se can them mot container Node chay 24/7 (them RAM, them healthcheck,
-phai sua compose + Caddyfile + deploy.yml). App nay khong dung server function
-nao ngoai route `sitemap.xml`, nen build static la lua chon dung.
+Toàn bộ tầng frontend được tổ chức theo **DAG không chu trình (0 import cycles)**:
 
-Nhung gi da doi so voi ban zip:
+- `src/lib/api-error.ts`: `ApiError`, `describeApiError` (leaf module).
+- `src/lib/query-client.ts`: registry `getGlobalQueryClient`, `registerCachePurger`, `purgeGlobalQueryCache`.
+- `src/lib/api-client.ts`: HTTP client (`GET`/`POST`/`PUT`/`PATCH`/`DELETE`), Auth0/API-key token attachment, re-export `ApiError`/`describeApiError`.
+- `src/lib/repositories/*`: REST resource clients gọi live backend qua `api-client` (đã loại bỏ hoàn toàn mock layer).
+- `src/lib/queries.ts`, `src/lib/playback-prefetch.ts`: query keys, hooks, cache invalidation & playback prefetch.
+- `src/components/{nodes,recordings,targets,users}/*`: các modal/dialog/card tách riêng khỏi route files để giữ route gọn và chuẩn React Fast Refresh.
 
-- Them `index.html` + `src/main.tsx` (entry SPA), bo `src/server.ts`,
-  `src/start.ts`, `src/lib/error-capture.ts`, `src/lib/error-page.ts`.
-- `src/routes/__root.tsx`: bo `shellComponent` / `HeadContent` / `Scripts` /
-  `styles.css?url`; the va font chuyen sang `index.html`, CSS import trong
-  `main.tsx`.
-- `src/routes/sitemap[.]xml.ts` (server handler) -> file tinh `public/sitemap.xml`.
-- `vite.config.ts`: thay `@lovable.dev/vite-tanstack-config` bang cau hinh Vite
-  thuan (`tanstackRouter` + `react` + `tailwindcss`), alias `@ -> src`, proxy dev
-  sang backend, chunk splitting.
-- `src/lib/api-client.ts`: `VITE_API_BASE_URL=/` (hoac `same-origin`) duoc hieu la
-  "cung origin" thay vi "chua cau hinh".
+## Vì sao KHÔNG dùng TanStack Start (SSR)
 
-`package.json` / `package-lock.json` GIU NGUYEN de `npm ci` trong Docker khong
-bao gio lech lockfile. Vai package chi con dung cho SSR (`@tanstack/react-start`,
-`nitro`, `@lovable.dev/vite-tanstack-config`) van nam trong devDeps/deps nhung
-khong duoc import - go chung sau nay phai chay `npm install` de sinh lai lock.
+Hạ tầng production của StreamKeeper chạy trên VPS gọn nhẹ, deploy bằng `docker/frontend.Dockerfile` + `docker/docker-compose.sqlite.yml`: build SPA ra `dist/` rồi nhúng vào container gateway **Rust Cloudflare Pingora** (tên service `caddy` trong Compose). Gateway vừa serve static nén sẵn (Brotli/gzip), vừa xác thực HMAC cho `/media` và reverse-proxy `/api` sang `api`.
 
-## Bien moi truong
+## Biến môi trường
 
-| Bien                | Dev                         | Prod                        |
-| ------------------- | --------------------------- | --------------------------- |
-| `VITE_API_BASE_URL` | `http://localhost:8000`     | `/` (same-origin qua Caddy) |
-| `VITE_USE_MOCK_API` | `true`                      | `false`                     |
-| `VITE_BACKEND_URL`  | target proxy cua `vite dev` | khong dung                  |
+| Biến                | Dev                         | Prod                                |
+| ------------------- | --------------------------- | ----------------------------------- |
+| `VITE_API_BASE_URL` | `http://localhost:9000`     | `/` (same-origin qua Pingora Gateway) |
+| `VITE_BACKEND_URL`  | target proxy của `vite dev` | không dùng                          |
 
-`.env.production` duoc commit (khong chua secret) va `vite.config.ts` con ep
-gia tri mac dinh khi build o mode production, nen bundle production khong the
-vo tinh tro ve `localhost` hay bat mock data.
+`.env.production` được commit (không chứa secret) để build production luôn dùng same-origin `/` qua gateway.
 
-## Dang nhap
+## Đăng nhập
 
-Console ho tro 2 che do, tu dong chon theo bien `VITE_AUTH0_*`:
+Console hỗ trợ 2 chế độ (Dual-Auth), tự động chọn theo biến `VITE_AUTH0_*`:
 
-- **API key (mac dinh / 1 nguoi dung):** khong can Auth0. Trang `/login` co o
-  nhap `sk_...`. Key duoc luu trong `localStorage` (khoa `streamkeeper.api_key`)
-  va gui lam `Authorization: Bearer <key>`. Dang xuat xoa key nay. Tao key bang
-  `python -m apps.bootstrap create-user <email>` o backend.
-- **Auth0 OIDC:** bat khi khai bao `VITE_AUTH0_DOMAIN` va `VITE_AUTH0_CLIENT_ID`.
-  Ma Auth0 van duoc giu trong tree nhung se khong bao gio chay khi cac bien nay
-  trong (dormant), de co the bat lai sau nay.
+- **API key (mặc định / break-glass admin):** Trang `/login` cho nhập `sk_...`. Key lưu trong `localStorage` (`streamkeeper.api_key`) và gửi kèm `Authorization: Bearer <key>`. Tạo key bằng `python -m apps.bootstrap create-user <email>` ở backend.
+- **Auth0 OIDC:** Bật khi khai báo `VITE_AUTH0_DOMAIN` và `VITE_AUTH0_CLIENT_ID` (lazy chunk). Xác thực qua JWT RS256 JWKS.
 
-Khi nhan 401 tu backend, client xoa ca key da luu de tranh vong lap redirect.
+Khi nhận `401` từ backend, client xóa key/token đang lưu và redirect an toàn về `/login` (kiểm tra same-origin tránh open redirect).
 
-## Lenh
+## Lệnh kiểm thử & Build
 
 ```sh
 npm ci
 cp .env.example .env
-npm run dev      # http://localhost:5173
-npm run build    # -> dist/
-npm run lint
+npm run dev          # http://localhost:5173
+npm run typecheck    # tsc --noEmit
+npm run lint         # eslint . (0 errors / 0 warnings)
+npm run test         # regression tests (i18n retry, overview chart & log filter)
+npm run build        # -> dist/
+node scripts/audit-dependencies.mjs
 ```

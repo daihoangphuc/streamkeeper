@@ -1,6 +1,6 @@
 # StreamKeeper — Backend API Documentation
 
-> **Nguồn sự thật:** tài liệu được đối chiếu trực tiếp với `backend/apps/api`, Pydantic schemas, SQLAlchemy models, migrations, tests, Docker Compose và `frontend/openapi.json`. OpenAPI phía frontend chỉ có 21 route và đã lệch code; inventory dưới đây lấy từ decorator FastAPI thực tế.
+> **Nguồn sự thật:** tài liệu được đối chiếu trực tiếp với `backend/apps/api`, Pydantic schemas, SQLAlchemy models, migrations, tests, Docker Compose và `frontend/openapi.json` (đã đồng bộ schema OpenAPI).
 
 ## 1. Tổng quan hệ thống
 
@@ -10,44 +10,41 @@
 | API framework | FastAPI `>=0.115`, Uvicorn `>=0.32` |
 | Validation | Pydantic `>=2.7`, pydantic-settings `>=2.4` |
 | ORM | SQLAlchemy async `>=2.0.30`; Alembic `>=1.13` |
-| Database | PostgreSQL qua `asyncpg`; SQLite qua `aiosqlite` |
-| Kiến trúc | Modular monolith, nhiều process/service triển khai chung codebase; API routers + domain/adapters + persistence + storage |
+| Database | SQLite WAL qua `aiosqlite` (production) / PostgreSQL qua `asyncpg` |
+| Kiến trúc | Modular monolith; API routers + service/engine helpers + domain/adapters + persistence + storage |
 | Storage | `local`, S3-compatible, hoặc Telegram private channel |
 | Realtime | Server-Sent Events (SSE); không có WebSocket |
 | API version | `/api/v1` (health/metrics và `/media` không version) |
 
 ### Các service/process
-- `apps.api.main`: HTTP API.
-- `apps.poller.main`: kiểm tra trạng thái live và tạo recording session.
-- `apps.worker.main`: worker hợp nhất.
-- `apps.recorder_worker`: điều khiển tiến trình ghi.
-- `apps.postprocess_worker`: hoàn tất, thumbnail, storage và notification.
+- `apps.api.main`: HTTP API (FastAPI).
+- `apps.worker.main`: unified worker hợp nhất chạy poller (`apps.poller.main`), recorder (`apps.recorder_worker`), postprocess/retention/backup/reconcile loops (`apps.postprocess_worker.*`, dùng như thư viện, không còn entrypoint `apps.postprocess_worker.main`).
+- `apps.edge_worker.main`: standalone edge agent 8 module (`config`, `telemetry`, `tiktok_resolver`, `retained`, `exporter`, `recorder`, `node`, `main`) không phụ thuộc `packages.core.settings` hoặc `packages.db`.
+- `gateway` (service `caddy`): Cloudflare Pingora HTTP edge gateway bằng Rust.
 
 ### Cấu trúc thư mục
 | Thư mục | Vai trò |
 |---|---|
 | `apps/api/routers` | Route/controller FastAPI |
-| `apps/api/schemas.py` | DTO request/response Pydantic |
-| `apps/api/auth.py` | Bearer API-key authentication |
-| `apps/api/middleware.py` | language + correlation ID |
-| `packages/core` | settings, enum domain, i18n, logging, metrics |
+| `apps/api/` (`target_service`, `sse_broadcaster`, `export_engine`, `runtime_probes`, `schemas`, `system_schemas`) | Services, SSE fan-out, HLS export engine, probes & Pydantic DTO |
+| `apps/api/auth.py`, `apps/api/auth0.py` | Dual-Auth (Auth0 RS256 JWKS + API key) & RBAC (`require_admin`) |
+| `apps/api/middleware.py` | language + correlation ID + security headers |
+| `packages/core` | settings, net/SSRF, security, timeutil, enum domain, i18n, logging, metrics |
 | `packages/db` | model SQLAlchemy, session, migrations |
-| `packages/adapters` | adapter nền tảng (TikTok, dummy) |
-| `packages/storage` | local/S3/Telegram, ký URL |
+| `packages/adapters` | adapter nền tảng (TikTok + `parsers.py`, dummy) |
+| `packages/storage` | local/S3/Telegram + `telegram_splitter.py`, ký URL HMAC |
 | `tests` | kiểm thử route/storage/worker/hardening |
 
 ### Base URL
-⚠️ CẦN XÁC NHẬN — code không khai báo hostname/base URL theo môi trường. Backend nghe cổng nội bộ `API_INTERNAL_PORT` (mặc định `8000`); Caddy/Docker quyết định URL public.
+Code không khai báo hostname/base URL theo môi trường. Backend nghe cổng nội bộ `API_INTERNAL_PORT` (mặc định `8000`); Pingora Gateway (`caddy` trong Compose) phục vụ static SPA, ký/verify media cache hit và reverse-proxy `/api`.
 
 ## 2. Authentication & Authorization
 
-- Cơ chế: API key dài hạn, hash SHA-256 trong `users.api_key_hash`; không phải JWT.
-- Gửi `Authorization: Bearer <raw-api-key>`. Key sinh bởi bootstrap có tiền tố `sk_`.
-- Không có endpoint đăng nhập/lấy token/refresh token trong API. Bootstrap tạo user/key ngoài HTTP API.
-- Không có expiry/refresh trong model.
-- `User.role` tồn tại, mặc định `owner`, nhưng route không kiểm tra role/permission; authorization là ownership qua `user_targets`.
-- Thiếu/sai key: HTTP `401`, body FastAPI `{"detail":"<chuỗi i18n unauthorized>"}`.
-- SSE dùng query `token=<api-key>` thay vì header do EventSource browser. Signed media/export dùng `exp` + `sig`, không dùng Bearer ở endpoint tải đã ký.
+- **Dual-Auth**: Hỗ trợ đồng thời **Auth0 OIDC JWT** (RS256 qua JWKS, `apps/api/auth0.py`) và **API key** (`sk_...`, hash SHA-256 trong `users.api_key_hash`, `apps/api/auth.py`). Header giả mạo như `X-Auth0-User-Email` bị bỏ qua.
+- Gửi `Authorization: Bearer <token-or-api-key>`. API key sinh bởi `apps.bootstrap` có tiền tố `sk_`.
+- Edge worker sử dụng token riêng theo node qua header `x-node-auth` (hash SHA-256 trong `edge_node_tokens`, hết hạn sau 90 ngày).
+- **Authorization & RBAC**: Các route quản trị (`users`, `nodes`, `proxies`, `webhooks`, `system`, `audit`) kiểm tra vai trò qua `require_admin` (`owner`/`admin`); dữ liệu người dùng cô lập theo ownership (`user_targets`).
+- SSE dùng query `token=<api-key-or-jwt>` (hoặc HMAC ticket ngắn hạn cho `/system/logs/stream`). Signed media/export dùng `exp` + `sig`.
 
 ## 3. Quy ước chung
 
@@ -1616,14 +1613,14 @@ erDiagram
 
 ## 9. Lưu ý & các mục cần xác nhận thêm
 
-1. ⚠️ CẦN XÁC NHẬN base URL/hostname cho development, staging, production — không nằm trong backend code.
-2. ⚠️ CẦN XÁC NHẬN CORS tại Caddy/ingress; app không cài `CORSMiddleware`.
-3. ⚠️ CẦN XÁC NHẬN contract JSON đầy đủ của route không có `response_model` (đặc biệt export jobs, stop, playback/download/thumbnail và SSE) bằng integration test/runtime OpenAPI.
-4. ⚠️ CẦN XÁC NHẬN subtype payload SSE; không có DTO riêng.
-5. ⚠️ CẦN XÁC NHẬN MIME/headers thực tế theo từng storage backend.
-6. `frontend/openapi.json` bị thiếu các route mới: discovery, health/metrics, signed media, export jobs/download; cần regenerate từ backend chạy đúng revision.
-7. Role `owner` chỉ là dữ liệu; code route hiện không enforce role-based authorization.
-8. Không có HTTP endpoint cấp/revoke API key; vận hành bootstrap chịu trách nhiệm.
+1. Base URL/hostname cho development, staging, production được cấu hình tại `.env` / Compose ingress.
+2. CORS được xử lý same-origin qua Pingora Gateway / ingress; app không cài `CORSMiddleware`.
+3. Contract JSON của một số endpoint hành động (đặc biệt export jobs, stop, playback/download/thumbnail và SSE) tham chiếu thêm qua runtime OpenAPI khi `ENV=development`.
+4. Subtype payload SSE được phát qua `apps/api/sse_broadcaster.py` (`use-live-events.ts` ở frontend).
+5. MIME/headers thực tế phụ thuộc từng storage backend và cache hit tại Pingora Gateway.
+6. `frontend/openapi.json` và `frontend/src/lib/api-schema.gen.ts` đã được regenerate đồng bộ từ `apps.api.main:app`.
+7. Phân quyền RBAC (`owner`/`admin`) đã được áp dụng qua `require_admin` cho các route quản trị (`users`, `nodes`, `proxies`, `webhooks`, `system`, `audit`).
+8. Cấp/thu hồi API key thực hiện qua `apps.bootstrap` (`create-user`, `reset-key`).
 
 ### Kết quả tự rà soát
 

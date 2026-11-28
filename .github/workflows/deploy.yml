@@ -314,7 +314,7 @@ jobs:
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_KEY }}
           source: "docker/docker-compose.sqlite.yml,docker/docker-compose.sqlite.prod.yml,docker/docker-compose.sqlite.staging.yml,docker/scripts/cleanup_images.sh,scripts/measure.sh,scripts/healthcheck.sh,scripts/setup_vps_swap.sh"
-          target: "streamkeeper"
+          target: "${{ (github.event.inputs.environment || 'production') == 'staging' && 'streamkeeper-staging' || 'streamkeeper' }}"
           overwrite: true
 
 
@@ -346,20 +346,16 @@ jobs:
             if [ "${TARGET_ENV}" = "staging" ]; then
               APP_DIR="$HOME/streamkeeper-staging"
               OVERLAY="docker/docker-compose.sqlite.staging.yml"
+              PROJECT_NAME="streamkeeper-staging"
               EDGE_PORT="8088"
             else
               APP_DIR="$HOME/streamkeeper"
               OVERLAY="docker/docker-compose.sqlite.prod.yml"
+              PROJECT_NAME="streamkeeper"
               EDGE_PORT="8080"
             fi
 
             mkdir -p "$APP_DIR/docker/scripts" "$APP_DIR/backend" "$APP_DIR/frontend" "$APP_DIR/docker/media" "$APP_DIR/scripts"
-            if [ "${TARGET_ENV}" = "staging" ] && [ -d "$HOME/streamkeeper/docker" ]; then
-              cp -f "$HOME/streamkeeper/docker/docker-compose.sqlite.yml" "$APP_DIR/docker/" 2>/dev/null || true
-              cp -f "$HOME/streamkeeper/docker/docker-compose.sqlite.staging.yml" "$APP_DIR/docker/" 2>/dev/null || true
-              cp -f "$HOME/streamkeeper/docker/scripts/cleanup_images.sh" "$APP_DIR/docker/scripts/" 2>/dev/null || true
-              cp -f "$HOME/streamkeeper/scripts/healthcheck.sh" "$APP_DIR/scripts/" 2>/dev/null || true
-            fi
             cd "$APP_DIR"
 
             printf '%s\n' "$ENV_DOCKER"   > docker/.env
@@ -382,7 +378,7 @@ jobs:
             # Dọn image cũ TRƯỚC khi pull: VPS đĩa nhỏ, pull vào đĩa gần đầy
             # là lỗi deploy kinh điển. Script giữ tag sắp deploy, tag last-good
             # (để rollback) và latest; xoá mọi tag dự án còn lại ngay lập tức.
-            bash docker/scripts/cleanup_images.sh
+            APP_DIR="$APP_DIR" PROJECT_NAME="$PROJECT_NAME" bash docker/scripts/cleanup_images.sh
             step "old images cleaned"
 
             echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
@@ -463,7 +459,7 @@ jobs:
               # Retry cleanup SAU khi container cũ đã bị thay thế: lúc này image
               # cũ không còn bị container stopped giữ -> giải phóng disk thật.
               # .last_good_tag đã được ghi nên image rollback vẫn được bảo vệ.
-              bash docker/scripts/cleanup_images.sh
+              APP_DIR="$APP_DIR" PROJECT_NAME="$PROJECT_NAME" bash docker/scripts/cleanup_images.sh
               step "stale images reclaimed after swap"
 
               # Gỡ watchtower cũ (nếu còn chạy từ bản trước) để thu hồi ~64 MiB cap
@@ -485,7 +481,7 @@ jobs:
 
             else
               echo "Smoke test FAILED for tag ${IMAGE_TAG}"
-              docker inspect streamkeeper-api-1 --format '{{json .State.Health}}' || true
+              docker inspect "${PROJECT_NAME}-api-1" --format '{{json .State.Health}}' || true
               $COMPOSE logs --tail=150 api worker caddy sqlite-bootstrap || true
 
               $COMPOSE stop --timeout 60 api worker || true

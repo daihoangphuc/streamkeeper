@@ -23,7 +23,7 @@ import importlib
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import or_, select, update
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import get_current_user
@@ -231,7 +231,7 @@ async def _confirm_live(adapter, suggestions: list, limit: int) -> None:
     await asyncio.gather(*(one(i) for i in head), return_exceptions=True)
 
 
-async def _search(adapter, platform: str, query: str, limit: int, timeout: float):
+async def _search(adapter, query: str, limit: int, timeout: float):
     """Search + preliminary sort only. No live confirmation here.
 
     Confirming (1-2 requests per item, each capped) is cheapest as a single
@@ -335,7 +335,6 @@ async def search_profiles(
         task = asyncio.create_task(
             _search(
                 adapter,
-                platform,
                 query,
                 max_results,
                 settings.discovery_request_timeout,
@@ -442,23 +441,27 @@ async def search_profiles(
     final_results = combined_results[:max_results]
 
     # Auto-sync fresh avatar_url / display_name into the DB for existing
-    # targets that still miss an avatar.
+    # targets on this platform that still miss an avatar.
     try:
-        updated_any = False
-        for r in final_results:
-            if r.avatar_url:
-                res = await session.execute(
-                    update(Target)
-                    .where(
-                        Target.external_username == r.username,
+        candidates = {r.username: r for r in final_results if r.avatar_url}
+        if candidates:
+            targets_to_fill = (
+                await session.execute(
+                    select(Target).where(
+                        Target.platform_id == platform_row.id,
+                        Target.external_username.in_(list(candidates.keys())),
                         Target.avatar_url.is_(None),
                     )
-                    .values(avatar_url=r.avatar_url, display_name=r.display_name)
                 )
-                if res.rowcount:
-                    updated_any = True
-        if updated_any:
-            await session.commit()
+            ).scalars().all()
+            if targets_to_fill:
+                for tgt in targets_to_fill:
+                    sug = candidates.get(tgt.external_username)
+                    if sug:
+                        tgt.avatar_url = sug.avatar_url
+                        if sug.display_name:
+                            tgt.display_name = sug.display_name
+                await session.commit()
     except Exception as exc:  # noqa: BLE001 - DB sync must never affect the response
         log.warning("discovery.auto_sync_avatar_failed", err=str(exc))
 

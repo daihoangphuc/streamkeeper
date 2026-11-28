@@ -3,15 +3,15 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth import get_current_user
+from apps.api.auth import get_current_user, is_admin_user
 from apps.api.auth0 import record_audit_log
+from apps.api.schemas import UtcDatetime
 from packages.db.models import Organization, OrganizationMember, User
 from packages.db.session import get_session
 
@@ -28,14 +28,14 @@ class OrgMemberOut(BaseModel):
     email: str
     name: str | None = None
     role: str
-    joined_at: datetime
+    joined_at: UtcDatetime
 
 
 class OrgOut(BaseModel):
     id: str
     name: str
     slug: str
-    created_at: datetime
+    created_at: UtcDatetime
     role: str | None = None
 
 
@@ -129,7 +129,7 @@ async def list_org_members(
 ) -> list[OrgMemberOut]:
     org_uuid = org_id
     # Ensure current user is in this org (or platform owner/admin)
-    if user.role not in ("owner", "admin"):
+    if not is_admin_user(user):
         check_stmt = select(OrganizationMember).where(
             OrganizationMember.organization_id == org_uuid,
             OrganizationMember.user_id == user.id,

@@ -48,10 +48,6 @@ class LogHub:
         self._seq = 0
         self._waiters: set[LogWaiter] = set()
 
-    @property
-    def capacity(self) -> int:
-        return self._capacity
-
     def publish(self, *, ts: str, level: str, event: str, fields: dict[str, Any]) -> None:
         with self._lock:
             self._seq += 1

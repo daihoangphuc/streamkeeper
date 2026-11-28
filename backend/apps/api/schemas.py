@@ -1,34 +1,18 @@
 """Pydantic v2 request/response schemas for the v1 API."""
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
 from pydantic import BaseModel, BeforeValidator, Field, HttpUrl
 
 from packages.core.domain import EventType, QualityPref
+from packages.core.timeutil import as_utc
 
-
-def _as_utc(value: object) -> object:
-    """Treat a naive timestamp as UTC.
-
-    Every timestamp this app writes is UTC (`datetime.now(UTC)`), but SQLite has
-    no timestamp type, so `DateTime(timezone=True)` round-trips through TEXT and
-    comes back **naive**. Pydantic then serializes it without an offset
-    ("2026-07-26T12:34:30"), and JavaScript's `new Date()` reads an offset-less
-    ISO string as *local* time -- so a UTC+7 browser saw every timestamp shifted
-    7 hours. Attaching UTC here fixes it once for every response instead of in
-    each component. PostgreSQL already returns aware values and is untouched.
-    """
-    if isinstance(value, datetime) and value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value
-
-
-# Use this instead of a bare `datetime` on any response field, so clients always
-# receive an unambiguous instant.
-UtcDatetime = Annotated[datetime, BeforeValidator(_as_utc)]
+# Use this instead of a bare `datetime` on any response field, so SQLite naive
+# timestamps always serialize with an explicit UTC offset.
+UtcDatetime = Annotated[datetime, BeforeValidator(as_utc)]
 
 
 class TargetCreate(BaseModel):

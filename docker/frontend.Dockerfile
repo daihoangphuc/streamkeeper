@@ -49,7 +49,6 @@ RUN apk upgrade --no-cache && \
     adduser -u 10001 -S -G appgroup -h /app appuser
 COPY --from=gateway-builder /app/gateway/target/release/streamkeeper-gateway /usr/local/bin/streamkeeper-gateway
 COPY --from=build /app/dist /srv
-COPY docker/Caddyfile /etc/caddy/Caddyfile.legacy
 RUN chown -R 10001:10001 /srv && \
     /usr/local/bin/streamkeeper-gateway --version
 USER 10001:10001

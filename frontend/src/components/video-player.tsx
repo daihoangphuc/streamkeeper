@@ -1,125 +1,25 @@
-import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Loader2, Maximize, Pause, Play, Volume2, VolumeX } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  Loader2,
+  Maximize,
+  Minimize,
+  Pause,
+  Play,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import { api, apiUrl, describeApiError } from "@/lib/api-client";
 import { recordingsRepository } from "@/lib/repositories";
+import {
+  formatPlayerTime,
+  parseStoryboardVtt,
+  storyCueForTime,
+  type StoryData,
+} from "@/components/video-storyboard";
 
 type PlaybackSource = { url: string; format: string };
-
-function formatPlayerTime(value: number): string {
-  if (!Number.isFinite(value) || value < 0) return "0:00";
-  const seconds = Math.floor(value);
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  const remainder = String(seconds % 60).padStart(2, "0");
-  return hours > 0
-    ? `${hours}:${String(minutes).padStart(2, "0")}:${remainder}`
-    : `${minutes}:${remainder}`;
-}
-
-// --- Storyboard sprite (scrubbing preview, khop contract backend
-// packages/core/storyboard.py): VTT sprite co header
-// `# storyboard-sheet: WxH tile=WxH cols=N` + moi cue payload
-// `sprite.jpg#xywh=x,y,w,h`; VTT fallback (khong sprite) moi cue la 1
-// thumbnail tinh. Hover phai chon cue theo THOI GIAN + crop tile bang CSS
-// (media fragment #xywh trong <img> khong duoc Safari ho tro).
-type StoryCue = {
-  start: number;
-  end: number;
-  baseUrl: string;
-  x: number | null;
-  y: number | null;
-  w: number;
-  h: number;
-};
-type StorySheet = { width: number; height: number; tileW: number; tileH: number; cols: number };
-type StoryData = { cues: StoryCue[]; sheet: StorySheet | null; isSprite: boolean };
-
-function parseVttTime(s: string): number | null {
-  const m = s.trim().match(/^(?:(\d+):)?([0-5]?\d):([0-5]?\d(?:\.\d+)?)$/);
-  if (!m) return null;
-  const h = m[1] ? parseInt(m[1], 10) : 0;
-  return h * 3600 + parseInt(m[2], 10) * 60 + parseFloat(m[3]);
-}
-
-function parseStoryboardVtt(text: string): StoryData | null {
-  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
-  if (lines[0]?.trim() !== "WEBVTT") return null;
-  let sheet: StorySheet | null = null;
-  const sheetM = lines
-    .slice(0, 5)
-    .join("\n")
-    .match(/# storyboard-sheet:\s*(\d+)x(\d+)\s+tile=(\d+)x(\d+)\s+cols=(\d+)/);
-  if (sheetM) {
-    sheet = {
-      width: parseInt(sheetM[1], 10),
-      height: parseInt(sheetM[2], 10),
-      tileW: parseInt(sheetM[3], 10),
-      tileH: parseInt(sheetM[4], 10),
-      cols: parseInt(sheetM[5], 10),
-    };
-  }
-  const cues: StoryCue[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const arrow = lines[i].indexOf("-->");
-    if (arrow < 0) continue;
-    const start = parseVttTime(lines[i].slice(0, arrow));
-    const end = parseVttTime(lines[i].slice(arrow + 3));
-    if (start === null || end === null || end <= start) continue;
-    const payload = (lines[i + 1] ?? "").trim();
-    if (!payload || payload.startsWith("#")) continue;
-    const hash = payload.indexOf("#xywh=");
-    if (hash >= 0) {
-      const coords = payload
-        .slice(hash + 6)
-        .split(",")
-        .map((v) => parseInt(v, 10));
-      if (coords.length === 4 && coords.every((v) => Number.isFinite(v) && v >= 0)) {
-        cues.push({
-          start,
-          end,
-          baseUrl: payload.slice(0, hash),
-          x: coords[0],
-          y: coords[1],
-          w: coords[2],
-          h: coords[3],
-        });
-        continue;
-      }
-    }
-    cues.push({ start, end, baseUrl: payload, x: null, y: null, w: 0, h: 0 });
-  }
-  if (cues.length === 0) return null;
-  return { cues, sheet, isSprite: cues.some((c) => c.x !== null) };
-}
-
-function storyCueForTime(cues: StoryCue[], t: number): StoryCue | null {
-  if (cues.length === 0) return null;
-  // Cues are chronological (parsed from VTT, non-overlapping): binary search
-  // for the last cue whose start <= t instead of scanning the whole array.
-  let lo = 0;
-  let hi = cues.length;
-  while (lo < hi) {
-    const mid = Math.floor((lo + hi) / 2);
-    if (cues[mid].start <= t) lo = mid + 1;
-    else hi = mid;
-  }
-  const k = lo - 1; // last index with start <= t, or -1 if t precedes every cue
-
-  // Dang trong cue: cue cuoi bat dau truoc t la cue chua t (cac cue khong chen nhau).
-  if (k >= 0 && t < cues[k].end) return cues[k];
-
-  // Ngoai bien: clamp ve cue GAN NHAT (thay vi luon cues[0]) -- vung gap giua
-  // cac cue (lam tron) hoac t vuot duration deu hien tile ke nhat.
-  const left = k >= 0 ? cues[k] : null;
-  const right = k + 1 < cues.length ? cues[k + 1] : null;
-  if (!left) return right; // t truoc cue dau tien
-  if (!right) return left; // t sau cue cuoi
-  const leftDist = t - left.end; // >= 0 vi khong chua (da loai o tren)
-  const rightDist = right.start - t; // > 0
-  // Hoa thi chon cue truoc de khop hanh vi first-wins cua vong lap cu.
-  return rightDist < leftDist ? right : left;
-}
 
 // Lazily import hls.js only when an HLS source is actually attached. Doing this
 // at module scope downloaded the hls.js chunk even for plain MP4 recordings.
@@ -209,6 +109,23 @@ export function RecordingPlayer({
   const [duration, setDuration] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [volume, setVolume] = useState(1);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const toggleFullscreen = useCallback(() => {
+    if (!document.fullscreenElement) {
+      void playerRef.current?.requestFullscreen?.();
+    } else {
+      void document.exitFullscreen?.();
+    }
+  }, []);
+
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
+  }, []);
 
   // B1: xin URL phat. Thumbnail xin SONG SONG (khong doi playback) de man
   // hinh co hinh anh ngay, thay vi den thui trong khi cho manifest + segment
@@ -375,7 +292,7 @@ export function RecordingPlayer({
         const dur = video.duration;
         if (!dur || !Number.isFinite(dur) || dur <= 0) return;
         const played = Math.min(100, (video.currentTime / dur) * 100);
-        if (Math.abs(played - playedRef.current) >= 0.01) {
+        if (Math.abs(played - playedRef.current) >= 0.1 || played === 0 || played === 100) {
           playedRef.current = played;
           setPlayedPct(played);
         }
@@ -715,13 +632,21 @@ export function RecordingPlayer({
   // Keyboard shortcuts cho trải nghiệm tua & xem video chuẩn YouTube / Netflix
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const activeEl = document.activeElement;
-      const isInput =
+      const targetEl = e.target as HTMLElement | null;
+      const isInteractiveTarget =
         activeEl instanceof HTMLInputElement ||
         activeEl instanceof HTMLTextAreaElement ||
         activeEl instanceof HTMLSelectElement ||
-        (activeEl as HTMLElement)?.isContentEditable;
-      if (isInput) return;
+        activeEl instanceof HTMLButtonElement ||
+        (activeEl as HTMLElement | null)?.isContentEditable ||
+        targetEl?.tagName === "INPUT" ||
+        targetEl?.tagName === "TEXTAREA" ||
+        targetEl?.tagName === "SELECT" ||
+        targetEl?.tagName === "BUTTON" ||
+        targetEl?.isContentEditable;
+      if (isInteractiveTarget) return;
 
       const video = videoRef.current;
       if (!video) return;
@@ -761,11 +686,7 @@ export function RecordingPlayer({
           break;
         case "KeyF":
           e.preventDefault();
-          if (!document.fullscreenElement) {
-            void video.requestFullscreen?.();
-          } else {
-            void document.exitFullscreen?.();
-          }
+          toggleFullscreen();
           break;
         case "KeyM":
           e.preventDefault();
@@ -778,7 +699,7 @@ export function RecordingPlayer({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  }, [toggleFullscreen]);
 
   const togglePlay = () => {
     const video = videoRef.current;
@@ -860,10 +781,7 @@ export function RecordingPlayer({
           preload="metadata"
           poster={poster ?? posterUrl ?? undefined}
           onClick={togglePlay}
-          onDoubleClick={() => {
-            if (!document.fullscreenElement) void playerRef.current?.requestFullscreen?.();
-            else void document.exitFullscreen?.();
-          }}
+          onDoubleClick={toggleFullscreen}
           className="h-full w-full max-h-full max-w-full object-contain bg-black m-auto block"
         />
 
@@ -959,17 +877,11 @@ export function RecordingPlayer({
               </select>
               <button
                 type="button"
-                onClick={() => {
-                  if (!document.fullscreenElement) {
-                    void playerRef.current?.requestFullscreen?.();
-                  } else {
-                    void document.exitFullscreen?.();
-                  }
-                }}
-                aria-label="Toàn màn hình"
+                onClick={toggleFullscreen}
+                aria-label={isFullscreen ? "Thoát toàn màn hình" : "Toàn màn hình"}
                 className="rounded-full p-1.5 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               >
-                <Maximize className="h-5 w-5" />
+                {isFullscreen ? <Minimize className="h-5 w-5" /> : <Maximize className="h-5 w-5" />}
               </button>
             </div>
           </div>

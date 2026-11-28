@@ -9,6 +9,9 @@ from __future__ import annotations
 import importlib
 from collections.abc import Iterable
 
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from packages.adapters.base import PlatformAdapter
 
 
@@ -35,6 +38,18 @@ class AdapterRegistry:
             adapter_cls = getattr(module, class_name)
             registry.register(code, adapter_cls())
         return registry
+
+    @classmethod
+    async def from_db(cls, session: AsyncSession) -> "AdapterRegistry":
+        """Load enabled platform adapters directly from the `platforms` table."""
+        from packages.db.models import Platform
+
+        rows = (
+            await session.execute(
+                select(Platform.code, Platform.adapter_class).where(Platform.is_enabled.is_(True))
+            )
+        ).all()
+        return cls.from_rows(rows)
 
     async def close(self) -> None:
         for adapter in list(self._adapters.values()):

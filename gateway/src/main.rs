@@ -1,3 +1,4 @@
+use env_logger::Env;
 use pingora_core::server::configuration::ServerConf;
 use pingora_core::server::Server;
 use pingora_proxy::http_proxy_service;
@@ -10,13 +11,12 @@ use streamkeeper_gateway::proxy::StreamKeeperGateway;
 
 fn run_healthcheck() -> ExitCode {
     let listen = std::env::var("GATEWAY_LISTEN").unwrap_or_else(|_| "127.0.0.1:80".to_string());
-    let port = listen
-        .rsplit_once(':')
-        .map(|(_, p)| p)
-        .unwrap_or("80");
+    let port = listen.rsplit_once(':').map(|(_, p)| p).unwrap_or("80");
     let addr = format!("127.0.0.1:{port}");
     let Ok(mut stream) = TcpStream::connect_timeout(
-        &addr.parse().unwrap_or_else(|_| "127.0.0.1:80".parse().unwrap()),
+        &addr
+            .parse()
+            .unwrap_or_else(|_| "127.0.0.1:80".parse().unwrap()),
         Duration::from_secs(3),
     ) else {
         return ExitCode::FAILURE;
@@ -30,10 +30,20 @@ fn run_healthcheck() -> ExitCode {
         return ExitCode::FAILURE;
     }
     let mut buf = [0u8; 64];
-    let Ok(n) = stream.read(&mut buf) else {
-        return ExitCode::FAILURE;
-    };
-    let head = String::from_utf8_lossy(&buf[..n]);
+    let mut total = 0usize;
+    while total < buf.len() {
+        match stream.read(&mut buf[total..]) {
+            Ok(0) => break,
+            Ok(n) => {
+                total += n;
+                if buf[..total].windows(2).any(|w| w == b"\r\n") {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    let head = String::from_utf8_lossy(&buf[..total]);
     if head.starts_with("HTTP/1.1 200") || head.starts_with("HTTP/1.0 200") {
         ExitCode::SUCCESS
     } else {
@@ -50,10 +60,7 @@ fn main() -> ExitCode {
         return run_healthcheck();
     }
 
-    if std::env::var("RUST_LOG").is_err() {
-        std::env::set_var("RUST_LOG", "warn");
-    }
-    env_logger::init();
+    env_logger::Builder::from_env(Env::default().default_filter_or("warn")).init();
 
     let config = GatewayConfig::from_env();
     if let Err(err) = config.validate() {

@@ -99,3 +99,108 @@ def test_find_cached_returns_none_after_cache_ttl(tmp_path):
     # Giả lập quá cache TTL
     j.updated_at -= EXPORT_CACHE_TTL_SECONDS + 1
     assert registry.find_cached(rec_id) is None
+
+
+def test_fail_stalled_marks_long_running_job_failed():
+    import time
+
+    from apps.api.export_jobs import EXPORT_JOB_MAX_RUNTIME_SECONDS
+
+    registry = ExportJobRegistry()
+    job = registry.create(uuid4(), uuid4(), 100.0)
+    job.state = "running"
+    job.updated_at = time.monotonic() - (EXPORT_JOB_MAX_RUNTIME_SECONDS + 10)
+
+    stalled_ids = registry.fail_stalled()
+
+    assert job.job_id in stalled_ids
+    assert job.state == "failed"
+    assert job.error == "export timed out"
+
+
+def test_fail_stalled_ignores_fresh_job():
+    registry = ExportJobRegistry()
+    job = registry.create(uuid4(), uuid4(), 100.0)
+    job.state = "running"
+
+    stalled_ids = registry.fail_stalled()
+
+    assert job.job_id not in stalled_ids
+    assert job.state == "running"
+    assert job.error is None
+
+
+def test_cleanup_orphan_export_dirs(monkeypatch, tmp_path):
+    import os
+    import time
+
+    from apps.api.export_jobs import ExportJob, cleanup_orphan_export_dirs, export_jobs
+
+    monkeypatch.setattr("tempfile.gettempdir", lambda: str(tmp_path))
+
+    dir_a = tmp_path / "sk-export-a"
+    dir_b = tmp_path / "sk-export-b"
+    dir_other = tmp_path / "other"
+    dir_a.mkdir()
+    dir_b.mkdir()
+    dir_other.mkdir()
+
+    (dir_a / "export.mp4").write_text("dummy")
+    (dir_b / "export.mp4").write_text("dummy")
+    (dir_other / "data.txt").write_text("dummy")
+
+    t = time.time() - 1000
+    os.utime(str(dir_a), (t, t))
+    os.utime(str(dir_b), (t, t))
+    os.utime(str(dir_other), (t, t))
+
+    job_id = "job123"
+    job = ExportJob(
+        job_id=job_id,
+        recording_id=uuid4(),
+        user_id=uuid4(),
+        state="running",
+        percent=10.0,
+        out_time_seconds=5.0,
+        duration_seconds=50.0,
+        file_path=os.path.abspath(str(dir_a / "export.mp4")),
+        file_size_bytes=100,
+        error=None,
+        created_at=123.0,
+        updated_at=123.0,
+    )
+
+    old_jobs = export_jobs.jobs
+    export_jobs.jobs = {job_id: job}
+    try:
+        deleted = cleanup_orphan_export_dirs()
+        assert deleted == 1
+        assert dir_a.exists()
+        assert (dir_a / "export.mp4").exists()
+        assert not dir_b.exists()
+        assert dir_other.exists()
+    finally:
+        export_jobs.jobs = old_jobs
+
+
+def test_cleanup_orphan_export_dirs_skips_fresh_dir(monkeypatch, tmp_path):
+    import shutil
+
+    from apps.api.export_jobs import cleanup_orphan_export_dirs, export_jobs
+
+    monkeypatch.setattr("tempfile.gettempdir", lambda: str(tmp_path))
+
+    fresh_dir = tmp_path / "sk-export-fresh123"
+    fresh_dir.mkdir()
+    (fresh_dir / "export.mp4").write_text("fresh dummy")
+
+    old_jobs = export_jobs.jobs
+    export_jobs.jobs = {}
+    try:
+        deleted = cleanup_orphan_export_dirs()
+        assert deleted == 0
+        assert fresh_dir.exists()
+    finally:
+        export_jobs.jobs = old_jobs
+        if fresh_dir.exists():
+            shutil.rmtree(fresh_dir)

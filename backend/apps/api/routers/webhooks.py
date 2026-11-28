@@ -9,15 +9,16 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth import require_role
+from apps.api.auth import is_admin_user, require_role
 from apps.api.schemas import WebhookCreate, WebhookOut
-from apps.postprocess_worker.notify import _is_safe_url
 from packages.core.i18n import t
+from packages.core.net import is_safe_url
 from packages.core.settings import get_settings
 from packages.db.models import Target, User, UserTarget, Webhook
 from packages.db.session import get_session
 
 router = APIRouter(prefix="/api/v1/webhooks", tags=["webhooks"])
+_is_safe_url = is_safe_url  # Retained alias for test monkeypatching.
 
 
 @router.post("", response_model=WebhookOut, status_code=201)
@@ -36,7 +37,7 @@ async def create_webhook(
             detail=t("error.unsafe_webhook_url", request.state.lang),
         )
     if body.target_id is not None:
-        if user.role in ("owner", "admin"):
+        if is_admin_user(user):
             exists_target = await session.get(Target, body.target_id)
             if exists_target is None:
                 raise HTTPException(status_code=404, detail=t("error.target_not_found", request.state.lang))

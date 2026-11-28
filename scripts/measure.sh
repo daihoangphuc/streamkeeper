@@ -58,7 +58,7 @@ measure_url() {
 
   echo
   echo "--- 5. Thoi gian phan hoi (da warm-up, lay median/10 lan) ---"
-  measure_url "index.html qua Caddy" "$BASE/" 10
+  measure_url "index.html qua Pingora Gateway" "$BASE/" 10
   measure_url "proxy /api (404, do overhead)" "$BASE/api/v1/__ping__" 10
 
   echo

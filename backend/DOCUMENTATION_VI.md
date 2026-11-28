@@ -4,7 +4,8 @@
 
 > Production dùng `docker/docker-compose.sqlite.yml` +
 > `docker/docker-compose.sqlite.prod.yml`: SQLite WAL, Telegram cold storage,
-> một unified worker, Caddy và Local Bot API Server; Edge Worker từ xa là tùy chọn.
+> một unified worker, Rust Pingora Gateway (`caddy` service) và Local Bot API Server;
+> Edge Worker từ xa (8 module độc lập tại `apps/edge_worker/`) là tùy chọn.
 
 Tài liệu này bổ sung cho `README.md` (tiếng Anh) và tập trung vào **vận hành, triển khai, cấu hình và khắc phục sự cố** thực tế.
 
@@ -35,7 +36,7 @@ Production dùng `docker/docker-compose.sqlite.yml` cùng overlay
 
 | Thành phần | Vai trò |
 |---|---|
-| `api` | FastAPI, SQLite WAL, API key/OIDC auth và media URL signing. |
+| `api` | FastAPI, SQLite WAL, Dual-Auth (Auth0 RS256 JWKS + API key) và media URL signing. |
 | `worker` | Một unified async process chạy Smart Tiered Poller (10s tick), recorder (tối đa 8+ luồng song song, `-threads 1`), post-process, retention, backup và reconcile loops. |
 | `telegram-bot-api` | Local Bot API Server phục vụ file lớn và cache path trên volume dùng chung. |
 | `caddy` *(Pingora Gateway)* | Binary Rust xây trên Cloudflare Pingora (HTTP-only, `32 MiB` cap): serve SPA nén sẵn, verify HMAC `/media/*` trực tiếp không qua Python, trả byte `Range` 206 từ `tg_cache` và proxy `/api`/SSE unbuffered. |
@@ -53,7 +54,7 @@ Poller phân tầng Hot/Warm/Cold ghi trạng thái vào SQLite; unified worker 
 - **Docker** + **Docker Compose v2** (khuyến nghị Docker Desktop trên Windows/macOS, hoặc Docker Engine trên Linux/VPS).
 - Máy chạy được FFmpeg (đã đóng gói sẵn trong image, không cần cài riêng).
 - Nếu ghi TikTok: nên có **cookie `sessionid`** hợp lệ (đặt vào `TIKTOK_COOKIE_SESSION`) để ổn định hơn.
-- Production mục tiêu là VPS 1 vCPU/1 GiB RAM; giữ concurrency ghi hình ở mức thấp và theo dõi `docker stats` trước khi tăng tải.
+- Production mục tiêu là VPS 1–2 vCPU / 1 GiB RAM; giữ concurrency ghi hình hợp lý và theo dõi `docker stats` trước khi tăng tải.
 
 ---
 
@@ -64,7 +65,7 @@ Poller phân tầng Hot/Warm/Cold ghi trạng thái vào SQLite; unified worker 
 | File | Ai đọc | Khi nào có tác dụng |
 |---|---|---|
 | `docker/.env` | **Docker Compose** | Khi chạy bằng Docker (đây là file bạn dùng). Compose tự đọc file `.env` **cùng thư mục với `docker-compose.yml`** để điền các chỗ `${...}`. |
-| `.env` (thư mục gốc) | **App Python (pydantic-settings)** | Chỉ khi chạy app **trực tiếp KHÔNG qua Docker** (dev local). Trong Docker file này KHÔNG được copy vào image nên vô tác dụng. |
+| `backend/.env` | **App Python (pydantic-settings)** | Chỉ khi chạy app **trực tiếp KHÔNG qua Docker** (dev local). Trong Docker file này KHÔNG được copy vào image nên vô tác dụng. |
 | `.env.example` | — | File mẫu, dùng `cp .env.example .env`. |
 
 ➡️ **Chạy bằng Docker thì chỉ cần `docker/.env`.** Giữ cả hai cũng an toàn, không xung đột (trong Docker chỉ `docker/.env` có hiệu lực).
@@ -100,17 +101,17 @@ SQLite production không dùng Redis, PostgreSQL hoặc S3. Các biến khác v�
 ```powershell
 docker compose -f docker/docker-compose.sqlite.yml up -d --build
 ```
-Tạo `docker/.env` trước với `SECRET_KEY`, `TELEGRAM_BOT_TOKEN` và `TELEGRAM_CHAT_ID`. Stack khởi chạy SQLite bootstrap, API, unified worker, Local Bot API Server và Caddy.
+Tạo `docker/.env` trước với `SECRET_KEY`, `TELEGRAM_BOT_TOKEN` và `TELEGRAM_CHAT_ID`. Stack khởi chạy SQLite bootstrap, API, unified worker, Local Bot API Server và Pingora Gateway (`caddy`).
 
 Mở dashboard tại `http://localhost:8080`.
 
 ### 4.2. Production trên VPS (24/7)
 
-Production deploy qua GitHub Actions: CI build image backend/Caddy, đẩy GHCR, rồi VPS pull image và chạy hai compose file. VPS không build image từ source.
+Production deploy qua GitHub Actions: CI build image backend và Pingora Gateway + SPA (`streamkeeper-caddy`), đẩy GHCR, rồi VPS pull image và chạy hai compose file. VPS không build image từ source.
 
 1. Cấu hình GitHub Actions secrets theo mục CI/CD trong root `README.md`.
 2. Chạy workflow deploy và kiểm tra migration/healthcheck trên Actions.
-3. Compose production bind Caddy vào `127.0.0.1:8080`; expose qua Cloudflare Tunnel hoặc reverse proxy TLS đang quản lý domain.
+3. Compose production bind Pingora Gateway (`caddy`) vào `127.0.0.1:8080`; expose qua Cloudflare Tunnel hoặc reverse proxy TLS đang quản lý domain.
 4. Không build trên VPS và không xóa volume khi cập nhật.
 
 ---
@@ -154,7 +155,7 @@ API ghi yêu cầu dừng vào SQLite; worker kết thúc FFmpeg, finalize phầ
 
 ### Production: `STORAGE_BACKEND=telegram`
 
-Production upload HLS segments vào Telegram. Local Bot API Server chạy cùng stack để file lớn không phải qua cloud Bot API download cap. Volume `tg_bot_api_data` lưu file của Bot API; `tg_cache` là cache playback LRU (mặc định 2 GiB), được API và Caddy mount. Cache không phải archive gốc.
+Production upload HLS segments vào Telegram. Local Bot API Server chạy cùng stack để file lớn không phải qua cloud Bot API download cap. Volume `tg_bot_api_data` lưu file của Bot API; `tg_cache` là cache playback LRU (mặc định 2 GiB), được API và Pingora Gateway (`caddy`) mount. Cache không phải archive gốc.
 
 Compose đặt `TELEGRAM_LOCAL=true`, `RECORDING_FORMAT=hls` và `HLS_MAX_SEGMENT_MB=18`. Credentials được truyền qua env secrets; không đưa token vào URL hoặc log.
 
@@ -166,7 +167,7 @@ Compose đặt `TELEGRAM_LOCAL=true`, `RECORDING_FORMAT=hls` và `HLS_MAX_SEGMEN
 
 ## 7. Đổi port truy cập
 
-Có **2 tầng port**: Caddy nghe `:80` **bên trong** container, còn `docker-compose` ánh xạ ra host. Để đổi port truy cập, **chỉ sửa ánh xạ ở compose, KHÔNG đụng Caddyfile**.
+Có **2 tầng port**: Pingora Gateway nghe `:80` **bên trong** container (`caddy`), còn `docker-compose` ánh xạ ra host. Để đổi port truy cập, **chỉ sửa ánh xạ `ports` ở compose**.
 
 Trong `docker/docker-compose.sqlite.yml`, service `caddy`:
 ```yaml
@@ -188,6 +189,9 @@ Cú pháp: `"<port_host>:<port_container>"`. Đổi số bên trái để đổi
 | Restart service | `docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.prod.yml restart api worker` |
 | Kiểm tra sức khỏe | `bash scripts/healthcheck.sh` |
 | Đo RAM/CPU/latency | `bash scripts/measure.sh <run_label>` |
+| Kiểm thử tải | `API_KEY=sk_... BASE_URL=http://127.0.0.1:8080 bash scripts/loadtest.sh` |
+| Bật zram + swap VPS | `bash scripts/setup_vps_swap.sh` |
+| Diễn tập restore/rollback | `python scripts/rehearse_rollback.py` |
 | Cập nhật production | Chạy GitHub Actions deploy; không build trên VPS |
 
 Máy local có thể dùng `docker compose -f docker/docker-compose.sqlite.yml up -d --build`. Production chỉ dùng image build sẵn trong CI; không chạy build trên VPS.
@@ -198,7 +202,7 @@ Các lệnh `down -v` hoặc `docker volume rm` có thể xóa database/archive/
 
 ## 9. API tham chiếu (v1)
 
-Các route người dùng yêu cầu `Authorization: Bearer <api-key>`; node worker dùng token riêng, còn media playback dùng URL ký hạn ngắn.
+Các route người dùng yêu cầu `Authorization: Bearer <api-key-or-auth0-jwt>`; node worker dùng token riêng, còn media playback dùng URL ký hạn ngắn.
 
 | Method | Path | Ghi chú |
 |---|---|---|
@@ -256,7 +260,7 @@ Kiểm tra `docker compose ... ps` và log `api`, `worker`, `sqlite-bootstrap`. 
 
 ### Playback bị chậm ở lần xem đầu
 
-Segment chưa có trong `tg_cache` cần được materialize từ Local Bot API Server. Những request tiếp theo có thể được phục vụ trực tiếp bởi Caddy từ cache. Kiểm tra dung lượng cache và `telegram-bot-api`/`api` logs; không xóa volume `tg_bot_api_data` vì đây là file Telegram đang lưu cục bộ.
+Segment chưa có trong `tg_cache` cần được materialize từ Local Bot API Server. Những request tiếp theo có thể được phục vụ trực tiếp bởi Pingora Gateway (`caddy`) từ cache. Kiểm tra dung lượng cache và `telegram-bot-api`/`api` logs; không xóa volume `tg_bot_api_data` vì đây là file Telegram đang lưu cục bộ.
 
 ### Migration báo không ở HEAD
 

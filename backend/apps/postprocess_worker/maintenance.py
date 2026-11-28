@@ -18,6 +18,7 @@ from sqlalchemy import select
 from packages.core.alerts import emit_alert
 from packages.core.logging import get_logger
 from packages.core.settings import Settings, get_settings
+from packages.core.timeutil import as_utc
 from packages.storage import get_storage
 
 log = get_logger("postprocess")
@@ -43,8 +44,7 @@ async def sqlite_maintenance_loop() -> None:
         # Must not return: _supervised_loop restarts a cleanly-returning task
         # immediately with no delay -> 100% CPU spin. Park instead.
         log.info("sqlite_maintenance.disabled", db_url=settings.database_url)
-        while True:
-            await asyncio.sleep(3600)
+        await asyncio.Event().wait()
     log.info("sqlite_maintenance.loop_start", interval=interval)
 
     def _maintain(path: str) -> None:
@@ -106,23 +106,48 @@ def _gzip_file_sync(source_path: str, target_path: str) -> None:
         shutil.copyfileobj(source, target)
 
 
-async def _run_one_backup(settings: Settings, db_path: str) -> None:
-    fd, tmp_path = tempfile.mkstemp(suffix="-backup.db")
-    os.close(fd)
-    if os.path.exists(tmp_path):
-        os.remove(tmp_path)
-    fd, compressed_path = tempfile.mkstemp(suffix="-backup.db.gz")
-    os.close(fd)
-    os.remove(compressed_path)
+def _prepare_backup_paths(db_path: str) -> tuple[str, str]:
+    """Allocate backup temp paths beside `db_path` (avoid filling /tmp overlayfs)."""
+    backup_dir = os.path.dirname(os.path.abspath(db_path)) or None
+    paths: list[str] = []
+    for suffix in ("-backup.db", "-backup.db.gz"):
+        try:
+            fd, path = tempfile.mkstemp(suffix=suffix, dir=backup_dir)
+        except OSError:
+            fd, path = tempfile.mkstemp(suffix=suffix)
+        os.close(fd)
+        if os.path.exists(path):
+            os.remove(path)
+        paths.append(path)
+    return paths[0], paths[1]
 
+
+def _remove_files_quietly(*paths: str) -> None:
+    for path in paths:
+        if os.path.exists(path):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+
+def _measure_backup_space(db_path: str, tmp_path: str) -> tuple[int, int]:
+    db_size = os.path.getsize(db_path)
+    tmp_dir = os.path.dirname(tmp_path) or os.path.dirname(os.path.abspath(db_path))
+    free_bytes = shutil.disk_usage(tmp_dir).free
+    return db_size, free_bytes
+
+
+async def _run_one_backup(settings: Settings, db_path: str) -> None:
     if not os.path.isfile(db_path):
         log.error("backup.db_missing", path=db_path)
         return
 
+    tmp_path, compressed_path = await asyncio.to_thread(_prepare_backup_paths, db_path)
     try:
-        db_size = os.path.getsize(db_path)
-        tmp_dir = os.path.dirname(tmp_path) or os.path.dirname(os.path.abspath(db_path))
-        free_bytes = shutil.disk_usage(tmp_dir).free
+        db_size, free_bytes = await asyncio.to_thread(
+            _measure_backup_space, db_path, tmp_path
+        )
         needed_bytes = max(db_size * 2, 100 * 1024 * 1024)
         if free_bytes < needed_bytes:
             await emit_alert(
@@ -138,7 +163,7 @@ async def _run_one_backup(settings: Settings, db_path: str) -> None:
         # 1. VACUUM INTO via pure sqlite3
         await asyncio.to_thread(_vacuum_into_sync, db_path, tmp_path)
 
-        if not os.path.isfile(tmp_path):
+        if not await asyncio.to_thread(os.path.isfile, tmp_path):
             log.error("backup.failed", error="Vacuum completed but file not found")
             return
 
@@ -154,9 +179,9 @@ async def _run_one_backup(settings: Settings, db_path: str) -> None:
             log.error("backup.integrity_check_failed", result=qc)
             return
 
-        raw_size = os.path.getsize(tmp_path)
+        raw_size = await asyncio.to_thread(os.path.getsize, tmp_path)
         await asyncio.to_thread(_gzip_file_sync, tmp_path, compressed_path)
-        compressed_size = os.path.getsize(compressed_path)
+        compressed_size = await asyncio.to_thread(os.path.getsize, compressed_path)
         if compressed_size > SQLITE_BACKUP_MAX_BYTES:
             log.warning(
                 "backup.too_large",
@@ -179,23 +204,10 @@ async def _run_one_backup(settings: Settings, db_path: str) -> None:
             raw_size_bytes=raw_size,
         )
     finally:
-        if os.path.exists(tmp_path):
-            try:
-                os.remove(tmp_path)
-            except OSError:
-                pass
-        if os.path.exists(compressed_path):
-            try:
-                os.remove(compressed_path)
-            except OSError:
-                pass
+        await asyncio.to_thread(_remove_files_quietly, tmp_path, compressed_path)
 
 
-def _as_utc(value: datetime | None) -> datetime | None:
-    """SQLite can return naive datetimes even for DateTime(timezone=True)."""
-    if value is None:
-        return None
-    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+_as_utc = as_utc
 
 
 async def prune_old_backups(settings: Settings) -> None:
@@ -249,8 +261,7 @@ async def sqlite_backup_loop() -> None:
         # Must not return: _supervised_loop restarts a cleanly-returning task
         # immediately with no delay -> 100% CPU spin. Park instead.
         log.info("backup.skipped", db_url=db_url, backend=settings.storage_backend)
-        while True:
-            await asyncio.sleep(3600)
+        await asyncio.Event().wait()
 
     while True:
         try:

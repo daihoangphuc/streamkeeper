@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
@@ -11,6 +10,7 @@ from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import require_role
+from apps.api.schemas import UtcDatetime
 from packages.db.models import AuditLog, User
 from packages.db.session import get_session
 
@@ -27,7 +27,7 @@ class AuditLogOut(BaseModel):
     resource_id: str | None = None
     ip_address: str | None = None
     details: dict[str, Any] | None = None
-    created_at: datetime
+    created_at: UtcDatetime
 
 
 class AuditLogListOut(BaseModel):

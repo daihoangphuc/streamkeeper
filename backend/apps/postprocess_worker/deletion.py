@@ -167,9 +167,7 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
             async with session_scope() as session:
                 if target_ids:
                     res_objs = []
-                    chunk_size = 500
-                    for i in range(0, len(target_ids), chunk_size):
-                        chunk = target_ids[i : i + chunk_size]
+                    for chunk in _chunk_ids(target_ids):
                         stmt_objs = select(TelegramObject).where(TelegramObject.id.in_(chunk))
                         res_chunk = (await session.execute(stmt_objs)).scalars().all()
                         res_objs.extend(res_chunk)
@@ -272,13 +270,11 @@ async def retention_cleanup() -> None:
     # transaction — no commit per chunk).
     async with session_scope() as session:
         for chunk in _chunk_ids(expired_ids):
-            stmt = select(RecordingFile).where(RecordingFile.id.in_(chunk))
-            res = await session.execute(stmt)
-            for f in res.scalars().all():
-                f.state = "deleting"
-                f.delete_progress_done = 0
-                f.delete_error = None
-                session.add(f)
+            await session.execute(
+                update(RecordingFile)
+                .where(RecordingFile.id.in_(chunk))
+                .values(state="deleting", delete_progress_done=0, delete_error=None)
+            )
 
     # Enqueue outside DB session
     queued_ids: list[UUID] = []
@@ -294,11 +290,11 @@ async def retention_cleanup() -> None:
     if failed_ids:
         async with session_scope() as session:
             for chunk in _chunk_ids(failed_ids):
-                stmt = select(RecordingFile).where(RecordingFile.id.in_(chunk))
-                res = await session.execute(stmt)
-                for f in res.scalars().all():
-                    f.state = "active"
-                    session.add(f)
+                await session.execute(
+                    update(RecordingFile)
+                    .where(RecordingFile.id.in_(chunk))
+                    .values(state="active")
+                )
 
     log.info("retention.cleanup", queued=len(queued_ids), total_expired=len(expired_ids), retention_days=settings.retention_days)
 

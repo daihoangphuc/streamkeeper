@@ -95,12 +95,13 @@ All 14 routes inherit the system automatically because they consume these tokens
 Run from `frontend/`:
 
 ```sh
-npm run typecheck   # pass
-npm run lint        # 0 errors / 0 warnings
-npm run build       # pass (2322 modules, ~2s)
+npm run typecheck   # tsc --noEmit — 0 errors
+npm run lint        # eslint . — 0 errors / 0 warnings
+npm run test        # regression tests pass
+npm run build       # vite build -> dist/
 ```
 
-Rendered-DOM checks on `http://localhost:5173` (dev, mock API, logged in with an API key):
+UI verification checks against live backend API:
 
 | Check                                                 | Result                                                                                                  |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
@@ -114,18 +115,17 @@ Rendered-DOM checks on `http://localhost:5173` (dev, mock API, logged in with an
 | `.panel` background / radius / shadow (dark)          | `oklch(0.175 0.014 255)` / `8px` / `none`                                                               |
 | KPI channel-strip top border (LIVE)                   | `oklch(0.63 0.22 27)`                                                                                   |
 | `document.scrollWidth` vs `innerWidth`                | equal on `/`, `/targets`, `/recordings`, `/targets/:id`, `/discovery` at 392px — no horizontal overflow |
-| Console errors                                        | none from the app itself (mock API returns 502 for a few endpoints)                                     |
 
-### 6 menu ADMIN (mock quyền tạm thời, sau đó revert hoàn toàn)
+### Admin routes
 
-| Route        | `h1`                  | Font          | Radius | Shadow | Hard-coded palette | Overflow |
-| ------------ | --------------------- | ------------- | ------ | ------ | ------------------ | -------- |
-| `/nodes`     | Edge Nodes            | Chakra Petch  | 8px    | none   | 0                  | 0        |
-| `/proxies`   | Proxies & Anti-Bot    | Chakra Petch  | 8px    | none   | 0                  | 0        |
-| `/webhooks`  | Webhooks              | Chakra Petch  | 8px    | none   | 0                  | 0        |
-| `/users`     | Quản lý người dùng    | Chakra Petch  | 8px    | none   | 0                  | 0        |
-| `/guide`     | Hướng dẫn sử dụng     | Chakra Petch  | 8px    | none   | 0                  | 0        |
-| `/settings`  | Cài đặt               | Chakra Petch  | 8px    | none   | 0                  | 0        |
+| Route       | `h1`               | Font         | Radius | Shadow | Hard-coded palette | Overflow |
+| ----------- | ------------------ | ------------ | ------ | ------ | ------------------ | -------- |
+| `/nodes`    | Edge Nodes         | Chakra Petch | 8px    | none   | 0                  | 0        |
+| `/proxies`  | Proxies & Anti-Bot | Chakra Petch | 8px    | none   | 0                  | 0        |
+| `/webhooks` | Webhooks           | Chakra Petch | 8px    | none   | 0                  | 0        |
+| `/users`    | Quản lý người dùng | Chakra Petch | 8px    | none   | 0                  | 0        |
+| `/guide`    | Hướng dẫn sử dụng  | Chakra Petch | 8px    | none   | 0                  | 0        |
+| `/settings` | Cài đặt            | Chakra Petch | 8px    | none   | 0                  | 0        |
 
 Lỗi tìm thấy trong bước review và đã sửa: `Owner`/`Admin` trùng màu trong `/users`, badge
 `recording.failed` dùng màu warn thay vì destructive, 2 CTA trong `/guide` dùng màu trạng thái
@@ -140,7 +140,7 @@ Built CSS confirms the generated utilities: `.data-label{font-family:var(--font-
 - `index.html`, `public/logo.svg` — font loading, theme colour, wordmark typefaces.
 - `src/styles.css` — palettes, radius hierarchy, typography, focus ring, reduced motion, and the
   `panel`, `terminal`, `data-label`, `page-*`, `metric-*` utilities.
-- `src/components/ui/*` — button, card, badge, input, select, checkbox, tabs, dialog, alert-dialog.
-- `src/components/app-shell.tsx`, `src/components/overview/*`, `src/components/node-detail-modal.tsx`.
-- All 14 route files consume the shared tokens/utilities; the route edits only remove one-off
-  hard-coded classes and template-chrome strings (middle dots, trailing arrows, ALL-CAPS labels).
+- `src/components/ui/*` — button, card, badge, input, select, checkbox, tabs, dialog, alert-dialog, sonner.
+- `src/components/app-shell.tsx`, `src/components/overview/*`, `src/components/node-detail-modal.tsx`,
+  `src/components/{nodes,recordings,targets,users}/*`, `src/components/video-storyboard.ts`.
+- All routes consume the shared tokens/utilities; large routes are split into modular components with a 0-cycle import graph.

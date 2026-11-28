@@ -9,18 +9,7 @@
   "error.webhook_not_found": "Không tìm thấy webhook.",
   "target.deleted": "Đã xóa đối tượng khỏi danh sách theo dõi.",
   "target.stop_requested": "Đã dừng ghi. Phần đã quay được lưu lại; đối tượng được tạm dừng theo dõi.",
-  "status.title": "StreamKeeper",
-  "status.targets": "Đối tượng",
-  "status.live_now": "Đang phát trực tiếp",
   "status.recordings": "Bản ghi",
-  "status.api_docs": "Mở tài liệu API",
-  "status.language": "Ngôn ngữ",
-  "notify.recording_started": "Đã bắt đầu ghi hình",
-  "notify.recording_finished": "Đã ghi hình xong",
-  "notify.recording_failed": "Ghi hình thất bại",
-  "notify.target_error": "Đối tượng gặp trạng thái lỗi",
-  "error.target_username_required": "Vui long nhap ten nguoi dung.",
-  "error.discovery_unsupported": "Nen tang nay khong ho tro tim kiem.",
-  "error.unsafe_webhook_url": "URL webhook không hợp lệ hoặc không an toàn.",
-  "target.purged": "Da xoa target."
+  "error.target_username_required": "Vui lòng nhập tên người dùng.",
+  "error.unsafe_webhook_url": "URL webhook không hợp lệ hoặc không an toàn."
 }

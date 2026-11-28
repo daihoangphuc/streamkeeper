@@ -41,7 +41,7 @@ RUN rm -rf /opt/venv/lib/python3.13/site-packages/pip \
 COPY backend/ ./
 
 # Precompile bytecode to optimize container startup time
-RUN python -m compileall -b /opt/venv /app
+RUN python -m compileall -q /opt/venv /app
 
 # Install binutils, copy static ffmpeg/ffprobe and strip them to reduce size
 RUN apt-get update && apt-get install -y --no-install-recommends binutils && rm -rf /var/lib/apt/lists/*
@@ -89,7 +89,7 @@ COPY --from=builder /usr/local/bin/ffmpeg /usr/local/bin/ffprobe /usr/local/bin/
 COPY --from=builder /opt/venv /opt/venv
 
 WORKDIR /app
-COPY backend/ ./
+COPY --from=builder /app /app
 
 USER 10001:10001
 

@@ -8,7 +8,7 @@ For a slow first play or seek, compare one recording with a cold cache and
 again after the requested segments have been loaded. In browser DevTools, inspect
 the `.m3u8` request and the requested `seg_*.ts` response. The
 `X-StreamKeeper-Media-Source` response header identifies `local-cache`,
-`local-bot-api`, or `telegram-cache-fill`; Caddy cache hits are served directly
+`local-bot-api`, or `telegram-cache-fill`; Pingora gateway (`caddy` service) cache hits are served directly
 from disk and do not pass through the API. The player also writes
 `[streamkeeper.playback] first-frame` and `seek-frame` timing records to the
 browser console.

@@ -48,7 +48,6 @@ export default defineConfig(({ mode }) => {
   //  - same-origin API ("/") because Caddy proxies /api and /media
   //  - mock API disabled
   const apiBaseUrl = env.VITE_API_BASE_URL || (isProd ? "/" : backend);
-  const useMockApi = env.VITE_USE_MOCK_API || "false";
 
   return {
     plugins: [
@@ -67,7 +66,6 @@ export default defineConfig(({ mode }) => {
     },
     define: {
       "import.meta.env.VITE_API_BASE_URL": JSON.stringify(apiBaseUrl),
-      "import.meta.env.VITE_USE_MOCK_API": JSON.stringify(useMockApi),
     },
     server: {
       port: 5173,

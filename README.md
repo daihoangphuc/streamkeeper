@@ -8,11 +8,12 @@ to a Telegram bot (chunked, deduplicated) or local disk. English/Vietnamese UI.
 
 ```
 streamkeeper/
-├── backend/     # FastAPI API + poller + recorder/postprocess workers (Python 3.13)
-├── frontend/    # React 19 + Vite SPA dashboard (TanStack Router/Query)
+├── backend/     # FastAPI API + unified worker + 8-module standalone edge_worker (Python 3.13)
+├── frontend/    # React 19 + Vite SPA dashboard (TanStack Router/Query, 0-cycle DAG)
 ├── gateway/     # Cloudflare Pingora HTTP-only edge gateway (Rust)
-├── docker/      # SQLite Compose stack, Dockerfiles, legacy Caddyfile reference
-└── scripts/     # DevOps & benchmark scripts (healthcheck.sh, measure.sh)
+├── docker/      # SQLite Compose stack, Dockerfiles
+├── docs/        # RUNBOOK, DEPLOY_CHECKLIST & archive/ (historical audits)
+└── scripts/     # Ops scripts (healthcheck.sh, measure.sh, loadtest.sh, setup_vps_swap.sh, check_tg.py, rehearse_rollback.py)
 ```
 
 - **backend/** — stateless REST API, live poller, recorder workers, and background
@@ -250,14 +251,28 @@ Kiểm tra dung lượng đã đẩy lên Telegram:
 $COMPOSE exec -T api python - < scripts/check_tg.py
 ```
 
+Bật zram + swap khi khởi tạo VPS 1 GB RAM và diễn tập rollback DB:
+
+```bash
+sudo bash scripts/setup_vps_swap.sh
+python scripts/rehearse_rollback.py
+```
+
+### Dual-Auth & Edge Nodes
+
+- **Dual-Auth**: Hỗ trợ Auth0 OIDC (RS256 JWKS) song song với API key (`sk_...`, hash SHA-256), kèm phân quyền `owner`/`admin`.
+- **Edge Worker độc lập (`backend/apps/edge_worker/`)**: Kiến trúc 8 module tách biệt hoàn toàn với DB/master settings, chỉ giao tiếp qua Node API với scoped token (`x-node-auth`).
+
 ## Documentation
 
 - [Operations & Incident Runbook](docs/RUNBOOK.md)
 - [Deploy Checklist](docs/DEPLOY_CHECKLIST.md)
 - [Backend guide](backend/README.md)
+- [Frontend guide](frontend/README.md)
 - [Tài liệu tiếng Việt](backend/DOCUMENTATION_VI.md)
 - [Adapter guide](backend/ADAPTER_GUIDE.md)
 - [Notice](backend/NOTICE.md)
+- [Historical audits (archive)](docs/archive/)
 
 ## Configuration
 

@@ -4,9 +4,12 @@
 **/__pycache__
 **/*.py[cod]
 **/.venv
+**/.uv-cache
 **/.pytest_cache
+**/.ruff_cache
 **/.mypy_cache
 **/*.egg-info
+**/*.tsbuildinfo
 docker/media
 **/*.mp4
 **/*.mkv
@@ -19,6 +22,8 @@ docker/media
 !frontend/.env.production
 frontend/test-results
 frontend/playwright-report
+frontend/tests
+frontend/openapi.json
 # DB dev tuyet doi khong duoc di vao image production: truoc day
 # backend/streamkeeper.db (+ -shm/-wal) bi COPY vao image, vua phinh image vua
 # rui ro chay nham DB cu neu volume chua mount.
@@ -29,7 +34,8 @@ frontend/playwright-report
 **/*.sqlite3
 # Test suite khong can co trong image runtime.
 backend/tests
-# Khong can trong build context cua image caddy.
+gateway/tests
+# Khong can trong build context cua image gateway.
 frontend/.tanstack
 frontend/.output
 
@@ -38,10 +44,9 @@ gateway/target
 
 # Large documentation & metadata folders not needed in Docker build context
 graphify-out
+docs
 brain
 .system_generated
 .github
-*.md
-SKILL.md
+**/*.md
 scripts
-

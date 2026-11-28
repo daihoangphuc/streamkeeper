@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -10,7 +9,13 @@ from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth import get_current_user, invalidate_api_key_cache, require_role
+from apps.api.auth import (
+    ensure_writer,
+    get_current_user,
+    invalidate_api_key_cache,
+    require_role,
+)
+from apps.api.schemas import UtcDatetime
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
 from packages.db.models import RecordingSession, User, UserTarget
@@ -39,6 +44,17 @@ class UserStorageSettingsOut(BaseModel):
     system_default_chat_id: str | None
 
 
+def _build_storage_settings_out(u: User) -> UserStorageSettingsOut:
+    settings = get_settings()
+    return UserStorageSettingsOut(
+        telegram_chat_id=u.telegram_chat_id,
+        has_custom_bot_token=bool(u.telegram_bot_token and u.telegram_bot_token.strip()),
+        is_configured=bool(u.telegram_chat_id and u.telegram_chat_id.strip()),
+        bot_pool_size=len(settings.bot_tokens_pool),
+        system_default_chat_id=settings.telegram_chat_id,
+    )
+
+
 @router.get("/me", response_model=UserProfileOut)
 async def get_current_user_profile(
     request: Request,
@@ -61,24 +77,14 @@ class UserStorageUpdateIn(BaseModel):
     telegram_bot_token: str | None = None
 
 
-class TestStorageIn(BaseModel):
-    telegram_chat_id: str | None = None
-    telegram_bot_token: str | None = None
+TestStorageIn = UserStorageUpdateIn
 
 
 @router.get("/me/storage", response_model=UserStorageSettingsOut)
 async def get_storage_settings(
     user: User = Depends(get_current_user),
 ) -> UserStorageSettingsOut:
-    settings = get_settings()
-    pool_size = len(settings.bot_tokens_pool)
-    return UserStorageSettingsOut(
-        telegram_chat_id=user.telegram_chat_id,
-        has_custom_bot_token=bool(user.telegram_bot_token and user.telegram_bot_token.strip()),
-        is_configured=bool(user.telegram_chat_id and user.telegram_chat_id.strip()),
-        bot_pool_size=pool_size,
-        system_default_chat_id=settings.telegram_chat_id,
-    )
+    return _build_storage_settings_out(user)
 
 
 @router.put("/me/storage", response_model=UserStorageSettingsOut)
@@ -89,11 +95,11 @@ async def update_storage_settings(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ) -> UserStorageSettingsOut:
-    if (getattr(user, "role", None) or "").lower() == "viewer":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Read-only viewer role")
-    # get_current_user may return an immutable auth snapshot; always mutate the
-    # session-bound row so the write is actually persisted, then refresh the cache.
+    ensure_writer(user)
+    # get_current_user may return an immutable auth snapshot; mutate the session-bound row.
     db_user = await db.get(User, user.id)
+    if db_user is None:
+        raise HTTPException(status_code=404, detail="Người dùng không tồn tại.")
     db_user.telegram_chat_id = payload.telegram_chat_id.strip() if payload.telegram_chat_id else None
     if payload.telegram_bot_token is not None:
         token_clean = payload.telegram_bot_token.strip()
@@ -102,16 +108,7 @@ async def update_storage_settings(
     await db.commit()
     await db.refresh(db_user)
     invalidate_api_key_cache(user.id)
-
-    settings = get_settings()
-    pool_size = len(settings.bot_tokens_pool)
-    return UserStorageSettingsOut(
-        telegram_chat_id=db_user.telegram_chat_id,
-        has_custom_bot_token=bool(db_user.telegram_bot_token and db_user.telegram_bot_token.strip()),
-        is_configured=bool(db_user.telegram_chat_id and db_user.telegram_chat_id.strip()),
-        bot_pool_size=pool_size,
-        system_default_chat_id=settings.telegram_chat_id,
-    )
+    return _build_storage_settings_out(db_user)
 
 
 @router.post("/me/storage/test", response_model=dict[str, Any])
@@ -125,14 +122,14 @@ async def test_storage_connection(
     if not chat_id or not str(chat_id).strip():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Vui long nhap Telegram Chat/Channel ID de kiem tra.",
+            detail="Vui lòng nhập Telegram Chat/Channel ID để kiểm tra.",
         )
 
     res = await verify_channel_access(chat_id=str(chat_id).strip(), bot_token=bot_token)
     if not res.get("ok"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Kiem tra ket noi that bai: {res.get('error', 'Khong the gui tin nhan den kenh')}",
+            detail=f"Kiểm tra kết nối thất bại: {res.get('error', 'Không thể gửi tin nhắn đến kênh')}",
         )
     return res
 
@@ -142,15 +139,15 @@ async def auto_create_channel(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
-    if (getattr(user, "role", None) or "").lower() == "viewer":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Read-only viewer role")
+    ensure_writer(user)
     res = await auto_create_channel_for_user(user.email)
     if res.get("status") == "ok" and res.get("chat_id"):
         db_user = await db.get(User, user.id)
-        db_user.telegram_chat_id = res["chat_id"]
-        await db.commit()
-        await db.refresh(db_user)
-        invalidate_api_key_cache(user.id)
+        if db_user is not None:
+            db_user.telegram_chat_id = res["chat_id"]
+            await db.commit()
+            await db.refresh(db_user)
+            invalidate_api_key_cache(user.id)
 
     return res
 
@@ -171,7 +168,7 @@ class UserAdminOut(BaseModel):
     auth_subject: str | None = None
     is_linked_auth0: bool = False
     telegram_chat_id: str | None = None
-    created_at: datetime
+    created_at: UtcDatetime
     targets_count: int = 0
     recordings_count: int = 0
 
@@ -196,6 +193,44 @@ class UserUpdateIn(BaseModel):
     telegram_chat_id: str | None = None
 
 
+def _user_counts_subqueries(user_ref: Any):
+    targets_sub = (
+        select(func.count(UserTarget.target_id))
+        .where(UserTarget.user_id == user_ref)
+        .scalar_subquery()
+    )
+    recs_sub = (
+        select(func.count(RecordingSession.id))
+        .join(UserTarget, UserTarget.target_id == RecordingSession.target_id)
+        .where(UserTarget.user_id == user_ref)
+        .scalar_subquery()
+    )
+    return targets_sub, recs_sub
+
+
+def _to_user_admin_out(u: User, targets_count: int = 0, recordings_count: int = 0) -> UserAdminOut:
+    return UserAdminOut(
+        id=str(u.id),
+        email=u.email,
+        name=u.name,
+        picture=u.picture,
+        role=u.role,
+        auth_subject=u.auth_subject,
+        is_linked_auth0=bool(u.auth_subject),
+        telegram_chat_id=u.telegram_chat_id,
+        created_at=u.created_at,
+        targets_count=int(targets_count or 0),
+        recordings_count=int(recordings_count or 0),
+    )
+
+
+def _parse_user_uuid(user_id: str) -> uuid.UUID:
+    try:
+        return uuid.UUID(user_id)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Người dùng không tồn tại.")
+
+
 @router.get("", response_model=UserListResponse)
 async def list_users(
     page: int = Query(1, ge=1, description="Số trang (1-indexed)"),
@@ -218,18 +253,7 @@ async def list_users(
         count_stmt = count_stmt.where(*base_filter)
     total = (await db.execute(count_stmt)).scalar() or 0
 
-    targets_sub = (
-        select(func.count(UserTarget.target_id))
-        .where(UserTarget.user_id == User.id)
-        .scalar_subquery()
-    )
-    recs_sub = (
-        select(func.count(RecordingSession.id))
-        .join(UserTarget, UserTarget.target_id == RecordingSession.target_id)
-        .where(UserTarget.user_id == User.id)
-        .scalar_subquery()
-    )
-
+    targets_sub, recs_sub = _user_counts_subqueries(User.id)
     query = (
         select(User, targets_sub.label("targets_count"), recs_sub.label("recordings_count"))
         .order_by(User.created_at.desc())
@@ -240,24 +264,7 @@ async def list_users(
         query = query.where(*base_filter)
 
     rows = (await db.execute(query)).all()
-
-    items = [
-        UserAdminOut(
-            id=str(u.id),
-            email=u.email,
-            name=u.name,
-            picture=u.picture,
-            role=u.role,
-            auth_subject=u.auth_subject,
-            is_linked_auth0=bool(u.auth_subject),
-            telegram_chat_id=u.telegram_chat_id,
-            created_at=u.created_at,
-            targets_count=int(t_cnt or 0),
-            recordings_count=int(r_cnt or 0),
-        )
-        for u, t_cnt, r_cnt in rows
-    ]
-
+    items = [_to_user_admin_out(u, t_cnt, r_cnt) for u, t_cnt, r_cnt in rows]
     return UserListResponse(items=items, total=total, page=page, page_size=page_size)
 
 
@@ -287,7 +294,6 @@ async def create_user(
             detail="Chỉ owner mới có quyền tạo tài khoản owner.",
         )
 
-    # Kiểm tra trùng email
     existing = (
         await db.execute(select(User).where(func.lower(User.email) == clean_email))
     ).scalar_one_or_none()
@@ -309,20 +315,7 @@ async def create_user(
     await db.refresh(new_user)
 
     log.info("admin.user_created", user_id=str(new_user.id), email=new_user.email, role=new_user.role, creator=current_user.email)
-
-    return UserAdminOut(
-        id=str(new_user.id),
-        email=new_user.email,
-        name=new_user.name,
-        picture=new_user.picture,
-        role=new_user.role,
-        auth_subject=new_user.auth_subject,
-        is_linked_auth0=bool(new_user.auth_subject),
-        telegram_chat_id=new_user.telegram_chat_id,
-        created_at=new_user.created_at,
-        targets_count=0,
-        recordings_count=0,
-    )
+    return _to_user_admin_out(new_user)
 
 
 @router.get("/{user_id}", response_model=UserAdminOut)
@@ -332,46 +325,16 @@ async def get_user_detail(
     db: AsyncSession = Depends(get_session),
 ) -> UserAdminOut:
     """Xem chi tiết một người dùng."""
-    try:
-        uid = uuid.UUID(user_id)
-    except ValueError:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Người dùng không tồn tại.")
-
-    targets_sub = (
-        select(func.count(UserTarget.target_id))
-        .where(UserTarget.user_id == uid)
-        .scalar_subquery()
-    )
-    recs_sub = (
-        select(func.count(RecordingSession.id))
-        .join(UserTarget, UserTarget.target_id == RecordingSession.target_id)
-        .where(UserTarget.user_id == uid)
-        .scalar_subquery()
-    )
-
+    uid = _parse_user_uuid(user_id)
+    targets_sub, recs_sub = _user_counts_subqueries(uid)
     row = (
         await db.execute(
             select(User, targets_sub.label("targets_count"), recs_sub.label("recordings_count")).where(User.id == uid)
         )
     ).first()
-
     if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Người dùng không tồn tại.")
-
-    u, t_cnt, r_cnt = row
-    return UserAdminOut(
-        id=str(u.id),
-        email=u.email,
-        name=u.name,
-        picture=u.picture,
-        role=u.role,
-        auth_subject=u.auth_subject,
-        is_linked_auth0=bool(u.auth_subject),
-        telegram_chat_id=u.telegram_chat_id,
-        created_at=u.created_at,
-        targets_count=int(t_cnt or 0),
-        recordings_count=int(r_cnt or 0),
-    )
+    return _to_user_admin_out(row[0], row[1], row[2])
 
 
 @router.patch("/{user_id}", response_model=UserAdminOut)
@@ -382,11 +345,7 @@ async def update_user(
     db: AsyncSession = Depends(get_session),
 ) -> UserAdminOut:
     """Cập nhật thông tin/vai trò của người dùng."""
-    try:
-        uid = uuid.UUID(user_id)
-    except ValueError:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Người dùng không tồn tại.")
-
+    uid = _parse_user_uuid(user_id)
     target_user = (await db.execute(select(User).where(User.id == uid))).scalar_one_or_none()
     if not target_user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Người dùng không tồn tại.")
@@ -408,7 +367,6 @@ async def update_user(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Chỉ owner mới có quyền gán vai trò owner.",
             )
-        # Chặn tự hạ quyền nếu là admin/owner duy nhất
         if current_user.id == target_user.id and clean_role not in ("admin", "owner"):
             admin_count = (
                 await db.execute(select(func.count(User.id)).where(User.role.in_(["admin", "owner"])))
@@ -430,31 +388,9 @@ async def update_user(
     await db.refresh(target_user)
     invalidate_api_key_cache(target_user.id)
 
-    # Đếm số targets và recordings
-    targets_cnt = (
-        await db.execute(select(func.count(UserTarget.target_id)).where(UserTarget.user_id == uid))
-    ).scalar() or 0
-    recs_cnt = (
-        await db.execute(
-            select(func.count(RecordingSession.id))
-            .join(UserTarget, UserTarget.target_id == RecordingSession.target_id)
-            .where(UserTarget.user_id == uid)
-        )
-    ).scalar() or 0
-
-    return UserAdminOut(
-        id=str(target_user.id),
-        email=target_user.email,
-        name=target_user.name,
-        picture=target_user.picture,
-        role=target_user.role,
-        auth_subject=target_user.auth_subject,
-        is_linked_auth0=bool(target_user.auth_subject),
-        telegram_chat_id=target_user.telegram_chat_id,
-        created_at=target_user.created_at,
-        targets_count=targets_cnt,
-        recordings_count=recs_cnt,
-    )
+    targets_sub, recs_sub = _user_counts_subqueries(uid)
+    t_cnt, r_cnt = (await db.execute(select(targets_sub, recs_sub))).one()
+    return _to_user_admin_out(target_user, t_cnt, r_cnt)
 
 
 @router.delete("/{user_id}", response_model=dict[str, Any])
@@ -464,11 +400,7 @@ async def delete_user(
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Xóa một người dùng (không cho phép tự xóa chính mình)."""
-    try:
-        uid = uuid.UUID(user_id)
-    except ValueError:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Người dùng không tồn tại.")
-
+    uid = _parse_user_uuid(user_id)
     if current_user.id == uid:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -491,3 +423,4 @@ async def delete_user(
 
     log.info("admin.user_deleted", user_id=str(uid), email=user_email, operator=current_user.email)
     return {"ok": True, "message": f"Đã xóa người dùng {user_email} thành công."}
+

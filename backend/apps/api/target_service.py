@@ -1,0 +1,331 @@
+"""Domain/service helpers for Target lifecycle, ownership, locking, and profile enrichment."""
+from __future__ import annotations
+
+import asyncio
+import re
+from collections.abc import Awaitable, Callable
+from contextlib import asynccontextmanager
+from typing import Any
+from uuid import UUID
+
+from fastapi import HTTPException
+from sqlalchemy import and_, func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from apps.api.auth import is_admin_user
+from packages.core.i18n import t
+from packages.core.logging import get_logger
+from packages.core.timeutil import utc_now
+from packages.db.models import (
+    Platform,
+    RecordingFile,
+    RecordingSession,
+    Target,
+    User,
+    UserTarget,
+)
+
+log = get_logger("api.targets")
+
+ACTIVE_SESSION_STATES = ["pending", "claimed", "recording", "finalizing"]
+LIVE_DISPLAY_STATES = ["pending", "claimed", "recording"]
+
+_TARGET_STATE_RESET = {
+    "status": "active",
+    "consecutive_failures": 0,
+    "last_checked_at": None,
+    "last_live_at": None,
+}
+_HANDLE_FROM_URL_RE = re.compile(r"/@([A-Za-z0-9_.-]+)")
+
+_stop_locks: dict[UUID, asyncio.Lock] = {}
+_stop_waiters: dict[UUID, int] = {}
+_BG_TASKS: set[asyncio.Task[Any]] = set()
+
+
+def spawn_bg_task(coro: Awaitable[Any]) -> asyncio.Task[Any]:
+    """Schedule a background task while retaining a strong reference until completion."""
+    task = asyncio.create_task(coro)
+    _BG_TASKS.add(task)
+    task.add_done_callback(_BG_TASKS.discard)
+    return task
+
+
+@asynccontextmanager
+async def stop_lock(target_id: UUID):
+    """Per-target mutex serialized on the API event loop with refcounted cleanup."""
+    lock = _stop_locks.setdefault(target_id, asyncio.Lock())
+    _stop_waiters[target_id] = _stop_waiters.get(target_id, 0) + 1
+    try:
+        async with lock:
+            yield
+    finally:
+        remaining = _stop_waiters.get(target_id, 1) - 1
+        if remaining <= 0:
+            _stop_waiters.pop(target_id, None)
+            if not lock.locked():
+                _stop_locks.pop(target_id, None)
+        else:
+            _stop_waiters[target_id] = remaining
+
+
+def clean_metadata(target: Target) -> dict:
+    """Drop per-run scratch keys (stale room id, last error) from metadata."""
+    meta = dict(target.metadata_json or {})
+    for key in ("room_id", "last_error"):
+        meta.pop(key, None)
+    return meta
+
+
+async def live_target_ids(session: AsyncSession) -> set[UUID]:
+    """Return target IDs marked live in DB or holding an active capture session."""
+    session_target_ids = (
+        await session.execute(
+            select(RecordingSession.target_id).where(
+                RecordingSession.status.in_(LIVE_DISPLAY_STATES)
+            )
+        )
+    ).scalars().all()
+    db_live_ids = (
+        await session.execute(
+            select(Target.id).where(Target.is_live.is_(True))
+        )
+    ).scalars().all()
+    return set(session_target_ids) | set(db_live_ids)
+
+
+async def is_target_live(session: AsyncSession, target: Target) -> bool:
+    """Single-target live check without fetching every live target in the DB."""
+    if bool(getattr(target, "is_live", False)):
+        return True
+    active = (
+        await session.execute(
+            select(RecordingSession.id)
+            .where(
+                RecordingSession.target_id == target.id,
+                RecordingSession.status.in_(LIVE_DISPLAY_STATES),
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    return active is not None
+
+
+async def get_platform(session: AsyncSession, code: str, lang: str) -> Platform:
+    platform = (
+        await session.execute(select(Platform).where(Platform.code == code))
+    ).scalar_one_or_none()
+    if platform is None or not platform.is_enabled:
+        raise HTTPException(status_code=404, detail=t("error.platform_not_found", lang, platform=code))
+    return platform
+
+
+async def owned_target(
+    session: AsyncSession, user: User, target_id: UUID, lang: str
+) -> tuple[Target, UserTarget | None]:
+    if is_admin_user(user):
+        stmt = (
+            select(Target, UserTarget)
+            .outerjoin(
+                UserTarget,
+                and_(UserTarget.target_id == Target.id, UserTarget.user_id == user.id),
+            )
+            .where(Target.id == target_id)
+        )
+    else:
+        stmt = (
+            select(Target, UserTarget)
+            .join(UserTarget, UserTarget.target_id == Target.id)
+            .where(Target.id == target_id, UserTarget.user_id == user.id)
+        )
+    row = (await session.execute(stmt)).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail=t("error.target_not_found", lang))
+    return row[0], row[1]
+
+
+async def request_stop(session: AsyncSession, target_id: UUID) -> list[UUID]:
+    """Signal cooperative stop for active sessions or release stuck finalizing sessions."""
+    active_ids = (
+        await session.execute(
+            select(RecordingSession.id).where(
+                RecordingSession.target_id == target_id,
+                RecordingSession.status.in_(ACTIVE_SESSION_STATES),
+            )
+        )
+    ).scalars().all()
+    if active_ids:
+        now = utc_now()
+        await session.execute(
+            update(RecordingSession)
+            .where(
+                RecordingSession.id.in_(active_ids),
+                RecordingSession.status == "finalizing",
+            )
+            .values(
+                status="failed",
+                phase="failed",
+                error_message="stopped by user while finalizing",
+                ended_at=now,
+            )
+        )
+        await session.execute(
+            update(RecordingSession)
+            .where(
+                RecordingSession.id.in_(active_ids),
+                RecordingSession.status != "finalizing",
+                RecordingSession.stop_requested.is_(False),
+            )
+            .values(stop_requested=True)
+        )
+    return list(active_ids)
+
+
+async def revive_target(session: AsyncSession, target: Target) -> None:
+    """Reset an existing/archived target row back into a clean active state."""
+    for field, value in _TARGET_STATE_RESET.items():
+        setattr(target, field, value)
+    target.metadata_json = clean_metadata(target)
+
+
+async def detach_target(session: AsyncSession, target: Target) -> tuple[bool, bool]:
+    """Delete or archive a target row when no user watches it any more."""
+    remaining = (
+        await session.execute(
+            select(func.count())
+            .select_from(UserTarget)
+            .where(UserTarget.target_id == target.id)
+        )
+    ).scalar_one()
+    if remaining:
+        return False, False
+
+    session_count = (
+        await session.execute(
+            select(func.count())
+            .select_from(RecordingSession)
+            .where(RecordingSession.target_id == target.id)
+        )
+    ).scalar_one()
+    if not session_count:
+        await session.delete(target)
+        return True, False
+
+    target.status = "archived"
+    target.consecutive_failures = 0
+    target.last_checked_at = None
+    target.last_live_at = None
+    target.external_user_id = None
+    target.metadata_json = clean_metadata(target)
+    return False, True
+
+
+async def purge_recordings(session: AsyncSession, target_id: UUID) -> list[str]:
+    """Queue all non-deleted recordings of `target_id` for async deletion."""
+    ids = (
+        await session.execute(
+            select(RecordingFile.id)
+            .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+            .where(
+                RecordingSession.target_id == target_id,
+                RecordingFile.state != "deleted",
+            )
+        )
+    ).scalars().all()
+    if not ids:
+        return []
+    await session.execute(
+        update(RecordingFile)
+        .where(RecordingFile.id.in_(ids))
+        .values(state="deleting", delete_progress_done=0, delete_error=None)
+    )
+    return [str(i) for i in ids]
+
+
+async def enrich_profile(session: AsyncSession, target: Target, platform_row: Platform) -> bool:
+    """Best-effort fetch of avatar_url and display_name from the platform adapter."""
+    try:
+        from apps.api.routers.discovery import get_adapter
+
+        adapter = await get_adapter(session, platform_row)
+        if adapter is None:
+            return False
+
+        match = None
+        get_prof = getattr(adapter, "get_profile", None)
+        if callable(get_prof):
+            try:
+                match = await asyncio.wait_for(get_prof(target.external_username), timeout=4.0)
+            except Exception:
+                match = None
+
+        if match is None or not match.avatar_url:
+            try:
+                suggestions = await asyncio.wait_for(
+                    adapter.search_profiles(target.external_username, 8), timeout=6.0
+                )
+                wanted = target.external_username.lower()
+                found = next(
+                    (s for s in suggestions if (s.username or "").lower() == wanted),
+                    None,
+                )
+                if found is not None:
+                    if match is None:
+                        match = found
+                    else:
+                        if not match.avatar_url and found.avatar_url:
+                            match.avatar_url = found.avatar_url
+                        if not match.display_name and found.display_name:
+                            match.display_name = found.display_name
+            except Exception:
+                pass
+
+        if match is None:
+            return False
+        changed = False
+        if match.avatar_url and match.avatar_url != target.avatar_url:
+            target.avatar_url = match.avatar_url
+            changed = True
+        if match.display_name and match.display_name != target.display_name:
+            target.display_name = match.display_name
+            changed = True
+        return changed
+    except Exception as exc:  # noqa: BLE001
+        log.info(
+            "target.profile_enrich_failed",
+            username=target.external_username,
+            err=str(exc),
+        )
+        return False
+
+
+def normalize_username(raw: str) -> str:
+    """Normalize handle from `@user`, `user`, or profile URL."""
+    val = (raw or "").strip()
+    if not val:
+        return ""
+    match = _HANDLE_FROM_URL_RE.search(val)
+    if match:
+        val = match.group(1)
+    return val.lstrip("@").strip()
+
+
+async def enrich_missing_targets_bg(
+    target_ids: list[UUID],
+    enrich_fn: Callable[[AsyncSession, Target, Platform], Awaitable[bool]] = enrich_profile,
+) -> None:
+    """Background task to backfill avatar and display_name for targets missing avatars."""
+    from packages.db.session import session_scope
+
+    try:
+        async with session_scope() as session:
+            for idx, tid in enumerate(target_ids):
+                if idx > 0:
+                    await asyncio.sleep(0.25)
+                target = await session.get(Target, tid)
+                if target and not target.avatar_url:
+                    platform_row = await session.get(Platform, target.platform_id)
+                    if platform_row and await enrich_fn(session, target, platform_row):
+                        await session.commit()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("targets.bg_enrich_failed", err=str(exc))

@@ -224,27 +224,6 @@ async def _fail_session(session_id, message: str) -> None:
         )
 
 
-async def _heartbeat_loop(session_id, interval: int) -> None:
-    while True:
-        await asyncio.sleep(interval)
-        # Try/except giup task heartbeat song sot mot loi DB tam thoi
-        # (vi du SQLite busy): neu de exception nen task thi heartbeat
-        # tu chet lang le va session chi con nuoc doi cuoi la heartbeat
-        # cu cung -- van duoc orphan sweeper bao ve qua running set, nhung
-        # moi lan sau do deu phai dua vao co che do thay vi cap nhat truc tiep.
-        try:
-            async with session_scope() as session:
-                await session.execute(
-                    update(RecordingSession)
-                    .where(RecordingSession.id == session_id)
-                    .values(heartbeat_at=_now())
-                )
-        except Exception as exc:  # noqa: BLE001
-            log.warning(
-                "session.heartbeat_failed", session_id=str(session_id), err=str(exc)
-            )
-
-
 async def _heartbeat_watcher(running: dict, interval: float) -> None:
     """Batch heartbeat: 1 UPDATE duy nhat cho tat ca phien dang chay."""
     sleep_for = max(0.01, float(interval))
@@ -534,6 +513,7 @@ async def run_session(registry, settings, session_id) -> None:
         # that lets the next iteration fall back to fhd:flv instead of retrying
         # the same dead URL until the broadcast ends.
         failed_rendition_urls: set[str] = set()
+        live_check_errors = 0
         try:
             while True:
                 if await stop_check():
@@ -544,8 +524,13 @@ async def run_session(registry, settings, session_id) -> None:
                     renditions = await asyncio.wait_for(
                         adapter.get_stream_renditions(resolved), timeout=45
                     )
-                except TimeoutError:
-                    log.error("renditions.fetch_timeout", room_id=resolved.room_id)
+                except (TimeoutError, AdapterError, TargetNotFoundError) as exc:
+                    log.warning(
+                        "renditions.fetch_failed",
+                        room_id=resolved.room_id,
+                        error_type=type(exc).__name__,
+                        err=str(exc),
+                    )
                     break
                 log.info(
                     "renditions.ok", room_id=resolved.room_id, count=len(renditions)
@@ -623,9 +608,23 @@ async def run_session(registry, settings, session_id) -> None:
                         reason="no bytes flowing (ffprobe)",
                     )
                 if rendition is None:
-                    status = await adapter.check_live(resolved)
-                    if not status.is_live:
+                    try:
+                        status = await adapter.check_live(resolved)
+                        if not status.is_live:
+                            break
+                        live_check_errors = 0
+                    except TargetNotFoundError:
                         break
+                    except AdapterError as exc:
+                        live_check_errors += 1
+                        log.warning(
+                            "recorder.check_live_error",
+                            room_id=resolved.room_id,
+                            attempt=live_check_errors,
+                            err=str(exc),
+                        )
+                        if live_check_errors >= 3:
+                            break
                     await asyncio.sleep(2)
                     continue
                 # Ghi lai chat luong THUC SU dang ghi vao cot recording_sessions

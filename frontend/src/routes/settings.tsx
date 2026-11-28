@@ -116,7 +116,7 @@ function AdminAccountPanel() {
             Email Quản trị
           </div>
           <div className="mt-1 font-mono text-sm font-semibold text-foreground truncate">
-            {isLoading ? "Đang tải…" : email || "nguyendaihoangphuc24@gmail.com"}
+            {isLoading ? "Đang tải…" : email || "—"}
           </div>
         </div>
 

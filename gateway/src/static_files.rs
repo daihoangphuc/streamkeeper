@@ -42,6 +42,13 @@ pub enum ByteRange {
     Unsatisfiable,
 }
 
+fn parse_ascii_u64(raw: &str) -> Option<u64> {
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    raw.parse::<u64>().ok()
+}
+
 /// Parse single byte-range header (`bytes=start-end`, `bytes=start-`, `bytes=-suffix`).
 pub fn parse_byte_range(header: &str, total_len: u64) -> Option<ByteRange> {
     let trimmed = header.trim();
@@ -60,21 +67,21 @@ pub fn parse_byte_range(header: &str, total_len: u64) -> Option<ByteRange> {
     }
     if start_s.is_empty() {
         // Suffix range: bytes=-N
-        let suffix: u64 = end_s.parse().ok()?;
+        let suffix = parse_ascii_u64(end_s)?;
         if suffix == 0 {
             return Some(ByteRange::Unsatisfiable);
         }
         let start = total_len.saturating_sub(suffix);
         return Some(ByteRange::Range(start, total_len - 1));
     }
-    let start: u64 = start_s.parse().ok()?;
+    let start = parse_ascii_u64(start_s)?;
     if start >= total_len {
         return Some(ByteRange::Unsatisfiable);
     }
     let end = if end_s.is_empty() {
         total_len - 1
     } else {
-        let parsed_end: u64 = end_s.parse().ok()?;
+        let parsed_end = parse_ascii_u64(end_s)?;
         if parsed_end < start {
             return None;
         }
@@ -91,34 +98,60 @@ pub fn accepted_encodings_ordered(accept_encoding: Option<&str>) -> Vec<Encoding
     let mut supports_br = false;
     let mut supports_zstd = false;
     let mut supports_gzip = false;
+    let mut disabled_br = false;
+    let mut disabled_zstd = false;
+    let mut disabled_gzip = false;
+    let mut wildcard_allowed = false;
 
     for token in raw.split(',') {
         let mut parts = token.trim().split(';');
-        let name = parts.next().unwrap_or("").trim().to_ascii_lowercase();
+        let name = parts.next().unwrap_or("").trim();
         let mut q_zero = false;
         for param in parts {
-            let p = param.trim().to_ascii_lowercase();
-            if let Some(qval) = p.strip_prefix("q=") {
-                if let Ok(q) = qval.trim().parse::<f32>() {
+            let p = param.trim();
+            if p.len() >= 2 && p[..2].eq_ignore_ascii_case("q=") {
+                if let Ok(q) = p[2..].trim().parse::<f32>() {
                     if q <= 0.0 {
                         q_zero = true;
                     }
                 }
             }
         }
-        if q_zero {
-            continue;
-        }
-        match name.as_str() {
-            "br" => supports_br = true,
-            "zstd" => supports_zstd = true,
-            "gzip" => supports_gzip = true,
-            "*" => {
+        if name.eq_ignore_ascii_case("br") {
+            if q_zero {
+                disabled_br = true;
+                supports_br = false;
+            } else {
                 supports_br = true;
+            }
+        } else if name.eq_ignore_ascii_case("zstd") {
+            if q_zero {
+                disabled_zstd = true;
+                supports_zstd = false;
+            } else {
                 supports_zstd = true;
+            }
+        } else if name.eq_ignore_ascii_case("gzip") {
+            if q_zero {
+                disabled_gzip = true;
+                supports_gzip = false;
+            } else {
                 supports_gzip = true;
             }
-            _ => {}
+        } else if name == "*" {
+            wildcard_allowed = !q_zero;
+        }
+    }
+
+    if wildcard_allowed {
+        if !disabled_br {
+            supports_br = true;
+        }
+        if !disabled_zstd {
+            supports_zstd = true;
+        }
+        if !disabled_gzip {
+            supports_gzip = true;
         }
     }
 
@@ -136,33 +169,46 @@ pub fn accepted_encodings_ordered(accept_encoding: Option<&str>) -> Vec<Encoding
 }
 
 pub fn mime_for_path(path: &Path) -> &'static str {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|s| s.to_ascii_lowercase())
-        .unwrap_or_default();
-    match ext.as_str() {
-        "html" => "text/html; charset=utf-8",
-        "js" | "mjs" => "application/javascript; charset=utf-8",
-        "css" => "text/css; charset=utf-8",
-        "svg" => "image/svg+xml",
-        "json" => "application/json; charset=utf-8",
-        "woff2" => "font/woff2",
-        "ico" => "image/x-icon",
-        "txt" | "xml" => "text/plain; charset=utf-8",
-        "vtt" => "text/vtt; charset=utf-8",
-        "webp" => "image/webp",
-        "jpg" | "jpeg" => "image/jpeg",
-        "png" => "image/png",
-        "ts" => "video/mp2t",
-        "mp4" => "video/mp4",
-        "m3u8" => "application/vnd.apple.mpegurl",
-        _ => "application/octet-stream",
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return "application/octet-stream";
+    };
+    if ext.eq_ignore_ascii_case("html") {
+        "text/html; charset=utf-8"
+    } else if ext.eq_ignore_ascii_case("js") || ext.eq_ignore_ascii_case("mjs") {
+        "application/javascript; charset=utf-8"
+    } else if ext.eq_ignore_ascii_case("css") {
+        "text/css; charset=utf-8"
+    } else if ext.eq_ignore_ascii_case("svg") {
+        "image/svg+xml"
+    } else if ext.eq_ignore_ascii_case("json") {
+        "application/json; charset=utf-8"
+    } else if ext.eq_ignore_ascii_case("woff2") {
+        "font/woff2"
+    } else if ext.eq_ignore_ascii_case("ico") {
+        "image/x-icon"
+    } else if ext.eq_ignore_ascii_case("txt") || ext.eq_ignore_ascii_case("xml") {
+        "text/plain; charset=utf-8"
+    } else if ext.eq_ignore_ascii_case("vtt") {
+        "text/vtt; charset=utf-8"
+    } else if ext.eq_ignore_ascii_case("webp") {
+        "image/webp"
+    } else if ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg") {
+        "image/jpeg"
+    } else if ext.eq_ignore_ascii_case("png") {
+        "image/png"
+    } else if ext.eq_ignore_ascii_case("ts") {
+        "video/mp2t"
+    } else if ext.eq_ignore_ascii_case("mp4") {
+        "video/mp4"
+    } else if ext.eq_ignore_ascii_case("m3u8") {
+        "application/vnd.apple.mpegurl"
+    } else {
+        "application/octet-stream"
     }
 }
 
-pub fn resolve_under_root(root: &Path, url_path: &str) -> Option<PathBuf> {
-    let parts = safe_key_parts(url_path)?;
+pub fn resolve_under_root(root: &Path, key_or_path: &str) -> Option<PathBuf> {
+    let parts = safe_key_parts(key_or_path)?;
     let mut pb = root.to_path_buf();
     for part in parts {
         pb.push(part);
@@ -170,16 +216,7 @@ pub fn resolve_under_root(root: &Path, url_path: &str) -> Option<PathBuf> {
     Some(pb)
 }
 
-pub fn resolve_key_under_root(root: &Path, clean_key: &str) -> Option<PathBuf> {
-    let parts = safe_key_parts(clean_key)?;
-    let mut pb = root.to_path_buf();
-    for part in parts {
-        pb.push(part);
-    }
-    Some(pb)
-}
-
-pub fn apply_security_headers(header: &mut ResponseHeader) -> Result<()> {
+pub fn apply_security_headers(header: &mut ResponseHeader, strict_csp: bool) -> Result<()> {
     header.remove_header("server");
     header.insert_header("X-Content-Type-Options", "nosniff")?;
     header.insert_header("X-Frame-Options", "DENY")?;
@@ -189,10 +226,12 @@ pub fn apply_security_headers(header: &mut ResponseHeader) -> Result<()> {
         "geolocation=(), camera=(), microphone=(), payment=()",
     )?;
     header.insert_header("X-Permitted-Cross-Domain-Policies", "none")?;
-    header.insert_header(
-        "Content-Security-Policy",
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' https://*.auth0.com; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
-    )?;
+    if strict_csp {
+        header.insert_header(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' https://*.auth0.com; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+        )?;
+    }
     header.insert_header("Strict-Transport-Security", "max-age=31536000")?;
     Ok(())
 }
@@ -206,7 +245,7 @@ pub async fn send_json_error(
     let escaped = detail.replace('\\', "\\\\").replace('"', "\\\"");
     let body = Bytes::from(format!("{{\"detail\":\"{escaped}\"}}"));
     let mut header = ResponseHeader::build(status, None)?;
-    apply_security_headers(&mut header)?;
+    apply_security_headers(&mut header, true)?;
     header.insert_header("Content-Type", "application/json")?;
     header.insert_header("Content-Length", body.len().to_string())?;
     for (k, v) in extra_headers {
@@ -220,25 +259,39 @@ pub async fn send_json_error(
 }
 
 pub fn media_cache_control(path: &Path) -> &'static str {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|s| s.to_ascii_lowercase())
-        .unwrap_or_default();
-    match ext.as_str() {
-        "mp4" => "public, max-age=3600, stale-while-revalidate=86400",
-        "ts" | "webp" | "jpg" | "jpeg" | "png" => {
-            "public, max-age=604800, stale-while-revalidate=86400, immutable"
-        }
-        _ => "public, max-age=3600",
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return "public, max-age=3600";
+    };
+    if ext.eq_ignore_ascii_case("mp4") {
+        "public, max-age=3600, stale-while-revalidate=86400"
+    } else if ext.eq_ignore_ascii_case("ts")
+        || ext.eq_ignore_ascii_case("webp")
+        || ext.eq_ignore_ascii_case("jpg")
+        || ext.eq_ignore_ascii_case("jpeg")
+        || ext.eq_ignore_ascii_case("png")
+    {
+        "public, max-age=604800, stale-while-revalidate=86400, immutable"
+    } else {
+        "public, max-age=3600"
     }
 }
 
 pub struct StaticServeOpts<'a> {
     pub cache_control: &'a str,
     pub allow_precompressed: bool,
-    pub add_vary_accept_encoding: bool,
     pub media_source_header: Option<&'a str>,
+}
+
+fn etag_matches(if_none_match: &str, etag: &str) -> bool {
+    let trimmed = if_none_match.trim();
+    if trimmed == "*" {
+        return true;
+    }
+    trimmed.split(',').any(|item| {
+        let candidate = item.trim();
+        let stripped = candidate.strip_prefix("W/").unwrap_or(candidate);
+        stripped == etag
+    })
 }
 
 /// Serve a local file cleanly (GET/HEAD, precompressed .br/.zst/.gz, ETag 304, Range 206).
@@ -248,26 +301,6 @@ pub async fn serve_file(
     disk_path: &Path,
     opts: StaticServeOpts<'_>,
 ) -> Result<bool> {
-    let is_head = session.req_header().method == http::Method::HEAD;
-    let range_hdr = session
-        .req_header()
-        .headers
-        .get(http::header::RANGE)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_string);
-    let accept_enc = session
-        .req_header()
-        .headers
-        .get(http::header::ACCEPT_ENCODING)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_string);
-    let if_none_match = session
-        .req_header()
-        .headers
-        .get(http::header::IF_NONE_MATCH)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_string);
-
     let Ok(base_meta) = fs::metadata(disk_path).await else {
         return Ok(false);
     };
@@ -275,12 +308,30 @@ pub async fn serve_file(
         return Ok(false);
     }
 
+    let is_head = session.req_header().method == http::Method::HEAD;
+    let range_hdr = session
+        .req_header()
+        .headers
+        .get(http::header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let accept_enc = if opts.allow_precompressed && range_hdr.is_none() {
+        session
+            .req_header()
+            .headers
+            .get(http::header::ACCEPT_ENCODING)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    } else {
+        None
+    };
+
     let mut chosen_path = disk_path.to_path_buf();
     let mut chosen_meta = base_meta;
     let mut content_encoding: Option<&'static str> = None;
 
-    if opts.allow_precompressed && range_hdr.is_none() {
-        for enc in accepted_encodings_ordered(accept_enc.as_deref()) {
+    if let Some(ref enc_hdr) = accept_enc {
+        for enc in accepted_encodings_ordered(Some(enc_hdr)) {
             let mut candidate = disk_path.as_os_str().to_os_string();
             candidate.push(enc.ext());
             let candidate_path = PathBuf::from(candidate);
@@ -304,20 +355,25 @@ pub async fn serve_file(
         .unwrap_or(0);
     let etag = format!("\"{mtime_secs:x}-{total_len:x}\"");
 
-    if let Some(ref inm) = if_none_match {
-        if inm.trim() == etag || inm.trim() == "*" {
-            let mut header = ResponseHeader::build(StatusCode::NOT_MODIFIED, None)?;
-            apply_security_headers(&mut header)?;
-            header.insert_header("ETag", etag)?;
-            header.insert_header("Cache-Control", opts.cache_control)?;
-            if opts.add_vary_accept_encoding || opts.allow_precompressed {
-                header.insert_header("Vary", "Accept-Encoding")?;
-            }
-            session
-                .write_response_header(Box::new(header), true)
-                .await?;
-            return Ok(true);
+    let inm_matched = session
+        .req_header()
+        .headers
+        .get(http::header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|inm| etag_matches(inm, &etag));
+
+    if inm_matched {
+        let mut header = ResponseHeader::build(StatusCode::NOT_MODIFIED, None)?;
+        apply_security_headers(&mut header, true)?;
+        header.insert_header("ETag", etag)?;
+        header.insert_header("Cache-Control", opts.cache_control)?;
+        if opts.allow_precompressed {
+            header.insert_header("Vary", "Accept-Encoding")?;
         }
+        session
+            .write_response_header(Box::new(header), true)
+            .await?;
+        return Ok(true);
     }
 
     let mime = mime_for_path(disk_path);
@@ -326,7 +382,7 @@ pub async fn serve_file(
         match parse_byte_range(rh, total_len) {
             Some(ByteRange::Unsatisfiable) => {
                 let mut header = ResponseHeader::build(StatusCode::RANGE_NOT_SATISFIABLE, None)?;
-                apply_security_headers(&mut header)?;
+                apply_security_headers(&mut header, true)?;
                 header.insert_header("Content-Range", format!("bytes */{total_len}"))?;
                 header.insert_header("Content-Length", "0")?;
                 session
@@ -335,24 +391,16 @@ pub async fn serve_file(
                 return Ok(true);
             }
             Some(ByteRange::Range(s, e)) => (StatusCode::PARTIAL_CONTENT, s, e),
-            None => (
-                StatusCode::OK,
-                0,
-                total_len.saturating_sub(1),
-            ),
+            None => (StatusCode::OK, 0, total_len.saturating_sub(1)),
         }
     } else {
         (StatusCode::OK, 0, total_len.saturating_sub(1))
     };
 
-    let content_len = if total_len == 0 {
-        0
-    } else {
-        end - start + 1
-    };
+    let content_len = if total_len == 0 { 0 } else { end - start + 1 };
 
     let mut header = ResponseHeader::build(status, None)?;
-    apply_security_headers(&mut header)?;
+    apply_security_headers(&mut header, true)?;
     header.insert_header("Content-Type", mime)?;
     header.insert_header("Content-Length", content_len.to_string())?;
     header.insert_header("Accept-Ranges", "bytes")?;
@@ -364,7 +412,7 @@ pub async fn serve_file(
     if let Some(enc) = content_encoding {
         header.insert_header("Content-Encoding", enc)?;
     }
-    if opts.add_vary_accept_encoding || opts.allow_precompressed {
+    if opts.allow_precompressed {
         header.insert_header("Vary", "Accept-Encoding")?;
     }
     if status == StatusCode::PARTIAL_CONTENT {
@@ -397,7 +445,7 @@ pub async fn serve_file(
     let mut remaining = content_len;
     let mut buf = vec![0u8; STREAM_CHUNK_SIZE];
     while remaining > 0 {
-        let to_read = (remaining as usize).min(STREAM_CHUNK_SIZE);
+        let to_read = remaining.min(STREAM_CHUNK_SIZE as u64) as usize;
         let n = file
             .read(&mut buf[..to_read])
             .await
@@ -435,16 +483,47 @@ mod tests {
             accepted_encodings_ordered(Some("br;q=0, gzip")),
             vec![Encoding::Gzip]
         );
+        assert_eq!(
+            accepted_encodings_ordered(Some("*, br;q=0")),
+            vec![Encoding::Zstd, Encoding::Gzip]
+        );
         assert!(accepted_encodings_ordered(None).is_empty());
     }
 
     #[test]
     fn test_byte_range_parsing() {
-        assert_eq!(parse_byte_range("bytes=0-99", 1000), Some(ByteRange::Range(0, 99)));
-        assert_eq!(parse_byte_range("bytes=500-", 1000), Some(ByteRange::Range(500, 999)));
-        assert_eq!(parse_byte_range("bytes=-50", 1000), Some(ByteRange::Range(950, 999)));
-        assert_eq!(parse_byte_range("bytes=1000-1005", 1000), Some(ByteRange::Unsatisfiable));
-        assert_eq!(parse_byte_range("bytes=0-5", 0), Some(ByteRange::Unsatisfiable));
+        assert_eq!(
+            parse_byte_range("bytes=0-99", 1000),
+            Some(ByteRange::Range(0, 99))
+        );
+        assert_eq!(
+            parse_byte_range("bytes=500-", 1000),
+            Some(ByteRange::Range(500, 999))
+        );
+        assert_eq!(
+            parse_byte_range("bytes=-50", 1000),
+            Some(ByteRange::Range(950, 999))
+        );
+        assert_eq!(
+            parse_byte_range("bytes=1000-1005", 1000),
+            Some(ByteRange::Unsatisfiable)
+        );
+        assert_eq!(
+            parse_byte_range("bytes=0-5", 0),
+            Some(ByteRange::Unsatisfiable)
+        );
         assert_eq!(parse_byte_range("bytes=50-10", 1000), None);
+        assert_eq!(parse_byte_range("bytes=+0-99", 1000), None);
+        assert_eq!(parse_byte_range("bytes=-+50", 1000), None);
+    }
+
+    #[test]
+    fn test_weak_and_list_etag_matching() {
+        let etag = "\"65a0-100\"";
+        assert!(etag_matches("\"65a0-100\"", etag));
+        assert!(etag_matches("W/\"65a0-100\"", etag));
+        assert!(etag_matches("\"other\", W/\"65a0-100\"", etag));
+        assert!(etag_matches("*", etag));
+        assert!(!etag_matches("\"other\"", etag));
     }
 }

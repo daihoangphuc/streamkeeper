@@ -89,13 +89,14 @@ function RootContent() {
   const auth0Configured = auth0.isConfigured;
   const isAuth0Loading = auth0.isLoading;
   const isAuth0Authenticated = auth0.isAuthenticated;
+  const { getAccessTokenSilently, getIdTokenClaims, user: auth0User } = auth0;
 
   const [tokenHydrated, setTokenHydrated] = useState(!auth0Configured || hasAnyAuthCredential());
   const isLoginRoute = pathname === "/login";
   // Single-user API key counts as a valid session even when Auth0 is dormant.
   const hasAuth = isAuth0Authenticated || hasAnyAuthCredential();
 
-  // Hydrate Auth0 access token into memory before queries fire
+  // Hydrate Auth0 access token once per session state change (never on every route change)
   useEffect(() => {
     if (!auth0Configured || !isAuth0Authenticated) {
       if (!isAuth0Authenticated) setTokenHydrated(!auth0Configured || hasAnyAuthCredential());
@@ -105,18 +106,18 @@ function RootContent() {
     let active = true;
     const config = getAuth0Config();
     Promise.all([
-      auth0.getAccessTokenSilently({
+      getAccessTokenSilently({
         authorizationParams: config?.audience
           ? { audience: config.audience, scope: "openid profile email offline_access" }
           : { scope: "openid profile email offline_access" },
       }),
-      auth0.getIdTokenClaims?.().catch(() => undefined),
+      getIdTokenClaims?.().catch(() => undefined),
     ])
       .then(([token, idClaims]) => {
         if (active && token) {
           const rawIdToken = (idClaims as Record<string, unknown> | undefined)?.__raw as
             string | undefined;
-          const userEmail = (auth0.user?.email ||
+          const userEmail = (auth0User?.email ||
             (idClaims as Record<string, unknown> | undefined)?.email) as string | undefined;
           setExplicitAuth0Token(token, rawIdToken, userEmail);
           setTokenHydrated(true);
@@ -125,14 +126,13 @@ function RootContent() {
       .catch((err) => {
         console.warn("Auth0 token fetch error:", err);
         if (active) {
-          // Do not wipe a stored API key when Auth0 silent refresh fails.
           if (!hasApiKeyCredential()) setExplicitAuth0Token(null);
-          // If silent token fetch fails, session needs re-login
-          if (!isLoginRoute) {
+          const currentPath = typeof window !== "undefined" ? window.location.pathname : "/";
+          if (currentPath !== "/login") {
             void navigate({
               to: "/login",
               replace: true,
-              search: { redirect: pathname } as never,
+              search: { redirect: currentPath } as never,
             });
           }
         }
@@ -141,7 +141,14 @@ function RootContent() {
     return () => {
       active = false;
     };
-  }, [auth0Configured, isAuth0Authenticated, auth0, isLoginRoute, pathname, navigate]);
+  }, [
+    auth0Configured,
+    isAuth0Authenticated,
+    getAccessTokenSilently,
+    getIdTokenClaims,
+    auth0User?.email,
+    navigate,
+  ]);
 
   useEffect(() => {
     if (isLoginRoute || isAuth0Loading) return;
@@ -154,43 +161,30 @@ function RootContent() {
     }
   }, [hasAuth, isLoginRoute, isAuth0Loading, pathname, navigate]);
 
-  if (isLoginRoute) {
-    return (
-      <QueryClientProvider client={queryClient}>
-        <Outlet />
-        <Toaster position="bottom-right" closeButton richColors />
-      </QueryClientProvider>
-    );
-  }
-
-  if (isAuth0Loading || (isAuth0Authenticated && !tokenHydrated)) {
-    return (
-      <div className="min-app-frame grid place-items-center bg-background">
-        <div className="font-mono text-[11px] uppercase tracking-[0.3em] text-muted-foreground animate-pulse">
-          authorizing session…
-        </div>
-      </div>
-    );
-  }
-
-  if (!hasAuth) {
-    return (
-      <div className="min-app-frame grid place-items-center bg-background">
-        <div className="font-mono text-[11px] uppercase tracking-[0.3em] text-muted-foreground">
-          checking session…
-        </div>
-      </div>
-    );
-  }
-
   return (
     <QueryClientProvider client={queryClient}>
-      <div className="app-frame flex w-full overflow-hidden">
-        <AppSidebar />
-        <main className="flex min-w-0 flex-1 flex-col overflow-y-auto">
-          <Outlet />
-        </main>
-      </div>
+      {isLoginRoute ? (
+        <Outlet />
+      ) : isAuth0Loading || (isAuth0Authenticated && !tokenHydrated) ? (
+        <div className="min-app-frame grid place-items-center bg-background">
+          <div className="font-mono text-[11px] uppercase tracking-[0.3em] text-muted-foreground animate-pulse">
+            authorizing session…
+          </div>
+        </div>
+      ) : !hasAuth ? (
+        <div className="min-app-frame grid place-items-center bg-background">
+          <div className="font-mono text-[11px] uppercase tracking-[0.3em] text-muted-foreground">
+            checking session…
+          </div>
+        </div>
+      ) : (
+        <div className="app-frame flex w-full overflow-hidden">
+          <AppSidebar />
+          <main className="flex min-w-0 flex-1 flex-col overflow-y-auto">
+            <Outlet />
+          </main>
+        </div>
+      )}
       <Toaster position="bottom-right" closeButton richColors />
     </QueryClientProvider>
   );

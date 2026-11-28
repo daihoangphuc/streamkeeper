@@ -10,9 +10,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from apps.api.auth import require_role
-from apps.postprocess_worker.notify import _is_safe_url
 from packages.core.captcha_solver import get_captcha_solver
 from packages.core.logging import get_logger
+from packages.core.net import is_safe_url
 from packages.core.proxy_manager import get_proxy_pool
 from packages.db.models import User
 
@@ -120,7 +120,7 @@ async def test_all_proxies(
     _user: User = Depends(require_role(["admin", "owner"])),
 ) -> ProxyTestResponse:
     """Asynchronously tests connectivity and measures ping latency for all proxies in the pool."""
-    if not await asyncio.to_thread(_is_safe_url, test_url):
+    if not await asyncio.to_thread(is_safe_url, test_url):
         raise HTTPException(status_code=422, detail="Unsafe or unresolvable test_url")
     pool = get_proxy_pool()
     results = await pool.test_all_proxies(test_url=test_url)

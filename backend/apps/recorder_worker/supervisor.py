@@ -312,6 +312,18 @@ async def salvage_tmp_segments(out_dir: str) -> int:
     return rescued
 
 
+async def _kill_and_reap(proc: asyncio.subprocess.Process | None) -> None:
+    if proc is not None and proc.returncode is None:
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+        try:
+            await proc.wait()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 async def _probe_duration(path: str, timeout: float = 10.0) -> float:
     cmd = [
         "ffprobe", "-v", "error",
@@ -325,19 +337,14 @@ async def _probe_duration(path: str, timeout: float = 10.0) -> float:
             *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
         )
         out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except asyncio.CancelledError:
+        await _kill_and_reap(proc)
+        raise
     except (asyncio.TimeoutError, FileNotFoundError, OSError):
         # Khong kill thi tien trinh ffprobe bi treo van song va ngam CPU den
         # khi no tu ket thuc -- moi lan salvage goi ham nay mot lan cho moi
         # segment .tmp, nen mot o dia cham co de lai hang loat ffprobe mo coi.
-        if proc is not None and proc.returncode is None:
-            try:
-                proc.kill()
-            except ProcessLookupError:
-                pass
-            try:
-                await proc.wait()
-            except Exception:  # noqa: BLE001
-                pass
+        await _kill_and_reap(proc)
         return 0.0
     try:
         return float(out.decode().strip())
@@ -551,19 +558,14 @@ async def verify_stream_flowing(
                 env=_proxy_env(proxy),
             )
             out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except asyncio.CancelledError:
+        await _kill_and_reap(proc)
+        raise
     except asyncio.TimeoutError:
         # Kill thay vi bo ffprobe chay tiep: -rw_timeout chi ap dung cho I/O
         # da mo, khong chan truong hop DNS/treo connect, nen tien trinh co
         # the song lau hon cua so verify va ngam tai CPU tren VPS 1 nhan.
-        if proc is not None and proc.returncode is None:
-            try:
-                proc.kill()
-            except ProcessLookupError:
-                pass
-            try:
-                await proc.wait()
-            except Exception:  # noqa: BLE001
-                pass
+        await _kill_and_reap(proc)
         log.warning("verify.timeout", host=host, timeout=timeout, has_headers=bool(headers))
         return False
     except FileNotFoundError as exc:

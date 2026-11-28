@@ -26,11 +26,11 @@ impl EdgeLimiter {
         if !path.starts_with("/api/") {
             return false;
         }
-        if path.starts_with("/api/v1/events")
+        if path.starts_with("/api/v1/events/stream")
             || path.starts_with("/api/v1/system/logs/stream")
             || path.starts_with("/api/v1/nodes")
-            || path.starts_with("/media")
-            || path == "/healthz"
+            || path.starts_with("/api/media/")
+            || path.starts_with("/api/v1/media/")
             || path == "/api/healthz"
         {
             return false;
@@ -64,8 +64,7 @@ impl EdgeLimiter {
         } else {
             self.rate_limit_per_min
         };
-        let ip_key = format!("ip:{client_ip}");
-        let ip_count = self.api_rate.observe(&ip_key, 1);
+        let ip_count = self.api_rate.observe(&("ip", client_ip), 1);
         if ip_count > ip_limit {
             return Err(ip_limit);
         }
@@ -107,23 +106,25 @@ pub fn check_node_upload_limit(path: &str, content_length: Option<&str>) -> bool
     }
 }
 
-fn client_token_key(auth_header: Option<&str>, node_auth_header: Option<&str>) -> Option<String> {
+fn client_token_key(auth_header: Option<&str>, node_auth_header: Option<&str>) -> Option<[u8; 33]> {
     if let Some(auth) = auth_header {
         if auth.len() >= 7 && auth[..7].eq_ignore_ascii_case("bearer ") {
             let token = auth[7..].trim();
             if !token.is_empty() {
-                return Some(format!("token:{}", sha256_hex(token)));
+                return Some(tagged_sha256(b't', token));
             }
         }
     }
     if let Some(node) = node_auth_header.map(str::trim).filter(|s| !s.is_empty()) {
-        return Some(format!("node:{}", sha256_hex(node)));
+        return Some(tagged_sha256(b'n', node));
     }
     None
 }
 
-fn sha256_hex(input: &str) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(input.as_bytes());
-    hex::encode(hasher.finalize())
+fn tagged_sha256(tag: u8, input: &str) -> [u8; 33] {
+    let mut out = [0u8; 33];
+    out[0] = tag;
+    let digest = Sha256::digest(input.as_bytes());
+    out[1..].copy_from_slice(&digest);
+    out
 }

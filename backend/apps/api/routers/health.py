@@ -1,9 +1,8 @@
 """Liveness, readiness, and Prometheus metrics."""
 from __future__ import annotations
 
+import asyncio
 import hmac
-import ipaddress
-import json
 import os
 import shutil
 import time
@@ -15,8 +14,14 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth import authenticate_credential
+from apps.api.auth import authenticate_credential, is_admin_user
+from apps.api.runtime_probes import (
+    get_worker_heartbeat_path,
+    probe_disk_free_gb_sync,
+    read_worker_heartbeat_age_sync,
+)
 from packages.core.logging import get_logger
+from packages.core.net import is_trusted_proxy_peer
 from packages.core.settings import get_settings
 from packages.db.session import engine, get_session
 
@@ -29,11 +34,9 @@ _last_no_users_log_time = 0.0
 def _is_internal_peer(host: str | None) -> bool:
     if not host:
         return False
-    try:
-        ip = ipaddress.ip_address(host.strip())
-        return ip.is_loopback or ip.is_private
-    except ValueError:
-        return host.strip().lower() in ("localhost", "api", "testclient")
+    if host.strip().lower() == "api":
+        return True
+    return is_trusted_proxy_peer(host, trust_all=False)
 
 
 @router.get("/healthz", include_in_schema=False)
@@ -78,38 +81,26 @@ async def readyz():
         log.warning("readyz.db_failed", error=str(exc))
         return JSONResponse({"status": "not_ready", "reason": "database_unavailable"}, status_code=503)
 
-    scratch = Path(getattr(settings, "recorder_local_scratch_dir", "/data/tmp"))
-    probe = scratch if scratch.exists() else scratch.parent
-    disk_free_gb = None
-    if probe.exists():
-        try:
-            disk_free_gb = round(shutil.disk_usage(probe).free / (1024**3), 2)
-            if disk_free_gb < 0.25:
-                return JSONResponse(
-                    {"status": "not_ready", "reason": "low_disk_space", "disk_free_gb": disk_free_gb},
-                    status_code=503,
-                )
-        except OSError:
-            pass
+    scratch_dir = getattr(settings, "recorder_local_scratch_dir", "/data/tmp")
+    disk_free_gb = await asyncio.to_thread(probe_disk_free_gb_sync, scratch_dir)
+    if disk_free_gb is not None and disk_free_gb < 0.25:
+        return JSONResponse(
+            {"status": "not_ready", "reason": "low_disk_space", "disk_free_gb": disk_free_gb},
+            status_code=503,
+        )
 
-    hb_path = Path(getattr(settings, "worker_heartbeat_path", "/data/tmp/.worker_heartbeat"))
-    worker_age: float | None = None
-    if hb_path.exists():
-        try:
-            data = json.loads(hb_path.read_text(encoding="utf-8"))
-            ts = float(data.get("ts", 0.0))
-            worker_age = round(max(0.0, time.time() - ts), 1)
-            if settings.env == "production" and worker_age > 180.0:
-                return JSONResponse(
-                    {
-                        "status": "not_ready",
-                        "reason": "worker_heartbeat_stale",
-                        "worker_heartbeat_age_seconds": worker_age,
-                    },
-                    status_code=503,
-                )
-        except (OSError, ValueError, TypeError):
-            pass
+    worker_age = await asyncio.to_thread(
+        read_worker_heartbeat_age_sync, get_worker_heartbeat_path(settings)
+    )
+    if worker_age is not None and settings.env == "production" and worker_age > 180.0:
+        return JSONResponse(
+            {
+                "status": "not_ready",
+                "reason": "worker_heartbeat_stale",
+                "worker_heartbeat_age_seconds": worker_age,
+            },
+            status_code=503,
+        )
 
     payload: dict[str, object] = {"status": "ready"}
     if disk_free_gb is not None:
@@ -133,8 +124,7 @@ async def metrics(request: Request, session: AsyncSession = Depends(get_session)
             elif raw_token:
                 try:
                     user, _ = await authenticate_credential(session, raw_token)
-                    email = (user.email or "").strip().lower()
-                    if user.role in ("owner", "admin") or email in settings.admin_emails_set:
+                    if is_admin_user(user):
                         authorized = True
                 except HTTPException:
                     authorized = False
@@ -155,7 +145,8 @@ async def metrics(request: Request, session: AsyncSession = Depends(get_session)
     try:
         from packages.core.metrics import disk_free_bytes
 
-        disk_free_bytes.set(shutil.disk_usage(probe).free)
+        usage = await asyncio.to_thread(shutil.disk_usage, probe)
+        disk_free_bytes.set(usage.free)
     except OSError:
         pass
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)

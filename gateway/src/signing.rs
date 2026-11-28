@@ -1,7 +1,9 @@
 use hmac::{Hmac, Mac};
 use percent_encoding::percent_decode_str;
 use sha2::Sha256;
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::path::{Component, Path};
 use std::time::{SystemTime, UNIX_EPOCH};
 use subtle::ConstantTimeEq;
 
@@ -9,16 +11,23 @@ type HmacSha256 = Hmac<Sha256>;
 
 /// Validate a storage key before it touches the filesystem.
 /// Mirrors `TelegramStorage._safe_key_parts` in `backend/packages/storage/telegram.py`.
+/// Also rejects `:` to block Windows drive prefixes (`C:`) and NTFS ADS (`::$DATA`).
 pub fn safe_key_parts(key: &str) -> Option<Vec<&str>> {
     let clean = key.trim_matches('/');
-    if clean.is_empty() || clean.contains('\\') || clean.contains('\0') {
+    if clean.is_empty() || clean.contains('\\') || clean.contains('\0') || clean.contains(':') {
         return None;
     }
     let parts: Vec<&str> = clean.split('/').collect();
-    if parts
-        .iter()
-        .any(|p| p.is_empty() || *p == "." || *p == "..")
-    {
+    if parts.iter().any(|p| {
+        if p.is_empty() || *p == "." || *p == ".." {
+            return true;
+        }
+        let mut comps = Path::new(p).components();
+        !matches!(
+            (comps.next(), comps.next()),
+            (Some(Component::Normal(_)), None)
+        )
+    }) {
         return None;
     }
     Some(parts)
@@ -68,10 +77,59 @@ pub fn parse_query_last(raw_query: &str) -> HashMap<String, String> {
 }
 
 fn decode_query_component(raw: &str) -> String {
+    if !raw.contains('%') && !raw.contains('+') {
+        return raw.to_string();
+    }
     let plus_space = raw.replace('+', " ");
     percent_decode_str(&plus_space)
         .decode_utf8_lossy()
         .into_owned()
+}
+
+fn decode_query_cow(raw: &str) -> Cow<'_, str> {
+    if !raw.contains('%') && !raw.contains('+') {
+        return Cow::Borrowed(raw);
+    }
+    Cow::Owned(decode_query_component(raw))
+}
+
+#[derive(Default)]
+pub struct MediaQueryParams<'a> {
+    pub exp: Option<Cow<'a, str>>,
+    pub sig: Option<Cow<'a, str>>,
+    pub p: Option<Cow<'a, str>>,
+    pub dl: Option<Cow<'a, str>>,
+}
+
+/// Zero-allocation (when unescaped) query extractor for `/media/*` signed params.
+pub fn parse_media_query(raw_query: &str) -> MediaQueryParams<'_> {
+    let mut params = MediaQueryParams::default();
+    if raw_query.is_empty() {
+        return params;
+    }
+    for pair in raw_query.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (raw_k, raw_v) = pair.split_once('=').unwrap_or((pair, ""));
+        match raw_k {
+            "exp" => params.exp = Some(decode_query_cow(raw_v)),
+            "sig" => params.sig = Some(decode_query_cow(raw_v)),
+            "p" => params.p = Some(decode_query_cow(raw_v)),
+            "dl" => params.dl = Some(decode_query_cow(raw_v)),
+            _ if raw_k.contains('%') || raw_k.contains('+') => {
+                match decode_query_component(raw_k).as_str() {
+                    "exp" => params.exp = Some(decode_query_cow(raw_v)),
+                    "sig" => params.sig = Some(decode_query_cow(raw_v)),
+                    "p" => params.p = Some(decode_query_cow(raw_v)),
+                    "dl" => params.dl = Some(decode_query_cow(raw_v)),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    params
 }
 
 pub fn current_unix_seconds() -> i64 {
@@ -89,6 +147,31 @@ pub fn verify_media_access(
     edge_node_auth_secret: &str,
     now_unix: i64,
 ) -> bool {
+    verify_media_access_parts(
+        clean_key,
+        query.get("exp").map(String::as_str),
+        query.get("sig").map(String::as_str),
+        query.get("p").map(String::as_str),
+        query.get("dl").map(String::as_str),
+        header_node_auth,
+        secret_key,
+        edge_node_auth_secret,
+        now_unix,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn verify_media_access_parts(
+    clean_key: &str,
+    exp_param: Option<&str>,
+    sig_param: Option<&str>,
+    p_param: Option<&str>,
+    dl_param: Option<&str>,
+    header_node_auth: Option<&str>,
+    secret_key: &str,
+    edge_node_auth_secret: &str,
+    now_unix: i64,
+) -> bool {
     let expected_token = edge_node_auth_secret.trim();
     let supplied_token = header_node_auth.map(str::trim).unwrap_or("");
     if !expected_token.is_empty()
@@ -98,10 +181,10 @@ pub fn verify_media_access(
         return true;
     }
 
-    let Some(exp_raw) = query.get("exp") else {
+    let Some(exp_raw) = exp_param else {
         return false;
     };
-    let Some(sig) = query.get("sig") else {
+    let Some(sig) = sig_param else {
         return false;
     };
     let Ok(exp_i) = exp_raw.trim().parse::<i64>() else {
@@ -111,8 +194,8 @@ pub fn verify_media_access(
         return false;
     }
 
-    let is_prefix = matches!(query.get("p").map(String::as_str), Some("1" | "true"));
-    let is_dl = matches!(query.get("dl").map(String::as_str), Some("1" | "true"));
+    let is_prefix = matches!(p_param, Some("1" | "true"));
+    let is_dl = matches!(dl_param, Some("1" | "true"));
 
     let msg = if is_prefix {
         format!("prefix:{}:{exp_i}", prefix_of(clean_key))
@@ -124,8 +207,14 @@ pub fn verify_media_access(
         return false;
     };
     mac.update(msg.as_bytes());
-    let expected_hex = hex::encode(mac.finalize().into_bytes());
-    ct_equal(expected_hex.as_bytes(), sig.trim().as_bytes())
+
+    let sig_trimmed = sig.trim();
+    let mut sig_bytes = [0u8; 32];
+    if hex::decode_to_slice(sig_trimmed, &mut sig_bytes).is_err() {
+        return false;
+    }
+    let expected_bytes = mac.finalize().into_bytes();
+    ct_equal(&expected_bytes, &sig_bytes)
 }
 
 fn ct_equal(a: &[u8], b: &[u8]) -> bool {
@@ -148,6 +237,8 @@ mod tests {
         assert!(safe_key_parts("../secret").is_none());
         assert!(safe_key_parts("a/../../b").is_none());
         assert!(safe_key_parts("a\\b.ts").is_none());
+        assert!(safe_key_parts("C:/Windows/win.ini").is_none());
+        assert!(safe_key_parts("index.html::$DATA").is_none());
         assert_eq!(
             safe_key_parts("/tiktok/user/sid/seg_00000.ts"),
             Some(vec!["tiktok", "user", "sid", "seg_00000.ts"])

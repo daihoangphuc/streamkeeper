@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import distinct, func, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth import get_current_user
+from apps.api.auth import get_current_user, is_admin_user
 from packages.core.logging import get_logger
 from packages.db.models import RecordingSession, Target, User, UserTarget
 from packages.db.session import get_session
@@ -20,7 +20,7 @@ async def overview_snapshot(
     user: User = Depends(get_current_user),
 ) -> dict[str, int]:
     """Return both counters in one SQL statement so they share one DB snapshot."""
-    if user.role in ("owner", "admin"):
+    if is_admin_user(user):
         target_scope = select(Target.id.label("target_id")).where(Target.status != "archived")
     else:
         target_scope = (select(Target.id.label("target_id")).join(UserTarget, UserTarget.target_id == Target.id)
