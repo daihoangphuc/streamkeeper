@@ -212,7 +212,7 @@ function Targets() {
                 : tr("page.targets.emptyFiltered").replace("{q}", query)}
             </div>
           ) : (
-            <div className="divide-y divide-border">
+            <div className="sk-fade-in divide-y divide-border">
               {paged.map((t) => (
                 <TargetRow key={t.id} target={t} onChanged={targetsState.refetch} />
               ))}

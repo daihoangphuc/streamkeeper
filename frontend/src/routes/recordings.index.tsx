@@ -369,15 +369,23 @@ function Recordings() {
         {state.initialLoading ? (
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className="panel h-52 animate-pulse bg-surface-2/40" />
+              <div key={i} className="panel overflow-hidden">
+                <div className="sk-shimmer aspect-video w-full" />
+                <div className="space-y-2 p-4">
+                  <div className="sk-shimmer h-4 w-4/5 rounded" />
+                  <div className="sk-shimmer h-3 w-1/3 rounded" />
+                  <div className="sk-shimmer h-3 w-2/3 rounded" />
+                  <div className="sk-shimmer h-3 w-1/4 rounded" />
+                </div>
+              </div>
             ))}
           </div>
         ) : state.error ? (
-          <div className="panel">
+          <div className="panel sk-fade-in">
             <LoadError error={state.error} onRetry={state.refetch} />
           </div>
         ) : rows.length === 0 ? (
-          <div className="panel space-y-3 p-14 text-center text-sm text-muted-foreground">
+          <div className="panel sk-fade-in space-y-3 p-14 text-center text-sm text-muted-foreground">
             <p>{filtersActive ? tr("recordings.emptyFiltered") : tr("recordings.emptyPage")}</p>
             {filtersActive ? (
               <Button size="sm" variant="outline" onClick={clearFilters}>
@@ -386,7 +394,7 @@ function Recordings() {
             ) : null}
           </div>
         ) : view === "grid" ? (
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="sk-fade-in grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {rows.map((row, i) => (
               <RecordingCard
                 key={row.recording.id}
@@ -399,12 +407,14 @@ function Recordings() {
             ))}
           </div>
         ) : (
-          <RecordingsListTable
-            rows={rows}
-            selected={selected}
-            deleteProgress={deleteProgress}
-            onToggle={toggle}
-          />
+          <div className="sk-fade-in">
+            <RecordingsListTable
+              rows={rows}
+              selected={selected}
+              deleteProgress={deleteProgress}
+              onToggle={toggle}
+            />
+          </div>
         )}
 
         <RecordingsPagination

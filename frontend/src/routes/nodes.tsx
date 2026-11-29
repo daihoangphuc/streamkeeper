@@ -207,7 +207,7 @@ function NodesRoute() {
               </Button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className="sk-fade-in grid grid-cols-1 gap-4 lg:grid-cols-2">
               {nodes.map((node) => (
                 <NodeCard
                   key={node.id}

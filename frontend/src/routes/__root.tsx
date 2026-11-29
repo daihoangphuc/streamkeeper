@@ -185,9 +185,7 @@ function RootContent() {
             className="flex min-w-0 flex-1 flex-col overflow-y-auto focus:outline-none"
           >
             <Suspense fallback={<RoutePageSkeleton />}>
-              <div key={pathname} className="sk-page-enter flex min-w-0 flex-1 flex-col">
-                <Outlet />
-              </div>
+              <Outlet />
             </Suspense>
           </main>
         </div>

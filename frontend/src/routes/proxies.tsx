@@ -266,7 +266,7 @@ function ProxiesRoute() {
             </div>
           ) : (
             <>
-              <div className="divide-y divide-border md:hidden">
+              <div className="sk-fade-in divide-y divide-border md:hidden">
                 {proxies.map((p, idx) => (
                   <div key={p.url || idx} className="space-y-2.5 p-4">
                     <div className="flex items-start justify-between gap-2">

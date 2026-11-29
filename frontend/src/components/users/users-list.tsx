@@ -139,7 +139,7 @@ export function UsersList({
             : "No users found matching criteria."}
         </div>
       ) : (
-        <>
+        <div className="sk-fade-in">
           {/* Mobile card view */}
           <div className="divide-y divide-border md:hidden">
             {users.map((u) => {
@@ -377,7 +377,7 @@ export function UsersList({
               </tbody>
             </table>
           </div>
-        </>
+        </div>
       )}
 
       {totalPages > 1 ? (

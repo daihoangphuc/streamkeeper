@@ -31,7 +31,7 @@ export function RouteProgressBar() {
     <div
       aria-hidden="true"
       className={cn(
-        "pointer-events-none fixed inset-x-0 top-0 z-50 h-0.5 overflow-hidden bg-primary/15 transition-opacity duration-200",
+        "pointer-events-none fixed inset-x-0 top-0 z-50 h-0.5 overflow-hidden bg-primary/15 transition-opacity duration-300",
         active ? "opacity-100" : "opacity-0",
       )}
     >
@@ -41,11 +41,11 @@ export function RouteProgressBar() {
 }
 
 /**
- * Skeleton chuẩn cho nội dung trang khi lazy chunk đang tải hoặc AdminGuard đang xác minh.
+ * Skeleton chuẩn cho nội dung trang khi lazy chunk tải chậm (>220ms) hoặc AdminGuard đang xác minh.
  */
 export function RoutePageSkeleton({ label }: { label?: string }) {
   return (
-    <div className="flex min-w-0 flex-1 flex-col" role="status" aria-busy="true">
+    <div className="sk-fade-in flex min-w-0 flex-1 flex-col" role="status" aria-busy="true">
       <div className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-border bg-background/85 px-4 sm:px-8 lg:h-20">
         <div className="flex items-center gap-3">
           <div className="sk-shimmer h-9 w-9 rounded-md lg:hidden" />
@@ -63,27 +63,14 @@ export function RoutePageSkeleton({ label }: { label?: string }) {
       <div className="page-container">
         {label ? <div className="section-eyebrow">{label}</div> : null}
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <div key={i} className="panel space-y-3 p-4">
-              <div className="flex items-center justify-between">
-                <div className="sk-shimmer h-3 w-20 rounded" />
-                <div className="sk-shimmer h-4 w-4 rounded" />
-              </div>
-              <div className="sk-shimmer h-8 w-24 rounded" />
-              <div className="sk-shimmer h-3 w-32 rounded" />
-            </div>
-          ))}
-        </div>
-
         <div className="panel space-y-3 p-4 sm:p-5">
           <div className="flex items-center justify-between gap-3">
-            <div className="sk-shimmer h-4 w-40 rounded" />
+            <div className="sk-shimmer h-4 w-36 rounded" />
             <div className="sk-shimmer h-7 w-24 rounded-md" />
           </div>
-          <div className="space-y-2.5 pt-2">
-            {Array.from({ length: 5 }).map((_, i) => (
-              <div key={i} className="sk-shimmer h-12 w-full rounded-md" />
+          <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2 xl:grid-cols-3">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="sk-shimmer h-28 w-full rounded-md" />
             ))}
           </div>
         </div>

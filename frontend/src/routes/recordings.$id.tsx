@@ -260,18 +260,52 @@ function RecordingDetail() {
       <>
         <Topbar title={tr("page.recording.title")} subtitle={tr("page.recording.loading")} />
         <div className="page-container">
-          <div className="panel overflow-hidden">
-            <div className="relative aspect-video w-full overflow-hidden bg-black">
-              <div className="absolute inset-0 animate-pulse bg-gradient-to-r from-muted/10 via-muted/30 to-muted/10" />
-              <div className="absolute inset-0 grid place-items-center">
-                <div className="flex items-center gap-2 rounded-full bg-background/80 px-4 py-2 font-mono text-xs text-muted-foreground backdrop-blur-sm">
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  <span>Đang chuẩn bị trình phát…</span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="sk-shimmer h-7 w-32 rounded" />
+            <div className="flex items-center gap-2">
+              <div className="sk-shimmer h-9 w-24 rounded-md lg:h-7" />
+              <div className="sk-shimmer h-9 w-16 rounded-md lg:h-7" />
+            </div>
+          </div>
+          <div className="sk-fade-in grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+            <div className="panel overflow-hidden">
+              <div className="relative aspect-video w-full overflow-hidden bg-black">
+                <div className="sk-shimmer absolute inset-0 opacity-30" />
+                <div className="absolute inset-0 grid place-items-center">
+                  <div className="flex items-center gap-2 rounded-full bg-background/85 px-4 py-2 font-mono text-xs text-muted-foreground">
+                    <span
+                      aria-hidden="true"
+                      className="sk-spinner inline-block h-4 w-4 rounded-full border-2 border-muted-foreground/30 border-t-primary"
+                    />
+                    <span>Đang chuẩn bị trình phát…</span>
+                  </div>
+                </div>
+              </div>
+              <div className="space-y-3 border-t border-border p-4 sm:p-5">
+                <div className="sk-shimmer h-5 w-3/4 rounded" />
+                <div className="sk-shimmer h-3 w-48 rounded" />
+                <div className="flex items-center gap-3 border-t border-border/70 pt-4">
+                  <div className="sk-shimmer h-10 w-10 rounded-full" />
+                  <div className="space-y-1.5">
+                    <div className="sk-shimmer h-4 w-28 rounded" />
+                    <div className="sk-shimmer h-3 w-36 rounded" />
+                  </div>
                 </div>
               </div>
             </div>
+            <div className="space-y-6">
+              <div className="panel space-y-2.5 p-4 sm:p-5">
+                <div className="sk-shimmer h-3 w-20 rounded" />
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <div key={i} className="sk-shimmer h-4 w-full rounded" />
+                ))}
+              </div>
+              <div className="panel space-y-2.5 p-4 sm:p-5">
+                <div className="sk-shimmer h-3 w-28 rounded" />
+                <div className="sk-shimmer h-5 w-2/3 rounded" />
+              </div>
+            </div>
           </div>
-          <div className="panel h-40 animate-pulse bg-surface-2/40" />
         </div>
       </>
     );
@@ -412,7 +446,7 @@ function RecordingDetail() {
           </div>
         ) : null}
 
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <div className="sk-fade-in grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
           <section className="panel overflow-hidden">
             <RecordingPlayer
               recordingId={recording.id}

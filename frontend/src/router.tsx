@@ -23,9 +23,10 @@ export const getRouter = () => {
     routeTree,
     context: { queryClient },
     scrollRestoration: true,
+    defaultPreload: "intent",
     defaultPendingComponent: RoutePageSkeleton,
-    defaultPendingMs: 60,
-    defaultPendingMinMs: 180,
+    defaultPendingMs: 220,
+    defaultPendingMinMs: 200,
   });
 };
 
