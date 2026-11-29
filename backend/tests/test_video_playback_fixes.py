@@ -638,7 +638,7 @@ async def test_warm_seek_cache_zero_window_fetches_only_target_segment(tmp_path,
         await _telegram_media.warm_seek_cache(
             storage, f"{prefix}/index.m3u8", settings, target_segment=2, window=0
         )
-        task = _telegram_media._SEEK_WARM_TASKS.get(f"{prefix}:seek:2:0")
+        task = _telegram_media._SEEK_WARM_TASKS.get(f"{prefix}:seek:2:hover")
         if task is not None:
             await task
         assert downloaded == [f"{prefix}/seg_00002.ts"]
