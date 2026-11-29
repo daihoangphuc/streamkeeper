@@ -16,7 +16,13 @@ import { Topbar } from "@/components/app-shell";
 import { PlatformDot } from "@/components/badges";
 import { LoadError } from "@/components/load-error";
 import { type JoinedRecording, RecordingCard } from "@/components/recordings/recording-card";
-import { prefetchPlayback } from "@/lib/playback-prefetch";
+import { cancelPlaybackPrefetch, schedulePlaybackPrefetch } from "@/lib/playback-prefetch";
+import {
+  loadRecordingsUiPrefs,
+  RECORDINGS_PAGE_SIZES,
+  type RecordingsPageSize,
+  saveRecordingsUiPrefs,
+} from "@/lib/player-prefs";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DeleteProgressBar } from "@/components/upload-progress";
 import { useDeleteProgressMap } from "@/hooks/use-live-events";
@@ -62,7 +68,6 @@ export const Route = createFileRoute("/recordings/")({
   component: Recordings,
 });
 
-const PAGE_SIZES = [12, 24, 48, 100] as const;
 const LIST_GRID =
   "grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1.5 lg:grid-cols-[28px_minmax(0,3fr)_120px_110px_110px_120px] lg:items-center lg:gap-4";
 // Dưới lg mỗi hàng là card xếp dọc: storage_key + target ở hàng đầu, 4 trường còn
@@ -180,6 +185,7 @@ function useRecordingsPage(params: {
     },
     placeholderData: keepPreviousData,
     staleTime: 30000,
+    refetchOnWindowFocus: false,
   });
 
   return {
@@ -193,9 +199,10 @@ function useRecordingsPage(params: {
 
 function Recordings() {
   const tr = useT();
-  const [limit, setLimit] = useState<number>(24);
+  const [uiPrefs] = useState(() => loadRecordingsUiPrefs());
+  const [limit, setLimit] = useState<number>(uiPrefs.limit);
   const [offset, setOffset] = useState(0);
-  const [view, setView] = useState<"grid" | "list">("grid");
+  const [view, setView] = useState<"grid" | "list">(uiPrefs.view);
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
 
@@ -228,6 +235,17 @@ function Recordings() {
     setOffset(0);
     setSelected(new Set());
   }, [limit, targetId, debouncedQuery, from, to]);
+
+  useEffect(() => {
+    setSelected(new Set());
+  }, [offset]);
+
+  const clearFilters = () => {
+    setQuery("");
+    setFrom("");
+    setTo("");
+    setTargetId(null);
+  };
 
   // Filter q/ngay da lam o BE (list loader) — FE khong con loc lai 1 trang.
   const filtered = rows;
@@ -268,15 +286,22 @@ function Recordings() {
     // label in the error toast (the rest of the page does the same).
     const labelById = new Map(rows.map((r) => [r.recording.id, r.recording.storage_key]));
 
-    for (const id of ids) {
-      try {
-        await recordingsRepository.remove(id);
-        recordingsRepository.forgetThumbnail(id);
-      } catch (err) {
-        failures.push(
-          `${storageKeyLabel(labelById.get(id) ?? id)}: ${describeApiError(err).message}`,
-        );
-      }
+    for (let i = 0; i < ids.length; i += 4) {
+      const batch = ids.slice(i, i + 4);
+      const results = await Promise.allSettled(
+        batch.map(async (id) => {
+          await recordingsRepository.remove(id);
+          recordingsRepository.forgetThumbnail(id);
+        }),
+      );
+      results.forEach((res, idx) => {
+        if (res.status === "rejected") {
+          const id = batch[idx];
+          failures.push(
+            `${storageKeyLabel(labelById.get(id) ?? id)}: ${describeApiError(res.reason).message}`,
+          );
+        }
+      });
     }
 
     setDeleting(false);
@@ -327,7 +352,10 @@ function Recordings() {
             </Button>
             <div className="flex overflow-hidden rounded-md border border-border">
               <button
-                onClick={() => setView("grid")}
+                onClick={() => {
+                  setView("grid");
+                  saveRecordingsUiPrefs({ view: "grid" });
+                }}
                 aria-label="Grid view"
                 className={cn(
                   "touch-44 grid h-8 w-8 place-items-center",
@@ -337,7 +365,10 @@ function Recordings() {
                 <Grid2X2 className="h-3.5 w-3.5" />
               </button>
               <button
-                onClick={() => setView("list")}
+                onClick={() => {
+                  setView("list");
+                  saveRecordingsUiPrefs({ view: "list" });
+                }}
                 aria-label="List view"
                 className={cn(
                   "touch-44 grid h-8 w-8 place-items-center",
@@ -409,12 +440,19 @@ function Recordings() {
 
           <div className="w-[120px]">
             <label className="mb-1 block data-label">{tr("recordings.perPage")}</label>
-            <Select value={String(limit)} onValueChange={(v) => setLimit(Number(v))}>
+            <Select
+              value={String(limit)}
+              onValueChange={(v) => {
+                const next = Number(v) as RecordingsPageSize;
+                setLimit(next);
+                saveRecordingsUiPrefs({ limit: next });
+              }}
+            >
               <SelectTrigger className="bg-surface">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {PAGE_SIZES.map((n) => (
+                {RECORDINGS_PAGE_SIZES.map((n) => (
                   <SelectItem key={n} value={String(n)}>
                     {n} / trang
                   </SelectItem>
@@ -424,16 +462,7 @@ function Recordings() {
           </div>
 
           {filtersActive ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setQuery("");
-                setFrom("");
-                setTo("");
-                setTargetId(null);
-              }}
-            >
+            <Button size="sm" variant="ghost" onClick={clearFilters}>
               <X className="h-3.5 w-3.5" /> {tr("recordings.clearFilters")}
             </Button>
           ) : null}
@@ -486,8 +515,13 @@ function Recordings() {
             <LoadError error={state.error} onRetry={state.refetch} />
           </div>
         ) : filtered.length === 0 ? (
-          <div className="panel p-14 text-center text-sm text-muted-foreground">
-            {rows.length === 0 ? tr("recordings.emptyPage") : tr("recordings.emptyFiltered")}
+          <div className="panel space-y-3 p-14 text-center text-sm text-muted-foreground">
+            <p>{filtersActive ? tr("recordings.emptyFiltered") : tr("recordings.emptyPage")}</p>
+            {filtersActive ? (
+              <Button size="sm" variant="outline" onClick={clearFilters}>
+                <X className="h-3.5 w-3.5" /> {tr("recordings.clearFilters")}
+              </Button>
+            ) : null}
           </div>
         ) : view === "grid" ? (
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -534,7 +568,8 @@ function Recordings() {
                       <Link
                         to="/recordings/$id"
                         params={{ id: row.recording.id }}
-                        onMouseEnter={() => prefetchPlayback(row.recording.id)}
+                        onMouseEnter={() => schedulePlaybackPrefetch(row.recording.id)}
+                        onMouseLeave={() => cancelPlaybackPrefetch(row.recording.id)}
                         className="min-w-0"
                       >
                         <div className="truncate text-sm hover:text-primary">
@@ -581,15 +616,18 @@ function Recordings() {
         {/* Endpoint không trả total nên phân trang thuần offset. */}
         <div className="flex items-center justify-between">
           <span className="font-mono text-[11px] text-muted-foreground">
-            offset {offset} · limit {limit}
-            {filtersActive ? ` · hiển thị ${filtered.length}/${rows.length} sau bộ lọc` : ""}
+            Trang {Math.floor(offset / limit) + 1} ·{" "}
+            {rows.length > 0 ? `${offset + 1}–${offset + rows.length}` : "0 bản ghi"}
           </span>
           <div className="flex items-center gap-2">
             <Button
               size="sm"
               variant="outline"
               disabled={offset === 0 || state.loading}
-              onClick={() => setOffset(Math.max(0, offset - limit))}
+              onClick={() => {
+                setOffset(Math.max(0, offset - limit));
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
             >
               <ChevronLeft className="h-3.5 w-3.5" /> Trước
             </Button>
@@ -597,7 +635,10 @@ function Recordings() {
               size="sm"
               variant="outline"
               disabled={!hasNextPage || state.loading}
-              onClick={() => setOffset(offset + limit)}
+              onClick={() => {
+                setOffset(offset + limit);
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
             >
               Sau <ChevronRight className="h-3.5 w-3.5" />
             </Button>

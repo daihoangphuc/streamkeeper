@@ -13,7 +13,12 @@ from uuid import UUID
 from sqlalchemy import select
 
 from apps.api.export_jobs import export_jobs
-from packages.core.hls import parse_extinf_segments
+from packages.core.hls import (
+    local_ts_segment_sizes,
+    manifest_needs_sanitization,
+    parse_extinf_segments,
+    sanitize_vod_manifest,
+)
 from packages.core.logging import get_logger
 from packages.core.security import sign_scoped_ticket, verify_scoped_ticket
 from packages.core.storyboard import format_vtt_ts
@@ -240,7 +245,7 @@ async def write_cached_export_playlist(
     from apps.api.routers import _telegram_media as tm
 
     try:
-        body = await tm._load_manifest_body(storage, storage_key, settings)
+        body = await tm._load_clean_manifest_body(storage, storage_key, settings)
         prefix = storage.prefix_of(storage_key)
         rewritten: list[str] = []
         found = 0
@@ -273,7 +278,7 @@ async def write_botapi_export_playlist(
     from apps.api.routers import _telegram_media as tm
 
     try:
-        body = await tm._load_manifest_body(storage, storage_key, settings)
+        body = await tm._load_clean_manifest_body(storage, storage_key, settings)
         prefix = storage.prefix_of(storage_key)
         entries: list[tuple[str, str]] = []
         for line in body.splitlines():
@@ -395,11 +400,13 @@ async def run_export_job(
                 return
 
         storage = get_storage()
+        local_manifest_dir: str | None = None
         if getattr(storage, "supports_local_path", False) or hasattr(storage, "resolve"):
             playlist = storage.resolve(storage_key)
             if not await asyncio.to_thread(os.path.isfile, playlist):
                 export_jobs.set_failed(job_id, "manifest not found")
                 return
+            local_manifest_dir = os.path.dirname(playlist)
         else:
             if not hasattr(storage, "presign_prefix"):
                 export_jobs.set_failed(job_id, "export is not supported by this storage backend")
@@ -448,6 +455,33 @@ async def run_export_job(
             tmp_dir = await asyncio.to_thread(tempfile.mkdtemp, prefix="sk-export-", dir=tmp_root)
             export_jobs.set_work_dir(job_id, tmp_dir)
         out_path = os.path.join(tmp_dir, f"recording-{recording_id}.mp4")
+
+        if local_manifest_dir is not None:
+            def _read_local_manifest() -> str:
+                with open(playlist, encoding="utf-8") as fh:
+                    return fh.read()
+
+            raw_manifest = await asyncio.to_thread(_read_local_manifest)
+            if manifest_needs_sanitization(raw_manifest):
+                seg_sizes = await asyncio.to_thread(local_ts_segment_sizes, local_manifest_dir)
+                cleaned_manifest = sanitize_vod_manifest(
+                    raw_manifest, segment_sizes=seg_sizes or None
+                )
+                rewritten_lines: list[str] = []
+                for line in cleaned_manifest.splitlines():
+                    uri = line.strip()
+                    if not uri or uri.startswith("#"):
+                        rewritten_lines.append(line)
+                        continue
+                    rel = uri.split("?", 1)[0].split("#", 1)[0]
+                    abs_seg = rel if os.path.isabs(rel) else os.path.join(local_manifest_dir, rel)
+                    rewritten_lines.append(abs_seg.replace("\\", "/"))
+                sanitized_playlist = os.path.join(tmp_dir, "export-sanitized.m3u8")
+                await asyncio.to_thread(
+                    _write_text_sync, sanitized_playlist, "\n".join(rewritten_lines) + "\n"
+                )
+                playlist = sanitized_playlist
+                log.info("export.local_manifest_sanitized", job_id=job_id)
 
         if (
             not getattr(storage, "supports_local_path", False)

@@ -45,6 +45,20 @@ export function purgeGlobalQueryCache(): void {
   });
 }
 
+export function shouldInvalidateQuery(
+  queryKey: readonly unknown[],
+  wanted: ReadonlySet<string>,
+): boolean {
+  const k0 = String(queryKey[0] ?? "");
+  if (wanted.has(k0)) return true;
+  if (wanted.has("targets") && (k0 === "target" || k0 === "target-sessions")) return true;
+  // Intentionally exclude "playback" and "recording-bundle" here so unrelated
+  // SSE recording events never re-mint a signed URL and reset an active player.
+  if (wanted.has("recordings") && (k0 === "recordings-page" || k0 === "recording")) return true;
+  if (wanted.has("overview") && k0.startsWith("overview")) return true;
+  return false;
+}
+
 export function invalidateLiveQueries(keys?: string[]): void {
   if (!_globalQueryClient) return;
   const targetKeys = keys ?? ["targets", "recordings", "overview", "worker-nodes"];
@@ -55,21 +69,7 @@ export function invalidateLiveQueries(keys?: string[]): void {
     if (!_globalQueryClient) return;
     const wanted = new Set(_pendingKeys);
     void _globalQueryClient.invalidateQueries({
-      predicate: (q) => {
-        const k0 = String(q.queryKey[0] ?? "");
-        if (wanted.has(k0)) return true;
-        if (wanted.has("targets") && (k0 === "target" || k0 === "target-sessions")) return true;
-        if (
-          wanted.has("recordings") &&
-          (k0 === "recordings-page" ||
-            k0 === "recording" ||
-            k0 === "recording-bundle" ||
-            k0 === "playback")
-        )
-          return true;
-        if (wanted.has("overview") && k0.startsWith("overview")) return true;
-        return false;
-      },
+      predicate: (q) => shouldInvalidateQuery(q.queryKey, wanted),
     });
     _pendingKeys.clear();
     _invalidationTimer = null;

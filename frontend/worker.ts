@@ -16,8 +16,14 @@ interface Env {
   ORIGIN_URL?: string;
 }
 
+interface ExecutionContextLike {
+  waitUntil(promise: Promise<unknown>): void;
+}
+
 const PROXY_PATH =
   /^\/(api\/|media\/|healthz$|readyz$|metrics$|openapi\.json$|docs(\/|$)|redoc(\/|$))/;
+
+const IMMUTABLE_MEDIA_PATH = /^\/media\/.+\.(ts|webp|jpg|jpeg|png)$/i;
 
 const HOP_BY_HOP_HEADERS = [
   "host",
@@ -31,6 +37,13 @@ const HOP_BY_HOP_HEADERS = [
   "upgrade",
 ];
 
+function hasUnexpiredSignature(url: URL): boolean {
+  const rawExp = url.searchParams.get("exp");
+  if (!rawExp) return false;
+  const exp = Number(rawExp);
+  return Number.isFinite(exp) && exp > Math.floor(Date.now() / 1000);
+}
+
 function jsonError(status: number, detail: string): Response {
   return new Response(JSON.stringify({ detail }), {
     status,
@@ -39,7 +52,7 @@ function jsonError(status: number, detail: string): Response {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: ExecutionContextLike): Promise<Response> {
     const url = new URL(request.url);
     if (!PROXY_PATH.test(url.pathname)) {
       return env.ASSETS.fetch(request);
@@ -68,6 +81,29 @@ export default {
       return jsonError(508, "ORIGIN_URL must not match the frontend hostname");
     }
 
+    const cacheableImmutableMedia =
+      request.method === "GET" &&
+      IMMUTABLE_MEDIA_PATH.test(url.pathname) &&
+      !request.headers.has("range") &&
+      hasUnexpiredSignature(url);
+
+    const edgeCache =
+      typeof caches !== "undefined"
+        ? (caches as unknown as { default?: Cache }).default
+        : undefined;
+    const cacheKey = cacheableImmutableMedia
+      ? new Request(url.toString(), { method: "GET" })
+      : null;
+
+    if (edgeCache && cacheKey) {
+      try {
+        const cached = await edgeCache.match(cacheKey);
+        if (cached) return cached;
+      } catch {
+        /* ignore Cloudflare Cache API read errors and fall through to origin */
+      }
+    }
+
     const target = new URL(url.pathname + url.search, origin);
     const headers = new Headers(request.headers);
     for (const h of HOP_BY_HOP_HEADERS) {
@@ -86,7 +122,7 @@ export default {
     }
 
     const hasBody = request.method !== "GET" && request.method !== "HEAD" && request.body !== null;
-    const init: RequestInit & { duplex?: "half" } = {
+    const init: RequestInit & { duplex?: "half"; cf?: Record<string, unknown> } = {
       method: request.method,
       headers,
       redirect: "manual",
@@ -95,11 +131,24 @@ export default {
       init.body = request.body;
       init.duplex = "half";
     }
+    if (cacheableImmutableMedia) {
+      init.cf = {
+        cacheEverything: true,
+        cacheTtlByStatus: { "200-299": 86400, "400-599": 0 },
+      };
+    }
 
     try {
       // Tra thang upstream Response (zero-copy streaming cho SSE va HLS Range 206,
       // giu nguyen status/headers va toi uu CPU time 10ms cua goi Free).
-      return await fetch(target, init);
+      const upstream = await fetch(target, init);
+      if (cacheableImmutableMedia && upstream.status === 200 && edgeCache && cacheKey) {
+        const putPromise = edgeCache.put(cacheKey, upstream.clone()).catch(() => {});
+        if (ctx?.waitUntil) {
+          ctx.waitUntil(putPromise);
+        }
+      }
+      return upstream;
     } catch {
       return jsonError(502, "Upstream origin unreachable");
     }

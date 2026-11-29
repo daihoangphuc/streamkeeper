@@ -1,0 +1,132 @@
+// Regressions for player preferences, recordings UI preferences, timeline tooltip clamping,
+// H:MM:SS time formatting, and SSE query invalidation isolation.
+// Run with: npm test  (from frontend/)
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import ts from "typescript";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(here, "..");
+
+function transpileProbe(relTsPath, probeRelPath) {
+  const srcPath = path.resolve(root, relTsPath);
+  const source = fs.readFileSync(srcPath, "utf8");
+  const js = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const probeFile = path.resolve(root, probeRelPath);
+  fs.writeFileSync(probeFile, js);
+  return probeFile;
+}
+
+function makeMemoryStorage(seed = {}) {
+  const map = new Map(Object.entries(seed));
+  return {
+    getItem(k) {
+      return map.has(k) ? map.get(k) : null;
+    },
+    setItem(k, v) {
+      map.set(k, String(v));
+    },
+  };
+}
+
+const probeFiles = [];
+try {
+  const prefsProbe = transpileProbe("src/lib/player-prefs.ts", "src/lib/__player_prefs_probe.mjs");
+  const storyProbe = transpileProbe(
+    "src/components/video-storyboard.ts",
+    "src/components/__video_storyboard_probe.mjs",
+  );
+  const queryProbe = transpileProbe("src/lib/query-client.ts", "src/lib/__query_client_probe.mjs");
+  probeFiles.push(prefsProbe, storyProbe, queryProbe);
+
+  const prefs = await import(pathToFileURL(prefsProbe).href);
+  const story = await import(pathToFileURL(storyProbe).href);
+  const qc = await import(pathToFileURL(queryProbe).href);
+
+  // 1) Player preferences load/save + validation + clamping + corrupt JSON safety
+  const storage = makeMemoryStorage();
+  assert.deepEqual(prefs.loadPlayerPrefs(storage), { volume: 1, muted: false, playbackRate: 1 });
+  const saved = prefs.savePlayerPrefs({ volume: 2.5, muted: true, playbackRate: 1.5 }, storage);
+  assert.deepEqual(saved, { volume: 1, muted: true, playbackRate: 1.5 });
+  assert.deepEqual(prefs.loadPlayerPrefs(storage), { volume: 1, muted: true, playbackRate: 1.5 });
+
+  const badRate = prefs.savePlayerPrefs({ volume: -0.4, playbackRate: 99 }, storage);
+  assert.deepEqual(badRate, { volume: 0, muted: true, playbackRate: 1 });
+
+  const corruptStorage = makeMemoryStorage({ "streamkeeper.player.prefs.v1": "{not-valid-json" });
+  assert.deepEqual(prefs.loadPlayerPrefs(corruptStorage), {
+    volume: 1,
+    muted: false,
+    playbackRate: 1,
+  });
+
+  // 2) Recordings UI preferences load/save + fallback
+  const uiStorage = makeMemoryStorage({
+    "streamkeeper.recordings.ui.v1": JSON.stringify({ view: "table", limit: 999 }),
+  });
+  assert.deepEqual(prefs.loadRecordingsUiPrefs(uiStorage), { view: "grid", limit: 24 });
+  assert.deepEqual(prefs.saveRecordingsUiPrefs({ view: "list", limit: 48 }, uiStorage), {
+    view: "list",
+    limit: 48,
+  });
+  assert.deepEqual(prefs.loadRecordingsUiPrefs(uiStorage), { view: "list", limit: 48 });
+
+  // 3) Timeline tooltip clamping prevents left/right edge clipping
+  assert.equal(prefs.clampTooltipPct(0), 7);
+  assert.equal(prefs.clampTooltipPct(100), 93);
+  assert.equal(prefs.clampTooltipPct(50), 50);
+  assert.equal(prefs.clampTooltipPct(Number.NaN), 50);
+
+  // 4) formatPlayerTime for <1h and >=1h timestamps
+  assert.equal(story.formatPlayerTime(65), "1:05");
+  assert.equal(story.formatPlayerTime(3605), "1:00:05");
+  assert.equal(story.formatPlayerTime(5537), "1:32:17");
+  assert.equal(story.formatPlayerTime(-3), "0:00");
+
+  // 5) SSE invalidation must NOT cascade "recordings" -> "playback" / "recording-bundle"
+  const wantedRec = new Set(["recordings"]);
+  assert.equal(qc.shouldInvalidateQuery(["recordings-page", 24, 0], wantedRec), true);
+  assert.equal(qc.shouldInvalidateQuery(["recording", "rec-1"], wantedRec), true);
+  assert.equal(qc.shouldInvalidateQuery(["playback", "rec-1"], wantedRec), false);
+  assert.equal(qc.shouldInvalidateQuery(["recording-bundle", "rec-1"], wantedRec), false);
+  // Explicit playback invalidation remains supported if ever requested directly
+  assert.equal(qc.shouldInvalidateQuery(["playback", "rec-1"], new Set(["playback"])), true);
+
+  // 6) Watch progress persistence, resume threshold, completion snap, and LRU eviction
+  const watchStorage = makeMemoryStorage();
+  prefs.saveWatchProgress("too-short", 2.4, 600, watchStorage, 1000);
+  assert.equal(prefs.getWatchProgress("too-short", watchStorage), null);
+  assert.equal(prefs.getResumeSeconds(prefs.getWatchProgress("too-short", watchStorage)), null);
+
+  prefs.saveWatchProgress("mid-watch", 3134.8, 6850, watchStorage, 2000);
+  const mid = prefs.getWatchProgress("mid-watch", watchStorage);
+  assert.equal(prefs.getResumeSeconds(mid), 3134);
+  assert.equal(Math.round(prefs.getWatchProgressPct("mid-watch", 6850, watchStorage)), 46);
+
+  // Near end (>= 96%) marks card 100% watched while returning null for resume
+  prefs.saveWatchProgress("nearly-done", 97, 100, watchStorage, 3000);
+  assert.equal(prefs.getWatchProgressPct("nearly-done", 100, watchStorage), 100);
+  assert.equal(prefs.getResumeSeconds(prefs.getWatchProgress("nearly-done", watchStorage)), null);
+
+  prefs.clearWatchProgress("mid-watch", watchStorage);
+  assert.equal(prefs.getWatchProgress("mid-watch", watchStorage), null);
+
+  // LRU eviction caps stored entries at 120
+  for (let i = 0; i < 125; i++) {
+    prefs.saveWatchProgress(`rec-${i}`, 60, 600, watchStorage, 10_000 + i);
+  }
+  const watchMap = prefs.loadWatchProgressMap(watchStorage);
+  assert.equal(Object.keys(watchMap).length, 120);
+  assert.equal("rec-0" in watchMap, false);
+  assert.equal("rec-124" in watchMap, true);
+} finally {
+  for (const file of probeFiles) {
+    fs.rmSync(file, { force: true });
+  }
+}
+
+console.log("player and recordings regressions: OK");

@@ -42,6 +42,11 @@ from apps.api.schemas import (
     RecordingDeleteOut,
     RecordingOut,
 )
+from packages.core.hls import (
+    local_ts_segment_sizes,
+    manifest_needs_sanitization,
+    sanitize_vod_manifest,
+)
 from packages.core.i18n import t
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
@@ -268,6 +273,7 @@ async def get_recording(
 async def playback_recording(
     recording_id: UUID,
     request: Request,
+    prefetch: bool = Query(False),
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
@@ -282,7 +288,15 @@ async def playback_recording(
         url = await storage.presign_prefix(row.storage_key)
         if getattr(storage, "cache_dir", None):
             from apps.api.routers._telegram_media import warm_playback_cache
-            _spawn_background_task(warm_playback_cache(storage, row.storage_key, storage.settings))
+            is_prefetch = prefetch is True
+            _spawn_background_task(
+                warm_playback_cache(
+                    storage,
+                    row.storage_key,
+                    storage.settings,
+                    max_segments=2 if is_prefetch else 6,
+                )
+            )
     else:
         url = await storage.presign_download(row.storage_key)
     return {"url": url, "format": row.format}
@@ -513,7 +527,7 @@ async def storyboard_vtt(
     user: User = Depends(get_current_user),
 ):
     """WebVTT scrubbing preview (sprite sheet with single-thumbnail per-segment fallback)."""
-    from apps.api.routers._telegram_media import _load_manifest_body
+    from apps.api.routers._telegram_media import _load_clean_manifest_body
 
     row = await _owned_recording(session, user, recording_id, request.state.lang)
     if row.format != "hls":
@@ -549,8 +563,13 @@ async def storyboard_vtt(
                     return fh.read()
 
             body = await asyncio.to_thread(_read_local_manifest)
+            if manifest_needs_sanitization(body):
+                seg_sizes = await asyncio.to_thread(
+                    local_ts_segment_sizes, os.path.dirname(manifest_path)
+                )
+                body = sanitize_vod_manifest(body, segment_sizes=seg_sizes or None)
         else:
-            body = await _load_manifest_body(storage, row.storage_key, storage.settings)
+            body = await _load_clean_manifest_body(storage, row.storage_key, storage.settings)
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001

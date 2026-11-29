@@ -1,5 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Download, FileVideo, Loader2, Trash2 } from "lucide-react";
 import { Topbar } from "@/components/app-shell";
 import { PlatformDot, StatusPill } from "@/components/badges";
@@ -14,7 +15,7 @@ import { fmtAgo, fmtBytes, fmtDuration } from "@/lib/format";
 import { apiUrl, describeApiError } from "@/lib/api-client";
 import type { ExportJobOut, RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
 import { recordingsRepository, sessionsRepository, targetsRepository } from "@/lib/repositories";
-import { getGlobalQueryClient, qk, useRepoQuery } from "@/lib/queries";
+import { qk, useRepoQuery } from "@/lib/queries";
 import {
   deleteProgressPercent,
   isDeleting,
@@ -31,34 +32,29 @@ export const Route = createFileRoute("/recordings/$id")({
   component: RecordingDetail,
 });
 
-type Bundle = {
-  recording: RecordingOut;
-  playback: { url: string; format?: string } | null;
-};
-
 function RecordingDetail() {
   const tr = useT();
   const { id } = Route.useParams();
   const navigate = useNavigate();
 
-  const state = useRepoQuery<Bundle>(qk.recordingBundle(id), async () => {
-    // Kiểm tra xem playback URL đã được prefetch từ trang listing chưa (hover cache)
-    const qc = getGlobalQueryClient();
-    const cachedPlayback =
-      qc?.getQueryData<{ url: string; format?: string }>(qk.playback(id)) ?? null;
-
-    // Tải recording + playback URL SONG SONG (YouTube-style: không đợi page render xong)
-    // Nếu đã có cached playback → bỏ qua API call, tiết kiệm 1 round-trip
-    const [recording, playbackResult] = await Promise.all([
-      recordingsRepository.get(id),
-      cachedPlayback
-        ? Promise.resolve(cachedPlayback)
-        : recordingsRepository.playback(id).catch(() => null),
-    ]);
-    // Keep the player out of the critical path for session/target metadata.
-    // The video can mount as soon as recording + signed playback URL are ready.
-    return { recording, playback: playbackResult };
+  const recordingState = useRepoQuery<RecordingOut>(qk.recording(id), () =>
+    recordingsRepository.get(id),
+  );
+  const playbackQuery = useQuery<{ url: string; format?: string } | null>({
+    queryKey: qk.playback(id),
+    queryFn: () => recordingsRepository.playback(id).catch(() => null),
+    staleTime: 30 * 60 * 1000,
+    gcTime: 60 * 60 * 1000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
+  const [resolvedDuration, setResolvedDuration] = useState<number | null>(null);
+  useEffect(() => {
+    setResolvedDuration(null);
+  }, [id]);
+
+  const initialLoading =
+    recordingState.initialLoading || (playbackQuery.isPending && playbackQuery.data === undefined);
 
   const [busy, setBusy] = useState<"delete" | "export" | "download" | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -71,7 +67,13 @@ function RecordingDetail() {
   const exportStartedAtRef = useRef<number | null>(null);
   const [exportDurationMs, setExportDurationMs] = useState<number | null>(null);
 
-  const recording = state.data?.recording;
+  const recording = recordingState.data;
+  const displayDurationSeconds =
+    recording &&
+    resolvedDuration !== null &&
+    Math.abs(resolvedDuration - (recording.duration_seconds ?? 0)) > 10
+      ? resolvedDuration
+      : recording?.duration_seconds;
   const [session, setSession] = useState<SessionOut | null>(null);
   const [target, setTarget] = useState<TargetOut | null>(null);
   const sessionId = recording?.session_id ?? null;
@@ -280,7 +282,7 @@ function RecordingDetail() {
     };
   }, [jobId, exportJob?.state]);
 
-  if (state.initialLoading) {
+  if (initialLoading) {
     return (
       <>
         <Topbar title={tr("page.recording.title")} subtitle={tr("page.recording.loading")} />
@@ -303,13 +305,13 @@ function RecordingDetail() {
     );
   }
 
-  if (state.error || !recording) {
+  if (recordingState.error || !recording) {
     return (
       <>
         <Topbar title={tr("page.recording.title")} subtitle="Thông tin bản ghi" />
         <div className="page-container">
           <div className="panel">
-            <LoadError error={state.error} onRetry={state.refetch} />
+            <LoadError error={recordingState.error} onRetry={recordingState.refetch} />
           </div>
         </div>
       </>
@@ -456,9 +458,16 @@ function RecordingDetail() {
                 hls.js (HLS) hoac <video src> (MP4). */}
             <RecordingPlayer
               recordingId={recording.id}
-              initialSource={state.data?.playback ?? null}
-              poster={recording.thumbnail_url}
+              initialSource={playbackQuery.data ?? null}
+              poster={recording.thumbnail_url ?? null}
               storyboardUrl={segmented ? recordingsRepository.urls.storyboard(recording.id) : null}
+              title={storageKeyLabel(recording.storage_key)}
+              artist={target ? target.display_name || `@${target.username}` : undefined}
+              onDurationResolved={(dur) => {
+                if (Number.isFinite(dur) && dur > 0) {
+                  setResolvedDuration(Math.round(dur));
+                }
+              }}
             />
             <div className="space-y-4 border-t border-border p-5">
               <div>
@@ -468,7 +477,7 @@ function RecordingDetail() {
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                   <span>{fmtAgo(recording.created_at)}</span>
                   <span aria-hidden="true">·</span>
-                  <span>{fmtDuration(recording.duration_seconds)}</span>
+                  <span>{fmtDuration(displayDurationSeconds)}</span>
                   <span aria-hidden="true">·</span>
                   <span>{fmtBytes(recording.file_size_bytes)}</span>
                 </div>
@@ -510,7 +519,7 @@ function RecordingDetail() {
             <section className="panel p-5">
               <div className="data-label">metadata</div>
               <dl className="mt-3 space-y-2 text-xs">
-                <Field label="duration" value={fmtDuration(recording.duration_seconds)} />
+                <Field label="duration" value={fmtDuration(displayDurationSeconds)} />
                 <Field label="file_size_bytes" value={fmtBytes(recording.file_size_bytes)} />
                 <Field label="resolution" value={recording.resolution ?? "—"} />
                 <Field label="video_codec" value={recording.video_codec ?? "—"} />

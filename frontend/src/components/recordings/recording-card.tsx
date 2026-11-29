@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { Play } from "lucide-react";
 
 import { PlatformDot, StatusPill } from "@/components/badges";
 import { RecordingThumb } from "@/components/recording-thumb";
@@ -7,7 +8,8 @@ import { DeleteProgressBar } from "@/components/upload-progress";
 import type { RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
 import { fmtAgo, fmtBytes, fmtDuration } from "@/lib/format";
 import { useT } from "@/lib/i18n";
-import { prefetchPlayback } from "@/lib/playback-prefetch";
+import { cancelPlaybackPrefetch, schedulePlaybackPrefetch } from "@/lib/playback-prefetch";
+import { getWatchProgressPct } from "@/lib/player-prefs";
 import { isDeleting, storageKeyLabel } from "@/lib/recording-display";
 import { cn } from "@/lib/utils";
 
@@ -40,19 +42,23 @@ export function RecordingCard({
 }) {
   const tr = useT();
   const r = row.recording;
+  const deleting = isDeleting(r) || Boolean(progress && progress.state !== "deleted");
+  const watchedPct = getWatchProgressPct(r.id, r.duration_seconds);
   return (
     <div
       style={{ contentVisibility: "auto", containIntrinsicSize: "auto 320px" }}
       className={cn(
         "panel group overflow-hidden transition hover:border-primary/40",
         selected && "border-primary/60",
+        deleting && "opacity-75",
       )}
     >
       <div className="relative">
         <Link
           to="/recordings/$id"
           params={{ id: r.id }}
-          onMouseEnter={() => prefetchPlayback(r.id)}
+          onMouseEnter={() => schedulePlaybackPrefetch(r.id)}
+          onMouseLeave={() => cancelPlaybackPrefetch(r.id)}
           className="scanline relative block aspect-video overflow-hidden bg-black"
         >
           <div className="h-full w-full transition duration-500 group-hover:scale-105">
@@ -63,6 +69,13 @@ export function RecordingCard({
               eager={eager}
             />
           </div>
+          {!deleting ? (
+            <span className="pointer-events-none absolute inset-0 grid place-items-center bg-black/20 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/70 text-white shadow-lg ring-1 ring-white/25 backdrop-blur-sm">
+                <Play className="h-4 w-4 translate-x-0.5 fill-current" />
+              </span>
+            </span>
+          ) : null}
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/80 to-transparent" />
           <span className="absolute left-2 top-2 rounded bg-black/70 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-primary backdrop-blur">
             {r.format}
@@ -75,6 +88,14 @@ export function RecordingCard({
               <StatusPill status={isDeleting(r) ? "deleting" : r.state} />
             </span>
           ) : null}
+          {watchedPct > 0 ? (
+            <span className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-1 bg-white/20">
+              <span
+                className="block h-full bg-primary"
+                style={{ width: `${watchedPct.toFixed(1)}%` }}
+              />
+            </span>
+          ) : null}
         </Link>
         <div className="absolute right-2 top-2 rounded bg-background/85 p-1 backdrop-blur">
           <Checkbox checked={selected} onCheckedChange={onToggle} aria-label="Chọn bản ghi" />
@@ -82,7 +103,13 @@ export function RecordingCard({
       </div>
 
       <div className="space-y-1 p-4">
-        <Link to="/recordings/$id" params={{ id: r.id }} className="block">
+        <Link
+          to="/recordings/$id"
+          params={{ id: r.id }}
+          onMouseEnter={() => schedulePlaybackPrefetch(r.id)}
+          onMouseLeave={() => cancelPlaybackPrefetch(r.id)}
+          className="block"
+        >
           <div className="truncate text-sm font-medium hover:text-primary">
             {storageKeyLabel(r.storage_key)}
           </div>

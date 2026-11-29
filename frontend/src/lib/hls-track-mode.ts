@@ -70,3 +70,61 @@ export function shouldSwitchTrackMode(
   }
   return true;
 }
+
+export type TimeRange = {
+  start: number;
+  end: number;
+};
+
+export type FragmentMetaLike = {
+  start?: number;
+  duration?: number;
+  title?: string | null;
+};
+
+export function extractAudioOnlyRanges(
+  fragments: ReadonlyArray<FragmentMetaLike> | null | undefined,
+): TimeRange[] {
+  if (!fragments || fragments.length === 0) return [];
+  const raw: TimeRange[] = [];
+  for (const f of fragments) {
+    if (
+      typeof f?.title === "string" &&
+      f.title.trim() === "sk:audio" &&
+      typeof f.start === "number" &&
+      Number.isFinite(f.start) &&
+      typeof f.duration === "number" &&
+      Number.isFinite(f.duration) &&
+      f.duration > 0
+    ) {
+      raw.push({ start: f.start, end: f.start + f.duration });
+    }
+  }
+  if (raw.length === 0) return [];
+  raw.sort((a, b) => a.start - b.start);
+  const merged: TimeRange[] = [raw[0]];
+  for (let i = 1; i < raw.length; i++) {
+    const prev = merged[merged.length - 1];
+    const curr = raw[i];
+    if (curr.start <= prev.end + 0.5) {
+      prev.end = Math.max(prev.end, curr.end);
+    } else {
+      merged.push({ ...curr });
+    }
+  }
+  return merged;
+}
+
+export function trackModeAtTime(
+  ranges: ReadonlyArray<TimeRange>,
+  timeSec: number,
+  toleranceSec = 0.25,
+): "av" | "audio" {
+  if (!Number.isFinite(timeSec) || ranges.length === 0) return "av";
+  for (const r of ranges) {
+    if (timeSec >= r.start - toleranceSec && timeSec <= r.end + toleranceSec) {
+      return "audio";
+    }
+  }
+  return "av";
+}

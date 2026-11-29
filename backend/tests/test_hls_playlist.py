@@ -3,6 +3,9 @@ import tempfile
 
 from apps.postprocess_worker.jobs import _close_playlist, _hls_segments
 from packages.core.hls import (
+    TRACK_MAP_HEADER,
+    inspect_mpegts_stream_mode,
+    manifest_has_track_map,
     manifest_needs_sanitization,
     parse_extinf_segments,
     sanitize_vod_manifest,
@@ -273,3 +276,90 @@ def test_close_playlist_sanitizes_pts_jumps_and_returns_real_duration():
         assert "seg_00001.ts" not in body
         assert "seg_00002.ts" not in body
         assert "#EXT-X-DISCONTINUITY\n#EXTINF:15.500000,\nseg_00003.ts" in body
+
+
+def _synthetic_ts_with_streams(stream_types: list[int]) -> bytes:
+    pat_payload = bytearray(
+        [
+            0x00,  # pointer_field
+            0x00,  # PAT table_id
+            0xB0,
+            13,  # section_length = 13
+            0x00,
+            0x01,
+            0xC1,
+            0x00,
+            0x00,
+            0x00,
+            0x01,  # program_number = 1
+            0xF0,
+            0x00,  # PMT PID = 0x1000
+            0x00,
+            0x00,
+            0x00,
+            0x00,  # CRC
+        ]
+    )
+    pat_pkt = bytes([0x47, 0x40, 0x00, 0x10]) + pat_payload
+    pat_pkt = pat_pkt.ljust(188, b"\xff")
+
+    es_bytes = bytearray()
+    for idx, st in enumerate(stream_types, start=1):
+        es_bytes.extend([st, 0xE1, idx & 0xFF, 0xF0, 0x00])
+    section_len = 9 + len(es_bytes) + 4
+    pmt_payload = bytearray(
+        [
+            0x00,  # pointer_field
+            0x02,  # PMT table_id
+            0xB0 | ((section_len >> 8) & 0x0F),
+            section_len & 0xFF,
+            0x00,
+            0x01,
+            0xC1,
+            0x00,
+            0x00,
+            0xE1,
+            0x01,  # PCR PID
+            0xF0,
+            0x00,  # program_info_length = 0
+        ]
+    )
+    pmt_payload.extend(es_bytes)
+    pmt_payload.extend([0x00, 0x00, 0x00, 0x00])  # CRC
+    pmt_pkt = (bytes([0x47, 0x50, 0x00, 0x10]) + pmt_payload).ljust(188, b"\xff")
+    return pat_pkt + pmt_pkt
+
+
+def test_inspect_mpegts_stream_mode_pat_pmt():
+    assert inspect_mpegts_stream_mode(_synthetic_ts_with_streams([0x1B, 0x0F])) == "av"
+    assert inspect_mpegts_stream_mode(_synthetic_ts_with_streams([0x0F])) == "audio"
+    assert inspect_mpegts_stream_mode(b"not a transport stream") == "unknown"
+
+
+def test_sanitize_vod_manifest_annotates_audio_only_and_discontinuity():
+    raw = (
+        "#EXTM3U\n"
+        "#EXT-X-PLAYLIST-TYPE:VOD\n"
+        "#EXT-X-VERSION:3\n"
+        "#EXT-X-TARGETDURATION:20\n"
+        "#EXTINF:20.000000,\n"
+        "seg_00000.ts\n"
+        "#EXTINF:20.000000,\n"
+        "seg_00001.ts\n"
+        "#EXTINF:20.000000,\n"
+        "seg_00002.ts\n"
+        "#EXT-X-ENDLIST\n"
+    )
+    sizes = {
+        "seg_00000.ts": 2_600_000,  # ~1040 kbps AV
+        "seg_00001.ts": 170_000,  # ~68 kbps AAC audio-only
+        "seg_00002.ts": 2_500_000,  # ~1000 kbps back to AV
+    }
+    annotated = sanitize_vod_manifest(raw, segment_sizes=sizes, annotate_tracks=True)
+    assert manifest_has_track_map(annotated)
+    assert TRACK_MAP_HEADER in annotated
+    assert "#EXTINF:20.000000,\nseg_00000.ts" in annotated
+    assert "#EXT-X-DISCONTINUITY\n#EXTINF:20.000000,sk:audio\nseg_00001.ts" in annotated
+    assert "#EXT-X-DISCONTINUITY\n#EXTINF:20.000000,\nseg_00002.ts" in annotated
+    # Idempotent re-run without segment_sizes keeps annotations & discontinuities intact
+    assert sanitize_vod_manifest(annotated, annotate_tracks=True) == annotated

@@ -535,55 +535,69 @@ async def upload_segment(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid segment filename")
 
     max_size = 64 * 1024 * 1024
-    data = await file.read(max_size + 1)
-    if len(data) > max_size:
-        raise HTTPException(status_code=413, detail="Upload too large")
-    ts_magic = (
-        len(data) >= 188
-        and len(data) % 188 == 0
-        and all(data[offset] == 0x47 for offset in range(0, min(len(data), 5 * 188), 188))
-    )
-    detected_type = (
-        "video/mp2t" if ts_magic else
-        "image/jpeg" if data.startswith(b"\xff\xd8\xff") else
-        "image/png" if data.startswith(b"\x89PNG\r\n\x1a\n") else
-        "image/webp" if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP" else
-        None
-    )
-    expected_exts = {
-        "video/mp2t": {".ts"},
-        "image/jpeg": {".jpg", ".jpeg"},
-        "image/png": {".png"},
-        "image/webp": {".webp"},
-    }
-    detected_ext = os.path.splitext(filename)[1]
-    if (
-        detected_type is None
-        or file.content_type != detected_type
-        or detected_ext not in expected_exts[detected_type]
-        or (detected_type.startswith("image/") and len(data) > 8 * 1024 * 1024)
-    ):
-        raise HTTPException(status_code=415, detail="Invalid media content")
-
-    owned_session = (
-        await db.execute(select(RecordingSession).where(RecordingSession.id == session_uuid))
-    ).scalar_one_or_none()
-    if owned_session is None or owned_session.worker_id != auth.node.node_name:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
-
-    storage_key = f"{session_id}/{filename}"
-    from packages.db.storage_routing import get_session_storage_credentials
-    from packages.storage import get_storage
-
-    storage = get_storage()
-
-    def _write_temp_media(payload: bytes) -> str:
-        with tempfile.NamedTemporaryFile(delete=False, suffix=".media") as tmp:
-            tmp.write(payload)
-            return tmp.name
-
-    tmp_path = await asyncio.to_thread(_write_temp_media, data)
+    head = bytearray()
+    total_len = 0
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".media") as tmp_fh:
+        tmp_path = tmp_fh.name
+    fh = await asyncio.to_thread(open, tmp_path, "wb")
     try:
+        try:
+            while True:
+                chunk = await file.read(256 * 1024)
+                if not chunk:
+                    break
+                total_len += len(chunk)
+                if total_len > max_size:
+                    raise HTTPException(status_code=413, detail="Upload too large")
+                if len(head) < 5 * 188:
+                    need = 5 * 188 - len(head)
+                    head.extend(chunk[:need])
+                await asyncio.to_thread(fh.write, chunk)
+        finally:
+            await asyncio.to_thread(fh.close)
+
+        head_bytes = bytes(head)
+        ts_magic = (
+            total_len >= 188
+            and total_len % 188 == 0
+            and all(
+                head_bytes[offset] == 0x47
+                for offset in range(0, min(len(head_bytes), 5 * 188), 188)
+            )
+        )
+        detected_type = (
+            "video/mp2t" if ts_magic else
+            "image/jpeg" if head_bytes.startswith(b"\xff\xd8\xff") else
+            "image/png" if head_bytes.startswith(b"\x89PNG\r\n\x1a\n") else
+            "image/webp" if len(head_bytes) >= 12 and head_bytes[:4] == b"RIFF" and head_bytes[8:12] == b"WEBP" else
+            None
+        )
+        expected_exts = {
+            "video/mp2t": {".ts"},
+            "image/jpeg": {".jpg", ".jpeg"},
+            "image/png": {".png"},
+            "image/webp": {".webp"},
+        }
+        detected_ext = os.path.splitext(filename)[1]
+        if (
+            detected_type is None
+            or file.content_type != detected_type
+            or detected_ext not in expected_exts[detected_type]
+            or (detected_type.startswith("image/") and total_len > 8 * 1024 * 1024)
+        ):
+            raise HTTPException(status_code=415, detail="Invalid media content")
+
+        owned_session = (
+            await db.execute(select(RecordingSession).where(RecordingSession.id == session_uuid))
+        ).scalar_one_or_none()
+        if owned_session is None or owned_session.worker_id != auth.node.node_name:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+
+        storage_key = f"{session_id}/{filename}"
+        from packages.db.storage_routing import get_session_storage_credentials
+        from packages.storage import get_storage
+
+        storage = get_storage()
         chat_id, bot_token = await get_session_storage_credentials(db, session_uuid)
         res = await storage.upload_file(
             tmp_path, storage_key, content_type=detected_type, chat_id=chat_id, bot_token=bot_token

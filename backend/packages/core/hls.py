@@ -16,6 +16,11 @@ MIN_VALID_SEGMENT_BYTES = 1880
 # <64 kbps on a >3 min segment is an empty timeline gap caused by a PTS jump.
 MIN_SANE_HUGE_SEGMENT_BPS = 8000.0
 
+TRACK_MAP_HEADER = "#EXT-X-SK-TRACK-MAP:1"
+AUDIO_ONLY_EXTINF_TITLE = "sk:audio"
+_TS_VIDEO_STREAM_TYPES = frozenset({0x01, 0x02, 0x10, 0x1B, 0x24, 0x42, 0x51, 0xD1})
+_TS_AUDIO_STREAM_TYPES = frozenset({0x03, 0x04, 0x0F, 0x11, 0x81, 0x87})
+
 
 def ensure_vod_manifest(body: str) -> str:
     """Turn a live playlist into a finished VOD playlist.
@@ -89,20 +94,168 @@ def _is_broken_segment(dur: float, size: int | None) -> bool:
     return False
 
 
+def manifest_has_track_map(body: str) -> bool:
+    """True when the manifest already carries `#EXT-X-SK-TRACK-MAP:1` annotations."""
+    return TRACK_MAP_HEADER in body
+
+
+def _parse_mpegts_pes_modes(data: bytes) -> str:
+    pmt_pids: set[int] = set()
+    has_video = False
+    has_audio = False
+    for offset in range(0, len(data) - 187, 188):
+        if data[offset] != 0x47:
+            continue
+        b1 = data[offset + 1]
+        b2 = data[offset + 2]
+        b3 = data[offset + 3]
+        pusi = bool(b1 & 0x40)
+        pid = ((b1 & 0x1F) << 8) | b2
+        afc = (b3 >> 4) & 0x3
+        if afc == 1:
+            payload_start = 4
+        elif afc == 3:
+            payload_start = 5 + data[offset + 4]
+        else:
+            continue
+        if not pusi or payload_start >= 188:
+            continue
+        payload = data[offset + payload_start : offset + 188]
+        if not payload:
+            continue
+        pointer = payload[0]
+        payload = payload[1 + pointer :]
+        if len(payload) < 8:
+            continue
+        if pid == 0x0000 and payload[0] == 0x00:
+            section_len = ((payload[1] & 0x0F) << 8) | payload[2]
+            end = min(len(payload), 3 + section_len - 4)
+            pos = 8
+            while pos + 4 <= end:
+                prog_num = (payload[pos] << 8) | payload[pos + 1]
+                pmt_pid = ((payload[pos + 2] & 0x1F) << 8) | payload[pos + 3]
+                if prog_num != 0:
+                    pmt_pids.add(pmt_pid)
+                pos += 4
+        elif pid in pmt_pids and payload[0] == 0x02:
+            if len(payload) < 12:
+                continue
+            section_len = ((payload[1] & 0x0F) << 8) | payload[2]
+            end = min(len(payload), 3 + section_len - 4)
+            prog_info_len = ((payload[10] & 0x0F) << 8) | payload[11]
+            pos = 12 + prog_info_len
+            while pos + 5 <= end:
+                stype = payload[pos]
+                es_info_len = ((payload[pos + 3] & 0x0F) << 8) | payload[pos + 4]
+                if stype in _TS_VIDEO_STREAM_TYPES:
+                    has_video = True
+                elif stype in _TS_AUDIO_STREAM_TYPES:
+                    has_audio = True
+                pos += 5 + es_info_len
+    if has_video:
+        return "av"
+    if has_audio:
+        return "audio"
+    return "unknown"
+
+
+def inspect_mpegts_stream_mode(source: bytes | str, max_packets: int = 40) -> str:
+    """Zero-subprocess PAT/PMT probe returning `'av'`, `'audio'`, or `'unknown'`."""
+    read_limit = max(188, int(max_packets) * 188)
+    if isinstance(source, (bytes, bytearray)):
+        data = bytes(source[:read_limit])
+    else:
+        try:
+            with open(source, "rb") as fh:
+                data = fh.read(read_limit)
+        except OSError:
+            return "unknown"
+    if len(data) < 188:
+        return "unknown"
+    return _parse_mpegts_pes_modes(data)
+
+
+def local_ts_segment_modes(directory: str) -> dict[str, str]:
+    """Inspect `.ts` segment PAT/PMT headers in `directory` without spawning ffprobe."""
+    modes: dict[str, str] = {}
+    if not directory:
+        return modes
+    try:
+        with os.scandir(directory) as it:
+            for entry in it:
+                if entry.is_file() and entry.name.endswith(".ts"):
+                    mode = inspect_mpegts_stream_mode(entry.path)
+                    if mode in ("av", "audio"):
+                        modes[entry.name] = mode
+    except OSError:
+        pass
+    return modes
+
+
+def infer_segment_track_modes(
+    entries: list[tuple[str, float]],
+    segment_sizes: dict[str, int] | None = None,
+    explicit_modes: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Infer `'av'` vs `'audio'` per segment from explicit PMT probes or byte/duration bitrate."""
+    resolved: dict[str, str] = {}
+    measured: list[tuple[str, float]] = []
+
+    for uri, dur in entries:
+        clean_uri = uri.split("?", 1)[0].strip()
+        basename = clean_uri.rsplit("/", 1)[-1]
+        explicit = None
+        if explicit_modes:
+            explicit = explicit_modes.get(clean_uri) or explicit_modes.get(basename)
+        if explicit in ("av", "audio"):
+            resolved[clean_uri] = explicit
+            resolved[basename] = explicit
+            continue
+        if dur >= 2.0 and segment_sizes:
+            size = _lookup_segment_size(uri, segment_sizes)
+            if size is not None and size > MIN_VALID_SEGMENT_BYTES:
+                measured.append((clean_uri, (size * 8.0) / dur))
+
+    av_bps = sorted(bps for _, bps in measured if bps >= 220_000)
+    av_ref = av_bps[len(av_bps) // 2] if av_bps else 0.0
+
+    for clean_uri, bps in measured:
+        basename = clean_uri.rsplit("/", 1)[-1]
+        # Only mark audio-only by bitrate when there is a real AV baseline in the
+        # same VOD so synthetic/static streams are never misclassified without PMT proof.
+        mode = "audio" if (av_ref > 0.0 and bps <= 135_000 and bps <= av_ref * 0.35) else "av"
+        resolved[clean_uri] = mode
+        resolved[basename] = mode
+
+    return resolved
+
+
 def sanitize_vod_manifest(
     body: str,
     *,
     segment_sizes: dict[str, int] | None = None,
+    segment_modes: dict[str, str] | None = None,
+    annotate_tracks: bool = False,
 ) -> str:
     """Drop zero-duration / PTS-jump ghost segments and fix discontinuity + target duration tags.
 
-    Inserts `#EXT-X-DISCONTINUITY` across any dropped gap so hls.js resets its
-    PTS/DTS timeline cleanly, recomputes `#EXT-X-TARGETDURATION`, and strips
-    leading/duplicate discontinuities. Fails safe by returning `body` unchanged
-    if filtering would leave zero segments.
+    Inserts `#EXT-X-DISCONTINUITY` across any dropped gap (and AV <-> Audio-only
+    transitions when `annotate_tracks=True`), recomputes `#EXT-X-TARGETDURATION`,
+    and strips leading/duplicate discontinuities. Fails safe by returning `body`
+    unchanged if filtering would leave zero segments.
     """
-    if segment_sizes is None and not manifest_needs_sanitization(body):
-        return body
+    needs_sanitize = manifest_needs_sanitization(body)
+    if not annotate_tracks:
+        if segment_sizes is None and not needs_sanitize:
+            return body
+    else:
+        if (
+            segment_sizes is None
+            and segment_modes is None
+            and manifest_has_track_map(body)
+            and not needs_sanitize
+        ):
+            return body
 
     headers: list[str] = []
     # Each entry: (had_discontinuity_before, extra_tags, extinf_line, dur, uri)
@@ -172,30 +325,66 @@ def sanitize_vod_manifest(
     if not kept:
         return body
 
-    if len(kept) == len(entries) and not manifest_needs_sanitization(body):
+    if len(kept) == len(entries) and not needs_sanitize and (not annotate_tracks or manifest_has_track_map(body)):
         return body
+
+    modes: dict[str, str] = {}
+    if annotate_tracks:
+        modes = infer_segment_track_modes(
+            [(uri, dur) for _, _, _, dur, uri in kept],
+            segment_sizes=segment_sizes,
+            explicit_modes=segment_modes,
+        )
 
     max_dur = max(dur for _, _, _, dur, _ in kept)
     target_duration = max(1, math.ceil(max_dur))
 
     out_lines: list[str] = []
     replaced_target = False
+    has_track_hdr = False
     for hdr in headers:
+        if hdr == TRACK_MAP_HEADER:
+            has_track_hdr = True
         if hdr.startswith("#EXT-X-TARGETDURATION:"):
             out_lines.append(f"#EXT-X-TARGETDURATION:{target_duration}")
             replaced_target = True
+            if annotate_tracks and not has_track_hdr:
+                out_lines.append(TRACK_MAP_HEADER)
+                has_track_hdr = True
         else:
             out_lines.append(hdr)
     if not replaced_target:
         insert_at = 1 if out_lines and out_lines[0].startswith("#EXTM3U") else 0
         out_lines.insert(insert_at, f"#EXT-X-TARGETDURATION:{target_duration}")
+        if annotate_tracks and not has_track_hdr:
+            out_lines.insert(insert_at + 1, TRACK_MAP_HEADER)
+            has_track_hdr = True
+    elif annotate_tracks and not has_track_hdr:
+        out_lines.append(TRACK_MAP_HEADER)
 
+    prev_mode: str | None = None
     for need_discont, extra_tags, extinf_line, _dur, uri in kept:
-        if need_discont:
+        clean_uri = uri.split("?", 1)[0].strip()
+        existing_title = extinf_line.split(",", 1)[1].strip() if "," in extinf_line else ""
+        mode = modes.get(clean_uri) or modes.get(clean_uri.rsplit("/", 1)[-1])
+        if mode is None:
+            mode = (
+                "audio"
+                if segment_sizes is None and segment_modes is None and existing_title == AUDIO_ONLY_EXTINF_TITLE
+                else "av"
+            )
+        mode_changed = annotate_tracks and prev_mode is not None and mode != prev_mode
+        if need_discont or mode_changed:
             out_lines.append("#EXT-X-DISCONTINUITY")
         out_lines.extend(extra_tags)
-        out_lines.append(extinf_line)
+        if annotate_tracks and mode == "audio":
+            prefix_part = extinf_line.split(",", 1)[0]
+            out_lines.append(f"{prefix_part},{AUDIO_ONLY_EXTINF_TITLE}")
+        else:
+            out_lines.append(extinf_line)
         out_lines.append(uri)
+        if annotate_tracks:
+            prev_mode = mode
 
     if has_endlist:
         out_lines.append("#EXT-X-ENDLIST")

@@ -19,7 +19,9 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 
 from packages.core.hls import (
+    local_ts_segment_modes,
     local_ts_segment_sizes,
+    manifest_has_track_map,
     manifest_needs_sanitization,
     sanitize_vod_manifest,
 )
@@ -166,9 +168,17 @@ async def serve_media(
                 return fh.read()
 
         raw = await asyncio.to_thread(_read_manifest)
-        if manifest_needs_sanitization(raw):
-            seg_sizes = await asyncio.to_thread(local_ts_segment_sizes, os.path.dirname(path))
-            raw = sanitize_vod_manifest(raw, segment_sizes=seg_sizes or None)
+        is_vod = "#EXT-X-ENDLIST" in raw
+        if manifest_needs_sanitization(raw) or (is_vod and not manifest_has_track_map(raw)):
+            manifest_dir = os.path.dirname(path)
+            seg_sizes = await asyncio.to_thread(local_ts_segment_sizes, manifest_dir)
+            seg_modes = await asyncio.to_thread(local_ts_segment_modes, manifest_dir)
+            raw = sanitize_vod_manifest(
+                raw,
+                segment_sizes=seg_sizes or None,
+                segment_modes=seg_modes or None,
+                annotate_tracks=is_vod,
+            )
 
         body = _rewrite_manifest(raw, exp, sig)
         return Response(

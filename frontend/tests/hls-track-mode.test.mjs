@@ -20,7 +20,14 @@ fs.writeFileSync(probeFile, js);
 
 try {
   const mod = await import(pathToFileURL(probeFile).href);
-  const { detectFragTrackMode, detectCodecTrackMode, fragCoversTime, shouldSwitchTrackMode } = mod;
+  const {
+    detectFragTrackMode,
+    detectCodecTrackMode,
+    extractAudioOnlyRanges,
+    fragCoversTime,
+    shouldSwitchTrackMode,
+    trackModeAtTime,
+  } = mod;
 
   // 1) Fragment track mode detection
   assert.equal(
@@ -100,6 +107,22 @@ try {
     true,
     "switch allowed immediately at a distant seek target",
   );
+
+  // 5) Track-map extraction and lookup for audio-only chapters
+  const ranges = extractAudioOnlyRanges([
+    { start: 0, duration: 20, title: null },
+    { start: 5520, duration: 20, title: "sk:audio" },
+    { start: 5540, duration: 20, title: "sk:audio" },
+    { start: 6000, duration: 20, title: "other" },
+    { start: 6200, duration: 15, title: "sk:audio" },
+  ]);
+  assert.deepEqual(ranges, [
+    { start: 5520, end: 5560 },
+    { start: 6200, end: 6215 },
+  ]);
+  assert.equal(trackModeAtTime(ranges, 5537), "audio");
+  assert.equal(trackModeAtTime(ranges, 600), "av");
+  assert.equal(trackModeAtTime(ranges, 6210), "audio");
 } finally {
   fs.rmSync(probeFile, { force: true });
 }

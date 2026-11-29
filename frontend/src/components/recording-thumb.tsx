@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Film } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { recordingsRepository } from "@/lib/repositories";
@@ -23,11 +23,21 @@ export function RecordingThumb({
   eager?: boolean;
 }) {
   const initialSrc = thumbnailUrl ? apiUrl(thumbnailUrl) : null;
+  const imgRef = useRef<HTMLImageElement | null>(null);
   const [src, setSrc] = useState<string | null>(initialSrc);
   const [isLoaded, setIsLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
 
   const canLoad = !!thumbnailKey;
+
+  useEffect(() => {
+    const img = imgRef.current;
+    if (src && img?.complete && img.naturalWidth > 0) {
+      setIsLoaded(true);
+    } else {
+      setIsLoaded(false);
+    }
+  }, [src]);
 
   useEffect(() => {
     let cancelled = false;
@@ -68,6 +78,7 @@ export function RecordingThumb({
 
       {canLoad && src && !failed ? (
         <img
+          ref={imgRef}
           src={src}
           alt=""
           loading={eager ? "eager" : "lazy"}

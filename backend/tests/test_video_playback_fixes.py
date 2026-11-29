@@ -433,3 +433,120 @@ async def test_serve_media_telegram_manifest_fallback_filters_non_segments():
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
+
+
+def test_session_uuid_from_key_supports_nested_and_legacy_keys():
+    import uuid
+    from apps.api.routers._telegram_media import _session_uuid_from_key
+
+    expected = uuid.UUID("2f77976f-bb8c-4b12-b863-942cedb0b4f9")
+    assert _session_uuid_from_key(f"tiktok/nhan0.4/{expected}/index.m3u8") == expected
+    assert _session_uuid_from_key(f"{expected}/index.m3u8") == expected
+    assert _session_uuid_from_key("tiktok/nhan0.4/not-a-uuid/index.m3u8") is None
+
+
+@pytest.mark.asyncio
+async def test_playback_recording_bounds_warm_segments(tmp_path, monkeypatch):
+    import uuid
+    from types import SimpleNamespace
+    from apps.api.routers import _telegram_media, recordings
+
+    settings = _settings(str(tmp_path))
+    storage = TelegramStorage(settings)
+    await storage.ensure_bucket()
+    rec_id = uuid.uuid4()
+    row = SimpleNamespace(
+        storage_key=f"tiktok/nhan0.4/{rec_id}/index.m3u8",
+        format="hls",
+    )
+
+    async def fake_owned(*_args, **_kwargs):
+        return row
+
+    recorded_max: list[int | None] = []
+
+    async def spy_warm(_store, _key, _settings, max_segments=None):
+        recorded_max.append(max_segments)
+
+    spawned: list[asyncio.Task] = []
+
+    def fake_spawn(coro):
+        task = asyncio.create_task(coro)
+        spawned.append(task)
+        return task
+
+    monkeypatch.setattr(recordings, "_owned_recording", fake_owned)
+    monkeypatch.setattr(recordings, "get_storage", lambda: storage)
+    monkeypatch.setattr(recordings, "_spawn_background_task", fake_spawn)
+    monkeypatch.setattr(_telegram_media, "warm_playback_cache", spy_warm)
+
+    fake_req = SimpleNamespace(state=SimpleNamespace(lang="vi"))
+    fake_user = SimpleNamespace(id=uuid.uuid4())
+    try:
+        await recordings.playback_recording(
+            rec_id, fake_req, prefetch=True, session=None, user=fake_user
+        )
+        await recordings.playback_recording(
+            rec_id, fake_req, prefetch=False, session=None, user=fake_user
+        )
+        if spawned:
+            await asyncio.gather(*spawned)
+        assert recorded_max == [2, 6]
+    finally:
+        await storage.client.close()
+
+
+@pytest.mark.asyncio
+async def test_cached_export_playlist_sanitizes_dirty_manifest(tmp_path, monkeypatch):
+    from apps.api.export_engine import write_cached_export_playlist
+    from apps.api.routers import _telegram_media
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    settings = _settings(str(tmp_path))
+    storage = TelegramStorage(settings)
+    await storage.ensure_bucket()
+    prefix = "tiktok/nhan0.4/sess-clean"
+    for seg_name in ("seg_00000.ts", "seg_00002.ts"):
+        path = storage.cache_path_for(f"{prefix}/{seg_name}")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as fh:
+            fh.write(b"ts-data")
+
+    dirty_manifest = (
+        "#EXTM3U\n"
+        "#EXT-X-VERSION:3\n"
+        "#EXT-X-TARGETDURATION:2592\n"
+        "#EXTINF:10.000,\n"
+        "seg_00000.ts\n"
+        "#EXTINF:2591.500,\n"
+        "seg_00001.ts\n"
+        "#EXTINF:0.000,\n"
+        "seg_00001b.ts\n"
+        "#EXTINF:10.000,\n"
+        "seg_00002.ts\n"
+        "#EXT-X-ENDLIST\n"
+    )
+
+    async def fake_load_manifest(*_args):
+        return dirty_manifest
+
+    monkeypatch.setattr(_telegram_media, "_load_manifest_body", fake_load_manifest)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    try:
+        playlist = await write_cached_export_playlist(
+            storage, f"{prefix}/index.m3u8", str(out_dir), settings
+        )
+        assert playlist == str(out_dir / "export.m3u8")
+        content = open(playlist, encoding="utf-8").read()
+        assert "seg_00000.ts" in content
+        assert "seg_00002.ts" in content
+        assert "seg_00001.ts" not in content
+        assert "seg_00001b.ts" not in content
+        assert "#EXT-X-DISCONTINUITY" in content
+    finally:
+        await storage.client.close()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)

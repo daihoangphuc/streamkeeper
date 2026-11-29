@@ -69,9 +69,15 @@ export const recordingsRepository = {
     return (await api.delete<{ detail: string }>(`/api/v1/recordings/${id}`)).data;
   },
 
-  async playback(id: string): Promise<{ url: string; format?: string }> {
-    return (await api.get<{ url: string; format?: string }>(`/api/v1/recordings/${id}/playback`))
-      .data;
+  async playback(
+    id: string,
+    opts?: { prefetch?: boolean },
+  ): Promise<{ url: string; format?: string }> {
+    return (
+      await api.get<{ url: string; format?: string }>(`/api/v1/recordings/${id}/playback`, {
+        query: opts?.prefetch ? { prefetch: true } : undefined,
+      })
+    ).data;
   },
 
   /** Resolve a pre-signed/public download URL for non-segmented recordings. */

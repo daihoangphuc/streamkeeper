@@ -18,6 +18,7 @@ from sqlalchemy import func, or_, select, update
 from apps.api.routers.media import MIME, _rewrite_manifest
 from packages.core.hls import (
     ensure_vod_manifest,
+    manifest_has_track_map,
     manifest_needs_sanitization,
     parse_extinf_segments,
     sanitize_vod_manifest,
@@ -127,17 +128,31 @@ def _ensure_vod(body: str) -> str:
     return ensure_vod_manifest(body)
 
 
+def _session_uuid_from_key(key: str) -> uuid.UUID | None:
+    """Resolve session UUID from either `<uuid>/...` or `platform/user/<uuid>/...`."""
+    prefix = key.strip("/").rsplit("/", 1)[0] if "/" in key.strip("/") else ""
+    candidates = [prefix.rsplit("/", 1)[-1]] if prefix else []
+    first = key.strip("/").split("/", 1)[0]
+    if first and first not in candidates:
+        candidates.append(first)
+    for raw in candidates:
+        try:
+            return uuid.UUID(raw)
+        except ValueError:
+            continue
+    return None
+
+
 async def _session_still_recording(key: str) -> bool:
     """True when the manifest's owning session is (possibly) still live.
 
-    The storage key is ``<session_uuid>/index.m3u8``; a missing session row
+    The storage key is ``<session_uuid>/index.m3u8`` (or nested
+    ``<platform>/<user>/<session_uuid>/index.m3u8``); a missing session row
     (e.g. deleted) is treated as finished -- a dead stream must never pin a
     player at the live edge.
     """
-    session_id = key.split("/", 1)[0]
-    try:
-        sid = uuid.UUID(session_id)
-    except ValueError:
+    sid = _session_uuid_from_key(key)
+    if sid is None:
         return False
     async with session_scope() as session:
         status = (
@@ -740,13 +755,15 @@ async def _synthesize_manifest_body(
     target_duration = 10
     duration_per_seg = 6.0
     try:
-        sid = uuid.UUID(prefix)
-        async with session_scope() as session:
-            rf = (
-                await session.execute(
-                    select(RecordingFile).where(RecordingFile.session_id == sid)
-                )
-            ).scalar_one_or_none()
+        sid = _session_uuid_from_key(key)
+        rf = None
+        if sid is not None:
+            async with session_scope() as session:
+                rf = (
+                    await session.execute(
+                        select(RecordingFile).where(RecordingFile.session_id == sid)
+                    )
+                ).scalar_one_or_none()
         if rf and rf.duration_seconds and rf.duration_seconds > 0 and len(seg_keys) > 0:
             duration_per_seg = max(1.0, round(rf.duration_seconds / len(seg_keys), 3))
             target_duration = max(10, int(math.ceil(duration_per_seg)))
@@ -827,35 +844,48 @@ async def _load_manifest_body(store: TelegramStorage, key: str, settings: Settin
 async def _load_clean_manifest_body(
     store: TelegramStorage, key: str, settings: Settings
 ) -> str:
-    """Load manifest and sanitize upstream PTS-jump/empty segments when finalized."""
+    """Load manifest, drop PTS-jump/empty segments, and annotate AV vs audio-only tracks."""
     body = await _load_manifest_body(store, key, settings)
-    if not manifest_needs_sanitization(body):
+    needs_sanitize = manifest_needs_sanitization(body)
+    has_endlist = "#EXT-X-ENDLIST" in body
+    if not needs_sanitize and (not has_endlist or manifest_has_track_map(body)):
         return body
-    if "#EXT-X-ENDLIST" not in body:
+    if not has_endlist:
         if await _session_still_recording(key):
             return body
         body = ensure_vod_manifest(body)
+        has_endlist = True
 
     prefix = store.prefix_of(key)
     sid = prefix.rsplit("/", 1)[-1]
-    async with session_scope() as session:
-        cond = TelegramObject.storage_key.like(f"{prefix}/seg_%")
-        if sid and sid != prefix:
-            cond = or_(cond, TelegramObject.storage_key.like(f"{sid}/seg_%"))
-        rows = (
-            await session.execute(
-                select(TelegramObject.storage_key, TelegramObject.size_bytes).where(
-                    cond,
-                    TelegramObject.state == "uploaded",
+    rows = []
+    try:
+        async with session_scope() as session:
+            cond = TelegramObject.storage_key.like(f"{prefix}/seg_%")
+            if sid and sid != prefix:
+                cond = or_(cond, TelegramObject.storage_key.like(f"{sid}/seg_%"))
+            rows = (
+                await session.execute(
+                    select(TelegramObject.storage_key, TelegramObject.size_bytes).where(
+                        cond,
+                        TelegramObject.state == "uploaded",
+                    )
                 )
-            )
-        ).all()
+            ).all()
+    except Exception:  # noqa: BLE001
+        rows = []
     sizes = {
         storage_key.rsplit("/", 1)[-1]: int(size_bytes)
         for storage_key, size_bytes in rows
         if size_bytes is not None
     }
-    cleaned = sanitize_vod_manifest(body, segment_sizes=sizes or None)
+    if not needs_sanitize and not sizes:
+        return body
+    cleaned = sanitize_vod_manifest(
+        body,
+        segment_sizes=sizes or None,
+        annotate_tracks=has_endlist,
+    )
     if cleaned != body:
         before_count = len(parse_extinf_segments(body))
         after_count = len(parse_extinf_segments(cleaned))
@@ -925,7 +955,7 @@ async def segment_index_for_time(
     # Fallback: manifest không có #EXTINF nào parse được (hiếm) -> ước lượng đều.
     try:
         prefix = store.prefix_of(manifest_key)
-        sid = uuid.UUID(manifest_key.split("/", 1)[0])
+        sid = _session_uuid_from_key(manifest_key)
         async with session_scope() as session:
             n_segs = (
                 await session.execute(
@@ -938,10 +968,15 @@ async def segment_index_for_time(
                 )
             ).scalar() or 0
             duration = (
-                await session.execute(
-                    select(RecordingFile.duration_seconds).where(RecordingFile.session_id == sid)
-                )
-            ).scalar_one_or_none() or 0
+                (
+                    await session.execute(
+                        select(RecordingFile.duration_seconds).where(RecordingFile.session_id == sid)
+                    )
+                ).scalar_one_or_none()
+                or 0
+                if sid is not None
+                else 0
+            )
         if n_segs > 0 and duration > 0:
             return max(0, min(int(n_segs) - 1, int(time_seconds / duration * n_segs)))
     except Exception:  # noqa: BLE001

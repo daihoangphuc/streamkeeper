@@ -32,7 +32,9 @@ from apps.worker.queue import finalize_queue
 from packages.core.domain import EventType
 from packages.core.hls import (
     ensure_vod_manifest,
+    local_ts_segment_modes,
     local_ts_segment_sizes,
+    manifest_has_track_map,
     manifest_needs_sanitization,
     sanitize_vod_manifest,
     total_hls_duration_seconds,
@@ -153,9 +155,16 @@ def close_playlist(playlist: str) -> float:
         lines = fh.read().splitlines()
 
     vod_content = ensure_vod_manifest("\n".join(lines) + "\n")
-    if manifest_needs_sanitization(vod_content):
-        seg_sizes = local_ts_segment_sizes(os.path.dirname(playlist))
-        vod_content = sanitize_vod_manifest(vod_content, segment_sizes=seg_sizes or None)
+    if manifest_needs_sanitization(vod_content) or not manifest_has_track_map(vod_content):
+        sdir = os.path.dirname(playlist)
+        seg_sizes = local_ts_segment_sizes(sdir)
+        seg_modes = local_ts_segment_modes(sdir)
+        vod_content = sanitize_vod_manifest(
+            vod_content,
+            segment_sizes=seg_sizes or None,
+            segment_modes=seg_modes or None,
+            annotate_tracks=True,
+        )
 
     total = total_hls_duration_seconds(vod_content)
 
