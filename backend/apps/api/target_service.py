@@ -35,6 +35,9 @@ _TARGET_STATE_RESET = {
     "consecutive_failures": 0,
     "last_checked_at": None,
     "last_live_at": None,
+    # A revived/archived row must not inherit the old live flag: the poller is
+    # the only writer that may set it, and archived targets are never polled.
+    "is_live": False,
 }
 _HANDLE_FROM_URL_RE = re.compile(r"/@([A-Za-z0-9_.-]+)")
 
@@ -212,6 +215,10 @@ async def detach_target(session: AsyncSession, target: Target) -> tuple[bool, bo
         return True, False
 
     target.status = "archived"
+    # Archived targets are never polled again, so without this reset their last
+    # is_live value stays frozen forever and /system counts them as live while
+    # the overview (which excludes archived rows) does not.
+    target.is_live = False
     target.consecutive_failures = 0
     target.last_checked_at = None
     target.last_live_at = None

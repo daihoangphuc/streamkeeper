@@ -20,6 +20,11 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 
 from apps.api.auth import is_admin_user, require_role
+from apps.api.routers.overview import (
+    overview_archive_file_count,
+    overview_counters,
+    overview_target_count,
+)
 from apps.api.runtime_probes import get_worker_heartbeat_path, read_worker_heartbeat_age_sync
 from apps.api.system_schemas import (
     CgroupOut,
@@ -45,7 +50,7 @@ from packages.core.log_hub import log_hub
 from packages.core.logging import get_logger
 from packages.core.security import sign_scoped_ticket, verify_scoped_ticket
 from packages.core.settings import get_settings
-from packages.db.models import RecordingFile, RecordingSession, Target, User, WorkerNode
+from packages.db.models import User, WorkerNode
 from packages.db.session import session_scope
 
 try:  # psutil is a pinned dependency, but keep the endpoint usable without it.
@@ -348,7 +353,14 @@ def _host_info() -> tuple[HostOut, CpuOut, MemoryOut, SwapOut]:
     return host, cpu, memory, swap
 
 
-async def _database_status() -> tuple[DatabaseOut, CountsOut, WorkersOut]:
+async def _database_status(user: User) -> tuple[DatabaseOut, CountsOut, WorkersOut]:
+    """Use the overview scope for every dashboard counter.
+
+    Raw row counts include archived tombstones and deleted/zero-byte file rows,
+    which makes /system disagree with the overview. All four counters now come
+    from shared helpers. latency_ms stays a DB ping on the cheap statement, not
+    on the aggregate queries.
+    """
     settings = get_settings()
     raw_url = settings.database_url or ""
     backend = raw_url.split("+", 1)[0].split(":", 1)[0] if raw_url else "unknown"
@@ -357,27 +369,22 @@ async def _database_status() -> tuple[DatabaseOut, CountsOut, WorkersOut]:
         async with session_scope() as session:
             stmt = select(
                 select(func.count()).select_from(User).scalar_subquery().label("users"),
-                select(func.count()).select_from(Target).scalar_subquery().label("targets"),
-                select(func.count()).select_from(Target).where(Target.is_live.is_(True)).scalar_subquery().label("live"),
-                select(func.count())
-                .select_from(RecordingSession)
-                .where(RecordingSession.status.in_(("pending", "claimed", "recording", "finalizing")))
-                .scalar_subquery()
-                .label("active"),
-                select(func.count()).select_from(RecordingFile).scalar_subquery().label("recordings"),
                 select(func.count()).select_from(WorkerNode).scalar_subquery().label("nodes"),
                 select(func.count()).select_from(WorkerNode).where(WorkerNode.status == "online").scalar_subquery().label("online"),
                 select(func.max(WorkerNode.last_heartbeat_at)).scalar_subquery().label("last_hb"),
             )
             row = (await session.execute(stmt)).one()
-        latency = round((time.perf_counter() - started) * 1000, 2)
+            latency = round((time.perf_counter() - started) * 1000, 2)
+            targets_count = await overview_target_count(session, user)
+            files_count = await overview_archive_file_count(session, user)
+            live_and_recording = await overview_counters(session, user)
         db = DatabaseOut(ok=True, latency_ms=latency, backend=backend)
         counts = CountsOut(
             users=int(row.users or 0),
-            targets=int(row.targets or 0),
-            live_targets=int(row.live or 0),
-            active_sessions=int(row.active or 0),
-            recordings=int(row.recordings or 0),
+            targets=targets_count,
+            live_targets=live_and_recording["live_count"],
+            active_sessions=live_and_recording["recording_count"],
+            recordings=files_count,
         )
         workers = WorkersOut(
             registered=int(row.nodes or 0),
@@ -421,7 +428,7 @@ async def system_status(
         process = await asyncio.to_thread(_process_info)
         disks = await asyncio.to_thread(_disks, settings)
         cgroup = await asyncio.to_thread(_cgroup_info)
-        db, counts, workers = await _database_status()
+        db, counts, workers = await _database_status(_user)
         worker_hb_age = await asyncio.to_thread(
             read_worker_heartbeat_age_sync, get_worker_heartbeat_path(settings)
         )

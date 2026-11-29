@@ -36,17 +36,48 @@ class ArchiveStorageOut(BaseModel):
     days: list[ArchiveDayOut]
 
 
-@router.get("/snapshot", response_model=dict[str, int])
-async def overview_snapshot(
-    db: AsyncSession = Depends(get_session),
-    user: User = Depends(get_current_user),
-) -> dict[str, int]:
-    """Return both counters in one SQL statement so they share one DB snapshot."""
+def _visible_target_scope(user: User):
+    """Target IDs the caller may see. Archived rows are history tombstones."""
     if is_admin_user(user):
-        target_scope = select(Target.id.label("target_id")).where(Target.status != "archived")
-    else:
-        target_scope = (select(Target.id.label("target_id")).join(UserTarget, UserTarget.target_id == Target.id)
-                        .where(UserTarget.user_id == user.id))
+        return select(Target.id.label("target_id")).where(Target.status != "archived")
+    return (select(Target.id.label("target_id")).join(UserTarget, UserTarget.target_id == Target.id)
+            .where(UserTarget.user_id == user.id))
+
+
+def _archive_totals_stmt(user: User):
+    """Archive scope shared by the storage KPI and the diagnostics counters."""
+    return (
+        _owned_stmt(user)
+        .with_only_columns(
+            func.coalesce(func.sum(RecordingFile.file_size_bytes), 0).label("bytes"),
+            func.count(RecordingFile.id).label("count"),
+            func.coalesce(func.sum(RecordingFile.duration_seconds), 0).label("duration"),
+        )
+        .where(RecordingFile.file_size_bytes > 0)
+    )
+
+
+async def overview_target_count(db: AsyncSession, user: User) -> int:
+    stmt = select(func.count()).select_from(_visible_target_scope(user).subquery())
+    return int((await db.execute(stmt)).scalar_one() or 0)
+
+
+async def overview_archive_file_count(db: AsyncSession, user: User) -> int:
+    # Use the same statement as the storage KPI: a second hand-written filter
+    # is exactly the drift this refactor is meant to remove.
+    row = (await db.execute(_archive_totals_stmt(user))).one()
+    return int(row._mapping["count"] or 0)
+
+
+async def overview_counters(db: AsyncSession, user: User) -> dict[str, int]:
+    """Live + recording counters in ONE statement, scoped to visible targets.
+
+    Shared with /api/v1/system/status so the dashboard and the diagnostics page
+    can never disagree about what "live" or "recording" means. Archived rows are
+    tombstones kept only for recording history: they are excluded from both the
+    live union and the recording count.
+    """
+    target_scope = _visible_target_scope(user)
 
     live_from_sessions = select(RecordingSession.target_id.label("target_id")).where(
         RecordingSession.status.in_(("pending", "claimed", "recording"))
@@ -65,7 +96,16 @@ async def overview_snapshot(
         RecordingSession.target_id.in_(select(scoped_targets.c.target_id)),
     )
     row = (await db.execute(select(live_count.label("live_count"), recording_count.scalar_subquery().label("recording_count")))).one()
-    result = {"live_count": int(row.live_count or 0), "recording_count": int(row.recording_count or 0)}
+    return {"live_count": int(row.live_count or 0), "recording_count": int(row.recording_count or 0)}
+
+
+@router.get("/snapshot", response_model=dict[str, int])
+async def overview_snapshot(
+    db: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
+) -> dict[str, int]:
+    """Return both counters in one SQL statement so they share one DB snapshot."""
+    result = await overview_counters(db, user)
     log.info("overview.snapshot", user_id=str(user.id), **result)
     return result
 
@@ -128,16 +168,7 @@ async def overview_storage(
     # _owned_stmt() is the single source of truth for recording visibility.
     # with_only_columns() keeps every join/filter but replaces the entity select
     # with DB-side aggregates, so COUNT/SUM never see a truncated page.
-    totals_stmt = (
-        _owned_stmt(user)
-        .with_only_columns(
-            func.coalesce(func.sum(RecordingFile.file_size_bytes), 0).label("bytes"),
-            func.count(RecordingFile.id).label("count"),
-            func.coalesce(func.sum(RecordingFile.duration_seconds), 0).label("duration"),
-        )
-        .where(RecordingFile.file_size_bytes > 0)
-    )
-    totals = (await db.execute(totals_stmt)).one()
+    totals = (await db.execute(_archive_totals_stmt(user))).one()
 
     # One SQL GROUP BY returns at most `days` rows instead of pulling every
     # recording in the window into Python. CASE keeps this portable across the
