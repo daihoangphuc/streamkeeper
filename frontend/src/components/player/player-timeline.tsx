@@ -30,7 +30,7 @@ function StoryboardTooltip({
 
   return (
     <div
-      className="pointer-events-none absolute bottom-7 z-10 w-28 -translate-x-1/2 overflow-hidden rounded-md border border-border bg-black shadow-xl sm:bottom-6"
+      className="pointer-events-none absolute bottom-6 z-10 w-28 -translate-x-1/2 overflow-hidden rounded-md border border-border bg-black shadow-xl"
       style={{ left: `${clampedLeftPct.toFixed(1)}%` }}
     >
       {canCrop && spriteCue && story?.sheet ? (
@@ -120,7 +120,7 @@ export function PlayerTimeline({
 }) {
   return (
     <div
-      className="group/scrub relative flex h-7 w-full touch-none cursor-pointer items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:h-5"
+      className="group/scrub relative flex h-5 w-full touch-none cursor-pointer items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
       role="slider"
       tabIndex={0}
       aria-label={labels.timelineAria}

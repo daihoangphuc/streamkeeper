@@ -315,61 +315,6 @@ function RecordingDetail() {
       <Topbar
         title={tr("page.recording.title")}
         subtitle={`${recording.format} · ${recording.storage_tier} · ${recording.id}`}
-        actions={
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            {segmented ? (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={startExport}
-                disabled={busy !== null}
-                aria-label={tr("common.export")}
-                title={tr("common.export")}
-                className="touch-44"
-              >
-                {busy === "export" ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                ) : (
-                  <FileVideo className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-                <span className="hidden sm:inline">{tr("common.export")}</span>
-              </Button>
-            ) : (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => void startDirectDownload()}
-                disabled={busy !== null}
-                aria-label="Download"
-                title="Download"
-                className="touch-44"
-              >
-                {busy === "download" ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-                <span className="hidden sm:inline">Download</span>
-              </Button>
-            )}
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => setConfirmOpen(true)}
-              disabled={busy !== null}
-              aria-label={tr("common.delete")}
-              title={tr("common.delete")}
-              className="touch-44"
-            >
-              {busy === "delete" ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              ) : (
-                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-              )}
-              <span className="hidden sm:inline">{tr("common.delete")}</span>
-            </Button>
-          </div>
-        }
       />
 
       <div className="page-container">
@@ -433,16 +378,66 @@ function RecordingDetail() {
               }}
             />
             <div className="space-y-4 border-t border-border p-4 sm:p-5">
-              <div>
-                <h1 className="text-base font-semibold leading-snug sm:text-lg">
-                  {storageKeyLabel(recording.storage_key)}
-                </h1>
-                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums text-muted-foreground">
-                  <span>{fmtAgo(recording.created_at)}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{fmtDuration(displayDurationSeconds)}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{fmtBytes(recording.file_size_bytes)}</span>
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div className="min-w-0">
+                  <h1 className="break-words text-base font-semibold leading-snug sm:text-lg">
+                    {storageKeyLabel(recording.storage_key)}
+                  </h1>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums text-muted-foreground">
+                    <span>{fmtAgo(recording.created_at)}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{fmtDuration(displayDurationSeconds)}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{fmtBytes(recording.file_size_bytes)}</span>
+                  </div>
+                </div>
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  {segmented ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={startExport}
+                      disabled={busy !== null}
+                    >
+                      {busy === "export" ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <FileVideo className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      <span>{tr("common.export")}</span>
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void startDirectDownload()}
+                      disabled={busy !== null}
+                    >
+                      {busy === "download" ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      <span>Download</span>
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="border-destructive/40 text-destructive hover:bg-destructive/10"
+                    onClick={() => setConfirmOpen(true)}
+                    disabled={busy !== null}
+                  >
+                    {busy === "delete" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    <span>{tr("common.delete")}</span>
+                  </Button>
                 </div>
               </div>
               {target ? (

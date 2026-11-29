@@ -104,7 +104,7 @@ export function RecordingPlayer({
       }}
       className={cn(
         "relative flex w-full flex-col overflow-hidden bg-black",
-        ui.isFullscreen && "h-screen w-screen",
+        ui.isFullscreen && "fixed inset-0 z-50 h-dvh w-screen",
       )}
     >
       <div
@@ -132,6 +132,7 @@ export function RecordingPlayer({
           recordingId={recordingId}
           hasStarted={player.hasStarted}
           isEnded={player.isEnded}
+          controlsShown={ui.showControls && !player.loading && !player.error}
           loading={player.loading}
           isBuffering={player.isBuffering}
           isAudioOnly={player.isAudioOnly}
@@ -152,7 +153,8 @@ export function RecordingPlayer({
         {!player.loading && !player.error ? (
           <div
             className={cn(
-              "absolute inset-x-0 bottom-0 z-30 flex flex-col gap-1 bg-gradient-to-t from-black/95 via-black/70 to-transparent px-3 pb-2.5 pt-10 text-white transition-opacity duration-200 sm:px-4 sm:pb-3",
+              "absolute inset-x-0 bottom-0 z-30 flex flex-col gap-0.5 bg-gradient-to-t from-black/95 via-black/70 to-transparent px-2.5 pb-1.5 pt-6 text-white transition-opacity duration-200 sm:gap-1 sm:px-4 sm:pb-3 sm:pt-10",
+              ui.isFullscreen && "safe-bottom",
               ui.showControls ? "opacity-100" : "pointer-events-none opacity-0",
             )}
           >

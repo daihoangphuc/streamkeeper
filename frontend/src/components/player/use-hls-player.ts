@@ -665,6 +665,16 @@ export function useHlsPlayer({
           const Hls = mod.default;
           if (destroyed) return;
           if (!Hls.isSupported()) {
+            if (
+              video.canPlayType("application/vnd.apple.mpegurl") ||
+              video.canPlayType("application/x-mpegURL")
+            ) {
+              if (startPos > 0 && recoveryPositionRef.current === null) {
+                recoveryPositionRef.current = startPos;
+              }
+              video.src = source.url;
+              return;
+            }
             setError("Trình duyệt này không hỗ trợ phát HLS.");
             return;
           }

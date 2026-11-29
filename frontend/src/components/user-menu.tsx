@@ -9,6 +9,7 @@ import { themeStore, toggleTheme } from "@/lib/theme";
 import { setLang, useLang, useT } from "@/lib/i18n";
 import { useAuth0 } from "@/lib/auth0";
 import { setApiKeyCredential } from "@/lib/auth-token";
+import { logoutBff, useBffSession } from "@/lib/bff-auth";
 import { cn } from "@/lib/utils";
 
 /** Nút đổi ngôn ngữ VI/EN cho console (persist localStorage). */
@@ -70,6 +71,7 @@ export function SidebarLogout({ className }: { className?: string }) {
   const tr = useT();
   const navigate = useNavigate();
   const [confirming, setConfirming] = useState(false);
+  const bff = useBffSession();
   const auth0 = useAuth0();
   const auth0Configured = auth0.isConfigured;
   const auth0Authenticated = auth0.isAuthenticated;
@@ -107,9 +109,22 @@ export function SidebarLogout({ className }: { className?: string }) {
         destructive
         onConfirm={() => {
           setConfirming(false);
-          // Xoá cả API key trong localStorage (chế độ 1 user) lẫn token Auth0.
+          // Xoá cả API key trong localStorage (chế độ 1 user) lẫn cookie/token.
           setApiKeyCredential(null);
           purgeGlobalQueryCache();
+          if (bff.enabled) {
+            void logoutBff().then(({ logoutUrl }) => {
+              toast.success(tr("shell.logoutSuccess"), {
+                description: tr("shell.logoutSuccessDesc"),
+              });
+              if (logoutUrl) {
+                window.location.assign(logoutUrl);
+              } else {
+                void navigate({ to: "/login" });
+              }
+            });
+            return;
+          }
           toast.success(tr("shell.logoutSuccess"), {
             description: tr("shell.logoutSuccessDesc"),
           });

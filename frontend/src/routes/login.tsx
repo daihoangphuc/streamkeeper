@@ -6,6 +6,12 @@ import { ThemeToggle } from "@/components/user-menu";
 import { isApiBaseUrlConfigured } from "@/lib/api-client";
 import { useAuth0 } from "@/lib/auth0";
 import { hasAnyAuthCredential, setApiKeyCredential } from "@/lib/auth-token";
+import {
+  initBffSession,
+  loginBffWithApiKey,
+  startBffAuth0Login,
+  useBffSession,
+} from "@/lib/bff-auth";
 import { useT } from "@/lib/i18n";
 import { purgeGlobalQueryCache } from "@/lib/queries";
 
@@ -34,6 +40,7 @@ function sanitizeRedirect(raw: string | null): string {
 function Login() {
   const tr = useT();
   const navigate = useNavigate();
+  const bff = useBffSession();
   const auth0 = useAuth0();
   const auth0Configured = auth0.isConfigured;
   const auth0Login = auth0Configured ? () => auth0.loginWithRedirect() : null;
@@ -49,23 +56,25 @@ function Login() {
     [],
   );
   const reason = params?.get("reason");
+  const callbackError = params?.get("error");
   const redirect = sanitizeRedirect(params?.get("redirect") ?? null);
 
-  // Đã Auth0 authenticated thì tự động vào console.
   useEffect(() => {
-    if (auth0Authenticated && !reason) {
+    void initBffSession();
+  }, []);
+
+  const showAuth0Button = bff.enabled ? bff.auth0Enabled : auth0Configured;
+  const isAlreadyAuthed = bff.enabled
+    ? bff.authenticated
+    : auth0Authenticated || hasAnyAuthCredential();
+
+  useEffect(() => {
+    if (bff.checked && isAlreadyAuthed && !reason && !callbackError) {
       void navigate({ to: redirect, replace: true });
     }
-  }, [auth0Authenticated, navigate, reason, redirect]);
+  }, [bff.checked, callbackError, isAlreadyAuthed, navigate, reason, redirect]);
 
-  // Chế độ API-key: nếu đã lưu key thì vào thẳng console.
-  useEffect(() => {
-    if (!reason && hasAnyAuthCredential()) {
-      void navigate({ to: redirect, replace: true });
-    }
-  }, [navigate, reason, redirect]);
-
-  function submitApiKey(event: FormEvent<HTMLFormElement>) {
+  async function submitApiKey(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const key = apiKey.trim();
     if (!key) {
@@ -75,6 +84,17 @@ function Login() {
     setError("");
     setSubmitting(true);
     purgeGlobalQueryCache();
+    const currentBff = bff.checked ? bff : await initBffSession();
+    if (currentBff.enabled) {
+      try {
+        await loginBffWithApiKey(key);
+        void navigate({ to: redirect, replace: true });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : tr("page.login.reason"));
+        setSubmitting(false);
+      }
+      return;
+    }
     setApiKeyCredential(key);
     void navigate({ to: redirect, replace: true });
   }
@@ -109,13 +129,19 @@ function Login() {
             </div>
           ) : null}
 
+          {callbackError ? (
+            <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3.5 py-2.5 text-xs text-destructive">
+              {callbackError}
+            </div>
+          ) : null}
+
           {!isApiBaseUrlConfigured() ? (
             <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3.5 py-2.5 text-xs text-muted-foreground">
               {tr("page.login.missingEnv")}
             </div>
           ) : null}
 
-          <form onSubmit={submitApiKey} className="space-y-3 pt-2">
+          <form onSubmit={(event) => void submitApiKey(event)} className="space-y-3 pt-2">
             <label htmlFor="api-key" className="block text-xs font-medium">
               {tr("page.login.apiKey")}
             </label>
@@ -148,7 +174,7 @@ function Login() {
             </Button>
           </form>
 
-          {auth0Configured ? (
+          {showAuth0Button ? (
             <>
               <div className="flex items-center justify-center gap-2 data-label">
                 <span className="h-px flex-1 bg-border/60" />
@@ -159,7 +185,17 @@ function Login() {
                 type="button"
                 size="lg"
                 disabled={auth0Loading}
-                onClick={() => auth0Login?.()}
+                onClick={() => {
+                  void (bff.checked ? Promise.resolve(bff) : initBffSession()).then(
+                    (currentBff) => {
+                      if (currentBff.enabled) {
+                        startBffAuth0Login(redirect);
+                        return;
+                      }
+                      void auth0Login?.();
+                    },
+                  );
+                }}
                 className="w-full flex items-center justify-center gap-2.5 font-medium py-3 text-sm transition-colors"
               >
                 {auth0Loading ? (

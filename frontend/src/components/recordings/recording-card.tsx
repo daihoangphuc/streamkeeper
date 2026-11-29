@@ -98,7 +98,7 @@ export const RecordingCard = memo(function RecordingCard({
             </span>
           ) : null}
         </Link>
-        <div className="absolute right-2 top-2 rounded bg-background/85 p-1 backdrop-blur">
+        <div className="touch-expand absolute right-2 top-2 rounded bg-background/85 p-1.5 backdrop-blur">
           <Checkbox checked={selected} onCheckedChange={onToggle} aria-label="Chọn bản ghi" />
         </div>
       </div>

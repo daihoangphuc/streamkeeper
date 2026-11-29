@@ -68,8 +68,32 @@ for (const mod of [
   "components/player/player-timeline.tsx",
   "components/player/player-controls.tsx",
   "components/player/player-overlays.tsx",
+  "lib/bff-auth.ts",
 ]) {
-  assert.ok(fs.existsSync(path.resolve(srcDir, mod)), `missing modular player file: ${mod}`);
+  assert.ok(fs.existsSync(path.resolve(srcDir, mod)), `missing modular file: ${mod}`);
 }
+
+const controlsSrc = fs.readFileSync(
+  path.resolve(srcDir, "components/player/player-controls.tsx"),
+  "utf8",
+);
+assert.match(controlsSrc, /whitespace-nowrap/, "player time must stay on a single line");
+assert.match(controlsSrc, /shrink-0/, "player buttons must not compress off-screen on mobile");
+
+const playerUiSrc = fs.readFileSync(
+  path.resolve(srcDir, "components/player/use-player-ui.ts"),
+  "utf8",
+);
+assert.match(playerUiSrc, /webkitEnterFullscreen/, "iOS Safari native video fullscreen fallback");
+
+const hlsPlayerSrc = fs.readFileSync(
+  path.resolve(srcDir, "components/player/use-hls-player.ts"),
+  "utf8",
+);
+assert.match(
+  hlsPlayerSrc,
+  /application\/vnd\.apple\.mpegurl/,
+  "Safari/iOS native HLS fallback when hls.js MSE is unavailable",
+);
 
 console.log("design system, a11y & modularity regressions: OK");

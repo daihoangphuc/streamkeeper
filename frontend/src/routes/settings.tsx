@@ -15,6 +15,7 @@ import { describeApiError, getApiBaseUrl, isApiBaseUrlConfigured } from "@/lib/a
 import { fetchHealthz, fetchMetrics, fetchReadyz, type ProbeResult } from "@/lib/health-api";
 import { useT } from "@/lib/i18n";
 import { AdminGuard } from "@/components/admin-guard";
+import { useBffSession } from "@/lib/bff-auth";
 import { useCurrentUser } from "@/lib/use-current-user";
 
 export const Route = createFileRoute("/settings")({
@@ -99,6 +100,7 @@ function Section({
 
 function AdminAccountPanel() {
   const { email, role, isLoading } = useCurrentUser();
+  const bff = useBffSession();
 
   return (
     <div className="space-y-4">
@@ -134,7 +136,9 @@ function AdminAccountPanel() {
       <div className="rounded-md border border-border/80 bg-surface-2/20 p-3 text-xs text-muted-foreground flex flex-wrap items-center justify-between gap-2">
         <span>Phương thức lưu trữ Token:</span>
         <span className="font-mono font-medium text-foreground">
-          In-Memory Token Cache (XSS-Safe)
+          {bff.enabled
+            ? "Edge BFF HttpOnly Cookie (AES-256-GCM · Zero Client Token)"
+            : "In-Memory Token Cache (XSS-Safe)"}
         </span>
       </div>
     </div>

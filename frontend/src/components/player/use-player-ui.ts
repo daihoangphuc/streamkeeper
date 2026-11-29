@@ -2,6 +2,21 @@ import { type PointerEvent, type RefObject, useCallback, useEffect, useRef, useS
 
 import type { HoverPreview } from "@/components/player/player-types";
 
+type WebkitVideoElement = HTMLVideoElement & {
+  webkitEnterFullscreen?: () => void;
+  webkitExitFullscreen?: () => void;
+  webkitDisplayingFullscreen?: boolean;
+};
+
+type WebkitPlayerElement = HTMLDivElement & {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+};
+
+type WebkitDocument = Document & {
+  webkitFullscreenElement?: Element | null;
+  webkitExitFullscreen?: () => Promise<void> | void;
+};
+
 export function usePlayerUi({
   playerRef,
   videoRef,
@@ -30,6 +45,7 @@ export function usePlayerUi({
   const lastTouchTapRef = useRef<{ at: number; zone: "left" | "center" | "right" } | null>(null);
 
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isPseudoFullscreen, setIsPseudoFullscreen] = useState(false);
   const [pipSupported, setPipSupported] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [isScrubbing, setIsScrubbing] = useState(false);
@@ -86,14 +102,67 @@ export function usePlayerUi({
     }
   }, [isPlaying, isScrubbing, isBuffering, hasError, isEnded, scheduleControlsHide]);
 
-  const toggleFullscreen = useCallback(() => {
+  const toggleFullscreenAsync = useCallback(async () => {
     revealControls();
-    if (!document.fullscreenElement) {
-      void playerRef.current?.requestFullscreen?.();
-    } else {
-      void document.exitFullscreen?.();
+    const doc = document as WebkitDocument;
+    const video = videoRef.current as WebkitVideoElement | null;
+    const container = playerRef.current as WebkitPlayerElement | null;
+
+    if (isPseudoFullscreen) {
+      setIsPseudoFullscreen(false);
+      return;
     }
-  }, [playerRef, revealControls]);
+
+    if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+      try {
+        if (doc.exitFullscreen) await doc.exitFullscreen();
+        else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
+      } catch {
+        /* ignore exit failure */
+      }
+      return;
+    }
+
+    if (video?.webkitDisplayingFullscreen && video.webkitExitFullscreen) {
+      try {
+        video.webkitExitFullscreen();
+      } catch {
+        /* ignore exit failure */
+      }
+      return;
+    }
+
+    if (container?.requestFullscreen) {
+      try {
+        await container.requestFullscreen();
+        return;
+      } catch {
+        /* fall back to webkit or pseudo fullscreen */
+      }
+    } else if (container?.webkitRequestFullscreen) {
+      try {
+        await container.webkitRequestFullscreen();
+        return;
+      } catch {
+        /* fall back */
+      }
+    }
+
+    if (video?.webkitEnterFullscreen) {
+      try {
+        video.webkitEnterFullscreen();
+        return;
+      } catch {
+        /* fall back to CSS pseudo-fullscreen */
+      }
+    }
+
+    setIsPseudoFullscreen(true);
+  }, [isPseudoFullscreen, playerRef, revealControls, videoRef]);
+
+  const toggleFullscreen = useCallback(() => {
+    void toggleFullscreenAsync();
+  }, [toggleFullscreenAsync]);
 
   const togglePip = useCallback(() => {
     const video = videoRef.current;
@@ -107,13 +176,42 @@ export function usePlayerUi({
   }, [videoRef, revealControls]);
 
   useEffect(() => {
+    const doc = document as WebkitDocument;
+    const video = videoRef.current as WebkitVideoElement | null;
     const onFullscreenChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      const active = Boolean(
+        doc.fullscreenElement || doc.webkitFullscreenElement || video?.webkitDisplayingFullscreen,
+      );
+      setIsFullscreen(active);
       revealControls();
     };
     document.addEventListener("fullscreenchange", onFullscreenChange);
-    return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
-  }, [revealControls]);
+    document.addEventListener("webkitfullscreenchange", onFullscreenChange);
+    video?.addEventListener("webkitbeginfullscreen", onFullscreenChange);
+    video?.addEventListener("webkitendfullscreen", onFullscreenChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
+      document.removeEventListener("webkitfullscreenchange", onFullscreenChange);
+      video?.removeEventListener("webkitbeginfullscreen", onFullscreenChange);
+      video?.removeEventListener("webkitendfullscreen", onFullscreenChange);
+    };
+  }, [revealControls, videoRef]);
+
+  useEffect(() => {
+    if (!isPseudoFullscreen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsPseudoFullscreen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [isPseudoFullscreen]);
 
   const showControls =
     controlsVisible || !isPlaying || isScrubbing || isBuffering || hasError || isEnded;
@@ -150,11 +248,19 @@ export function usePlayerUi({
           return;
         }
         lastTouchTapRef.current = { at: now, zone };
-        revealControls();
         if (clickTimerRef.current !== null) window.clearTimeout(clickTimerRef.current);
+        if (!isPlaying) {
+          revealControls();
+          onTogglePlay();
+          return;
+        }
         clickTimerRef.current = window.setTimeout(() => {
           clickTimerRef.current = null;
-          onTogglePlay();
+          if (hideTimerRef.current !== null) {
+            window.clearTimeout(hideTimerRef.current);
+            hideTimerRef.current = null;
+          }
+          setControlsVisible(false);
         }, 220);
         return;
       }
@@ -167,7 +273,7 @@ export function usePlayerUi({
         onTogglePlay();
       }, 180);
     },
-    [onSeekBy, onTogglePlay, revealControls],
+    [isPlaying, onSeekBy, onTogglePlay, revealControls],
   );
 
   const handleVideoDoubleClick = useCallback(() => {
@@ -180,7 +286,7 @@ export function usePlayerUi({
   }, [toggleFullscreen]);
 
   return {
-    isFullscreen,
+    isFullscreen: isFullscreen || isPseudoFullscreen,
     pipSupported,
     showControls,
     setControlsVisible,

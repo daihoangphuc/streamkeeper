@@ -2,11 +2,13 @@ import { AlertTriangle, Loader2, Play, RotateCcw, Volume2 } from "lucide-react";
 
 import type { PlayerLabels } from "@/components/player/player-types";
 import { formatPlayerTime } from "@/components/video-storyboard";
+import { cn } from "@/lib/utils";
 
 export function PlayerOverlays({
   recordingId,
   hasStarted,
   isEnded,
+  controlsShown,
   loading,
   isBuffering,
   isAudioOnly,
@@ -26,6 +28,7 @@ export function PlayerOverlays({
   recordingId: string;
   hasStarted: boolean;
   isEnded: boolean;
+  controlsShown: boolean;
   loading: boolean;
   isBuffering: boolean;
   isAudioOnly: boolean;
@@ -61,10 +64,16 @@ export function PlayerOverlays({
             onTogglePlay();
           }}
           aria-label={labels.play}
-          className="group/play absolute inset-0 z-20 flex cursor-pointer items-center justify-center bg-black/20 transition-colors hover:bg-black/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          className={cn(
+            "group/play absolute inset-0 z-20 flex cursor-pointer items-center justify-center bg-black/20 transition-colors hover:bg-black/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+            controlsShown && "pb-11 sm:pb-12",
+          )}
         >
-          <div className="flex h-14 w-14 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-2xl transition-transform group-hover/play:scale-110 group-active/play:scale-95 sm:h-16 sm:w-16">
-            <Play className="ml-1 h-7 w-7 fill-current sm:h-8 sm:w-8" aria-hidden="true" />
+          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-2xl transition-transform group-hover/play:scale-110 group-active/play:scale-95 sm:h-16 sm:w-16">
+            <Play
+              className="ml-0.5 h-6 w-6 fill-current sm:ml-1 sm:h-8 sm:w-8"
+              aria-hidden="true"
+            />
           </div>
         </button>
       ) : null}
@@ -77,11 +86,14 @@ export function PlayerOverlays({
             onTogglePlay();
           }}
           aria-label={labels.replay}
-          className="group/replay absolute inset-0 z-20 flex cursor-pointer items-center justify-center bg-black/30 transition-colors hover:bg-black/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          className={cn(
+            "group/replay absolute inset-0 z-20 flex cursor-pointer items-center justify-center bg-black/30 transition-colors hover:bg-black/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+            controlsShown && "pb-11 sm:pb-12",
+          )}
         >
           <div className="flex flex-col items-center gap-2">
-            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-2xl transition-transform group-hover/replay:scale-110 group-active/replay:scale-95 sm:h-16 sm:w-16">
-              <RotateCcw className="h-6 w-6 sm:h-7 sm:w-7" aria-hidden="true" />
+            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-2xl transition-transform group-hover/replay:scale-110 group-active/replay:scale-95 sm:h-16 sm:w-16">
+              <RotateCcw className="h-5 w-5 sm:h-7 sm:w-7" aria-hidden="true" />
             </div>
             <span className="rounded-full bg-black/70 px-3 py-0.5 text-xs font-medium text-white">
               {labels.replay}
@@ -113,7 +125,7 @@ export function PlayerOverlays({
       ) : null}
 
       {resumePrompt !== null && !loading && !error ? (
-        <div className="absolute bottom-16 left-3 right-3 z-30 flex flex-wrap items-center gap-2 rounded-xl bg-black/85 px-3 py-1.5 text-xs text-white shadow-xl ring-1 ring-white/15 backdrop-blur-sm sm:left-4 sm:right-auto sm:rounded-full">
+        <div className="absolute left-2.5 right-2.5 top-2.5 z-30 flex flex-wrap items-center gap-2 rounded-xl bg-black/85 px-3 py-1.5 text-xs text-white shadow-xl ring-1 ring-white/15 backdrop-blur-sm sm:bottom-16 sm:left-4 sm:right-auto sm:top-auto sm:rounded-full">
           <span className="tabular-nums">
             {labels.resumeFrom} {formatPlayerTime(resumePrompt)}
           </span>

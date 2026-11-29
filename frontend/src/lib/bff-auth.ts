@@ -1,0 +1,260 @@
+import { useSyncExternalStore } from "react";
+
+export type BffSessionState = {
+  checked: boolean;
+  enabled: boolean;
+  authenticated: boolean;
+  auth0Enabled: boolean;
+  mode?: "api_key" | "auth0";
+  email?: string;
+};
+
+const API_KEY_STORAGE_KEY = "streamkeeper.api_key";
+
+let state: BffSessionState = {
+  checked: false,
+  enabled: false,
+  authenticated: false,
+  auth0Enabled: false,
+};
+
+let initPromise: Promise<BffSessionState> | null = null;
+const listeners = new Set<() => void>();
+
+function notify() {
+  listeners.forEach((cb) => {
+    try {
+      cb();
+    } catch {
+      /* ignore listener errors */
+    }
+  });
+}
+
+function setState(next: BffSessionState) {
+  state = next;
+  notify();
+}
+
+export function subscribeBffChange(cb: () => void): () => void {
+  listeners.add(cb);
+  return () => {
+    listeners.delete(cb);
+  };
+}
+
+export function getBffSnapshot(): BffSessionState {
+  return state;
+}
+
+export function useBffSession(): BffSessionState {
+  return useSyncExternalStore(subscribeBffChange, getBffSnapshot, getBffSnapshot);
+}
+
+export function isBffEnabled(): boolean {
+  return state.checked && state.enabled;
+}
+
+export function isBffAuthenticated(): boolean {
+  return state.checked && state.enabled && state.authenticated;
+}
+
+function readAndClearLegacyApiKey(clearNow: boolean): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const val = window.localStorage.getItem(API_KEY_STORAGE_KEY);
+    if (clearNow && val) {
+      window.localStorage.removeItem(API_KEY_STORAGE_KEY);
+    }
+    return val;
+  } catch {
+    return null;
+  }
+}
+
+function clearLegacyApiKey(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(API_KEY_STORAGE_KEY);
+  } catch {
+    /* ignore storage error */
+  }
+}
+
+async function parseJsonSafe(res: Response): Promise<Record<string, unknown> | null> {
+  const ct = res.headers.get("content-type") ?? "";
+  if (!ct.includes("application/json")) return null;
+  try {
+    return (await res.json()) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+export async function initBffSession(force = false): Promise<BffSessionState> {
+  if (typeof window === "undefined") return state;
+  if (!force && state.checked) return state;
+  if (!force && initPromise) return initPromise;
+
+  initPromise = (async () => {
+    try {
+      const res = await fetch("/bff/session", {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      const data = await parseJsonSafe(res);
+      if (!res.ok || !data || data.enabled !== true) {
+        setState({
+          checked: true,
+          enabled: false,
+          authenticated: false,
+          auth0Enabled: false,
+        });
+        return state;
+      }
+
+      let authenticated = Boolean(data.authenticated);
+      let mode: BffSessionState["mode"] =
+        data.mode === "api_key" || data.mode === "auth0" ? data.mode : undefined;
+      let email = typeof data.email === "string" ? data.email : undefined;
+      const auth0Enabled = Boolean(data.auth0Enabled);
+
+      if (authenticated) {
+        clearLegacyApiKey();
+      } else {
+        // Transparent one-time migration for operators who had an API key in localStorage
+        // before Edge BFF was enabled.
+        const legacyKey = readAndClearLegacyApiKey(false);
+        if (legacyKey && legacyKey.trim()) {
+          try {
+            const upgrade = await fetch("/bff/login/key", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: {
+                "Content-Type": "application/json",
+                Accept: "application/json",
+                "X-Requested-With": "StreamKeeper",
+              },
+              body: JSON.stringify({ apiKey: legacyKey.trim() }),
+            });
+            const upgradeData = await parseJsonSafe(upgrade);
+            if (upgrade.ok && upgradeData?.authenticated === true) {
+              authenticated = true;
+              mode = "api_key";
+              email = typeof upgradeData.email === "string" ? upgradeData.email : undefined;
+              clearLegacyApiKey();
+            } else if (upgrade.status === 401 || upgrade.status === 403) {
+              clearLegacyApiKey();
+            }
+          } catch {
+            /* keep unauthenticated state if migration request failed */
+          }
+        }
+      }
+
+      setState({
+        checked: true,
+        enabled: true,
+        authenticated,
+        auth0Enabled,
+        ...(authenticated ? { mode, email } : {}),
+      });
+      return state;
+    } catch {
+      setState({
+        checked: true,
+        enabled: false,
+        authenticated: false,
+        auth0Enabled: false,
+      });
+      return state;
+    } finally {
+      initPromise = null;
+    }
+  })();
+
+  return initPromise;
+}
+
+export async function loginBffWithApiKey(apiKey: string): Promise<BffSessionState> {
+  const res = await fetch("/bff/login/key", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      "X-Requested-With": "StreamKeeper",
+    },
+    body: JSON.stringify({ apiKey }),
+  });
+
+  const data = await parseJsonSafe(res);
+  if (!res.ok) {
+    const detail =
+      typeof data?.detail === "string" && data.detail.trim()
+        ? data.detail.trim()
+        : `HTTP ${res.status}`;
+    throw new Error(detail);
+  }
+
+  clearLegacyApiKey();
+  setState({
+    checked: true,
+    enabled: true,
+    authenticated: true,
+    auth0Enabled: Boolean(data?.auth0Enabled),
+    mode: "api_key",
+    email: typeof data?.email === "string" ? data.email : undefined,
+  });
+  return state;
+}
+
+export function startBffAuth0Login(redirectPath?: string): void {
+  const safeRedirect =
+    redirectPath && redirectPath.startsWith("/") && !redirectPath.startsWith("//")
+      ? redirectPath
+      : "/";
+  window.location.assign(`/bff/login/auth0?redirect=${encodeURIComponent(safeRedirect)}`);
+}
+
+export async function logoutBff(): Promise<{ logoutUrl?: string }> {
+  let logoutUrl: string | undefined;
+  try {
+    const res = await fetch("/bff/logout", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        Accept: "application/json",
+        "X-Requested-With": "StreamKeeper",
+      },
+    });
+    const data = await parseJsonSafe(res);
+    if (typeof data?.logoutUrl === "string" && data.logoutUrl.trim()) {
+      logoutUrl = data.logoutUrl.trim();
+    }
+  } catch {
+    /* still clear local BFF state */
+  }
+  clearLegacyApiKey();
+  setState({
+    ...state,
+    checked: true,
+    enabled: true,
+    authenticated: false,
+    mode: undefined,
+    email: undefined,
+  });
+  return { logoutUrl };
+}
+
+export function markBffUnauthorized(): void {
+  if (!state.enabled || !state.authenticated) return;
+  setState({
+    ...state,
+    authenticated: false,
+    mode: undefined,
+    email: undefined,
+  });
+}

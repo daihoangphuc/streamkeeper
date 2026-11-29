@@ -26,6 +26,7 @@ import {
   setExplicitAuth0Token,
 } from "@/lib/auth-token";
 import { isAuth0Configured } from "@/lib/auth0";
+import { isBffEnabled, markBffUnauthorized } from "@/lib/bff-auth";
 import { purgeGlobalQueryCache } from "@/lib/query-client";
 
 export { ApiError, describeApiError, type ApiErrorKind, type ValidationIssue };
@@ -77,6 +78,15 @@ type UnauthorizedHandler = () => void;
 
 function defaultUnauthorizedHandler() {
   if (typeof window === "undefined") return;
+  if (isBffEnabled()) {
+    markBffUnauthorized();
+    purgeGlobalQueryCache();
+    if (window.location.pathname !== "/login") {
+      const redirect = encodeURIComponent(window.location.pathname + window.location.search);
+      window.location.assign(`/login?reason=unauthorized&redirect=${redirect}`);
+    }
+    return;
+  }
   // If user is using Auth0 SSO, avoid instant hard-redirect loop or cache wipe on transient 401s
   if (isAuth0Configured()) {
     return;
@@ -194,7 +204,7 @@ export async function apiRequest<T = unknown>(
   const url = buildUrl(path, options.query);
   const headers = new Headers({ Accept: "application/json" });
 
-  if (!options.skipAuth) {
+  if (!options.skipAuth && !isBffEnabled()) {
     let token = await getEffectiveAuthToken();
     if (!token && isAuth0Configured() && !options.signal?.aborted) {
       token = await waitForAuth0Token(options.signal);
@@ -202,6 +212,10 @@ export async function apiRequest<T = unknown>(
     if (token) headers.set("Authorization", `Bearer ${token}`);
     const idToken = getEffectiveAuthIdToken();
     if (idToken) headers.set("X-Auth0-Id-Token", idToken);
+  }
+
+  if (method !== "GET") {
+    headers.set("X-Requested-With", "StreamKeeper");
   }
 
   let payload: BodyInit | undefined;
@@ -217,6 +231,7 @@ export async function apiRequest<T = unknown>(
   options.signal?.addEventListener("abort", externalAbort);
 
   const startedAt = Date.now();
+  const baseUrl = getApiBaseUrl();
   let response: Response;
   try {
     response = await fetch(url, {
@@ -224,9 +239,8 @@ export async function apiRequest<T = unknown>(
       headers,
       body: payload,
       signal: controller.signal,
-      // No cookies are used; the key travels in the Authorization header.
-      credentials: "omit",
-      mode: "cors",
+      credentials: baseUrl === "" ? "same-origin" : "include",
+      mode: baseUrl === "" ? "same-origin" : "cors",
     });
   } catch (cause) {
     const aborted = controller.signal.aborted;

@@ -1,7 +1,14 @@
 /**
  * Auth token manager for StreamKeeper console.
- * Exclusively manages Auth0 OAuth 2.0 Access Tokens (OIDC PKCE in-memory).
+ * Manages fallback client-side tokens (Vite dev / non-BFF mode) and delegates
+ * to Cloudflare Edge BFF HttpOnly cookies when BFF is active.
  */
+import {
+  getBffSnapshot,
+  isBffAuthenticated,
+  isBffEnabled,
+  subscribeBffChange,
+} from "@/lib/bff-auth";
 
 type TokenGetter = () => Promise<string | null>;
 
@@ -24,8 +31,10 @@ function notifyAuthChange() {
 
 export function subscribeAuthChange(cb: () => void): () => void {
   authChangeListeners.add(cb);
+  const unsubBff = subscribeBffChange(cb);
   return () => {
     authChangeListeners.delete(cb);
+    unsubBff();
   };
 }
 
@@ -52,10 +61,12 @@ export function setExplicitAuth0Token(
 }
 
 export function getEffectiveAuthIdToken(): string | null {
-  return cachedAuth0IdToken;
+  return isBffEnabled() ? null : cachedAuth0IdToken;
 }
 
 function getEffectiveAuthEmail(): string | null {
+  const bff = getBffSnapshot();
+  if (bff.enabled) return bff.email ?? null;
   return cachedAuth0Email;
 }
 
@@ -63,8 +74,13 @@ export const getEffectiveAuthUserEmail = getEffectiveAuthEmail;
 
 /**
  * Returns the effective Bearer token to send to the backend.
+ * Returns null when Edge BFF is active because credentials stay in HttpOnly cookies.
  */
 export async function getEffectiveAuthToken(): Promise<string | null> {
+  if (isBffEnabled()) {
+    return null;
+  }
+
   if (cachedAuth0Token) {
     return cachedAuth0Token;
   }
@@ -97,6 +113,9 @@ export async function getEffectiveAuthToken(): Promise<string | null> {
  * Synchronous snapshot of whether any authentication credential is present.
  */
 export function hasAnyAuthCredential(): boolean {
+  if (isBffEnabled()) {
+    return isBffAuthenticated();
+  }
   // Also read localStorage on every call: module-level hydration can run after
   // the first render in some chunking orders, which would otherwise look like
   // "logged out" immediately after a hard refresh.
@@ -137,17 +156,21 @@ export function hydrateApiKeyCredential(): string | null {
 export function setApiKeyCredential(key: string | null): void {
   if (typeof window !== "undefined") {
     try {
-      if (key) window.localStorage.setItem(API_KEY_STORAGE_KEY, key);
+      if (key && !isBffEnabled()) window.localStorage.setItem(API_KEY_STORAGE_KEY, key);
       else window.localStorage.removeItem(API_KEY_STORAGE_KEY);
     } catch {
       /* localStorage blocked: key still lives in memory for this tab */
     }
   }
   // Clear JWT-specific state so only the raw API key is sent to the backend.
-  setExplicitAuth0Token(key, null, null);
+  setExplicitAuth0Token(isBffEnabled() ? null : key, null, null);
 }
 
 export function hasApiKeyCredential(): boolean {
+  if (isBffEnabled()) {
+    const bff = getBffSnapshot();
+    return bff.authenticated && bff.mode === "api_key";
+  }
   return !!readPersistedApiKey() || !!cachedAuth0Token;
 }
 

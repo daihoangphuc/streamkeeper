@@ -5,18 +5,23 @@
   "main": "worker.ts",
   // Giu nguyen bien da cau hinh tren Cloudflare Dashboard neu khong truyen --var tu CI.
   "keep_vars": true,
+  "vars": {
+    "AUTH0_DOMAIN": "dev-vicvmansqgcf14x2.us.auth0.com",
+    "AUTH0_CLIENT_ID": "zGRWzpzyXqEmKW7zyMPGnwKxsmBx5d3u",
+    "AUTH0_AUDIENCE": "https://streamkeeper.phucndh.tech/api",
+  },
   "observability": {
-    "enabled": true
+    "enabled": true,
   },
   "assets": {
     "directory": "./dist",
     "not_found_handling": "single-page-application",
     "binding": "ASSETS",
-    // Khuyen nghi cho goi Free: dung Workers Routes (domain/* -> worker,
-    // domain/api/* & domain/media/* -> None) de API/media di thang Tunnel -> VPS (0 req Worker).
-    // Neu dung Custom Domain hoac *.workers.dev, run_worker_first dua cac route nay qua worker.ts
-    // (can dat ORIGIN_URL qua Dashboard hoac GitHub variable CF_ORIGIN_URL).
+    // Khuyen nghi cho goi Free khi dung Edge BFF: /bff/* va /api/* di qua worker.ts
+    // de quan ly HttpOnly cookie & gan Bearer token; con domain/media/* co the dat
+    // Worker = None tren Workers Routes de video segment di thang Tunnel -> VPS.
     "run_worker_first": [
+      "/bff/*",
       "/api/*",
       "/media/*",
       "/healthz",
@@ -26,7 +31,7 @@
       "/docs",
       "/docs/*",
       "/redoc",
-      "/redoc/*"
-    ]
-  }
+      "/redoc/*",
+    ],
+  },
 }

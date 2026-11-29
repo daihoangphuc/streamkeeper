@@ -1,0 +1,368 @@
+// Regressions for Cloudflare Worker Edge BFF (AES-GCM cookies, chunking, PKCE, CSRF, proxy auth).
+// Run with: npm test (from frontend/)
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import ts from "typescript";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(here, "..");
+const srcPath = path.resolve(root, "worker-bff.ts");
+const source = fs.readFileSync(srcPath, "utf8");
+const js = ts.transpileModule(source, {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+
+const probeFile = path.resolve(root, "__worker_bff_probe.mjs");
+fs.writeFileSync(probeFile, js);
+
+function getSetCookies(res) {
+  if (typeof res.headers.getSetCookie === "function") {
+    return res.headers.getSetCookie();
+  }
+  const single = res.headers.get("set-cookie");
+  return single ? [single] : [];
+}
+
+function setCookiesToCookieHeader(setCookies) {
+  const jar = new Map();
+  for (const line of setCookies) {
+    const [pair, ...attrs] = line.split(";");
+    const eq = pair.indexOf("=");
+    if (eq <= 0) continue;
+    const name = pair.slice(0, eq).trim();
+    const val = pair.slice(eq + 1).trim();
+    const isDelete = attrs.some((a) => /^max-age=0$/i.test(a.trim())) || val === "";
+    if (isDelete) jar.delete(name);
+    else jar.set(name, val);
+  }
+  return Array.from(jar.entries())
+    .map(([k, v]) => `${k}=${v}`)
+    .join("; ");
+}
+
+function makeFakeJwt(payloadObj) {
+  const header = Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url");
+  const payload = Buffer.from(JSON.stringify(payloadObj)).toString("base64url");
+  return `${header}.${payload}.sig`;
+}
+
+const origFetch = globalThis.fetch;
+
+try {
+  const bff = await import(pathToFileURL(probeFile).href);
+  const SECRET = "super-secret-32-byte-key-for-edge-bff-tests!";
+  const ORIGIN = new URL("https://origin.internal.test");
+  const BASE_ENV = {
+    ASSETS: { fetch: async () => new Response("ok") },
+    ORIGIN_URL: ORIGIN.toString(),
+    BFF_COOKIE_SECRET: SECRET,
+    AUTH0_DOMAIN: "auth0.example.com",
+    AUTH0_CLIENT_ID: "client-123",
+    AUTH0_CLIENT_SECRET: "client-secret-xyz",
+    AUTH0_AUDIENCE: "https://streamkeeper.phucndh.tech/api",
+  };
+
+  // 1) Seal & unseal + tamper rejection
+  const sealed = await bff.sealJson({ mode: "api_key", token: "sk_abc", exp: 9999999999 }, SECRET);
+  assert.ok(sealed.startsWith("v1."), "sealed cookie uses versioned prefix");
+  const unsealed = await bff.unsealJson(sealed, SECRET);
+  assert.deepEqual(unsealed, { mode: "api_key", token: "sk_abc", exp: 9999999999 });
+  assert.equal(await bff.unsealJson(sealed.slice(0, -2) + "xx", SECRET), null);
+  assert.equal(await bff.unsealJson(sealed, "wrong-secret-000000000000"), null);
+
+  // 2) Graceful capability probe when BFF secret is unset
+  {
+    const res = await bff.handleBffRequest(
+      new Request("https://streamkeeper.phucndh.tech/bff/session"),
+      { ...BASE_ENV, BFF_COOKIE_SECRET: undefined },
+      ORIGIN,
+    );
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.deepEqual(data, { enabled: false, authenticated: false, auth0Enabled: false });
+  }
+
+  // 3) POST /bff/login/key: CSRF protection + upstream verify + HttpOnly cookie (never leaks token)
+  {
+    const csrfFail = await bff.handleBffRequest(
+      new Request("https://streamkeeper.phucndh.tech/bff/login/key", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "https://evil.example.com",
+          "X-Requested-With": "StreamKeeper",
+        },
+        body: JSON.stringify({ apiKey: "sk_live_1" }),
+      }),
+      BASE_ENV,
+      ORIGIN,
+    );
+    assert.equal(csrfFail.status, 403, "mismatched Origin must be rejected with 403");
+
+    let upstreamAuth = null;
+    globalThis.fetch = async (url, init) => {
+      assert.equal(String(url), "https://origin.internal.test/api/v1/users/me");
+      upstreamAuth = new Headers(init?.headers).get("authorization");
+      return new Response(JSON.stringify({ email: "Operator@Example.com", role: "owner" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    };
+
+    const okRes = await bff.handleBffRequest(
+      new Request("https://streamkeeper.phucndh.tech/bff/login/key", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "https://streamkeeper.phucndh.tech",
+          "X-Requested-With": "StreamKeeper",
+        },
+        body: JSON.stringify({ apiKey: "sk_live_1" }),
+      }),
+      BASE_ENV,
+      ORIGIN,
+    );
+    assert.equal(upstreamAuth, "Bearer sk_live_1");
+    assert.equal(okRes.status, 200);
+    const okJson = await okRes.json();
+    assert.equal(okJson.enabled, true);
+    assert.equal(okJson.authenticated, true);
+    assert.equal(okJson.mode, "api_key");
+    assert.equal(okJson.email, "Operator@Example.com");
+    assert.equal("token" in okJson, false, "/bff/login/key response must never expose raw token");
+
+    const cookies = getSetCookies(okRes);
+    assert.equal(cookies.length, 1);
+    assert.match(cookies[0], /^__Host-sk_session=/);
+    assert.match(cookies[0], /\bHttpOnly\b/);
+    assert.match(cookies[0], /\bSecure\b/);
+    assert.match(cookies[0], /\bSameSite=Lax\b/);
+    assert.match(cookies[0], /\bPath=\//);
+    assert.doesNotMatch(cookies[0], /\bDomain=/i, "__Host- cookies must never set Domain");
+
+    // GET /bff/session reads HttpOnly cookie and strips token
+    const cookieHeader = setCookiesToCookieHeader(cookies);
+    const sessRes = await bff.handleBffRequest(
+      new Request("https://streamkeeper.phucndh.tech/bff/session", {
+        headers: { Cookie: cookieHeader },
+      }),
+      BASE_ENV,
+      ORIGIN,
+    );
+    assert.equal(sessRes.status, 200);
+    const sessJson = await sessRes.json();
+    assert.deepEqual(sessJson, {
+      enabled: true,
+      authenticated: true,
+      auth0Enabled: true,
+      mode: "api_key",
+      email: "Operator@Example.com",
+    });
+  }
+
+  // 4) Auth0 PKCE login -> callback (including >4KB chunking & state mismatch rejection)
+  {
+    const authRes = await bff.handleBffRequest(
+      new Request(
+        "https://streamkeeper.phucndh.tech/bff/login/auth0?redirect=%2Frecordings%3Fpage%3D2",
+      ),
+      BASE_ENV,
+      ORIGIN,
+    );
+    assert.equal(authRes.status, 302);
+    const location = new URL(authRes.headers.get("location"));
+    assert.equal(location.origin, "https://auth0.example.com");
+    assert.equal(location.pathname, "/authorize");
+    assert.equal(location.searchParams.get("code_challenge_method"), "S256");
+    assert.equal(
+      location.searchParams.get("redirect_uri"),
+      "https://streamkeeper.phucndh.tech/bff/callback",
+    );
+    const state = location.searchParams.get("state");
+    assert.ok(state && state.length > 10);
+
+    const pkceCookies = getSetCookies(authRes);
+    const pkceHeader = setCookiesToCookieHeader(pkceCookies);
+    assert.match(pkceHeader, /^__Host-sk_pkce=/);
+
+    // Mismatched state rejects safely without calling /oauth/token
+    const badStateRes = await bff.handleBffRequest(
+      new Request("https://streamkeeper.phucndh.tech/bff/callback?code=abc&state=wrong", {
+        headers: { Cookie: pkceHeader },
+      }),
+      BASE_ENV,
+      ORIGIN,
+    );
+    assert.equal(badStateRes.status, 302);
+    assert.equal(
+      badStateRes.headers.get("location"),
+      "https://streamkeeper.phucndh.tech/login?error=invalid_state",
+    );
+
+    // Huge JWT tokens (> 5KB) must chunk seamlessly across __Host-sk_session, .1, .2
+    const hugeAccessToken = makeFakeJwt({ sub: "auth0|1", scope: "a".repeat(2600) });
+    const hugeIdToken = makeFakeJwt({ email: "sso@example.com", pad: "b".repeat(2600) });
+    let tokenBody = null;
+    globalThis.fetch = async (url, init) => {
+      assert.equal(String(url), "https://auth0.example.com/oauth/token");
+      tokenBody = JSON.parse(String(init?.body));
+      return new Response(
+        JSON.stringify({
+          access_token: hugeAccessToken,
+          id_token: hugeIdToken,
+          refresh_token: "rt_secret_123",
+          expires_in: 3600,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    };
+
+    const cbRes = await bff.handleBffRequest(
+      new Request(
+        `https://streamkeeper.phucndh.tech/bff/callback?code=auth_code_9&state=${encodeURIComponent(state)}`,
+        { headers: { Cookie: pkceHeader } },
+      ),
+      BASE_ENV,
+      ORIGIN,
+    );
+    assert.equal(tokenBody.grant_type, "authorization_code");
+    assert.equal(tokenBody.code, "auth_code_9");
+    assert.ok(tokenBody.code_verifier.length >= 32);
+    assert.equal(cbRes.status, 302);
+    assert.equal(
+      cbRes.headers.get("location"),
+      "https://streamkeeper.phucndh.tech/recordings?page=2",
+    );
+
+    const cbCookies = getSetCookies(cbRes);
+    assert.ok(
+      cbCookies.some((c) => c.startsWith("__Host-sk_pkce=;")),
+      "PKCE cookie is cleared on callback",
+    );
+    const sessionChunks = cbCookies.filter((c) => /^__Host-sk_session(\.\d+)?=[^;]/.test(c));
+    assert.ok(
+      sessionChunks.length >= 2,
+      `expected multi-chunk cookie, got ${sessionChunks.length}`,
+    );
+    for (const sc of sessionChunks) {
+      assert.ok(
+        sc.length < 3800,
+        `each cookie header must fit safely under 4096B (got ${sc.length})`,
+      );
+    }
+
+    // Reassemble chunked cookie inside prepareBffApiProxy & test proxy behaviors
+    const chunkedJar = setCookiesToCookieHeader(cbCookies) + "; ui_pref=compact";
+    const apiUrl = new URL("https://streamkeeper.phucndh.tech/api/v1/targets");
+    const proxyOk = await bff.prepareBffApiProxy(
+      new Request(apiUrl, { method: "GET", headers: { Cookie: chunkedJar } }),
+      apiUrl,
+      BASE_ENV,
+    );
+    assert.equal(proxyOk.errorResponse, undefined);
+    assert.equal(proxyOk.headers.get("authorization"), `Bearer ${hugeAccessToken}`);
+    assert.equal(proxyOk.headers.get("x-auth0-id-token"), hugeIdToken);
+    assert.equal(
+      proxyOk.headers.get("cookie"),
+      "ui_pref=compact",
+      "BFF session cookies must be stripped before forwarding to VPS origin",
+    );
+
+    // Mutating request via cookie MUST enforce CSRF
+    const mutUrl = new URL("https://streamkeeper.phucndh.tech/api/v1/targets");
+    const csrfBlocked = await bff.prepareBffApiProxy(
+      new Request(mutUrl, {
+        method: "POST",
+        headers: {
+          Cookie: chunkedJar,
+          Origin: "https://streamkeeper.phucndh.tech",
+        },
+      }),
+      mutUrl,
+      BASE_ENV,
+    );
+    assert.equal(csrfBlocked.errorResponse?.status, 403);
+
+    // Edge Node request carrying explicit Authorization: Bearer bypasses cookie/CSRF
+    const nodeUrl = new URL("https://streamkeeper.phucndh.tech/api/v1/nodes/heartbeat");
+    const nodeProxy = await bff.prepareBffApiProxy(
+      new Request(nodeUrl, {
+        method: "POST",
+        headers: { Authorization: "Bearer sk_node_token" },
+      }),
+      nodeUrl,
+      BASE_ENV,
+    );
+    assert.equal(nodeProxy.errorResponse, undefined);
+    assert.equal(nodeProxy.headers.get("authorization"), "Bearer sk_node_token");
+
+    // 5) POST /bff/logout clears ALL chunks and provides Auth0 logoutUrl
+    const logoutRes = await bff.handleBffRequest(
+      new Request("https://streamkeeper.phucndh.tech/bff/logout", {
+        method: "POST",
+        headers: {
+          Cookie: chunkedJar,
+          Origin: "https://streamkeeper.phucndh.tech",
+          "X-Requested-With": "StreamKeeper",
+        },
+      }),
+      BASE_ENV,
+      ORIGIN,
+    );
+    assert.equal(logoutRes.status, 200);
+    const logoutData = await logoutRes.json();
+    assert.equal(logoutData.ok, true);
+    assert.match(logoutData.logoutUrl, /^https:\/\/auth0\.example\.com\/v2\/logout\?/);
+    const cleared = getSetCookies(logoutRes);
+    assert.ok(cleared.some((c) => c.startsWith("__Host-sk_session=;")));
+    assert.ok(cleared.some((c) => c.startsWith("__Host-sk_session.1=;")));
+  }
+
+  // 6) Expiring Auth0 session triggers silent refresh & emits new Set-Cookie
+  {
+    const oldExp = Math.floor(Date.now() / 1000) + 15; // within 60s window
+    const sealed = await bff.sealJson(
+      {
+        mode: "auth0",
+        token: "old_access_token",
+        idToken: makeFakeJwt({ email: "sso@example.com" }),
+        refreshToken: "rt_valid_1",
+        email: "sso@example.com",
+        exp: oldExp,
+      },
+      SECRET,
+    );
+    let refreshedCalled = false;
+    globalThis.fetch = async (url, init) => {
+      refreshedCalled = true;
+      assert.equal(String(url), "https://auth0.example.com/oauth/token");
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.grant_type, "refresh_token");
+      assert.equal(body.refresh_token, "rt_valid_1");
+      return new Response(
+        JSON.stringify({
+          access_token: "fresh_access_token",
+          expires_in: 7200,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    };
+
+    const apiUrl = new URL("https://streamkeeper.phucndh.tech/api/v1/users/me");
+    const res = await bff.prepareBffApiProxy(
+      new Request(apiUrl, { headers: { Cookie: `__Host-sk_session=${sealed}` } }),
+      apiUrl,
+      BASE_ENV,
+    );
+    assert.equal(refreshedCalled, true);
+    assert.equal(res.headers.get("authorization"), "Bearer fresh_access_token");
+    assert.ok(res.setCookies.length >= 1, "refreshed token emits updated HttpOnly cookie");
+  }
+} finally {
+  globalThis.fetch = origFetch;
+  fs.rmSync(probeFile, { force: true });
+}
+
+console.log("edge BFF session, chunking, PKCE, CSRF & proxy regressions: OK");

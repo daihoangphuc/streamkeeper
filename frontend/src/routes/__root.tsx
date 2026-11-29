@@ -73,6 +73,7 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
  */
 import { Auth0ProviderWrapper, getAuth0Config, useAuth0 } from "@/lib/auth0";
 import { hasAnyAuthCredential, hasApiKeyCredential, setExplicitAuth0Token } from "@/lib/auth-token";
+import { useBffSession } from "@/lib/bff-auth";
 
 function RootContent() {
   const tr = useT();
@@ -80,16 +81,17 @@ function RootContent() {
   const { queryClient } = Route.useRouteContext();
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const bff = useBffSession();
   const auth0 = useAuth0();
-  const auth0Configured = auth0.isConfigured;
-  const isAuth0Loading = auth0.isLoading;
-  const isAuth0Authenticated = auth0.isAuthenticated;
+  const auth0Configured = auth0.isConfigured && bff.checked && !bff.enabled;
+  const isAuth0Loading = auth0Configured && auth0.isLoading;
+  const isAuth0Authenticated = auth0Configured && auth0.isAuthenticated;
   const { getAccessTokenSilently, getIdTokenClaims, user: auth0User } = auth0;
 
   const [tokenHydrated, setTokenHydrated] = useState(!auth0Configured || hasAnyAuthCredential());
   const isLoginRoute = pathname === "/login";
   // Single-user API key counts as a valid session even when Auth0 is dormant.
-  const hasAuth = isAuth0Authenticated || hasAnyAuthCredential();
+  const hasAuth = bff.enabled ? bff.authenticated : isAuth0Authenticated || hasAnyAuthCredential();
 
   // Hydrate Auth0 access token once per session state change (never on every route change)
   useEffect(() => {
@@ -146,7 +148,7 @@ function RootContent() {
   ]);
 
   useEffect(() => {
-    if (isLoginRoute || isAuth0Loading) return;
+    if (!bff.checked || isLoginRoute || isAuth0Loading) return;
     if (!hasAuth) {
       void navigate({
         to: "/login",
@@ -154,15 +156,17 @@ function RootContent() {
         search: { redirect: pathname } as never,
       });
     }
-  }, [hasAuth, isLoginRoute, isAuth0Loading, pathname, navigate]);
+  }, [bff.checked, hasAuth, isLoginRoute, isAuth0Loading, pathname, navigate]);
 
   return (
     <QueryClientProvider client={queryClient}>
       {isLoginRoute ? (
         <Outlet />
-      ) : isAuth0Loading || (isAuth0Authenticated && !tokenHydrated) ? (
+      ) : !bff.checked || isAuth0Loading || (isAuth0Authenticated && !tokenHydrated) ? (
         <div className="min-app-frame grid place-items-center bg-background">
-          <div className="section-eyebrow animate-pulse">{tr("auth.authorizing")}</div>
+          <div className="section-eyebrow animate-pulse">
+            {!bff.checked ? tr("auth.checking") : tr("auth.authorizing")}
+          </div>
         </div>
       ) : !hasAuth ? (
         <div className="min-app-frame grid place-items-center bg-background">

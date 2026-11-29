@@ -1,20 +1,15 @@
 /**
- * StreamKeeper console - Cloudflare Worker.
+ * StreamKeeper console - Cloudflare Worker (Static SPA + Edge BFF).
  *
  * - Static assets (dist/) duoc serve boi Cloudflare, SPA fallback index.html.
- * - Khi dung che do Worker Proxy (Custom Domain), /api/*, /media/* va health/docs
- *   duoc proxy streaming ve Pingora gateway tren VPS (qua Cloudflare Tunnel).
- * - Neu dung che do Workers Routes Bypass (khuyen nghi cho goi Free), cac route
- *   /api/* va /media/* duoc gan Worker = None tren Dashboard de di thang Tunnel,
- *   chi con static assets/SPA di qua Workers Assets (0 Worker invocation cho API/Media).
- *
- * Khong dat API key hay secret o day. FE gui Bearer trong header, Worker chi chuyen tiep.
+ * - Cac route /bff/* quan ly session cookie HttpOnly (ma hoa AES-256-GCM)
+ *   va Auth0 OAuth 2.0 PKCE de trinh duyet khong giu token/API key.
+ * - /api/* va health/docs di qua Worker de giai ma cookie -> gan Bearer token
+ *   truoc khi proxy ve Pingora gateway tren VPS (qua Cloudflare Tunnel).
+ * - /media/* dung signed URL (exp/sig), co the bypass thang bang Workers Routes
+ *   hoac proxy + Edge Cache tai Worker.
  */
-interface Env {
-  // Toi thieu de khong can them @cloudflare/workers-types (wrangler tu bundle).
-  ASSETS: { fetch(request: Request): Promise<Response> };
-  ORIGIN_URL?: string;
-}
+import { type BffEnv, handleBffRequest, prepareBffApiProxy } from "./worker-bff";
 
 interface ExecutionContextLike {
   waitUntil(promise: Promise<unknown>): void;
@@ -51,35 +46,55 @@ function jsonError(status: number, detail: string): Response {
   });
 }
 
+function resolveOrigin(
+  env: BffEnv,
+  url: URL,
+): { origin: URL; error?: never } | { origin?: never; error: Response } {
+  const rawOrigin = env.ORIGIN_URL?.trim();
+  if (!rawOrigin) {
+    return { error: jsonError(503, "Worker ORIGIN_URL is not configured") };
+  }
+
+  let origin: URL;
+  try {
+    origin = new URL(rawOrigin);
+  } catch {
+    return { error: jsonError(503, "Worker ORIGIN_URL is not configured") };
+  }
+
+  if (
+    (origin.protocol !== "http:" && origin.protocol !== "https:") ||
+    origin.hostname.toLowerCase() === "origin.example.com"
+  ) {
+    return { error: jsonError(503, "Worker ORIGIN_URL is not configured") };
+  }
+
+  if (origin.hostname.toLowerCase() === url.hostname.toLowerCase()) {
+    return { error: jsonError(508, "ORIGIN_URL must not match the frontend hostname") };
+  }
+
+  return { origin };
+}
+
 export default {
-  async fetch(request: Request, env: Env, ctx?: ExecutionContextLike): Promise<Response> {
+  async fetch(request: Request, env: BffEnv, ctx?: ExecutionContextLike): Promise<Response> {
     const url = new URL(request.url);
+    const isBffRoute = url.pathname === "/bff" || url.pathname.startsWith("/bff/");
+
+    if (isBffRoute) {
+      const resolved = resolveOrigin(env, url);
+      return handleBffRequest(request, env, resolved.origin ?? null);
+    }
+
     if (!PROXY_PATH.test(url.pathname)) {
       return env.ASSETS.fetch(request);
     }
 
-    const rawOrigin = env.ORIGIN_URL?.trim();
-    if (!rawOrigin) {
-      return jsonError(503, "Worker ORIGIN_URL is not configured");
+    const resolved = resolveOrigin(env, url);
+    if (resolved.error) {
+      return resolved.error;
     }
-
-    let origin: URL;
-    try {
-      origin = new URL(rawOrigin);
-    } catch {
-      return jsonError(503, "Worker ORIGIN_URL is not configured");
-    }
-
-    if (
-      (origin.protocol !== "http:" && origin.protocol !== "https:") ||
-      origin.hostname.toLowerCase() === "origin.example.com"
-    ) {
-      return jsonError(503, "Worker ORIGIN_URL is not configured");
-    }
-
-    if (origin.hostname.toLowerCase() === url.hostname.toLowerCase()) {
-      return jsonError(508, "ORIGIN_URL must not match the frontend hostname");
-    }
+    const { origin } = resolved;
 
     const cacheableImmutableMedia =
       request.method === "GET" &&
@@ -108,8 +123,13 @@ export default {
       }
     }
 
+    const proxyAuth = await prepareBffApiProxy(request, url, env);
+    if (proxyAuth.errorResponse) {
+      return proxyAuth.errorResponse;
+    }
+
     const target = new URL(url.pathname + url.search, origin);
-    const headers = new Headers(request.headers);
+    const headers = proxyAuth.headers;
     for (const h of HOP_BY_HOP_HEADERS) {
       headers.delete(h);
     }
@@ -154,6 +174,15 @@ export default {
         const miss = new Response(upstream.body, upstream);
         miss.headers.set("X-StreamKeeper-Edge-Cache", "MISS");
         return miss;
+      }
+
+      if (proxyAuth.setCookies.length > 0) {
+        const res = new Response(upstream.body, upstream);
+        for (const cookie of proxyAuth.setCookies) {
+          res.headers.append("Set-Cookie", cookie);
+        }
+        res.headers.set("Cache-Control", "private, no-store");
+        return res;
       }
       return upstream;
     } catch {
