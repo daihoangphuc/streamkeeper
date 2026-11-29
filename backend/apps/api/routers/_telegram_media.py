@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 
 from apps.api.routers.media import MIME, _rewrite_manifest
 from packages.core.hls import (
@@ -21,6 +21,7 @@ from packages.core.hls import (
     manifest_needs_sanitization,
     parse_extinf_segments,
     sanitize_vod_manifest,
+    total_hls_duration_seconds,
 )
 from packages.core.logging import get_logger
 from packages.core.settings import Settings
@@ -865,6 +866,17 @@ async def _load_clean_manifest_body(
             segments_after=after_count,
         )
         if "#EXT-X-ENDLIST" in cleaned:
+            repaired_duration = max(1, round(total_hls_duration_seconds(cleaned)))
+            try:
+                async with session_scope() as session:
+                    await session.execute(
+                        update(RecordingFile)
+                        .where(RecordingFile.storage_key == key)
+                        .values(duration_seconds=repaired_duration, segment_count=after_count)
+                    )
+            except Exception as exc:  # noqa: BLE001
+                log.warning("telegram.manifest_db_sync_failed", key=key, error=str(exc))
+
             cache_path = store.cache_path_for(key)
             partial_path = f"{cache_path}.{uuid.uuid4().hex}.partial"
             try:

@@ -11,6 +11,15 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { api, apiUrl, describeApiError } from "@/lib/api-client";
+import {
+  detectCodecTrackMode,
+  detectFragTrackMode,
+  fragCoversTime,
+  shouldSwitchTrackMode,
+  type BufferCodecsLike,
+  type ElementaryStreamsLike,
+  type MediaTrackMode,
+} from "@/lib/hls-track-mode";
 import { recordingsRepository } from "@/lib/repositories";
 import {
   formatPlayerTime,
@@ -75,6 +84,7 @@ export function RecordingPlayer({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [isBuffering, setIsBuffering] = useState(false);
+  const [isAudioOnly, setIsAudioOnly] = useState(false);
   // Thanh buffer that (YouTube-style): % da dem (buffered) + % da xem (played).
   const [bufferedPct, setBufferedPct] = useState(0);
   const [playedPct, setPlayedPct] = useState(0);
@@ -138,6 +148,7 @@ export function RecordingPlayer({
     setPosterUrl(null);
     setHasStarted(false);
     setIsPlaying(false);
+    setIsAudioOnly(false);
     currentTimeRef.current = 0;
     // The clock is written imperatively (no React state); reset the DOM text
     // too, otherwise a new recording briefly shows the previous one's time.
@@ -228,8 +239,27 @@ export function RecordingPlayer({
     let seekTargetSeconds = 0;
     let seekGeneration = 0;
     let seekAwaitingFrame = false;
+    let sessionTrackMode: MediaTrackMode = "unknown";
+    let pendingModeBoundary: {
+      start: number;
+      end: number;
+      targetMode: "av" | "audio";
+    } | null = null;
+    let lastTrackSwitch: { mode: "av" | "audio"; time: number; at: number } | null = null;
+    let isSwitchingTrackMode = false;
+    let pendingResumeAfterSwitch = false;
+    let switchTrackMode: ((targetMode: "av" | "audio", targetTime: number) => void) | null = null;
 
-    const onWaiting = () => setIsBuffering(true);
+    const onWaiting = () => {
+      if (isSwitchingTrackMode) return;
+      setIsBuffering(true);
+      if (
+        pendingModeBoundary &&
+        fragCoversTime(pendingModeBoundary.start, pendingModeBoundary.end, video.currentTime)
+      ) {
+        switchTrackMode?.(pendingModeBoundary.targetMode, video.currentTime);
+      }
+    };
     const onPlay = () => {
       setHasStarted(true);
       setIsPlaying(true);
@@ -240,6 +270,7 @@ export function RecordingPlayer({
     const onPlaying = () => {
       setIsBuffering(false);
       seekAwaitingFrame = false;
+      pendingResumeAfterSwitch = false;
       setError(null);
       failedSegmentEndRef.current = null;
       setCanSkipFailedSegment(false);
@@ -255,7 +286,14 @@ export function RecordingPlayer({
       }
     };
     const onSeeked = () => {
-      if (seekStartedAt === null) return;
+      if (isSwitchingTrackMode) return;
+      if (seekStartedAt === null) {
+        if (sessionTrackMode === "audio") {
+          seekAwaitingFrame = false;
+          setIsBuffering(false);
+        }
+        return;
+      }
 
       const startedAt = seekStartedAt;
       const targetSeconds = seekTargetSeconds;
@@ -273,16 +311,34 @@ export function RecordingPlayer({
           durationMs: Math.round(performance.now() - startedAt),
         });
       };
-      if (typeof video.requestVideoFrameCallback === "function") {
+      // Audio-only segments do not render a new video frame, so requestVideoFrameCallback would hang.
+      if (
+        sessionTrackMode !== "audio" &&
+        video.videoWidth > 0 &&
+        typeof video.requestVideoFrameCallback === "function"
+      ) {
         video.requestVideoFrameCallback(reportSeek);
       } else {
         window.requestAnimationFrame(reportSeek);
       }
     };
     const onCanPlay = () => {
-      if (!seekAwaitingFrame) setIsBuffering(false);
+      if (isSwitchingTrackMode) return;
+      if (sessionTrackMode === "audio") {
+        seekAwaitingFrame = false;
+        setIsBuffering(false);
+      } else if (!seekAwaitingFrame) {
+        setIsBuffering(false);
+      }
+      if (pendingResumeAfterSwitch) {
+        pendingResumeAfterSwitch = false;
+        void video.play().catch((err: unknown) => {
+          console.warn("Play failed after track mode switch:", err);
+        });
+      }
     };
     const onPause = () => {
+      if (isSwitchingTrackMode || pendingResumeAfterSwitch) return;
       setIsBuffering(false);
       setIsPlaying(false);
     };
@@ -324,7 +380,16 @@ export function RecordingPlayer({
       }
     };
     const onProgress = () => updateBufferBar();
-    const onTimeUpdate = () => updateBufferBar();
+    const onTimeUpdate = () => {
+      updateBufferBar();
+      if (
+        !isSwitchingTrackMode &&
+        pendingModeBoundary &&
+        fragCoversTime(pendingModeBoundary.start, pendingModeBoundary.end, video.currentTime)
+      ) {
+        switchTrackMode?.(pendingModeBoundary.targetMode, video.currentTime);
+      }
+    };
     const onTimeDisplay = () => {
       const next = Math.floor(video.currentTime);
       if (next === currentTimeRef.current) return;
@@ -366,11 +431,18 @@ export function RecordingPlayer({
     // để chủ động tải trước segment xung quanh vị trí seek vào cache đĩa.
     let seekHintTimer: number | null = null;
     const onSeeking = () => {
+      if (isSwitchingTrackMode) return;
       setIsBuffering(true);
       seekGeneration += 1;
       seekAwaitingFrame = true;
       seekStartedAt = performance.now();
       seekTargetSeconds = video.currentTime;
+      if (
+        pendingModeBoundary &&
+        !fragCoversTime(pendingModeBoundary.start, pendingModeBoundary.end, video.currentTime)
+      ) {
+        pendingModeBoundary = null;
+      }
       if (isHls && video.currentTime > 0) {
         if (seekHintTimer) window.clearTimeout(seekHintTimer);
         seekHintTimer = window.setTimeout(() => {
@@ -415,155 +487,286 @@ export function RecordingPlayer({
             setError("Trình duyệt này không hỗ trợ phát HLS.");
             return;
           }
-          hls = new Hls({
-            // Retry media requests with bounded exponential backoff. 520/5xx
-            // responses are transient often enough that stopping at the first
-            // fatal loader error makes a successful seek look like a dead player.
-            manifestLoadPolicy: {
-              default: {
-                maxTimeToFirstByteMs: 10_000,
-                maxLoadTimeMs: 30_000,
-                timeoutRetry: { maxNumRetry: 2, retryDelayMs: 300, maxRetryDelayMs: 1_000 },
-                errorRetry: { maxNumRetry: 4, retryDelayMs: 500, maxRetryDelayMs: 4_000 },
-              },
-            },
-            playlistLoadPolicy: {
-              default: {
-                maxTimeToFirstByteMs: 10_000,
-                maxLoadTimeMs: 30_000,
-                timeoutRetry: { maxNumRetry: 2, retryDelayMs: 300, maxRetryDelayMs: 1_000 },
-                errorRetry: { maxNumRetry: 4, retryDelayMs: 500, maxRetryDelayMs: 4_000 },
-              },
-            },
-            fragLoadPolicy: {
-              default: {
-                maxTimeToFirstByteMs: 10_000,
-                maxLoadTimeMs: 60_000,
-                timeoutRetry: { maxNumRetry: 3, retryDelayMs: 300, maxRetryDelayMs: 1_000 },
-                errorRetry: { maxNumRetry: 5, retryDelayMs: 500, maxRetryDelayMs: 4_000 },
-              },
-            },
-            enableWorker: true,
-            lowLatencyMode: false,
-            // Cho phep demux tung phan ngay khi chunk 64KB dang truyen ve -> co frame phat ngay!
-            progressive: true,
-            // Giu ~2 phut buffer da xem trong RAM: tua nguoc gan day van phat tuc thi,
-            // ma khong ngam 20 phut video da xem trong bo nho may nguoi dung.
-            backBufferLength: 120,
-            // YouTube-style Adaptive Buffer Pacing (TTFF < 1s):
-            // Ban dau chi dem ~12s (1 segment HLS 10s) de tap trung 100% bang
-            // thong cho frame phat NGAY, sau do no ra toi da 24s khi on dinh.
-            // Khong tai o at 2-5 phut buffer lam nghen bang thong va gay lag
-            // khi mo/tua nhu ban cu.
-            // Mot segment HLS o day ~20s. Dat buffer target >= 1.5 segment de
-            // hls.js luon load it nhat mot fragment va khong bao gio nghi that
-            // buffer khi dang seek (maxBufferLength=12 < 20s lam no tin la du).
-            maxBufferLength: 30,
-            maxMaxBufferLength: 60,
-            maxBufferSize: 60 * 1000 * 1000, // 60MB RAM ceiling
-            startFragPrefetch: true,
-            // Khong tai rendition 1080p khi khung player chi 480px: tiet kiem
-            // 50-70% byte cho frame dau tien -> TTFF giam ro tren mang yeu.
-            capLevelToPlayerSize: true,
-            startLevel: -1, // auto (abr chon theo abrEwmaDefaultEstimate)
-            // Uoc luong bang thong 5Mbps giup hls.js tai aggressive ngay tu dau
-            abrEwmaDefaultEstimate: 5_000_000,
-            // Bo qua khoang trong nho <= 0.5s giua cac segment, khong bi dung "Dang dem video..."
-            maxBufferHole: 0.5,
-            // Dung tolerance mac dinh (0.25). Giam xuong 0.1 khien hls.js KHONG
-            // tim thay fragment chua vi tri seek (segment ~20s, EXTINF lech)
-            // -> khong gui request nao ma kẹt o NETWORK_LOADING (buffered chi
-            // con [0, 12s] trong khi currentTime da o 1419s).
-            maxFragLookUpTolerance: 0.25,
-          });
-
-          // Tu phuc hoi loi mang va media de video khong bi ngat dot ngot
-          let netErrors = 0;
-          type HlsErrorPayload = {
-            fatal?: boolean;
-            type?: string;
-            details?: string;
-            response?: { code?: number };
-            frag?: { start?: number; duration?: number };
-          };
-          let mediaErrors = 0;
-          const failPlayback = (message: string, skipTo?: number) => {
-            retryPositionRef.current = Number.isFinite(video.currentTime) ? video.currentTime : 0;
-            failedSegmentEndRef.current = skipTo ?? null;
-            setCanSkipFailedSegment(skipTo !== undefined);
-            setIsBuffering(false);
-            setIsPlaying(false);
-            setError(message);
-            try {
-              hls.destroy();
-            } catch (err) {
-              void err;
-            }
-          };
-          // Treat transport failures as consecutive failures. A 520 or transient
-          // Telegram/CDN hiccup should not poison the whole playback session
-          // after an earlier seek recovered successfully.
-          hls.on(Hls.Events.FRAG_LOADED, () => {
-            netErrors = 0;
-            mediaErrors = 0;
-          });
-          hls.on(Hls.Events.ERROR, (_evt: unknown, data: HlsErrorPayload) => {
-            console.error("[HLS Error]", data);
-            if (!data?.fatal) return;
-            if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-              netErrors++;
-              const status = data.response?.code;
-              // 403/404 usually mean an expired/invalid signed URL or missing
-              // segment. 5xx (including Cloudflare 520) can be transient, so
-              // let hls.js retry and restart loading before showing a hard error.
-              if (status === 403 || status === 404 || netErrors > 3) {
-                resumeAfterRecoveryRef.current = resumeAfterRecoveryRef.current || !video.paused;
-                const reason =
-                  status !== 403 && status !== 404
-                    ? "Máy chủ media đang lỗi tạm thời."
-                    : "Link phát hết hạn hoặc segment không còn khả dụng.";
-                failPlayback(
-                  `Không tải được video (${status || "Network"}, ${data.details ?? "network error"}). ${reason} Bấm Thử lại để tiếp tục tại vị trí hiện tại.`,
-                  data.frag &&
-                    Number.isFinite(data.frag.start) &&
-                    Number.isFinite(data.frag.duration)
-                    ? data.frag.start! + data.frag.duration! + 0.05
-                    : undefined,
-                );
-                return;
-              }
-              // HLS.js has exhausted its bounded per-request retries. Restart
-              // at the current playhead after a short backoff; immediate
-              // startLoad() can create a tight fatal-error loop on a dead origin.
-              if (fatalRetryTimer) window.clearTimeout(fatalRetryTimer);
-              const retryAt = video.currentTime;
-              fatalRetryTimer = window.setTimeout(
-                () => {
-                  fatalRetryTimer = null;
-                  if (!destroyed) hls.startLoad(retryAt);
+          const mountHls = (startPos: number, resumeAfterMount: boolean) => {
+            pendingResumeAfterSwitch = resumeAfterMount;
+            const instance = new Hls({
+              // Retry media requests with bounded exponential backoff. 520/5xx
+              // responses are transient often enough that stopping at the first
+              // fatal loader error makes a successful seek look like a dead player.
+              manifestLoadPolicy: {
+                default: {
+                  maxTimeToFirstByteMs: 10_000,
+                  maxLoadTimeMs: 30_000,
+                  timeoutRetry: { maxNumRetry: 2, retryDelayMs: 300, maxRetryDelayMs: 1_000 },
+                  errorRetry: { maxNumRetry: 4, retryDelayMs: 500, maxRetryDelayMs: 4_000 },
                 },
-                Math.min(3000, 500 * 2 ** (netErrors - 1)),
-              );
-            } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-              // recover 1-2 lần, quá N lần thì destroy có hướng dẫn thay vì kẹt.
-              mediaErrors++;
-              if (mediaErrors <= 2) {
-                hls.recoverMediaError();
+              },
+              playlistLoadPolicy: {
+                default: {
+                  maxTimeToFirstByteMs: 10_000,
+                  maxLoadTimeMs: 30_000,
+                  timeoutRetry: { maxNumRetry: 2, retryDelayMs: 300, maxRetryDelayMs: 1_000 },
+                  errorRetry: { maxNumRetry: 4, retryDelayMs: 500, maxRetryDelayMs: 4_000 },
+                },
+              },
+              fragLoadPolicy: {
+                default: {
+                  maxTimeToFirstByteMs: 10_000,
+                  maxLoadTimeMs: 60_000,
+                  timeoutRetry: { maxNumRetry: 3, retryDelayMs: 300, maxRetryDelayMs: 1_000 },
+                  errorRetry: { maxNumRetry: 5, retryDelayMs: 500, maxRetryDelayMs: 4_000 },
+                },
+              },
+              enableWorker: true,
+              lowLatencyMode: false,
+              // Cho phep demux tung phan ngay khi chunk 64KB dang truyen ve -> co frame phat ngay!
+              progressive: true,
+              // Giu ~2 phut buffer da xem trong RAM: tua nguoc gan day van phat tuc thi,
+              // ma khong ngam 20 phut video da xem trong bo nho may nguoi dung.
+              backBufferLength: 120,
+              // YouTube-style Adaptive Buffer Pacing (TTFF < 1s):
+              // Ban dau chi dem ~12s (1 segment HLS 10s) de tap trung 100% bang
+              // thong cho frame phat NGAY, sau do no ra toi da 24s khi on dinh.
+              // Khong tai o at 2-5 phut buffer lam nghen bang thong va gay lag
+              // khi mo/tua nhu ban cu.
+              // Mot segment HLS o day ~20s. Dat buffer target >= 1.5 segment de
+              // hls.js luon load it nhat mot fragment va khong bao gio nghi that
+              // buffer khi dang seek (maxBufferLength=12 < 20s lam no tin la du).
+              maxBufferLength: 30,
+              maxMaxBufferLength: 60,
+              maxBufferSize: 60 * 1000 * 1000, // 60MB RAM ceiling
+              startFragPrefetch: true,
+              // Khong tai rendition 1080p khi khung player chi 480px: tiet kiem
+              // 50-70% byte cho frame dau tien -> TTFF giam ro tren mang yeu.
+              capLevelToPlayerSize: true,
+              startLevel: -1, // auto (abr chon theo abrEwmaDefaultEstimate)
+              startPosition: startPos > 0 ? startPos : -1,
+              // Uoc luong bang thong 5Mbps giup hls.js tai aggressive ngay tu dau
+              abrEwmaDefaultEstimate: 5_000_000,
+              // Bo qua khoang trong nho <= 0.5s giua cac segment, khong bi dung "Dang dem video..."
+              maxBufferHole: 0.5,
+              // Dung tolerance mac dinh (0.25). Giam xuong 0.1 khien hls.js KHONG
+              // tim thay fragment chua vi tri seek (segment ~20s, EXTINF lech)
+              // -> khong gui request nao ma kẹt o NETWORK_LOADING (buffered chi
+              // con [0, 12s] trong khi currentTime da o 1419s).
+              maxFragLookUpTolerance: 0.25,
+            });
+            hls = instance;
+
+            // Tu phuc hoi loi mang va media de video khong bi ngat dot ngot
+            let netErrors = 0;
+            type HlsErrorPayload = {
+              fatal?: boolean;
+              type?: string;
+              details?: string;
+              response?: { code?: number };
+              frag?: {
+                start?: number;
+                end?: number;
+                duration?: number;
+                elementaryStreams?: ElementaryStreamsLike;
+              };
+            };
+            let mediaErrors = 0;
+            const failPlayback = (message: string, skipTo?: number) => {
+              isSwitchingTrackMode = false;
+              pendingResumeAfterSwitch = false;
+              retryPositionRef.current = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+              failedSegmentEndRef.current = skipTo ?? null;
+              setCanSkipFailedSegment(skipTo !== undefined);
+              setIsBuffering(false);
+              setIsPlaying(false);
+              setError(message);
+              try {
+                instance.destroy();
+              } catch (err) {
+                void err;
+              }
+            };
+
+            instance.on(Hls.Events.MANIFEST_PARSED, () => {
+              if (instance !== hls) return;
+              isSwitchingTrackMode = false;
+            });
+            instance.on(Hls.Events.BUFFER_CODECS, (_evt: unknown, data: BufferCodecsLike) => {
+              if (instance !== hls) return;
+              const detected = detectCodecTrackMode(data);
+              if (detected !== "unknown") {
+                sessionTrackMode = detected;
+                setIsAudioOnly(detected === "audio");
+              }
+              isSwitchingTrackMode = false;
+            });
+            instance.on(
+              Hls.Events.FRAG_PARSED,
+              (
+                _evt: unknown,
+                data: {
+                  frag?: {
+                    start?: number;
+                    end?: number;
+                    duration?: number;
+                    elementaryStreams?: ElementaryStreamsLike;
+                  };
+                },
+              ) => {
+                const frag = data?.frag;
+                if (!frag || instance !== hls) return;
+                const fragMode = detectFragTrackMode(frag.elementaryStreams);
+                if (
+                  fragMode === "unknown" ||
+                  sessionTrackMode === "unknown" ||
+                  fragMode === sessionTrackMode
+                ) {
+                  return;
+                }
+                const start = Number.isFinite(frag.start) ? frag.start! : 0;
+                const end = Number.isFinite(frag.end)
+                  ? frag.end!
+                  : start + (Number.isFinite(frag.duration) ? frag.duration! : 0);
+                if (fragCoversTime(start, end, video.currentTime)) {
+                  switchTrackMode?.(fragMode, video.currentTime);
+                } else {
+                  pendingModeBoundary = { start, end, targetMode: fragMode };
+                }
+              },
+            );
+
+            // Treat transport failures as consecutive failures. A 520 or transient
+            // Telegram/CDN hiccup should not poison the whole playback session
+            // after an earlier seek recovered successfully.
+            instance.on(Hls.Events.FRAG_LOADED, () => {
+              netErrors = 0;
+              mediaErrors = 0;
+            });
+            instance.on(Hls.Events.ERROR, (_evt: unknown, data: HlsErrorPayload) => {
+              if (instance !== hls) return;
+              console.error("[HLS Error]", data);
+              if (data.type === Hls.ErrorTypes.MEDIA_ERROR && data.frag) {
+                const fragMode = detectFragTrackMode(data.frag.elementaryStreams);
+                if (
+                  fragMode !== "unknown" &&
+                  sessionTrackMode !== "unknown" &&
+                  fragMode !== sessionTrackMode
+                ) {
+                  switchTrackMode?.(fragMode, video.currentTime);
+                  return;
+                }
+              }
+              if (!data?.fatal) return;
+              if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+                netErrors++;
+                const status = data.response?.code;
+                // 403/404 usually mean an expired/invalid signed URL or missing
+                // segment. 5xx (including Cloudflare 520) can be transient, so
+                // let hls.js retry and restart loading before showing a hard error.
+                if (status === 403 || status === 404 || netErrors > 3) {
+                  resumeAfterRecoveryRef.current = resumeAfterRecoveryRef.current || !video.paused;
+                  const reason =
+                    status !== 403 && status !== 404
+                      ? "Máy chủ media đang lỗi tạm thời."
+                      : "Link phát hết hạn hoặc segment không còn khả dụng.";
+                  failPlayback(
+                    `Không tải được video (${status || "Network"}, ${data.details ?? "network error"}). ${reason} Bấm Thử lại để tiếp tục tại vị trí hiện tại.`,
+                    data.frag &&
+                      Number.isFinite(data.frag.start) &&
+                      Number.isFinite(data.frag.duration)
+                      ? data.frag.start! + data.frag.duration! + 0.05
+                      : undefined,
+                  );
+                  return;
+                }
+                // HLS.js has exhausted its bounded per-request retries. Restart
+                // at the current playhead after a short backoff; immediate
+                // startLoad() can create a tight fatal-error loop on a dead origin.
+                if (fatalRetryTimer) window.clearTimeout(fatalRetryTimer);
+                const retryAt = video.currentTime;
+                fatalRetryTimer = window.setTimeout(
+                  () => {
+                    fatalRetryTimer = null;
+                    if (!destroyed && hls === instance) instance.startLoad(retryAt);
+                  },
+                  Math.min(3000, 500 * 2 ** (netErrors - 1)),
+                );
+              } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+                // recover 1-2 lần, quá N lần thì destroy có hướng dẫn thay vì kẹt.
+                mediaErrors++;
+                if (mediaErrors <= 2) {
+                  instance.recoverMediaError();
+                } else {
+                  resumeAfterRecoveryRef.current = resumeAfterRecoveryRef.current || !video.paused;
+                  failPlayback(
+                    `Lỗi giải mã video (${data.details ?? "media error"}): đã thử phục hồi ${mediaErrors} lần. Bấm Thử lại để tiếp tục tại vị trí hiện tại.`,
+                  );
+                }
               } else {
                 resumeAfterRecoveryRef.current = resumeAfterRecoveryRef.current || !video.paused;
                 failPlayback(
-                  `Lỗi giải mã video (${data.details ?? "media error"}): đã thử phục hồi ${mediaErrors} lần. Bấm Thử lại để tiếp tục tại vị trí hiện tại.`,
+                  `Lỗi phát HLS: ${data.details ?? "unknown"}. Bấm Thử lại để tiếp tục tại vị trí hiện tại.`,
                 );
               }
-            } else {
-              resumeAfterRecoveryRef.current = resumeAfterRecoveryRef.current || !video.paused;
-              failPlayback(
-                `Lỗi phát HLS: ${data.details ?? "unknown"}. Bấm Thử lại để tiếp tục tại vị trí hiện tại.`,
-              );
+            });
+            instance.loadSource(source.url);
+            instance.attachMedia(video);
+          };
+
+          switchTrackMode = (targetMode: "av" | "audio", rawTargetTime: number) => {
+            const targetTime = Math.max(0, Number.isFinite(rawTargetTime) ? rawTargetTime : 0);
+            const nowMs = performance.now();
+            if (
+              !shouldSwitchTrackMode(sessionTrackMode, targetMode, {
+                targetTime,
+                nowMs,
+                lastSwitch: lastTrackSwitch,
+              })
+            ) {
+              return;
             }
-          });
-          hls.loadSource(source.url);
-          hls.attachMedia(video);
+            lastTrackSwitch = { mode: targetMode, time: targetTime, at: nowMs };
+            pendingModeBoundary = null;
+            if (fatalRetryTimer) {
+              window.clearTimeout(fatalRetryTimer);
+              fatalRetryTimer = null;
+            }
+            const shouldResume = !video.paused || resumeAfterRecoveryRef.current;
+            isSwitchingTrackMode = true;
+            pendingResumeAfterSwitch = shouldResume;
+            sessionTrackMode = "unknown";
+            setIsAudioOnly(targetMode === "audio");
+            setIsBuffering(true);
+            // Giữ nguyên vị trí tua sau khi reset MSE để onDurationChange không kéo về 0.
+            initialSeekResetRef.current = true;
+            recoveryPositionRef.current = targetTime;
+            resumeAfterRecoveryRef.current = shouldResume;
+            seekStartedAt = nowMs;
+            seekTargetSeconds = targetTime;
+            seekAwaitingFrame = true;
+            seekGeneration += 1;
+
+            console.info("[streamkeeper.playback] track-mode-switch", {
+              recordingId,
+              targetMode,
+              targetSeconds: Number(targetTime.toFixed(2)),
+            });
+
+            const prev = hls;
+            hls = null;
+            if (prev) {
+              try {
+                prev.destroy();
+              } catch (err) {
+                void err;
+              }
+            }
+            video.pause();
+            video.removeAttribute("src");
+            video.load();
+            if (!destroyed) {
+              mountHls(targetTime, shouldResume);
+            }
+          };
+
+          mountHls(0, false);
 
           // Watchdog: hls.js doi khi kẹt o NETWORK_LOADING sau mot lan seek ma
           // khong gui request nao (buffered con o dau, currentTime da nhay xa).
@@ -571,8 +774,22 @@ export function RecordingPlayer({
           // startLoad tai vi tri hien tai de nap lai fragment đúng.
           let stallSince = 0;
           watchdogTimer = window.setInterval(() => {
-            if (destroyed || video.paused || video.ended || video.readyState >= 2) {
+            if (
+              destroyed ||
+              isSwitchingTrackMode ||
+              video.paused ||
+              video.ended ||
+              video.readyState >= 2
+            ) {
               stallSince = 0;
+              return;
+            }
+            if (
+              pendingModeBoundary &&
+              fragCoversTime(pendingModeBoundary.start, pendingModeBoundary.end, video.currentTime)
+            ) {
+              stallSince = 0;
+              switchTrackMode?.(pendingModeBoundary.targetMode, video.currentTime);
               return;
             }
             const now = performance.now();
@@ -580,7 +797,7 @@ export function RecordingPlayer({
             if (now - stallSince >= 4000) {
               stallSince = 0;
               try {
-                hls.startLoad(video.currentTime);
+                hls?.startLoad(video.currentTime);
               } catch {
                 /* hls dang destroyed / chua san sang: bo qua */
               }
@@ -884,6 +1101,17 @@ export function RecordingPlayer({
                 {isFullscreen ? <Minimize className="h-5 w-5" /> : <Maximize className="h-5 w-5" />}
               </button>
             </div>
+          </div>
+        ) : null}
+
+        {isAudioOnly && !loading && !error ? (
+          <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-black/60 px-4 text-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-white/10 text-white">
+              <Volume2 className="h-6 w-6" />
+            </div>
+            <p className="text-xs font-medium text-white/85">
+              Đoạn này chỉ có âm thanh (nguồn live tắt hình)
+            </p>
           </div>
         ) : null}
 

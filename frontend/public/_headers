@@ -8,7 +8,7 @@
   Permissions-Policy: geolocation=(), camera=(), microphone=(), payment=()
   X-Permitted-Cross-Domain-Policies: none
   Strict-Transport-Security: max-age=31536000
-  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' https://*.auth0.com; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-FPLyPbLQE1zF3awRUPiSKdEu6VjTDumHQyVf68pRd3c='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' https://*.auth0.com; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
 
 /index.html
   Cache-Control: no-cache
