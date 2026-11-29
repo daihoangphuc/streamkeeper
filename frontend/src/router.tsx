@@ -1,6 +1,7 @@
 import { QueryClient } from "@tanstack/react-query";
 import { createRouter } from "@tanstack/react-router";
 
+import { RoutePageSkeleton } from "./components/page-skeleton";
 import { routeTree } from "./routeTree.gen";
 import { setGlobalQueryClient } from "./lib/queries";
 
@@ -22,6 +23,9 @@ export const getRouter = () => {
     routeTree,
     context: { queryClient },
     scrollRestoration: true,
+    defaultPendingComponent: RoutePageSkeleton,
+    defaultPendingMs: 60,
+    defaultPendingMinMs: 180,
   });
 };
 

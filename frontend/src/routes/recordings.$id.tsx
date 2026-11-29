@@ -318,12 +318,62 @@ function RecordingDetail() {
       />
 
       <div className="page-container">
-        <Link
-          to="/recordings"
-          className="inline-flex w-fit items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> {tr("page.recording.all")}
-        </Link>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Link
+            to="/recordings"
+            className="inline-flex min-h-9 items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground lg:min-h-7"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> {tr("page.recording.all")}
+          </Link>
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {segmented ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={startExport}
+                disabled={busy !== null}
+              >
+                {busy === "export" ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <FileVideo className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>{tr("common.export")}</span>
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => void startDirectDownload()}
+                disabled={busy !== null}
+              >
+                {busy === "download" ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>Download</span>
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              className="border-destructive/40 text-destructive hover:bg-destructive/10"
+              onClick={() => setConfirmOpen(true)}
+              disabled={busy !== null}
+            >
+              {busy === "delete" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>{tr("common.delete")}</span>
+            </Button>
+          </div>
+        </div>
 
         {actionErrorInfo ? (
           <div className="rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3">
@@ -378,66 +428,16 @@ function RecordingDetail() {
               }}
             />
             <div className="space-y-4 border-t border-border p-4 sm:p-5">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                <div className="min-w-0">
-                  <h1 className="break-words text-base font-semibold leading-snug sm:text-lg">
-                    {storageKeyLabel(recording.storage_key)}
-                  </h1>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums text-muted-foreground">
-                    <span>{fmtAgo(recording.created_at)}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{fmtDuration(displayDurationSeconds)}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{fmtBytes(recording.file_size_bytes)}</span>
-                  </div>
-                </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-2">
-                  {segmented ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={startExport}
-                      disabled={busy !== null}
-                    >
-                      {busy === "export" ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                      ) : (
-                        <FileVideo className="h-3.5 w-3.5" aria-hidden="true" />
-                      )}
-                      <span>{tr("common.export")}</span>
-                    </Button>
-                  ) : (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => void startDirectDownload()}
-                      disabled={busy !== null}
-                    >
-                      {busy === "download" ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                      ) : (
-                        <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                      )}
-                      <span>Download</span>
-                    </Button>
-                  )}
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="border-destructive/40 text-destructive hover:bg-destructive/10"
-                    onClick={() => setConfirmOpen(true)}
-                    disabled={busy !== null}
-                  >
-                    {busy === "delete" ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    )}
-                    <span>{tr("common.delete")}</span>
-                  </Button>
+              <div className="min-w-0">
+                <h1 className="break-words text-base font-semibold leading-snug sm:text-lg">
+                  {storageKeyLabel(recording.storage_key)}
+                </h1>
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums text-muted-foreground">
+                  <span>{fmtAgo(recording.created_at)}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{fmtDuration(displayDurationSeconds)}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{fmtBytes(recording.file_size_bytes)}</span>
                 </div>
               </div>
               {target ? (

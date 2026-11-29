@@ -40,9 +40,102 @@
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="/favicon.ico" type="image/x-icon" />
+    <style>
+      #boot-shell {
+        min-height: 100vh;
+        min-height: 100dvh;
+        display: flex;
+        background: #f8f9fb;
+        color: #1f2430;
+      }
+      html.dark #boot-shell {
+        background: #0d1017;
+        color: #eef1f6;
+      }
+      #boot-bar {
+        position: fixed;
+        inset: 0 0 auto 0;
+        height: 2px;
+        background: linear-gradient(90deg, transparent, #e59a32, transparent);
+        background-size: 50% 100%;
+        animation: boot-sweep 1s linear infinite;
+      }
+      @keyframes boot-sweep {
+        from {
+          transform: translateX(-100%);
+        }
+        to {
+          transform: translateX(200%);
+        }
+      }
+      .boot-block {
+        border-radius: 6px;
+        background: rgba(128, 138, 156, 0.16);
+      }
+      @media (max-width: 1023px) {
+        #boot-aside {
+          display: none !important;
+        }
+      }
+    </style>
   </head>
   <body class="min-h-screen bg-background text-foreground antialiased">
-    <div id="root"></div>
+    <div id="root">
+      <div id="boot-shell" aria-busy="true" aria-label="Loading StreamKeeper">
+        <div id="boot-bar"></div>
+        <div
+          id="boot-aside"
+          style="
+            width: 240px;
+            flex-shrink: 0;
+            border-right: 1px solid rgba(128, 138, 156, 0.18);
+            padding: 20px 14px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+          "
+        >
+          <div class="boot-block" style="height: 32px; width: 140px; margin-bottom: 18px"></div>
+          <div class="boot-block" style="height: 34px; width: 100%"></div>
+          <div class="boot-block" style="height: 34px; width: 100%"></div>
+          <div class="boot-block" style="height: 34px; width: 100%"></div>
+          <div class="boot-block" style="height: 34px; width: 100%"></div>
+        </div>
+        <div style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+          <div
+            style="
+              height: 64px;
+              border-bottom: 1px solid rgba(128, 138, 156, 0.18);
+              padding: 0 24px;
+              display: flex;
+              align-items: center;
+              justify-content: space-between;
+            "
+          >
+            <div class="boot-block" style="height: 22px; width: 160px"></div>
+            <div style="display: flex; gap: 8px">
+              <div class="boot-block" style="height: 34px; width: 34px"></div>
+              <div class="boot-block" style="height: 34px; width: 34px"></div>
+            </div>
+          </div>
+          <div style="padding: 24px; display: flex; flex-direction: column; gap: 16px">
+            <div
+              style="
+                display: grid;
+                grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+                gap: 14px;
+              "
+            >
+              <div class="boot-block" style="height: 96px"></div>
+              <div class="boot-block" style="height: 96px"></div>
+              <div class="boot-block" style="height: 96px"></div>
+              <div class="boot-block" style="height: 96px"></div>
+            </div>
+            <div class="boot-block" style="height: 260px; width: 100%"></div>
+          </div>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

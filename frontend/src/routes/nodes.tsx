@@ -168,11 +168,27 @@ function NodesRoute() {
           </h2>
 
           {isLoading ? (
-            <div className="rounded-xl border border-border bg-surface p-8 text-center text-muted-foreground">
-              <RefreshCw className="mx-auto h-6 w-6 animate-spin" aria-hidden="true" />
-              <p className="mt-2 text-sm">
-                {lang === "vi" ? "Đang tải dữ liệu nodes…" : "Loading nodes…"}
-              </p>
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              {Array.from({ length: 2 }).map((_, i) => (
+                <div key={i} className="panel space-y-4 p-5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div className="sk-shimmer h-10 w-10 rounded-lg" />
+                      <div className="space-y-1.5">
+                        <div className="sk-shimmer h-4 w-32 rounded" />
+                        <div className="sk-shimmer h-3 w-24 rounded" />
+                      </div>
+                    </div>
+                    <div className="sk-shimmer h-6 w-16 rounded-full" />
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="sk-shimmer h-12 rounded-md" />
+                    <div className="sk-shimmer h-12 rounded-md" />
+                    <div className="sk-shimmer h-12 rounded-md" />
+                  </div>
+                  <div className="sk-shimmer h-2 w-full rounded-full" />
+                </div>
+              ))}
             </div>
           ) : nodes.length === 0 ? (
             <div className="rounded-xl border border-dashed border-border bg-surface/50 p-10 text-center sm:p-12">

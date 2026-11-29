@@ -1,4 +1,4 @@
-import { AlertTriangle, Loader2, Play, RotateCcw, Volume2 } from "lucide-react";
+import { AlertTriangle, Play, RotateCcw, Volume2 } from "lucide-react";
 
 import type { PlayerLabels } from "@/components/player/player-types";
 import { formatPlayerTime } from "@/components/video-storyboard";
@@ -105,14 +105,27 @@ export function PlayerOverlays({
       {loading ? (
         <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center bg-black/60">
           <div className="flex items-center gap-2 font-mono text-[11px] text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> {labels.fetchingUrl}
+            <span
+              aria-hidden="true"
+              className="sk-spinner inline-block h-4 w-4 rounded-full border-2 border-white/25 border-t-primary"
+            />{" "}
+            {labels.fetchingUrl}
           </div>
         </div>
       ) : null}
 
       {isBuffering && !loading ? (
-        <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center bg-black/40 backdrop-blur-[1px]">
-          <Loader2 className="h-8 w-8 animate-spin text-white" aria-hidden="true" />
+        <div
+          role="status"
+          aria-label="Buffering"
+          className="pointer-events-none absolute inset-0 z-20 grid place-items-center bg-black/30"
+        >
+          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-black/70 shadow-xl ring-1 ring-white/15">
+            <span
+              aria-hidden="true"
+              className="sk-spinner block h-7 w-7 rounded-full border-[3px] border-white/25 border-t-primary"
+            />
+          </div>
         </div>
       ) : null}
 

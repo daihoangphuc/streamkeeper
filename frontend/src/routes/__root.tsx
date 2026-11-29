@@ -7,9 +7,10 @@ import {
   useRouter,
   useRouterState,
 } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 
 import { AppSidebar } from "@/components/app-shell";
+import { AppShellSkeleton, RoutePageSkeleton, RouteProgressBar } from "@/components/page-skeleton";
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 import { useDocumentTitle } from "@/hooks/use-document-title";
@@ -160,18 +161,15 @@ function RootContent() {
 
   return (
     <QueryClientProvider client={queryClient}>
+      <RouteProgressBar />
       {isLoginRoute ? (
-        <Outlet />
+        <Suspense fallback={<RoutePageSkeleton />}>
+          <Outlet />
+        </Suspense>
       ) : !bff.checked || isAuth0Loading || (isAuth0Authenticated && !tokenHydrated) ? (
-        <div className="min-app-frame grid place-items-center bg-background">
-          <div className="section-eyebrow animate-pulse">
-            {!bff.checked ? tr("auth.checking") : tr("auth.authorizing")}
-          </div>
-        </div>
+        <AppShellSkeleton label={!bff.checked ? tr("auth.checking") : tr("auth.authorizing")} />
       ) : !hasAuth ? (
-        <div className="min-app-frame grid place-items-center bg-background">
-          <div className="section-eyebrow">{tr("auth.checking")}</div>
-        </div>
+        <AppShellSkeleton label={tr("auth.checking")} />
       ) : (
         <div className="app-frame flex w-full overflow-hidden">
           <a
@@ -186,7 +184,11 @@ function RootContent() {
             tabIndex={-1}
             className="flex min-w-0 flex-1 flex-col overflow-y-auto focus:outline-none"
           >
-            <Outlet />
+            <Suspense fallback={<RoutePageSkeleton />}>
+              <div key={pathname} className="sk-page-enter flex min-w-0 flex-1 flex-col">
+                <Outlet />
+              </div>
+            </Suspense>
           </main>
         </div>
       )}

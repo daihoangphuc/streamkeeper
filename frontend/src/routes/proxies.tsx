@@ -5,7 +5,6 @@ import {
   Zap,
   Plus,
   Trash2,
-  RefreshCw,
   CheckCircle2,
   AlertTriangle,
   XCircle,
@@ -238,11 +237,16 @@ function ProxiesRoute() {
           </div>
 
           {isLoading ? (
-            <div className="p-8 text-center text-muted-foreground">
-              <RefreshCw className="mx-auto h-6 w-6 animate-spin" />
-              <p className="mt-2 text-sm">
-                {lang === "vi" ? "Đang tải danh sách proxy..." : "Loading proxies..."}
-              </p>
+            <div className="divide-y divide-border p-4">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div key={i} className="flex items-center justify-between gap-4 py-3">
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="sk-shimmer h-4 w-48 max-w-full rounded" />
+                    <div className="sk-shimmer h-3 w-32 rounded" />
+                  </div>
+                  <div className="sk-shimmer h-6 w-20 rounded-full" />
+                </div>
+              ))}
             </div>
           ) : proxies.length === 0 ? (
             <div className="p-12 text-center text-muted-foreground">
