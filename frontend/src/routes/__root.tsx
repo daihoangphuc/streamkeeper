@@ -7,10 +7,10 @@ import {
   useRouter,
   useRouterState,
 } from "@tanstack/react-router";
-import { Suspense, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
-import { AppSidebar } from "@/components/app-shell";
-import { AppShellSkeleton, RoutePageSkeleton, RouteProgressBar } from "@/components/page-skeleton";
+import { AppSidebar, MobileNavDrawer } from "@/components/app-shell";
+import { AppShellSkeleton, RouteProgressBar } from "@/components/page-skeleton";
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 import { useDocumentTitle } from "@/hooks/use-document-title";
@@ -163,9 +163,7 @@ function RootContent() {
     <QueryClientProvider client={queryClient}>
       <RouteProgressBar />
       {isLoginRoute ? (
-        <Suspense fallback={<RoutePageSkeleton />}>
-          <Outlet />
-        </Suspense>
+        <Outlet />
       ) : !bff.checked || isAuth0Loading || (isAuth0Authenticated && !tokenHydrated) ? (
         <AppShellSkeleton label={!bff.checked ? tr("auth.checking") : tr("auth.authorizing")} />
       ) : !hasAuth ? (
@@ -179,14 +177,13 @@ function RootContent() {
             {tr("shell.skipToContent")}
           </a>
           <AppSidebar />
+          <MobileNavDrawer />
           <main
             id="main-content"
             tabIndex={-1}
             className="flex min-w-0 flex-1 flex-col overflow-y-auto focus:outline-none"
           >
-            <Suspense fallback={<RoutePageSkeleton />}>
-              <Outlet />
-            </Suspense>
+            <Outlet />
           </main>
         </div>
       )}

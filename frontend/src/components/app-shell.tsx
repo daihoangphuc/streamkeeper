@@ -1,5 +1,5 @@
 import { Link, useRouterState } from "@tanstack/react-router";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import {
   Activity,
   BookOpen,
@@ -19,7 +19,7 @@ import {
 
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { LangToggle, SidebarLogout, ThemeToggle } from "@/components/user-menu";
 import { type I18nKey, useT } from "@/lib/i18n";
 import { useCurrentUser } from "@/lib/use-current-user";
@@ -192,26 +192,39 @@ export function AppSidebar() {
 }
 
 /**
- * Below `lg` the sidebar is hidden, so navigation lives in this drawer.
- * Without it the console had no way to change page on phones/tablets.
+ * Shared mobile drawer state so the Sheet stays mounted in __root.tsx across
+ * route transitions instead of being unmounted mid-close when a route changes.
  */
-function MobileNav() {
+let mobileNavOpen = false;
+const mobileNavListeners = new Set<() => void>();
+
+function setMobileNavOpen(next: boolean) {
+  if (mobileNavOpen === next) return;
+  mobileNavOpen = next;
+  mobileNavListeners.forEach((cb) => cb());
+}
+
+function subscribeMobileNav(cb: () => void) {
+  mobileNavListeners.add(cb);
+  return () => {
+    mobileNavListeners.delete(cb);
+  };
+}
+
+function getMobileNavSnapshot() {
+  return mobileNavOpen;
+}
+
+/**
+ * Persistent mobile navigation drawer — mount once in __root.tsx next to AppSidebar
+ * so tapping an uncached menu route closes smoothly without unmounting/flickering.
+ */
+export function MobileNavDrawer() {
   const tr = useT();
-  const [open, setOpen] = useState(false);
+  const open = useSyncExternalStore(subscribeMobileNav, getMobileNavSnapshot, getMobileNavSnapshot);
 
   return (
-    <Sheet open={open} onOpenChange={setOpen}>
-      <SheetTrigger asChild>
-        <Button
-          type="button"
-          variant="outline"
-          size="icon"
-          aria-label={tr("shell.openNav")}
-          className="touch-44 h-9 w-9 shrink-0 text-muted-foreground lg:hidden"
-        >
-          <Menu className="h-4 w-4" aria-hidden="true" />
-        </Button>
-      </SheetTrigger>
+    <Sheet open={open} onOpenChange={setMobileNavOpen}>
       <SheetContent
         side="left"
         className="flex w-72 max-w-[85vw] flex-col border-sidebar-border bg-sidebar p-0 overscroll-contain"
@@ -227,7 +240,7 @@ function MobileNav() {
           />
         </div>
 
-        <SidebarNavList mobile onNavigate={() => setOpen(false)} />
+        <SidebarNavList mobile onNavigate={() => setMobileNavOpen(false)} />
 
         <div className="safe-bottom flex shrink-0 items-center justify-between gap-2 border-t border-sidebar-border px-3 py-3">
           <span className="data-label">{tr("shell.session")}</span>
@@ -235,6 +248,22 @@ function MobileNav() {
         </div>
       </SheetContent>
     </Sheet>
+  );
+}
+
+function MobileNavTrigger() {
+  const tr = useT();
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="icon"
+      aria-label={tr("shell.openNav")}
+      onClick={() => setMobileNavOpen(true)}
+      className="touch-44 h-9 w-9 shrink-0 text-muted-foreground lg:hidden"
+    >
+      <Menu className="h-4 w-4" aria-hidden="true" />
+    </Button>
   );
 }
 
@@ -252,7 +281,7 @@ export function Topbar({
     // Desktop (lg): vẫn 1 hàng như sidebar. `shrink-0` là BẮT BUỘC để không bị ép.
     <header className="sticky top-0 z-10 flex min-h-16 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border bg-background/85 px-4 py-2.5 backdrop-blur sm:gap-x-4 sm:px-8 lg:h-20 lg:flex-nowrap lg:py-0">
       <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
-        <MobileNav />
+        <MobileNavTrigger />
         <div className="min-w-0 flex-1">
           <h1 className="page-header-title truncate">{title}</h1>
           {subtitle ? <p className="page-header-subtitle truncate">{subtitle}</p> : null}
