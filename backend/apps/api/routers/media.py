@@ -18,6 +18,11 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 
+from packages.core.hls import (
+    local_ts_segment_sizes,
+    manifest_needs_sanitization,
+    sanitize_vod_manifest,
+)
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
 from packages.storage import get_storage
@@ -160,7 +165,12 @@ async def serve_media(
             with open(path, encoding="utf-8") as fh:
                 return fh.read()
 
-        body = _rewrite_manifest(await asyncio.to_thread(_read_manifest), exp, sig)
+        raw = await asyncio.to_thread(_read_manifest)
+        if manifest_needs_sanitization(raw):
+            seg_sizes = await asyncio.to_thread(local_ts_segment_sizes, os.path.dirname(path))
+            raw = sanitize_vod_manifest(raw, segment_sizes=seg_sizes or None)
+
+        body = _rewrite_manifest(raw, exp, sig)
         return Response(
             content=body,
             media_type=media_type,

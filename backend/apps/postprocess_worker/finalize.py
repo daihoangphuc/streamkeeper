@@ -30,7 +30,13 @@ from apps.postprocess_worker.storyboard import make_storyboard
 from apps.postprocess_worker.thumbnail import make_thumbnail
 from apps.worker.queue import finalize_queue
 from packages.core.domain import EventType
-from packages.core.hls import ensure_vod_manifest
+from packages.core.hls import (
+    ensure_vod_manifest,
+    local_ts_segment_sizes,
+    manifest_needs_sanitization,
+    sanitize_vod_manifest,
+    total_hls_duration_seconds,
+)
 from packages.core.logging import get_logger
 from packages.core.metrics import postprocess_duration_seconds, recordings_finished_total
 from packages.core.settings import get_settings
@@ -146,15 +152,12 @@ def close_playlist(playlist: str) -> float:
     with open(playlist, "r", encoding="utf-8") as fh:
         lines = fh.read().splitlines()
 
-    total = 0.0
-    for line in lines:
-        if line.startswith("#EXTINF:"):
-            try:
-                total += float(line[len("#EXTINF:"):].split(",", 1)[0])
-            except ValueError:
-                continue
-
     vod_content = ensure_vod_manifest("\n".join(lines) + "\n")
+    if manifest_needs_sanitization(vod_content):
+        seg_sizes = local_ts_segment_sizes(os.path.dirname(playlist))
+        vod_content = sanitize_vod_manifest(vod_content, segment_sizes=seg_sizes or None)
+
+    total = total_hls_duration_seconds(vod_content)
 
     tmp = playlist + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:

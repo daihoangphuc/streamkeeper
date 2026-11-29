@@ -13,10 +13,15 @@ from datetime import datetime, timedelta, timezone
 import httpx
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from apps.api.routers.media import MIME, _rewrite_manifest
-from packages.core.hls import ensure_vod_manifest, parse_extinf_segments
+from packages.core.hls import (
+    ensure_vod_manifest,
+    manifest_needs_sanitization,
+    parse_extinf_segments,
+    sanitize_vod_manifest,
+)
 from packages.core.logging import get_logger
 from packages.core.settings import Settings
 from packages.db.models import RecordingFile, RecordingSession, TelegramObject
@@ -818,6 +823,64 @@ async def _load_manifest_body(store: TelegramStorage, key: str, settings: Settin
         raise HTTPException(status_code=500, detail="Unable to load media manifest") from None
 
 
+async def _load_clean_manifest_body(
+    store: TelegramStorage, key: str, settings: Settings
+) -> str:
+    """Load manifest and sanitize upstream PTS-jump/empty segments when finalized."""
+    body = await _load_manifest_body(store, key, settings)
+    if not manifest_needs_sanitization(body):
+        return body
+    if "#EXT-X-ENDLIST" not in body:
+        if await _session_still_recording(key):
+            return body
+        body = ensure_vod_manifest(body)
+
+    prefix = store.prefix_of(key)
+    sid = prefix.rsplit("/", 1)[-1]
+    async with session_scope() as session:
+        cond = TelegramObject.storage_key.like(f"{prefix}/seg_%")
+        if sid and sid != prefix:
+            cond = or_(cond, TelegramObject.storage_key.like(f"{sid}/seg_%"))
+        rows = (
+            await session.execute(
+                select(TelegramObject.storage_key, TelegramObject.size_bytes).where(
+                    cond,
+                    TelegramObject.state == "uploaded",
+                )
+            )
+        ).all()
+    sizes = {
+        storage_key.rsplit("/", 1)[-1]: int(size_bytes)
+        for storage_key, size_bytes in rows
+        if size_bytes is not None
+    }
+    cleaned = sanitize_vod_manifest(body, segment_sizes=sizes or None)
+    if cleaned != body:
+        before_count = len(parse_extinf_segments(body))
+        after_count = len(parse_extinf_segments(cleaned))
+        log.info(
+            "telegram.manifest_sanitized",
+            key=key,
+            segments_before=before_count,
+            segments_after=after_count,
+        )
+        if "#EXT-X-ENDLIST" in cleaned:
+            cache_path = store.cache_path_for(key)
+            partial_path = f"{cache_path}.{uuid.uuid4().hex}.partial"
+            try:
+                await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
+                await asyncio.to_thread(_write_text_sync, partial_path, cleaned)
+                await asyncio.to_thread(os.replace, partial_path, cache_path)
+            except OSError as exc:
+                log.warning("telegram.manifest_cache_update_failed", key=key, error=str(exc))
+                if await asyncio.to_thread(os.path.exists, partial_path):
+                    try:
+                        await asyncio.to_thread(os.remove, partial_path)
+                    except OSError:
+                        pass
+    return cleaned
+
+
 async def segment_index_for_time(
     store: TelegramStorage, manifest_key: str, settings: Settings, time_seconds: float
 ) -> int | None:
@@ -828,7 +891,7 @@ async def segment_index_for_time(
     về ước lượng theo duration của RecordingFile. Trả None khi không xác định được.
     """
     try:
-        body = await _load_manifest_body(store, manifest_key, settings)
+        body = await _load_clean_manifest_body(store, manifest_key, settings)
     except Exception:  # noqa: BLE001
         return None
 
@@ -883,7 +946,7 @@ async def serve_media_telegram(
     media_type = MIME.get(ext)
 
     if ext == ".m3u8":
-        body = await _load_manifest_body(store, key, settings)
+        body = await _load_clean_manifest_body(store, key, settings)
         # ENDLIST có sẵn = manifest đã là VOD chốt, không thể còn phiên nào đang
         # live nữa -> bỏ hẳn DB check. Chỉ tra DB khi ENDLIST còn thiếu.
         if "#EXT-X-ENDLIST" not in body and not await _session_still_recording(key):
