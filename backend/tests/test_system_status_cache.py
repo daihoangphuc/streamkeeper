@@ -37,7 +37,7 @@ def _fixtures(monkeypatch) -> dict:
         calls["cgroup"] += 1
         return system_module.CgroupOut(available=False)
 
-    async def db_status():
+    async def db_status(_user):
         calls["db"] += 1
         return (
             system_module.DatabaseOut(ok=True, latency_ms=1.0, backend="sqlite"),

@@ -92,6 +92,13 @@ async def test_delete_archives_target_that_has_recordings() -> None:
     await _setup_db()
     _, user_id, target_id, _ = await _seed(with_session=True, paused=True)
 
+    # A target that was live when it got deleted used to keep is_live=True
+    # forever (archived rows are never polled again), making /system report it
+    # as live while the overview correctly excluded it.
+    async with session_scope() as session:
+        row = (await session.execute(select(Target).where(Target.id == target_id))).scalar_one()
+        row.is_live = True
+
     async with session_scope() as session:
         res = await delete_target(target_id, DummyRequest(), session, await _user(session, user_id))
 
@@ -102,6 +109,7 @@ async def test_delete_archives_target_that_has_recordings() -> None:
         row = (await session.execute(select(Target).where(Target.id == target_id))).scalar_one()
         # Row survives for the recordings, but carries no state any more.
         assert row.status == "archived"
+        assert row.is_live is False
         assert row.consecutive_failures == 0
         assert row.last_checked_at is None
         assert "room_id" not in (row.metadata_json or {})
