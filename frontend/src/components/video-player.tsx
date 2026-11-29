@@ -31,10 +31,12 @@ import {
   clearWatchProgress,
   getResumeSeconds,
   getWatchProgress,
+  isTimeInBufferedRanges,
   loadPlayerPrefs,
   PLAYER_PLAYBACK_RATES,
   savePlayerPrefs,
   saveWatchProgress,
+  shouldDispatchHoverWarm,
 } from "@/lib/player-prefs";
 import { recordingsRepository } from "@/lib/repositories";
 import {
@@ -168,6 +170,8 @@ export function RecordingPlayer({
   const loadedRecordingIdRef = useRef<string | null>(null);
   const hasLoadedSourceRef = useRef(false);
   const sendSeekHintRef = useRef<(timeSec: number, immediate?: boolean) => void>(() => {});
+  const scheduleHoverSeekHintRef = useRef<(timeSec: number) => void>(() => {});
+  const cancelHoverSeekHintRef = useRef<() => void>(() => {});
   const hideTimerRef = useRef<number | null>(null);
   const clickTimerRef = useRef<number | null>(null);
   const seekTimerRef = useRef<number | null>(null);
@@ -397,6 +401,7 @@ export function RecordingPlayer({
     let watchdogTimer: number | null = null;
     let seekHintTimer: number | null = null;
     let throttleTimer: number | null = null;
+    let hoverHintTimer: number | null = null;
 
     const applyMediaPrefs = () => {
       video.volume = volumeRef.current;
@@ -441,11 +446,38 @@ export function RecordingPlayer({
       saveWatchProgress(recordingId, pos, dur);
     };
 
+    const readBufferedRanges = (): Array<{ start: number; end: number }> => {
+      const out: Array<{ start: number; end: number }> = [];
+      try {
+        const buf = video.buffered;
+        for (let i = 0; i < buf.length; i++) {
+          out.push({ start: buf.start(i), end: buf.end(i) });
+        }
+      } catch {
+        /* ignore while source is resetting */
+      }
+      return out;
+    };
+
     let lastHintSentAt = 0;
     let lastHintBucket = -1;
-    const dispatchSeekHint = (timeSec: number) => {
+    const hoverHintState = { lastBucket: -1, lastSentAt: 0 };
+    const dispatchSeekHint = (timeSec: number, hover = false) => {
       if (!isHls || destroyed || !Number.isFinite(timeSec) || timeSec <= 0) return;
+      if (isTimeInBufferedRanges(readBufferedRanges(), timeSec)) return;
       const nowMs = performance.now();
+      if (hover) {
+        const gate = shouldDispatchHoverWarm(hoverHintState, timeSec, nowMs);
+        if (!gate.shouldSend) return;
+        hoverHintState.lastBucket = gate.bucket;
+        hoverHintState.lastSentAt = nowMs;
+        void api
+          .post(
+            `/api/v1/recordings/${recordingId}/seek-hint?time_seconds=${timeSec.toFixed(2)}&hover=true`,
+          )
+          .catch(() => {});
+        return;
+      }
       const bucket = Math.round(timeSec / 2);
       if (bucket === lastHintBucket && nowMs - lastHintSentAt < 500) return;
       lastHintBucket = bucket;
@@ -453,6 +485,29 @@ export function RecordingPlayer({
       void api
         .post(`/api/v1/recordings/${recordingId}/seek-hint?time_seconds=${timeSec.toFixed(2)}`)
         .catch(() => {});
+    };
+
+    cancelHoverSeekHintRef.current = () => {
+      if (hoverHintTimer !== null) {
+        window.clearTimeout(hoverHintTimer);
+        hoverHintTimer = null;
+      }
+    };
+
+    scheduleHoverSeekHintRef.current = (timeSec: number) => {
+      if (!isHls || destroyed || !Number.isFinite(timeSec) || timeSec <= 0) return;
+      if (isTimeInBufferedRanges(readBufferedRanges(), timeSec)) {
+        cancelHoverSeekHintRef.current();
+        return;
+      }
+      cancelHoverSeekHintRef.current();
+      const target = timeSec;
+      hoverHintTimer = window.setTimeout(() => {
+        hoverHintTimer = null;
+        if (!destroyed && !isScrubbingRef.current) {
+          dispatchSeekHint(target, true);
+        }
+      }, 220);
     };
 
     sendSeekHintRef.current = (timeSec: number, immediate = false) => {
@@ -1137,11 +1192,14 @@ export function RecordingPlayer({
       destroyed = true;
       persistWatchProgress(true);
       sendSeekHintRef.current = () => {};
+      scheduleHoverSeekHintRef.current = () => {};
+      cancelHoverSeekHintRef.current = () => {};
       seekToSecondsRef.current = () => {};
       if (fatalRetryTimer) window.clearTimeout(fatalRetryTimer);
       if (watchdogTimer !== null) window.clearInterval(watchdogTimer);
       if (seekHintTimer) window.clearTimeout(seekHintTimer);
       if (throttleTimer) window.clearTimeout(throttleTimer);
+      if (hoverHintTimer !== null) window.clearTimeout(hoverHintTimer);
       video.removeEventListener("waiting", onWaiting);
       video.removeEventListener("seeking", onSeeking);
       video.removeEventListener("play", onPlay);
@@ -1746,6 +1804,7 @@ export function RecordingPlayer({
                 }
               }}
               onMouseLeave={() => {
+                cancelHoverSeekHintRef.current();
                 if (!isScrubbing) setHoverPreview(null);
               }}
               onPointerDown={(e) => {
@@ -1755,6 +1814,7 @@ export function RecordingPlayer({
                 const rect = e.currentTarget.getBoundingClientRect();
                 const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
                 const target = ratio * video.duration;
+                cancelHoverSeekHintRef.current();
                 pendingSeekRef.current = target;
                 isScrubbingRef.current = true;
                 setIsScrubbing(true);
@@ -1763,6 +1823,7 @@ export function RecordingPlayer({
                   timeDisplayRef.current.textContent = formatPlayerTime(Math.floor(target));
                 }
                 setHoverPreview({ time: target, xPct: ratio * 100 });
+                sendSeekHintRef.current(target, true);
                 revealControls();
               }}
               onPointerMove={(e) => {
@@ -1772,7 +1833,13 @@ export function RecordingPlayer({
                 const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
                 const target = ratio * video.duration;
                 setHoverPreview({ time: target, xPct: ratio * 100 });
-                if (!isScrubbing && e.buttons === 0) return;
+                if (!isScrubbing && e.buttons === 0) {
+                  if (e.pointerType === "mouse") {
+                    scheduleHoverSeekHintRef.current(target);
+                  }
+                  return;
+                }
+                cancelHoverSeekHintRef.current();
                 pendingSeekRef.current = target;
                 isScrubbingRef.current = true;
                 setIsScrubbing(true);
@@ -1801,6 +1868,7 @@ export function RecordingPlayer({
                 revealControls();
               }}
               onPointerCancel={(e) => {
+                cancelHoverSeekHintRef.current();
                 isScrubbingRef.current = false;
                 pendingSeekRef.current = null;
                 setIsScrubbing(false);

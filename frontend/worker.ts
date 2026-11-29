@@ -98,7 +98,11 @@ export default {
     if (edgeCache && cacheKey) {
       try {
         const cached = await edgeCache.match(cacheKey);
-        if (cached) return cached;
+        if (cached) {
+          const hit = new Response(cached.body, cached);
+          hit.headers.set("X-StreamKeeper-Edge-Cache", "HIT");
+          return hit;
+        }
       } catch {
         /* ignore Cloudflare Cache API read errors and fall through to origin */
       }
@@ -147,6 +151,9 @@ export default {
         if (ctx?.waitUntil) {
           ctx.waitUntil(putPromise);
         }
+        const miss = new Response(upstream.body, upstream);
+        miss.headers.set("X-StreamKeeper-Edge-Cache", "MISS");
+        return miss;
       }
       return upstream;
     } catch {

@@ -296,3 +296,72 @@ export function clearWatchProgress(recordingId: string, storage?: WritableStorag
     /* ignore storage quota / privacy errors */
   }
 }
+
+export type BufferedTimeRange = {
+  start: number;
+  end: number;
+};
+
+export function isTimeInBufferedRanges(
+  ranges: ReadonlyArray<BufferedTimeRange>,
+  targetSec: number,
+  marginSec = 0.25,
+): boolean {
+  if (!Number.isFinite(targetSec) || targetSec < 0 || !ranges.length) return false;
+  const safeMargin = Number.isFinite(marginSec) ? Math.max(0, marginSec) : 0.25;
+  for (const r of ranges) {
+    if (!Number.isFinite(r.start) || !Number.isFinite(r.end) || r.end <= r.start) continue;
+    if (targetSec >= r.start && targetSec + safeMargin <= r.end) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export type HoverWarmGateState = {
+  lastBucket: number;
+  lastSentAt: number;
+};
+
+export function shouldDispatchHoverWarm(
+  state: HoverWarmGateState,
+  targetSec: number,
+  nowMs: number,
+  opts?: {
+    bucketSec?: number;
+    minIntervalMs?: number;
+    sameBucketCooldownMs?: number;
+  },
+): { shouldSend: boolean; bucket: number } {
+  if (!Number.isFinite(targetSec) || targetSec <= 0 || !Number.isFinite(nowMs)) {
+    return { shouldSend: false, bucket: state.lastBucket };
+  }
+  const bucketSec =
+    opts?.bucketSec !== undefined && Number.isFinite(opts.bucketSec) && opts.bucketSec > 0
+      ? opts.bucketSec
+      : 8;
+  const minIntervalMs =
+    opts?.minIntervalMs !== undefined &&
+    Number.isFinite(opts.minIntervalMs) &&
+    opts.minIntervalMs >= 0
+      ? opts.minIntervalMs
+      : 1200;
+  const sameBucketCooldownMs =
+    opts?.sameBucketCooldownMs !== undefined &&
+    Number.isFinite(opts.sameBucketCooldownMs) &&
+    opts.sameBucketCooldownMs >= 0
+      ? opts.sameBucketCooldownMs
+      : 15000;
+
+  const bucket = Math.floor(targetSec / bucketSec);
+  if (state.lastBucket >= 0 && Number.isFinite(state.lastSentAt)) {
+    const elapsed = nowMs - state.lastSentAt;
+    if (bucket === state.lastBucket && elapsed < sameBucketCooldownMs) {
+      return { shouldSend: false, bucket };
+    }
+    if (bucket !== state.lastBucket && elapsed < minIntervalMs) {
+      return { shouldSend: false, bucket };
+    }
+  }
+  return { shouldSend: true, bucket };
+}

@@ -557,8 +557,9 @@ async def warm_seek_cache(
     window: int = 3,
 ) -> None:
     """Prioritize the seek destination, then warm the next few segments."""
+    window = max(0, int(window))
     prefix = store.prefix_of(manifest_key)
-    task_key = f"{prefix}:seek:{target_segment}"
+    task_key = f"{prefix}:seek:{target_segment}:{window}"
 
     existing = _SEEK_WARM_TASKS.get(task_key)
     if existing and not existing.done():

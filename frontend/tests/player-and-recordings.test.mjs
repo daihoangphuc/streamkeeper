@@ -123,6 +123,52 @@ try {
   assert.equal(Object.keys(watchMap).length, 120);
   assert.equal("rec-0" in watchMap, false);
   assert.equal("rec-124" in watchMap, true);
+
+  // 7) Buffered range check + hover pre-warm rate/bucket gate
+  const buffered = [
+    { start: 0, end: 20 },
+    { start: 100, end: 140 },
+  ];
+  assert.equal(prefs.isTimeInBufferedRanges(buffered, 10), true);
+  assert.equal(prefs.isTimeInBufferedRanges(buffered, 19.9), false);
+  assert.equal(prefs.isTimeInBufferedRanges(buffered, 50), false);
+  assert.equal(prefs.isTimeInBufferedRanges(buffered, 120), true);
+  assert.equal(prefs.isTimeInBufferedRanges(buffered, -1), false);
+
+  const initialHover = { lastBucket: -1, lastSentAt: 0 };
+  assert.deepEqual(prefs.shouldDispatchHoverWarm(initialHover, 0, 1000), {
+    shouldSend: false,
+    bucket: -1,
+  });
+  assert.deepEqual(prefs.shouldDispatchHoverWarm(initialHover, Number.NaN, 1000), {
+    shouldSend: false,
+    bucket: -1,
+  });
+
+  const firstHover = prefs.shouldDispatchHoverWarm(initialHover, 20, 1000);
+  assert.deepEqual(firstHover, { shouldSend: true, bucket: 2 });
+
+  const hoverState1 = { lastBucket: firstHover.bucket, lastSentAt: 1000 };
+  // Cross-bucket within 1200ms minIntervalMs is suppressed
+  assert.deepEqual(prefs.shouldDispatchHoverWarm(hoverState1, 45, 1800), {
+    shouldSend: false,
+    bucket: 5,
+  });
+  // Cross-bucket after 1200ms minIntervalMs succeeds
+  assert.deepEqual(prefs.shouldDispatchHoverWarm(hoverState1, 45, 2250), {
+    shouldSend: true,
+    bucket: 5,
+  });
+  // Same bucket within 15000ms cooldown is suppressed
+  assert.deepEqual(prefs.shouldDispatchHoverWarm(hoverState1, 22, 10_000), {
+    shouldSend: false,
+    bucket: 2,
+  });
+  // Same bucket after 15000ms cooldown succeeds
+  assert.deepEqual(prefs.shouldDispatchHoverWarm(hoverState1, 22, 16_500), {
+    shouldSend: true,
+    bucket: 2,
+  });
 } finally {
   for (const file of probeFiles) {
     fs.rmSync(file, { force: true });

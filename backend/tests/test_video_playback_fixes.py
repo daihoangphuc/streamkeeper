@@ -552,3 +552,97 @@ async def test_cached_export_playlist_sanitizes_dirty_manifest(tmp_path, monkeyp
         await storage.client.close()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_seek_hint_hover_uses_zero_window(tmp_path, monkeypatch):
+    import uuid
+    from types import SimpleNamespace
+
+    from apps.api.routers import _telegram_media, recordings
+
+    settings = _settings(str(tmp_path))
+    storage = TelegramStorage(settings)
+    await storage.ensure_bucket()
+    rec_id = uuid.uuid4()
+    row = SimpleNamespace(
+        storage_key=f"tiktok/nhan0.4/{rec_id}/index.m3u8",
+        format="hls",
+    )
+
+    async def fake_owned(*_args, **_kwargs):
+        return row
+
+    recorded_windows: list[tuple[int, int]] = []
+
+    async def spy_warm(_store, _key, _settings, target_segment: int, window: int = 3):
+        recorded_windows.append((target_segment, window))
+
+    spawned: list[asyncio.Task] = []
+
+    def fake_spawn(coro):
+        task = asyncio.create_task(coro)
+        spawned.append(task)
+        return task
+
+    monkeypatch.setattr(recordings, "_owned_recording", fake_owned)
+    monkeypatch.setattr(recordings, "get_storage", lambda: storage)
+    monkeypatch.setattr(recordings, "_spawn_background_task", fake_spawn)
+    monkeypatch.setattr(_telegram_media, "warm_seek_cache", spy_warm)
+
+    fake_req = SimpleNamespace(state=SimpleNamespace(lang="vi"))
+    fake_user = SimpleNamespace(id=uuid.uuid4())
+    try:
+        resp_hover = await recordings.seek_hint(
+            rec_id, fake_req, segment=12, time_seconds=None, hover=True, session=None, user=fake_user
+        )
+        resp_seek = await recordings.seek_hint(
+            rec_id, fake_req, segment=12, time_seconds=None, hover=False, session=None, user=fake_user
+        )
+        assert resp_hover.status_code == 202
+        assert resp_seek.status_code == 202
+        if spawned:
+            await asyncio.gather(*spawned)
+        assert recorded_windows == [(12, 0), (12, 3)]
+    finally:
+        await storage.client.close()
+
+
+@pytest.mark.asyncio
+async def test_warm_seek_cache_zero_window_fetches_only_target_segment(tmp_path, monkeypatch):
+    from apps.api.routers import _telegram_media
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    settings = _settings(str(tmp_path))
+    storage = TelegramStorage(settings)
+    await storage.ensure_bucket()
+    prefix = "tiktok/nhan0.4/sess-hover"
+    for idx in (1, 2, 3):
+        await _seed_object(
+            storage_key=f"{prefix}/seg_{idx:05d}.ts",
+            file_id=f"tg_file_id_{idx}",
+            state="uploaded",
+            size_bytes=12,
+            content_type="video/mp2t",
+        )
+
+    downloaded: list[str] = []
+
+    async def spy_download(_store, key: str, _settings, prefetched_obj=None):
+        downloaded.append(key)
+
+    monkeypatch.setattr(_telegram_media, "_download_key_to_cache", spy_download)
+    try:
+        await _telegram_media.warm_seek_cache(
+            storage, f"{prefix}/index.m3u8", settings, target_segment=2, window=0
+        )
+        task = _telegram_media._SEEK_WARM_TASKS.get(f"{prefix}:seek:2:0")
+        if task is not None:
+            await task
+        assert downloaded == [f"{prefix}/seg_00002.ts"]
+    finally:
+        await storage.client.close()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)

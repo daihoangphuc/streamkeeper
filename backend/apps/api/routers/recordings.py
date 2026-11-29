@@ -308,6 +308,10 @@ async def seek_hint(
     request: Request,
     segment: int | None = Query(None, ge=0, description="Target segment index (legacy clients)"),
     time_seconds: float | None = Query(None, ge=0, description="Timeline position the player seeked to"),
+    hover: bool = Query(
+        False,
+        description="Hover pre-warm: pull only the hovered segment without look-ahead window",
+    ),
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
@@ -326,7 +330,17 @@ async def seek_hint(
             return Response(status_code=204)
         segment = resolved
     from apps.api.routers._telegram_media import warm_seek_cache
-    _spawn_background_task(warm_seek_cache(storage, row.storage_key, storage.settings, segment))
+
+    is_hover = hover is True
+    _spawn_background_task(
+        warm_seek_cache(
+            storage,
+            row.storage_key,
+            storage.settings,
+            segment,
+            window=0 if is_hover else 3,
+        )
+    )
     return Response(status_code=202)
 
 
