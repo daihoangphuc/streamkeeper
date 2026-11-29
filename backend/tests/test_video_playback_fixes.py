@@ -437,6 +437,7 @@ async def test_serve_media_telegram_manifest_fallback_filters_non_segments():
 
 def test_session_uuid_from_key_supports_nested_and_legacy_keys():
     import uuid
+
     from apps.api.routers._telegram_media import _session_uuid_from_key
 
     expected = uuid.UUID("2f77976f-bb8c-4b12-b863-942cedb0b4f9")
@@ -449,6 +450,7 @@ def test_session_uuid_from_key_supports_nested_and_legacy_keys():
 async def test_playback_recording_bounds_warm_segments(tmp_path, monkeypatch):
     import uuid
     from types import SimpleNamespace
+
     from apps.api.routers import _telegram_media, recordings
 
     settings = _settings(str(tmp_path))
