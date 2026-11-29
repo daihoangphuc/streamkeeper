@@ -92,7 +92,7 @@ jobs:
 
   frontend_quality:
     name: Frontend quality (audit, lint, typecheck)
-    if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.rollback_tag == ''
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -169,12 +169,13 @@ jobs:
         run: cargo audit --file gateway/Cargo.lock
 
   # ────────────────────────────────────────────────────────────────
-  # BUILD — production frontend + Pingora gateway build runs in frontend.Dockerfile;
+  # BUILD — backend + Pingora API/media gateway build runs in frontend.Dockerfile
+  # (frontend SPA is deployed separately to Cloudflare Workers);
   # both images build in parallel with cached layers, tagged SHA + latest.
   # ────────────────────────────────────────────────────────────────
   build:
     name: Build & push (${{ matrix.component }})
-    needs: [backend_quality, frontend_quality, gateway_quality]
+    needs: [backend_quality, gateway_quality]
     # Skipped entirely on PRs or when running a rollback-only dispatch
     if: github.event_name != 'pull_request' && (github.event_name == 'push' || github.event.inputs.rollback_tag == '')
     runs-on: ubuntu-latest
@@ -283,9 +284,9 @@ jobs:
   # ────────────────────────────────────────────────────────────────
   deploy:
     name: Deploy to VPS (${{ github.event.inputs.environment || 'production' }})
-    needs: [build, backend_quality, frontend_quality, gateway_quality, scan]
+    needs: [build, backend_quality, gateway_quality, scan]
     # Chạy sau khi build+quality success HOẶC khi rollback-only dispatch; never on PR.
-    if: always() && github.event_name != 'pull_request' && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.backend_quality.result == 'success' || needs.backend_quality.result == 'skipped') && (needs.frontend_quality.result == 'success' || needs.frontend_quality.result == 'skipped') && (needs.gateway_quality.result == 'success' || needs.gateway_quality.result == 'skipped') && (needs.scan.result == 'success' || needs.scan.result == 'skipped')
+    if: always() && github.event_name != 'pull_request' && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.backend_quality.result == 'success' || needs.backend_quality.result == 'skipped') && (needs.gateway_quality.result == 'success' || needs.gateway_quality.result == 'skipped') && (needs.scan.result == 'success' || needs.scan.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     environment: ${{ github.event.inputs.environment || 'production' }}

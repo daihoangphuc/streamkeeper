@@ -81,7 +81,7 @@ else
   bad "Worker healthcheck thất bại"
 fi
 
-info "5. Pingora Gateway phục vụ frontend (127.0.0.1:${EDGE_PORT})"
+info "5. Pingora Gateway sẵn sàng (127.0.0.1:${EDGE_PORT})"
 gw_resp=$(curl -fsS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${EDGE_PORT}/" 2>/dev/null || true)
 if [ "$gw_resp" = "200" ]; then
   ok "Gateway trả HTTP 200 tại 127.0.0.1:${EDGE_PORT}"

@@ -598,3 +598,121 @@ async fn test_untrusted_cf_connecting_ip_stripped_and_bounded_retry() {
     let body_str = String::from_utf8_lossy(&r_fwd.body);
     assert!(body_str.contains("203.0.113.5"));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_api_only_mode_without_static_frontend() {
+    let dir = TempDir::new().unwrap();
+    let srv_root = dir.path().join("srv");
+    std::fs::create_dir_all(&srv_root).unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let upstream_port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut reader = BufReader::new(&mut sock);
+                let mut req_line = String::new();
+                if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
+                    return;
+                }
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).await.unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                let body = r#"{"status":"ok"}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+
+    let gw_port = free_port();
+    let config = GatewayConfig {
+        env: "test".to_string(),
+        listen_addr: format!("127.0.0.1:{gw_port}"),
+        api_upstream: format!("127.0.0.1:{upstream_port}"),
+        static_root: srv_root,
+        media_cache_root: dir.path().join("media"),
+        secret_key: "integration-secret-key".to_string(),
+        edge_node_auth_secret: String::new(),
+        trusted_hosts: vec!["localhost".to_string(), "127.0.0.1".to_string()],
+        trust_proxy_headers: false,
+        rate_limit_per_min: 100,
+        sse_max_inflight_per_ip: 10,
+        threads: 1,
+    };
+
+    std::thread::spawn(move || {
+        let mut server = Server::new_with_opt_and_conf(None, ServerConf::default());
+        server.bootstrap();
+        let listen = config.listen_addr.clone();
+        let mut svc = http_proxy_service(&server.configuration, StreamKeeperGateway::new(config));
+        svc.add_tcp(&listen);
+        server.add_service(svc);
+        server.run_forever();
+    });
+
+    for _ in 0..50 {
+        if TcpStream::connect(("127.0.0.1", gw_port)).await.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let r_root = send_http(
+        gw_port,
+        "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert_eq!(r_root.status, 200);
+    assert_eq!(
+        r_root.headers.get("content-type").map(String::as_str),
+        Some("application/json")
+    );
+    assert_eq!(
+        r_root
+            .headers
+            .get("x-content-type-options")
+            .map(String::as_str),
+        Some("nosniff")
+    );
+    assert!(String::from_utf8_lossy(&r_root.body).contains("api-only"));
+
+    let r_head = send_http(
+        gw_port,
+        "HEAD / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert_eq!(r_head.status, 200);
+    assert!(r_head.body.is_empty());
+
+    let r_spa = send_http(
+        gw_port,
+        "GET /targets HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert_eq!(r_spa.status, 404);
+    assert!(String::from_utf8_lossy(&r_spa.body).contains("Not found"));
+
+    let r_asset = send_http(
+        gw_port,
+        "GET /assets/app.js HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert_eq!(r_asset.status, 404);
+    assert!(String::from_utf8_lossy(&r_asset.body).contains("Not found"));
+
+    let r_api = send_http(
+        gw_port,
+        "GET /api/healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert_eq!(r_api.status, 200);
+    assert!(String::from_utf8_lossy(&r_api.body).contains("ok"));
+}

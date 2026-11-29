@@ -4,8 +4,8 @@ use crate::signing::{
     current_unix_seconds, decode_path_key, parse_media_query, verify_media_access_parts,
 };
 use crate::static_files::{
-    apply_security_headers, media_cache_control, resolve_under_root, send_json_error, serve_file,
-    StaticServeOpts,
+    apply_security_headers, media_cache_control, resolve_under_root, send_json_body,
+    send_json_error, serve_file, StaticServeOpts,
 };
 use async_trait::async_trait;
 use http::StatusCode;
@@ -37,6 +37,7 @@ pub struct StreamKeeperGateway {
     config: Arc<GatewayConfig>,
     limiter: Arc<EdgeLimiter>,
     index_path: PathBuf,
+    has_static_frontend: bool,
     static_upstream_addr: Option<SocketAddr>,
     upstream_cache: RwLock<Option<(SocketAddr, Instant)>>,
 }
@@ -48,11 +49,13 @@ impl StreamKeeperGateway {
             config.sse_max_inflight_per_ip,
         ));
         let index_path = config.static_root.join("index.html");
+        let has_static_frontend = index_path.is_file();
         let static_upstream_addr = config.api_upstream.parse::<SocketAddr>().ok();
         Self {
             config: Arc::new(config),
             limiter,
             index_path,
+            has_static_frontend,
             static_upstream_addr,
             upstream_cache: RwLock::new(None),
         }
@@ -344,16 +347,32 @@ impl ProxyHttp for StreamKeeperGateway {
             };
         }
 
-        // 6. Static SPA & Assets (GET/HEAD only)
-        let (is_get_or_head, path_owned) = {
+        // 6. Static SPA & Assets (GET/HEAD only) or API-only mode when no index.html is present
+        let (is_get, is_head, path_owned) = {
             let req = session.req_header();
             (
-                req.method == http::Method::GET || req.method == http::Method::HEAD,
+                req.method == http::Method::GET,
+                req.method == http::Method::HEAD,
                 req.uri.path().to_string(),
             )
         };
-        if !is_get_or_head {
+        if !(is_get || is_head) {
             send_json_error(session, StatusCode::NOT_FOUND, "Not found", &[]).await?;
+            return Ok(true);
+        }
+
+        if !self.has_static_frontend {
+            if path_owned == "/" {
+                send_json_body(
+                    session,
+                    StatusCode::OK,
+                    r#"{"status":"ok","service":"streamkeeper-gateway","mode":"api-only"}"#,
+                    is_head,
+                )
+                .await?;
+            } else {
+                send_json_error(session, StatusCode::NOT_FOUND, "Not found", &[]).await?;
+            }
             return Ok(true);
         }
 

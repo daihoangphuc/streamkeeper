@@ -258,6 +258,31 @@ pub async fn send_json_error(
     Ok(())
 }
 
+pub async fn send_json_body(
+    session: &mut Session,
+    status: StatusCode,
+    json_body: &'static str,
+    is_head: bool,
+) -> Result<()> {
+    let body = Bytes::from_static(json_body.as_bytes());
+    let mut header = ResponseHeader::build(status, None)?;
+    apply_security_headers(&mut header, true)?;
+    header.insert_header("Content-Type", "application/json")?;
+    header.insert_header("Content-Length", body.len().to_string())?;
+    header.insert_header("Cache-Control", "no-store")?;
+    if is_head {
+        session
+            .write_response_header(Box::new(header), true)
+            .await?;
+        return Ok(());
+    }
+    session
+        .write_response_header(Box::new(header), false)
+        .await?;
+    session.write_response_body(Some(body), true).await?;
+    Ok(())
+}
+
 pub fn media_cache_control(path: &Path) -> &'static str {
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
         return "public, max-age=3600";
