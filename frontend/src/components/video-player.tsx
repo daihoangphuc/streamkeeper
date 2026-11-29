@@ -592,8 +592,17 @@ export function RecordingPlayer({
               if (instance !== hls) return;
               const detected = detectCodecTrackMode(data);
               if (detected !== "unknown") {
-                sessionTrackMode = detected;
-                setIsAudioOnly(detected === "audio");
+                if (sessionTrackMode === "unknown") {
+                  sessionTrackMode = detected;
+                  setIsAudioOnly(detected === "audio");
+                  isSwitchingTrackMode = false;
+                } else if (detected !== sessionTrackMode) {
+                  isSwitchingTrackMode = false;
+                  if (video.seeking || seekAwaitingFrame || video.readyState < 2) {
+                    switchTrackMode?.(detected, video.currentTime);
+                  }
+                  return;
+                }
               }
               isSwitchingTrackMode = false;
             });
@@ -742,6 +751,9 @@ export function RecordingPlayer({
             seekTargetSeconds = targetTime;
             seekAwaitingFrame = true;
             seekGeneration += 1;
+            if (timeDisplayRef.current) {
+              timeDisplayRef.current.textContent = formatPlayerTime(Math.floor(targetTime));
+            }
 
             console.info("[streamkeeper.playback] track-mode-switch", {
               recordingId,
