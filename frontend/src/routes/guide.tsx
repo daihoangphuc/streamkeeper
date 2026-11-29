@@ -24,6 +24,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { useLang } from "@/lib/i18n";
+import { getNodeApiOrigin } from "@/lib/api-client";
 import { AdminGuard } from "@/components/admin-guard";
 
 export const Route = createFileRoute("/guide")({
@@ -386,7 +387,7 @@ function GuidePage() {
     command: python -m apps.edge_worker.main
     restart: unless-stopped
     environment:
-      - MASTER_API_URL=https://streamkeeper.phucndh.tech
+      - MASTER_API_URL=${getNodeApiOrigin()}
       - WORKER_AUTH_TOKEN=sk_your_token_here
       - NODE_NAME=singapore-vps-node-1
       - NODE_REGION=sg

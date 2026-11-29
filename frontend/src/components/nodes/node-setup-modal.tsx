@@ -3,6 +3,7 @@ import { Copy, Eye, EyeOff, Terminal } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { getNodeApiOrigin } from "@/lib/api-client";
 
 export function NodeSetupModal({
   open,
@@ -217,7 +218,7 @@ export function NodeSetupModal({
                         : `"edge-vps-$(hostname)-$(date +%H%M%S)"`;
                       const regionArg = customNodeRegion.trim() || "default";
                       const slotsArg = customMaxSlots > 0 ? customMaxSlots : 10;
-                      const cmd = `docker rm -f streamkeeper-edge 2>/dev/null || true\ndocker pull ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest\ndocker run -d --name streamkeeper-edge \\\n  --restart unless-stopped \\\n  -e MASTER_API_URL="${window.location.origin}" \\\n  -e NODE_NAME=${nodeNameArg} \\\n  -e NODE_REGION="${regionArg}" \\\n  -e MAX_CONCURRENT_SLOTS=${slotsArg} \\\n${tokenLine}  ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest \\\n  python -m apps.edge_worker.main\ndocker logs -f streamkeeper-edge`;
+                      const cmd = `docker rm -f streamkeeper-edge 2>/dev/null || true\ndocker pull ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest\ndocker run -d --name streamkeeper-edge \\\n  --restart unless-stopped \\\n  -e MASTER_API_URL="${getNodeApiOrigin()}" \\\n  -e NODE_NAME=${nodeNameArg} \\\n  -e NODE_REGION="${regionArg}" \\\n  -e MAX_CONCURRENT_SLOTS=${slotsArg} \\\n${tokenLine}  ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest \\\n  python -m apps.edge_worker.main\ndocker logs -f streamkeeper-edge`;
                       void navigator.clipboard.writeText(cmd);
                       toast.success(
                         lang === "vi"
@@ -237,7 +238,7 @@ export function NodeSetupModal({
                   <br />
                   docker run -d --name streamkeeper-edge \<br />
                   &nbsp;&nbsp;--restart unless-stopped \<br />
-                  &nbsp;&nbsp;-e MASTER_API_URL="{window.location.origin}" \<br />
+                  &nbsp;&nbsp;-e MASTER_API_URL="{getNodeApiOrigin()}" \<br />
                   &nbsp;&nbsp;-e NODE_NAME=
                   {trimmedToken && issuedNodeName
                     ? `"${issuedNodeName}"`
@@ -327,7 +328,7 @@ export function NodeSetupModal({
                         `hf-worker-${Math.random().toString(36).substring(2, 6)}`;
                       const hfRegion = customNodeRegion.trim() || "hf-eu";
                       const hfSlots = customMaxSlots > 0 ? customMaxSlots : 15;
-                      const code = `FROM ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest\n\nENV MASTER_API_URL="${window.location.origin}" \\\n${tokenEnv}    NODE_NAME="${hfNodeName}" \\\n    NODE_REGION="${hfRegion}" \\\n    MAX_CONCURRENT_SLOTS=${hfSlots}\n\nCMD ["python", "-m", "apps.edge_worker.main"]`;
+                      const code = `FROM ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest\n\nENV MASTER_API_URL="${getNodeApiOrigin()}" \\\n${tokenEnv}    NODE_NAME="${hfNodeName}" \\\n    NODE_REGION="${hfRegion}" \\\n    MAX_CONCURRENT_SLOTS=${hfSlots}\n\nCMD ["python", "-m", "apps.edge_worker.main"]`;
                       void navigator.clipboard.writeText(code);
                       toast.success(
                         lang === "vi"
@@ -345,7 +346,7 @@ export function NodeSetupModal({
                   FROM ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest
                   <br />
                   <br />
-                  ENV MASTER_API_URL="{window.location.origin}" \<br />
+                  ENV MASTER_API_URL="{getNodeApiOrigin()}" \<br />
                   {trimmedToken && (
                     <>
                       &nbsp;&nbsp;&nbsp;&nbsp;WORKER_AUTH_TOKEN="
@@ -385,7 +386,7 @@ export function NodeSetupModal({
                         "colab-worker";
                       const region = customNodeRegion.trim() || "us";
                       const slots = customMaxSlots > 0 ? customMaxSlots : 20;
-                      const code = `!pip install httpx psutil\n!git clone --depth 1 https://github.com/daihoangphuc/streamkeeper.git /tmp/sk\n%cd /tmp/sk/backend\n!pip install -e .\nimport os\nos.environ["MASTER_API_URL"] = "${window.location.origin}"\n${tokenLine}os.environ["NODE_NAME"] = "${nodeName}"\nos.environ["NODE_REGION"] = "${region}"\nos.environ["MAX_CONCURRENT_SLOTS"] = "${slots}"\n!python -m apps.edge_worker.main`;
+                      const code = `!pip install httpx psutil\n!git clone --depth 1 https://github.com/daihoangphuc/streamkeeper.git /tmp/sk\n%cd /tmp/sk/backend\n!pip install -e .\nimport os\nos.environ["MASTER_API_URL"] = "${getNodeApiOrigin()}"\n${tokenLine}os.environ["NODE_NAME"] = "${nodeName}"\nos.environ["NODE_REGION"] = "${region}"\nos.environ["MAX_CONCURRENT_SLOTS"] = "${slots}"\n!python -m apps.edge_worker.main`;
                       void navigator.clipboard.writeText(code);
                       toast.success(lang === "vi" ? "Đã sao chép mã Colab!" : "Copied Colab code!");
                     }}
@@ -404,7 +405,7 @@ export function NodeSetupModal({
                   !pip install -e .<br />
                   import os
                   <br />
-                  os.environ["MASTER_API_URL"] = "{window.location.origin}"<br />
+                  os.environ["MASTER_API_URL"] = "{getNodeApiOrigin()}"<br />
                   {trimmedToken && (
                     <>
                       os.environ["WORKER_AUTH_TOKEN"] = "
@@ -451,7 +452,7 @@ export function NodeSetupModal({
                   </li>
                   <li>
                     <strong>Environment Variable 1:</strong>{" "}
-                    <code className="font-mono">MASTER_API_URL={window.location.origin}</code>
+                    <code className="font-mono">MASTER_API_URL={getNodeApiOrigin()}</code>
                   </li>
                   <li>
                     <strong>Environment Variable 2:</strong>{" "}

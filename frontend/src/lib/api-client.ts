@@ -53,6 +53,22 @@ export function isApiBaseUrlConfigured(): boolean {
   return raw !== undefined && raw.trim() !== "";
 }
 
+/**
+ * Origin cho EDGE NODE điền vào MASTER_API_URL khi tự cài đặt.
+ *
+ * Khác với dashboard (luôn same-origin qua gateway/Worker), khi SPA được serve
+ * từ Cloudflare Workers có thể trỏ edge node qua một origin riêng bằng
+ * `VITE_NODE_API_URL` để không đốt quota 100k req/ngày của Worker Free (hoặc
+ * trỏ tới endpoint không qua Cloudflare proxy nếu upload export MP4 >100 MB,
+ * vì cả Cloudflare proxy lẫn Tunnel Free đều giới hạn 100 MB/request).
+ * Nếu không set thì fallback về origin hiện tại như cũ.
+ */
+export function getNodeApiOrigin(): string {
+  const raw = (import.meta.env.VITE_NODE_API_URL as string | undefined)?.trim();
+  if (raw) return raw.replace(/\/+$/, "");
+  return getApiBaseUrl() || (typeof window !== "undefined" ? window.location.origin : "");
+}
+
 /* -------------------------------------------------------------------------- */
 /* 401 handling                                                                */
 /* -------------------------------------------------------------------------- */

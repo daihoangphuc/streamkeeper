@@ -10,7 +10,7 @@ RUN --mount=type=cache,target=/root/.npm \
 COPY frontend/ ./
 # Bundler chay tren GitHub runner (khong phai VPS) nen 2GB heap la an toan.
 ENV NODE_OPTIONS=--max-old-space-size=2048
-RUN npm run build
+RUN npm run build && rm -f /app/dist/_headers
 RUN apk add --no-cache gzip brotli zstd findutils && \
     set -eux; \
     find /app/dist -type f \
@@ -49,7 +49,8 @@ RUN apk upgrade --no-cache && \
     adduser -u 10001 -S -G appgroup -h /app appuser
 COPY --from=gateway-builder /app/gateway/target/release/streamkeeper-gateway /usr/local/bin/streamkeeper-gateway
 COPY --from=build /app/dist /srv
-RUN chown -R 10001:10001 /srv && \
+RUN rm -f /srv/_headers && \
+    chown -R 10001:10001 /srv && \
     /usr/local/bin/streamkeeper-gateway --version
 USER 10001:10001
 EXPOSE 80

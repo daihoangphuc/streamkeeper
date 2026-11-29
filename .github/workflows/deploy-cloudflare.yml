@@ -1,0 +1,136 @@
+name: Deploy FE to Cloudflare Workers
+
+# SPA tinh + Worker Static Assets (proxy /api,/media ve VPS neu khong bypass bang Workers Routes).
+# BE va Pingora gateway van deploy binh thuong len VPS qua .github/workflows/deploy.yml.
+#
+# Secrets can cau hinh trong GitHub Environment "cloudflare":
+#   CLOUDFLARE_API_TOKEN  (Edit Cloudflare Workers template)
+#   CLOUDFLARE_ACCOUNT_ID
+#
+# Variables tuy chon (Environment "cloudflare" hoac Repository):
+#   CF_ORIGIN_URL         -> Origin HTTPS cua VPS qua Cloudflare Tunnel (vd https://origin.phucndh.tech)
+#                            chi can khi dung che do Worker Proxy (Custom Domain / *.workers.dev).
+#                            Neu de trong, CI chay `wrangler deploy` va giu bien tren Dashboard (keep_vars: true).
+#   VITE_NODE_API_URL     -> Origin HTTPS cho edge node dien vao MASTER_API_URL (vd https://origin.phucndh.tech
+#                            hoac endpoint DNS-only neu edge node upload export MP4 >100MB — vi Cloudflare
+#                            Tunnel Free cung gioi han 100MB/request).
+#   VITE_AUTH0_DOMAIN / VITE_AUTH0_CLIENT_ID / VITE_AUTH0_AUDIENCE / VITE_AUTH0_REDIRECT_URI
+#                         -> Chi override gia tri trong frontend/.env.production khi bien co gia tri.
+#                            Mac dinh VITE_AUTH0_REDIRECT_URI de trong -> FE tu dung window.location.origin.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "frontend/**"
+      - ".github/workflows/deploy-cloudflare.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cf-frontend
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build SPA & deploy to Cloudflare
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: cloudflare
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci --no-audit --no-fund
+
+      - name: Frontend dependency audit
+        run: node scripts/audit-dependencies.mjs
+
+      - name: ESLint (frontend)
+        run: npm run lint
+
+      - name: TypeScript typecheck (frontend)
+        run: npm run typecheck
+
+      - name: Frontend regression tests
+        run: npm test
+
+      - name: Build static SPA
+        env:
+          OVERRIDE_AUTH0_DOMAIN: ${{ vars.VITE_AUTH0_DOMAIN }}
+          OVERRIDE_AUTH0_CLIENT_ID: ${{ vars.VITE_AUTH0_CLIENT_ID }}
+          OVERRIDE_AUTH0_AUDIENCE: ${{ vars.VITE_AUTH0_AUDIENCE }}
+          OVERRIDE_AUTH0_REDIRECT_URI: ${{ vars.VITE_AUTH0_REDIRECT_URI }}
+          OVERRIDE_NODE_API_URL: ${{ vars.VITE_NODE_API_URL }}
+        run: |
+          export VITE_API_BASE_URL="/"
+          # De trong mac dinh de getAuth0Config() dung window.location.origin, tru khi set explicit.
+          export VITE_AUTH0_REDIRECT_URI="${OVERRIDE_AUTH0_REDIRECT_URI:-}"
+          # Chi export khi GitHub Variable co gia tri; tranh de chuoi rong ghi de frontend/.env.production.
+          if [ -n "${OVERRIDE_AUTH0_DOMAIN}" ]; then export VITE_AUTH0_DOMAIN="${OVERRIDE_AUTH0_DOMAIN}"; fi
+          if [ -n "${OVERRIDE_AUTH0_CLIENT_ID}" ]; then export VITE_AUTH0_CLIENT_ID="${OVERRIDE_AUTH0_CLIENT_ID}"; fi
+          if [ -n "${OVERRIDE_AUTH0_AUDIENCE}" ]; then export VITE_AUTH0_AUDIENCE="${OVERRIDE_AUTH0_AUDIENCE}"; fi
+          if [ -n "${OVERRIDE_NODE_API_URL}" ]; then export VITE_NODE_API_URL="${OVERRIDE_NODE_API_URL}"; fi
+          npm run build
+
+      - name: Resolve wrangler deploy command
+        id: wrangler_cmd
+        env:
+          CF_ORIGIN_URL: ${{ vars.CF_ORIGIN_URL }}
+        run: |
+          ORIGIN="${CF_ORIGIN_URL:-}"
+          ORIGIN="${ORIGIN#"${ORIGIN%%[![:space:]]*}"}"
+          ORIGIN="${ORIGIN%"${ORIGIN##*[![:space:]]}"}"
+          ORIGIN="${ORIGIN%/}"
+          if [ -n "$ORIGIN" ]; then
+            case "$ORIGIN" in
+              http://*|https://*) ;;
+              *)
+                echo "::error::CF_ORIGIN_URL must start with http:// or https://"
+                exit 1
+                ;;
+            esac
+            if printf '%s' "$ORIGIN" | grep -qE '[[:space:]"'\'']'; then
+              echo "::error::CF_ORIGIN_URL contains invalid whitespace or quotes"
+              exit 1
+            fi
+            case "$ORIGIN" in
+              *://origin.example.com|*://origin.example.com/*|*://origin.example.com:*)
+                echo "::error::CF_ORIGIN_URL must not use the placeholder origin.example.com"
+                exit 1
+                ;;
+            esac
+            echo "command=deploy --var ORIGIN_URL:${ORIGIN}" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::CF_ORIGIN_URL is unset; running wrangler deploy without --var (Workers Routes bypass or Dashboard keep_vars)."
+            echo "command=deploy" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy Worker + assets
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: frontend
+          packageManager: npm
+          command: ${{ steps.wrangler_cmd.outputs.command }}
+
+      - name: Deploy summary
+        if: always()
+        run: |
+          {
+            echo "### Cloudflare Frontend Deploy"
+            echo "- Status: ${{ job.status }}"
+            echo "- Commit: \`${{ github.sha }}\`"
+            echo "- Wrangler command: \`${{ steps.wrangler_cmd.outputs.command }}\`"
+            echo "- Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          } >> "$GITHUB_STEP_SUMMARY"

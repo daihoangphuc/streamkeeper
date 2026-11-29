@@ -10,7 +10,7 @@ import {
   NodeWorkloadsTab,
 } from "@/components/nodes/node-detail-tabs";
 import { Button } from "@/components/ui/button";
-import { describeApiError } from "@/lib/api-client";
+import { describeApiError, getNodeApiOrigin } from "@/lib/api-client";
 import type { WorkerNodeDetailWithInfo, WorkerNodeWithInfo } from "@/lib/api-types";
 import { fmtAgo } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
@@ -137,7 +137,7 @@ export function NodeDetailModal({
   const dockerCmd = `docker rm -f streamkeeper-edge 2>/dev/null || true
 docker run -d --name streamkeeper-edge \
   --restart unless-stopped \
-  -e MASTER_API_URL="${window.location.origin}" \
+  -e MASTER_API_URL="${getNodeApiOrigin()}" \
   -e NODE_NAME="${node.node_name}" \
   -e NODE_REGION="${node.region}" \
   -e MAX_CONCURRENT_SLOTS=${node.max_slots} \

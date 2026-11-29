@@ -1,0 +1,32 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "streamkeeper-console",
+  "compatibility_date": "2026-11-29",
+  "main": "worker.ts",
+  // Giu nguyen bien da cau hinh tren Cloudflare Dashboard neu khong truyen --var tu CI.
+  "keep_vars": true,
+  "observability": {
+    "enabled": true
+  },
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application",
+    "binding": "ASSETS",
+    // Khuyen nghi cho goi Free: dung Workers Routes (domain/* -> worker,
+    // domain/api/* & domain/media/* -> None) de API/media di thang Tunnel -> VPS (0 req Worker).
+    // Neu dung Custom Domain hoac *.workers.dev, run_worker_first dua cac route nay qua worker.ts
+    // (can dat ORIGIN_URL qua Dashboard hoac GitHub variable CF_ORIGIN_URL).
+    "run_worker_first": [
+      "/api/*",
+      "/media/*",
+      "/healthz",
+      "/readyz",
+      "/metrics",
+      "/openapi.json",
+      "/docs",
+      "/docs/*",
+      "/redoc",
+      "/redoc/*"
+    ]
+  }
+}
