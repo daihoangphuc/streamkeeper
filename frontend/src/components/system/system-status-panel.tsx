@@ -1,0 +1,242 @@
+import { useQuery } from "@tanstack/react-query";
+import {
+  Activity,
+  AlertTriangle,
+  CheckCircle2,
+  Cpu,
+  Database,
+  HardDrive,
+  MemoryStick,
+  RefreshCw,
+  Server,
+  XCircle,
+} from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { describeApiError } from "@/lib/api-client";
+import { qk } from "@/lib/queries";
+import { fetchSystemStatus } from "@/lib/system-api";
+import { cn } from "@/lib/utils";
+
+function formatMb(value: number): string {
+  if (!Number.isFinite(value)) return "—";
+  return value >= 1024 ? `${(value / 1024).toFixed(1)} GB` : `${Math.round(value)} MB`;
+}
+
+function formatUptime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "—";
+  const d = Math.floor(seconds / 86400);
+  const h = Math.floor((seconds % 86400) / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  return `${d}d ${h}h ${m}m`;
+}
+
+function errorText(error: unknown): string {
+  const described = describeApiError(error);
+  return described.hint ? `${described.message} · ${described.hint}` : described.message;
+}
+
+function StatCard({
+  icon,
+  label,
+  value,
+  hint,
+  tone = "default",
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+  hint?: string;
+  tone?: "default" | "warning" | "danger" | "good";
+}) {
+  const toneClass =
+    tone === "danger"
+      ? "text-destructive"
+      : tone === "warning"
+        ? "text-warn"
+        : tone === "good"
+          ? "text-success"
+          : "text-primary";
+  return (
+    <div className="panel p-4">
+      <div className="flex items-center gap-2">
+        <span className={cn("grid h-7 w-7 place-items-center rounded-md bg-surface-2", toneClass)}>
+          {icon}
+        </span>
+        <span className="data-label">{label}</span>
+      </div>
+      <div className="mt-3 text-2xl font-semibold tabular-nums">{value}</div>
+      {hint ? <div className="mt-1 truncate text-xs text-muted-foreground">{hint}</div> : null}
+    </div>
+  );
+}
+
+export function SystemStatusPanel() {
+  const { data, isFetching, error, refetch } = useQuery({
+    queryKey: qk.systemStatus(),
+    queryFn: ({ signal }) => fetchSystemStatus(signal),
+    refetchInterval: 10_000,
+    staleTime: 5_000,
+    retry: 1,
+  });
+
+  const memoryTone =
+    data && data.memory.percent >= 85
+      ? "danger"
+      : data && data.memory.percent >= 70
+        ? "warning"
+        : "good";
+  const cpuTone =
+    data && data.cpu.percent >= 85 ? "danger" : data && data.cpu.percent >= 70 ? "warning" : "good";
+  const disk = data?.disks[0];
+  const diskTone =
+    disk && disk.percent >= 90 ? "danger" : disk && disk.percent >= 75 ? "warning" : "good";
+
+  return (
+    <section className="panel">
+      <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
+        <div className="flex items-center gap-3">
+          <span className="grid h-7 w-7 place-items-center rounded-md bg-surface-2 text-primary">
+            <Activity className="h-4 w-4" aria-hidden="true" />
+          </span>
+          <div>
+            <div className="data-label" title="Server cache 5s · FE tự refresh mỗi 10s">
+              Realtime · cache 5s · poll 10s
+            </div>
+            <div className="text-sm font-semibold">Trạng thái Server / System status</div>
+          </div>
+        </div>
+        <Button variant="ghost" size="sm" onClick={() => void refetch()} disabled={isFetching}>
+          <RefreshCw className={cn("h-4 w-4", isFetching && "animate-spin")} aria-hidden="true" />
+          <span className="sr-only">Refresh</span>
+        </Button>
+      </div>
+
+      <div className="p-4 sm:p-5">
+        {error ? (
+          <div className="mb-4 flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+            <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            {errorText(error)}
+          </div>
+        ) : null}
+        {!data && !error ? (
+          <div className="py-8 text-center text-sm text-muted-foreground">Đang tải…</div>
+        ) : null}
+
+        {data ? (
+          <>
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <StatCard
+                icon={<Cpu className="h-4 w-4" aria-hidden="true" />}
+                label="CPU"
+                value={`${data.cpu.percent}%`}
+                hint={`${data.cpu.logical_cores} cores · load ${data.cpu.load_avg_1m ?? "—"} · quota ${data.cgroup.cpu_cores_quota ?? "∞"}`}
+                tone={cpuTone}
+              />
+              <StatCard
+                icon={<MemoryStick className="h-4 w-4" aria-hidden="true" />}
+                label="RAM"
+                value={`${data.memory.percent}%`}
+                hint={`${formatMb(data.memory.used_mb)} / ${formatMb(data.memory.total_mb)}${data.cgroup.memory_limit_mb ? ` · cap ${formatMb(data.cgroup.memory_limit_mb)}` : ""}`}
+                tone={memoryTone}
+              />
+              <StatCard
+                icon={<HardDrive className="h-4 w-4" aria-hidden="true" />}
+                label="Disk"
+                value={disk ? `${disk.percent}%` : "—"}
+                hint={
+                  disk
+                    ? `${formatMb(disk.free_mb)} free · ${disk.path.split(":")[0]}`
+                    : "no disk path"
+                }
+                tone={diskTone}
+              />
+              <StatCard
+                icon={<Server className="h-4 w-4" aria-hidden="true" />}
+                label="Uptime"
+                value={formatUptime(data.host.uptime_seconds)}
+                hint={`API ${formatUptime(data.process.uptime_seconds)} · pid ${data.process.pid}`}
+              />
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+              <div className="rounded-md border border-border bg-surface-2/40 p-3">
+                <div className="data-label flex items-center gap-1.5">
+                  <Database className="h-3 w-3" aria-hidden="true" /> Database
+                </div>
+                <div className="mt-2 flex items-center gap-2 text-sm">
+                  {data.database.ok ? (
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-success" aria-hidden="true" />
+                  ) : (
+                    <XCircle className="h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
+                  )}
+                  <span className="font-semibold">{data.database.backend}</span>
+                  <span className="tabular-nums text-muted-foreground">
+                    {data.database.latency_ms} ms
+                  </span>
+                </div>
+                {data.database.error ? (
+                  <p className="mt-1 text-xs text-destructive">{data.database.error}</p>
+                ) : null}
+              </div>
+              <div className="rounded-md border border-border bg-surface-2/40 p-3">
+                <div className="data-label">Workers / Edge nodes</div>
+                <div className="mt-2 text-sm tabular-nums">
+                  <span className="font-semibold">{data.workers.online}</span>
+                  <span className="text-muted-foreground"> / {data.workers.registered} online</span>
+                </div>
+                <div className="mt-1 text-xs text-muted-foreground">
+                  {data.workers.last_heartbeat_at
+                    ? `heartbeat ${new Date(data.workers.last_heartbeat_at).toLocaleTimeString()}`
+                    : "chưa có heartbeat"}
+                </div>
+              </div>
+              <div className="rounded-md border border-border bg-surface-2/40 p-3">
+                <div className="data-label">Counters</div>
+                <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm tabular-nums">
+                  <span>{data.counts.live_targets} live</span>
+                  <span>{data.counts.active_sessions} recording</span>
+                  <span>{data.counts.targets} targets</span>
+                  <span>{data.counts.recordings} files</span>
+                </div>
+                <div className="mt-1 text-xs text-muted-foreground">
+                  env {data.env} · cgroup {data.cgroup.version ?? "n/a"} · log events{" "}
+                  <span title="Tổng số sự kiện log đã phát (bộ đệm giữ tối đa 1000 dòng)">
+                    {data.log_buffer}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {data.disks.length > 0 ? (
+              <div className="mt-4 space-y-2">
+                {data.disks.map((d) => (
+                  <div
+                    key={d.path}
+                    className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:flex-nowrap"
+                  >
+                    <span
+                      className="min-w-0 flex-1 truncate font-mono text-muted-foreground sm:w-40 sm:flex-none"
+                      title={d.path}
+                    >
+                      {d.path}
+                    </span>
+                    <div className="order-last h-1.5 w-full overflow-hidden rounded-full bg-surface-2 sm:order-none sm:flex-1">
+                      <div
+                        className="h-full rounded-full bg-primary"
+                        style={{ width: `${d.percent}%` }}
+                      />
+                    </div>
+                    <span className="shrink-0 text-right tabular-nums sm:w-28">
+                      {formatMb(d.used_mb)} / {formatMb(d.total_mb)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </>
+        ) : null}
+      </div>
+    </section>
+  );
+}

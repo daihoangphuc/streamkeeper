@@ -1,0 +1,232 @@
+import { AlertTriangle, Loader2, Play, RotateCcw, Volume2 } from "lucide-react";
+
+import type { PlayerLabels } from "@/components/player/player-types";
+import { formatPlayerTime } from "@/components/video-storyboard";
+
+export function PlayerOverlays({
+  recordingId,
+  hasStarted,
+  isEnded,
+  loading,
+  isBuffering,
+  isAudioOnly,
+  error,
+  retrying,
+  canSkipFailedSegment,
+  failedSegmentEnd,
+  seekFeedback,
+  resumePrompt,
+  onTogglePlay,
+  onRestartFromZero,
+  onDismissResume,
+  onRetry,
+  onSkipFailedSegment,
+  labels,
+}: {
+  recordingId: string;
+  hasStarted: boolean;
+  isEnded: boolean;
+  loading: boolean;
+  isBuffering: boolean;
+  isAudioOnly: boolean;
+  error: string | null;
+  retrying: boolean;
+  canSkipFailedSegment: boolean;
+  failedSegmentEnd: number | null;
+  seekFeedback: string | null;
+  resumePrompt: number | null;
+  onTogglePlay: () => void;
+  onRestartFromZero: () => void;
+  onDismissResume: () => void;
+  onRetry: () => void;
+  onSkipFailedSegment: () => void;
+  labels: PlayerLabels;
+}) {
+  return (
+    <>
+      {isAudioOnly && !loading && !error ? (
+        <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-black/60 px-4 text-center">
+          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-white/10 text-white">
+            <Volume2 className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <p className="text-xs font-medium text-white/85">{labels.audioOnlyBanner}</p>
+        </div>
+      ) : null}
+
+      {!hasStarted && !loading && !error ? (
+        <button
+          type="button"
+          onClick={(event) => {
+            event.currentTarget.blur();
+            onTogglePlay();
+          }}
+          aria-label={labels.play}
+          className="group/play absolute inset-0 z-20 flex cursor-pointer items-center justify-center bg-black/20 transition-colors hover:bg-black/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          <div className="flex h-14 w-14 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-2xl transition-transform group-hover/play:scale-110 group-active/play:scale-95 sm:h-16 sm:w-16">
+            <Play className="ml-1 h-7 w-7 fill-current sm:h-8 sm:w-8" aria-hidden="true" />
+          </div>
+        </button>
+      ) : null}
+
+      {isEnded && !loading && !error ? (
+        <button
+          type="button"
+          onClick={(event) => {
+            event.currentTarget.blur();
+            onTogglePlay();
+          }}
+          aria-label={labels.replay}
+          className="group/replay absolute inset-0 z-20 flex cursor-pointer items-center justify-center bg-black/30 transition-colors hover:bg-black/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          <div className="flex flex-col items-center gap-2">
+            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-2xl transition-transform group-hover/replay:scale-110 group-active/replay:scale-95 sm:h-16 sm:w-16">
+              <RotateCcw className="h-6 w-6 sm:h-7 sm:w-7" aria-hidden="true" />
+            </div>
+            <span className="rounded-full bg-black/70 px-3 py-0.5 text-xs font-medium text-white">
+              {labels.replay}
+            </span>
+          </div>
+        </button>
+      ) : null}
+
+      {loading ? (
+        <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center bg-black/60">
+          <div className="flex items-center gap-2 font-mono text-[11px] text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> {labels.fetchingUrl}
+          </div>
+        </div>
+      ) : null}
+
+      {isBuffering && !loading ? (
+        <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center bg-black/40 backdrop-blur-[1px]">
+          <Loader2 className="h-8 w-8 animate-spin text-white" aria-hidden="true" />
+        </div>
+      ) : null}
+
+      {seekFeedback ? (
+        <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center">
+          <div className="animate-in fade-in zoom-in-95 rounded-full bg-black/75 px-4 py-2 font-mono text-sm font-semibold text-white shadow-xl backdrop-blur-sm duration-150">
+            {seekFeedback}
+          </div>
+        </div>
+      ) : null}
+
+      {resumePrompt !== null && !loading && !error ? (
+        <div className="absolute bottom-16 left-3 right-3 z-30 flex flex-wrap items-center gap-2 rounded-xl bg-black/85 px-3 py-1.5 text-xs text-white shadow-xl ring-1 ring-white/15 backdrop-blur-sm sm:left-4 sm:right-auto sm:rounded-full">
+          <span className="tabular-nums">
+            {labels.resumeFrom} {formatPlayerTime(resumePrompt)}
+          </span>
+          <button
+            type="button"
+            onClick={(event) => {
+              event.currentTarget.blur();
+              onRestartFromZero();
+            }}
+            className="rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-medium hover:bg-white/25"
+          >
+            {labels.watchFromStart}
+          </button>
+          <button
+            type="button"
+            onClick={onDismissResume}
+            aria-label={labels.dismissResume}
+            className="ml-auto px-1.5 text-white/70 hover:text-white sm:ml-0"
+          >
+            ×
+          </button>
+        </div>
+      ) : null}
+
+      {error ? (
+        <div className="absolute inset-0 z-40 grid place-items-center bg-black/80 px-4 text-center sm:px-6">
+          <div className="max-w-md">
+            <AlertTriangle className="mx-auto h-5 w-5 text-destructive" aria-hidden="true" />
+            <div className="mt-2 text-xs text-destructive">{error}</div>
+            <div className="mt-1 break-all font-mono text-[10px] text-muted-foreground">
+              GET /api/v1/recordings/{recordingId}/playback
+            </div>
+            <div className="mt-3 flex flex-wrap justify-center gap-2">
+              <button
+                type="button"
+                disabled={retrying}
+                onClick={onRetry}
+                className="touch-44 rounded-full bg-primary px-4 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {retrying ? labels.retrying : labels.retry}
+              </button>
+              {canSkipFailedSegment && failedSegmentEnd !== null ? (
+                <button
+                  type="button"
+                  disabled={retrying}
+                  onClick={onSkipFailedSegment}
+                  className="touch-44 rounded-full border border-white/30 px-4 py-1.5 text-xs font-semibold text-white hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {labels.skipFailedSegment}
+                </button>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+export function PlayerFooterBar({
+  pipSupported,
+  bufferedPct,
+  ttffMs,
+  labels,
+}: {
+  pipSupported: boolean;
+  bufferedPct: number;
+  ttffMs: number | null;
+  labels: PlayerLabels;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-2 border-t border-border/40 bg-muted/20 px-3 py-1.5 text-[11px] text-muted-foreground">
+      <div className="hidden flex-wrap items-center gap-3 font-mono md:flex">
+        <span>
+          <kbd className="rounded border bg-muted px-1">←</kbd>{" "}
+          <kbd className="rounded border bg-muted px-1">→</kbd> {labels.seekUnit5}
+        </span>
+        <span>
+          <kbd className="rounded border bg-muted px-1">J</kbd>{" "}
+          <kbd className="rounded border bg-muted px-1">L</kbd> {labels.seekUnit10}
+        </span>
+        <span>
+          <kbd className="rounded border bg-muted px-1">0-9</kbd> {labels.jumpPct}
+        </span>
+        <span>
+          <kbd className="rounded border bg-muted px-1">Space</kbd> {labels.playPauseKey}
+        </span>
+        <span>
+          <kbd className="rounded border bg-muted px-1">↑</kbd>{" "}
+          <kbd className="rounded border bg-muted px-1">↓</kbd> {labels.volumeKey}
+        </span>
+        <span>
+          <kbd className="rounded border bg-muted px-1">F</kbd> {labels.fullscreenKey}
+        </span>
+        {pipSupported ? (
+          <span>
+            <kbd className="rounded border bg-muted px-1">I</kbd> PiP
+          </span>
+        ) : null}
+        <span>
+          <kbd className="rounded border bg-muted px-1">M</kbd> {labels.muteKey}
+        </span>
+      </div>
+      <div className="ml-auto flex items-center gap-2 font-mono tabular-nums">
+        {bufferedPct > 0 ? (
+          <span title={labels.bufferTitle}>buf {bufferedPct.toFixed(0)}%</span>
+        ) : null}
+        {ttffMs !== null ? (
+          <span title={labels.ttffTitle} className={ttffMs < 1000 ? "text-success" : "text-warn"}>
+            TTFF {(ttffMs / 1000).toFixed(2)}s
+          </span>
+        ) : null}
+      </div>
+    </div>
+  );
+}

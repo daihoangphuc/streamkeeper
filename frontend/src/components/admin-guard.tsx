@@ -1,8 +1,10 @@
 import React, { useEffect } from "react";
 import { useNavigate } from "@tanstack/react-router";
+import { useT } from "@/lib/i18n";
 import { useCurrentUser } from "@/lib/use-current-user";
 
 export function AdminGuard({ children }: { children: React.ReactNode }) {
+  const tr = useT();
   const { isAdmin, isLoading } = useCurrentUser();
   const navigate = useNavigate();
 
@@ -15,9 +17,7 @@ export function AdminGuard({ children }: { children: React.ReactNode }) {
   if (isLoading) {
     return (
       <div className="min-app-frame grid place-items-center bg-background">
-        <div className="font-mono text-[11px] uppercase tracking-[0.3em] text-muted-foreground animate-pulse">
-          verifying permissions…
-        </div>
+        <div className="section-eyebrow animate-pulse">{tr("auth.verifyingAdmin")}</div>
       </div>
     );
   }

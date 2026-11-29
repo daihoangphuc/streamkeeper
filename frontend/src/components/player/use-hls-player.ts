@@ -1,0 +1,1287 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import type { PlaybackSource, RecordingPlayerProps } from "@/components/player/player-types";
+import {
+  formatPlayerTime,
+  parseStoryboardVtt,
+  type StoryData,
+} from "@/components/video-storyboard";
+import { api, apiUrl, describeApiError } from "@/lib/api-client";
+import {
+  type BufferCodecsLike,
+  detectCodecTrackMode,
+  detectFragTrackMode,
+  type ElementaryStreamsLike,
+  extractAudioOnlyRanges,
+  fragCoversTime,
+  type FragmentMetaLike,
+  type MediaTrackMode,
+  shouldSwitchTrackMode,
+  type TimeRange,
+  trackModeAtTime,
+} from "@/lib/hls-track-mode";
+import {
+  clearWatchProgress,
+  getResumeSeconds,
+  getWatchProgress,
+  isTimeInBufferedRanges,
+  loadPlayerPrefs,
+  savePlayerPrefs,
+  saveWatchProgress,
+  shouldDispatchHoverWarm,
+} from "@/lib/player-prefs";
+import { recordingsRepository } from "@/lib/repositories";
+
+let hlsModulePromise: Promise<typeof import("hls.js")> | null = null;
+function getHlsModule(): Promise<typeof import("hls.js")> {
+  if (!hlsModulePromise) {
+    hlsModulePromise =
+      typeof window !== "undefined"
+        ? import("hls.js")
+        : Promise.reject(new Error("hls.js is browser-only"));
+  }
+  return hlsModulePromise;
+}
+
+export function useHlsPlayer({
+  recordingId,
+  poster,
+  initialSource,
+  storyboardUrl,
+  title,
+  artist,
+  onDurationResolved,
+  revealControls,
+  showSeekFeedback,
+  playLabel,
+  replayLabel,
+  pauseLabel,
+}: Pick<
+  RecordingPlayerProps,
+  | "recordingId"
+  | "poster"
+  | "initialSource"
+  | "storyboardUrl"
+  | "title"
+  | "artist"
+  | "onDurationResolved"
+> & {
+  revealControls: () => void;
+  showSeekFeedback: (text: string) => void;
+  playLabel: string;
+  replayLabel: string;
+  pauseLabel: string;
+}) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const timeDisplayRef = useRef<HTMLSpanElement | null>(null);
+  const currentTimeRef = useRef(0);
+  const loadStartRef = useRef<number>(0);
+  const playRequestedAtRef = useRef<number | null>(null);
+  const playedRef = useRef(0);
+  const bufferedRef = useRef(0);
+
+  const [initialPrefs] = useState(() => loadPlayerPrefs());
+  const [source, setSource] = useState<PlaybackSource | null>(null);
+  const [posterUrl, setPosterUrl] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [isBuffering, setIsBuffering] = useState(false);
+  const [isAudioOnly, setIsAudioOnly] = useState(false);
+  const [audioOnlyRanges, setAudioOnlyRanges] = useState<TimeRange[]>([]);
+  const [bufferedPct, setBufferedPct] = useState(0);
+  const [playedPct, setPlayedPct] = useState(0);
+  const [ttffMs, setTtffMs] = useState<number | null>(null);
+  const [story, setStory] = useState<StoryData | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const [canSkipFailedSegment, setCanSkipFailedSegment] = useState(false);
+  const [hasStarted, setHasStarted] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isEnded, setIsEnded] = useState(false);
+  const [isMuted, setIsMuted] = useState<boolean>(initialPrefs.muted);
+  const [duration, setDuration] = useState(0);
+  const [playbackRate, setPlaybackRate] = useState<number>(initialPrefs.playbackRate);
+  const [volume, setVolume] = useState<number>(initialPrefs.volume);
+  const [isPip, setIsPip] = useState(false);
+  const [resumePrompt, setResumePrompt] = useState<number | null>(null);
+
+  const ttffDoneRef = useRef(false);
+  const initialSeekResetRef = useRef(false);
+  const pendingSeekRef = useRef<number | null>(null);
+  const retryPositionRef = useRef<number | null>(null);
+  const recoveryPositionRef = useRef<number | null>(null);
+  const failedSegmentEndRef = useRef<number | null>(null);
+  const resumeAfterRecoveryRef = useRef(false);
+  const volumeRef = useRef<number>(initialPrefs.volume);
+  const mutedRef = useRef<boolean>(initialPrefs.muted);
+  const playbackRateRef = useRef<number>(initialPrefs.playbackRate);
+  const isScrubbingRef = useRef(false);
+  const initialStartPosRef = useRef(0);
+  const audioRangesRef = useRef<TimeRange[]>([]);
+  const hasTrackMapRef = useRef(false);
+  const seekToSecondsRef = useRef<(targetSec: number) => void>(() => {});
+  const onDurationResolvedRef = useRef(onDurationResolved);
+  const loadedRecordingIdRef = useRef<string | null>(null);
+  const hasLoadedSourceRef = useRef(false);
+  const sendSeekHintRef = useRef<(timeSec: number, immediate?: boolean) => void>(() => {});
+  const scheduleHoverSeekHintRef = useRef<(timeSec: number) => void>(() => {});
+  const cancelHoverSeekHintRef = useRef<() => void>(() => {});
+  const resumePromptTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    onDurationResolvedRef.current = onDurationResolved;
+  }, [onDurationResolved]);
+
+  useEffect(() => {
+    return () => {
+      if (resumePromptTimerRef.current !== null) window.clearTimeout(resumePromptTimerRef.current);
+      loadedRecordingIdRef.current = null;
+      hasLoadedSourceRef.current = false;
+    };
+  }, [recordingId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const isSameLoadedRecording =
+      loadedRecordingIdRef.current === recordingId && hasLoadedSourceRef.current;
+
+    if (isSameLoadedRecording) {
+      if (poster !== undefined) {
+        setPosterUrl(poster ? apiUrl(poster) : null);
+      }
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    loadedRecordingIdRef.current = recordingId;
+    hasLoadedSourceRef.current = false;
+    setLoading(true);
+    setError(null);
+    setSource(null);
+    setPosterUrl(poster ? apiUrl(poster) : null);
+    setHasStarted(false);
+    setIsPlaying(false);
+    setIsEnded(false);
+    setIsPip(false);
+    setIsAudioOnly(false);
+    audioRangesRef.current = [];
+    hasTrackMapRef.current = false;
+    setAudioOnlyRanges([]);
+    isScrubbingRef.current = false;
+
+    const savedEntry = getWatchProgress(recordingId);
+    const resumeAt = getResumeSeconds(savedEntry);
+    initialStartPosRef.current = resumeAt ?? 0;
+    setResumePrompt(resumeAt);
+    if (resumePromptTimerRef.current !== null) {
+      window.clearTimeout(resumePromptTimerRef.current);
+      resumePromptTimerRef.current = null;
+    }
+    if (resumeAt !== null) {
+      resumePromptTimerRef.current = window.setTimeout(() => {
+        resumePromptTimerRef.current = null;
+        setResumePrompt(null);
+      }, 8000);
+    }
+    currentTimeRef.current = resumeAt ?? 0;
+    if (timeDisplayRef.current) {
+      timeDisplayRef.current.textContent = formatPlayerTime(resumeAt ?? 0);
+    }
+    retryPositionRef.current = null;
+    recoveryPositionRef.current = null;
+    failedSegmentEndRef.current = null;
+    setCanSkipFailedSegment(false);
+    resumeAfterRecoveryRef.current = false;
+    setDuration(0);
+    setBufferedPct(0);
+    setPlayedPct(0);
+    playedRef.current = 0;
+    bufferedRef.current = 0;
+    setTtffMs(null);
+    ttffDoneRef.current = false;
+    playRequestedAtRef.current = null;
+    initialSeekResetRef.current = false;
+    loadStartRef.current = typeof performance !== "undefined" ? performance.now() : 0;
+
+    setStory(null);
+    void (async () => {
+      try {
+        if (!storyboardUrl) return;
+        const res = await api.get<string>(`/api/v1/recordings/${recordingId}/storyboard.vtt`, {
+          parse: "text",
+          suppressUnauthorizedRedirect: true,
+        });
+        const text = typeof res.data === "string" ? res.data : "";
+        const parsed = parseStoryboardVtt(text);
+        if (!cancelled && parsed) setStory(parsed);
+      } catch {
+        /* storyboard is non-critical */
+      }
+    })();
+
+    void (async () => {
+      if (poster === undefined) {
+        void recordingsRepository
+          .thumbnailUrl(recordingId)
+          .then((thumb) => {
+            if (!cancelled && thumb) setPosterUrl(thumb);
+          })
+          .catch(() => {});
+      }
+
+      if (initialSource?.url) {
+        hasLoadedSourceRef.current = true;
+        setSource({ url: apiUrl(initialSource.url), format: initialSource.format ?? "mp4" });
+        setLoading(false);
+        return;
+      }
+
+      try {
+        const res = await api.get<PlaybackSource>(`/api/v1/recordings/${recordingId}/playback`);
+        if (cancelled) return;
+        if (!res.data?.url) throw new Error("backend khong tra ve url");
+        hasLoadedSourceRef.current = true;
+        setSource({ url: apiUrl(res.data.url), format: res.data.format ?? "mp4" });
+      } catch (err) {
+        if (cancelled) return;
+        const described = describeApiError(err);
+        setError(`${described.title}: ${described.message}`);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [recordingId, storyboardUrl, poster, initialSource?.url, initialSource?.format]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !source) return;
+
+    let destroyed = false;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let hls: any = null;
+    let fatalRetryTimer: number | null = null;
+    let watchdogTimer: number | null = null;
+    let seekHintTimer: number | null = null;
+    let throttleTimer: number | null = null;
+    let hoverHintTimer: number | null = null;
+
+    const applyMediaPrefs = () => {
+      video.volume = volumeRef.current;
+      video.muted = mutedRef.current;
+      video.playbackRate = playbackRateRef.current;
+    };
+    applyMediaPrefs();
+
+    const isHls = source.format === "hls" || source.url.includes(".m3u8");
+    const startPos = initialStartPosRef.current;
+    initialStartPosRef.current = 0;
+    if (startPos > 0) {
+      initialSeekResetRef.current = true;
+      if (!isHls && recoveryPositionRef.current === null) {
+        recoveryPositionRef.current = startPos;
+      }
+    }
+
+    let seekStartedAt: number | null = null;
+    let seekTargetSeconds = 0;
+    let seekGeneration = 0;
+    let seekAwaitingFrame = false;
+    let sessionTrackMode: MediaTrackMode = "unknown";
+    let pendingModeBoundary: {
+      start: number;
+      end: number;
+      targetMode: "av" | "audio";
+    } | null = null;
+    let lastTrackSwitch: { mode: "av" | "audio"; time: number; at: number } | null = null;
+    let isSwitchingTrackMode = false;
+    let pendingResumeAfterSwitch = false;
+    let switchTrackMode: ((targetMode: "av" | "audio", targetTime: number) => void) | null = null;
+
+    let lastWatchSaveAt = 0;
+    const persistWatchProgress = (force = false) => {
+      const dur = video.duration;
+      const pos = video.ended ? dur : video.currentTime;
+      if (!Number.isFinite(dur) || dur <= 0 || !Number.isFinite(pos) || pos < 3) return;
+      const nowMs = performance.now();
+      if (!force && nowMs - lastWatchSaveAt < 5000) return;
+      lastWatchSaveAt = nowMs;
+      saveWatchProgress(recordingId, pos, dur);
+    };
+
+    const readBufferedRanges = (): Array<{ start: number; end: number }> => {
+      const out: Array<{ start: number; end: number }> = [];
+      try {
+        const buf = video.buffered;
+        for (let i = 0; i < buf.length; i++) {
+          out.push({ start: buf.start(i), end: buf.end(i) });
+        }
+      } catch {
+        /* ignore while source is resetting */
+      }
+      return out;
+    };
+
+    let lastHintSentAt = 0;
+    let lastHintBucket = -1;
+    const hoverHintState = { lastBucket: -1, lastSentAt: 0 };
+    const dispatchSeekHint = (timeSec: number, hover = false) => {
+      if (!isHls || destroyed || !Number.isFinite(timeSec) || timeSec <= 0) return;
+      if (isTimeInBufferedRanges(readBufferedRanges(), timeSec)) return;
+      const nowMs = performance.now();
+      if (hover) {
+        const gate = shouldDispatchHoverWarm(hoverHintState, timeSec, nowMs);
+        if (!gate.shouldSend) return;
+        hoverHintState.lastBucket = gate.bucket;
+        hoverHintState.lastSentAt = nowMs;
+        void api
+          .post(
+            `/api/v1/recordings/${recordingId}/seek-hint?time_seconds=${timeSec.toFixed(2)}&hover=true`,
+          )
+          .catch(() => {});
+        return;
+      }
+      const bucket = Math.round(timeSec / 2);
+      if (bucket === lastHintBucket && nowMs - lastHintSentAt < 500) return;
+      lastHintBucket = bucket;
+      lastHintSentAt = nowMs;
+      void api
+        .post(`/api/v1/recordings/${recordingId}/seek-hint?time_seconds=${timeSec.toFixed(2)}`)
+        .catch(() => {});
+    };
+
+    cancelHoverSeekHintRef.current = () => {
+      if (hoverHintTimer !== null) {
+        window.clearTimeout(hoverHintTimer);
+        hoverHintTimer = null;
+      }
+    };
+
+    scheduleHoverSeekHintRef.current = (timeSec: number) => {
+      if (!isHls || destroyed || !Number.isFinite(timeSec) || timeSec <= 0) return;
+      if (isTimeInBufferedRanges(readBufferedRanges(), timeSec)) {
+        cancelHoverSeekHintRef.current();
+        return;
+      }
+      cancelHoverSeekHintRef.current();
+      const target = timeSec;
+      hoverHintTimer = window.setTimeout(() => {
+        hoverHintTimer = null;
+        if (!destroyed && !isScrubbingRef.current) {
+          dispatchSeekHint(target, true);
+        }
+      }, 220);
+    };
+
+    sendSeekHintRef.current = (timeSec: number, immediate = false) => {
+      if (!isHls || destroyed || !Number.isFinite(timeSec) || timeSec <= 0) return;
+      if (immediate) {
+        if (seekHintTimer !== null) {
+          window.clearTimeout(seekHintTimer);
+          seekHintTimer = null;
+        }
+        if (throttleTimer !== null) {
+          window.clearTimeout(throttleTimer);
+          throttleTimer = null;
+        }
+        dispatchSeekHint(timeSec);
+        return;
+      }
+      if (throttleTimer !== null) return;
+      const elapsed = performance.now() - lastHintSentAt;
+      if (elapsed >= 300) {
+        dispatchSeekHint(timeSec);
+      } else {
+        const target = timeSec;
+        throttleTimer = window.setTimeout(() => {
+          throttleTimer = null;
+          if (!destroyed) dispatchSeekHint(target);
+        }, 300 - elapsed);
+      }
+    };
+
+    seekToSecondsRef.current = (rawTargetSec: number) => {
+      if (destroyed) return;
+      const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Infinity;
+      const clamped = Math.max(0, Math.min(dur, rawTargetSec));
+      const floorSec = Math.floor(clamped);
+      currentTimeRef.current = floorSec;
+      if (timeDisplayRef.current) {
+        timeDisplayRef.current.textContent = formatPlayerTime(floorSec);
+      }
+      if (dur !== Infinity && dur > 0) {
+        const pct = Math.min(100, (clamped / dur) * 100);
+        playedRef.current = pct;
+        setPlayedPct(pct);
+      }
+      if (isHls && hasTrackMapRef.current && sessionTrackMode !== "unknown") {
+        const desiredMode = trackModeAtTime(audioRangesRef.current, clamped);
+        if (desiredMode !== sessionTrackMode && switchTrackMode) {
+          sendSeekHintRef.current(clamped, true);
+          switchTrackMode(desiredMode, clamped);
+          return;
+        }
+      }
+      video.currentTime = clamped;
+      sendSeekHintRef.current(clamped, true);
+    };
+
+    const onWaiting = () => {
+      if (isSwitchingTrackMode) return;
+      setIsBuffering(true);
+      if (
+        pendingModeBoundary &&
+        fragCoversTime(pendingModeBoundary.start, pendingModeBoundary.end, video.currentTime)
+      ) {
+        switchTrackMode?.(pendingModeBoundary.targetMode, video.currentTime);
+      }
+    };
+    const onPlay = () => {
+      setHasStarted(true);
+      setIsEnded(false);
+      setIsPlaying(true);
+      resumeAfterRecoveryRef.current = true;
+    };
+    const onPlaying = () => {
+      setIsBuffering(false);
+      setIsEnded(false);
+      seekAwaitingFrame = false;
+      pendingResumeAfterSwitch = false;
+      setError(null);
+      failedSegmentEndRef.current = null;
+      setCanSkipFailedSegment(false);
+      const startedAt = playRequestedAtRef.current ?? loadStartRef.current;
+      if (!ttffDoneRef.current && startedAt) {
+        ttffDoneRef.current = true;
+        const elapsedMs = Math.round(performance.now() - startedAt);
+        setTtffMs(elapsedMs);
+        console.info("[streamkeeper.playback] first-frame", {
+          recordingId,
+          format: source.format,
+          durationMs: elapsedMs,
+        });
+      }
+    };
+    const onEnded = () => {
+      persistWatchProgress(true);
+      setIsEnded(true);
+      setIsPlaying(false);
+      setIsBuffering(false);
+      resumeAfterRecoveryRef.current = false;
+    };
+    const onSeeked = () => {
+      if (isSwitchingTrackMode) return;
+      if (seekStartedAt === null) {
+        if (sessionTrackMode === "audio") {
+          seekAwaitingFrame = false;
+          setIsBuffering(false);
+        }
+        return;
+      }
+
+      const startedAt = seekStartedAt;
+      const targetSeconds = seekTargetSeconds;
+      const generation = seekGeneration;
+      seekStartedAt = null;
+      const reportSeek = () => {
+        if (generation !== seekGeneration) return;
+        seekAwaitingFrame = false;
+        setIsBuffering(false);
+        console.info("[streamkeeper.playback] seek-frame", {
+          recordingId,
+          targetSeconds: Number(targetSeconds.toFixed(2)),
+          durationMs: Math.round(performance.now() - startedAt),
+        });
+      };
+      if (
+        sessionTrackMode !== "audio" &&
+        video.videoWidth > 0 &&
+        typeof video.requestVideoFrameCallback === "function"
+      ) {
+        video.requestVideoFrameCallback(reportSeek);
+      } else {
+        window.requestAnimationFrame(reportSeek);
+      }
+    };
+    const onCanPlay = () => {
+      if (isSwitchingTrackMode) return;
+      applyMediaPrefs();
+      if (sessionTrackMode === "audio") {
+        seekAwaitingFrame = false;
+        setIsBuffering(false);
+      } else if (!seekAwaitingFrame) {
+        setIsBuffering(false);
+      }
+      if (pendingResumeAfterSwitch) {
+        pendingResumeAfterSwitch = false;
+        void video.play().catch((err: unknown) => {
+          console.warn("Play failed after track mode switch:", err);
+        });
+      }
+    };
+    const onPause = () => {
+      if (isSwitchingTrackMode || pendingResumeAfterSwitch) return;
+      persistWatchProgress(true);
+      resumeAfterRecoveryRef.current = false;
+      setIsBuffering(false);
+      setIsPlaying(false);
+    };
+    const updateBufferBar = () => {
+      try {
+        const dur = video.duration;
+        if (!dur || !Number.isFinite(dur) || dur <= 0) return;
+        const played = Math.min(100, (video.currentTime / dur) * 100);
+        if (Math.abs(played - playedRef.current) >= 0.1 || played === 0 || played === 100) {
+          playedRef.current = played;
+          setPlayedPct(played);
+        }
+        const buf = video.buffered;
+        if (buf.length > 0) {
+          const now = video.currentTime;
+          let end = -1;
+          let maxEnd = 0;
+          for (let i = 0; i < buf.length; i++) {
+            try {
+              const s = buf.start(i);
+              const e = buf.end(i);
+              maxEnd = Math.max(maxEnd, e);
+              if (s <= now && now < e) end = e;
+            } catch {
+              /* range evicted mid-seek */
+            }
+          }
+          const buffered = Math.min(100, ((end >= 0 ? end : maxEnd) / dur) * 100);
+          if (Math.abs(buffered - bufferedRef.current) >= 0.5) {
+            bufferedRef.current = buffered;
+            setBufferedPct(buffered);
+          }
+        }
+      } catch {
+        /* metadata unavailable */
+      }
+    };
+    const onProgress = () => updateBufferBar();
+    const onTimeUpdate = () => {
+      updateBufferBar();
+      persistWatchProgress(false);
+      if (
+        !isSwitchingTrackMode &&
+        pendingModeBoundary &&
+        fragCoversTime(pendingModeBoundary.start, pendingModeBoundary.end, video.currentTime)
+      ) {
+        switchTrackMode?.(pendingModeBoundary.targetMode, video.currentTime);
+      }
+    };
+    const onTimeDisplay = () => {
+      if (isScrubbingRef.current) return;
+      const next = Math.floor(video.currentTime);
+      if (next === currentTimeRef.current) return;
+      currentTimeRef.current = next;
+      if (timeDisplayRef.current) timeDisplayRef.current.textContent = formatPlayerTime(next);
+    };
+    const onDurationChange = () => {
+      if (!Number.isFinite(video.duration)) return;
+      setDuration(video.duration);
+      onDurationResolvedRef.current?.(video.duration);
+      const recoveryPosition = recoveryPositionRef.current;
+      if (recoveryPosition === null) {
+        if (!initialSeekResetRef.current) {
+          initialSeekResetRef.current = true;
+          if (video.currentTime > 0) video.currentTime = 0;
+        }
+        return;
+      }
+      recoveryPositionRef.current = null;
+      const clamped = Math.max(0, Math.min(recoveryPosition, Math.max(0, video.duration - 0.05)));
+      if (Math.abs(video.currentTime - clamped) > 0.5) {
+        video.currentTime = clamped;
+      }
+      if (resumeAfterRecoveryRef.current) {
+        resumeAfterRecoveryRef.current = false;
+        window.setTimeout(() => {
+          if (!destroyed) {
+            void video.play().catch((err: unknown) => {
+              console.warn("Play failed after stream recovery:", err);
+            });
+          }
+        }, 0);
+      }
+    };
+
+    const onSeeking = () => {
+      if (isSwitchingTrackMode) return;
+      setIsEnded(false);
+      setIsBuffering(true);
+      seekGeneration += 1;
+      seekAwaitingFrame = true;
+      seekStartedAt = performance.now();
+      seekTargetSeconds = video.currentTime;
+      if (
+        pendingModeBoundary &&
+        !fragCoversTime(pendingModeBoundary.start, pendingModeBoundary.end, video.currentTime)
+      ) {
+        pendingModeBoundary = null;
+      }
+      if (isHls && video.currentTime > 0) {
+        if (seekHintTimer) window.clearTimeout(seekHintTimer);
+        const target = video.currentTime;
+        seekHintTimer = window.setTimeout(() => {
+          seekHintTimer = null;
+          dispatchSeekHint(target);
+        }, 120);
+      }
+    };
+
+    const onEnterPip = () => setIsPip(true);
+    const onLeavePip = () => setIsPip(false);
+    const onPageHide = () => persistWatchProgress(true);
+
+    video.addEventListener("waiting", onWaiting);
+    video.addEventListener("seeking", onSeeking);
+    video.addEventListener("play", onPlay);
+    video.addEventListener("playing", onPlaying);
+    video.addEventListener("ended", onEnded);
+    video.addEventListener("seeked", onSeeked);
+    video.addEventListener("canplay", onCanPlay);
+    video.addEventListener("pause", onPause);
+    video.addEventListener("progress", onProgress);
+    video.addEventListener("timeupdate", onTimeUpdate);
+    video.addEventListener("timeupdate", onTimeDisplay);
+    video.addEventListener("loadedmetadata", onDurationChange);
+    video.addEventListener("durationchange", onDurationChange);
+    video.addEventListener("enterpictureinpicture", onEnterPip);
+    video.addEventListener("leavepictureinpicture", onLeavePip);
+    window.addEventListener("pagehide", onPageHide);
+
+    if (!isHls) {
+      video.src = source.url;
+    } else {
+      void (async () => {
+        try {
+          const mod = await getHlsModule();
+          const Hls = mod.default;
+          if (destroyed) return;
+          if (!Hls.isSupported()) {
+            setError("Trình duyệt này không hỗ trợ phát HLS.");
+            return;
+          }
+          const mountHls = (mountStartPos: number, resumeAfterMount: boolean) => {
+            pendingResumeAfterSwitch = resumeAfterMount;
+            const instance = new Hls({
+              manifestLoadPolicy: {
+                default: {
+                  maxTimeToFirstByteMs: 10_000,
+                  maxLoadTimeMs: 30_000,
+                  timeoutRetry: { maxNumRetry: 2, retryDelayMs: 300, maxRetryDelayMs: 1_000 },
+                  errorRetry: { maxNumRetry: 4, retryDelayMs: 500, maxRetryDelayMs: 4_000 },
+                },
+              },
+              playlistLoadPolicy: {
+                default: {
+                  maxTimeToFirstByteMs: 10_000,
+                  maxLoadTimeMs: 30_000,
+                  timeoutRetry: { maxNumRetry: 2, retryDelayMs: 300, maxRetryDelayMs: 1_000 },
+                  errorRetry: { maxNumRetry: 4, retryDelayMs: 500, maxRetryDelayMs: 4_000 },
+                },
+              },
+              fragLoadPolicy: {
+                default: {
+                  maxTimeToFirstByteMs: 10_000,
+                  maxLoadTimeMs: 60_000,
+                  timeoutRetry: { maxNumRetry: 3, retryDelayMs: 300, maxRetryDelayMs: 1_000 },
+                  errorRetry: { maxNumRetry: 5, retryDelayMs: 500, maxRetryDelayMs: 4_000 },
+                },
+              },
+              enableWorker: true,
+              lowLatencyMode: false,
+              progressive: true,
+              backBufferLength: 120,
+              maxBufferLength: 30,
+              maxMaxBufferLength: 60,
+              maxBufferSize: 60 * 1000 * 1000,
+              startFragPrefetch: true,
+              capLevelToPlayerSize: true,
+              startLevel: -1,
+              startPosition: mountStartPos > 0 ? mountStartPos : -1,
+              abrEwmaDefaultEstimate: 5_000_000,
+              maxBufferHole: 0.5,
+              maxFragLookUpTolerance: 0.25,
+            });
+            hls = instance;
+
+            let netErrors = 0;
+            type HlsErrorPayload = {
+              fatal?: boolean;
+              type?: string;
+              details?: string;
+              response?: { code?: number };
+              frag?: {
+                start?: number;
+                end?: number;
+                duration?: number;
+                elementaryStreams?: ElementaryStreamsLike;
+              };
+            };
+            let mediaErrors = 0;
+            const failPlayback = (message: string, skipTo?: number) => {
+              isSwitchingTrackMode = false;
+              pendingResumeAfterSwitch = false;
+              retryPositionRef.current = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+              failedSegmentEndRef.current = skipTo ?? null;
+              setCanSkipFailedSegment(skipTo !== undefined);
+              setIsBuffering(false);
+              setIsPlaying(false);
+              setError(message);
+              try {
+                instance.destroy();
+              } catch (err) {
+                void err;
+              }
+            };
+
+            instance.on(Hls.Events.MANIFEST_PARSED, () => {
+              if (instance !== hls) return;
+              isSwitchingTrackMode = false;
+              applyMediaPrefs();
+            });
+            instance.on(
+              Hls.Events.LEVEL_LOADED,
+              (
+                _evt: unknown,
+                data: {
+                  details?: { fragments?: FragmentMetaLike[] };
+                  networkDetails?: { responseText?: string } | null;
+                },
+              ) => {
+                if (instance !== hls) return;
+                const fragments = data?.details?.fragments;
+                const rawText =
+                  typeof data?.networkDetails?.responseText === "string"
+                    ? data.networkDetails.responseText
+                    : "";
+                const ranges = extractAudioOnlyRanges(fragments);
+                const hasMap = ranges.length > 0 || rawText.includes("#EXT-X-SK-TRACK-MAP:1");
+                audioRangesRef.current = ranges;
+                hasTrackMapRef.current = hasMap;
+                setAudioOnlyRanges(ranges);
+                if (
+                  mountStartPos > 0 &&
+                  ranges.length > 0 &&
+                  trackModeAtTime(ranges, mountStartPos) === "audio"
+                ) {
+                  setIsAudioOnly(true);
+                }
+              },
+            );
+            instance.on(Hls.Events.BUFFER_CODECS, (_evt: unknown, data: BufferCodecsLike) => {
+              if (instance !== hls) return;
+              const detected = detectCodecTrackMode(data);
+              if (detected !== "unknown") {
+                if (sessionTrackMode === "unknown") {
+                  sessionTrackMode = detected;
+                  setIsAudioOnly(detected === "audio");
+                  isSwitchingTrackMode = false;
+                } else if (detected !== sessionTrackMode) {
+                  isSwitchingTrackMode = false;
+                  if (video.seeking || seekAwaitingFrame || video.readyState < 2) {
+                    switchTrackMode?.(detected, video.currentTime);
+                  }
+                  return;
+                }
+              }
+              isSwitchingTrackMode = false;
+            });
+            instance.on(
+              Hls.Events.FRAG_PARSED,
+              (
+                _evt: unknown,
+                data: {
+                  frag?: {
+                    start?: number;
+                    end?: number;
+                    duration?: number;
+                    elementaryStreams?: ElementaryStreamsLike;
+                  };
+                },
+              ) => {
+                const frag = data?.frag;
+                if (!frag || instance !== hls) return;
+                const fragMode = detectFragTrackMode(frag.elementaryStreams);
+                if (
+                  fragMode === "unknown" ||
+                  sessionTrackMode === "unknown" ||
+                  fragMode === sessionTrackMode
+                ) {
+                  return;
+                }
+                const start = Number.isFinite(frag.start) ? frag.start! : 0;
+                const end = Number.isFinite(frag.end)
+                  ? frag.end!
+                  : start + (Number.isFinite(frag.duration) ? frag.duration! : 0);
+                if (fragCoversTime(start, end, video.currentTime)) {
+                  switchTrackMode?.(fragMode, video.currentTime);
+                } else {
+                  pendingModeBoundary = { start, end, targetMode: fragMode };
+                }
+              },
+            );
+            instance.on(Hls.Events.FRAG_LOADED, () => {
+              netErrors = 0;
+              mediaErrors = 0;
+            });
+            instance.on(Hls.Events.ERROR, (_evt: unknown, data: HlsErrorPayload) => {
+              if (instance !== hls) return;
+              console.error("[HLS Error]", data);
+              if (data.type === Hls.ErrorTypes.MEDIA_ERROR && data.frag) {
+                const fragMode = detectFragTrackMode(data.frag.elementaryStreams);
+                if (
+                  fragMode !== "unknown" &&
+                  sessionTrackMode !== "unknown" &&
+                  fragMode !== sessionTrackMode
+                ) {
+                  switchTrackMode?.(fragMode, video.currentTime);
+                  return;
+                }
+              }
+              if (!data?.fatal) return;
+              if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+                netErrors++;
+                const status = data.response?.code;
+                if (status === 403 || status === 404 || netErrors > 3) {
+                  resumeAfterRecoveryRef.current = resumeAfterRecoveryRef.current || !video.paused;
+                  const reason =
+                    status !== 403 && status !== 404
+                      ? "Máy chủ media đang lỗi tạm thời."
+                      : "Link phát hết hạn hoặc segment không còn khả dụng.";
+                  failPlayback(
+                    `Không tải được video (${status || "Network"}, ${data.details ?? "network error"}). ${reason} Bấm Thử lại để tiếp tục tại vị trí hiện tại.`,
+                    data.frag &&
+                      Number.isFinite(data.frag.start) &&
+                      Number.isFinite(data.frag.duration)
+                      ? data.frag.start! + data.frag.duration! + 0.05
+                      : undefined,
+                  );
+                  return;
+                }
+                if (fatalRetryTimer) window.clearTimeout(fatalRetryTimer);
+                const retryAt = video.currentTime;
+                fatalRetryTimer = window.setTimeout(
+                  () => {
+                    fatalRetryTimer = null;
+                    if (!destroyed && hls === instance) instance.startLoad(retryAt);
+                  },
+                  Math.min(3000, 500 * 2 ** (netErrors - 1)),
+                );
+              } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+                mediaErrors++;
+                if (mediaErrors <= 2) {
+                  instance.recoverMediaError();
+                } else {
+                  resumeAfterRecoveryRef.current = resumeAfterRecoveryRef.current || !video.paused;
+                  failPlayback(
+                    `Lỗi giải mã video (${data.details ?? "media error"}): đã thử phục hồi ${mediaErrors} lần. Bấm Thử lại để tiếp tục tại vị trí hiện tại.`,
+                  );
+                }
+              } else {
+                resumeAfterRecoveryRef.current = resumeAfterRecoveryRef.current || !video.paused;
+                failPlayback(
+                  `Lỗi phát HLS: ${data.details ?? "unknown"}. Bấm Thử lại để tiếp tục tại vị trí hiện tại.`,
+                );
+              }
+            });
+            instance.loadSource(source.url);
+            instance.attachMedia(video);
+          };
+
+          switchTrackMode = (targetMode: "av" | "audio", rawTargetTime: number) => {
+            const targetTime = Math.max(0, Number.isFinite(rawTargetTime) ? rawTargetTime : 0);
+            const nowMs = performance.now();
+            if (
+              !shouldSwitchTrackMode(sessionTrackMode, targetMode, {
+                targetTime,
+                nowMs,
+                lastSwitch: lastTrackSwitch,
+              })
+            ) {
+              return;
+            }
+            lastTrackSwitch = { mode: targetMode, time: targetTime, at: nowMs };
+            pendingModeBoundary = null;
+            if (fatalRetryTimer) {
+              window.clearTimeout(fatalRetryTimer);
+              fatalRetryTimer = null;
+            }
+            const shouldResume = !video.paused || resumeAfterRecoveryRef.current;
+            isSwitchingTrackMode = true;
+            pendingResumeAfterSwitch = shouldResume;
+            sessionTrackMode = "unknown";
+            setIsAudioOnly(targetMode === "audio");
+            setIsBuffering(true);
+            initialSeekResetRef.current = true;
+            recoveryPositionRef.current = targetTime;
+            resumeAfterRecoveryRef.current = shouldResume;
+            seekStartedAt = nowMs;
+            seekTargetSeconds = targetTime;
+            seekAwaitingFrame = true;
+            seekGeneration += 1;
+            if (timeDisplayRef.current) {
+              timeDisplayRef.current.textContent = formatPlayerTime(Math.floor(targetTime));
+            }
+
+            console.info("[streamkeeper.playback] track-mode-switch", {
+              recordingId,
+              targetMode,
+              targetSeconds: Number(targetTime.toFixed(2)),
+            });
+
+            const prev = hls;
+            hls = null;
+            if (prev) {
+              try {
+                prev.destroy();
+              } catch (err) {
+                void err;
+              }
+            }
+            video.pause();
+            video.removeAttribute("src");
+            video.load();
+            applyMediaPrefs();
+            if (!destroyed) {
+              mountHls(targetTime, shouldResume);
+            }
+          };
+
+          mountHls(startPos, false);
+
+          let stallSince = 0;
+          watchdogTimer = window.setInterval(() => {
+            if (
+              destroyed ||
+              isSwitchingTrackMode ||
+              video.paused ||
+              video.ended ||
+              video.readyState >= 2
+            ) {
+              stallSince = 0;
+              return;
+            }
+            if (
+              pendingModeBoundary &&
+              fragCoversTime(pendingModeBoundary.start, pendingModeBoundary.end, video.currentTime)
+            ) {
+              stallSince = 0;
+              switchTrackMode?.(pendingModeBoundary.targetMode, video.currentTime);
+              return;
+            }
+            const now = performance.now();
+            if (!stallSince) stallSince = now;
+            if (now - stallSince >= 4000) {
+              stallSince = 0;
+              try {
+                hls?.startLoad(video.currentTime);
+              } catch {
+                /* ignore if destroyed */
+              }
+            }
+          }, 1000);
+        } catch {
+          if (!destroyed) setError("Khong nap duoc hls.js (chay `npm install` sau khi cap nhat).");
+        }
+      })();
+    }
+
+    return () => {
+      destroyed = true;
+      persistWatchProgress(true);
+      sendSeekHintRef.current = () => {};
+      scheduleHoverSeekHintRef.current = () => {};
+      cancelHoverSeekHintRef.current = () => {};
+      seekToSecondsRef.current = () => {};
+      if (fatalRetryTimer) window.clearTimeout(fatalRetryTimer);
+      if (watchdogTimer !== null) window.clearInterval(watchdogTimer);
+      if (seekHintTimer) window.clearTimeout(seekHintTimer);
+      if (throttleTimer) window.clearTimeout(throttleTimer);
+      if (hoverHintTimer !== null) window.clearTimeout(hoverHintTimer);
+      video.removeEventListener("waiting", onWaiting);
+      video.removeEventListener("seeking", onSeeking);
+      video.removeEventListener("play", onPlay);
+      video.removeEventListener("playing", onPlaying);
+      video.removeEventListener("ended", onEnded);
+      video.removeEventListener("seeked", onSeeked);
+      video.removeEventListener("canplay", onCanPlay);
+      video.removeEventListener("pause", onPause);
+      video.removeEventListener("progress", onProgress);
+      video.removeEventListener("timeupdate", onTimeUpdate);
+      video.removeEventListener("timeupdate", onTimeDisplay);
+      video.removeEventListener("loadedmetadata", onDurationChange);
+      video.removeEventListener("durationchange", onDurationChange);
+      video.removeEventListener("enterpictureinpicture", onEnterPip);
+      video.removeEventListener("leavepictureinpicture", onLeavePip);
+      window.removeEventListener("pagehide", onPageHide);
+      if (hls) {
+        hls.destroy();
+      }
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+    };
+  }, [source, recordingId]);
+
+  useEffect(() => {
+    if (!loading && timeDisplayRef.current) {
+      timeDisplayRef.current.textContent = formatPlayerTime(currentTimeRef.current);
+    }
+  }, [loading]);
+
+  const applyVolume = useCallback((nextVolume: number) => {
+    const clamped = Math.min(1, Math.max(0, nextVolume));
+    const nextMuted = clamped === 0;
+    if (videoRef.current) {
+      videoRef.current.volume = clamped;
+      videoRef.current.muted = nextMuted;
+    }
+    volumeRef.current = clamped;
+    mutedRef.current = nextMuted;
+    setVolume(clamped);
+    setIsMuted(nextMuted);
+    savePlayerPrefs({ volume: clamped, muted: nextMuted });
+  }, []);
+
+  const applyMuted = useCallback((nextMuted: boolean) => {
+    if (videoRef.current) videoRef.current.muted = nextMuted;
+    mutedRef.current = nextMuted;
+    setIsMuted(nextMuted);
+    savePlayerPrefs({ muted: nextMuted });
+  }, []);
+
+  const applyPlaybackRate = useCallback((nextRate: number) => {
+    if (videoRef.current) videoRef.current.playbackRate = nextRate;
+    playbackRateRef.current = nextRate;
+    setPlaybackRate(nextRate);
+    savePlayerPrefs({ playbackRate: nextRate });
+  }, []);
+
+  const seekBy = useCallback(
+    (deltaSec: number) => {
+      const video = videoRef.current;
+      if (!video) return;
+      const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Infinity;
+      const next = Math.max(0, Math.min(dur, video.currentTime + deltaSec));
+      seekToSecondsRef.current(next);
+      revealControls();
+      showSeekFeedback(`${deltaSec > 0 ? "+" : ""}${deltaSec}s`);
+    },
+    [revealControls, showSeekFeedback],
+  );
+
+  const togglePlay = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    revealControls();
+    const wasEnded = video.ended;
+    if (video.paused || wasEnded) {
+      if (wasEnded) {
+        seekToSecondsRef.current(0);
+      }
+      if (!playRequestedAtRef.current && typeof performance !== "undefined") {
+        playRequestedAtRef.current = performance.now();
+      }
+      setIsEnded(false);
+      void video.play().catch((err) => {
+        console.warn("Play failed:", err);
+        if (err instanceof DOMException && err.name === "NotSupportedError") {
+          retryPositionRef.current = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+          resumeAfterRecoveryRef.current = true;
+          setError("Luồng video bị gián đoạn. Bấm Thử lại để phát tiếp tại vị trí hiện tại.");
+          setIsPlaying(false);
+          setIsBuffering(false);
+        }
+      });
+      showSeekFeedback(wasEnded ? replayLabel : playLabel);
+    } else {
+      resumeAfterRecoveryRef.current = false;
+      video.pause();
+      showSeekFeedback(pauseLabel);
+    }
+  }, [pauseLabel, playLabel, replayLabel, revealControls, showSeekFeedback]);
+
+  useEffect(() => {
+    if (
+      typeof navigator === "undefined" ||
+      !("mediaSession" in navigator) ||
+      typeof MediaMetadata === "undefined"
+    ) {
+      return;
+    }
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: title || recordingId,
+        artist: artist || "StreamKeeper",
+        artwork: posterUrl ? [{ src: posterUrl }] : [],
+      });
+    } catch {
+      /* ignore MediaMetadata errors */
+    }
+  }, [recordingId, title, artist, posterUrl]);
+
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    try {
+      navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
+    } catch {
+      /* ignore */
+    }
+  }, [isPlaying]);
+
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    const ms = navigator.mediaSession;
+    const safeAction = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
+      try {
+        ms.setActionHandler(action, handler);
+      } catch {
+        /* action unsupported */
+      }
+    };
+    safeAction("play", () => togglePlay());
+    safeAction("pause", () => {
+      const video = videoRef.current;
+      if (video && !video.paused) {
+        resumeAfterRecoveryRef.current = false;
+        video.pause();
+      }
+    });
+    safeAction("seekbackward", (details) => {
+      const offset = typeof details?.seekOffset === "number" ? details.seekOffset : 10;
+      seekBy(-offset);
+    });
+    safeAction("seekforward", (details) => {
+      const offset = typeof details?.seekOffset === "number" ? details.seekOffset : 10;
+      seekBy(offset);
+    });
+    safeAction("seekto", (details) => {
+      if (typeof details?.seekTime === "number") {
+        seekToSecondsRef.current(details.seekTime);
+      }
+    });
+    return () => {
+      safeAction("play", null);
+      safeAction("pause", null);
+      safeAction("seekbackward", null);
+      safeAction("seekforward", null);
+      safeAction("seekto", null);
+    };
+  }, [seekBy, togglePlay]);
+
+  const retryPlayback = useCallback(
+    (position?: number, resume = false) => {
+      if (retrying) return;
+      if (position !== undefined) {
+        retryPositionRef.current = position;
+      } else if (retryPositionRef.current === null) {
+        const video = videoRef.current;
+        retryPositionRef.current =
+          video && Number.isFinite(video.currentTime) ? video.currentTime : currentTimeRef.current;
+      }
+      const shouldResume = resume || resumeAfterRecoveryRef.current || isPlaying;
+      resumeAfterRecoveryRef.current = shouldResume;
+      setRetrying(true);
+      setError(null);
+      setLoading(true);
+      ttffDoneRef.current = false;
+      loadStartRef.current = typeof performance !== "undefined" ? performance.now() : 0;
+      playRequestedAtRef.current = shouldResume ? loadStartRef.current : null;
+      void recordingsRepository
+        .playback(recordingId)
+        .then((pb) => {
+          const url = (pb as { url?: string })?.url;
+          if (!url) {
+            setError("Backend không trả về URL phát.");
+            return;
+          }
+          hasLoadedSourceRef.current = true;
+          recoveryPositionRef.current = retryPositionRef.current;
+          retryPositionRef.current = null;
+          failedSegmentEndRef.current = null;
+          setCanSkipFailedSegment(false);
+          setSource({
+            url: apiUrl(url),
+            format: (pb as { format?: string }).format ?? "mp4",
+          });
+        })
+        .catch((err) => {
+          const described = describeApiError(err);
+          setError(`${described.title}: ${described.message}`);
+        })
+        .finally(() => {
+          setLoading(false);
+          setRetrying(false);
+        });
+    },
+    [isPlaying, recordingId, retrying],
+  );
+
+  const restartFromZero = useCallback(() => {
+    clearWatchProgress(recordingId);
+    setResumePrompt(null);
+    seekToSecondsRef.current(0);
+    if (videoRef.current?.paused) togglePlay();
+  }, [recordingId, togglePlay]);
+
+  const dismissResumePrompt = useCallback(() => setResumePrompt(null), []);
+
+  const skipFailedSegment = useCallback(() => {
+    const skipTo = failedSegmentEndRef.current;
+    if (skipTo !== null) retryPlayback(skipTo, true);
+  }, [retryPlayback]);
+
+  return {
+    videoRef,
+    timeDisplayRef,
+    currentTimeRef,
+    pendingSeekRef,
+    isScrubbingRef,
+    seekToSecondsRef,
+    sendSeekHintRef,
+    scheduleHoverSeekHintRef,
+    cancelHoverSeekHintRef,
+    volumeRef,
+    mutedRef,
+    playbackRateRef,
+    failedSegmentEndRef,
+    posterUrl,
+    error,
+    loading,
+    isBuffering,
+    isAudioOnly,
+    audioOnlyRanges,
+    bufferedPct,
+    playedPct,
+    ttffMs,
+    story,
+    retrying,
+    canSkipFailedSegment,
+    hasStarted,
+    isPlaying,
+    isEnded,
+    isMuted,
+    duration,
+    playbackRate,
+    volume,
+    isPip,
+    resumePrompt,
+    applyVolume,
+    applyMuted,
+    applyPlaybackRate,
+    seekBy,
+    togglePlay,
+    retryPlayback,
+    restartFromZero,
+    dismissResumePrompt,
+    skipFailedSegment,
+  };
+}

@@ -28,6 +28,7 @@ export { getGlobalQueryClient, invalidateLiveQueries, purgeGlobalQueryCache, set
 /* ----------------------------- query keys -------------------------------- */
 
 export const qk = {
+  currentUser: () => ["current-user-profile"] as const,
   targets: () => ["targets"] as const,
   target: (id: string) => ["target", id] as const,
   targetSessions: (id: string, limit: number | undefined) =>
@@ -35,10 +36,29 @@ export const qk = {
   platforms: () => ["platforms"] as const,
   webhooks: () => ["webhooks"] as const,
   recordings: (query: Record<string, unknown>) => ["recordings", query] as const,
+  recordingsPage: (query: Record<string, unknown>) => ["recordings-page", query] as const,
   recording: (id: string) => ["recording", id] as const,
+  sessionsLookup: () => ["sessions-lookup"] as const,
   overview: (recentLimit: number) => ["overview", recentLimit] as const,
   recordingBundle: (id: string) => ["recording-bundle", id] as const,
   playback: (id: string) => ["playback", id] as const,
+  workerNodes: () => ["worker-nodes"] as const,
+  workerNodeDetail: (id: string | null) => ["worker-node-detail", id] as const,
+  users: (params?: { page?: number; pageSize?: number; q?: string; role?: string }) =>
+    params
+      ? ([
+          "admin-users-list",
+          params.page,
+          params.pageSize,
+          params.q ?? "",
+          params.role ?? "all",
+        ] as const)
+      : (["admin-users-list"] as const),
+  proxies: () => ["proxy-pool"] as const,
+  captchaStatus: () => ["captcha-status"] as const,
+  systemStatus: () => ["system", "status"] as const,
+  systemConfig: () => ["system", "config"] as const,
+  discovery: (query: string, platform: string) => ["discovery-search", query, platform] as const,
 };
 
 /* ------------------------------ hooks ------------------------------------ */
@@ -51,7 +71,6 @@ export type AsyncState<T> = {
   /** True only for the very first load, when nothing is on screen yet. */
   initialLoading: boolean;
   refetch: () => void;
-  setData: (updater: T | ((current: T | null) => T)) => void;
 };
 
 function mapQuery<T>(result: UseQueryResult<T, Error>): AsyncState<T> {
@@ -61,9 +80,6 @@ function mapQuery<T>(result: UseQueryResult<T, Error>): AsyncState<T> {
     loading: result.isFetching,
     initialLoading: result.isPending && result.data === undefined,
     refetch: () => void result.refetch(),
-    setData: () => {
-      /* read-only view; use invalidation() de cap nhat sau mutation */
-    },
   };
 }
 

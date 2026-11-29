@@ -1,0 +1,75 @@
+// Architectural & design-system hygiene regressions.
+// Run with: npm test (from frontend/)
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(here, "..");
+const srcDir = path.resolve(root, "src");
+
+function walkTsx(dir) {
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...walkTsx(full));
+    else if (entry.name.endsWith(".tsx")) out.push(full);
+  }
+  return out;
+}
+
+const tsxFiles = walkTsx(srcDir);
+assert.ok(tsxFiles.length > 0, "must locate frontend TSX files");
+
+const colorRe =
+  /(text|bg|border)-(red|green|blue|amber|emerald|zinc|slate|gray|yellow|orange|purple|pink|cyan|sky|rose)-\d+/;
+const capsRe = /uppercase\s+tracking-|tracking-\S+\s+uppercase/;
+
+for (const file of tsxFiles) {
+  const rel = path.relative(root, file).replace(/\\/g, "/");
+  const content = fs.readFileSync(file, "utf8");
+  const lines = content.split(/\r?\n/);
+
+  lines.forEach((line, idx) => {
+    assert.equal(
+      colorRe.test(line),
+      false,
+      `${rel}:${idx + 1} uses hardcoded Tailwind palette color instead of semantic token`,
+    );
+    assert.equal(
+      capsRe.test(line),
+      false,
+      `${rel}:${idx + 1} uses ad-hoc uppercase tracking-* instead of design system utilities`,
+    );
+  });
+
+  for (const m of content.matchAll(/<button\b[^>]*>/g)) {
+    const tag = m[0].replace(/\s+/g, " ");
+    assert.ok(
+      /\btype=/.test(tag),
+      `${rel} has raw <button> without explicit type=: ${tag.slice(0, 80)}`,
+    );
+  }
+}
+
+const playerPath = path.resolve(srcDir, "components/video-player.tsx");
+const playerLines = fs.readFileSync(playerPath, "utf8").split(/\r?\n/).length;
+assert.ok(
+  playerLines < 350,
+  `video-player.tsx must stay modular (< 350 lines), got ${playerLines}`,
+);
+
+for (const mod of [
+  "components/player/player-types.ts",
+  "components/player/use-hls-player.ts",
+  "components/player/use-player-shortcuts.ts",
+  "components/player/use-player-ui.ts",
+  "components/player/player-timeline.tsx",
+  "components/player/player-controls.tsx",
+  "components/player/player-overlays.tsx",
+]) {
+  assert.ok(fs.existsSync(path.resolve(srcDir, mod)), `missing modular player file: ${mod}`);
+}
+
+console.log("design system, a11y & modularity regressions: OK");

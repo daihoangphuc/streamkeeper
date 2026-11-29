@@ -204,18 +204,21 @@ function WebhookRow({
           </div>
         ) : null}
       </div>
-      <button
+      <Button
+        type="button"
+        variant="outline"
+        size="iconSm"
         onClick={() => setConfirmOpen(true)}
         disabled={busy}
         aria-label="Delete webhook"
-        className="touch-44 grid h-7 w-7 shrink-0 place-items-center rounded border border-border text-muted-foreground transition hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
+        className="shrink-0 text-muted-foreground hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
       >
         {busy ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
         ) : (
-          <Trash2 className="h-3.5 w-3.5" />
+          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
         )}
-      </button>
+      </Button>
     </div>
   );
 }
@@ -290,8 +293,9 @@ function NewWebhookDialog({ targets, onCreated }: { targets: TargetOut[]; onCrea
                 <button
                   key={event}
                   type="button"
+                  aria-pressed={events.includes(event)}
                   onClick={() => toggleEvent(event)}
-                  className={`rounded border px-2 py-1 font-mono text-[11px] transition ${
+                  className={`touch-44 rounded border px-2.5 py-1.5 font-mono text-[11px] transition-colors ${
                     events.includes(event)
                       ? "border-primary bg-primary/10 text-primary"
                       : "border-border text-muted-foreground hover:text-foreground"

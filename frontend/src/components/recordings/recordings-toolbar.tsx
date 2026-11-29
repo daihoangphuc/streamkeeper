@@ -1,0 +1,141 @@
+import { Search, X } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import type { TargetOut } from "@/lib/api-types";
+import { useT } from "@/lib/i18n";
+import { RECORDINGS_PAGE_SIZES, type RecordingsPageSize } from "@/lib/player-prefs";
+
+const ALL = "__all__";
+
+export function RecordingsToolbar({
+  query,
+  onQueryChange,
+  targetId,
+  onTargetChange,
+  targets,
+  from,
+  onFromChange,
+  to,
+  onToChange,
+  limit,
+  onLimitChange,
+  filtersActive,
+  onClearFilters,
+}: {
+  query: string;
+  onQueryChange: (val: string) => void;
+  targetId: string | null;
+  onTargetChange: (val: string | null) => void;
+  targets: TargetOut[];
+  from: string;
+  onFromChange: (val: string) => void;
+  to: string;
+  onToChange: (val: string) => void;
+  limit: number;
+  onLimitChange: (next: RecordingsPageSize) => void;
+  filtersActive: boolean;
+  onClearFilters: () => void;
+}) {
+  const tr = useT();
+
+  return (
+    <section className="panel grid grid-cols-1 gap-3 p-4 sm:flex sm:flex-wrap sm:items-end">
+      <div className="relative w-full sm:min-w-[220px] sm:flex-1">
+        <label htmlFor="rec-filter-query" className="mb-1 block data-label">
+          tìm kiếm
+        </label>
+        <Search
+          className="pointer-events-none absolute left-3 top-[30px] h-4 w-4 text-muted-foreground"
+          aria-hidden="true"
+        />
+        <Input
+          id="rec-filter-query"
+          value={query}
+          onChange={(e) => onQueryChange(e.target.value)}
+          placeholder={tr("page.recordings.filterPlaceholder")}
+          className="bg-surface pl-9 font-mono"
+        />
+      </div>
+
+      <div className="w-full sm:w-auto sm:min-w-[180px]">
+        <label className="mb-1 block data-label">target</label>
+        <Select value={targetId ?? ALL} onValueChange={(v) => onTargetChange(v === ALL ? null : v)}>
+          <SelectTrigger aria-label="Target" className="bg-surface">
+            <SelectValue placeholder={tr("page.recordings.allTargets")} />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ALL}>{tr("recordings.allTargets")}</SelectItem>
+            {targets.map((t) => (
+              <SelectItem key={t.id} value={t.id}>
+                @{t.username}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 sm:contents">
+        <div>
+          <label htmlFor="rec-filter-from" className="mb-1 block data-label">
+            {tr("recordings.fromDate")}
+          </label>
+          <Input
+            id="rec-filter-from"
+            type="date"
+            value={from}
+            max={to || undefined}
+            onChange={(e) => onFromChange(e.target.value)}
+            className="bg-surface font-mono"
+          />
+        </div>
+
+        <div>
+          <label htmlFor="rec-filter-to" className="mb-1 block data-label">
+            {tr("recordings.toDate")}
+          </label>
+          <Input
+            id="rec-filter-to"
+            type="date"
+            value={to}
+            min={from || undefined}
+            onChange={(e) => onToChange(e.target.value)}
+            className="bg-surface font-mono"
+          />
+        </div>
+      </div>
+
+      <div className="w-full sm:w-[120px]">
+        <label className="mb-1 block data-label">{tr("recordings.perPage")}</label>
+        <Select
+          value={String(limit)}
+          onValueChange={(v) => onLimitChange(Number(v) as RecordingsPageSize)}
+        >
+          <SelectTrigger aria-label={tr("recordings.perPage")} className="bg-surface">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {RECORDINGS_PAGE_SIZES.map((n) => (
+              <SelectItem key={n} value={String(n)}>
+                {n} / trang
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
+      {filtersActive ? (
+        <Button type="button" size="sm" variant="ghost" onClick={onClearFilters}>
+          <X className="h-3.5 w-3.5" aria-hidden="true" /> {tr("recordings.clearFilters")}
+        </Button>
+      ) : null}
+    </section>
+  );
+}

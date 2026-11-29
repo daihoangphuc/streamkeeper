@@ -212,6 +212,11 @@
     tab-size: 4;
     -webkit-tap-highlight-color: transparent;
   }
+  @media (pointer: fine) {
+    html {
+      overscroll-behavior: none;
+    }
+  }
   html.dark {
     color-scheme: dark;
   }
@@ -335,6 +340,8 @@
   font-family: var(--font-mono);
   font-size: 0.75rem;
   line-height: 1.6;
+  overflow-x: auto;
+  max-width: 100%;
 }
 
 @utility grid-lines {
@@ -457,6 +464,7 @@ main > * {
   line-height: 1.2;
   font-weight: 600;
   letter-spacing: -0.01em;
+  text-wrap: balance;
   @media (min-width: 640px) {
     font-size: 1.5rem;
   }
@@ -477,6 +485,7 @@ main > * {
   line-height: 1.25;
   font-weight: 600;
   letter-spacing: -0.01em;
+  text-wrap: balance;
   color: var(--color-foreground);
   @media (min-width: 640px) {
     font-size: 1.125rem;

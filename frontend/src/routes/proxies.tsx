@@ -18,10 +18,19 @@ import { toast } from "sonner";
 
 import { useLang } from "@/lib/i18n";
 import { api, describeApiError } from "@/lib/api-client";
+import { qk } from "@/lib/queries";
 import { Topbar } from "@/components/app-shell";
 import { KpiCard } from "@/components/kpi-card";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { AdminGuard } from "@/components/admin-guard";
 
 export const Route = createFileRoute("/proxies")({
@@ -63,7 +72,7 @@ function ProxiesRoute() {
   const [proxyToRemove, setProxyToRemove] = useState<string | null>(null);
 
   const { data, isLoading } = useQuery<ProxyPoolResponse>({
-    queryKey: ["proxy-pool"],
+    queryKey: qk.proxies(),
     queryFn: async () => {
       const res = await api.get<ProxyPoolResponse>("/api/v1/proxies");
       return res.data;
@@ -74,7 +83,7 @@ function ProxiesRoute() {
   });
 
   const { data: captchaStatus } = useQuery({
-    queryKey: ["captcha-status"],
+    queryKey: qk.captchaStatus(),
     queryFn: async () => {
       try {
         const res = await api.post<Record<string, unknown>>("/api/v1/captcha/test");
@@ -246,174 +255,251 @@ function ProxiesRoute() {
                   ? "Thêm danh sách HTTP / SOCKS5 proxy để kích hoạt cơ chế xoay vòng chống ban IP"
                   : "Add HTTP / SOCKS5 proxies to enable defensive IP rotation"}
               </p>
-              <button
-                onClick={() => setShowAddModal(true)}
-                className="touch-44 mt-4 inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:brightness-110"
-              >
-                <Plus className="h-4 w-4" />
+              <Button type="button" onClick={() => setShowAddModal(true)} className="mt-4 gap-2">
+                <Plus className="h-4 w-4" aria-hidden="true" />
                 {lang === "vi" ? "Thêm Proxy ngay" : "Add Proxies"}
-              </button>
+              </Button>
             </div>
           ) : (
-            <div className="scroll-x">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-border bg-accent/40 data-label">
-                  <tr>
-                    <th className="p-3 pl-4">Proxy URL</th>
-                    <th className="p-3">Protocol</th>
-                    <th className="p-3">Status</th>
-                    <th className="p-3">Latency</th>
-                    <th className="p-3">Score</th>
-                    <th className="p-3">Stats (Pass / Fail)</th>
-                    <th className="p-3 pr-4 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border font-mono text-xs">
-                  {proxies.map((p, idx) => (
-                    <tr key={p.url || idx} className="hover:bg-accent/20">
-                      <td className="p-3 pl-4 font-semibold text-foreground">{p.url}</td>
-                      <td className="p-3 uppercase text-muted-foreground">{p.protocol}</td>
-                      <td className="p-3">
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium font-sans ${
-                            p.status === "healthy"
-                              ? "bg-success/10 text-success"
-                              : p.status === "cooldown"
-                                ? "bg-warn/10 text-warn"
-                                : "bg-destructive/10 text-destructive"
-                          }`}
-                        >
-                          {p.status === "healthy" && <CheckCircle2 className="h-3 w-3" />}
-                          {p.status === "cooldown" && <Clock className="h-3 w-3" />}
-                          {p.status === "dead" && <XCircle className="h-3 w-3" />}
-                          {p.status}
-                          {p.status === "cooldown" && ` (${p.cooldown_remaining_seconds}s)`}
-                        </span>
-                      </td>
-                      <td className="p-3">
-                        {p.latency_ms > 0 ? (
-                          <span
-                            className={
-                              p.latency_ms < 500
-                                ? "text-success font-semibold"
-                                : p.latency_ms < 1500
-                                  ? "text-warn font-semibold"
-                                  : "text-destructive font-semibold"
-                            }
-                          >
-                            {p.latency_ms} ms
-                          </span>
-                        ) : (
-                          <span className="text-muted-foreground">--</span>
-                        )}
-                      </td>
-                      <td className="p-3">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-foreground font-sans">
-                            {p.reputation_score}
-                          </span>
-                          <div className="h-1.5 w-12 overflow-hidden rounded-full bg-accent">
-                            <div
-                              className="h-full bg-primary"
-                              style={{ width: `${Math.min(100, p.reputation_score)}%` }}
-                            />
-                          </div>
+            <>
+              <div className="divide-y divide-border md:hidden">
+                {proxies.map((p, idx) => (
+                  <div key={p.url || idx} className="space-y-2.5 p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="break-all font-mono text-xs font-semibold text-foreground">
+                          {p.url}
                         </div>
-                      </td>
-                      <td className="p-3 text-muted-foreground">
-                        <span className="text-success font-bold">{p.success_count}</span> /{" "}
-                        <span className="text-destructive font-bold">{p.failure_count}</span>
-                      </td>
-                      <td className="p-3 pr-4 text-right">
-                        <button
-                          onClick={() => setProxyToRemove(p.url)}
-                          aria-label={lang === "vi" ? "Xóa proxy" : "Remove proxy"}
-                          className="rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                        <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[11px] text-muted-foreground">
+                          <span className="uppercase">{p.protocol}</span>
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium font-sans ${
+                              p.status === "healthy"
+                                ? "bg-success/10 text-success"
+                                : p.status === "cooldown"
+                                  ? "bg-warn/10 text-warn"
+                                  : "bg-destructive/10 text-destructive"
+                            }`}
+                          >
+                            {p.status === "healthy" && (
+                              <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                            )}
+                            {p.status === "cooldown" && (
+                              <Clock className="h-3 w-3" aria-hidden="true" />
+                            )}
+                            {p.status === "dead" && (
+                              <XCircle className="h-3 w-3" aria-hidden="true" />
+                            )}
+                            {p.status}
+                            {p.status === "cooldown" && ` (${p.cooldown_remaining_seconds}s)`}
+                          </span>
+                        </div>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="iconSm"
+                        onClick={() => setProxyToRemove(p.url)}
+                        aria-label={lang === "vi" ? "Xóa proxy" : "Remove proxy"}
+                        className="shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </Button>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 rounded-md border border-border/60 bg-surface-2/40 p-2.5 font-mono text-[11px] tabular-nums">
+                      <div>
+                        <div className="data-label">latency</div>
+                        <div
+                          className={
+                            p.latency_ms > 0
+                              ? p.latency_ms < 500
+                                ? "font-semibold text-success"
+                                : p.latency_ms < 1500
+                                  ? "font-semibold text-warn"
+                                  : "font-semibold text-destructive"
+                              : "text-muted-foreground"
+                          }
                         >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </td>
+                          {p.latency_ms > 0 ? `${p.latency_ms} ms` : "--"}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="data-label">score</div>
+                        <div className="font-semibold text-foreground">{p.reputation_score}</div>
+                      </div>
+                      <div>
+                        <div className="data-label">pass / fail</div>
+                        <div>
+                          <span className="font-bold text-success">{p.success_count}</span> /{" "}
+                          <span className="font-bold text-destructive">{p.failure_count}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="scroll-x hidden md:block">
+                <table className="w-full text-left text-sm">
+                  <thead className="border-b border-border bg-accent/40 data-label">
+                    <tr>
+                      <th className="p-3 pl-4">Proxy URL</th>
+                      <th className="p-3">Protocol</th>
+                      <th className="p-3">Status</th>
+                      <th className="p-3">Latency</th>
+                      <th className="p-3">Score</th>
+                      <th className="p-3">Stats (Pass / Fail)</th>
+                      <th className="p-3 pr-4 text-right">Action</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-border font-mono text-xs tabular-nums">
+                    {proxies.map((p, idx) => (
+                      <tr key={p.url || idx} className="hover:bg-accent/20">
+                        <td className="p-3 pl-4 font-semibold text-foreground">{p.url}</td>
+                        <td className="p-3 uppercase text-muted-foreground">{p.protocol}</td>
+                        <td className="p-3">
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium font-sans ${
+                              p.status === "healthy"
+                                ? "bg-success/10 text-success"
+                                : p.status === "cooldown"
+                                  ? "bg-warn/10 text-warn"
+                                  : "bg-destructive/10 text-destructive"
+                            }`}
+                          >
+                            {p.status === "healthy" && (
+                              <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                            )}
+                            {p.status === "cooldown" && (
+                              <Clock className="h-3 w-3" aria-hidden="true" />
+                            )}
+                            {p.status === "dead" && (
+                              <XCircle className="h-3 w-3" aria-hidden="true" />
+                            )}
+                            {p.status}
+                            {p.status === "cooldown" && ` (${p.cooldown_remaining_seconds}s)`}
+                          </span>
+                        </td>
+                        <td className="p-3">
+                          {p.latency_ms > 0 ? (
+                            <span
+                              className={
+                                p.latency_ms < 500
+                                  ? "text-success font-semibold"
+                                  : p.latency_ms < 1500
+                                    ? "text-warn font-semibold"
+                                    : "text-destructive font-semibold"
+                              }
+                            >
+                              {p.latency_ms} ms
+                            </span>
+                          ) : (
+                            <span className="text-muted-foreground">--</span>
+                          )}
+                        </td>
+                        <td className="p-3">
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-foreground font-sans">
+                              {p.reputation_score}
+                            </span>
+                            <div className="h-1.5 w-12 overflow-hidden rounded-full bg-accent">
+                              <div
+                                className="h-full bg-primary"
+                                style={{ width: `${Math.min(100, p.reputation_score)}%` }}
+                              />
+                            </div>
+                          </div>
+                        </td>
+                        <td className="p-3 text-muted-foreground">
+                          <span className="text-success font-bold">{p.success_count}</span> /{" "}
+                          <span className="text-destructive font-bold">{p.failure_count}</span>
+                        </td>
+                        <td className="p-3 pr-4 text-right">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="iconSm"
+                            onClick={() => setProxyToRemove(p.url)}
+                            aria-label={lang === "vi" ? "Xóa proxy" : "Remove proxy"}
+                            className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                          >
+                            <Trash2 className="h-4 w-4" aria-hidden="true" />
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </div>
 
         {/* Add Proxy Modal */}
-        {showAddModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-            <div className="safe-bottom max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-2xl border border-border bg-surface p-4 shadow-2xl sm:p-6">
-              <div className="flex items-center justify-between gap-3">
-                <h3 className="section-heading">
-                  {lang === "vi" ? "Thêm Proxy Pool" : "Add Proxies to Pool"}
-                </h3>
-                <button
-                  onClick={() => setShowAddModal(false)}
-                  aria-label={lang === "vi" ? "Đóng" : "Close"}
-                  className="touch-44 grid h-9 w-9 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-                >
-                  ✕
-                </button>
-              </div>
-
-              <p className="mt-2 text-sm text-muted-foreground">
+        <Dialog open={showAddModal} onOpenChange={setShowAddModal}>
+          <DialogContent className="max-w-lg">
+            <DialogHeader>
+              <DialogTitle className="section-heading">
+                {lang === "vi" ? "Thêm Proxy Pool" : "Add Proxies to Pool"}
+              </DialogTitle>
+              <DialogDescription>
                 {lang === "vi"
                   ? "Nhập danh sách proxy (mỗi dòng một proxy hoặc phân tách bởi dấu phẩy). Hỗ trợ HTTP, HTTPS, SOCKS5."
                   : "Enter proxy URLs (one per line or comma-separated). Supports HTTP, HTTPS, SOCKS5."}
-              </p>
+              </DialogDescription>
+            </DialogHeader>
 
-              <div className="mt-4">
-                <textarea
-                  value={newProxiesText}
-                  onChange={(e) => setNewProxiesText(e.target.value)}
-                  placeholder={
-                    "http://user:pass@192.168.1.1:8080\nsocks5://10.0.0.1:1080\nhttp://proxy.example.com:3128"
-                  }
-                  rows={6}
-                  className="w-full rounded-lg border border-border bg-surface-2 p-3 font-mono text-xs focus:border-primary focus:outline-none"
-                />
-              </div>
-
-              <div className="mt-6 flex justify-end gap-2">
-                <button
-                  onClick={() => setShowAddModal(false)}
-                  className="touch-44 rounded-md border border-border px-4 py-2 text-sm font-medium hover:bg-accent"
-                >
-                  {lang === "vi" ? "Hủy" : "Cancel"}
-                </button>
-                <button
-                  onClick={() => {
-                    const list = newProxiesText
-                      .split(/[\n,]/)
-                      .map((s) => s.trim())
-                      .filter(Boolean);
-                    if (list.length === 0) {
-                      toast.error(
-                        lang === "vi"
-                          ? "Vui lòng nhập ít nhất 1 proxy"
-                          : "Please enter at least 1 proxy",
-                      );
-                      return;
-                    }
-                    addProxiesMutation.mutate(list);
-                  }}
-                  disabled={addProxiesMutation.isPending}
-                  className="touch-44 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:brightness-110 disabled:opacity-50"
-                >
-                  {addProxiesMutation.isPending
-                    ? lang === "vi"
-                      ? "Đang lưu..."
-                      : "Saving..."
-                    : lang === "vi"
-                      ? "Lưu Proxy"
-                      : "Save Proxies"}
-                </button>
-              </div>
+            <div>
+              <label htmlFor="proxies-bulk-input" className="sr-only">
+                {lang === "vi" ? "Danh sách Proxy URL" : "Proxy URLs"}
+              </label>
+              <textarea
+                id="proxies-bulk-input"
+                value={newProxiesText}
+                onChange={(e) => setNewProxiesText(e.target.value)}
+                spellCheck={false}
+                placeholder={
+                  "http://user:pass@192.168.1.1:8080\nsocks5://10.0.0.1:1080\nhttp://proxy.example.com:3128…"
+                }
+                rows={6}
+                className="w-full rounded-lg border border-border bg-surface-2 p-3 font-mono text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              />
             </div>
-          </div>
-        )}
+
+            <DialogFooter className="gap-2 sm:gap-0">
+              <Button type="button" variant="outline" onClick={() => setShowAddModal(false)}>
+                {lang === "vi" ? "Hủy" : "Cancel"}
+              </Button>
+              <Button
+                type="button"
+                onClick={() => {
+                  const list = newProxiesText
+                    .split(/[\n,]/)
+                    .map((s) => s.trim())
+                    .filter(Boolean);
+                  if (list.length === 0) {
+                    toast.error(
+                      lang === "vi"
+                        ? "Vui lòng nhập ít nhất 1 proxy"
+                        : "Please enter at least 1 proxy",
+                    );
+                    return;
+                  }
+                  addProxiesMutation.mutate(list);
+                }}
+                disabled={addProxiesMutation.isPending}
+              >
+                {addProxiesMutation.isPending
+                  ? lang === "vi"
+                    ? "Đang lưu…"
+                    : "Saving…"
+                  : lang === "vi"
+                    ? "Lưu Proxy"
+                    : "Save Proxies"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
         <ConfirmDialog
           open={proxyToRemove !== null}
           onOpenChange={(open) => {

@@ -109,8 +109,8 @@ export function RecordingThumb({
               : "thumbnail_key = null"
           }
         >
-          <Film className="h-4 w-4 opacity-60" />
-          <span className="font-mono text-[9px] uppercase tracking-wider">
+          <Film className="h-4 w-4 opacity-60" aria-hidden="true" />
+          <span className="font-mono text-[10px] text-muted-foreground">
             {thumbnailKey ? (failed ? label : "loading") : label}
           </span>
         </div>

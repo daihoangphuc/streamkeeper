@@ -268,29 +268,23 @@ function GuidePage() {
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 pt-1 sm:pt-2">
               <div className="flex items-start gap-3 rounded-lg border border-border/60 bg-surface/50 p-3">
-                <Activity className="h-5 w-5 text-primary shrink-0 mt-0.5" />
+                <Activity className="h-5 w-5 text-primary shrink-0 mt-0.5" aria-hidden="true" />
                 <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-foreground">
-                    {t.feat1Title}
-                  </h4>
+                  <h4 className="text-xs font-semibold text-foreground">{t.feat1Title}</h4>
                   <p className="text-xs text-muted-foreground">{t.feat1Desc}</p>
                 </div>
               </div>
               <div className="flex items-start gap-3 rounded-lg border border-border/60 bg-surface/50 p-3">
-                <Globe className="h-5 w-5 text-success shrink-0 mt-0.5" />
+                <Globe className="h-5 w-5 text-success shrink-0 mt-0.5" aria-hidden="true" />
                 <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-foreground">
-                    {t.feat2Title}
-                  </h4>
+                  <h4 className="text-xs font-semibold text-foreground">{t.feat2Title}</h4>
                   <p className="text-xs text-muted-foreground">{t.feat2Desc}</p>
                 </div>
               </div>
               <div className="flex items-start gap-3 rounded-lg border border-border/60 bg-surface/50 p-3">
-                <Cpu className="h-5 w-5 text-signal shrink-0 mt-0.5" />
+                <Cpu className="h-5 w-5 text-signal shrink-0 mt-0.5" aria-hidden="true" />
                 <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-foreground">
-                    {t.feat3Title}
-                  </h4>
+                  <h4 className="text-xs font-semibold text-foreground">{t.feat3Title}</h4>
                   <p className="text-xs text-muted-foreground">{t.feat3Desc}</p>
                 </div>
               </div>
@@ -442,23 +436,17 @@ function GuidePage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4">
                   <div className="rounded-lg border border-border bg-surface/30 p-3 sm:p-4 space-y-1 sm:space-y-2">
-                    <h4 className="font-medium text-foreground text-xs uppercase tracking-wider">
-                      {t.proxies.p1Title}
-                    </h4>
+                    <h4 className="font-semibold text-foreground text-xs">{t.proxies.p1Title}</h4>
                     <p className="text-xs text-muted-foreground">{t.proxies.p1Desc}</p>
                   </div>
 
                   <div className="rounded-lg border border-border bg-surface/30 p-3 sm:p-4 space-y-1 sm:space-y-2">
-                    <h4 className="font-medium text-foreground text-xs uppercase tracking-wider">
-                      {t.proxies.p2Title}
-                    </h4>
+                    <h4 className="font-semibold text-foreground text-xs">{t.proxies.p2Title}</h4>
                     <p className="text-xs text-muted-foreground">{t.proxies.p2Desc}</p>
                   </div>
 
                   <div className="rounded-lg border border-border bg-surface/30 p-3 sm:p-4 space-y-1 sm:space-y-2">
-                    <h4 className="font-medium text-foreground text-xs uppercase tracking-wider">
-                      {t.proxies.p3Title}
-                    </h4>
+                    <h4 className="font-semibold text-foreground text-xs">{t.proxies.p3Title}</h4>
                     <p className="text-xs text-muted-foreground">{t.proxies.p3Desc}</p>
                   </div>
                 </div>

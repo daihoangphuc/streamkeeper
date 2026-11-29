@@ -143,18 +143,25 @@ function Targets() {
 
       <div className="page-container">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="relative min-w-[200px] max-w-sm flex-1">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <div className="relative w-full sm:min-w-[200px] sm:max-w-sm sm:flex-1">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+            />
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={tr("page.targets.filterPlaceholder")}
+              aria-label={tr("page.targets.filterPlaceholder")}
               className="bg-surface pl-9 font-mono"
             />
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex w-full items-center gap-2 sm:w-auto">
             <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger className="h-9 min-w-[150px] bg-surface">
+              <SelectTrigger
+                aria-label={tr("page.targets.statusFilter")}
+                className="h-10 w-full bg-surface sm:h-9 sm:min-w-[150px]"
+              >
                 <SelectValue placeholder={tr("page.targets.statusFilter")} />
               </SelectTrigger>
               <SelectContent>
@@ -369,35 +376,41 @@ function TargetRow({ target, onChanged }: { target: TargetOut; onChanged: () => 
         <div className="mt-1 flex items-center justify-end gap-1.5 max-lg:col-start-2 max-lg:row-start-1 lg:mt-0">
           {/* PATCH /targets/{id} with {enabled} is the only documented pause/resume.
             The old "Force check" button had no endpoint behind it and is gone. */}
-          <button
+          <Button
+            type="button"
+            variant="outline"
+            size="iconSm"
             onClick={toggleEnabled}
             disabled={busy !== null}
             aria-label={paused ? "Resume target" : isError ? "Retry target" : "Pause target"}
             title={paused ? "Tiếp tục theo dõi" : isError ? "Thử lại target (xoá lỗi)" : "Tạm dừng"}
-            className="touch-44 grid h-7 w-7 place-items-center rounded border border-border text-muted-foreground transition hover:bg-accent hover:text-foreground disabled:opacity-50"
+            className="text-muted-foreground"
           >
             {busy === "toggle" ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
             ) : paused ? (
-              <Play className="h-3.5 w-3.5" />
+              <Play className="h-3.5 w-3.5" aria-hidden="true" />
             ) : isError ? (
-              <RefreshCw className="h-3.5 w-3.5 text-warn" />
+              <RefreshCw className="h-3.5 w-3.5 text-warn" aria-hidden="true" />
             ) : (
-              <Pause className="h-3.5 w-3.5" />
+              <Pause className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-          </button>
-          <button
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="iconSm"
             onClick={() => setConfirmOpen(true)}
             disabled={busy !== null}
             aria-label="Delete target"
-            className="touch-44 grid h-7 w-7 place-items-center rounded border border-border text-muted-foreground transition hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
+            className="text-muted-foreground hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
           >
             {busy === "delete" ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
             ) : (
-              <Trash2 className="h-3.5 w-3.5" />
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-          </button>
+          </Button>
         </div>
       </div>
 

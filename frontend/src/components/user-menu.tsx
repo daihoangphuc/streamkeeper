@@ -4,31 +4,35 @@ import { Languages, LogOut, Moon, Sun } from "lucide-react";
 import { toast } from "sonner";
 import { purgeGlobalQueryCache } from "@/lib/queries";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { Button } from "@/components/ui/button";
 import { themeStore, toggleTheme } from "@/lib/theme";
-import { useLang, setLang } from "@/lib/i18n";
+import { setLang, useLang, useT } from "@/lib/i18n";
+import { useAuth0 } from "@/lib/auth0";
+import { setApiKeyCredential } from "@/lib/auth-token";
 import { cn } from "@/lib/utils";
 
 /** Nút đổi ngôn ngữ VI/EN cho console (persist localStorage). */
 export function LangToggle({ className }: { className?: string }) {
+  const tr = useT();
   const vi = useLang() === "vi";
   return (
-    <button
+    <Button
       type="button"
+      variant="outline"
+      size="icon"
       onClick={() => setLang(vi ? "en" : "vi")}
-      aria-label={vi ? "Switch to English" : "Chuyển sang tiếng Việt"}
-      title={vi ? "English" : "Tiếng Việt"}
-      className={cn(
-        "touch-44 grid h-9 w-9 shrink-0 place-items-center rounded-md border border-border text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
-        className,
-      )}
+      aria-label={tr("shell.langSwitch")}
+      title={tr("shell.langTitle")}
+      className={cn("touch-44 h-9 w-9 shrink-0 text-muted-foreground", className)}
     >
-      <Languages className="h-4 w-4" />
-    </button>
+      <Languages className="h-4 w-4" aria-hidden="true" />
+    </Button>
   );
 }
 
 /** Nút đổi sáng/tối — dùng ở topbar (đứng đầu hàng action) lẫn trang login. */
 export function ThemeToggle({ className }: { className?: string }) {
+  const tr = useT();
   const theme = useSyncExternalStore(
     themeStore.subscribe,
     themeStore.getSnapshot,
@@ -37,18 +41,21 @@ export function ThemeToggle({ className }: { className?: string }) {
   const dark = theme === "dark";
 
   return (
-    <button
+    <Button
       type="button"
+      variant="outline"
+      size="icon"
       onClick={() => toggleTheme()}
-      aria-label={dark ? "Chuyển sang giao diện sáng" : "Chuyển sang giao diện tối"}
-      title={dark ? "Giao diện sáng" : "Giao diện tối"}
-      className={cn(
-        "touch-44 grid h-9 w-9 shrink-0 place-items-center rounded-md border border-border text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
-        className,
-      )}
+      aria-label={dark ? tr("shell.themeToLight") : tr("shell.themeToDark")}
+      title={dark ? tr("shell.themeLight") : tr("shell.themeDark")}
+      className={cn("touch-44 h-9 w-9 shrink-0 text-muted-foreground", className)}
     >
-      {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-    </button>
+      {dark ? (
+        <Sun className="h-4 w-4" aria-hidden="true" />
+      ) : (
+        <Moon className="h-4 w-4" aria-hidden="true" />
+      )}
+    </Button>
   );
 }
 
@@ -59,10 +66,8 @@ export function ThemeToggle({ className }: { className?: string }) {
  * Đăng xuất = xoá API key khỏi localStorage rồi về /login. Backend dùng key
  * dài hạn, không có session server-side nên không có gì để revoke từ FE.
  */
-import { useAuth0 } from "@/lib/auth0";
-import { setApiKeyCredential } from "@/lib/auth-token";
-
 export function SidebarLogout({ className }: { className?: string }) {
+  const tr = useT();
   const navigate = useNavigate();
   const [confirming, setConfirming] = useState(false);
   const auth0 = useAuth0();
@@ -77,33 +82,37 @@ export function SidebarLogout({ className }: { className?: string }) {
 
   return (
     <>
-      <button
+      <Button
         type="button"
+        variant="outline"
+        size="icon"
         onClick={() => setConfirming(true)}
-        aria-label="Đăng xuất"
-        title="Đăng xuất"
+        aria-label={tr("shell.logout")}
+        title={tr("shell.logout")}
         className={cn(
-          "touch-44 grid h-9 w-9 shrink-0 place-items-center rounded-md border border-sidebar-border text-muted-foreground transition-colors hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive",
+          "touch-44 h-9 w-9 shrink-0 border-sidebar-border bg-transparent text-muted-foreground hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive",
           className,
         )}
       >
-        <LogOut className="h-4 w-4" />
-      </button>
+        <LogOut className="h-4 w-4" aria-hidden="true" />
+      </Button>
 
       <ConfirmDialog
         open={confirming}
         onOpenChange={setConfirming}
-        title="Đăng xuất khỏi console?"
-        description="Phiên làm việc hiện tại sẽ kết thúc. Bạn sẽ quay về màn hình đăng nhập."
-        confirmLabel="Đăng xuất"
-        cancelLabel="Ở lại"
+        title={tr("shell.logoutTitle")}
+        description={tr("shell.logoutDesc")}
+        confirmLabel={tr("shell.logoutConfirm")}
+        cancelLabel={tr("shell.logoutStay")}
         destructive
         onConfirm={() => {
           setConfirming(false);
           // Xoá cả API key trong localStorage (chế độ 1 user) lẫn token Auth0.
           setApiKeyCredential(null);
           purgeGlobalQueryCache();
-          toast.success("Đã đăng xuất", { description: "Phiên làm việc đã kết thúc an toàn." });
+          toast.success(tr("shell.logoutSuccess"), {
+            description: tr("shell.logoutSuccessDesc"),
+          });
           if (auth0Authenticated && auth0Logout) {
             auth0Logout();
           } else {

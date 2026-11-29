@@ -1,0 +1,121 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { useCallback, useState } from "react";
+import { toast } from "sonner";
+
+import { describeApiError } from "@/lib/api-client";
+import type { WorkerNodeWithInfo } from "@/lib/api-types";
+import type { Lang } from "@/lib/i18n";
+import { qk } from "@/lib/queries";
+import { nodesRepository } from "@/lib/repositories";
+
+export function useNodeProvisioning(lang: Lang, onOpenSetupModal: () => void) {
+  const queryClient = useQueryClient();
+  const [workerAuthToken, setWorkerAuthToken] = useState("");
+  const [provisionedOnce, setProvisionedOnce] = useState(false);
+  const [issuedNodeName, setIssuedNodeName] = useState("");
+  const [isProvisioningNode, setIsProvisioningNode] = useState(false);
+  const [confirmReplaceToken, setConfirmReplaceToken] = useState(false);
+  const [revokingNodeId, setRevokingNodeId] = useState<string | null>(null);
+  const [customNodeName, setCustomNodeName] = useState("");
+  const [customNodeRegion, setCustomNodeRegion] = useState("");
+  const [customMaxSlots, setCustomMaxSlots] = useState(10);
+
+  const issueNodeToken = useCallback(
+    async (replaceDisplayedToken = false) => {
+      if (provisionedOnce && workerAuthToken.trim() && !replaceDisplayedToken) {
+        setConfirmReplaceToken(true);
+        return;
+      }
+      const nodeName = customNodeName.trim() || `edge-${crypto.randomUUID().slice(0, 8)}`;
+      setIsProvisioningNode(true);
+      try {
+        const result = await nodesRepository.provision({
+          node_name: nodeName,
+          region: customNodeRegion.trim() || "default",
+          max_slots: Math.max(1, Math.min(100, customMaxSlots || 5)),
+        });
+        setIssuedNodeName(result.node_name);
+        setCustomNodeName("");
+        setWorkerAuthToken(result.worker_token);
+        setProvisionedOnce(true);
+        await queryClient.invalidateQueries({ queryKey: qk.workerNodes() });
+        toast.success(
+          lang === "vi"
+            ? "Đã cấp token riêng. Hãy sao chép lệnh ngay; token chỉ hiện một lần."
+            : "Node token issued. Copy the command now; this token is shown only once.",
+        );
+      } catch (err) {
+        toast.error(describeApiError(err).message);
+      } finally {
+        setIsProvisioningNode(false);
+      }
+    },
+    [
+      customMaxSlots,
+      customNodeName,
+      customNodeRegion,
+      lang,
+      provisionedOnce,
+      queryClient,
+      workerAuthToken,
+    ],
+  );
+
+  const revokeNode = useCallback(
+    async (id: string) => {
+      setRevokingNodeId(id);
+      try {
+        await nodesRepository.revoke(id);
+        toast.success(lang === "vi" ? "Đã thu hồi token node" : "Node token revoked");
+      } catch (err) {
+        toast.error(describeApiError(err).message);
+      } finally {
+        setRevokingNodeId(null);
+      }
+    },
+    [lang],
+  );
+
+  const rotateNode = useCallback(
+    async (node: WorkerNodeWithInfo) => {
+      try {
+        const result = await nodesRepository.rotate(node.id);
+        setWorkerAuthToken(result.worker_token);
+        setIssuedNodeName(node.node_name);
+        setCustomNodeName("");
+        setCustomNodeRegion(node.region);
+        setCustomMaxSlots(node.max_slots);
+        setProvisionedOnce(true);
+        onOpenSetupModal();
+        toast.success(
+          lang === "vi"
+            ? "Token mới hiển thị một lần trong hướng dẫn. Cập nhật cấu hình và khởi động lại node."
+            : "The new token is shown once in setup. Update the worker config and restart it.",
+        );
+      } catch (err) {
+        toast.error(describeApiError(err).message);
+      }
+    },
+    [lang, onOpenSetupModal],
+  );
+
+  return {
+    workerAuthToken,
+    setWorkerAuthToken,
+    provisionedOnce,
+    issuedNodeName,
+    isProvisioningNode,
+    confirmReplaceToken,
+    setConfirmReplaceToken,
+    revokingNodeId,
+    customNodeName,
+    setCustomNodeName,
+    customNodeRegion,
+    setCustomNodeRegion,
+    customMaxSlots,
+    setCustomMaxSlots,
+    issueNodeToken,
+    revokeNode,
+    rotateNode,
+  };
+}

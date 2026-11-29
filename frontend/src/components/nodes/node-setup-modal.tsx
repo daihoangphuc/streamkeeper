@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Copy, Eye, EyeOff, Terminal } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Copy, Eye, EyeOff, Terminal, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -41,21 +41,38 @@ export function NodeSetupModal({
   const [setupTab, setSetupTab] = useState<"docker" | "hf" | "colab" | "koyeb">("docker");
   const [showPlainToken, setShowPlainToken] = useState(false);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const trimmedToken = workerAuthToken.trim();
   const maskedToken = `${trimmedToken.slice(0, 8)}...${trimmedToken.slice(-6)}`;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md">
-      <div className="safe-bottom flex max-h-[calc(100dvh-2rem)] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-surface p-4 shadow-2xl sm:p-6">
-        <div className="flex items-center justify-between pb-4 border-b border-border">
-          <div className="flex items-center gap-2.5">
-            <div className="rounded-lg bg-primary/10 p-2 text-primary">
-              <Terminal className="h-5 w-5" />
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="node-setup-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 sm:p-4 backdrop-blur-md"
+    >
+      <div className="safe-bottom flex max-h-[calc(100dvh-1.5rem)] w-full max-w-3xl flex-col overflow-hidden overscroll-contain rounded-2xl border border-border bg-surface p-4 shadow-2xl sm:p-6">
+        <div className="flex items-center justify-between gap-3 pb-4 border-b border-border">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="shrink-0 rounded-lg bg-primary/10 p-2 text-primary">
+              <Terminal className="h-5 w-5" aria-hidden="true" />
             </div>
-            <div>
-              <h3 className="text-lg font-bold">
+            <div className="min-w-0">
+              <h3 id="node-setup-modal-title" className="text-base sm:text-lg font-bold truncate">
                 {lang === "vi" ? "Thêm Edge Worker Node Mới" : "Deploy New Edge Worker Node"}
               </h3>
               <p className="text-xs text-muted-foreground">
@@ -65,16 +82,23 @@ export function NodeSetupModal({
               </p>
             </div>
           </div>
-          <button
+          <Button
+            type="button"
+            variant="ghost"
+            size="iconSm"
             onClick={onClose}
             aria-label={lang === "vi" ? "Đóng" : "Close"}
-            className="touch-44 grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            className="h-9 w-9 shrink-0 rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
           >
-            ✕
-          </button>
+            <X className="h-4 w-4" aria-hidden="true" />
+          </Button>
         </div>
 
-        <div className="scroll-x mt-4 flex shrink-0 gap-2 border-b border-border pb-3">
+        <div
+          role="tablist"
+          aria-label={lang === "vi" ? "Nền tảng triển khai" : "Deployment platforms"}
+          className="scroll-x mt-4 flex shrink-0 gap-2 border-b border-border pb-3"
+        >
           {[
             { id: "docker", label: "🐳 Docker (VPS / Codespaces / PC)" },
             { id: "hf", label: "🤗 Hugging Face Spaces (Free 24/7)" },
@@ -83,8 +107,11 @@ export function NodeSetupModal({
           ].map((tab) => (
             <button
               key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={setupTab === tab.id}
               onClick={() => setSetupTab(tab.id as "docker" | "hf" | "colab" | "koyeb")}
-              className={`touch-44 shrink-0 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold transition-all ${
+              className={`touch-44 shrink-0 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
                 setupTab === tab.id
                   ? "bg-primary text-primary-foreground"
                   : "bg-accent/60 text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -206,7 +233,10 @@ export function NodeSetupModal({
                   <span>
                     1. {lang === "vi" ? "Lệnh khởi chạy Edge Worker" : "Launch Edge Worker"}
                   </span>
-                  <button
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
                     onClick={() => {
                       const tokenLine = trimmedToken
                         ? `  -e WORKER_AUTH_TOKEN="${trimmedToken}" \\\n`
@@ -226,10 +256,11 @@ export function NodeSetupModal({
                           : "Copied Edge Worker command!",
                       );
                     }}
-                    className="flex items-center gap-1 text-primary hover:underline font-bold"
+                    className="text-primary hover:underline font-semibold"
                   >
-                    <Copy className="h-3.5 w-3.5" /> {lang === "vi" ? "Sao chép 1-Click" : "Copy"}
-                  </button>
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />{" "}
+                    {lang === "vi" ? "Sao chép 1-Click" : "Copy"}
+                  </Button>
                 </div>
                 <code className="text-[11px] leading-relaxed block select-all">
                   docker rm -f streamkeeper-edge 2&gt;/dev/null || true
@@ -272,7 +303,10 @@ export function NodeSetupModal({
                       ? "Tự động cập nhật 24/7 (Watchtower - Khuyên dùng)"
                       : "Auto-update 24/7 (Watchtower - Recommended)"}
                   </span>
-                  <button
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
                     onClick={() => {
                       const cmd = `docker run -d \\\n  --name watchtower \\\n  --restart unless-stopped \\\n  -e DOCKER_API_VERSION=1.44 \\\n  -v /var/run/docker.sock:/var/run/docker.sock \\\n  containrrr/watchtower \\\n  --interval 300 \\\n  --cleanup \\\n  --include-restarting \\\n  streamkeeper-edge`;
                       void navigator.clipboard.writeText(
@@ -284,10 +318,11 @@ export function NodeSetupModal({
                           : "Copied Watchtower command!",
                       );
                     }}
-                    className="flex items-center gap-1 text-primary hover:underline font-bold"
+                    className="text-primary hover:underline font-semibold"
                   >
-                    <Copy className="h-3.5 w-3.5" /> {lang === "vi" ? "Sao chép" : "Copy"}
-                  </button>
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />{" "}
+                    {lang === "vi" ? "Sao chép" : "Copy"}
+                  </Button>
                 </div>
                 <code className="text-[11px] leading-relaxed block">
                   docker rm -f watchtower 2&gt;/dev/null || true
@@ -318,7 +353,10 @@ export function NodeSetupModal({
               <div className="terminal p-4 text-record">
                 <div className="flex items-center justify-between pb-2 text-[10px] uppercase text-muted-foreground">
                   <span>Nội dung file Dockerfile</span>
-                  <button
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
                     onClick={() => {
                       const tokenEnv = trimmedToken
                         ? `    WORKER_AUTH_TOKEN="${trimmedToken}" \\\n`
@@ -336,11 +374,11 @@ export function NodeSetupModal({
                           : "Copied Dockerfile!",
                       );
                     }}
-                    className="flex items-center gap-1 text-primary hover:underline font-bold"
+                    className="text-primary hover:underline font-semibold"
                   >
-                    <Copy className="h-3.5 w-3.5" />{" "}
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />{" "}
                     {lang === "vi" ? "Sao chép Dockerfile" : "Copy"}
-                  </button>
+                  </Button>
                 </div>
                 <code className="text-[11px] leading-relaxed block">
                   FROM ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest
@@ -376,7 +414,10 @@ export function NodeSetupModal({
               <div className="terminal p-4 text-success">
                 <div className="flex items-center justify-between pb-2 text-[10px] uppercase text-muted-foreground">
                   <span>Mã Notebook 1-Click (.ipynb)</span>
-                  <button
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
                     onClick={() => {
                       const tokenLine = trimmedToken
                         ? `os.environ["WORKER_AUTH_TOKEN"] = "${trimmedToken}"\n`
@@ -390,10 +431,11 @@ export function NodeSetupModal({
                       void navigator.clipboard.writeText(code);
                       toast.success(lang === "vi" ? "Đã sao chép mã Colab!" : "Copied Colab code!");
                     }}
-                    className="flex items-center gap-1 text-primary hover:underline font-bold"
+                    className="text-primary hover:underline font-semibold"
                   >
-                    <Copy className="h-3.5 w-3.5" /> {lang === "vi" ? "Sao chép mã Colab" : "Copy"}
-                  </button>
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />{" "}
+                    {lang === "vi" ? "Sao chép mã Colab" : "Copy"}
+                  </Button>
                 </div>
                 <code className="text-[11px] leading-relaxed block">
                   !pip install httpx psutil
@@ -474,12 +516,9 @@ export function NodeSetupModal({
         </div>
 
         <div className="mt-5 flex justify-end border-t border-border pt-3">
-          <button
-            onClick={onClose}
-            className="rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-accent-foreground hover:bg-accent/80 transition-colors"
-          >
+          <Button type="button" variant="secondary" size="sm" onClick={onClose}>
             {lang === "vi" ? "Đóng" : "Close"}
-          </button>
+          </Button>
         </div>
       </div>
     </div>

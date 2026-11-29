@@ -1,49 +1,32 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { createFileRoute } from "@tanstack/react-router";
+import { Grid2X2, List, RefreshCw, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import {
-  ChevronLeft,
-  ChevronRight,
-  Grid2X2,
-  List,
-  Loader2,
-  RefreshCw,
-  Search,
-  Trash2,
-  X,
-} from "lucide-react";
 import { toast } from "sonner";
+
 import { Topbar } from "@/components/app-shell";
-import { PlatformDot } from "@/components/badges";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { LoadError } from "@/components/load-error";
 import { type JoinedRecording, RecordingCard } from "@/components/recordings/recording-card";
-import { cancelPlaybackPrefetch, schedulePlaybackPrefetch } from "@/lib/playback-prefetch";
+import {
+  RecordingsBulkBar,
+  RecordingsPagination,
+} from "@/components/recordings/recordings-bulk-bar";
+import { RecordingsListTable } from "@/components/recordings/recordings-list-row";
+import { RecordingsToolbar } from "@/components/recordings/recordings-toolbar";
+import { Button } from "@/components/ui/button";
+import { useDeleteProgressMap } from "@/hooks/use-live-events";
+import { describeApiError } from "@/lib/api-client";
+import type { SessionOut, TargetOut } from "@/lib/api-types";
+import { useT } from "@/lib/i18n";
 import {
   loadRecordingsUiPrefs,
-  RECORDINGS_PAGE_SIZES,
   type RecordingsPageSize,
   saveRecordingsUiPrefs,
 } from "@/lib/player-prefs";
-import { ConfirmDialog } from "@/components/confirm-dialog";
-import { DeleteProgressBar } from "@/components/upload-progress";
-import { useDeleteProgressMap } from "@/hooks/use-live-events";
-import { fmtAgo, fmtBytes, fmtDuration } from "@/lib/format";
-import { describeApiError } from "@/lib/api-client";
-import type { SessionOut, TargetOut } from "@/lib/api-types";
-import { recordingsRepository, sessionsRepository, targetsRepository } from "@/lib/repositories";
 import { getGlobalQueryClient, qk } from "@/lib/queries";
-import { registerCachePurger } from "@/lib/query-client";
-import { indexBy, storageKeyLabel } from "@/lib/recording-display";
-import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { useT } from "@/lib/i18n";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { storageKeyLabel } from "@/lib/recording-display";
+import { recordingsRepository, sessionsRepository, targetsRepository } from "@/lib/repositories";
 import { cn } from "@/lib/utils";
 
 /**
@@ -68,48 +51,25 @@ export const Route = createFileRoute("/recordings/")({
   component: Recordings,
 });
 
-const LIST_GRID =
-  "grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1.5 lg:grid-cols-[28px_minmax(0,3fr)_120px_110px_110px_120px] lg:items-center lg:gap-4";
-// Dưới lg mỗi hàng là card xếp dọc: storage_key + target ở hàng đầu, 4 trường còn
-// lại xếp lưới 2 cột dạng "nhãn: giá trị". Đủ 6 cột như bản desktop, không ẩn gì.
-const LIST_CELL =
-  "col-start-2 flex items-center justify-between gap-3 lg:col-start-auto lg:block lg:min-w-0";
-const LIST_LABEL = "data-label lg:hidden";
-const ALL = "__all__";
+const SESSION_CACHE_MAX = 500;
 
-type Joined = JoinedRecording;
-
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-
-const _sessionCache = new Map<string, SessionOut>();
-// Trần FIFO: cache này chỉ tồn tại để join recordings -> target khi phân trang.
-// Không giới hạn thì nó lớn dần theo mọi session id từng thấy trong đời tab.
-const _SESSION_CACHE_MAX = 500;
-
-function cacheSession(s: SessionOut) {
-  if (!_sessionCache.has(s.id) && _sessionCache.size >= _SESSION_CACHE_MAX) {
-    const oldest = _sessionCache.keys().next().value;
-    if (oldest !== undefined) _sessionCache.delete(oldest);
-  }
-  _sessionCache.set(s.id, s);
+function getSessionCache(): Map<string, SessionOut> {
+  const qc = getGlobalQueryClient();
+  const existing = qc?.getQueryData<Map<string, SessionOut>>(qk.sessionsLookup());
+  if (existing) return existing;
+  const fresh = new Map<string, SessionOut>();
+  qc?.setQueryData(qk.sessionsLookup(), fresh);
+  return fresh;
 }
-let _cachedTargets: TargetOut[] | null = null;
-let _cachedTargetsAt = 0;
 
-registerCachePurger(() => {
-  _sessionCache.clear();
-  _cachedTargets = null;
-  _cachedTargetsAt = 0;
-});
+function cacheSession(cache: Map<string, SessionOut>, s: SessionOut) {
+  if (!cache.has(s.id) && cache.size >= SESSION_CACHE_MAX) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(s.id, s);
+}
 
-/**
- * GET /api/v1/recordings tra ve mang tho, khong kem target, nen trang tu join
- * recordings -> sessions -> targets qua cac repository.
- *
- * Tối ưu hóa:
- * - Cache targets 60s và cache sessions đã lấy để phân trang tức thì.
- * - keepPreviousData để chuyển trang êm ái, không giật màn hình (zero layout shift).
- */
 function useRecordingsPage(params: {
   limit: number;
   offset: number;
@@ -118,18 +78,17 @@ function useRecordingsPage(params: {
   from: string;
   to: string;
 }) {
-  const key = [
-    "recordings-page",
-    params.limit,
-    params.offset,
-    params.targetId ?? null,
-    params.q.trim().toLowerCase(),
-    params.from,
-    params.to,
-  ];
+  const key = qk.recordingsPage({
+    limit: params.limit,
+    offset: params.offset,
+    targetId: params.targetId ?? null,
+    q: params.q.trim().toLowerCase(),
+    from: params.from,
+    to: params.to,
+  });
 
   const query = useQuery<{
-    rows: Joined[];
+    rows: JoinedRecording[];
     pageLength: number;
     targets: TargetOut[];
     hasMore: boolean;
@@ -137,19 +96,13 @@ function useRecordingsPage(params: {
     queryKey: key,
     queryFn: async () => {
       const qc = getGlobalQueryClient();
-      const qcTargets = qc?.getQueryData<TargetOut[]>(qk.targets());
-      const now = Date.now();
-      const fetchTargets =
-        qcTargets && qcTargets.length > 0
-          ? Promise.resolve(qcTargets)
-          : !_cachedTargets || now - _cachedTargetsAt > 60000
-            ? targetsRepository.list().then((t) => {
-                _cachedTargets = t;
-                _cachedTargetsAt = now;
-                qc?.setQueryData(qk.targets(), t);
-                return t;
-              })
-            : Promise.resolve(_cachedTargets);
+      const fetchTargets = qc
+        ? qc.fetchQuery({
+            queryKey: qk.targets(),
+            queryFn: () => targetsRepository.list(),
+            staleTime: 60_000,
+          })
+        : targetsRepository.list();
 
       const [page, targets] = await Promise.all([
         recordingsRepository.listPage({
@@ -162,29 +115,29 @@ function useRecordingsPage(params: {
         }),
         fetchTargets,
       ]);
-      const recordings = page.rows;
-      const hasMore = page.hasMore;
 
+      const recordings = page.rows;
+      const sessionCache = getSessionCache();
       const sessionIds = [...new Set(recordings.map((r) => r.session_id))];
-      const missingSessionIds = sessionIds.filter((id) => !_sessionCache.has(id));
+      const missingSessionIds = sessionIds.filter((id) => !sessionCache.has(id));
       if (missingSessionIds.length > 0) {
         const fetched = await sessionsRepository.getMany(missingSessionIds);
-        for (const s of fetched) cacheSession(s);
+        for (const s of fetched) cacheSession(sessionCache, s);
       }
 
-      const targetById = indexBy(targets, (t) => t.id);
+      const targetById = new Map(targets.map((t) => [t.id, t]));
       const rows = recordings.map((recording) => {
-        const session = _sessionCache.get(recording.session_id) ?? null;
+        const session = sessionCache.get(recording.session_id) ?? null;
         return {
           recording,
           session,
           target: session ? (targetById.get(session.target_id) ?? null) : null,
         };
       });
-      return { rows, pageLength: recordings.length, targets, hasMore };
+      return { rows, pageLength: recordings.length, targets, hasMore: page.hasMore };
     },
     placeholderData: keepPreviousData,
-    staleTime: 30000,
+    staleTime: 30_000,
     refetchOnWindowFocus: false,
   });
 
@@ -206,7 +159,6 @@ function Recordings() {
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
 
-  // Debounce tìm kiếm 300ms tránh spam API và race condition
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setDebouncedQuery(query);
@@ -227,31 +179,31 @@ function Recordings() {
   const rows = state.data?.rows ?? [];
   const pageLength = state.data?.pageLength ?? 0;
   const targets = state.data?.targets ?? [];
-  // BE tra X-Has-More chinh xac (limit+1); fallback doan theo pageLength === limit.
   const hasNextPage = state.data?.hasMore ?? pageLength === limit;
 
-  // Doi bo loc -> ve trang dau, bo chon.
+  const updateFilterAndReset = (apply: () => void) => {
+    apply();
+    setOffset(0);
+    setSelected(new Set());
+  };
+
+  const clearFilters = () => {
+    updateFilterAndReset(() => {
+      setQuery("");
+      setDebouncedQuery("");
+      setFrom("");
+      setTo("");
+      setTargetId(null);
+    });
+  };
+
   useEffect(() => {
     setOffset(0);
     setSelected(new Set());
-  }, [limit, targetId, debouncedQuery, from, to]);
-
-  useEffect(() => {
-    setSelected(new Set());
-  }, [offset]);
-
-  const clearFilters = () => {
-    setQuery("");
-    setFrom("");
-    setTo("");
-    setTargetId(null);
-  };
-
-  // Filter q/ngay da lam o BE (list loader) — FE khong con loc lai 1 trang.
-  const filtered = rows;
+  }, [debouncedQuery]);
 
   const filtersActive = !!query.trim() || !!from || !!to || !!targetId;
-  const visibleIds = filtered.map((r) => r.recording.id);
+  const visibleIds = rows.map((r) => r.recording.id);
   const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selected.has(id));
 
   function toggle(id: string) {
@@ -270,20 +222,11 @@ function Recordings() {
     });
   }
 
-  /**
-   * Xoa hang loat.
-   *
-   * DELETE tra 202: backend chi danh dau state="deleting" roi worker don dep
-   * nen. Vi vay sau khi goi xong ta KHONG bao "da xoa" ma bam theo SSE
-   * `recording.delete_progress` de ve thanh tien trinh tren tung dong.
-   */
   async function removeSelected() {
     const ids = [...selected];
     if (ids.length === 0) return;
     setDeleting(true);
     const failures: string[] = [];
-    // `id` is a recording UUID; map it back to its storage key for a readable
-    // label in the error toast (the rest of the page does the same).
     const labelById = new Map(rows.map((r) => [r.recording.id, r.recording.storage_key]));
 
     for (let i = 0; i < ids.length; i += 4) {
@@ -317,7 +260,7 @@ function Recordings() {
         description: failures.slice(0, 3).join(" · "),
       });
     }
-    void state.refetch();
+    state.refetch();
   }
 
   return (
@@ -347,35 +290,46 @@ function Recordings() {
         actions={
           <div className="flex items-center gap-2">
             <Button size="sm" variant="ghost" onClick={state.refetch} disabled={state.loading}>
-              <RefreshCw className={cn("h-3.5 w-3.5", state.loading && "animate-spin")} />
+              <RefreshCw
+                className={cn("h-3.5 w-3.5", state.loading && "animate-spin")}
+                aria-hidden="true"
+              />
               {tr("page.recordings.refresh")}
             </Button>
             <div className="flex overflow-hidden rounded-md border border-border">
               <button
+                type="button"
+                aria-pressed={view === "grid"}
                 onClick={() => {
                   setView("grid");
                   saveRecordingsUiPrefs({ view: "grid" });
                 }}
                 aria-label="Grid view"
                 className={cn(
-                  "touch-44 grid h-8 w-8 place-items-center",
-                  view === "grid" && "bg-accent",
+                  "touch-44 grid h-9 w-9 place-items-center transition-colors lg:h-8 lg:w-8",
+                  view === "grid"
+                    ? "bg-accent text-foreground"
+                    : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                <Grid2X2 className="h-3.5 w-3.5" />
+                <Grid2X2 className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
               <button
+                type="button"
+                aria-pressed={view === "list"}
                 onClick={() => {
                   setView("list");
                   saveRecordingsUiPrefs({ view: "list" });
                 }}
                 aria-label="List view"
                 className={cn(
-                  "touch-44 grid h-8 w-8 place-items-center",
-                  view === "list" && "bg-accent",
+                  "touch-44 grid h-9 w-9 place-items-center transition-colors lg:h-8 lg:w-8",
+                  view === "list"
+                    ? "bg-accent text-foreground"
+                    : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                <List className="h-3.5 w-3.5" />
+                <List className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -383,126 +337,34 @@ function Recordings() {
       />
 
       <div className="page-container">
-        {/* Bo loc: tu khoa · target (server-side) · khoang ngày · số dòng mỗi trang */}
-        <section className="panel flex flex-wrap items-end gap-3 p-4">
-          <div className="relative min-w-[220px] flex-1">
-            <label className="mb-1 block data-label">tìm kiếm</label>
-            <Search className="pointer-events-none absolute left-3 top-[30px] h-4 w-4 text-muted-foreground" />
-            <Input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={tr("page.recordings.filterPlaceholder")}
-              className="bg-surface pl-9 font-mono"
-            />
-          </div>
+        <RecordingsToolbar
+          query={query}
+          onQueryChange={setQuery}
+          targetId={targetId}
+          onTargetChange={(v) => updateFilterAndReset(() => setTargetId(v))}
+          targets={targets}
+          from={from}
+          onFromChange={(v) => updateFilterAndReset(() => setFrom(v))}
+          to={to}
+          onToChange={(v) => updateFilterAndReset(() => setTo(v))}
+          limit={limit}
+          onLimitChange={(next: RecordingsPageSize) => {
+            updateFilterAndReset(() => setLimit(next));
+            saveRecordingsUiPrefs({ limit: next });
+          }}
+          filtersActive={filtersActive}
+          onClearFilters={clearFilters}
+        />
 
-          <div className="w-full min-w-[180px] sm:w-auto">
-            <label className="mb-1 block data-label">target</label>
-            <Select
-              value={targetId ?? ALL}
-              onValueChange={(v) => setTargetId(v === ALL ? null : v)}
-            >
-              <SelectTrigger className="bg-surface">
-                <SelectValue placeholder={tr("page.recordings.allTargets")} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ALL}>{tr("recordings.allTargets")}</SelectItem>
-                {targets.map((t) => (
-                  <SelectItem key={t.id} value={t.id}>
-                    @{t.username}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div>
-            <label className="mb-1 block data-label">{tr("recordings.fromDate")}</label>
-            <Input
-              type="date"
-              value={from}
-              max={to || undefined}
-              onChange={(e) => setFrom(e.target.value)}
-              className="bg-surface font-mono"
-            />
-          </div>
-
-          <div>
-            <label className="mb-1 block data-label">{tr("recordings.toDate")}</label>
-            <Input
-              type="date"
-              value={to}
-              min={from || undefined}
-              onChange={(e) => setTo(e.target.value)}
-              className="bg-surface font-mono"
-            />
-          </div>
-
-          <div className="w-[120px]">
-            <label className="mb-1 block data-label">{tr("recordings.perPage")}</label>
-            <Select
-              value={String(limit)}
-              onValueChange={(v) => {
-                const next = Number(v) as RecordingsPageSize;
-                setLimit(next);
-                saveRecordingsUiPrefs({ limit: next });
-              }}
-            >
-              <SelectTrigger className="bg-surface">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {RECORDINGS_PAGE_SIZES.map((n) => (
-                  <SelectItem key={n} value={String(n)}>
-                    {n} / trang
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          {filtersActive ? (
-            <Button size="sm" variant="ghost" onClick={clearFilters}>
-              <X className="h-3.5 w-3.5" /> {tr("recordings.clearFilters")}
-            </Button>
-          ) : null}
-        </section>
-
-        {/* Thanh thao tac hang loat */}
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-            <Checkbox
-              checked={allSelected}
-              onCheckedChange={toggleAll}
-              disabled={visibleIds.length === 0}
-            />
-            {tr("recordings.selectAll").replace("{n}", String(visibleIds.length))}
-          </label>
-          {selected.size > 0 ? (
-            <>
-              <span className="font-mono text-[11px] text-muted-foreground">
-                {tr("recordings.selected").replace("{n}", String(selected.size))}
-              </span>
-              <Button
-                size="sm"
-                variant="outline"
-                className="border-destructive/40 text-destructive hover:bg-destructive/10"
-                onClick={() => setConfirmOpen(true)}
-                disabled={deleting}
-              >
-                {deleting ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Trash2 className="h-3.5 w-3.5" />
-                )}
-                {tr("recordings.deleteN").replace("{n}", String(selected.size))}
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
-                {tr("recordings.deselect")}
-              </Button>
-            </>
-          ) : null}
-        </div>
+        <RecordingsBulkBar
+          visibleCount={visibleIds.length}
+          selectedCount={selected.size}
+          allSelected={allSelected}
+          deleting={deleting}
+          onToggleAll={toggleAll}
+          onDeleteSelected={() => setConfirmOpen(true)}
+          onDeselectAll={() => setSelected(new Set())}
+        />
 
         {state.initialLoading ? (
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -514,18 +376,18 @@ function Recordings() {
           <div className="panel">
             <LoadError error={state.error} onRetry={state.refetch} />
           </div>
-        ) : filtered.length === 0 ? (
+        ) : rows.length === 0 ? (
           <div className="panel space-y-3 p-14 text-center text-sm text-muted-foreground">
             <p>{filtersActive ? tr("recordings.emptyFiltered") : tr("recordings.emptyPage")}</p>
             {filtersActive ? (
               <Button size="sm" variant="outline" onClick={clearFilters}>
-                <X className="h-3.5 w-3.5" /> {tr("recordings.clearFilters")}
+                <X className="h-3.5 w-3.5" aria-hidden="true" /> {tr("recordings.clearFilters")}
               </Button>
             ) : null}
           </div>
         ) : view === "grid" ? (
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            {filtered.map((row, i) => (
+            {rows.map((row, i) => (
               <RecordingCard
                 key={row.recording.id}
                 row={row}
@@ -537,113 +399,31 @@ function Recordings() {
             ))}
           </div>
         ) : (
-          <section className="panel overflow-hidden">
-            <div
-              className={cn(
-                LIST_GRID,
-                "hidden border-b border-border px-5 py-2.5 data-label lg:grid",
-              )}
-            >
-              <span />
-              <span>storage_key</span>
-              <span>duration</span>
-              <span>size</span>
-              <span>format</span>
-              <span>created</span>
-            </div>
-            <div className="divide-y divide-border">
-              {filtered.map((row) => {
-                const progress = deleteProgress[row.recording.id] ?? null;
-                return (
-                  <div
-                    key={row.recording.id}
-                    className="px-5 py-3 transition hover:bg-surface-2/40"
-                  >
-                    <div className={LIST_GRID}>
-                      <Checkbox
-                        checked={selected.has(row.recording.id)}
-                        onCheckedChange={() => toggle(row.recording.id)}
-                        aria-label="Chọn bản ghi"
-                      />
-                      <Link
-                        to="/recordings/$id"
-                        params={{ id: row.recording.id }}
-                        onMouseEnter={() => schedulePlaybackPrefetch(row.recording.id)}
-                        onMouseLeave={() => cancelPlaybackPrefetch(row.recording.id)}
-                        className="min-w-0"
-                      >
-                        <div className="truncate text-sm hover:text-primary">
-                          {storageKeyLabel(row.recording.storage_key)}
-                        </div>
-                        <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
-                          {row.target ? <PlatformDot platform={row.target.platform} /> : null}
-                          {row.target ? `@${row.target.username}` : tr("recordings.targetUnknown")}
-                        </div>
-                      </Link>
-                      <div className={LIST_CELL}>
-                        <span className={LIST_LABEL}>duration</span>
-                        <span className="font-mono text-xs text-muted-foreground">
-                          {fmtDuration(row.recording.duration_seconds)}
-                        </span>
-                      </div>
-                      <div className={LIST_CELL}>
-                        <span className={LIST_LABEL}>size</span>
-                        <span className="font-mono text-xs text-muted-foreground">
-                          {fmtBytes(row.recording.file_size_bytes)}
-                        </span>
-                      </div>
-                      <div className={LIST_CELL}>
-                        <span className={LIST_LABEL}>format</span>
-                        <span className="font-mono text-xs text-muted-foreground">
-                          {row.recording.format}
-                        </span>
-                      </div>
-                      <div className={LIST_CELL}>
-                        <span className={LIST_LABEL}>created</span>
-                        <span className="font-mono text-xs text-muted-foreground">
-                          {fmtAgo(row.recording.created_at)}
-                        </span>
-                      </div>
-                    </div>
-                    {progress ? <DeleteProgressBar progress={progress} className="mt-2" /> : null}
-                  </div>
-                );
-              })}
-            </div>
-          </section>
+          <RecordingsListTable
+            rows={rows}
+            selected={selected}
+            deleteProgress={deleteProgress}
+            onToggle={toggle}
+          />
         )}
 
-        {/* Endpoint không trả total nên phân trang thuần offset. */}
-        <div className="flex items-center justify-between">
-          <span className="font-mono text-[11px] text-muted-foreground">
-            Trang {Math.floor(offset / limit) + 1} ·{" "}
-            {rows.length > 0 ? `${offset + 1}–${offset + rows.length}` : "0 bản ghi"}
-          </span>
-          <div className="flex items-center gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={offset === 0 || state.loading}
-              onClick={() => {
-                setOffset(Math.max(0, offset - limit));
-                window.scrollTo({ top: 0, behavior: "smooth" });
-              }}
-            >
-              <ChevronLeft className="h-3.5 w-3.5" /> Trước
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!hasNextPage || state.loading}
-              onClick={() => {
-                setOffset(offset + limit);
-                window.scrollTo({ top: 0, behavior: "smooth" });
-              }}
-            >
-              Sau <ChevronRight className="h-3.5 w-3.5" />
-            </Button>
-          </div>
-        </div>
+        <RecordingsPagination
+          offset={offset}
+          limit={limit}
+          rowCount={rows.length}
+          loading={state.loading}
+          hasNextPage={hasNextPage}
+          onPrev={() => {
+            setOffset(Math.max(0, offset - limit));
+            setSelected(new Set());
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+          onNext={() => {
+            setOffset(offset + limit);
+            setSelected(new Set());
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+        />
       </div>
     </>
   );

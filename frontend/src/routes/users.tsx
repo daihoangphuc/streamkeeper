@@ -1,28 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import {
-  AlertTriangle,
-  Calendar,
-  CheckCircle2,
-  Clock,
-  Edit2,
-  Radio,
-  RefreshCw,
-  Search,
-  Send,
-  Trash2,
-  UserPlus,
-  Users as UsersIcon,
-} from "lucide-react";
+import { AlertTriangle, RefreshCw, Search, UserPlus } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { format } from "date-fns";
 
 import { AdminGuard } from "@/components/admin-guard";
 import { Topbar } from "@/components/app-shell";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { LoadError } from "@/components/load-error";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -33,8 +17,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { CreateUserDialog, EditUserDialog } from "@/components/users/user-dialogs";
+import { UsersList } from "@/components/users/users-list";
 import { describeApiError } from "@/lib/api-client";
 import { useLang } from "@/lib/i18n";
+import { qk } from "@/lib/queries";
 import { usersRepository } from "@/lib/repositories";
 import type { UserAdminItem, UserCreateIn, UserUpdateIn } from "@/lib/repositories/users";
 import { useCurrentUser } from "@/lib/use-current-user";
@@ -53,29 +39,6 @@ export const Route = createFileRoute("/users")({
   ),
 });
 
-const ROLE_CONFIG: Record<string, { label: string; color: string }> = {
-  owner: {
-    label: "Owner",
-    color: "bg-primary/15 text-primary border-primary/30",
-  },
-  admin: {
-    label: "Admin",
-    color: "bg-signal/15 text-signal border-signal/30",
-  },
-  member: {
-    label: "Member",
-    color: "bg-muted text-muted-foreground border-border",
-  },
-  operator: {
-    label: "Operator",
-    color: "bg-warn/15 text-warn border-warn/30",
-  },
-  viewer: {
-    label: "Viewer",
-    color: "bg-success/15 text-success border-success/30",
-  },
-};
-
 function UsersRoute() {
   const lang = useLang();
   const queryClient = useQueryClient();
@@ -91,7 +54,7 @@ function UsersRoute() {
   const [deletingUser, setDeletingUser] = useState<UserAdminItem | null>(null);
 
   const { data, error, isLoading, isFetching, refetch } = useQuery({
-    queryKey: ["admin-users-list", page, pageSize, searchQuery, selectedRole],
+    queryKey: qk.users({ page, pageSize, q: searchQuery, role: selectedRole }),
     queryFn: () =>
       usersRepository.list({
         page,
@@ -104,7 +67,7 @@ function UsersRoute() {
   const createMutation = useMutation({
     mutationFn: (payload: UserCreateIn) => usersRepository.create(payload),
     onSuccess: (newUser) => {
-      queryClient.invalidateQueries({ queryKey: ["admin-users-list"] });
+      void queryClient.invalidateQueries({ queryKey: qk.users() });
       setIsAddOpen(false);
       toast.success(
         lang === "vi"
@@ -121,7 +84,7 @@ function UsersRoute() {
     mutationFn: ({ id, payload }: { id: string; payload: UserUpdateIn }) =>
       usersRepository.update(id, payload),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["admin-users-list"] });
+      void queryClient.invalidateQueries({ queryKey: qk.users() });
       setEditingUser(null);
       toast.success(
         lang === "vi" ? "Đã cập nhật thông tin người dùng!" : "User updated successfully!",
@@ -135,7 +98,7 @@ function UsersRoute() {
   const deleteMutation = useMutation({
     mutationFn: (id: string) => usersRepository.delete(id),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["admin-users-list"] });
+      void queryClient.invalidateQueries({ queryKey: qk.users() });
       setDeletingUser(null);
       toast.success(lang === "vi" ? "Đã xóa người dùng thành công!" : "User deleted successfully!");
     },
@@ -155,8 +118,8 @@ function UsersRoute() {
         subtitle={
           isLoading
             ? lang === "vi"
-              ? "Đang tải dữ liệu..."
-              : "Loading..."
+              ? "Đang tải dữ liệu…"
+              : "Loading…"
             : `${total} ${lang === "vi" ? "người dùng" : "users"} · ${lang === "vi" ? `Trang ${page}/${totalPages}` : `Page ${page}/${totalPages}`}`
         }
         actions={
@@ -164,13 +127,16 @@ function UsersRoute() {
             <Button
               size="sm"
               variant="outline"
-              onClick={() => refetch()}
+              onClick={() => void refetch()}
               disabled={isFetching}
               aria-label={lang === "vi" ? "Làm mới" : "Refresh"}
               title={lang === "vi" ? "Làm mới" : "Refresh"}
               className="touch-44"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} />
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`}
+                aria-hidden="true"
+              />
               <span className="hidden sm:inline">{lang === "vi" ? "Làm mới" : "Refresh"}</span>
             </Button>
             <Button
@@ -180,7 +146,7 @@ function UsersRoute() {
               title={lang === "vi" ? "Thêm người dùng" : "Add User"}
               className="touch-44"
             >
-              <UserPlus className="h-3.5 w-3.5" />
+              <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">
                 {lang === "vi" ? "Thêm người dùng" : "Add User"}
               </span>
@@ -191,13 +157,17 @@ function UsersRoute() {
 
       <div className="page-container">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-1 items-center gap-2">
-            <div className="relative flex-1 max-w-sm">
-              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <div className="flex flex-col gap-2 sm:flex-1 sm:flex-row sm:items-center">
+            <div className="relative w-full sm:max-w-sm sm:flex-1">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
               <Input
                 placeholder={
-                  lang === "vi" ? "Tìm theo email hoặc tên..." : "Search by email or name..."
+                  lang === "vi" ? "Tìm theo email hoặc tên…" : "Search by email or name…"
                 }
+                aria-label={lang === "vi" ? "Tìm theo email hoặc tên" : "Search by email or name"}
                 value={searchQuery}
                 onChange={(e) => {
                   setSearchQuery(e.target.value);
@@ -213,7 +183,10 @@ function UsersRoute() {
                 setPage(1);
               }}
             >
-              <SelectTrigger className="w-[150px]">
+              <SelectTrigger
+                aria-label={lang === "vi" ? "Lọc vai trò" : "Filter role"}
+                className="w-full sm:w-[150px]"
+              >
                 <SelectValue placeholder={lang === "vi" ? "Lọc vai trò" : "Filter role"} />
               </SelectTrigger>
               <SelectContent>
@@ -230,221 +203,22 @@ function UsersRoute() {
           </div>
         </div>
 
-        <div className="panel overflow-hidden">
-          {isLoading ? (
-            <div className="space-y-3 p-6">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <div key={i} className="h-12 animate-pulse rounded bg-muted/40" />
-              ))}
-            </div>
-          ) : error ? (
-            <LoadError error={error} onRetry={() => void refetch()} />
-          ) : users.length === 0 ? (
-            <div className="py-16 text-center text-sm text-muted-foreground">
-              <UsersIcon className="mx-auto mb-3 h-10 w-10 opacity-30" />
-              {lang === "vi"
-                ? "Không tìm thấy người dùng nào phù hợp."
-                : "No users found matching criteria."}
-            </div>
-          ) : (
-            <div className="scroll-x">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b border-border bg-muted/30 data-label">
-                    <th className="px-4 py-3">{lang === "vi" ? "Người dùng" : "User"}</th>
-                    <th className="px-4 py-3">{lang === "vi" ? "Vai trò" : "Role"}</th>
-                    <th className="px-4 py-3">
-                      {lang === "vi" ? "Trạng thái Auth0" : "Auth0 Status"}
-                    </th>
-                    <th className="px-4 py-3">
-                      {lang === "vi" ? "Targets & Bản ghi" : "Targets & Recs"}
-                    </th>
-                    <th className="px-4 py-3">Telegram ID</th>
-                    <th className="px-4 py-3">{lang === "vi" ? "Ngày tạo" : "Joined"}</th>
-                    <th className="px-4 py-3 text-right">
-                      {lang === "vi" ? "Thao tác" : "Actions"}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {users.map((u) => {
-                    const isSelf = Boolean(
-                      currentUser?.id === u.id ||
-                      (currentUser?.email &&
-                        currentUser.email.toLowerCase() === u.email.toLowerCase()),
-                    );
-                    const roleBadge = ROLE_CONFIG[u.role] || {
-                      label: u.role,
-                      color: "bg-muted text-foreground",
-                    };
-                    const initials = (u.name || u.email).substring(0, 2).toUpperCase();
-
-                    return (
-                      <tr key={u.id} className="hover:bg-muted/30 transition-colors">
-                        <td className="px-4 py-3">
-                          <div className="flex items-center gap-3">
-                            {u.picture ? (
-                              <img
-                                src={u.picture}
-                                alt={u.name || u.email}
-                                className="h-9 w-9 rounded-full object-cover border border-border"
-                              />
-                            ) : (
-                              <div className="flex h-9 w-9 items-center justify-center rounded-full bg-primary/10 font-medium text-xs text-primary border border-primary/20">
-                                {initials}
-                              </div>
-                            )}
-                            <div>
-                              <div className="flex items-center gap-2">
-                                <span className="font-medium text-foreground">
-                                  {u.name || u.email.split("@")[0]}
-                                </span>
-                                {isSelf && (
-                                  <Badge
-                                    variant="outline"
-                                    className="text-[10px] px-1.5 py-0 bg-primary/10 text-primary border-primary/30"
-                                  >
-                                    {lang === "vi" ? "Bạn" : "You"}
-                                  </Badge>
-                                )}
-                              </div>
-                              <span className="text-xs text-muted-foreground block truncate max-w-[220px]">
-                                {u.email}
-                              </span>
-                            </div>
-                          </div>
-                        </td>
-
-                        <td className="px-4 py-3">
-                          <Badge
-                            variant="outline"
-                            className={`font-mono text-xs border ${roleBadge.color}`}
-                          >
-                            {roleBadge.label}
-                          </Badge>
-                        </td>
-
-                        <td className="px-4 py-3">
-                          {u.is_linked_auth0 || u.auth_subject ? (
-                            <Badge
-                              variant="outline"
-                              className="text-[11px] font-normal border-success/40 text-success bg-success/10 inline-flex items-center gap-1"
-                            >
-                              <CheckCircle2 className="h-3 w-3" />
-                              {lang === "vi" ? "Đã liên kết" : "Connected"}
-                            </Badge>
-                          ) : (
-                            <Badge
-                              variant="outline"
-                              className="text-[11px] font-normal border-warn/40 text-warn bg-warn/10 inline-flex items-center gap-1"
-                            >
-                              <Clock className="h-3 w-3" />
-                              {lang === "vi" ? "Chờ đăng nhập" : "Pending login"}
-                            </Badge>
-                          )}
-                        </td>
-
-                        <td className="px-4 py-3">
-                          <div className="text-xs space-y-0.5">
-                            <span className="inline-flex items-center gap-1 font-medium text-foreground">
-                              <Radio className="h-3 w-3 text-muted-foreground" />
-                              {u.targets_count} targets
-                            </span>
-                            <span className="text-muted-foreground block text-[11px]">
-                              {u.recordings_count} {lang === "vi" ? "bản ghi" : "recordings"}
-                            </span>
-                          </div>
-                        </td>
-
-                        <td className="px-4 py-3 font-mono text-xs text-muted-foreground">
-                          {u.telegram_chat_id ? (
-                            <span className="inline-flex items-center gap-1 bg-muted px-2 py-0.5 rounded text-[11px]">
-                              <Send className="h-3 w-3 text-signal" />
-                              {u.telegram_chat_id}
-                            </span>
-                          ) : (
-                            <span className="text-muted-foreground/60">—</span>
-                          )}
-                        </td>
-
-                        <td className="px-4 py-3 text-xs text-muted-foreground">
-                          <span className="inline-flex items-center gap-1">
-                            <Calendar className="h-3 w-3" />
-                            {u.created_at ? format(new Date(u.created_at), "dd/MM/yyyy") : "—"}
-                          </span>
-                        </td>
-
-                        <td className="px-4 py-3 text-right">
-                          <div className="flex items-center justify-end gap-1.5">
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="h-8 px-2.5"
-                              onClick={() => setEditingUser(u)}
-                            >
-                              <Edit2 className="h-3.5 w-3.5 text-muted-foreground" />
-                              <span className="sr-only">Edit</span>
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="h-8 px-2.5 text-destructive hover:text-destructive hover:bg-destructive/10"
-                              disabled={isSelf}
-                              title={
-                                isSelf
-                                  ? lang === "vi"
-                                    ? "Không thể tự xóa tài khoản của bạn"
-                                    : "Cannot delete your own account"
-                                  : undefined
-                              }
-                              onClick={() => setDeletingUser(u)}
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                              <span className="sr-only">Delete</span>
-                            </Button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {totalPages > 1 && (
-            <div className="flex items-center justify-between border-t border-border px-4 py-3 text-xs text-muted-foreground">
-              <span>
-                {lang === "vi"
-                  ? `Hiển thị ${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, total)} trong số ${total} người dùng`
-                  : `Showing ${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, total)} of ${total} users`}
-              </span>
-              <div className="flex items-center gap-1.5">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-7 px-2.5 text-xs"
-                  disabled={page <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                >
-                  {lang === "vi" ? "Trước" : "Prev"}
-                </Button>
-                <span className="font-medium px-2">
-                  {page} / {totalPages}
-                </span>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-7 px-2.5 text-xs"
-                  disabled={page >= totalPages}
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                >
-                  {lang === "vi" ? "Sau" : "Next"}
-                </Button>
-              </div>
-            </div>
-          )}
-        </div>
+        <UsersList
+          users={users}
+          total={total}
+          page={page}
+          pageSize={pageSize}
+          totalPages={totalPages}
+          isLoading={isLoading}
+          error={error}
+          lang={lang}
+          currentUserId={currentUser?.id}
+          currentUserEmail={currentUser?.email}
+          onRetry={() => void refetch()}
+          onPageChange={setPage}
+          onEdit={setEditingUser}
+          onDelete={setDeletingUser}
+        />
       </div>
 
       <CreateUserDialog
@@ -455,10 +229,10 @@ function UsersRoute() {
         onSubmit={(payload) => createMutation.mutate(payload)}
       />
 
-      {editingUser && (
+      {editingUser ? (
         <EditUserDialog
           user={editingUser}
-          open={!!editingUser}
+          open={Boolean(editingUser)}
           onOpenChange={(open) => !open && setEditingUser(null)}
           lang={lang}
           isSelf={Boolean(
@@ -469,11 +243,11 @@ function UsersRoute() {
           loading={updateMutation.isPending}
           onSubmit={(payload) => updateMutation.mutate({ id: editingUser.id, payload })}
         />
-      )}
+      ) : null}
 
-      {deletingUser && (
+      {deletingUser ? (
         <ConfirmDialog
-          open={!!deletingUser}
+          open={Boolean(deletingUser)}
           onOpenChange={(open) => !open && setDeletingUser(null)}
           title={lang === "vi" ? "Xác nhận xóa người dùng" : "Confirm Delete User"}
           description={
@@ -483,8 +257,8 @@ function UsersRoute() {
                   ? `Bạn có chắc chắn muốn xóa tài khoản ${deletingUser.email}?`
                   : `Are you sure you want to delete the user account ${deletingUser.email}?`}
               </p>
-              <div className="rounded bg-destructive/10 p-2.5 text-xs text-destructive flex items-start gap-2">
-                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+              <div className="flex items-start gap-2 rounded bg-destructive/10 p-2.5 text-xs text-destructive">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>
                   {lang === "vi"
                     ? "Hành động này không thể hoàn tác. Mọi cấu hình theo dõi target của người dùng này sẽ bị hủy bỏ."
@@ -499,7 +273,7 @@ function UsersRoute() {
           cancelLabel={lang === "vi" ? "Hủy" : "Cancel"}
           onConfirm={() => deleteMutation.mutate(deletingUser.id)}
         />
-      )}
+      ) : null}
     </>
   );
 }

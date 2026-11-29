@@ -30,9 +30,10 @@ export function ApiHealthChip() {
         type="button"
         onClick={() => void health.refresh()}
         title={`${health.error?.title ?? ""} — ${health.error?.message ?? ""}`}
-        className="hidden items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 font-mono text-[11px] text-destructive md:flex"
+        aria-label="API offline — retry health check"
+        className="hidden cursor-pointer items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 font-mono text-[11px] text-destructive transition-colors hover:bg-destructive/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:flex"
       >
-        <AlertTriangle className="h-3 w-3" />
+        <AlertTriangle className="h-3 w-3" aria-hidden="true" />
         api · offline
       </button>
     );

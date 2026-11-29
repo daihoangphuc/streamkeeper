@@ -1,49 +1,49 @@
 import { Link, useRouterState } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   Activity,
-  Radio,
-  Film,
+  BookOpen,
   Compass,
-  Webhook,
-  Settings,
-  Server,
-  ShieldCheck,
+  Gauge,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
-  BookOpen,
+  Radio,
+  Server,
+  Settings,
+  ShieldCheck,
   Users,
-  Gauge,
+  Webhook,
+  Film,
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { LangToggle, SidebarLogout, ThemeToggle } from "@/components/user-menu";
-import { useLang } from "@/lib/i18n";
+import { type I18nKey, useT } from "@/lib/i18n";
 import { useCurrentUser } from "@/lib/use-current-user";
 
-const navDefinitions = [
-  { to: "/", labelVi: "Tổng quan", labelEn: "Overview", icon: Activity, adminOnly: false },
-  { to: "/discovery", labelVi: "Khám phá", labelEn: "Discovery", icon: Compass, adminOnly: false },
-  { to: "/targets", labelVi: "Targets", labelEn: "Targets", icon: Radio, adminOnly: false },
-  { to: "/recordings", labelVi: "Bản ghi", labelEn: "Recordings", icon: Film, adminOnly: false },
-  { to: "/nodes", labelVi: "Edge Nodes", labelEn: "Edge Nodes", icon: Server, adminOnly: true },
-  {
-    to: "/proxies",
-    labelVi: "Proxies & Anti-Bot",
-    labelEn: "Proxies & Anti-Bot",
-    icon: ShieldCheck,
-    adminOnly: true,
-  },
-  { to: "/webhooks", labelVi: "Webhooks", labelEn: "Webhooks", icon: Webhook, adminOnly: true },
-  { to: "/users", labelVi: "Người dùng", labelEn: "Users", icon: Users, adminOnly: true },
-  { to: "/guide", labelVi: "Hướng dẫn", labelEn: "User Guide", icon: BookOpen, adminOnly: true },
-  { to: "/system", labelVi: "Hệ thống", labelEn: "System", icon: Gauge, adminOnly: true },
-  { to: "/settings", labelVi: "Cài đặt", labelEn: "Settings", icon: Settings, adminOnly: true },
-] as const;
+const NAV_DEFINITIONS: ReadonlyArray<{
+  to: string;
+  labelKey: I18nKey;
+  icon: typeof Activity;
+  adminOnly: boolean;
+}> = [
+  { to: "/", labelKey: "nav.overview", icon: Activity, adminOnly: false },
+  { to: "/discovery", labelKey: "nav.discovery", icon: Compass, adminOnly: false },
+  { to: "/targets", labelKey: "nav.targets", icon: Radio, adminOnly: false },
+  { to: "/recordings", labelKey: "nav.recordings", icon: Film, adminOnly: false },
+  { to: "/nodes", labelKey: "nav.nodes", icon: Server, adminOnly: true },
+  { to: "/proxies", labelKey: "nav.proxies", icon: ShieldCheck, adminOnly: true },
+  { to: "/webhooks", labelKey: "nav.webhooks", icon: Webhook, adminOnly: true },
+  { to: "/users", labelKey: "nav.users", icon: Users, adminOnly: true },
+  { to: "/guide", labelKey: "nav.guide", icon: BookOpen, adminOnly: true },
+  { to: "/system", labelKey: "nav.system", icon: Gauge, adminOnly: true },
+  { to: "/settings", labelKey: "nav.settings", icon: Settings, adminOnly: true },
+];
 
-/** Trạng thái thu gọn sidebar được nhỡ giữa các lần tải trang. */
+/** Trạng thái thu gọn sidebar được nhớ giữa các lần tải trang. */
 const SIDEBAR_KEY = "streamkeeper.sidebar_collapsed";
 
 function readCollapsed(): boolean {
@@ -54,9 +54,57 @@ function readCollapsed(): boolean {
   }
 }
 
-export function AppSidebar() {
-  const lang = useLang();
+function SidebarNavList({
+  collapsed = false,
+  mobile = false,
+  onNavigate,
+}: {
+  collapsed?: boolean;
+  mobile?: boolean;
+  onNavigate?: () => void;
+}) {
+  const tr = useT();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const { isAdmin } = useCurrentUser();
+
+  const items = NAV_DEFINITIONS.filter((item) => !item.adminOnly || isAdmin);
+
+  return (
+    <nav aria-label={tr("shell.navTitle")} className="flex-1 space-y-0.5 overflow-y-auto p-3">
+      {items.map(({ to, labelKey, icon: Icon }) => {
+        const label = tr(labelKey);
+        const active = to === "/" ? pathname === "/" : pathname.startsWith(to);
+        return (
+          <Link
+            key={to}
+            to={to}
+            title={collapsed ? label : undefined}
+            aria-label={collapsed ? label : undefined}
+            aria-current={active ? "page" : undefined}
+            onClick={onNavigate}
+            className={cn(
+              "relative flex items-center gap-3 rounded-md text-sm transition-colors",
+              mobile
+                ? "min-h-11 px-3 py-2.5"
+                : collapsed
+                  ? "justify-center px-0 py-2"
+                  : "px-3 py-2",
+              active
+                ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground before:absolute before:top-1/2 before:left-0 before:h-5 before:w-0.5 before:-translate-y-1/2 before:bg-primary"
+                : "text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
+            )}
+          >
+            <Icon className={cn("h-4 w-4 shrink-0", active && "text-primary")} aria-hidden="true" />
+            {!collapsed ? <span className="flex-1 truncate">{label}</span> : null}
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
+
+export function AppSidebar() {
+  const tr = useT();
   const [collapsed, setCollapsed] = useState(readCollapsed);
 
   function toggleCollapsed() {
@@ -65,21 +113,11 @@ export function AppSidebar() {
       try {
         window.localStorage.setItem(SIDEBAR_KEY, next ? "1" : "0");
       } catch {
-        /* localStorage bị chặn: vẫn đổi được, chỉ không nhỡ. */
+        /* localStorage bị chặn: vẫn đổi được, chỉ không nhớ. */
       }
       return next;
     });
   }
-
-  const { isAdmin } = useCurrentUser();
-
-  const nav = navDefinitions
-    .filter((item) => !item.adminOnly || isAdmin)
-    .map((item) => ({
-      to: item.to,
-      label: lang === "vi" ? item.labelVi : item.labelEn,
-      icon: item.icon,
-    }));
 
   return (
     <aside
@@ -94,58 +132,59 @@ export function AppSidebar() {
           collapsed ? "justify-center px-0" : "px-4",
         )}
       >
-        {collapsed ? (
-          <img src="/logo-icon.svg" alt="StreamKeeper" className="h-9 w-9" />
-        ) : (
-          <img src="/logo.svg" alt="StreamKeeper" className="h-10 w-auto max-w-[200px]" />
-        )}
+        <Link
+          to="/"
+          aria-label="StreamKeeper"
+          className="inline-flex items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {collapsed ? (
+            <img
+              src="/logo-icon.svg"
+              alt="StreamKeeper"
+              width={36}
+              height={36}
+              className="h-9 w-9"
+            />
+          ) : (
+            <img
+              src="/logo.svg"
+              alt="StreamKeeper"
+              width={160}
+              height={40}
+              className="h-10 w-auto max-w-[200px]"
+            />
+          )}
+        </Link>
       </div>
 
-      <nav className="flex-1 space-y-0.5 overflow-y-auto p-3">
-        {nav.map(({ to, label, icon: Icon }) => {
-          const active = to === "/" ? pathname === "/" : pathname.startsWith(to);
-          return (
-            <Link
-              key={to}
-              to={to}
-              title={collapsed ? label : undefined}
-              className={cn(
-                "relative flex items-center gap-3 rounded-md py-2 text-sm transition-colors",
-                collapsed ? "justify-center px-0" : "px-3",
-                active
-                  ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground before:absolute before:top-1/2 before:left-0 before:h-5 before:w-0.5 before:-translate-y-1/2 before:bg-primary"
-                  : "text-sidebar-foreground/70 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
-              )}
-            >
-              <Icon className={cn("h-4 w-4 shrink-0", active ? "text-primary" : "")} />
-              {!collapsed && <span className="flex-1">{label}</span>}
-            </Link>
-          );
-        })}
-      </nav>
+      <SidebarNavList collapsed={collapsed} />
 
-      {/* Chân sidebar: thu gọn/mở rộng + đăng xuất (trước đây logout nằm trên topbar).
+      {/* Chân sidebar: thu gọn/mở rộng + đăng xuất.
           Khi thu gọn, xếp dọc ngược lại để nút logout nằm TRÊN nút thu gọn. */}
       <div
         className={cn(
           "flex shrink-0 items-center gap-2 border-t border-sidebar-border p-3",
-          collapsed ? "flex-col-reverse" : "",
+          collapsed && "flex-col-reverse",
         )}
       >
-        <button
+        <Button
           type="button"
+          variant="outline"
+          size="icon"
           onClick={toggleCollapsed}
-          aria-label={collapsed ? "Mở rộng sidebar" : "Thu gọn sidebar"}
-          title={collapsed ? "Mở rộng sidebar" : "Thu gọn sidebar"}
-          className="grid h-9 w-9 shrink-0 place-items-center rounded-md border border-sidebar-border text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground"
+          aria-label={collapsed ? tr("shell.expandSidebar") : tr("shell.collapseSidebar")}
+          title={collapsed ? tr("shell.expandSidebar") : tr("shell.collapseSidebar")}
+          className="h-9 w-9 shrink-0 border-sidebar-border bg-transparent text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
         >
           {collapsed ? (
-            <PanelLeftOpen className="h-4 w-4" />
+            <PanelLeftOpen className="h-4 w-4" aria-hidden="true" />
           ) : (
-            <PanelLeftClose className="h-4 w-4" />
+            <PanelLeftClose className="h-4 w-4" aria-hidden="true" />
           )}
-        </button>
-        {!collapsed && <span className="flex-1 truncate data-label">session</span>}
+        </Button>
+        {!collapsed ? (
+          <span className="flex-1 truncate data-label">{tr("shell.session")}</span>
+        ) : null}
         <SidebarLogout />
       </div>
     </aside>
@@ -157,61 +196,41 @@ export function AppSidebar() {
  * Without it the console had no way to change page on phones/tablets.
  */
 function MobileNav() {
-  const lang = useLang();
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const tr = useT();
   const [open, setOpen] = useState(false);
-
-  // Close the drawer whenever navigation happens.
-  useEffect(() => setOpen(false), [pathname]);
-
-  const { isAdmin } = useCurrentUser();
-
-  const nav = navDefinitions
-    .filter((item) => !item.adminOnly || isAdmin)
-    .map((item) => ({
-      to: item.to,
-      label: lang === "vi" ? item.labelVi : item.labelEn,
-      icon: item.icon,
-    }));
 
   return (
     <Sheet open={open} onOpenChange={setOpen}>
-      <SheetTrigger
-        aria-label="Mở menu điều hướng"
-        className="touch-44 grid h-9 w-9 shrink-0 place-items-center rounded-md border border-border text-muted-foreground transition-colors hover:bg-accent hover:text-foreground lg:hidden"
-      >
-        <Menu className="h-4 w-4" />
+      <SheetTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          aria-label={tr("shell.openNav")}
+          className="touch-44 h-9 w-9 shrink-0 text-muted-foreground lg:hidden"
+        >
+          <Menu className="h-4 w-4" aria-hidden="true" />
+        </Button>
       </SheetTrigger>
-      <SheetContent side="left" className="flex w-64 flex-col border-sidebar-border bg-sidebar p-0">
-        <SheetTitle className="sr-only">Điều hướng StreamKeeper</SheetTitle>
-        <div className="flex h-20 shrink-0 items-center border-b border-sidebar-border px-4">
-          <img src="/logo.svg" alt="StreamKeeper" className="h-10 w-auto max-w-[200px]" />
+      <SheetContent
+        side="left"
+        className="flex w-72 max-w-[85vw] flex-col border-sidebar-border bg-sidebar p-0 overscroll-contain"
+      >
+        <SheetTitle className="sr-only">{tr("shell.navTitle")}</SheetTitle>
+        <div className="flex h-16 shrink-0 items-center border-b border-sidebar-border px-4 sm:h-20">
+          <img
+            src="/logo.svg"
+            alt="StreamKeeper"
+            width={160}
+            height={40}
+            className="h-9 w-auto max-w-[180px]"
+          />
         </div>
 
-        <nav className="flex-1 space-y-0.5 overflow-y-auto p-3">
-          {nav.map(({ to, label, icon: Icon }) => {
-            const active = to === "/" ? pathname === "/" : pathname.startsWith(to);
-            return (
-              <Link
-                key={to}
-                to={to}
-                onClick={() => setOpen(false)}
-                className={cn(
-                  "relative flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors",
-                  active
-                    ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground before:absolute before:top-1/2 before:left-0 before:h-5 before:w-0.5 before:-translate-y-1/2 before:bg-primary"
-                    : "text-sidebar-foreground/70 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
-                )}
-              >
-                <Icon className={cn("h-4 w-4", active ? "text-primary" : "")} />
-                <span className="flex-1">{label}</span>
-              </Link>
-            );
-          })}
-        </nav>
-        {/* Trên mobile topbar không còn logout nữa nên để ở đây. */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-sidebar-border p-3">
-          <span className="data-label">session</span>
+        <SidebarNavList mobile onNavigate={() => setOpen(false)} />
+
+        <div className="safe-bottom flex shrink-0 items-center justify-between gap-2 border-t border-sidebar-border px-3 py-3">
+          <span className="data-label">{tr("shell.session")}</span>
           <SidebarLogout />
         </div>
       </SheetContent>
@@ -231,12 +250,12 @@ export function Topbar({
   return (
     // Mobile: 2 hàng — (Menu + Title + Lang/Theme) rồi (Actions).
     // Desktop (lg): vẫn 1 hàng như sidebar. `shrink-0` là BẮT BUỘC để không bị ép.
-    <header className="sticky top-0 z-10 flex min-h-16 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-border bg-background/80 px-4 py-2 backdrop-blur sm:gap-x-4 sm:px-8 lg:h-20 lg:flex-nowrap lg:py-0">
-      <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
+    <header className="sticky top-0 z-10 flex min-h-16 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border bg-background/85 px-4 py-2.5 backdrop-blur sm:gap-x-4 sm:px-8 lg:h-20 lg:flex-nowrap lg:py-0">
+      <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
         <MobileNav />
         <div className="min-w-0 flex-1">
           <h1 className="page-header-title truncate">{title}</h1>
-          {subtitle && <p className="page-header-subtitle truncate">{subtitle}</p>}
+          {subtitle ? <p className="page-header-subtitle truncate">{subtitle}</p> : null}
         </div>
       </div>
 
@@ -249,7 +268,7 @@ export function Topbar({
         <LangToggle />
         <ThemeToggle />
         {actions ? (
-          <div className="order-last flex w-full min-w-0 items-center justify-end gap-1.5 sm:gap-2 lg:order-none lg:w-auto">
+          <div className="order-last flex w-full min-w-0 flex-wrap items-center justify-end gap-1.5 sm:gap-2 lg:order-none lg:w-auto lg:flex-nowrap">
             {actions}
           </div>
         ) : null}

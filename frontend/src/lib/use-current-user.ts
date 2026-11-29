@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useAuth0 } from "@/lib/auth0";
 import { apiRequest } from "@/lib/api-client";
+import { qk } from "@/lib/queries";
 
 export interface UserProfile {
   id: string;
@@ -17,7 +18,7 @@ export function useCurrentUser() {
   const auth0UserEmail = user?.email;
 
   const query = useQuery({
-    queryKey: ["current-user-profile"],
+    queryKey: qk.currentUser(),
     queryFn: async () => {
       const res = await apiRequest<UserProfile>("/api/v1/users/me");
       return res.data;

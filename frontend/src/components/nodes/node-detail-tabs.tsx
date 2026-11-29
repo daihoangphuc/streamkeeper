@@ -79,8 +79,8 @@ export function NodeSystemTab({
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-              <Cpu className="h-4 w-4 text-primary" />
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+              <Cpu className="h-4 w-4 text-primary" aria-hidden="true" />
               {isVi ? "Bộ vi xử lý (CPU)" : "Processor (CPU)"}
             </span>
             <span className="font-mono text-sm font-bold text-foreground">
@@ -126,8 +126,8 @@ export function NodeSystemTab({
 
         <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-              <Layers className="h-4 w-4 text-success" />
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+              <Layers className="h-4 w-4 text-success" aria-hidden="true" />
               {isVi ? "Bộ nhớ RAM & Swap" : "Memory (RAM & Swap)"}
             </span>
             <span className="font-mono text-sm font-bold text-foreground">
@@ -168,8 +168,8 @@ export function NodeSystemTab({
 
         <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-              <HardDrive className="h-4 w-4 text-signal" />
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+              <HardDrive className="h-4 w-4 text-signal" aria-hidden="true" />
               {isVi ? "Ổ đĩa & Lưu trữ" : "Storage & Disk"}
             </span>
             <span className="font-mono text-sm font-bold text-foreground">
@@ -213,8 +213,8 @@ export function NodeSystemTab({
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-3">
-          <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-            <Box className="h-3.5 w-3.5 text-primary" />
+          <h4 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+            <Box className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
             {isVi ? "Hệ điều hành & Máy chủ Host" : "Host Operating System"}
           </h4>
           <div className="space-y-2 text-xs divide-y divide-border/40">
@@ -253,8 +253,8 @@ export function NodeSystemTab({
         </div>
 
         <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-3">
-          <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-            <Terminal className="h-3.5 w-3.5 text-success" />
+          <h4 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+            <Terminal className="h-3.5 w-3.5 text-success" aria-hidden="true" />
             {isVi ? "Công cụ & Thời gian Chạy (Uptime)" : "Software Stack & Uptime"}
           </h4>
           <div className="space-y-2 text-xs divide-y divide-border/40">
@@ -294,8 +294,8 @@ export function NodeSystemTab({
       </div>
 
       <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-3">
-        <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-          <Globe className="h-3.5 w-3.5 text-primary" />
+        <h4 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+          <Globe className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
           {isVi ? "Vị trí Địa lý & Kết nối Mạng" : "Host & Geo Network Identity"}
         </h4>
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
@@ -350,8 +350,8 @@ export function NodeWorkloadsTab({
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-          <Activity className="h-3.5 w-3.5 text-primary" />
+        <h4 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+          <Activity className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
           {isVi ? "Các Luồng Ghi Đang Hoạt Động Trên Node" : "Active Recording Sessions"}
         </h4>
         <span className="text-xs text-muted-foreground font-mono">
@@ -423,18 +423,21 @@ export function NodeWorkloadsTab({
               </div>
 
               <div className="flex items-center gap-2">
-                <button
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
                   onClick={() => onCopy(sess.session_id, `sess-${sess.session_id}`)}
-                  className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-muted-foreground hover:text-foreground flex items-center gap-1"
                   title={isVi ? "Sao chép Session ID" : "Copy Session ID"}
+                  aria-label={isVi ? "Sao chép Session ID" : "Copy Session ID"}
                 >
                   {copiedKey === `sess-${sess.session_id}` ? (
-                    <Check className="h-3.5 w-3.5 text-success" />
+                    <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
                   ) : (
-                    <Copy className="h-3.5 w-3.5" />
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                   )}
                   <span className="text-[11px]">ID</span>
-                </button>
+                </Button>
               </div>
             </div>
           ))}
@@ -479,8 +482,8 @@ export function NodeSettingsTab({
     <div className="space-y-5">
       <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-4">
         <div>
-          <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-            <Sliders className="h-3.5 w-3.5 text-primary" />
+          <h4 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+            <Sliders className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
             {isVi ? "Điều chỉnh Vận hành Node" : "Operational Controls"}
           </h4>
           <p className="text-[11px] text-muted-foreground mt-0.5">
@@ -492,17 +495,21 @@ export function NodeSettingsTab({
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
           <div className="space-y-1.5">
-            <label className="font-semibold text-foreground flex items-center gap-1">
-              <Radio className="h-3.5 w-3.5 text-primary" />
+            <label
+              htmlFor="node-op-status"
+              className="font-semibold text-foreground flex items-center gap-1"
+            >
+              <Radio className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
               {isVi ? "Chế độ Vận hành:" : "Operational Mode:"}
             </label>
             <select
+              id="node-op-status"
               value={editStatus}
               onChange={(e) => {
                 setEditStatus(e.target.value);
                 setIsFormDirty(true);
               }}
-              className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs font-medium text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+              className="h-10 w-full rounded-lg border border-border bg-background px-3 py-2 text-xs font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-9"
             >
               <option value="online">
                 🟢 Online ({isVi ? "Sẵn sàng nhận luồng mới" : "Accepting jobs"})
@@ -515,29 +522,40 @@ export function NodeSettingsTab({
           </div>
 
           <div className="space-y-1.5">
-            <label className="font-semibold text-foreground flex items-center gap-1">
-              <Globe className="h-3.5 w-3.5 text-primary" />
+            <label
+              htmlFor="node-op-region"
+              className="font-semibold text-foreground flex items-center gap-1"
+            >
+              <Globe className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
               {isVi ? "Mã Khu vực (Region):" : "Routing Region:"}
             </label>
             <input
+              id="node-op-region"
               type="text"
+              spellCheck={false}
+              autoComplete="off"
               value={editRegion}
               onChange={(e) => {
                 setEditRegion(e.target.value.toLowerCase().trim());
                 setIsFormDirty(true);
               }}
-              placeholder="fr, us, sg, vn..."
-              className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs font-mono font-bold text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+              placeholder="fr, us, sg, vn…"
+              className="h-10 w-full rounded-lg border border-border bg-background px-3 py-2 text-xs font-mono font-bold text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-9"
             />
           </div>
 
           <div className="space-y-1.5">
-            <label className="font-semibold text-foreground flex items-center gap-1">
-              <Activity className="h-3.5 w-3.5 text-primary" />
+            <label
+              htmlFor="node-op-slots"
+              className="font-semibold text-foreground flex items-center gap-1"
+            >
+              <Activity className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
               {isVi ? "Số Luồng Ghi Tối Đa:" : "Max Slots:"}
             </label>
             <input
+              id="node-op-slots"
               type="number"
+              inputMode="numeric"
               min={1}
               max={100}
               value={editMaxSlots}
@@ -545,7 +563,7 @@ export function NodeSettingsTab({
                 setEditMaxSlots(Math.max(1, parseInt(e.target.value) || 1));
                 setIsFormDirty(true);
               }}
-              className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs font-mono font-bold text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+              className="h-10 w-full rounded-lg border border-border bg-background px-3 py-2 text-xs font-mono font-bold text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-9"
             />
           </div>
         </div>
@@ -574,20 +592,23 @@ export function NodeSettingsTab({
       <div className="terminal p-4 text-success">
         <div className="mb-2 flex items-center justify-between border-b border-border pb-2 data-label">
           <span className="flex items-center gap-1.5">
-            <Terminal className="h-3.5 w-3.5 text-primary" />
+            <Terminal className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
             {isVi ? "Lệnh Docker Run khởi chạy node này" : "Docker Run Command"}
           </span>
-          <button
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
             onClick={() => onCopy(dockerCmd, "docker-cmd")}
-            className="flex items-center gap-1 text-primary hover:underline font-bold"
+            className="text-primary hover:underline font-semibold"
           >
             {copiedKey === "docker-cmd" ? (
-              <Check className="h-3.5 w-3.5 text-success" />
+              <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
             ) : (
-              <Copy className="h-3.5 w-3.5" />
+              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
             )}
             {isVi ? "Sao chép lệnh" : "Copy Command"}
-          </button>
+          </Button>
         </div>
         <pre className="text-[11px] leading-relaxed select-all whitespace-pre-wrap">
           {dockerCmd}

@@ -1,0 +1,417 @@
+import { format } from "date-fns";
+import {
+  Calendar,
+  CheckCircle2,
+  Clock,
+  Edit2,
+  Radio,
+  Send,
+  Trash2,
+  Users as UsersIcon,
+} from "lucide-react";
+
+import { LoadError } from "@/components/load-error";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import type { Lang } from "@/lib/i18n";
+import type { UserAdminItem } from "@/lib/repositories/users";
+
+const ROLE_CONFIG: Record<string, { label: string; color: string }> = {
+  owner: {
+    label: "Owner",
+    color: "bg-primary/15 text-primary border-primary/30",
+  },
+  admin: {
+    label: "Admin",
+    color: "bg-signal/15 text-signal border-signal/30",
+  },
+  member: {
+    label: "Member",
+    color: "bg-muted text-muted-foreground border-border",
+  },
+  operator: {
+    label: "Operator",
+    color: "bg-warn/15 text-warn border-warn/30",
+  },
+  viewer: {
+    label: "Viewer",
+    color: "bg-success/15 text-success border-success/30",
+  },
+};
+
+function UserAvatar({ u }: { u: UserAdminItem }) {
+  const initials = (u.name || u.email).substring(0, 2).toUpperCase();
+  if (u.picture) {
+    return (
+      <img
+        src={u.picture}
+        alt={u.name || u.email}
+        width={36}
+        height={36}
+        loading="lazy"
+        decoding="async"
+        className="h-9 w-9 shrink-0 rounded-full border border-border object-cover"
+      />
+    );
+  }
+  return (
+    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-primary/20 bg-primary/10 text-xs font-medium text-primary">
+      {initials}
+    </div>
+  );
+}
+
+function AuthStatusBadge({ u, lang }: { u: UserAdminItem; lang: Lang }) {
+  if (u.is_linked_auth0 || u.auth_subject) {
+    return (
+      <Badge
+        variant="outline"
+        className="inline-flex items-center gap-1 border-success/40 bg-success/10 text-[11px] font-normal text-success"
+      >
+        <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+        {lang === "vi" ? "Đã liên kết" : "Connected"}
+      </Badge>
+    );
+  }
+  return (
+    <Badge
+      variant="outline"
+      className="inline-flex items-center gap-1 border-warn/40 bg-warn/10 text-[11px] font-normal text-warn"
+    >
+      <Clock className="h-3 w-3" aria-hidden="true" />
+      {lang === "vi" ? "Chờ đăng nhập" : "Pending login"}
+    </Badge>
+  );
+}
+
+export function UsersList({
+  users,
+  total,
+  page,
+  pageSize,
+  totalPages,
+  isLoading,
+  error,
+  lang,
+  currentUserEmail,
+  currentUserId,
+  onRetry,
+  onPageChange,
+  onEdit,
+  onDelete,
+}: {
+  users: UserAdminItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  isLoading: boolean;
+  error: unknown;
+  lang: Lang;
+  currentUserId?: string;
+  currentUserEmail?: string;
+  onRetry: () => void;
+  onPageChange: (nextPage: number) => void;
+  onEdit: (user: UserAdminItem) => void;
+  onDelete: (user: UserAdminItem) => void;
+}) {
+  const isSelfUser = (u: UserAdminItem) =>
+    Boolean(
+      currentUserId === u.id ||
+      (currentUserEmail && currentUserEmail.toLowerCase() === u.email.toLowerCase()),
+    );
+
+  return (
+    <div className="panel overflow-hidden">
+      {isLoading ? (
+        <div className="space-y-3 p-6">
+          {Array.from({ length: 5 }).map((_, i) => (
+            <div key={i} className="h-12 animate-pulse rounded bg-muted/40" />
+          ))}
+        </div>
+      ) : error ? (
+        <LoadError error={error} onRetry={onRetry} />
+      ) : users.length === 0 ? (
+        <div className="py-16 text-center text-sm text-muted-foreground">
+          <UsersIcon className="mx-auto mb-3 h-10 w-10 opacity-30" aria-hidden="true" />
+          {lang === "vi"
+            ? "Không tìm thấy người dùng nào phù hợp."
+            : "No users found matching criteria."}
+        </div>
+      ) : (
+        <>
+          {/* Mobile card view */}
+          <div className="divide-y divide-border md:hidden">
+            {users.map((u) => {
+              const isSelf = isSelfUser(u);
+              const roleBadge = ROLE_CONFIG[u.role] || {
+                label: u.role,
+                color: "bg-muted text-foreground",
+              };
+
+              return (
+                <div key={u.id} className="space-y-3 p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <UserAvatar u={u} />
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate font-medium text-foreground">
+                            {u.name || u.email.split("@")[0]}
+                          </span>
+                          {isSelf ? (
+                            <Badge
+                              variant="outline"
+                              className="border-primary/30 bg-primary/10 px-1.5 py-0 text-[10px] text-primary"
+                            >
+                              {lang === "vi" ? "Bạn" : "You"}
+                            </Badge>
+                          ) : null}
+                        </div>
+                        <span className="block truncate text-xs text-muted-foreground">
+                          {u.email}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <Button
+                        type="button"
+                        size="iconSm"
+                        variant="ghost"
+                        onClick={() => onEdit(u)}
+                        aria-label={lang === "vi" ? "Chỉnh sửa người dùng" : "Edit user"}
+                      >
+                        <Edit2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+                      </Button>
+                      <Button
+                        type="button"
+                        size="iconSm"
+                        variant="ghost"
+                        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        disabled={isSelf}
+                        aria-label={lang === "vi" ? "Xóa người dùng" : "Delete user"}
+                        title={
+                          isSelf
+                            ? lang === "vi"
+                              ? "Không thể tự xóa tài khoản của bạn"
+                              : "Cannot delete your own account"
+                            : undefined
+                        }
+                        onClick={() => onDelete(u)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge
+                      variant="outline"
+                      className={`border font-mono text-xs ${roleBadge.color}`}
+                    >
+                      {roleBadge.label}
+                    </Badge>
+                    <AuthStatusBadge u={u} lang={lang} />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 rounded-md border border-border/60 bg-surface-2/40 p-2.5 text-xs tabular-nums">
+                    <div>
+                      <div className="data-label">
+                        {lang === "vi" ? "Targets & Bản ghi" : "Targets & Recs"}
+                      </div>
+                      <div className="mt-0.5 font-medium text-foreground">
+                        {u.targets_count} targets · {u.recordings_count}{" "}
+                        {lang === "vi" ? "bản ghi" : "recs"}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="data-label">
+                        Telegram / {lang === "vi" ? "Tạo" : "Joined"}
+                      </div>
+                      <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
+                        {u.telegram_chat_id ||
+                          (u.created_at ? format(new Date(u.created_at), "dd/MM/yyyy") : "—")}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Desktop table view */}
+          <div className="scroll-x hidden md:block">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b border-border bg-muted/30 data-label">
+                  <th className="px-4 py-3">{lang === "vi" ? "Người dùng" : "User"}</th>
+                  <th className="px-4 py-3">{lang === "vi" ? "Vai trò" : "Role"}</th>
+                  <th className="px-4 py-3">
+                    {lang === "vi" ? "Trạng thái Auth0" : "Auth0 Status"}
+                  </th>
+                  <th className="px-4 py-3">
+                    {lang === "vi" ? "Targets & Bản ghi" : "Targets & Recs"}
+                  </th>
+                  <th className="px-4 py-3">Telegram ID</th>
+                  <th className="px-4 py-3">{lang === "vi" ? "Ngày tạo" : "Joined"}</th>
+                  <th className="px-4 py-3 text-right">{lang === "vi" ? "Thao tác" : "Actions"}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border tabular-nums">
+                {users.map((u) => {
+                  const isSelf = isSelfUser(u);
+                  const roleBadge = ROLE_CONFIG[u.role] || {
+                    label: u.role,
+                    color: "bg-muted text-foreground",
+                  };
+
+                  return (
+                    <tr key={u.id} className="transition-colors hover:bg-muted/30">
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-3">
+                          <UserAvatar u={u} />
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-medium text-foreground">
+                                {u.name || u.email.split("@")[0]}
+                              </span>
+                              {isSelf ? (
+                                <Badge
+                                  variant="outline"
+                                  className="border-primary/30 bg-primary/10 px-1.5 py-0 text-[10px] text-primary"
+                                >
+                                  {lang === "vi" ? "Bạn" : "You"}
+                                </Badge>
+                              ) : null}
+                            </div>
+                            <span className="block max-w-[220px] truncate text-xs text-muted-foreground">
+                              {u.email}
+                            </span>
+                          </div>
+                        </div>
+                      </td>
+
+                      <td className="px-4 py-3">
+                        <Badge
+                          variant="outline"
+                          className={`border font-mono text-xs ${roleBadge.color}`}
+                        >
+                          {roleBadge.label}
+                        </Badge>
+                      </td>
+
+                      <td className="px-4 py-3">
+                        <AuthStatusBadge u={u} lang={lang} />
+                      </td>
+
+                      <td className="px-4 py-3">
+                        <div className="space-y-0.5 text-xs">
+                          <span className="inline-flex items-center gap-1 font-medium text-foreground">
+                            <Radio className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
+                            {u.targets_count} targets
+                          </span>
+                          <span className="block text-[11px] text-muted-foreground">
+                            {u.recordings_count} {lang === "vi" ? "bản ghi" : "recordings"}
+                          </span>
+                        </div>
+                      </td>
+
+                      <td className="px-4 py-3 font-mono text-xs text-muted-foreground">
+                        {u.telegram_chat_id ? (
+                          <span className="inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-[11px]">
+                            <Send className="h-3 w-3 text-signal" aria-hidden="true" />
+                            {u.telegram_chat_id}
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground/60">—</span>
+                        )}
+                      </td>
+
+                      <td className="px-4 py-3 text-xs text-muted-foreground">
+                        <span className="inline-flex items-center gap-1">
+                          <Calendar className="h-3 w-3" aria-hidden="true" />
+                          {u.created_at ? format(new Date(u.created_at), "dd/MM/yyyy") : "—"}
+                        </span>
+                      </td>
+
+                      <td className="px-4 py-3 text-right">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-8 px-2.5"
+                            onClick={() => onEdit(u)}
+                            aria-label={lang === "vi" ? "Chỉnh sửa người dùng" : "Edit user"}
+                          >
+                            <Edit2
+                              className="h-3.5 w-3.5 text-muted-foreground"
+                              aria-hidden="true"
+                            />
+                            <span className="sr-only">Edit</span>
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-8 px-2.5 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                            disabled={isSelf}
+                            aria-label={lang === "vi" ? "Xóa người dùng" : "Delete user"}
+                            title={
+                              isSelf
+                                ? lang === "vi"
+                                  ? "Không thể tự xóa tài khoản của bạn"
+                                  : "Cannot delete your own account"
+                                : undefined
+                            }
+                            onClick={() => onDelete(u)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span className="sr-only">Delete</span>
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
+      {totalPages > 1 ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-3 text-xs text-muted-foreground">
+          <span className="tabular-nums">
+            {lang === "vi"
+              ? `Hiển thị ${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, total)} trong số ${total} người dùng`
+              : `Showing ${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, total)} of ${total} users`}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={page <= 1}
+              onClick={() => onPageChange(Math.max(1, page - 1))}
+            >
+              {lang === "vi" ? "Trước" : "Prev"}
+            </Button>
+            <span className="px-2 font-medium tabular-nums">
+              {page} / {totalPages}
+            </span>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={page >= totalPages}
+              onClick={() => onPageChange(Math.min(totalPages, page + 1))}
+            >
+              {lang === "vi" ? "Sau" : "Next"}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

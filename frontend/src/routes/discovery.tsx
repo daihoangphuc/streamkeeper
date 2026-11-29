@@ -318,16 +318,16 @@ function SuggestionCard({
         <LiveBadge live={p.is_live} />
       </div>
 
-      <div className="grid grid-cols-2 gap-2 border-t border-border pt-3 font-mono text-[10px]">
+      <div className="grid grid-cols-2 gap-2 border-t border-border pt-3 text-[11px]">
         <div>
-          <div className="uppercase tracking-wider text-muted-foreground">followers</div>
-          <div className="font-sans text-sm font-semibold text-foreground">
+          <div className="data-label">followers</div>
+          <div className="font-sans text-sm font-semibold tabular-nums text-foreground">
             {fmtNumber(p.follower_count)}
           </div>
         </div>
         <div>
-          <div className="uppercase tracking-wider text-muted-foreground">room</div>
-          <div className="truncate font-sans text-sm font-semibold text-foreground">
+          <div className="data-label">room</div>
+          <div className="truncate font-sans text-sm font-semibold tabular-nums text-foreground">
             {p.room_id ?? "—"}
           </div>
         </div>

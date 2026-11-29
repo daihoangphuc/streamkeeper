@@ -131,7 +131,7 @@ function AdminAccountPanel() {
         </div>
       </div>
 
-      <div className="rounded-md border border-border/80 bg-surface-2/20 p-3 text-xs text-muted-foreground flex items-center justify-between">
+      <div className="rounded-md border border-border/80 bg-surface-2/20 p-3 text-xs text-muted-foreground flex flex-wrap items-center justify-between gap-2">
         <span>Phương thức lưu trữ Token:</span>
         <span className="font-mono font-medium text-foreground">
           In-Memory Token Cache (XSS-Safe)

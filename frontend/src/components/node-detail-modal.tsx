@@ -1,4 +1,3 @@
-/* eslint-disable react-refresh/only-export-components -- pure getRegionBadge helper is shared with routes/nodes */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock, RefreshCw, Server, X } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -9,28 +8,17 @@ import {
   NodeSystemTab,
   NodeWorkloadsTab,
 } from "@/components/nodes/node-detail-tabs";
+import { getRegionBadge } from "@/components/nodes/region-badge";
 import { Button } from "@/components/ui/button";
 import { describeApiError, getNodeApiOrigin } from "@/lib/api-client";
 import type { WorkerNodeDetailWithInfo, WorkerNodeWithInfo } from "@/lib/api-types";
 import { fmtAgo } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
+import { qk } from "@/lib/queries";
 import { nodesRepository } from "@/lib/repositories";
 
 type WorkerNode = WorkerNodeWithInfo;
 type WorkerNodeDetail = WorkerNodeDetailWithInfo;
-
-export function getRegionBadge(region?: string | null): { flag: string; label: string } {
-  if (!region) return { flag: "🌐", label: "GLOBAL" };
-  const r = region.toLowerCase().trim();
-  if (r === "fr" || r === "fra" || r === "france" || r === "paris")
-    return { flag: "🇫🇷", label: "FRANCE" };
-  if (r === "us" || r === "usa" || r === "united states") return { flag: "🇺🇸", label: "USA" };
-  if (r === "sg" || r === "sgp" || r === "singapore") return { flag: "🇸🇬", label: "SINGAPORE" };
-  if (r === "vn" || r === "vnm" || r === "vietnam") return { flag: "🇻🇳", label: "VIETNAM" };
-  if (r === "jp" || r === "jpn" || r === "japan") return { flag: "🇯🇵", label: "JAPAN" };
-  if (r === "eu" || r === "europe" || r === "de") return { flag: "🇪🇺", label: "EUROPE" };
-  return { flag: "🌐", label: r.toUpperCase() };
-}
 
 interface NodeDetailModalProps {
   nodeId: string | null;
@@ -64,7 +52,7 @@ export function NodeDetailModal({
     refetch,
     isFetching,
   } = useQuery<WorkerNodeDetail>({
-    queryKey: ["worker-node-detail", nodeId],
+    queryKey: qk.workerNodeDetail(nodeId),
     queryFn: async () => {
       if (!nodeId) throw new Error("No nodeId");
       return nodesRepository.detail(nodeId);
@@ -109,8 +97,8 @@ export function NodeDetailModal({
     onSuccess: () => {
       toast.success(isVi ? "Cập nhật cấu hình Node thành công!" : "Node configuration saved!");
       setIsFormDirty(false);
-      void queryClient.invalidateQueries({ queryKey: ["worker-nodes"] });
-      void queryClient.invalidateQueries({ queryKey: ["worker-node-detail", nodeId] });
+      void queryClient.invalidateQueries({ queryKey: qk.workerNodes() });
+      void queryClient.invalidateQueries({ queryKey: qk.workerNodeDetail(nodeId) });
     },
     onError: (err: unknown) => {
       toast.error(describeApiError(err).message);
@@ -125,6 +113,15 @@ export function NodeDetailModal({
       setCopiedKey((curr) => (curr === key ? null : curr));
     }, 2000);
   };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen || !node) return null;
 
@@ -150,16 +147,27 @@ docker run -d --name streamkeeper-edge \
   python -m apps.edge_worker.main`;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-4 backdrop-blur-md animate-in fade-in duration-200">
-      <div className="safe-bottom flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="node-detail-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-4 backdrop-blur-md animate-in fade-in duration-200"
+    >
+      <div className="safe-bottom flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden overscroll-contain rounded-2xl border border-border bg-surface shadow-2xl">
         <div className="flex items-center justify-between gap-3 border-b border-border bg-surface-2/50 px-4 py-3 sm:px-5 sm:py-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-primary/10 text-primary border border-primary/25">
-              <Server className="h-6 w-6" />
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary border border-primary/25">
+              <Server className="h-6 w-6" aria-hidden="true" />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-base sm:text-lg font-bold text-foreground font-mono">
+                <h3
+                  id="node-detail-modal-title"
+                  className="text-base sm:text-lg font-bold text-foreground font-mono truncate"
+                >
                   {node.node_name}
                 </h3>
                 <span
@@ -208,29 +216,41 @@ docker run -d --name streamkeeper-edge \
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <Button
+              type="button"
               size="sm"
               variant="ghost"
               onClick={() => void refetch()}
               disabled={isFetching}
+              aria-label={isVi ? "Làm mới dữ liệu phần cứng" : "Refresh hardware specs"}
               className="h-8 text-xs text-muted-foreground hover:text-foreground"
               title={isVi ? "Làm mới dữ liệu phần cứng" : "Refresh hardware specs"}
             >
-              <RefreshCw className={`h-3.5 w-3.5 mr-1 ${isFetching ? "animate-spin" : ""}`} />
+              <RefreshCw
+                className={`h-3.5 w-3.5 mr-1 ${isFetching ? "animate-spin" : ""}`}
+                aria-hidden="true"
+              />
               <span className="hidden sm:inline">{isVi ? "Làm mới" : "Refresh"}</span>
             </Button>
-            <button
+            <Button
+              type="button"
+              size="iconSm"
+              variant="ghost"
               onClick={onClose}
               aria-label={isVi ? "Đóng" : "Close"}
-              className="touch-44 grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              className="h-9 w-9 shrink-0 rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
             >
-              <X className="h-5 w-5" />
-            </button>
+              <X className="h-5 w-5" aria-hidden="true" />
+            </Button>
           </div>
         </div>
 
-        <div className="scroll-x flex gap-1 border-b border-border bg-background/50 px-4 sm:px-5">
+        <div
+          role="tablist"
+          aria-label={isVi ? "Chi tiết node" : "Node details"}
+          className="scroll-x flex gap-1 border-b border-border bg-background/50 px-4 sm:px-5"
+        >
           {[
             {
               id: "system",
@@ -247,6 +267,9 @@ docker run -d --name streamkeeper-edge \
           ].map((tab) => (
             <button
               key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
               onClick={() => setActiveTab(tab.id as "system" | "workloads" | "settings")}
               className={`touch-44 border-b-2 px-3.5 py-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
                 activeTab === tab.id

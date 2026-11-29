@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { Play } from "lucide-react";
+import { memo } from "react";
 
 import { PlatformDot, StatusPill } from "@/components/badges";
 import { RecordingThumb } from "@/components/recording-thumb";
@@ -27,7 +28,7 @@ export type DeleteProgressSnapshot = {
   error: string | null;
 };
 
-export function RecordingCard({
+export const RecordingCard = memo(function RecordingCard({
   row,
   selected,
   onToggle,
@@ -133,4 +134,4 @@ export function RecordingCard({
       </div>
     </div>
   );
-}
+});
