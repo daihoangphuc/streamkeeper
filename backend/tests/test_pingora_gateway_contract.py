@@ -48,8 +48,9 @@ def test_frontend_dockerfile_builds_pingora_gateway_without_xcaddy():
     assert "streamkeeper-gateway" in df
     assert "cargo build --release --locked" in df
     assert "xcaddy" not in df
-    assert "brotli -q 9" in df
-    assert "zstd -15" in df
+    # FE SPA is deployed separately to Cloudflare Workers; VPS image stays API/media-only.
+    assert "node:22-alpine" not in df
+    assert "npm run build" not in df
     assert "rust:1.95-alpine3.23" in df
     assert "alpine:3.23" in df
     assert "cmake" in df
