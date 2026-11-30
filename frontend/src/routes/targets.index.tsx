@@ -17,7 +17,6 @@ import { LiveBadge, PlatformDot, StatusPill } from "@/components/badges";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { LoadError } from "@/components/load-error";
 import { TargetAvatar } from "@/components/target-avatar";
-import { TelegramByosBanner } from "@/components/telegram-byos-card";
 import { AddTargetDialog, BulkAddTargetDialog } from "@/components/targets/target-dialogs";
 import { UploadProgressBar } from "@/components/upload-progress";
 import { Button } from "@/components/ui/button";
@@ -160,7 +159,6 @@ function Targets() {
       />
 
       <div className="page-container">
-        <TelegramByosBanner />
         <div className="flex flex-wrap items-center gap-3">
           <div className="relative w-full sm:min-w-[200px] sm:max-w-sm sm:flex-1">
             <Search
