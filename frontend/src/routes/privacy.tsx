@@ -89,15 +89,8 @@ function PrivacyPolicy() {
             </h2>
             <p>
               {vi
-                ? "Bạn có thể yêu cầu xoá tài khoản, dữ liệu cá nhân hoặc gửi yêu cầu gỡ bỏ nội dung (DMCA) qua email: "
-                : "You may request account/data deletion or submit a content takedown (DMCA) notice at: "}
-              <a
-                href="mailto:nguyendaihoangphuc24@gmail.com"
-                className="font-mono text-primary hover:underline"
-              >
-                nguyendaihoangphuc24@gmail.com
-              </a>
-              .
+                ? "Bạn có thể yêu cầu xoá tài khoản, dữ liệu cá nhân hoặc gửi yêu cầu gỡ bỏ nội dung (DMCA) bằng cách liên hệ trực tiếp với quản trị viên StreamKeeper."
+                : "You may request account/data deletion or submit a content takedown (DMCA) notice by contacting the StreamKeeper administrator."}
             </p>
           </section>
         </article>

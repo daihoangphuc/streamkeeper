@@ -89,15 +89,8 @@ function TermsOfService() {
             </h2>
             <p>
               {vi
-                ? "Nếu bạn là chủ sở hữu bản quyền và muốn yêu cầu gỡ bỏ nội dung, vui lòng liên hệ "
-                : "If you are a rights holder requesting content removal, please contact "}
-              <a
-                href="mailto:nguyendaihoangphuc24@gmail.com"
-                className="font-mono text-primary hover:underline"
-              >
-                nguyendaihoangphuc24@gmail.com
-              </a>{" "}
-              {vi ? "để được xử lý trong vòng 24 giờ." : "for processing within 24 hours."}
+                ? "Nếu bạn là chủ sở hữu bản quyền và muốn yêu cầu gỡ bỏ nội dung, vui lòng liên hệ quản trị viên StreamKeeper để được xử lý trong vòng 24 giờ."
+                : "If you are a rights holder requesting content removal, please contact the StreamKeeper administrator for processing within 24 hours."}
             </p>
           </section>
         </article>
