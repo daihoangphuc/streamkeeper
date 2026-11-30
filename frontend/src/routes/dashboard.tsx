@@ -114,7 +114,12 @@ function Overview() {
 
     const knownSessionMap = new Map(recentSessions.map((s) => [s.id, s]));
     const missingSessionIds = [
-      ...new Set(recordings.map((r) => r.session_id).filter((id) => !knownSessionMap.has(id))),
+      ...new Set(
+        recordings
+          .filter((r) => !r.target_id)
+          .map((r) => r.session_id)
+          .filter((id) => !knownSessionMap.has(id)),
+      ),
     ];
 
     if (missingSessionIds.length > 0) {
@@ -128,8 +133,8 @@ function Overview() {
     const targetById = indexBy(targets, (t) => t.id);
     const targetByRecording = new Map<string, TargetOut>();
     for (const r of recordings) {
-      const session = knownSessionMap.get(r.session_id);
-      const target = session ? targetById.get(session.target_id) : undefined;
+      const tid = r.target_id ?? knownSessionMap.get(r.session_id)?.target_id;
+      const target = tid ? targetById.get(tid) : undefined;
       if (target) targetByRecording.set(r.id, target);
     }
 

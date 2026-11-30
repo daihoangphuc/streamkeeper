@@ -8638,6 +8638,30 @@
             "format": "uuid",
             "title": "Session Id"
           },
+          "target_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Id"
+          },
+          "session_started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Started At"
+          },
           "storage_key": {
             "type": "string",
             "title": "Storage Key"

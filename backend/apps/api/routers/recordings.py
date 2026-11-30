@@ -264,7 +264,7 @@ async def list_recordings(
                     c_path = storage.cache_path_for(f.thumbnail_key)
                 except Exception:  # noqa: BLE001
                     continue
-                if not await asyncio.to_thread(os.path.exists, c_path):
+                if not os.path.exists(c_path):
                     _spawn_background_task(_safe_prewarm(f.thumbnail_key))
                     _warmed += 1
                     if _warmed >= 8:
@@ -274,17 +274,29 @@ async def list_recordings(
         return []
 
     session_ids = list({f.session_id for f in rows})
-    titles_by_session = dict(
-        (
+    session_meta = {
+        sid: (s_title, s_target_id, s_started_at)
+        for sid, s_title, s_target_id, s_started_at in (
             await session.execute(
-                select(RecordingSession.id, RecordingSession.title).where(
-                    RecordingSession.id.in_(session_ids)
-                )
+                select(
+                    RecordingSession.id,
+                    RecordingSession.title,
+                    RecordingSession.target_id,
+                    RecordingSession.started_at,
+                ).where(RecordingSession.id.in_(session_ids))
             )
         ).all()
-    )
+    }
     return await asyncio.gather(
-        *(RecordingOut.from_model_async(f, title=titles_by_session.get(f.session_id)) for f in rows)
+        *(
+            RecordingOut.from_model_async(
+                f,
+                title=(meta := session_meta.get(f.session_id, (None, None, None)))[0],
+                target_id=meta[1],
+                session_started_at=meta[2],
+            )
+            for f in rows
+        )
     )
 
 
@@ -296,12 +308,22 @@ async def get_recording(
     user: User = Depends(get_current_user),
 ):
     row = await _owned_recording(session, user, recording_id, request.state.lang)
-    s_title = (
+    s_row = (
         await session.execute(
-            select(RecordingSession.title).where(RecordingSession.id == row.session_id)
+            select(
+                RecordingSession.title,
+                RecordingSession.target_id,
+                RecordingSession.started_at,
+            ).where(RecordingSession.id == row.session_id)
         )
-    ).scalar_one_or_none()
-    return await RecordingOut.from_model_async(row, title=s_title)
+    ).first()
+    s_title, s_target_id, s_started_at = s_row if s_row is not None else (None, None, None)
+    return await RecordingOut.from_model_async(
+        row,
+        title=s_title,
+        target_id=s_target_id,
+        session_started_at=s_started_at,
+    )
 
 
 @router.get("/{recording_id}/playback", response_model=PlaybackOut)

@@ -1,7 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { useAuth0 } from "@/lib/auth0";
 import { apiRequest } from "@/lib/api-client";
+import { isBffChecked } from "@/lib/bff-auth";
 import { qk } from "@/lib/queries";
+import { readUiBootHint, writeUiBootHint } from "@/lib/ui-boot-hint";
 
 export interface UserProfile {
   id: string;
@@ -25,12 +28,13 @@ export function useCurrentUser(options?: { enabled?: boolean }) {
   const enabled = options?.enabled ?? true;
   const { user } = useAuth0();
   const auth0UserEmail = user?.email;
+  const bootHint = readUiBootHint();
 
   const query = useQuery({
     queryKey: qk.currentUser(),
     queryFn: async () => {
       const res = await apiRequest<UserProfile>("/api/v1/users/me", {
-        suppressUnauthorizedRedirect: !enabled,
+        suppressUnauthorizedRedirect: !enabled || !isBffChecked(),
       });
       return res.data;
     },
@@ -39,15 +43,38 @@ export function useCurrentUser(options?: { enabled?: boolean }) {
     retry: 1,
   });
 
-  const email = (query.data?.email || auth0UserEmail || "").toLowerCase().trim();
+  const hasLoaded = Boolean(query.data);
+  const email = (query.data?.email || auth0UserEmail || bootHint?.email || "").toLowerCase().trim();
   const role = (query.data?.role || "").toLowerCase().trim();
-  const isAdmin = Boolean(query.data?.is_admin) || role === "admin" || role === "owner";
+  const isAdmin = hasLoaded
+    ? Boolean(query.data?.is_admin) || role === "admin" || role === "owner"
+    : Boolean(bootHint?.authenticated && bootHint.isAdmin);
 
-  const rawPlan = (query.data?.plan_tier || (isAdmin ? "unlimited" : "free")).toLowerCase().trim();
+  const rawPlan = (
+    query.data?.plan_tier ||
+    (hasLoaded
+      ? isAdmin
+        ? "unlimited"
+        : "free"
+      : (bootHint?.planTier ?? (isAdmin ? "unlimited" : "free")))
+  )
+    .toLowerCase()
+    .trim();
   const planTier =
     rawPlan === "pro" || rawPlan === "unlimited"
       ? rawPlan
       : ("free" as "free" | "pro" | "unlimited");
+
+  useEffect(() => {
+    if (!query.data) return;
+    writeUiBootHint({
+      authenticated: true,
+      isAdmin,
+      planTier,
+      email: (query.data.email || "").toLowerCase().trim() || undefined,
+    });
+  }, [query.data, isAdmin, planTier]);
+
   const maxTargets =
     typeof query.data?.max_targets === "number"
       ? query.data.max_targets

@@ -2225,6 +2225,10 @@ export interface components {
              * Format: uuid
              */
             session_id: string;
+            /** Target Id */
+            target_id?: string | null;
+            /** Session Started At */
+            session_started_at?: string | null;
             /** Storage Key */
             storage_key: string;
             /** Title */

@@ -3,7 +3,9 @@ import type { ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { LangToggle, SidebarLogout, ThemeToggle } from "@/components/user-menu";
+import { useBffSession } from "@/lib/bff-auth";
 import { useLang } from "@/lib/i18n";
+import { readUiBootHint } from "@/lib/ui-boot-hint";
 import { useCurrentUser } from "@/lib/use-current-user";
 import { usePublicAuthState } from "@/lib/use-public-auth";
 import { UserShellContext } from "@/lib/user-shell-context";
@@ -23,16 +25,20 @@ export function PublicPageShell({
   const lang = useLang();
   const vi = lang === "vi";
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const bff = useBffSession();
   const isAuthenticated = usePublicAuthState();
+  const bootHint = readUiBootHint();
+  const effectiveAuthed = isAuthenticated || (!bff.checked && Boolean(bootHint?.authenticated));
   const {
     isAdmin,
     isLoading: userLoading,
     planTier,
   } = useCurrentUser({
-    enabled: isAuthenticated,
+    enabled: effectiveAuthed,
   });
 
-  const showUserWorkspaceNav = isAuthenticated && !userLoading && !isAdmin;
+  const roleReady = !userLoading || Boolean(bootHint?.authenticated);
+  const showUserWorkspaceNav = effectiveAuthed && roleReady && !isAdmin;
 
   const navLinks: ReadonlyArray<{ to: string; label: string; matchPrefix: boolean }> =
     showUserWorkspaceNav
@@ -119,7 +125,7 @@ export function PublicPageShell({
               ) : null}
               <LangToggle />
               <ThemeToggle />
-              {!isAuthenticated ? (
+              {!effectiveAuthed ? (
                 <>
                   <Button asChild variant="outline" size="sm" className="ml-1 px-2.5 sm:px-3">
                     <Link to="/login">{vi ? "Đăng nhập" : "Sign in"}</Link>
@@ -130,7 +136,7 @@ export function PublicPageShell({
                     </Link>
                   </Button>
                 </>
-              ) : userLoading ? null : isAdmin ? (
+              ) : !roleReady ? null : isAdmin ? (
                 <Button asChild size="sm" className="ml-1">
                   <Link to="/dashboard">{vi ? "Bảng điều khiển" : "Console"}</Link>
                 </Button>

@@ -76,6 +76,7 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
 import { Auth0ProviderWrapper, getAuth0Config, useAuth0 } from "@/lib/auth0";
 import { hasAnyAuthCredential, hasApiKeyCredential, setExplicitAuth0Token } from "@/lib/auth-token";
 import { useBffSession } from "@/lib/bff-auth";
+import { readUiBootHint } from "@/lib/ui-boot-hint";
 import { useCurrentUser } from "@/lib/use-current-user";
 
 function RootContent() {
@@ -100,9 +101,17 @@ function RootContent() {
     pathname === "/terms";
   // Single-user API key counts as a valid session even when OAuth is dormant.
   const hasAuth = bff.enabled ? bff.authenticated : isAuth0Authenticated || hasAnyAuthCredential();
+  const bootHint = readUiBootHint();
+  const optimisticAuthed =
+    hasAuth || (!bff.checked && (Boolean(bootHint?.authenticated) || hasAnyAuthCredential()));
   const authReady =
     bff.checked && hasAuth && !isAuth0Loading && (!isAuth0Authenticated || tokenHydrated);
-  const currentUser = useCurrentUser({ enabled: authReady });
+  // Warm /api/v1/users/me immediately when bootHint indicates an existing session.
+  const currentUser = useCurrentUser({
+    enabled: authReady || (!bff.checked && Boolean(bootHint?.authenticated)),
+  });
+  const roleKnown =
+    Boolean(currentUser.data) || Boolean(bootHint?.authenticated) || currentUser.isError;
 
   // Hydrate Auth0 access token once per session state change (never on every route change)
   useEffect(() => {
@@ -171,20 +180,29 @@ function RootContent() {
 
   // Regular users use the horizontal PublicPageShell and must not stay on Admin /dashboard.
   useEffect(() => {
-    if (authReady && !currentUser.isLoading && !currentUser.isAdmin && pathname === "/dashboard") {
+    if (
+      (authReady || Boolean(bootHint?.authenticated)) &&
+      roleKnown &&
+      !currentUser.isAdmin &&
+      pathname === "/dashboard"
+    ) {
       void navigate({ to: "/targets", replace: true });
     }
-  }, [authReady, currentUser.isLoading, currentUser.isAdmin, pathname, navigate]);
+  }, [authReady, bootHint?.authenticated, roleKnown, currentUser.isAdmin, pathname, navigate]);
+
+  const unauthedConfirmed = bff.checked && !isAuth0Loading && !hasAuth;
+  const readyToRenderWorkspace =
+    !unauthedConfirmed &&
+    optimisticAuthed &&
+    roleKnown &&
+    !(!currentUser.isAdmin && pathname === "/dashboard");
 
   return (
     <QueryClientProvider client={queryClient}>
       <RouteProgressBar />
       {isPublicRoute ? (
         <Outlet />
-      ) : !authReady ||
-        !hasAuth ||
-        currentUser.isLoading ||
-        (!currentUser.isAdmin && pathname === "/dashboard") ? (
+      ) : !readyToRenderWorkspace ? (
         <WorkspaceBootSkeleton
           label={!bff.checked ? tr("auth.checking") : tr("auth.authorizing")}
         />

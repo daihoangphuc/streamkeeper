@@ -8,7 +8,13 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from apps.api.auth import generate_api_key, hash_api_key
+from apps.api.auth import (
+    _oidc_cache_get,
+    _oidc_cache_put,
+    generate_api_key,
+    hash_api_key,
+    invalidate_api_key_cache,
+)
 from apps.api.main import app
 from apps.poller.main import _open_session
 from packages.core.settings import get_settings
@@ -135,11 +141,14 @@ def test_session_title_persisted_and_exposed_on_recordings():
 
     rec_res = client.get(f"/api/v1/recordings/{rec_id}", headers=headers)
     assert rec_res.status_code == 200
-    assert rec_res.json()["title"] == "Giao lưu tối cuối tuần"
+    rec_json = rec_res.json()
+    assert rec_json["title"] == "Giao lưu tối cuối tuần"
+    assert rec_json["target_id"] == target_id
 
     search_by_title = client.get("/api/v1/recordings", params={"q": "cuối tuần"}, headers=headers)
     assert search_by_title.status_code == 200
     assert [r["id"] for r in search_by_title.json()] == [rec_id]
+    assert search_by_title.json()[0]["target_id"] == target_id
 
     search_by_display = client.get(
         "/api/v1/recordings",
@@ -148,3 +157,27 @@ def test_session_title_persisted_and_exposed_on_recordings():
     )
     assert search_by_display.status_code == 200
     assert [r["id"] for r in search_by_display.json()] == [rec_id]
+
+
+def test_oidc_ram_cache_hit_expiry_and_eviction():
+    import time
+
+    uid = uuid.uuid4()
+    u = User(id=uid, email=f"oidc_{uid.hex[:6]}@ex.com", role="member", plan_tier="free")
+    token_hash = hash_api_key(f"fake-jwt-{uid.hex}")
+
+    _oidc_cache_put(token_hash, u, "google_oidc", token_exp=int(time.time()) + 300)
+    hit = _oidc_cache_get(token_hash)
+    assert hit is not None
+    cached_user, auth_type = hit
+    assert cached_user.id == uid
+    assert auth_type == "google_oidc"
+
+    # Expired token must not return cache hit
+    expired_hash = hash_api_key(f"expired-jwt-{uid.hex}")
+    _oidc_cache_put(expired_hash, u, "google_oidc", token_exp=int(time.time()) - 10)
+    assert _oidc_cache_get(expired_hash) is None
+
+    # Invalidation on role/plan change evicts user's OIDC cache too
+    invalidate_api_key_cache(uid)
+    assert _oidc_cache_get(token_hash) is None

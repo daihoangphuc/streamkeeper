@@ -119,8 +119,9 @@ function useRecordingsPage(params: {
 
       const recordings = page.rows;
       const sessionCache = getSessionCache();
-      const sessionIds = [...new Set(recordings.map((r) => r.session_id))];
-      const missingSessionIds = sessionIds.filter((id) => !sessionCache.has(id));
+      const missingSessionIds = [
+        ...new Set(recordings.filter((r) => !r.target_id).map((r) => r.session_id)),
+      ].filter((id) => !sessionCache.has(id));
       if (missingSessionIds.length > 0) {
         const fetched = await sessionsRepository.getMany(missingSessionIds);
         for (const s of fetched) cacheSession(sessionCache, s);
@@ -128,11 +129,23 @@ function useRecordingsPage(params: {
 
       const targetById = new Map(targets.map((t) => [t.id, t]));
       const rows = recordings.map((recording) => {
-        const session = sessionCache.get(recording.session_id) ?? null;
+        const session =
+          sessionCache.get(recording.session_id) ??
+          (recording.target_id
+            ? ({
+                id: recording.session_id,
+                target_id: recording.target_id,
+                title: recording.title ?? null,
+                started_at: recording.session_started_at ?? null,
+                status: "completed",
+                created_at: recording.created_at,
+              } as SessionOut)
+            : null);
+        const resolvedTargetId = recording.target_id ?? session?.target_id ?? null;
         return {
           recording,
           session,
-          target: session ? (targetById.get(session.target_id) ?? null) : null,
+          target: resolvedTargetId ? (targetById.get(resolvedTargetId) ?? null) : null,
         };
       });
       return { rows, pageLength: recordings.length, targets, hasMore: page.hasMore };

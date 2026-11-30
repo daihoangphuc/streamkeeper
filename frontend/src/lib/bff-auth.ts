@@ -1,4 +1,10 @@
 import { useSyncExternalStore } from "react";
+import { registerCachePurger } from "@/lib/query-client";
+import { clearUiBootHint, readUiBootHint, writeUiBootHint } from "@/lib/ui-boot-hint";
+
+registerCachePurger(() => {
+  clearUiBootHint();
+});
 
 export type BffSessionState = {
   checked: boolean;
@@ -51,6 +57,10 @@ export function getBffSnapshot(): BffSessionState {
 
 export function useBffSession(): BffSessionState {
   return useSyncExternalStore(subscribeBffChange, getBffSnapshot, getBffSnapshot);
+}
+
+export function isBffChecked(): boolean {
+  return state.checked;
 }
 
 export function isBffEnabled(): boolean {
@@ -129,6 +139,18 @@ export async function initBffSession(force = false): Promise<BffSessionState> {
 
       if (authenticated) {
         clearLegacyApiKey();
+        if (email) {
+          const existingHint = readUiBootHint();
+          const normEmail = email.toLowerCase().trim();
+          if (existingHint?.email && existingHint.email !== normEmail) {
+            writeUiBootHint({
+              authenticated: true,
+              isAdmin: false,
+              planTier: "free",
+              email: normEmail,
+            });
+          }
+        }
       } else {
         // Transparent one-time migration for operators who had an API key in localStorage
         // before Edge BFF was enabled.
@@ -157,6 +179,9 @@ export async function initBffSession(force = false): Promise<BffSessionState> {
           } catch {
             /* keep unauthenticated state if migration request failed */
           }
+        }
+        if (!authenticated) {
+          clearUiBootHint();
         }
       }
 
@@ -255,6 +280,7 @@ export async function logoutBff(): Promise<{ logoutUrl?: string }> {
     /* still clear local BFF state */
   }
   clearLegacyApiKey();
+  clearUiBootHint();
   setState({
     ...state,
     checked: true,
@@ -267,6 +293,7 @@ export async function logoutBff(): Promise<{ logoutUrl?: string }> {
 }
 
 export function markBffUnauthorized(): void {
+  clearUiBootHint();
   if (!state.enabled || !state.authenticated) return;
   setState({
     ...state,

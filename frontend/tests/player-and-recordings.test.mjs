@@ -45,12 +45,17 @@ try {
     "src/lib/recording-display.ts",
     "src/lib/__recording_display_probe.mjs",
   );
-  probeFiles.push(prefsProbe, storyProbe, queryProbe, recDisplayProbe);
+  const bootHintProbe = transpileProbe(
+    "src/lib/ui-boot-hint.ts",
+    "src/lib/__ui_boot_hint_probe.mjs",
+  );
+  probeFiles.push(prefsProbe, storyProbe, queryProbe, recDisplayProbe, bootHintProbe);
 
   const prefs = await import(pathToFileURL(prefsProbe).href);
   const story = await import(pathToFileURL(storyProbe).href);
   const qc = await import(pathToFileURL(queryProbe).href);
   const recDisplay = await import(pathToFileURL(recDisplayProbe).href);
+  const bootHint = await import(pathToFileURL(bootHintProbe).href);
 
   // 1) Player preferences load/save + validation + clamping + corrupt JSON safety
   const storage = makeMemoryStorage();
@@ -238,6 +243,37 @@ try {
     includeCreator: false,
   });
   assert.match(fallbackTargetDetailEn, /^Livestream · /);
+
+  // 9) Non-sensitive UI boot hint helpers read/write/clear safely in SSR & browser
+  assert.equal(bootHint.readUiBootHint(), null);
+  const memHintStore = makeMemoryStorage();
+  globalThis.window = {
+    localStorage: {
+      getItem: (k) => memHintStore.getItem(k),
+      setItem: (k, v) => memHintStore.setItem(k, v),
+      removeItem: (k) => {
+        if (typeof memHintStore.setItem === "function") memHintStore.setItem(k, "");
+      },
+    },
+  };
+  try {
+    bootHint.writeUiBootHint({
+      authenticated: true,
+      isAdmin: false,
+      planTier: "pro",
+      email: "  User@Example.COM ",
+    });
+    assert.deepEqual(bootHint.readUiBootHint(), {
+      authenticated: true,
+      isAdmin: false,
+      planTier: "pro",
+      email: "user@example.com",
+    });
+    bootHint.clearUiBootHint();
+    assert.equal(bootHint.readUiBootHint(), null);
+  } finally {
+    delete globalThis.window;
+  }
 } finally {
   for (const file of probeFiles) {
     fs.rmSync(file, { force: true });

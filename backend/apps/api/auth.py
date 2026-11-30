@@ -40,6 +40,7 @@ def generate_api_key() -> str:
 # revocations call invalidate_api_key_cache(); out-of-process changes (bootstrap
 # CLI) become visible after at most api_key_cache_ttl_seconds.
 _API_KEY_CACHE: dict[str, tuple[float, dict]] = {}
+_OIDC_TOKEN_CACHE: dict[str, tuple[float, str, dict]] = {}
 _API_KEY_CACHE_MAX = 1024
 _API_KEY_CACHE_LOCK = threading.Lock()
 _API_KEY_SNAPSHOT_FIELDS = (
@@ -50,15 +51,27 @@ _API_KEY_SNAPSHOT_FIELDS = (
 
 
 def invalidate_api_key_cache(user_id: UUID | str | None = None) -> None:
-    """Drop cached snapshots, optionally only the ones belonging to one user."""
+    """Drop cached user snapshots (API-key & OIDC JWT), optionally only for one user."""
     target = str(user_id) if user_id is not None else None
     with _API_KEY_CACHE_LOCK:
         if target is None:
             _API_KEY_CACHE.clear()
+            _OIDC_TOKEN_CACHE.clear()
             return
-        stale = [key for key, (_, snap) in _API_KEY_CACHE.items() if str(snap.get("id")) == target]
-        for key in stale:
-            _API_KEY_CACHE.pop(key, None)
+        for cache in (_API_KEY_CACHE, _OIDC_TOKEN_CACHE):
+            stale = [key for key, item in cache.items() if str(item[-1].get("id")) == target]
+            for key in stale:
+                cache.pop(key, None)
+
+
+def _prune_cache_locked(cache: dict, cutoff: float) -> None:
+    if len(cache) <= _API_KEY_CACHE_MAX:
+        return
+    for old_key, item in list(cache.items()):
+        if item[0] <= cutoff:
+            cache.pop(old_key, None)
+    while len(cache) > _API_KEY_CACHE_MAX:
+        cache.pop(next(iter(cache)))
 
 
 def _api_key_cache_get(key_hash: str) -> User | None:
@@ -79,17 +92,41 @@ def _api_key_cache_put(key_hash: str, user: User) -> None:
     if ttl <= 0:
         return
     snapshot = {field: getattr(user, field, None) for field in _API_KEY_SNAPSHOT_FIELDS}
+    now = time.monotonic()
     with _API_KEY_CACHE_LOCK:
-        _API_KEY_CACHE[key_hash] = (time.monotonic() + ttl, snapshot)
-        # Hard bound: first drop expired entries, then evict the oldest inserted
-        # ones until we are back under the limit. dict preserves insertion order.
-        if len(_API_KEY_CACHE) > _API_KEY_CACHE_MAX:
-            cutoff = time.monotonic()
-            for old_key, (exp, _) in list(_API_KEY_CACHE.items()):
-                if exp <= cutoff:
-                    _API_KEY_CACHE.pop(old_key, None)
-            while len(_API_KEY_CACHE) > _API_KEY_CACHE_MAX:
-                _API_KEY_CACHE.pop(next(iter(_API_KEY_CACHE)))
+        _API_KEY_CACHE[key_hash] = (now + ttl, snapshot)
+        _prune_cache_locked(_API_KEY_CACHE, now)
+
+
+def _oidc_cache_get(token_hash: str) -> tuple[User, str] | None:
+    now = time.monotonic()
+    with _API_KEY_CACHE_LOCK:
+        entry = _OIDC_TOKEN_CACHE.get(token_hash)
+        if entry is None:
+            return None
+        expires_at, auth_type, snapshot = entry
+        if expires_at <= now:
+            _OIDC_TOKEN_CACHE.pop(token_hash, None)
+            return None
+    return User(**snapshot), auth_type
+
+
+def _oidc_cache_put(
+    token_hash: str,
+    user: User,
+    auth_type: str,
+    token_exp: float | int | None = None,
+) -> None:
+    ttl = float(get_settings().api_key_cache_ttl_seconds)
+    if isinstance(token_exp, (int, float)):
+        ttl = min(ttl, max(0.0, float(token_exp) - time.time()))
+    if ttl <= 0:
+        return
+    snapshot = {field: getattr(user, field, None) for field in _API_KEY_SNAPSHOT_FIELDS}
+    now = time.monotonic()
+    with _API_KEY_CACHE_LOCK:
+        _OIDC_TOKEN_CACHE[token_hash] = (now + ttl, auth_type, snapshot)
+        _prune_cache_locked(_OIDC_TOKEN_CACHE, now)
 
 
 def is_jwt_token(raw: str) -> bool:
@@ -112,6 +149,12 @@ async def authenticate_credential(
 
     # 1. Dual-Auth: Google OIDC ID Token (direct) hoặc Auth0 JWT (legacy fallback)
     if is_jwt_token(raw):
+        oidc_hash = hash_api_key(f"{raw}:{id_token or ''}") if _TEST_JWKS_OVERRIDE is None else None
+        if oidc_hash is not None:
+            cached_oidc = _oidc_cache_get(oidc_hash)
+            if cached_oidc is not None:
+                return cached_oidc
+
         if (settings.google_client_id.strip() or _TEST_JWKS_OVERRIDE is not None) and is_google_jwt(raw):
             try:
                 payload = await verify_google_id_token(raw)
@@ -120,6 +163,8 @@ async def authenticate_credential(
                     payload,
                     hint_email=hint_email,
                 )
+                if oidc_hash is not None:
+                    _oidc_cache_put(oidc_hash, user, "google_oidc", payload.get("exp"))
                 return user, "google_oidc"
             except HTTPException:
                 raise
@@ -136,6 +181,8 @@ async def authenticate_credential(
                     id_token=id_token,
                     hint_email=hint_email,
                 )
+                if oidc_hash is not None:
+                    _oidc_cache_put(oidc_hash, user, "auth0_jwt", payload.get("exp"))
                 return user, "auth0_jwt"
             except HTTPException:
                 raise

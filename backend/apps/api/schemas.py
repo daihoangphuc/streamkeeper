@@ -122,6 +122,8 @@ class SessionOut(BaseModel):
 class RecordingOut(BaseModel):
     id: UUID
     session_id: UUID
+    target_id: UUID | None = None
+    session_started_at: UtcDatetime | None = None
     storage_key: str
     title: str | None = None
     thumbnail_key: str | None = None
@@ -145,11 +147,15 @@ class RecordingOut(BaseModel):
         f,
         thumbnail_url: str | None = None,
         title: str | None = None,
+        target_id: UUID | None = None,
+        session_started_at=None,
     ) -> "RecordingOut":
         from packages.core.settings import get_settings
         return cls(
             id=f.id,
             session_id=f.session_id,
+            target_id=target_id,
+            session_started_at=session_started_at,
             storage_key=f.storage_key,
             title=title,
             thumbnail_key=f.thumbnail_key,
@@ -170,7 +176,11 @@ class RecordingOut(BaseModel):
 
     @classmethod
     async def from_model_async(
-        cls, f, title: str | None = None
+        cls,
+        f,
+        title: str | None = None,
+        target_id: UUID | None = None,
+        session_started_at=None,
     ) -> "RecordingOut":
         from packages.storage import get_storage
         thumb_url = None
@@ -179,7 +189,13 @@ class RecordingOut(BaseModel):
                 thumb_url = await get_storage().presign_download(f.thumbnail_key)
             except Exception:
                 pass
-        return cls.from_model(f, thumbnail_url=thumb_url, title=title)
+        return cls.from_model(
+            f,
+            thumbnail_url=thumb_url,
+            title=title,
+            target_id=target_id,
+            session_started_at=session_started_at,
+        )
 
 
 class RecordingDeleteOut(BaseModel):

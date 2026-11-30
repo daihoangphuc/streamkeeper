@@ -20,12 +20,16 @@ log = get_logger("auth0")
 
 # Cache JWKS public keys: domain -> (keys_dict, last_fetched_timestamp)
 _JWKS_CACHE: dict[str, tuple[dict[str, Any], float]] = {}
+_RSA_KEY_CACHE: dict[tuple[str, str], Any] = {}
 _JWKS_TTL_SECONDS = 86400.0  # 24 hours
+_RSA_KEY_CACHE_MAX = 64
 _jwks_lock = asyncio.Lock()
 
 # Test override helper for unit tests (mock jwks)
 _TEST_JWKS_OVERRIDE: dict[str, Any] | None = None
 _channel_creation_in_progress: set[str] = set()
+_channel_creation_cooldown: dict[str, float] = {}
+_CHANNEL_CREATION_COOLDOWN_SECONDS = 3600.0
 _BG_TASKS: set[asyncio.Task[Any]] = set()
 
 
@@ -64,6 +68,8 @@ async def _fetch_jwks_url(cache_key: str, url: str) -> dict[str, Any]:
                     resp.raise_for_status()
                     data = resp.json()
                     _JWKS_CACHE[cache_key] = (data, time.monotonic())
+                    for old_key in [k for k in _RSA_KEY_CACHE if k[0] == cache_key]:
+                        _RSA_KEY_CACHE.pop(old_key, None)
                     return data
                 except (httpx.TransportError, httpx.HTTPStatusError, ValueError) as exc:
                     last_exc = exc
@@ -77,6 +83,23 @@ async def _fetch_jwks_url(cache_key: str, url: str) -> dict[str, Any]:
 
 async def _fetch_jwks(domain: str) -> dict[str, Any]:
     return await _fetch_jwks_url(domain, f"https://{domain}/.well-known/jwks.json")
+
+
+def _get_rsa_public_key(cache_key: str, kid: str, jwk: dict[str, Any], error_prefix: str) -> Any:
+    cache_lookup = (cache_key, kid)
+    if _TEST_JWKS_OVERRIDE is None:
+        cached = _RSA_KEY_CACHE.get(cache_lookup)
+        if cached is not None:
+            return cached
+    try:
+        public_key = jwt.algorithms.RSAAlgorithm.from_jwk(jwk)
+    except Exception as exc:
+        raise HTTPException(status_code=401, detail=f"{error_prefix}: {exc}")
+    if _TEST_JWKS_OVERRIDE is None:
+        if len(_RSA_KEY_CACHE) >= _RSA_KEY_CACHE_MAX:
+            _RSA_KEY_CACHE.clear()
+        _RSA_KEY_CACHE[cache_lookup] = public_key
+    return public_key
 
 
 def is_google_jwt(token: str) -> bool:
@@ -112,10 +135,7 @@ async def verify_google_id_token(token: str) -> dict[str, Any]:
     if not matching_key:
         raise HTTPException(status_code=401, detail="Token signature key not found in Google JWKS")
 
-    try:
-        public_key = jwt.algorithms.RSAAlgorithm.from_jwk(matching_key)
-    except Exception as exc:
-        raise HTTPException(status_code=401, detail=f"Invalid Google public key format: {exc}")
+    public_key = _get_rsa_public_key("google_oidc", kid, matching_key, "Invalid Google public key format")
 
     decode_kwargs: dict[str, Any] = {
         "algorithms": ["RS256"],
@@ -175,10 +195,7 @@ async def _decode_and_verify_rs256(
     if not matching_key:
         raise HTTPException(status_code=401, detail="Token signature key not found in JWKS")
 
-    try:
-        public_key = jwt.algorithms.RSAAlgorithm.from_jwk(matching_key)
-    except Exception as exc:
-        raise HTTPException(status_code=401, detail=f"Invalid public key format: {exc}")
+    public_key = _get_rsa_public_key(domain, kid, matching_key, "Invalid public key format")
 
     expected_issuer = settings.auth0_issuer.strip() or (f"https://{domain}/" if domain else "")
     decode_kwargs: dict[str, Any] = {
@@ -458,9 +475,21 @@ async def get_or_sync_auth0_user(
             await session.commit()
             await session.refresh(user)
 
-    # 4. Auto-create Telegram channel for user in background task (non-blocking)
+    # 4. Auto-create Telegram channel for non-admin user in background task (with cooldown)
+    from apps.api.auth import is_admin_user
+
     user_key = str(user.id)
-    if not user.telegram_chat_id and user.email and user_key not in _channel_creation_in_progress:
+    now_mono = time.monotonic()
+    last_attempt = _channel_creation_cooldown.get(user_key, -_CHANNEL_CREATION_COOLDOWN_SECONDS)
+    if (
+        not user.telegram_chat_id
+        and user.email
+        and not is_admin_user(user)
+        and bool(getattr(settings, "telegram_api_id", None) and getattr(settings, "telegram_api_hash", None))
+        and user_key not in _channel_creation_in_progress
+        and (now_mono - last_attempt >= _CHANNEL_CREATION_COOLDOWN_SECONDS)
+    ):
+        _channel_creation_cooldown[user_key] = now_mono
         _channel_creation_in_progress.add(user_key)
         target_uid = user.id
         target_email = user.email
