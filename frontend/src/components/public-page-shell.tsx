@@ -12,7 +12,7 @@ interface PublicPageShellProps {
   maxWidthClass?: string;
 }
 
-export function PublicPageShell({ children, maxWidthClass = "max-w-6xl" }: PublicPageShellProps) {
+export function PublicPageShell({ children, maxWidthClass = "max-w-7xl" }: PublicPageShellProps) {
   const lang = useLang();
   const vi = lang === "vi";
   const pathname = useRouterState({ select: (s) => s.location.pathname });
@@ -79,15 +79,17 @@ export function PublicPageShell({ children, maxWidthClass = "max-w-6xl" }: Publi
             <ThemeToggle />
             {isAuthenticated ? (
               <Button asChild size="sm" className="ml-1">
-                <Link to="/">{vi ? "Bảng điều khiển" : "Console"}</Link>
+                <Link to="/dashboard">{vi ? "Bảng điều khiển" : "Console"}</Link>
               </Button>
             ) : (
               <>
-                <Button asChild variant="outline" size="sm" className="ml-1 hidden sm:inline-flex">
+                <Button asChild variant="outline" size="sm" className="ml-1 px-2.5 sm:px-3">
                   <Link to="/login">{vi ? "Đăng nhập" : "Sign in"}</Link>
                 </Button>
-                <Button asChild size="sm" className="ml-1 sm:ml-0">
-                  <Link to="/login">{vi ? "Bắt đầu miễn phí" : "Start free"}</Link>
+                <Button asChild size="sm" className="px-2.5 sm:px-3">
+                  <Link to="/login" search={{ mode: "register" } as never}>
+                    {vi ? "Đăng ký" : "Sign up"}
+                  </Link>
                 </Button>
               </>
             )}

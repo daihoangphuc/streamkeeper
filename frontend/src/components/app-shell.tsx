@@ -31,7 +31,7 @@ const NAV_DEFINITIONS: ReadonlyArray<{
   icon: typeof Activity;
   adminOnly: boolean;
 }> = [
-  { to: "/", labelKey: "nav.overview", icon: Activity, adminOnly: false },
+  { to: "/dashboard", labelKey: "nav.overview", icon: Activity, adminOnly: false },
   { to: "/discovery", labelKey: "nav.discovery", icon: Compass, adminOnly: false },
   { to: "/targets", labelKey: "nav.targets", icon: Radio, adminOnly: false },
   { to: "/recordings", labelKey: "nav.recordings", icon: Film, adminOnly: false },
@@ -75,7 +75,7 @@ function SidebarNavList({
     <nav aria-label={tr("shell.navTitle")} className="flex-1 space-y-0.5 overflow-y-auto p-3">
       {items.map(({ to, labelKey, icon: Icon }) => {
         const label = tr(labelKey);
-        const active = to === "/" ? pathname === "/" : pathname.startsWith(to);
+        const active = to === "/dashboard" ? pathname === "/dashboard" : pathname.startsWith(to);
         return (
           <Link
             key={to}

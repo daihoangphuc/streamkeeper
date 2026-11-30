@@ -13,7 +13,7 @@ import {
   startBffGoogleLogin,
   useBffSession,
 } from "@/lib/bff-auth";
-import { useT } from "@/lib/i18n";
+import { useLang, useT } from "@/lib/i18n";
 import { purgeGlobalQueryCache } from "@/lib/queries";
 
 export const Route = createFileRoute("/login")({
@@ -24,7 +24,7 @@ export const Route = createFileRoute("/login")({
 });
 
 function sanitizeRedirect(raw: string | null): string {
-  if (!raw) return "/";
+  if (!raw) return "/dashboard";
   const trimmed = raw.trim();
   if (
     !trimmed.startsWith("/") ||
@@ -33,13 +33,15 @@ function sanitizeRedirect(raw: string | null): string {
     trimmed === "/login" ||
     trimmed.startsWith("/login?")
   ) {
-    return "/";
+    return "/dashboard";
   }
   return trimmed;
 }
 
 function Login() {
   const tr = useT();
+  const lang = useLang();
+  const vi = lang === "vi";
   const navigate = useNavigate();
   const bff = useBffSession();
   const auth0 = useAuth0();
@@ -56,6 +58,7 @@ function Login() {
 
   const searchStr = useRouterState({ select: (s) => s.location.searchStr });
   const params = useMemo(() => new URLSearchParams(searchStr), [searchStr]);
+  const isRegister = params.get("mode") === "register";
   const reason = params?.get("reason");
   const callbackError = params?.get("error");
   const redirect = sanitizeRedirect(params?.get("redirect") ?? null);
@@ -127,8 +130,16 @@ function Login() {
 
         <div className="panel space-y-5 p-6 sm:p-8">
           <div>
-            <h1 className="text-xl font-bold tracking-tight">{tr("page.login.title")}</h1>
-            <p className="mt-1 text-xs text-muted-foreground">{tr("page.login.subtitle")}</p>
+            <h1 className="text-xl font-bold tracking-tight">
+              {isRegister ? (vi ? "Tạo tài khoản" : "Create account") : tr("page.login.title")}
+            </h1>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {isRegister
+                ? vi
+                  ? "Đăng nhập bằng Google để khởi tạo tài khoản StreamKeeper miễn phí ngay lập tức."
+                  : "Sign in with Google to create your free StreamKeeper account instantly."
+                : tr("page.login.subtitle")}
+            </p>
           </div>
 
           {reason === "unauthorized" ? (

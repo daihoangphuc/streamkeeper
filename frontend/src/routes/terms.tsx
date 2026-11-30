@@ -122,7 +122,7 @@ function TermsOfService() {
   ];
 
   return (
-    <PublicPageShell maxWidthClass="max-w-5xl">
+    <PublicPageShell>
       <div className="space-y-8">
         {/* Hero */}
         <section className="panel p-6 sm:p-8">
@@ -187,7 +187,7 @@ function TermsOfService() {
         </nav>
 
         {/* Main 2-column content */}
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[230px_minmax(0,1fr)] lg:items-start lg:gap-8">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[260px_minmax(0,1fr)] lg:items-start lg:gap-8">
           {/* Desktop sticky TOC */}
           <aside className="hidden lg:sticky lg:top-24 lg:block">
             <div className="panel p-4">

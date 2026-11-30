@@ -4,11 +4,13 @@ import { Check, Cloud, Film, Lock, Smartphone } from "lucide-react";
 import { PublicPageShell } from "@/components/public-page-shell";
 import { Button } from "@/components/ui/button";
 import { useLang } from "@/lib/i18n";
+import { usePublicAuthState } from "@/lib/use-public-auth";
 import { cn } from "@/lib/utils";
 
 export function LandingPage() {
   const lang = useLang();
   const vi = lang === "vi";
+  const isAuthenticated = usePublicAuthState();
 
   const captureRows = [
     {
@@ -142,7 +144,7 @@ export function LandingPage() {
   ] as const;
 
   return (
-    <PublicPageShell maxWidthClass="max-w-6xl">
+    <PublicPageShell>
       <div className="space-y-16 sm:space-y-20">
         {/* Hero */}
         <section className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] lg:items-center lg:gap-12">
@@ -164,9 +166,17 @@ export function LandingPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
-              <Button asChild size="lg">
-                <Link to="/login">{vi ? "Bắt đầu miễn phí" : "Start for free"}</Link>
-              </Button>
+              {isAuthenticated ? (
+                <Button asChild size="lg">
+                  <Link to="/dashboard">{vi ? "Vào bảng điều khiển" : "Open console"}</Link>
+                </Button>
+              ) : (
+                <Button asChild size="lg">
+                  <Link to="/login" search={{ mode: "register" } as never}>
+                    {vi ? "Đăng ký miễn phí" : "Sign up free"}
+                  </Link>
+                </Button>
+              )}
               <Button asChild variant="outline" size="lg">
                 <Link to="/pricing">{vi ? "Xem bảng giá" : "View pricing"}</Link>
               </Button>
@@ -382,15 +392,19 @@ export function LandingPage() {
                     variant={plan.highlight ? "default" : "outline"}
                     className="w-full"
                   >
-                    <Link to={plan.id === "free" ? "/login" : "/pricing"}>
-                      {plan.id === "free"
-                        ? vi
-                          ? "Bắt đầu miễn phí"
-                          : "Start free"
-                        : vi
-                          ? `Chọn gói ${plan.name}`
-                          : `Choose ${plan.name}`}
-                    </Link>
+                    {plan.id === "free" ? (
+                      isAuthenticated ? (
+                        <Link to="/dashboard">{vi ? "Vào bảng điều khiển" : "Open console"}</Link>
+                      ) : (
+                        <Link to="/login" search={{ mode: "register" } as never}>
+                          {vi ? "Đăng ký miễn phí" : "Sign up free"}
+                        </Link>
+                      )
+                    ) : (
+                      <Link to="/pricing">
+                        {vi ? `Chọn gói ${plan.name}` : `Choose ${plan.name}`}
+                      </Link>
+                    )}
                   </Button>
                 </div>
               </div>

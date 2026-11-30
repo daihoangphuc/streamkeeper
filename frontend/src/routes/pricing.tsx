@@ -17,7 +17,6 @@ import {
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
-import { Topbar } from "@/components/app-shell";
 import { PublicPageShell } from "@/components/public-page-shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -892,21 +891,5 @@ function PricingPage() {
     </>
   );
 
-  if (isAuthenticated) {
-    return (
-      <>
-        <Topbar
-          title={vi ? "Bảng giá" : "Pricing"}
-          subtitle={
-            vi
-              ? "So sánh gói dịch vụ, hạn mức kênh và nâng cấp tài khoản"
-              : "Compare plans, channel quotas, and upgrade your account"
-          }
-        />
-        <div className="mx-auto w-full max-w-6xl space-y-10 p-4 sm:p-8">{content}</div>
-      </>
-    );
-  }
-
-  return <PublicPageShell maxWidthClass="max-w-6xl">{content}</PublicPageShell>;
+  return <PublicPageShell>{content}</PublicPageShell>;
 }

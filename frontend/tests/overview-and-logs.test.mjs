@@ -54,7 +54,7 @@ try {
 // 2) Overview must use /api/v1/overview/storage for BOTH the storage KPI and
 //    the chart. No client-side paginated loader / 1600-row cap may remain.
 // ---------------------------------------------------------------------------
-const indexSrc = fs.readFileSync(path.resolve(root, "src/routes/index.tsx"), "utf8");
+const indexSrc = fs.readFileSync(path.resolve(root, "src/routes/dashboard.tsx"), "utf8");
 assert.doesNotMatch(indexSrc, /loadTrendRecordings/, "no client-side trend loader");
 assert.doesNotMatch(indexSrc, /TREND_MAX_PAGES|TREND_PAGE_SIZE/, "no silent row cap");
 assert.match(

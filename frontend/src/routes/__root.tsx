@@ -28,7 +28,7 @@ function NotFoundComponent() {
         <h1 className="text-7xl font-black tracking-tighter">{tr("notFound.title")}</h1>
         <p className="mt-2 text-sm text-muted-foreground">{tr("notFound.description")}</p>
         <Button asChild className="mt-6">
-          <Link to="/">{tr("notFound.action")}</Link>
+          <Link to="/dashboard">{tr("notFound.action")}</Link>
         </Button>
       </div>
     </div>
@@ -56,7 +56,7 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
             {tr("errorBoundary.retry")}
           </Button>
           <Button asChild variant="outline">
-            <Link to="/">{tr("errorBoundary.overview")}</Link>
+            <Link to="/dashboard">{tr("errorBoundary.overview")}</Link>
           </Button>
         </div>
       </div>
@@ -90,9 +90,12 @@ function RootContent() {
   const { getAccessTokenSilently, getIdTokenClaims, user: auth0User } = auth0;
 
   const [tokenHydrated, setTokenHydrated] = useState(!auth0Configured || hasAnyAuthCredential());
-  const isStandalonePublicRoute =
-    pathname === "/login" || pathname === "/privacy" || pathname === "/terms";
-  const isHybridRoute = pathname === "/" || pathname === "/pricing";
+  const isPublicRoute =
+    pathname === "/" ||
+    pathname === "/login" ||
+    pathname === "/pricing" ||
+    pathname === "/privacy" ||
+    pathname === "/terms";
   // Single-user API key counts as a valid session even when OAuth is dormant.
   const hasAuth = bff.enabled ? bff.authenticated : isAuth0Authenticated || hasAnyAuthCredential();
 
@@ -151,7 +154,7 @@ function RootContent() {
   ]);
 
   useEffect(() => {
-    if (!bff.checked || isStandalonePublicRoute || isHybridRoute || isAuth0Loading) return;
+    if (!bff.checked || isPublicRoute || isAuth0Loading) return;
     if (!hasAuth) {
       void navigate({
         to: "/login",
@@ -159,29 +162,17 @@ function RootContent() {
         search: { redirect: pathname } as never,
       });
     }
-  }, [
-    bff.checked,
-    hasAuth,
-    isStandalonePublicRoute,
-    isHybridRoute,
-    isAuth0Loading,
-    pathname,
-    navigate,
-  ]);
+  }, [bff.checked, hasAuth, isPublicRoute, isAuth0Loading, pathname, navigate]);
 
   return (
     <QueryClientProvider client={queryClient}>
       <RouteProgressBar />
-      {isStandalonePublicRoute ? (
+      {isPublicRoute ? (
         <Outlet />
       ) : !bff.checked || isAuth0Loading || (isAuth0Authenticated && !tokenHydrated) ? (
         <AppShellSkeleton label={!bff.checked ? tr("auth.checking") : tr("auth.authorizing")} />
       ) : !hasAuth ? (
-        isHybridRoute ? (
-          <Outlet />
-        ) : (
-          <AppShellSkeleton label={tr("auth.checking")} />
-        )
+        <AppShellSkeleton label={tr("auth.checking")} />
       ) : (
         <div className="app-frame flex w-full overflow-hidden">
           <a
