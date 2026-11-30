@@ -1,0 +1,403 @@
+import { Link } from "@tanstack/react-router";
+import { Check, Cloud, Film, Lock, Smartphone } from "lucide-react";
+
+import { PublicPageShell } from "@/components/public-page-shell";
+import { Button } from "@/components/ui/button";
+import { useLang } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+
+export function LandingPage() {
+  const lang = useLang();
+  const vi = lang === "vi";
+
+  const captureRows = [
+    {
+      handle: "@creator.live",
+      badge: "REC",
+      badgeClass: "bg-record/15 text-record",
+      metric: "01:42:18",
+      platform: "TikTok Live",
+    },
+    {
+      handle: "@studio.review",
+      badge: "HLS",
+      badgeClass: "bg-signal/15 text-signal",
+      metric: "1080p60",
+      platform: "TikTok Live",
+    },
+    {
+      handle: "@gaming.daily",
+      badge: "MP4",
+      badgeClass: "bg-success/15 text-success",
+      metric: "2.4 GB",
+      platform: "TikTok Live",
+    },
+  ] as const;
+
+  const steps = vi
+    ? [
+        {
+          num: "01",
+          title: "Thêm kênh theo dõi",
+          desc: "Nhập @username hoặc tìm nhanh trong mục Khám phá để hệ thống đưa kênh vào danh sách giám sát.",
+        },
+        {
+          num: "02",
+          title: "Tự động phát hiện và ghi hình",
+          desc: "Cụm Edge Worker theo dõi tín hiệu 24/7 và bắt luồng chất lượng gốc ngay khi kênh bắt đầu phát sóng.",
+        },
+        {
+          num: "03",
+          title: "Xem lại trực tuyến và tải MP4",
+          desc: "Phát lại video HLS mượt mà qua CDN trên mọi thiết bị, hoặc xuất file MP4 một chạm ở gói Pro.",
+        },
+      ]
+    : [
+        {
+          num: "01",
+          title: "Add channels to monitor",
+          desc: "Enter a handle or pick creators from Discovery to enqueue continuous live checks.",
+        },
+        {
+          num: "02",
+          title: "Detect and record automatically",
+          desc: "Distributed Edge Workers watch broadcast status 24/7 and capture the source stream on start.",
+        },
+        {
+          num: "03",
+          title: "Watch online or download MP4",
+          desc: "Stream smooth HLS playback via CDN on desktop or mobile, and export MP4 with one click on Pro.",
+        },
+      ];
+
+  const capabilities = [
+    {
+      icon: Film,
+      title: vi ? "Ghi hình chất lượng gốc 1080p60" : "Source-quality 1080p60 capture",
+      desc: vi
+        ? "Ưu tiên luồng có độ phân giải và bitrate cao nhất từ nền tảng phát sóng, giữ nguyên chất lượng âm thanh và hình ảnh."
+        : "Selects the highest available source rendition without unnecessary transcoding loss.",
+    },
+    {
+      icon: Cloud,
+      title: vi
+        ? "Lưu trữ đám mây tự động, không cần tự cấu hình"
+        : "Automatic server-side cloud storage",
+      desc: vi
+        ? "Mọi bản ghi được lưu và lập chỉ mục tự động ở phía máy chủ. Không cần tự cài VPS, bot hay tạo kênh lưu trữ thủ công."
+        : "Recordings are uploaded and indexed automatically with zero server or storage setup required.",
+    },
+    {
+      icon: Lock,
+      title: vi
+        ? "Cách ly tài khoản & bảo mật tại biên mạng"
+        : "Per-account isolation and edge security",
+      desc: vi
+        ? "Danh sách kênh và kho bản ghi tách biệt theo từng tài khoản; phiên Google được mã hoá HttpOnly tại Cloudflare Edge."
+        : "Channels and recordings are isolated per user, backed by encrypted HttpOnly sessions at the edge.",
+    },
+    {
+      icon: Smartphone,
+      title: vi ? "Đồng bộ hoàn hảo trên máy tính và điện thoại" : "Built for desktop and mobile",
+      desc: vi
+        ? "Bảng điều khiển và trình phát HLS thích ứng linh hoạt với mọi kích thước màn hình, hỗ trợ cả giao diện tối và sáng."
+        : "Both console controls and the HLS video player adapt cleanly across mobile and desktop screens.",
+    },
+  ];
+
+  const planPreviews = [
+    {
+      id: "free",
+      name: "Free",
+      price: "0đ",
+      period: vi ? "Mãi mãi" : "Forever",
+      highlight: false,
+      summary: vi ? "2 kênh theo dõi tự động" : "Up to 2 monitored channels",
+      bullets: vi
+        ? ["Ghi hình 24/7 chất lượng gốc", "Xem lại HLS trực tuyến qua CDN"]
+        : ["24/7 source capture", "Online HLS playback via CDN"],
+    },
+    {
+      id: "pro",
+      name: "Pro",
+      price: "79.000đ",
+      period: vi ? "/ tháng" : "/ month",
+      highlight: true,
+      summary: vi ? "10 kênh + Xuất MP4 không giới hạn" : "10 channels + Unlimited MP4 export",
+      bullets: vi
+        ? ["Tải file MP4 tốc độ cao", "Ưu tiên cụm Edge Worker 1080p60"]
+        : ["Unlimited MP4 remux download", "Priority 1080p60 Edge Worker slots"],
+    },
+    {
+      id: "unlimited",
+      name: "Unlimited",
+      price: "249.000đ",
+      period: vi ? "/ tháng" : "/ month",
+      highlight: false,
+      summary: vi ? "Không giới hạn số kênh" : "Unlimited channels",
+      bullets: vi
+        ? ["Dành cho Agency và Team biên tập", "Toàn bộ quyền lợi gói Pro + hỗ trợ ưu tiên"]
+        : ["Built for Agencies and editors", "Full Pro suite with priority support"],
+    },
+  ] as const;
+
+  return (
+    <PublicPageShell maxWidthClass="max-w-6xl">
+      <div className="space-y-16 sm:space-y-20">
+        {/* Hero */}
+        <section className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] lg:items-center lg:gap-12">
+          <div className="space-y-6">
+            <div className="space-y-3">
+              <p className="text-xs font-medium text-primary">
+                {vi ? "Ghi hình livestream tự động" : "Automated broadcast archiving"}
+              </p>
+              <h1 className="text-3xl font-bold leading-[1.1] tracking-tight text-foreground sm:text-4xl lg:text-5xl">
+                {vi
+                  ? "Tự động ghi hình mọi buổi livestream, không bỏ lỡ khung hình nào."
+                  : "Record every livestream automatically, without missing a frame."}
+              </h1>
+              <p className="max-w-[58ch] text-sm leading-relaxed text-muted-foreground sm:text-base">
+                {vi
+                  ? "Theo dõi kênh TikTok Live 24/7, tự động bắt luồng chất lượng gốc khi lên sóng, xem lại ngay trên trình duyệt bằng HLS và tải về MP4 khi cần — không cần tự cài đặt máy chủ."
+                  : "Monitor TikTok Live channels 24/7, capture source streams as soon as creators go live, watch immediately with HLS playback, and export MP4 files without running your own servers."}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <Button asChild size="lg">
+                <Link to="/login">{vi ? "Bắt đầu miễn phí" : "Start for free"}</Link>
+              </Button>
+              <Button asChild variant="outline" size="lg">
+                <Link to="/pricing">{vi ? "Xem bảng giá" : "View pricing"}</Link>
+              </Button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-4 border-t border-border pt-5">
+              <div>
+                <div className="font-display text-lg font-bold tracking-tight tabular-nums sm:text-xl">
+                  1080p60
+                </div>
+                <div className="mt-0.5 text-xs text-muted-foreground">
+                  {vi ? "Chất lượng gốc Source" : "Original Source quality"}
+                </div>
+              </div>
+              <div>
+                <div className="font-display text-lg font-bold tracking-tight sm:text-xl">
+                  HLS & MP4
+                </div>
+                <div className="mt-0.5 text-xs text-muted-foreground">
+                  {vi ? "Xem trực tuyến và tải về" : "Stream live or download"}
+                </div>
+              </div>
+              <div>
+                <div className="font-display text-lg font-bold tracking-tight tabular-nums sm:text-xl">
+                  24/7
+                </div>
+                <div className="mt-0.5 text-xs text-muted-foreground">
+                  {vi ? "Tự động phát hiện lên sóng" : "Always-on live detection"}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Broadcast Signal Desk Preview */}
+          <div
+            aria-label={vi ? "Mô phỏng bảng điều khiển Signal Desk" : "Signal Desk console preview"}
+            className="panel overflow-hidden"
+          >
+            <div className="flex items-center justify-between border-b border-border bg-surface-2/70 px-4 py-2.5">
+              <div className="flex items-center gap-2">
+                <span className="h-2 w-2 rounded-full bg-live" aria-hidden="true" />
+                <span className="text-xs font-semibold text-foreground">Signal Desk</span>
+              </div>
+              <span className="font-mono text-xs text-success">Edge Worker Online</span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5 border-b border-border p-4">
+              <div className="rounded-md border border-border border-t-2 border-t-live bg-background/60 p-3">
+                <div className="text-[11px] text-muted-foreground">
+                  {vi ? "Live bây giờ" : "Live now"}
+                </div>
+                <div className="mt-1 font-display text-2xl font-bold leading-none tabular-nums">
+                  2
+                </div>
+              </div>
+              <div className="rounded-md border border-border border-t-2 border-t-primary bg-background/60 p-3">
+                <div className="text-[11px] text-muted-foreground">
+                  {vi ? "Đang ghi" : "Recording"}
+                </div>
+                <div className="mt-1 font-display text-2xl font-bold leading-none tabular-nums">
+                  2
+                </div>
+              </div>
+              <div className="rounded-md border border-border border-t-2 border-t-signal bg-background/60 p-3">
+                <div className="text-[11px] text-muted-foreground">
+                  {vi ? "Chất lượng" : "Quality"}
+                </div>
+                <div className="mt-1 font-display text-xl font-bold leading-none">Source</div>
+              </div>
+            </div>
+
+            <div className="divide-y divide-border px-4">
+              {captureRows.map((row) => (
+                <div
+                  key={row.handle}
+                  className="flex items-center justify-between gap-3 py-3 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate font-mono font-medium text-foreground">
+                      {row.handle}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-muted-foreground">{row.platform}</div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-3">
+                    <span
+                      className={cn(
+                        "rounded px-2 py-0.5 font-mono text-[11px] font-semibold",
+                        row.badgeClass,
+                      )}
+                    >
+                      {row.badge}
+                    </span>
+                    <span className="w-16 text-right font-mono tabular-nums text-muted-foreground">
+                      {row.metric}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* 3-Step Workflow */}
+        <section className="space-y-5">
+          <div className="space-y-1">
+            <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
+              {vi ? "Cách hoạt động" : "How it works"}
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              {vi
+                ? "Thiết lập một lần, toàn bộ quá trình giám sát và lưu trữ chạy hoàn toàn tự động."
+                : "Set it up once and let automated monitoring and archiving handle every broadcast."}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            {steps.map((step) => (
+              <div key={step.num} className="panel space-y-2.5 p-5">
+                <div className="font-mono text-xs font-semibold text-primary">{step.num}</div>
+                <h3 className="text-base font-bold tracking-tight text-foreground">{step.title}</h3>
+                <p className="text-sm leading-relaxed text-muted-foreground">{step.desc}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Core Capabilities */}
+        <section className="space-y-5">
+          <div className="space-y-1">
+            <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
+              {vi ? "Hạ tầng sẵn sàng cho lưu trữ liên tục" : "Built for continuous capture"}
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              {vi
+                ? "Từ cụm Edge Worker bắt luồng tới phát lại HLS, mọi khâu đều được tối ưu độ trễ và độ ổn định."
+                : "Every stage from Edge Worker capture to HLS streaming is tuned for reliability."}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {capabilities.map((cap) => {
+              const Icon = cap.icon;
+              return (
+                <div key={cap.title} className="panel flex items-start gap-4 p-5">
+                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-primary/10 text-primary">
+                    <Icon className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <div className="space-y-1.5">
+                    <h3 className="text-sm font-bold text-foreground sm:text-base">{cap.title}</h3>
+                    <p className="text-sm leading-relaxed text-muted-foreground">{cap.desc}</p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Pricing Preview + Bottom CTA */}
+        <section className="space-y-5">
+          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+            <div className="space-y-1">
+              <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
+                {vi ? "Lựa chọn gói phù hợp nhu cầu" : "Choose the plan that fits your volume"}
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                {vi
+                  ? "Khởi đầu miễn phí với 2 kênh, nâng cấp bất cứ lúc nào khi cần thêm hạn mức và xuất MP4."
+                  : "Start with 2 free channels and upgrade anytime for higher quotas and MP4 downloads."}
+              </p>
+            </div>
+            <Button asChild variant="outline" size="sm">
+              <Link to="/pricing">{vi ? "So sánh chi tiết bảng giá" : "Compare all features"}</Link>
+            </Button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            {planPreviews.map((plan) => (
+              <div
+                key={plan.id}
+                className={cn(
+                  "panel flex flex-col justify-between p-5",
+                  plan.highlight && "border-t-2 border-t-primary",
+                )}
+              >
+                <div className="space-y-3">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <h3 className="text-base font-bold">{plan.name}</h3>
+                    <span className="font-mono text-xs text-muted-foreground">{plan.summary}</span>
+                  </div>
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="font-display text-2xl font-bold tabular-nums">
+                      {plan.price}
+                    </span>
+                    <span className="text-xs text-muted-foreground">{plan.period}</span>
+                  </div>
+                  <ul className="space-y-2 border-t border-border pt-3 text-xs text-muted-foreground">
+                    {plan.bullets.map((b) => (
+                      <li key={b} className="flex items-start gap-2">
+                        <Check
+                          className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary"
+                          aria-hidden="true"
+                        />
+                        <span>{b}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="mt-5">
+                  <Button
+                    asChild
+                    size="sm"
+                    variant={plan.highlight ? "default" : "outline"}
+                    className="w-full"
+                  >
+                    <Link to={plan.id === "free" ? "/login" : "/pricing"}>
+                      {plan.id === "free"
+                        ? vi
+                          ? "Bắt đầu miễn phí"
+                          : "Start free"
+                        : vi
+                          ? `Chọn gói ${plan.name}`
+                          : `Choose ${plan.name}`}
+                    </Link>
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
+    </PublicPageShell>
+  );
+}

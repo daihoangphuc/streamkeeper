@@ -1,8 +1,8 @@
 import { createFileRoute, Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { KeyRound, Loader2, ShieldCheck, Signal } from "lucide-react";
+import { KeyRound, Loader2, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ThemeToggle } from "@/components/user-menu";
+import { LangToggle, ThemeToggle } from "@/components/user-menu";
 import { isApiBaseUrlConfigured } from "@/lib/api-client";
 import { useAuth0 } from "@/lib/auth0";
 import { hasAnyAuthCredential, setApiKeyCredential } from "@/lib/auth-token";
@@ -103,20 +103,26 @@ function Login() {
 
   return (
     <div className="grid-lines relative min-app-frame flex w-full items-center justify-center overflow-y-auto bg-background px-4 py-10">
-      <div className="absolute right-4 top-4">
+      <div className="absolute right-4 top-4 flex items-center gap-2">
+        <LangToggle />
         <ThemeToggle />
       </div>
 
       <div className="w-full max-w-md">
-        <div className="mb-6 flex items-center gap-3">
-          <div className="relative grid h-10 w-10 place-items-center rounded-md bg-live text-live-foreground">
-            <Signal className="h-5 w-5" />
-            <span className="pulse-live absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-live" />
-          </div>
-          <div className="leading-tight">
-            <div className="text-base font-bold tracking-tight">StreamKeeper</div>
-            <div className="data-label">broadcast console</div>
-          </div>
+        <div className="mb-6 flex items-center justify-between">
+          <Link
+            to="/"
+            aria-label="StreamKeeper"
+            className="inline-flex items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <img
+              src="/logo.svg"
+              alt="StreamKeeper"
+              width={160}
+              height={40}
+              className="h-10 w-auto"
+            />
+          </Link>
         </div>
 
         <div className="panel space-y-5 p-6 sm:p-8">
@@ -283,17 +289,18 @@ function Login() {
           ) : null}
         </div>
 
-        <div className="mt-4 flex items-center justify-center gap-3 font-mono text-[10px] text-muted-foreground">
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-4 text-xs text-muted-foreground">
+          <Link to="/" className="hover:text-foreground hover:underline">
+            Trang chủ
+          </Link>
           <Link to="/pricing" className="hover:text-foreground hover:underline">
             Bảng giá
           </Link>
-          <span>·</span>
           <Link to="/privacy" className="hover:text-foreground hover:underline">
-            Privacy Policy
+            Bảo mật
           </Link>
-          <span>·</span>
           <Link to="/terms" className="hover:text-foreground hover:underline">
-            Terms of Service
+            Điều khoản
           </Link>
         </div>
       </div>

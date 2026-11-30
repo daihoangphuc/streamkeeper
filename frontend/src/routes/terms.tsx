@@ -1,14 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import {
-  AlertTriangle,
-  ArrowRight,
-  CreditCard,
-  FileText,
-  Scale,
-  Server,
-  ShieldAlert,
-  UserCheck,
-} from "lucide-react";
+import { AlertTriangle, CreditCard, Scale, Server, ShieldAlert, UserCheck } from "lucide-react";
 
 import { PublicPageShell } from "@/components/public-page-shell";
 import { Button } from "@/components/ui/button";
@@ -132,43 +123,42 @@ function TermsOfService() {
 
   return (
     <PublicPageShell maxWidthClass="max-w-5xl">
-      <div className="space-y-10">
+      <div className="space-y-8">
         {/* Hero */}
-        <section className="rounded-2xl border border-border bg-surface p-6 shadow-xs sm:p-8">
+        <section className="panel p-6 sm:p-8">
           <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
-            <div className="space-y-3">
-              <div className="inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/8 px-3 py-1 text-xs font-medium text-primary">
-                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{vi ? "Quy định sử dụng công bằng" : "Service Terms & Fair Use"}</span>
-              </div>
-              <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl lg:text-4xl">
+            <div className="space-y-2.5">
+              <p className="text-xs font-medium text-primary">
+                {vi ? "Quy định sử dụng công bằng" : "Service terms and fair use"}
+              </p>
+              <h1 className="text-2xl font-bold tracking-tight sm:text-3xl lg:text-4xl">
                 {vi ? "Điều khoản Dịch vụ" : "Terms of Service"}
               </h1>
-              <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-base">
+              <p className="max-w-[65ch] text-sm leading-relaxed text-muted-foreground sm:text-base">
                 {vi
                   ? "Các nguyên tắc rõ ràng về phạm vi dịch vụ, trách nhiệm bản quyền và quyền lợi theo từng gói sử dụng tại StreamKeeper."
                   : "Clear terms covering service scope, copyright responsibility, and plan entitlements on StreamKeeper."}
               </p>
             </div>
-            <div className="shrink-0 rounded-xl border border-border/80 bg-surface-2/60 px-4 py-2.5 text-xs text-muted-foreground">
+            <div className="shrink-0 rounded-md border border-border bg-surface-2/60 px-3.5 py-2 text-xs text-muted-foreground">
               <div className="font-semibold text-foreground">
-                {vi ? "Hiệu lực từ" : "Effective"}
+                {vi ? "Phiên bản hiệu lực" : "Effective version"}
               </div>
-              <div className="mt-0.5 tabular-nums">2026 · v2.0</div>
+              <div className="mt-0.5 font-mono tabular-nums">v2.0 (2026)</div>
             </div>
           </div>
 
-          {/* 3 highlight cards */}
+          {/* 3 highlight blocks */}
           <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
             {highlights.map((item) => {
               const Icon = item.icon;
               return (
                 <div
                   key={item.title}
-                  className="rounded-xl border border-border/80 bg-background/70 p-4"
+                  className="rounded-md border border-border bg-background/60 p-4"
                 >
                   <div className="flex items-center gap-2.5">
-                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-primary/10 text-primary">
                       <Icon className="h-4 w-4" aria-hidden="true" />
                     </span>
                     <h2 className="text-sm font-semibold text-foreground">{item.title}</h2>
@@ -189,7 +179,7 @@ function TermsOfService() {
             <a
               key={sec.id}
               href={`#${sec.id}`}
-              className="shrink-0 rounded-full border border-border bg-surface px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+              className="shrink-0 rounded-md border border-border bg-surface px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
             >
               {sec.title}
             </a>
@@ -197,10 +187,10 @@ function TermsOfService() {
         </nav>
 
         {/* Main 2-column content */}
-        <div className="grid grid-cols-1 gap-8 lg:grid-cols-[230px_minmax(0,1fr)] lg:items-start">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[230px_minmax(0,1fr)] lg:items-start lg:gap-8">
           {/* Desktop sticky TOC */}
-          <aside className="hidden lg:sticky lg:top-20 lg:block">
-            <div className="rounded-2xl border border-border bg-surface p-4">
+          <aside className="hidden lg:sticky lg:top-24 lg:block">
+            <div className="panel p-4">
               <div className="data-label mb-3 text-muted-foreground">
                 {vi ? "Mục lục" : "Contents"}
               </div>
@@ -209,7 +199,7 @@ function TermsOfService() {
                   <a
                     key={sec.id}
                     href={`#${sec.id}`}
-                    className="block rounded-lg px-2.5 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
+                    className="block rounded-md px-2.5 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
                   >
                     {sec.title}
                   </a>
@@ -223,20 +213,16 @@ function TermsOfService() {
             {sections.map((sec) => {
               const Icon = sec.icon;
               return (
-                <section
-                  key={sec.id}
-                  id={sec.id}
-                  className="scroll-mt-24 rounded-2xl border border-border bg-surface p-5 shadow-xs sm:p-6"
-                >
-                  <div className="flex items-center gap-3 border-b border-border/70 pb-3.5">
-                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                <section key={sec.id} id={sec.id} className="panel scroll-mt-24 p-5 sm:p-6">
+                  <div className="flex items-center gap-3 border-b border-border pb-3.5">
+                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-primary/10 text-primary">
                       <Icon className="h-4 w-4" aria-hidden="true" />
                     </span>
                     <h2 className="text-base font-bold tracking-tight text-foreground sm:text-lg">
                       {sec.title}
                     </h2>
                   </div>
-                  <div className="mt-4 space-y-3 text-sm leading-relaxed text-muted-foreground">
+                  <div className="mt-4 max-w-[75ch] space-y-3 text-sm leading-relaxed text-muted-foreground">
                     {sec.body.map((paragraph) => (
                       <p key={paragraph}>{paragraph}</p>
                     ))}
@@ -246,10 +232,10 @@ function TermsOfService() {
             })}
 
             {/* Related navigation callout */}
-            <div className="flex flex-col items-start justify-between gap-4 rounded-2xl border border-border bg-surface-2/50 p-5 sm:flex-row sm:items-center sm:p-6">
+            <div className="panel flex flex-col items-start justify-between gap-4 bg-surface-2/50 p-5 sm:flex-row sm:items-center sm:p-6">
               <div>
                 <h3 className="text-sm font-semibold text-foreground">
-                  {vi ? "Quan tâm đến quyền riêng tư hoặc nâng cấp gói?" : "Privacy & Plans"}
+                  {vi ? "Quan tâm đến quyền riêng tư hoặc nâng cấp gói?" : "Privacy and plans"}
                 </h3>
                 <p className="mt-1 text-xs text-muted-foreground">
                   {vi
@@ -262,10 +248,7 @@ function TermsOfService() {
                   <Link to="/privacy">{vi ? "Chính sách bảo mật" : "Privacy Policy"}</Link>
                 </Button>
                 <Button asChild size="sm">
-                  <Link to="/pricing">
-                    <span>{vi ? "Xem bảng giá" : "View Pricing"}</span>
-                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                  </Link>
+                  <Link to="/pricing">{vi ? "Xem bảng giá" : "View pricing"}</Link>
                 </Button>
               </div>
             </div>

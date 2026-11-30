@@ -90,11 +90,9 @@ function RootContent() {
   const { getAccessTokenSilently, getIdTokenClaims, user: auth0User } = auth0;
 
   const [tokenHydrated, setTokenHydrated] = useState(!auth0Configured || hasAnyAuthCredential());
-  const isPublicRoute =
-    pathname === "/login" ||
-    pathname === "/privacy" ||
-    pathname === "/terms" ||
-    pathname === "/pricing";
+  const isStandalonePublicRoute =
+    pathname === "/login" || pathname === "/privacy" || pathname === "/terms";
+  const isHybridRoute = pathname === "/" || pathname === "/pricing";
   // Single-user API key counts as a valid session even when OAuth is dormant.
   const hasAuth = bff.enabled ? bff.authenticated : isAuth0Authenticated || hasAnyAuthCredential();
 
@@ -153,7 +151,7 @@ function RootContent() {
   ]);
 
   useEffect(() => {
-    if (!bff.checked || isPublicRoute || isAuth0Loading) return;
+    if (!bff.checked || isStandalonePublicRoute || isHybridRoute || isAuth0Loading) return;
     if (!hasAuth) {
       void navigate({
         to: "/login",
@@ -161,17 +159,29 @@ function RootContent() {
         search: { redirect: pathname } as never,
       });
     }
-  }, [bff.checked, hasAuth, isPublicRoute, isAuth0Loading, pathname, navigate]);
+  }, [
+    bff.checked,
+    hasAuth,
+    isStandalonePublicRoute,
+    isHybridRoute,
+    isAuth0Loading,
+    pathname,
+    navigate,
+  ]);
 
   return (
     <QueryClientProvider client={queryClient}>
       <RouteProgressBar />
-      {isPublicRoute ? (
+      {isStandalonePublicRoute ? (
         <Outlet />
       ) : !bff.checked || isAuth0Loading || (isAuth0Authenticated && !tokenHydrated) ? (
         <AppShellSkeleton label={!bff.checked ? tr("auth.checking") : tr("auth.authorizing")} />
       ) : !hasAuth ? (
-        <AppShellSkeleton label={tr("auth.checking")} />
+        isHybridRoute ? (
+          <Outlet />
+        ) : (
+          <AppShellSkeleton label={tr("auth.checking")} />
+        )
       ) : (
         <div className="app-frame flex w-full overflow-hidden">
           <a

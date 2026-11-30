@@ -9,16 +9,16 @@ import {
   Crown,
   Loader2,
   QrCode,
+  Radio,
   ShieldCheck,
-  Sparkles,
   X,
   Zap,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
+import { Topbar } from "@/components/app-shell";
 import { PublicPageShell } from "@/components/public-page-shell";
-import { usePublicAuthState } from "@/lib/use-public-auth";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -40,6 +40,7 @@ import {
   type PaymentOrderDto,
 } from "@/lib/repositories/billing";
 import { useCurrentUser } from "@/lib/use-current-user";
+import { usePublicAuthState } from "@/lib/use-public-auth";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/pricing")({
@@ -224,7 +225,7 @@ function PricingPage() {
             "Tối đa 2 kênh theo dõi tự động",
             "Ghi hình 24/7 chất lượng gốc (Source)",
             "Xem lại trực tuyến mượt mà (HLS + CDN)",
-            "Lưu trữ tự động — không cần tự cấu hình",
+            "Lưu trữ tự động, không cần tự cấu hình",
             "Đăng nhập nhanh bằng Google",
           ]
         : [
@@ -241,23 +242,23 @@ function PricingPage() {
       tagline: vi
         ? "Dành cho Creator, Reviewer và Editor cần tải MP4 nhanh."
         : "Built for Creators, Reviewers, and Editors who need MP4 exports.",
-      badge: vi ? "Phổ biến nhất" : "Most Popular",
+      badge: vi ? "Phổ biến nhất" : "Most popular",
       highlight: true,
-      icon: Sparkles,
+      icon: Radio,
       features: vi
         ? [
             "Tối đa 10 kênh theo dõi đồng thời",
-            "Mở khóa xuất & tải video MP4 không giới hạn",
+            "Mở khóa xuất và tải video MP4 không giới hạn",
             "Ghi hình 1080p60 Source độ nét cao nhất",
             "Ưu tiên phân bổ trên hệ thống Edge Worker",
-            "Hỗ trợ Webhook & thông báo khi kênh lên sóng",
+            "Hỗ trợ Webhook thông báo khi kênh lên sóng",
           ]
         : [
             "Up to 10 concurrent monitored channels",
-            "Unlimited MP4 remux & direct download",
+            "Unlimited MP4 remux and direct download",
             "Highest available 1080p60 Source capture",
             "Priority Edge Worker recording slots",
-            "Live-start Webhooks & notifications",
+            "Live-start Webhooks and notifications",
           ],
     },
     {
@@ -310,7 +311,7 @@ function PricingPage() {
       unlimited: true,
     },
     {
-      label: vi ? "Xuất & tải file MP4" : "MP4 export & download",
+      label: vi ? "Xuất và tải file MP4" : "MP4 export and download",
       free: false,
       pro: true,
       unlimited: true,
@@ -343,7 +344,7 @@ function PricingPage() {
         },
         {
           q: "Thanh toán và kích hoạt gói diễn ra như thế nào?",
-          a: "Khi bạn chọn nâng cấp, hệ thống tạo một mã đơn hàng duy nhất (dạng SKxxxxxxxx). Khi cổng thanh toán tự động (VietQR / SePay / PayOS) được kích hoạt hoặc quản trị viên xác nhận giao dịch, gói của bạn sẽ tự động nâng cấp ngay lập tức mà không cần tải lại trang.",
+          a: "Khi bạn chọn nâng cấp, hệ thống tạo một mã đơn hàng duy nhất (dạng SKxxxxxxxx) có hiệu lực 10 phút. Khi cổng thanh toán tự động (VietQR / SePay / PayOS) được kích hoạt hoặc quản trị viên xác nhận giao dịch, gói của bạn sẽ tự động nâng cấp ngay lập tức.",
         },
         {
           q: "Nếu gói Pro / Unlimited hết hạn thì các bản ghi cũ có bị mất không?",
@@ -361,7 +362,7 @@ function PricingPage() {
         },
         {
           q: "How does checkout and plan activation work?",
-          a: "Selecting a paid plan generates a unique order code (SKxxxxxxxx). Once verified via our payment webhook (VietQR / SePay / PayOS) or confirmed by an administrator, your plan upgrades automatically in real time.",
+          a: "Selecting a paid plan generates a unique order code (SKxxxxxxxx) valid for 10 minutes. Once verified via our payment webhook (VietQR / SePay / PayOS) or confirmed by an administrator, your plan upgrades automatically in real time.",
         },
         {
           q: "What happens to my recordings if my paid plan expires?",
@@ -386,77 +387,69 @@ function PricingPage() {
           ? "/năm"
           : "/yr";
 
-  return (
-    <PublicPageShell maxWidthClass="max-w-6xl">
-      <div className="space-y-14 sm:space-y-16">
-        {/* Hero */}
-        <section className="mx-auto max-w-2xl space-y-5 text-center">
-          <div className="inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/8 px-3.5 py-1 text-xs font-medium text-primary">
-            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>
+  const content = (
+    <>
+      <div className="space-y-12 sm:space-y-14">
+        {/* Header + Billing cycle switcher */}
+        <section className="flex flex-col justify-between gap-6 border-b border-border pb-8 lg:flex-row lg:items-end">
+          <div className="max-w-2xl space-y-2.5">
+            <p className="text-xs font-medium text-primary">
+              {vi ? "Bảng giá minh bạch" : "Transparent pricing"}
+            </p>
+            <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl lg:text-4xl">
               {vi
-                ? "Bảng giá minh bạch · Không chi phí ẩn"
-                : "Transparent pricing · No hidden fees"}
-            </span>
+                ? "Ghi hình livestream 24/7, trả phí đúng nhu cầu"
+                : "Automated 24/7 livestream archiving at fair pricing"}
+            </h1>
+            <p className="text-sm leading-relaxed text-muted-foreground sm:text-base">
+              {vi
+                ? "Bắt đầu miễn phí hôm nay. Nâng cấp lên Pro hoặc Unlimited bất cứ lúc nào để theo dõi nhiều kênh hơn và tải video MP4 không giới hạn."
+                : "Start free today. Upgrade to Pro or Unlimited anytime for higher channel quotas and unlimited MP4 downloads."}
+            </p>
           </div>
 
-          <h1 className="text-3xl font-extrabold tracking-tight text-foreground sm:text-4xl lg:text-5xl">
-            {vi
-              ? "Ghi hình livestream 24/7, trả phí đúng nhu cầu"
-              : "Automated 24/7 livestream archiving at fair pricing"}
-          </h1>
-
-          <p className="text-sm leading-relaxed text-muted-foreground sm:text-base">
-            {vi
-              ? "Bắt đầu miễn phí ngay hôm nay. Nâng cấp lên Pro hoặc Unlimited bất cứ lúc nào để theo dõi nhiều kênh hơn và tải video MP4 không giới hạn."
-              : "Start free today. Upgrade to Pro or Unlimited anytime for higher channel quotas and unlimited MP4 downloads."}
-          </p>
-
-          {/* Billing cycle switcher */}
-          <div className="flex justify-center pt-2">
-            <div
-              role="group"
-              aria-label={vi ? "Chọn chu kỳ thanh toán" : "Choose billing cycle"}
-              className="inline-flex flex-wrap items-center justify-center gap-1 rounded-xl border border-border bg-surface p-1 shadow-xs"
-            >
-              {cycles.map((item) => {
-                const active = cycle === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setCycle(item.id)}
-                    className={cn(
-                      "inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-all sm:text-sm",
-                      active
-                        ? "bg-primary text-primary-foreground shadow-xs"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    <span>{item.label}</span>
-                    {item.badge ? (
-                      <span
-                        className={cn(
-                          "rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none",
-                          active
-                            ? "bg-primary-foreground/20 text-primary-foreground"
-                            : "bg-success/15 text-success",
-                        )}
-                      >
-                        {item.badge}
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              })}
-            </div>
+          <div
+            role="group"
+            aria-label={vi ? "Chọn chu kỳ thanh toán" : "Choose billing cycle"}
+            className="inline-flex w-fit shrink-0 flex-wrap items-center gap-1 rounded-lg border border-border bg-surface p-1"
+          >
+            {cycles.map((item) => {
+              const active = cycle === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setCycle(item.id)}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors sm:text-sm",
+                    active
+                      ? "bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <span>{item.label}</span>
+                  {item.badge ? (
+                    <span
+                      className={cn(
+                        "rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none",
+                        active
+                          ? "bg-primary-foreground/20 text-primary-foreground"
+                          : "bg-success/15 text-success",
+                      )}
+                    >
+                      {item.badge}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
           </div>
         </section>
 
-        {/* Pricing Cards */}
+        {/* Pricing Panels */}
         <section
           aria-label={vi ? "Các gói dịch vụ" : "Subscription plans"}
-          className="grid grid-cols-1 gap-6 lg:grid-cols-3 lg:items-stretch"
+          className="grid grid-cols-1 gap-5 lg:grid-cols-3 lg:items-stretch"
         >
           {tiers.map((tier) => {
             const Icon = tier.icon;
@@ -470,29 +463,19 @@ function PricingPage() {
               <div
                 key={tier.id}
                 className={cn(
-                  "relative flex flex-col rounded-2xl border bg-surface p-6 transition-all sm:p-7",
-                  tier.highlight
-                    ? "border-primary shadow-lg ring-1 ring-primary/20"
-                    : "border-border shadow-xs hover:border-border/80",
+                  "panel flex flex-col p-6",
+                  tier.highlight && "border-t-2 border-t-primary",
                 )}
               >
-                {tier.badge ? (
-                  <div className="absolute -top-3 left-6">
-                    <Badge className="rounded-full px-3 py-0.5 text-[11px] font-semibold shadow-xs">
-                      {tier.badge}
-                    </Badge>
-                  </div>
-                ) : null}
-
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3">
                     <span
                       className={cn(
-                        "grid h-10 w-10 place-items-center rounded-xl",
+                        "grid h-9 w-9 place-items-center rounded-md",
                         tier.highlight ? "bg-primary/15 text-primary" : "bg-muted text-foreground",
                       )}
                     >
-                      <Icon className="h-5 w-5" aria-hidden="true" />
+                      <Icon className="h-4 w-4" aria-hidden="true" />
                     </span>
                     <div>
                       <h2 className="text-lg font-bold tracking-tight">{tier.name}</h2>
@@ -504,13 +487,21 @@ function PricingPage() {
                       ) : null}
                     </div>
                   </div>
+                  {tier.badge ? (
+                    <Badge
+                      variant="secondary"
+                      className="rounded px-2 py-0.5 text-[11px] text-primary"
+                    >
+                      {tier.badge}
+                    </Badge>
+                  ) : null}
                 </div>
 
                 <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{tier.tagline}</p>
 
-                <div className="mt-6 border-b border-border/80 pb-6">
+                <div className="mt-5 border-b border-border pb-5">
                   <div className="flex items-baseline gap-1.5">
-                    <span className="text-3xl font-extrabold tracking-tight tabular-nums sm:text-4xl">
+                    <span className="font-display text-3xl font-bold tracking-tight tabular-nums sm:text-4xl">
                       {formatVnd(totalPrice)}
                     </span>
                     {totalPrice > 0 ? (
@@ -520,8 +511,8 @@ function PricingPage() {
                   <p className="mt-1.5 min-h-[1.25rem] text-xs text-muted-foreground">
                     {totalPrice === 0
                       ? vi
-                        ? "Miễn phí mãi mãi · Không cần thẻ"
-                        : "Free forever · No card required"
+                        ? "Miễn phí mãi mãi, không cần thẻ"
+                        : "Free forever, no card required"
                       : cycle === "monthly"
                         ? vi
                           ? "Gia hạn linh hoạt từng 30 ngày"
@@ -532,18 +523,16 @@ function PricingPage() {
                   </p>
                 </div>
 
-                <ul className="mt-6 flex-1 space-y-3 text-sm">
+                <ul className="mt-5 flex-1 space-y-2.5 text-sm">
                   {tier.features.map((feat) => (
                     <li key={feat} className="flex items-start gap-2.5 text-foreground/90">
-                      <span className="mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full bg-primary/12 text-primary">
-                        <Check className="h-3 w-3" aria-hidden="true" />
-                      </span>
+                      <Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
                       <span className="leading-snug">{feat}</span>
                     </li>
                   ))}
                 </ul>
 
-                <div className="mt-7 pt-2">
+                <div className="mt-6 pt-2">
                   <Button
                     type="button"
                     variant={tier.highlight ? "default" : "outline"}
@@ -566,7 +555,7 @@ function PricingPage() {
                       ) : vi ? (
                         "Bắt đầu miễn phí"
                       ) : (
-                        "Start for Free"
+                        "Start for free"
                       )
                     ) : isCurrent ? (
                       vi ? (
@@ -587,8 +576,8 @@ function PricingPage() {
         </section>
 
         {/* Feature Comparison Table */}
-        <section className="space-y-5">
-          <div className="space-y-1 text-center">
+        <section className="space-y-4">
+          <div className="space-y-1">
             <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
               {vi ? "So sánh chi tiết các gói" : "Detailed plan comparison"}
             </h2>
@@ -599,7 +588,7 @@ function PricingPage() {
             </p>
           </div>
 
-          <div className="overflow-hidden rounded-2xl border border-border bg-surface">
+          <div className="panel overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full min-w-[540px] text-left text-sm">
                 <thead>
@@ -637,7 +626,7 @@ function PricingPage() {
                             ) : (
                               <span
                                 className={cn(
-                                  "text-xs font-medium sm:text-sm",
+                                  "font-mono text-xs font-medium",
                                   col === "pro" ? "text-primary" : "text-muted-foreground",
                                 )}
                               >
@@ -656,10 +645,10 @@ function PricingPage() {
         </section>
 
         {/* FAQ */}
-        <section className="mx-auto max-w-3xl space-y-5">
-          <div className="space-y-1 text-center">
+        <section className="space-y-4">
+          <div className="space-y-1">
             <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
-              {vi ? "Câu hỏi thường gặp" : "Frequently Asked Questions"}
+              {vi ? "Câu hỏi thường gặp" : "Frequently asked questions"}
             </h2>
             <p className="text-sm text-muted-foreground">
               {vi
@@ -668,7 +657,7 @@ function PricingPage() {
             </p>
           </div>
 
-          <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface">
+          <div className="panel divide-y divide-border overflow-hidden">
             {faqs.map((item, idx) => {
               const isOpen = openFaq === idx;
               return (
@@ -735,7 +724,7 @@ function PricingPage() {
 
               {activeOrder.status === "paid" ? (
                 <div className="space-y-4 py-2">
-                  <div className="rounded-xl border border-success/30 bg-success/10 p-4 text-center text-sm text-success">
+                  <div className="rounded-lg border border-success/30 bg-success/10 p-4 text-center text-sm text-success">
                     {vi
                       ? `Đã kích hoạt gói ${activeOrder.plan_tier.toUpperCase()} (+${activeOrder.duration_days} ngày).`
                       : `Activated ${activeOrder.plan_tier.toUpperCase()} (+${activeOrder.duration_days} days).`}
@@ -753,7 +742,7 @@ function PricingPage() {
                 </div>
               ) : isOrderExpired ? (
                 <div className="space-y-4 py-2">
-                  <div className="rounded-xl border border-warn/35 bg-warn/10 p-4 text-center text-sm text-warn">
+                  <div className="rounded-lg border border-warn/35 bg-warn/10 p-4 text-center text-sm text-warn">
                     {vi
                       ? `Phiên thanh toán ${activeOrder.order_code} đã hết hạn sau 10 phút. Vui lòng tạo mã thanh toán mới để tiếp tục.`
                       : `Checkout session ${activeOrder.order_code} expired after 10 minutes. Generate a new payment code to continue.`}
@@ -784,11 +773,11 @@ function PricingPage() {
                 <div className="space-y-4">
                   {/* VietQR image if configured */}
                   {activeOrder.qr_url ? (
-                    <div className="flex flex-col items-center rounded-xl border border-border bg-background p-4">
+                    <div className="flex flex-col items-center rounded-lg border border-border bg-background p-4">
                       <img
                         src={activeOrder.qr_url}
                         alt={vi ? "Mã VietQR thanh toán" : "VietQR payment code"}
-                        className="h-56 w-56 rounded-lg object-contain"
+                        className="h-56 w-56 rounded-md object-contain"
                       />
                       <p className="mt-2 text-xs text-muted-foreground">
                         {vi
@@ -797,7 +786,7 @@ function PricingPage() {
                       </p>
                     </div>
                   ) : (
-                    <div className="rounded-xl border border-primary/25 bg-primary/8 p-3.5 text-xs leading-relaxed text-foreground">
+                    <div className="rounded-lg border border-primary/25 bg-primary/8 p-3.5 text-xs leading-relaxed text-foreground">
                       <div className="flex items-start gap-2.5">
                         <ShieldCheck
                           className="mt-0.5 h-4 w-4 shrink-0 text-primary"
@@ -813,7 +802,7 @@ function PricingPage() {
                   )}
 
                   {/* Order summary & copyable fields */}
-                  <div className="space-y-2.5 rounded-xl border border-border bg-surface-2/50 p-4 text-sm">
+                  <div className="space-y-2.5 rounded-lg border border-border bg-surface-2/50 p-4 text-sm">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-muted-foreground">{vi ? "Số tiền" : "Amount"}</span>
                       <span className="font-bold tabular-nums text-foreground">
@@ -900,6 +889,24 @@ function PricingPage() {
           ) : null}
         </DialogContent>
       </Dialog>
-    </PublicPageShell>
+    </>
   );
+
+  if (isAuthenticated) {
+    return (
+      <>
+        <Topbar
+          title={vi ? "Bảng giá" : "Pricing"}
+          subtitle={
+            vi
+              ? "So sánh gói dịch vụ, hạn mức kênh và nâng cấp tài khoản"
+              : "Compare plans, channel quotas, and upgrade your account"
+          }
+        />
+        <div className="mx-auto w-full max-w-6xl space-y-10 p-4 sm:p-8">{content}</div>
+      </>
+    );
+  }
+
+  return <PublicPageShell maxWidthClass="max-w-6xl">{content}</PublicPageShell>;
 }

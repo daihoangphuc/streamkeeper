@@ -4,6 +4,7 @@ import { useMemo } from "react";
 
 import { Topbar } from "@/components/app-shell";
 import { ApiHealthChip } from "@/components/health-status";
+import { LandingPage } from "@/components/landing-page";
 import { LoadError } from "@/components/load-error";
 import { ArchiveTrend, TREND_DAYS, TrendLegend } from "@/components/overview/archive-trend";
 import { ByTarget } from "@/components/overview/by-target";
@@ -16,6 +17,7 @@ import { api } from "@/lib/api-client";
 import type { ArchiveStorageOut, RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
 import { fmtBytes, fmtDuration } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { usePublicAuthState } from "@/lib/use-public-auth";
 import { getGlobalQueryClient, qk, useRepoQuery } from "@/lib/queries";
 import { indexBy } from "@/lib/recording-display";
 import { recordingsRepository, sessionsRepository, targetsRepository } from "@/lib/repositories";
@@ -35,8 +37,16 @@ export const Route = createFileRoute("/")({
       },
     ],
   }),
-  component: Overview,
+  component: HomePage,
 });
+
+function HomePage() {
+  const isAuthenticated = usePublicAuthState();
+  if (!isAuthenticated) {
+    return <LandingPage />;
+  }
+  return <Overview />;
+}
 
 /** Số bản ghi cho các panel "gần nhất" — KHÔNG dùng cho KPI lưu trữ. */
 const OVERVIEW_RECORDINGS_LIMIT = 50;
