@@ -99,7 +99,8 @@ function Section({
 /* -------------------------------------------------------------------------- */
 
 function AdminAccountPanel() {
-  const { email, role, isLoading } = useCurrentUser();
+  const { email, role, planTier, maxTargets, targetsUsed, canExportMp4, isLoading } =
+    useCurrentUser();
   const bff = useBffSession();
 
   return (
@@ -111,13 +112,13 @@ function AdminAccountPanel() {
         Control (RBAC).
       </p>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+      <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
         <div className="rounded-md border border-border bg-surface-2/40 p-3">
           <div className="data-label flex items-center gap-1.5">
             <User className="h-3 w-3 text-primary" />
             Email Quản trị
           </div>
-          <div className="mt-1 font-mono text-sm font-semibold text-foreground truncate">
+          <div className="mt-1 truncate font-mono text-sm font-semibold text-foreground">
             {isLoading ? "Đang tải…" : email || "—"}
           </div>
         </div>
@@ -127,13 +128,34 @@ function AdminAccountPanel() {
             <ShieldCheck className="h-3 w-3 text-primary" />
             Vai trò (Role)
           </div>
-          <div className="mt-1 font-mono text-sm font-semibold text-primary uppercase">
+          <div className="mt-1 font-mono text-sm font-semibold uppercase text-primary">
             {isLoading ? "Đang tải…" : role || "OWNER / SUPER ADMIN"}
           </div>
         </div>
       </div>
 
-      <div className="rounded-md border border-border/80 bg-surface-2/20 p-3 text-xs text-muted-foreground flex flex-wrap items-center justify-between gap-2">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="rounded-md border border-border bg-surface-2/40 p-3">
+          <div className="data-label">Gói dịch vụ (Plan)</div>
+          <div className="mt-1 font-mono text-sm font-semibold uppercase text-foreground">
+            {isLoading ? "Đang tải…" : planTier}
+          </div>
+        </div>
+        <div className="rounded-md border border-border bg-surface-2/40 p-3">
+          <div className="data-label">Hạn mức Targets</div>
+          <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-foreground">
+            {isLoading ? "Đang tải…" : `${targetsUsed} / ${maxTargets === 0 ? "∞" : maxTargets}`}
+          </div>
+        </div>
+        <div className="rounded-md border border-border bg-surface-2/40 p-3">
+          <div className="data-label">Xuất / Tải MP4</div>
+          <div className="mt-1 font-mono text-sm font-semibold text-foreground">
+            {isLoading ? "Đang tải…" : canExportMp4 ? "Đã mở khoá" : "Khoá (Pro+)"}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/80 bg-surface-2/20 p-3 text-xs text-muted-foreground">
         <span>Phương thức lưu trữ Token:</span>
         <span className="font-mono font-medium text-foreground">
           {bff.enabled

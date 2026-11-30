@@ -2305,6 +2305,35 @@ export interface components {
              * @default 0
              */
             recordings_count: number;
+            /**
+             * Plan Tier
+             * @default free
+             */
+            plan_tier: string;
+            /**
+             * Configured Plan Tier
+             * @default free
+             */
+            configured_plan_tier: string;
+            /**
+             * Is Plan Expired
+             * @default false
+             */
+            is_plan_expired: boolean;
+            /** Plan Expires At */
+            plan_expires_at?: string | null;
+            /**
+             * Max Targets
+             * @default 2
+             */
+            max_targets: number;
+            /** Max Targets Override */
+            max_targets_override?: number | null;
+            /**
+             * Can Export Mp4
+             * @default false
+             */
+            can_export_mp4: boolean;
         };
         /** UserCreateIn */
         UserCreateIn: {
@@ -2319,6 +2348,12 @@ export interface components {
             role: string;
             /** Telegram Chat Id */
             telegram_chat_id?: string | null;
+            /** Plan Tier */
+            plan_tier?: string | null;
+            /** Max Targets Override */
+            max_targets_override?: number | null;
+            /** Plan Expires At */
+            plan_expires_at?: string | null;
         };
         /** UserListResponse */
         UserListResponse: {
@@ -2350,6 +2385,38 @@ export interface components {
              * @default api_key
              */
             auth_type: string;
+            /**
+             * Plan Tier
+             * @default free
+             */
+            plan_tier: string;
+            /**
+             * Configured Plan Tier
+             * @default free
+             */
+            configured_plan_tier: string;
+            /**
+             * Is Plan Expired
+             * @default false
+             */
+            is_plan_expired: boolean;
+            /** Plan Expires At */
+            plan_expires_at?: string | null;
+            /**
+             * Max Targets
+             * @default 2
+             */
+            max_targets: number;
+            /**
+             * Targets Used
+             * @default 0
+             */
+            targets_used: number;
+            /**
+             * Can Export Mp4
+             * @default false
+             */
+            can_export_mp4: boolean;
         };
         /** UserStorageSettingsOut */
         UserStorageSettingsOut: {
@@ -2379,6 +2446,12 @@ export interface components {
             role?: string | null;
             /** Telegram Chat Id */
             telegram_chat_id?: string | null;
+            /** Plan Tier */
+            plan_tier?: string | null;
+            /** Max Targets Override */
+            max_targets_override?: number | null;
+            /** Plan Expires At */
+            plan_expires_at?: string | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -3001,7 +3074,9 @@ export interface operations {
     };
     playback_recording_api_v1_recordings__recording_id__playback_get: {
         parameters: {
-            query?: never;
+            query?: {
+                prefetch?: boolean;
+            };
             header?: {
                 authorization?: string | null;
                 "X-Auth0-Id-Token"?: string | null;
@@ -4745,6 +4820,8 @@ export interface operations {
                 q?: string | null;
                 /** @description Lọc theo vai trò */
                 role?: string | null;
+                /** @description Lọc theo gói dịch vụ */
+                plan?: string | null;
             };
             header?: {
                 authorization?: string | null;

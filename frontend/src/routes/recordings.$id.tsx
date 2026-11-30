@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { ArrowLeft, Download, FileVideo, Loader2, Trash2 } from "lucide-react";
+import { ArrowLeft, Download, FileVideo, Loader2, Lock, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -18,7 +18,7 @@ import { useDeleteProgress } from "@/hooks/use-live-events";
 import { apiUrl, describeApiError } from "@/lib/api-client";
 import type { ExportJobOut, RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
 import { fmtAgo, fmtBytes, fmtDuration } from "@/lib/format";
-import { useT } from "@/lib/i18n";
+import { useLang, useT } from "@/lib/i18n";
 import { qk, useRepoQuery } from "@/lib/queries";
 import {
   deleteProgressPercent,
@@ -27,6 +27,7 @@ import {
   storageKeyLabel,
 } from "@/lib/recording-display";
 import { recordingsRepository, sessionsRepository, targetsRepository } from "@/lib/repositories";
+import { useCurrentUser } from "@/lib/use-current-user";
 
 export const Route = createFileRoute("/recordings/$id")({
   head: () => ({
@@ -37,6 +38,8 @@ export const Route = createFileRoute("/recordings/$id")({
 
 function RecordingDetail() {
   const tr = useT();
+  const lang = useLang();
+  const { canExportMp4 } = useCurrentUser();
   const { id } = Route.useParams();
   const navigate = useNavigate();
 
@@ -135,8 +138,20 @@ function RecordingDetail() {
     toast.success("File MP4 đã sẵn sàng", { description: "Trình duyệt đang tải file về." });
   }
 
+  function showExportUpgradeToast() {
+    toast.info(
+      lang === "vi"
+        ? "Tính năng Xuất MP4 dành cho gói Pro (10 targets + Xuất MP4)."
+        : "MP4 export requires a Pro plan or higher.",
+    );
+  }
+
   async function startDirectDownload() {
     if (!recording || busy !== null) return;
+    if (!canExportMp4) {
+      showExportUpgradeToast();
+      return;
+    }
     setBusy("download");
     setActionError(null);
     try {
@@ -159,6 +174,10 @@ function RecordingDetail() {
 
   async function startExport() {
     if (!recording || busy !== null) return;
+    if (!canExportMp4) {
+      showExportUpgradeToast();
+      return;
+    }
     setBusy("export");
     setActionError(null);
     exportStartedAtRef.current = Date.now();
@@ -367,13 +386,27 @@ function RecordingDetail() {
                 variant="outline"
                 onClick={startExport}
                 disabled={busy !== null}
+                title={
+                  !canExportMp4
+                    ? lang === "vi"
+                      ? "Yêu cầu gói Pro trở lên"
+                      : "Requires Pro plan or higher"
+                    : undefined
+                }
               >
                 {busy === "export" ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : !canExportMp4 ? (
+                  <Lock className="h-3.5 w-3.5 text-warn" aria-hidden="true" />
                 ) : (
                   <FileVideo className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
                 <span>{tr("common.export")}</span>
+                {!canExportMp4 ? (
+                  <span className="rounded bg-warn/15 px-1 py-0.5 font-mono text-[9px] font-semibold text-warn">
+                    PRO
+                  </span>
+                ) : null}
               </Button>
             ) : (
               <Button
@@ -382,13 +415,27 @@ function RecordingDetail() {
                 variant="outline"
                 onClick={() => void startDirectDownload()}
                 disabled={busy !== null}
+                title={
+                  !canExportMp4
+                    ? lang === "vi"
+                      ? "Yêu cầu gói Pro trở lên"
+                      : "Requires Pro plan or higher"
+                    : undefined
+                }
               >
                 {busy === "download" ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : !canExportMp4 ? (
+                  <Lock className="h-3.5 w-3.5 text-warn" aria-hidden="true" />
                 ) : (
                   <Download className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
                 <span>Download</span>
+                {!canExportMp4 ? (
+                  <span className="rounded bg-warn/15 px-1 py-0.5 font-mono text-[9px] font-semibold text-warn">
+                    PRO
+                  </span>
+                ) : null}
               </Button>
             )}
             <Button

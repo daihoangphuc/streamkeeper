@@ -44,7 +44,13 @@ export const qk = {
   playback: (id: string) => ["playback", id] as const,
   workerNodes: () => ["worker-nodes"] as const,
   workerNodeDetail: (id: string | null) => ["worker-node-detail", id] as const,
-  users: (params?: { page?: number; pageSize?: number; q?: string; role?: string }) =>
+  users: (params?: {
+    page?: number;
+    pageSize?: number;
+    q?: string;
+    role?: string;
+    plan?: string;
+  }) =>
     params
       ? ([
           "admin-users-list",
@@ -52,6 +58,7 @@ export const qk = {
           params.pageSize,
           params.q ?? "",
           params.role ?? "all",
+          params.plan ?? "all",
         ] as const)
       : (["admin-users-list"] as const),
   proxies: () => ["proxy-pool"] as const,

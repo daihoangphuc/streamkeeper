@@ -281,6 +281,7 @@ async def get_or_sync_auth0_user(
             name=name,
             picture=picture,
             role=initial_role,
+            plan_tier="unlimited" if is_admin else "free",
             api_key_hash=None,
         )
         session.add(user)
@@ -366,6 +367,8 @@ async def get_or_sync_auth0_user(
         )
         if can_promote and user.role not in ("owner", "admin"):
             user.role = "owner"
+            if user.plan_tier in (None, "free"):
+                user.plan_tier = "unlimited"
             updated = True
         if name and user.name != name:
             user.name = name

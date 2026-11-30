@@ -219,11 +219,11 @@ services:
       - ./media:/data/media
       - tg_cache:/data/tg-cache
       - tg_bot_api_data:/var/lib/telegram-bot-api
-    # Tổng giới hạn mặc định: API 128m + worker 448m + Bot API 96m
-    # + Gateway (Pingora) 32m = 704 MiB, giữ ~320 MiB cho kernel, Docker và
-    # OS page cache trên VPS 2 vCPU / 1 GiB. Đã gỡ Watchtower để dồn thêm +128m cho worker.
+    # Tổng giới hạn mặc định: API 256m + worker 448m + Bot API 96m
+    # + Gateway (Pingora) 32m = 832 MiB, giữ ~192 MiB + swap cho kernel, Docker và
+    # OS page cache trên VPS 2 vCPU / 1 GiB. Đã nâng API lên 256m cho nhiều user & SSE.
     mem_reservation: ${API_MEM_RESERVATION:-64m}
-    mem_limit: ${API_MEM_LIMIT:-128m}
+    mem_limit: ${API_MEM_LIMIT:-256m}
     pids_limit: ${API_PIDS_LIMIT:-128}
     security_opt:
       - no-new-privileges:true

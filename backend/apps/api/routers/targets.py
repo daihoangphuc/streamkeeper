@@ -36,6 +36,7 @@ from apps.api.target_service import (
 )
 from packages.core.i18n import t
 from packages.core.logging import get_logger
+from packages.core.plans import resolve_user_entitlements
 from packages.core.settings import get_settings
 from packages.db.models import (
     RecordingFile,
@@ -87,7 +88,8 @@ async def create_targets_bulk(
         raise HTTPException(status_code=422, detail=t("error.target_username_required", lang))
 
     settings = get_settings()
-    quota_limit = int(settings.max_targets_per_user)
+    entitlements = resolve_user_entitlements(user, settings)
+    quota_limit = entitlements.max_targets
 
     existing_targets_list = (
         await session.execute(
@@ -125,7 +127,7 @@ async def create_targets_bulk(
         if current_count + new_links_needed > quota_limit:
             raise HTTPException(
                 status_code=400,
-                detail=f"Target quota exceeded (max {quota_limit} targets per user)",
+                detail=f"Target quota exceeded ({entitlements.plan_tier} plan: max {quota_limit} targets per user)",
             )
 
     quality_val = body.quality_pref.value if body.quality_pref else "source"
@@ -228,16 +230,18 @@ async def create_target(
     link = await session.get(UserTarget, {"user_id": user.id, "target_id": target.id})
     if link is None:
         settings = get_settings()
-        if settings.max_targets_per_user > 0:
+        entitlements = resolve_user_entitlements(user, settings)
+        quota_limit = entitlements.max_targets
+        if quota_limit > 0:
             count = (
                 await session.execute(
                     select(func.count()).select_from(UserTarget).where(UserTarget.user_id == user.id)
                 )
             ).scalar_one()
-            if count >= settings.max_targets_per_user:
+            if count >= quota_limit:
                 raise HTTPException(
                     status_code=400,
-                    detail=f"Target quota exceeded (max {settings.max_targets_per_user} targets per user)",
+                    detail=f"Target quota exceeded ({entitlements.plan_tier} plan: max {quota_limit} targets per user)",
                 )
         link = UserTarget(
             user_id=user.id,

@@ -39,6 +39,40 @@ const ROLE_CONFIG: Record<string, { label: string; color: string }> = {
   },
 };
 
+const PLAN_CONFIG: Record<string, { label: string; color: string }> = {
+  unlimited: {
+    label: "Unlimited",
+    color: "bg-primary/15 text-primary border-primary/30",
+  },
+  pro: {
+    label: "Pro",
+    color: "bg-signal/15 text-signal border-signal/30",
+  },
+  free: {
+    label: "Free",
+    color: "bg-muted text-muted-foreground border-border",
+  },
+};
+
+function PlanBadge({ u, lang }: { u: UserAdminItem; lang: Lang }) {
+  const cfg = PLAN_CONFIG[u.plan_tier] || PLAN_CONFIG.free;
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <Badge variant="outline" className={`border font-mono text-xs ${cfg.color}`}>
+        {cfg.label}
+      </Badge>
+      {u.is_plan_expired ? (
+        <Badge
+          variant="outline"
+          className="border-warn/40 bg-warn/10 text-[10px] font-normal text-warn"
+        >
+          {lang === "vi" ? "Hết hạn" : "Expired"}
+        </Badge>
+      ) : null}
+    </div>
+  );
+}
+
 function UserAvatar({ u }: { u: UserAdminItem }) {
   const initials = (u.name || u.email).substring(0, 2).toUpperCase();
   if (u.picture) {
@@ -211,6 +245,7 @@ export function UsersList({
                     >
                       {roleBadge.label}
                     </Badge>
+                    <PlanBadge u={u} lang={lang} />
                     <AuthStatusBadge u={u} lang={lang} />
                   </div>
 
@@ -220,8 +255,8 @@ export function UsersList({
                         {lang === "vi" ? "Targets & Bản ghi" : "Targets & Recs"}
                       </div>
                       <div className="mt-0.5 font-medium text-foreground">
-                        {u.targets_count} targets · {u.recordings_count}{" "}
-                        {lang === "vi" ? "bản ghi" : "recs"}
+                        {u.targets_count} / {u.max_targets === 0 ? "∞" : u.max_targets} targets ·{" "}
+                        {u.recordings_count} {lang === "vi" ? "bản ghi" : "recs"}
                       </div>
                     </div>
                     <div>
@@ -246,6 +281,7 @@ export function UsersList({
                 <tr className="border-b border-border bg-muted/30 data-label">
                   <th className="px-4 py-3">{lang === "vi" ? "Người dùng" : "User"}</th>
                   <th className="px-4 py-3">{lang === "vi" ? "Vai trò" : "Role"}</th>
+                  <th className="px-4 py-3">{lang === "vi" ? "Gói / Hạn" : "Plan"}</th>
                   <th className="px-4 py-3">
                     {lang === "vi" ? "Trạng thái Auth0" : "Auth0 Status"}
                   </th>
@@ -301,6 +337,18 @@ export function UsersList({
                       </td>
 
                       <td className="px-4 py-3">
+                        <div className="space-y-0.5">
+                          <PlanBadge u={u} lang={lang} />
+                          {u.plan_expires_at ? (
+                            <span className="block font-mono text-[10px] text-muted-foreground">
+                              {lang === "vi" ? "HSD: " : "Exp: "}
+                              {format(new Date(u.plan_expires_at), "dd/MM/yyyy")}
+                            </span>
+                          ) : null}
+                        </div>
+                      </td>
+
+                      <td className="px-4 py-3">
                         <AuthStatusBadge u={u} lang={lang} />
                       </td>
 
@@ -308,7 +356,7 @@ export function UsersList({
                         <div className="space-y-0.5 text-xs">
                           <span className="inline-flex items-center gap-1 font-medium text-foreground">
                             <Radio className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
-                            {u.targets_count} targets
+                            {u.targets_count} / {u.max_targets === 0 ? "∞" : u.max_targets} targets
                           </span>
                           <span className="block text-[11px] text-muted-foreground">
                             {u.recordings_count} {lang === "vi" ? "bản ghi" : "recordings"}

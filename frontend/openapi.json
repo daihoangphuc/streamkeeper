@@ -1377,6 +1377,16 @@
             }
           },
           {
+            "name": "prefetch",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Prefetch"
+            }
+          },
+          {
             "name": "authorization",
             "in": "header",
             "required": false,
@@ -4829,7 +4839,7 @@
           "users"
         ],
         "summary": "List Users",
-        "description": "L\u1ea5y danh s\u00e1ch ng\u01b0\u1eddi d\u00f9ng d\u00e0nh cho Admin/Owner.",
+        "description": "Lấy danh sách người dùng dành cho Admin/Owner.",
         "operationId": "list_users_api_v1_users_get",
         "parameters": [
           {
@@ -4839,11 +4849,11 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "description": "S\u1ed1 trang (1-indexed)",
+              "description": "Số trang (1-indexed)",
               "default": 1,
               "title": "Page"
             },
-            "description": "S\u1ed1 trang (1-indexed)"
+            "description": "Số trang (1-indexed)"
           },
           {
             "name": "page_size",
@@ -4853,11 +4863,11 @@
               "type": "integer",
               "maximum": 100,
               "minimum": 1,
-              "description": "K\u00edch th\u01b0\u1edbc trang",
+              "description": "Kích thước trang",
               "default": 20,
               "title": "Page Size"
             },
-            "description": "K\u00edch th\u01b0\u1edbc trang"
+            "description": "Kích thước trang"
           },
           {
             "name": "q",
@@ -4872,10 +4882,10 @@
                   "type": "null"
                 }
               ],
-              "description": "T\u00ecm ki\u1ebfm theo email ho\u1eb7c t\u00ean",
+              "description": "Tìm kiếm theo email hoặc tên",
               "title": "Q"
             },
-            "description": "T\u00ecm ki\u1ebfm theo email ho\u1eb7c t\u00ean"
+            "description": "Tìm kiếm theo email hoặc tên"
           },
           {
             "name": "role",
@@ -4890,10 +4900,28 @@
                   "type": "null"
                 }
               ],
-              "description": "L\u1ecdc theo vai tr\u00f2",
+              "description": "Lọc theo vai trò",
               "title": "Role"
             },
-            "description": "L\u1ecdc theo vai tr\u00f2"
+            "description": "Lọc theo vai trò"
+          },
+          {
+            "name": "plan",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Lọc theo gói dịch vụ",
+              "title": "Plan"
+            },
+            "description": "Lọc theo gói dịch vụ"
           },
           {
             "name": "authorization",
@@ -4956,7 +4984,7 @@
           "users"
         ],
         "summary": "Create User",
-        "description": "T\u1ea1o m\u1edbi m\u1ed9t ng\u01b0\u1eddi d\u00f9ng (h\u1ed7 tr\u1ee3 \u0111\u0103ng nh\u1eadp Auth0).",
+        "description": "Tạo mới một người dùng (hỗ trợ đăng nhập Auth0).",
         "operationId": "create_user_api_v1_users_post",
         "parameters": [
           {
@@ -5032,7 +5060,7 @@
           "users"
         ],
         "summary": "Get User Detail",
-        "description": "Xem chi ti\u1ebft m\u1ed9t ng\u01b0\u1eddi d\u00f9ng.",
+        "description": "Xem chi tiết một người dùng.",
         "operationId": "get_user_detail_api_v1_users__user_id__get",
         "parameters": [
           {
@@ -5105,7 +5133,7 @@
           "users"
         ],
         "summary": "Update User",
-        "description": "C\u1eadp nh\u1eadt th\u00f4ng tin/vai tr\u00f2 c\u1ee7a ng\u01b0\u1eddi d\u00f9ng.",
+        "description": "Cập nhật thông tin/vai trò của người dùng.",
         "operationId": "update_user_api_v1_users__user_id__patch",
         "parameters": [
           {
@@ -5188,7 +5216,7 @@
           "users"
         ],
         "summary": "Delete User",
-        "description": "X\u00f3a m\u1ed9t ng\u01b0\u1eddi d\u00f9ng (kh\u00f4ng cho ph\u00e9p t\u1ef1 x\u00f3a ch\u00ednh m\u00ecnh).",
+        "description": "Xóa một người dùng (không cho phép tự xóa chính mình).",
         "operationId": "delete_user_api_v1_users__user_id__delete",
         "parameters": [
           {
@@ -7686,7 +7714,7 @@
           "platform"
         ],
         "title": "ProfileSearchOut",
-        "description": "Envelope for a typeahead answer.\n\n`supported=False` means \"this platform's adapter cannot search\" (not an\nerror): the form falls back to plain manual entry. `cached=True` means the\nanswer came from the short-lived server cache. `degraded=True` means the\nplatform search itself failed or timed out \u2014 the list may be incomplete and\nwas not cached, so the UI should offer a retry instead of claiming the\nprofile does not exist."
+        "description": "Envelope for a typeahead answer.\n\n`supported=False` means \"this platform's adapter cannot search\" (not an\nerror): the form falls back to plain manual entry. `cached=True` means the\nanswer came from the short-lived server cache. `degraded=True` means the\nplatform search itself failed or timed out — the list may be incomplete and\nwas not cached, so the UI should offer a retry instead of claiming the\nprofile does not exist."
       },
       "ProfileSuggestionOut": {
         "properties": {
@@ -8740,6 +8768,54 @@
             "type": "integer",
             "title": "Recordings Count",
             "default": 0
+          },
+          "plan_tier": {
+            "type": "string",
+            "title": "Plan Tier",
+            "default": "free"
+          },
+          "configured_plan_tier": {
+            "type": "string",
+            "title": "Configured Plan Tier",
+            "default": "free"
+          },
+          "is_plan_expired": {
+            "type": "boolean",
+            "title": "Is Plan Expired",
+            "default": false
+          },
+          "plan_expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Expires At"
+          },
+          "max_targets": {
+            "type": "integer",
+            "title": "Max Targets",
+            "default": 2
+          },
+          "max_targets_override": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Targets Override"
+          },
+          "can_export_mp4": {
+            "type": "boolean",
+            "title": "Can Export Mp4",
+            "default": false
           }
         },
         "type": "object",
@@ -8783,6 +8859,40 @@
               }
             ],
             "title": "Telegram Chat Id"
+          },
+          "plan_tier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Tier"
+          },
+          "max_targets_override": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Targets Override"
+          },
+          "plan_expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Expires At"
           }
         },
         "type": "object",
@@ -8873,6 +8983,48 @@
             "type": "string",
             "title": "Auth Type",
             "default": "api_key"
+          },
+          "plan_tier": {
+            "type": "string",
+            "title": "Plan Tier",
+            "default": "free"
+          },
+          "configured_plan_tier": {
+            "type": "string",
+            "title": "Configured Plan Tier",
+            "default": "free"
+          },
+          "is_plan_expired": {
+            "type": "boolean",
+            "title": "Is Plan Expired",
+            "default": false
+          },
+          "plan_expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Expires At"
+          },
+          "max_targets": {
+            "type": "integer",
+            "title": "Max Targets",
+            "default": 2
+          },
+          "targets_used": {
+            "type": "integer",
+            "title": "Targets Used",
+            "default": 0
+          },
+          "can_export_mp4": {
+            "type": "boolean",
+            "title": "Can Export Mp4",
+            "default": false
           }
         },
         "type": "object",
@@ -8992,6 +9144,40 @@
               }
             ],
             "title": "Telegram Chat Id"
+          },
+          "plan_tier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Tier"
+          },
+          "max_targets_override": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Targets Override"
+          },
+          "plan_expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Expires At"
           }
         },
         "type": "object",

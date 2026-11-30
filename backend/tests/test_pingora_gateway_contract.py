@@ -30,7 +30,7 @@ def test_compose_reallocated_for_2cpu_1gb_and_pingora_gateway():
     # Rebalanced caps & new scalability knobs
     assert "${WORKER_MEM_LIMIT:-448m}" in base
     assert "${WORKER_PIDS_LIMIT:-256}" in base
-    assert "${API_MEM_LIMIT:-128m}" in base
+    assert "${API_MEM_LIMIT:-256m}" in base
     assert "${CADDY_MEM_LIMIT:-32m}" in base
     assert "${RECORDER_MAX_CONCURRENT_SESSIONS:-8}" in base
     assert "${MAX_TARGETS_PER_USER:-200}" in base

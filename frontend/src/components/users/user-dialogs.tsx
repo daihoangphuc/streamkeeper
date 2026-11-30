@@ -22,6 +22,43 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
+function toDateInputValue(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toISOString().slice(0, 10);
+}
+
+function addDaysToDateInput(current: string, days: number): string {
+  const base = current ? new Date(`${current}T00:00:00.000Z`) : new Date();
+  const safeBase = Number.isNaN(base.getTime()) ? new Date() : base;
+  safeBase.setUTCDate(safeBase.getUTCDate() + days);
+  return safeBase.toISOString().slice(0, 10);
+}
+
+function parsePlanInputs(
+  overrideStr: string,
+  expiresDate: string,
+  lang: string,
+): { ok: true; override: number | null; expiresIso: string | null } | { ok: false } {
+  let override: number | null = null;
+  const trimmedOverride = overrideStr.trim();
+  if (trimmedOverride) {
+    const num = Number(trimmedOverride);
+    if (!Number.isInteger(num) || num < 0 || num > 10000) {
+      toast.error(
+        lang === "vi"
+          ? "Giới hạn target tùy chỉnh phải là số nguyên từ 0 đến 10000."
+          : "Target override must be an integer between 0 and 10000.",
+      );
+      return { ok: false };
+    }
+    override = num;
+  }
+  const expiresIso = expiresDate.trim() ? `${expiresDate.trim()}T23:59:59.000Z` : null;
+  return { ok: true, override, expiresIso };
+}
+
 export function CreateUserDialog({
   open,
   onOpenChange,
@@ -38,6 +75,9 @@ export function CreateUserDialog({
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [role, setRole] = useState("member");
+  const [planTier, setPlanTier] = useState("free");
+  const [overrideStr, setOverrideStr] = useState("");
+  const [expiresDate, setExpiresDate] = useState("");
   const [telegramChatId, setTelegramChatId] = useState("");
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -50,10 +90,15 @@ export function CreateUserDialog({
       );
       return;
     }
+    const parsed = parsePlanInputs(overrideStr, expiresDate, lang);
+    if (!parsed.ok) return;
     onSubmit({
       email: email.trim(),
       name: name.trim() ? name.trim() : null,
       role,
+      plan_tier: planTier,
+      max_targets_override: parsed.override,
+      plan_expires_at: parsed.expiresIso,
       telegram_chat_id: telegramChatId.trim() ? telegramChatId.trim() : null,
     });
   };
@@ -108,7 +153,13 @@ export function CreateUserDialog({
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label htmlFor="create-role">{lang === "vi" ? "Vai trò" : "Role"}</Label>
-              <Select value={role} onValueChange={setRole}>
+              <Select
+                value={role}
+                onValueChange={(nextRole) => {
+                  setRole(nextRole);
+                  if (nextRole === "owner" || nextRole === "admin") setPlanTier("unlimited");
+                }}
+              >
                 <SelectTrigger id="create-role">
                   <SelectValue />
                 </SelectTrigger>
@@ -123,14 +174,66 @@ export function CreateUserDialog({
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="create-telegram">Telegram Chat ID</Label>
+              <Label htmlFor="create-plan">{lang === "vi" ? "Gói dịch vụ" : "Plan Tier"}</Label>
+              <Select value={planTier} onValueChange={setPlanTier}>
+                <SelectTrigger id="create-plan">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="free">Free (2 targets)</SelectItem>
+                  <SelectItem value="pro">Pro (10 · MP4)</SelectItem>
+                  <SelectItem value="unlimited">Unlimited (∞)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="create-override">
+                {lang === "vi" ? "Target tuỳ chỉnh" : "Max Targets Override"}
+              </Label>
               <Input
-                id="create-telegram"
-                placeholder="12345678"
-                value={telegramChatId}
-                onChange={(e) => setTelegramChatId(e.target.value)}
+                id="create-override"
+                type="number"
+                min={0}
+                max={10000}
+                placeholder={lang === "vi" ? "Theo gói mặc định" : "Default by plan"}
+                value={overrideStr}
+                onChange={(e) => setOverrideStr(e.target.value)}
               />
             </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="create-expires">{lang === "vi" ? "Hạn gói" : "Plan Expiry"}</Label>
+              <div className="flex items-center gap-1.5">
+                <Input
+                  id="create-expires"
+                  type="date"
+                  value={expiresDate}
+                  onChange={(e) => setExpiresDate(e.target.value)}
+                  className="flex-1"
+                />
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => setExpiresDate((prev) => addDaysToDateInput(prev, 30))}
+                >
+                  +30d
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="create-telegram">Telegram Chat ID</Label>
+            <Input
+              id="create-telegram"
+              placeholder="12345678"
+              value={telegramChatId}
+              onChange={(e) => setTelegramChatId(e.target.value)}
+            />
           </div>
 
           <div className="rounded-md border border-signal/20 bg-signal/5 p-3 flex items-start gap-2.5 text-xs text-muted-foreground">
@@ -181,13 +284,25 @@ export function EditUserDialog({
 }) {
   const [name, setName] = useState(user.name || "");
   const [role, setRole] = useState(user.role || "member");
+  const [planTier, setPlanTier] = useState(user.configured_plan_tier || user.plan_tier || "free");
+  const [overrideStr, setOverrideStr] = useState(
+    user.max_targets_override !== null && user.max_targets_override !== undefined
+      ? String(user.max_targets_override)
+      : "",
+  );
+  const [expiresDate, setExpiresDate] = useState(toDateInputValue(user.plan_expires_at));
   const [telegramChatId, setTelegramChatId] = useState(user.telegram_chat_id || "");
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const parsed = parsePlanInputs(overrideStr, expiresDate, lang);
+    if (!parsed.ok) return;
     onSubmit({
       name: name.trim() ? name.trim() : null,
       role,
+      plan_tier: planTier,
+      max_targets_override: parsed.override,
+      plan_expires_at: parsed.expiresIso,
       telegram_chat_id: telegramChatId.trim() ? telegramChatId.trim() : null,
     });
   };
@@ -239,14 +354,76 @@ export function EditUserDialog({
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="edit-telegram">Telegram Chat ID</Label>
+              <Label htmlFor="edit-plan">{lang === "vi" ? "Gói dịch vụ" : "Plan Tier"}</Label>
+              <Select value={planTier} onValueChange={setPlanTier}>
+                <SelectTrigger id="edit-plan">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="free">Free (2 targets)</SelectItem>
+                  <SelectItem value="pro">Pro (10 · MP4)</SelectItem>
+                  <SelectItem value="unlimited">Unlimited (∞)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="edit-override">
+                {lang === "vi" ? "Target tuỳ chỉnh (0 = ∞)" : "Max Targets Override"}
+              </Label>
               <Input
-                id="edit-telegram"
-                placeholder="12345678"
-                value={telegramChatId}
-                onChange={(e) => setTelegramChatId(e.target.value)}
+                id="edit-override"
+                type="number"
+                min={0}
+                max={10000}
+                placeholder={lang === "vi" ? "Theo gói mặc định" : "Default by plan"}
+                value={overrideStr}
+                onChange={(e) => setOverrideStr(e.target.value)}
               />
             </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="edit-expires">{lang === "vi" ? "Hạn gói" : "Plan Expiry"}</Label>
+              <div className="flex items-center gap-1.5">
+                <Input
+                  id="edit-expires"
+                  type="date"
+                  value={expiresDate}
+                  onChange={(e) => setExpiresDate(e.target.value)}
+                  className="flex-1"
+                />
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() => setExpiresDate((prev) => addDaysToDateInput(prev, 30))}
+                >
+                  +30d
+                </Button>
+                {expiresDate ? (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => setExpiresDate("")}
+                  >
+                    {lang === "vi" ? "Xoá" : "Clear"}
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="edit-telegram">Telegram Chat ID</Label>
+            <Input
+              id="edit-telegram"
+              placeholder="12345678"
+              value={telegramChatId}
+              onChange={(e) => setTelegramChatId(e.target.value)}
+            />
           </div>
 
           <DialogFooter className="pt-2">

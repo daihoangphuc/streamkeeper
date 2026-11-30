@@ -1,5 +1,6 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -31,9 +32,10 @@ import { useIsLive, useUploadProgress } from "@/hooks/use-live-events";
 import { describeApiError } from "@/lib/api-client";
 import type { TargetOut } from "@/lib/api-types";
 import { fmtAgo } from "@/lib/format";
-import { useT } from "@/lib/i18n";
-import { usePlatforms, useTargets } from "@/lib/queries";
+import { useLang, useT } from "@/lib/i18n";
+import { qk, usePlatforms, useTargets } from "@/lib/queries";
 import { targetsRepository } from "@/lib/repositories";
+import { useCurrentUser } from "@/lib/use-current-user";
 
 /**
  * Danh sach target.
@@ -64,12 +66,20 @@ const PAGE_SIZES = [5, 10, 15, 20, 50, 100] as const;
 
 function Targets() {
   const tr = useT();
+  const lang = useLang();
+  const queryClient = useQueryClient();
+  const { planTier, maxTargets } = useCurrentUser();
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [pageSize, setPageSize] = useState<number>(10);
   const [page, setPage] = useState(0);
   const targetsState = useTargets();
   const platformsState = usePlatforms();
+
+  const refreshTargetsAndQuota = useCallback(() => {
+    targetsState.refetch();
+    void queryClient.invalidateQueries({ queryKey: qk.currentUser() });
+  }, [queryClient, targetsState]);
 
   const targets = useMemo(() => targetsState.data ?? [], [targetsState.data]);
   const needle = query.trim().toLowerCase();
@@ -102,6 +112,7 @@ function Targets() {
     setPage(0);
   }, [needle, statusFilter, pageSize]);
 
+  const atQuotaLimit = maxTargets > 0 && targets.length >= maxTargets;
   const liveCount = targets.filter((t) => t.is_live).length;
   const subtitle = targetsState.initialLoading
     ? "Loading targets…"
@@ -123,7 +134,7 @@ function Targets() {
             <Button
               size="sm"
               variant="ghost"
-              onClick={targetsState.refetch}
+              onClick={refreshTargetsAndQuota}
               disabled={targetsState.loading}
             >
               <RefreshCw className={`h-3.5 w-3.5 ${targetsState.loading ? "animate-spin" : ""}`} />{" "}
@@ -131,11 +142,17 @@ function Targets() {
             </Button>
             <BulkAddTargetDialog
               platforms={platformsState.data ?? []}
-              onCreated={targetsState.refetch}
+              onCreated={refreshTargetsAndQuota}
+              planTier={planTier}
+              maxTargets={maxTargets}
+              targetsCount={targets.length}
             />
             <AddTargetDialog
               platforms={platformsState.data ?? []}
-              onCreated={targetsState.refetch}
+              onCreated={refreshTargetsAndQuota}
+              planTier={planTier}
+              maxTargets={maxTargets}
+              targetsCount={targets.length}
             />
           </div>
         }
@@ -188,6 +205,20 @@ function Targets() {
               </SelectContent>
             </Select>
           </div>
+          <div
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 font-mono text-xs sm:ml-auto ${
+              atQuotaLimit
+                ? "border-warn/40 bg-warn/10 text-warn"
+                : "border-border bg-surface-2/60 text-muted-foreground"
+            }`}
+          >
+            <span className="font-semibold uppercase text-foreground">{planTier}</span>
+            <span>·</span>
+            <span className="tabular-nums">
+              {targets.length} / {maxTargets === 0 ? "∞" : maxTargets}{" "}
+              {lang === "vi" ? "targets" : "targets"}
+            </span>
+          </div>
         </div>
 
         <section className="panel overflow-hidden">
@@ -214,7 +245,7 @@ function Targets() {
           ) : (
             <div className="sk-fade-in divide-y divide-border">
               {paged.map((t) => (
-                <TargetRow key={t.id} target={t} onChanged={targetsState.refetch} />
+                <TargetRow key={t.id} target={t} onChanged={refreshTargetsAndQuota} />
               ))}
             </div>
           )}

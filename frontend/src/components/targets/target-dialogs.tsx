@@ -30,9 +30,15 @@ import {
 export function AddTargetDialog({
   platforms,
   onCreated,
+  planTier = "free",
+  maxTargets = 0,
+  targetsCount = 0,
 }: {
   platforms: PlatformOut[];
   onCreated: () => void;
+  planTier?: string;
+  maxTargets?: number;
+  targetsCount?: number;
 }) {
   const [open, setOpen] = useState(false);
   const [platform, setPlatform] = useState("tiktok");
@@ -42,8 +48,10 @@ export function AddTargetDialog({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
+  const atQuotaLimit = maxTargets > 0 && targetsCount >= maxTargets;
+
   async function submit() {
-    if (submitting) return;
+    if (submitting || atQuotaLimit) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -94,6 +102,13 @@ export function AddTargetDialog({
             <Compass className="h-3 w-3" />
           </Link>
         </div>
+        {atQuotaLimit ? (
+          <div className="rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-warn">
+            Đã đạt giới hạn {targetsCount}/{maxTargets} targets của gói{" "}
+            <span className="font-mono font-semibold uppercase">{planTier}</span>. Hãy xoá bớt
+            target hoặc nâng cấp gói để thêm mới.
+          </div>
+        ) : null}
         <div className="space-y-3">
           <div className="space-y-1.5">
             <Label>Platform</Label>
@@ -175,7 +190,7 @@ export function AddTargetDialog({
           <Button variant="ghost" onClick={() => setOpen(false)} disabled={submitting}>
             Cancel
           </Button>
-          <Button onClick={submit} disabled={submitting || !username.trim()}>
+          <Button onClick={submit} disabled={submitting || !username.trim() || atQuotaLimit}>
             {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null} Add target
           </Button>
         </DialogFooter>
@@ -204,9 +219,15 @@ function parseBulkHandles(raw: string): string[] {
 export function BulkAddTargetDialog({
   platforms,
   onCreated,
+  planTier = "free",
+  maxTargets = 0,
+  targetsCount = 0,
 }: {
   platforms: PlatformOut[];
   onCreated: () => void;
+  planTier?: string;
+  maxTargets?: number;
+  targetsCount?: number;
 }) {
   const tr = useT();
   const [open, setOpen] = useState(false);
@@ -219,9 +240,11 @@ export function BulkAddTargetDialog({
 
   const parsedHandles = useMemo(() => parseBulkHandles(rawText), [rawText]);
   const enabledPlatforms = platforms.filter((p) => p.is_enabled);
+  const remainingSlots = maxTargets > 0 ? Math.max(0, maxTargets - targetsCount) : null;
+  const atQuotaLimit = remainingSlots !== null && remainingSlots <= 0;
 
   async function submit() {
-    if (submitting || parsedHandles.length === 0) return;
+    if (submitting || parsedHandles.length === 0 || atQuotaLimit) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -291,7 +314,16 @@ export function BulkAddTargetDialog({
             />
             <p className="font-mono text-[11px] text-muted-foreground">
               {tr("targets.bulkCount").replace("{n}", String(parsedHandles.length))}
+              {remainingSlots !== null
+                ? ` · Còn ${remainingSlots}/${maxTargets} slot (gói ${planTier.toUpperCase()})`
+                : ""}
             </p>
+            {atQuotaLimit ? (
+              <div className="rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-warn">
+                Đã đạt giới hạn {targetsCount}/{maxTargets} targets của gói{" "}
+                <span className="font-mono font-semibold uppercase">{planTier}</span>.
+              </div>
+            ) : null}
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
@@ -329,7 +361,10 @@ export function BulkAddTargetDialog({
           <Button variant="ghost" onClick={() => setOpen(false)} disabled={submitting}>
             {tr("common.cancel")}
           </Button>
-          <Button onClick={submit} disabled={submitting || parsedHandles.length === 0}>
+          <Button
+            onClick={submit}
+            disabled={submitting || parsedHandles.length === 0 || atQuotaLimit}
+          >
             {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
             {tr("targets.bulkSubmit").replace("{n}", String(parsedHandles.length))}
           </Button>

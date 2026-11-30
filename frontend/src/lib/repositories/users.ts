@@ -12,6 +12,13 @@ export interface UserAdminItem {
   created_at: string;
   targets_count: number;
   recordings_count: number;
+  plan_tier: string;
+  configured_plan_tier: string;
+  is_plan_expired: boolean;
+  plan_expires_at: string | null;
+  max_targets: number;
+  max_targets_override: number | null;
+  can_export_mp4: boolean;
 }
 
 export interface UserListResponse {
@@ -26,12 +33,18 @@ export interface UserCreateIn {
   name?: string | null;
   role?: string;
   telegram_chat_id?: string | null;
+  plan_tier?: string | null;
+  max_targets_override?: number | null;
+  plan_expires_at?: string | null;
 }
 
 export interface UserUpdateIn {
   name?: string | null;
   role?: string | null;
   telegram_chat_id?: string | null;
+  plan_tier?: string | null;
+  max_targets_override?: number | null;
+  plan_expires_at?: string | null;
 }
 
 export const usersRepository = {
@@ -40,12 +53,14 @@ export const usersRepository = {
     page_size?: number;
     q?: string;
     role?: string;
+    plan?: string;
   }): Promise<UserListResponse> {
     const searchParams: Record<string, string | number> = {};
     if (params?.page) searchParams.page = params.page;
     if (params?.page_size) searchParams.page_size = params.page_size;
     if (params?.q) searchParams.q = params.q;
     if (params?.role) searchParams.role = params.role;
+    if (params?.plan) searchParams.plan = params.plan;
 
     return (await api.get<UserListResponse>("/api/v1/users", { query: searchParams })).data;
   },

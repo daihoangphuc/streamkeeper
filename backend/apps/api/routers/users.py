@@ -6,7 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import (
@@ -17,6 +17,12 @@ from apps.api.auth import (
 )
 from apps.api.schemas import UtcDatetime
 from packages.core.logging import get_logger
+from packages.core.plans import (
+    ALLOWED_PLAN_TIERS,
+    PLAN_FREE,
+    PLAN_UNLIMITED,
+    resolve_user_entitlements,
+)
 from packages.core.settings import get_settings
 from packages.db.models import RecordingSession, User, UserTarget
 from packages.db.session import get_session
@@ -34,6 +40,13 @@ class UserProfileOut(BaseModel):
     role: str
     auth_subject: str | None = None
     auth_type: str = "api_key"
+    plan_tier: str = PLAN_FREE
+    configured_plan_tier: str = PLAN_FREE
+    is_plan_expired: bool = False
+    plan_expires_at: UtcDatetime | None = None
+    max_targets: int = 2
+    targets_used: int = 0
+    can_export_mp4: bool = False
 
 
 class UserStorageSettingsOut(BaseModel):
@@ -59,8 +72,18 @@ def _build_storage_settings_out(u: User) -> UserStorageSettingsOut:
 async def get_current_user_profile(
     request: Request,
     user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_session),
 ) -> UserProfileOut:
     auth_type = getattr(request.state, "auth_type", "api_key")
+    entitlements = resolve_user_entitlements(user)
+    targets_used = int(
+        (
+            await db.execute(
+                select(func.count()).select_from(UserTarget).where(UserTarget.user_id == user.id)
+            )
+        ).scalar_one()
+        or 0
+    )
     return UserProfileOut(
         id=str(user.id),
         email=user.email,
@@ -69,6 +92,13 @@ async def get_current_user_profile(
         role=user.role,
         auth_subject=user.auth_subject,
         auth_type=auth_type,
+        plan_tier=entitlements.plan_tier,
+        configured_plan_tier=entitlements.configured_plan_tier,
+        is_plan_expired=entitlements.is_plan_expired,
+        plan_expires_at=entitlements.plan_expires_at,
+        max_targets=entitlements.max_targets,
+        targets_used=targets_used,
+        can_export_mp4=entitlements.can_export_mp4,
     )
 
 
@@ -171,6 +201,13 @@ class UserAdminOut(BaseModel):
     created_at: UtcDatetime
     targets_count: int = 0
     recordings_count: int = 0
+    plan_tier: str = PLAN_FREE
+    configured_plan_tier: str = PLAN_FREE
+    is_plan_expired: bool = False
+    plan_expires_at: UtcDatetime | None = None
+    max_targets: int = 2
+    max_targets_override: int | None = None
+    can_export_mp4: bool = False
 
 
 class UserListResponse(BaseModel):
@@ -185,12 +222,42 @@ class UserCreateIn(BaseModel):
     name: str | None = None
     role: str = "member"
     telegram_chat_id: str | None = None
+    plan_tier: str | None = None
+    max_targets_override: int | None = None
+    plan_expires_at: UtcDatetime | None = None
 
 
 class UserUpdateIn(BaseModel):
     name: str | None = None
     role: str | None = None
     telegram_chat_id: str | None = None
+    plan_tier: str | None = None
+    max_targets_override: int | None = None
+    plan_expires_at: UtcDatetime | None = None
+
+
+def _validate_plan_fields(
+    plan_tier: str | None,
+    max_targets_override: int | None,
+) -> tuple[str | None, int | None]:
+    """Validate optional plan_tier and max_targets_override inputs."""
+    clean_plan: str | None = None
+    if plan_tier is not None:
+        clean_plan = plan_tier.strip().lower()
+        if clean_plan not in ALLOWED_PLAN_TIERS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"Gói dịch vụ '{clean_plan}' không hợp lệ. "
+                    f"Các gói cho phép: {', '.join(sorted(ALLOWED_PLAN_TIERS))}"
+                ),
+            )
+    if max_targets_override is not None and not (0 <= max_targets_override <= 10000):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Giới hạn target tùy chỉnh phải nằm trong khoảng 0–10000.",
+        )
+    return clean_plan, max_targets_override
 
 
 def _user_counts_subqueries(user_ref: Any):
@@ -209,6 +276,7 @@ def _user_counts_subqueries(user_ref: Any):
 
 
 def _to_user_admin_out(u: User, targets_count: int = 0, recordings_count: int = 0) -> UserAdminOut:
+    entitlements = resolve_user_entitlements(u)
     return UserAdminOut(
         id=str(u.id),
         email=u.email,
@@ -221,6 +289,13 @@ def _to_user_admin_out(u: User, targets_count: int = 0, recordings_count: int = 
         created_at=u.created_at,
         targets_count=int(targets_count or 0),
         recordings_count=int(recordings_count or 0),
+        plan_tier=entitlements.plan_tier,
+        configured_plan_tier=entitlements.configured_plan_tier,
+        is_plan_expired=entitlements.is_plan_expired,
+        plan_expires_at=entitlements.plan_expires_at,
+        max_targets=entitlements.max_targets,
+        max_targets_override=u.max_targets_override,
+        can_export_mp4=entitlements.can_export_mp4,
     )
 
 
@@ -237,6 +312,7 @@ async def list_users(
     page_size: int = Query(20, ge=1, le=100, description="Kích thước trang"),
     q: str | None = Query(None, description="Tìm kiếm theo email hoặc tên"),
     role: str | None = Query(None, description="Lọc theo vai trò"),
+    plan: str | None = Query(None, description="Lọc theo gói dịch vụ"),
     current_user: User = Depends(require_role(["admin", "owner"])),
     db: AsyncSession = Depends(get_session),
 ) -> UserListResponse:
@@ -247,6 +323,24 @@ async def list_users(
         base_filter.append(or_(User.email.ilike(search_pattern), User.name.ilike(search_pattern)))
     if role and role.strip():
         base_filter.append(User.role == role.strip().lower())
+    if isinstance(plan, str) and plan.strip():
+        clean_plan = plan.strip().lower()
+        if clean_plan == PLAN_UNLIMITED:
+            base_filter.append(
+                or_(
+                    User.plan_tier == PLAN_UNLIMITED,
+                    and_(User.plan_tier.is_(None), func.lower(User.role).in_(["owner", "admin"])),
+                )
+            )
+        elif clean_plan == PLAN_FREE:
+            base_filter.append(
+                or_(
+                    User.plan_tier == PLAN_FREE,
+                    and_(User.plan_tier.is_(None), ~func.lower(User.role).in_(["owner", "admin"])),
+                )
+            )
+        else:
+            base_filter.append(User.plan_tier == clean_plan)
 
     count_stmt = select(func.count(User.id))
     if base_filter:
@@ -303,10 +397,19 @@ async def create_user(
             detail="Email này đã được sử dụng bởi người dùng khác.",
         )
 
+    clean_plan, clean_override = _validate_plan_fields(
+        payload.plan_tier,
+        payload.max_targets_override,
+    )
+    resolved_plan = clean_plan or (PLAN_UNLIMITED if clean_role in ("owner", "admin") else PLAN_FREE)
+
     new_user = User(
         email=clean_email,
         name=payload.name.strip() if payload.name and payload.name.strip() else None,
         role=clean_role,
+        plan_tier=resolved_plan,
+        max_targets_override=clean_override,
+        plan_expires_at=payload.plan_expires_at,
         telegram_chat_id=payload.telegram_chat_id.strip() if payload.telegram_chat_id and payload.telegram_chat_id.strip() else None,
         api_key_hash=None,
     )
@@ -383,6 +486,17 @@ async def update_user(
 
     if payload.telegram_chat_id is not None:
         target_user.telegram_chat_id = payload.telegram_chat_id.strip() if payload.telegram_chat_id.strip() else None
+
+    fields_set = payload.model_fields_set
+    if "plan_tier" in fields_set and payload.plan_tier is not None:
+        clean_plan, _ = _validate_plan_fields(payload.plan_tier, None)
+        target_user.plan_tier = clean_plan
+    if "max_targets_override" in fields_set:
+        if payload.max_targets_override is not None:
+            _validate_plan_fields(None, payload.max_targets_override)
+        target_user.max_targets_override = payload.max_targets_override
+    if "plan_expires_at" in fields_set:
+        target_user.plan_expires_at = payload.plan_expires_at
 
     await db.commit()
     await db.refresh(target_user)

@@ -46,6 +46,7 @@ function UsersRoute() {
 
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedRole, setSelectedRole] = useState<string>("all");
+  const [selectedPlan, setSelectedPlan] = useState<string>("all");
   const [page, setPage] = useState(1);
   const pageSize = 20;
 
@@ -54,13 +55,14 @@ function UsersRoute() {
   const [deletingUser, setDeletingUser] = useState<UserAdminItem | null>(null);
 
   const { data, error, isLoading, isFetching, refetch } = useQuery({
-    queryKey: qk.users({ page, pageSize, q: searchQuery, role: selectedRole }),
+    queryKey: qk.users({ page, pageSize, q: searchQuery, role: selectedRole, plan: selectedPlan }),
     queryFn: () =>
       usersRepository.list({
         page,
         page_size: pageSize,
         q: searchQuery.trim() ? searchQuery.trim() : undefined,
         role: selectedRole !== "all" ? selectedRole : undefined,
+        plan: selectedPlan !== "all" ? selectedPlan : undefined,
       }),
   });
 
@@ -85,6 +87,7 @@ function UsersRoute() {
       usersRepository.update(id, payload),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: qk.users() });
+      void queryClient.invalidateQueries({ queryKey: qk.currentUser() });
       setEditingUser(null);
       toast.success(
         lang === "vi" ? "Đã cập nhật thông tin người dùng!" : "User updated successfully!",
@@ -198,6 +201,26 @@ function UsersRoute() {
                 <SelectItem value="member">Member</SelectItem>
                 <SelectItem value="operator">Operator</SelectItem>
                 <SelectItem value="viewer">Viewer</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select
+              value={selectedPlan}
+              onValueChange={(val) => {
+                setSelectedPlan(val);
+                setPage(1);
+              }}
+            >
+              <SelectTrigger
+                aria-label={lang === "vi" ? "Lọc gói dịch vụ" : "Filter plan"}
+                className="w-full sm:w-[150px]"
+              >
+                <SelectValue placeholder={lang === "vi" ? "Lọc gói" : "Filter plan"} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">{lang === "vi" ? "Tất cả gói" : "All Plans"}</SelectItem>
+                <SelectItem value="free">Free</SelectItem>
+                <SelectItem value="pro">Pro</SelectItem>
+                <SelectItem value="unlimited">Unlimited</SelectItem>
               </SelectContent>
             </Select>
           </div>

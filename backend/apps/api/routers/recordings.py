@@ -49,6 +49,7 @@ from packages.core.hls import (
 )
 from packages.core.i18n import t
 from packages.core.logging import get_logger
+from packages.core.plans import resolve_user_entitlements
 from packages.core.settings import get_settings
 from packages.core.storyboard import storyboard_layout, storyboard_vtt_body
 from packages.db.models import (
@@ -344,6 +345,19 @@ async def seek_hint(
     return Response(status_code=202)
 
 
+def _ensure_export_allowed(user: User, lang: str) -> None:
+    """Enforce Pro/Unlimited plan gating for MP4 export and direct download."""
+    if not resolve_user_entitlements(user).can_export_mp4:
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Tính năng Xuất/Tải MP4 chỉ dành cho gói Pro trở lên."
+                if lang == "vi"
+                else "MP4 export requires a Pro plan or higher."
+            ),
+        )
+
+
 @router.get("/{recording_id}/download", response_model=MediaUrlOut)
 async def download_recording(
     recording_id: UUID,
@@ -352,6 +366,7 @@ async def download_recording(
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
+    _ensure_export_allowed(user, request.state.lang)
     row = await _owned_recording(session, user, recording_id, request.state.lang)
     if row.format == "hls":
         raise HTTPException(
@@ -443,6 +458,7 @@ async def create_export_job(
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
+    _ensure_export_allowed(user, request.state.lang)
     row = await _owned_recording(session, user, recording_id, request.state.lang)
     if row.format != "hls":
         raise HTTPException(status_code=400, detail="only HLS recordings need export")

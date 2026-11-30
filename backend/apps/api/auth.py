@@ -39,6 +39,7 @@ _API_KEY_CACHE_MAX = 1024
 _API_KEY_CACHE_LOCK = threading.Lock()
 _API_KEY_SNAPSHOT_FIELDS = (
     "id", "email", "name", "picture", "api_key_hash", "role",
+    "plan_tier", "max_targets_override", "plan_expires_at",
     "telegram_chat_id", "telegram_bot_token", "auth_subject",
 )
 

@@ -110,6 +110,25 @@ async def ensure_schema_compatibility() -> None:
                     sync_conn.execute(sqlalchemy.text("ALTER TABLE users ADD COLUMN name TEXT"))
                 if "picture" not in u_cols:
                     sync_conn.execute(sqlalchemy.text("ALTER TABLE users ADD COLUMN picture TEXT"))
+                if "plan_tier" not in u_cols:
+                    sync_conn.execute(sqlalchemy.text("ALTER TABLE users ADD COLUMN plan_tier TEXT"))
+                    sync_conn.execute(
+                        sqlalchemy.text(
+                            "UPDATE users SET plan_tier = 'unlimited' "
+                            "WHERE plan_tier IS NULL AND LOWER(role) IN ('owner', 'admin')"
+                        )
+                    )
+                    sync_conn.execute(
+                        sqlalchemy.text("UPDATE users SET plan_tier = 'free' WHERE plan_tier IS NULL")
+                    )
+                if "max_targets_override" not in u_cols:
+                    sync_conn.execute(
+                        sqlalchemy.text("ALTER TABLE users ADD COLUMN max_targets_override INTEGER")
+                    )
+                if "plan_expires_at" not in u_cols:
+                    sync_conn.execute(
+                        sqlalchemy.text("ALTER TABLE users ADD COLUMN plan_expires_at TIMESTAMP")
+                    )
             from packages.db.models import (
                 AuditLog,
                 Organization,

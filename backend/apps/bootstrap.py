@@ -106,7 +106,7 @@ async def create_user(email: str) -> None:
             return
 
         raw = generate_api_key()
-        user = User(email=email, api_key_hash=hash_api_key(raw))
+        user = User(email=email, api_key_hash=hash_api_key(raw), plan_tier="unlimited")
         session.add(user)
         await session.flush()
 
