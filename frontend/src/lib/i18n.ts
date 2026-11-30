@@ -217,6 +217,7 @@ const vi = {
   "nav.discovery": "Khám phá",
   "nav.targets": "Targets",
   "nav.recordings": "Bản ghi",
+  "nav.pricing": "Bảng giá",
   "nav.nodes": "Edge Nodes",
   "nav.proxies": "Proxies & Anti-Bot",
   "nav.webhooks": "Webhooks",

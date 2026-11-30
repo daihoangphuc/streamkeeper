@@ -41,6 +41,14 @@ class Settings(BaseSettings):
     # Google OAuth 2.0 / OIDC Direct Configuration
     google_client_id: str = ""
 
+    # Billing / Payment Provider Framework (provider-agnostic: VietQR / SePay / PayOS)
+    billing_bank_bin: str = ""
+    billing_bank_name: str = ""
+    billing_bank_account: str = ""
+    billing_bank_account_name: str = ""
+    billing_webhook_secret: str = ""
+    billing_order_ttl_seconds: int = 600
+
     # Auth0 / OIDC Identity Provider Configuration (legacy / optional fallback)
     auth0_domain: str = ""
     auth0_audience: str = ""

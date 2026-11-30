@@ -10,6 +10,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from apps.api.middleware import ContextMiddleware, NodeUploadLimitMiddleware, RateLimitMiddleware
 from apps.api.routers import (
     audit,
+    billing,
     discovery,
     events,
     health,
@@ -142,3 +143,4 @@ app.include_router(users.router)
 app.include_router(audit.router)
 app.include_router(organizations.router)
 app.include_router(system.router)
+app.include_router(billing.router)

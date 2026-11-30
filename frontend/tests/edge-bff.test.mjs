@@ -500,6 +500,30 @@ try {
     assert.equal(logoutJson.ok, true);
     assert.equal(logoutJson.logoutUrl, undefined);
   }
+
+  // 8) Stateless billing webhooks bypass BFF session injection and CSRF
+  {
+    const sessionToken = await bff.sealJson(
+      { mode: "api_key", token: "sk_user_session_123", exp: 9999999999 },
+      SECRET,
+    );
+    const webhookUrl = new URL("https://streamkeeper.phucndh.tech/api/v1/billing/webhook/payos");
+    const res = await bff.prepareBffApiProxy(
+      new Request(webhookUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: `__Host-sk_session=${sessionToken}`,
+        },
+        body: JSON.stringify({ orderCode: 123 }),
+      }),
+      webhookUrl,
+      BASE_ENV,
+    );
+    assert.equal(res.errorResponse, undefined);
+    assert.equal(res.headers.get("authorization"), null);
+    assert.equal(res.setCookies.length, 0);
+  }
 } finally {
   globalThis.fetch = origFetch;
   fs.rmSync(probeFile, { force: true });

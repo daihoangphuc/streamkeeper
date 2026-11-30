@@ -90,7 +90,11 @@ function RootContent() {
   const { getAccessTokenSilently, getIdTokenClaims, user: auth0User } = auth0;
 
   const [tokenHydrated, setTokenHydrated] = useState(!auth0Configured || hasAnyAuthCredential());
-  const isPublicRoute = pathname === "/login" || pathname === "/privacy" || pathname === "/terms";
+  const isPublicRoute =
+    pathname === "/login" ||
+    pathname === "/privacy" ||
+    pathname === "/terms" ||
+    pathname === "/pricing";
   // Single-user API key counts as a valid session even when OAuth is dormant.
   const hasAuth = bff.enabled ? bff.authenticated : isAuth0Authenticated || hasAnyAuthCredential();
 

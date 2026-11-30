@@ -20,16 +20,20 @@ export interface UserProfile {
   can_export_mp4?: boolean;
 }
 
-export function useCurrentUser() {
+export function useCurrentUser(options?: { enabled?: boolean }) {
+  const enabled = options?.enabled ?? true;
   const { user } = useAuth0();
   const auth0UserEmail = user?.email;
 
   const query = useQuery({
     queryKey: qk.currentUser(),
     queryFn: async () => {
-      const res = await apiRequest<UserProfile>("/api/v1/users/me");
+      const res = await apiRequest<UserProfile>("/api/v1/users/me", {
+        suppressUnauthorizedRedirect: !enabled,
+      });
       return res.data;
     },
+    enabled,
     staleTime: 5 * 60 * 1000,
     retry: 1,
   });

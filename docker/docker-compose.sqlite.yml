@@ -55,6 +55,12 @@ services:
       DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-1}
       MAX_TARGETS_PER_USER: ${MAX_TARGETS_PER_USER:-200}
       ADMIN_EMAILS: ${ADMIN_EMAILS:-}
+      BILLING_BANK_BIN: ${BILLING_BANK_BIN:-}
+      BILLING_BANK_NAME: ${BILLING_BANK_NAME:-}
+      BILLING_BANK_ACCOUNT: ${BILLING_BANK_ACCOUNT:-}
+      BILLING_BANK_ACCOUNT_NAME: ${BILLING_BANK_ACCOUNT_NAME:-}
+      BILLING_WEBHOOK_SECRET: ${BILLING_WEBHOOK_SECRET:-}
+      BILLING_ORDER_TTL_SECONDS: ${BILLING_ORDER_TTL_SECONDS:-600}
       # glibc mặc định tạo tới 8 arena/CPU cho malloc -> RSS phình vô ích trên
       # tiến trình Python nhiều thread. Giới hạn còn 2 arena giúp RSS gọn hơn.
       # Đã thử kèm PYTHONMALLOC=malloc nhưng đo thực tế trên VPS cho thấy api

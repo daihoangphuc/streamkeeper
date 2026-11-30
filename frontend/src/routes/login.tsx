@@ -1,4 +1,4 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { KeyRound, Loader2, ShieldCheck, Signal } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -54,10 +54,8 @@ function Login() {
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const params = useMemo(
-    () => (typeof window === "undefined" ? null : new URLSearchParams(window.location.search)),
-    [],
-  );
+  const searchStr = useRouterState({ select: (s) => s.location.searchStr });
+  const params = useMemo(() => new URLSearchParams(searchStr), [searchStr]);
   const reason = params?.get("reason");
   const callbackError = params?.get("error");
   const redirect = sanitizeRedirect(params?.get("redirect") ?? null);
@@ -286,6 +284,10 @@ function Login() {
         </div>
 
         <div className="mt-4 flex items-center justify-center gap-3 font-mono text-[10px] text-muted-foreground">
+          <Link to="/pricing" className="hover:text-foreground hover:underline">
+            Bảng giá
+          </Link>
+          <span>·</span>
           <Link to="/privacy" className="hover:text-foreground hover:underline">
             Privacy Policy
           </Link>

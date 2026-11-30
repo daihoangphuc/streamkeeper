@@ -103,10 +103,19 @@ export function AddTargetDialog({
           </Link>
         </div>
         {atQuotaLimit ? (
-          <div className="rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-warn">
-            Đã đạt giới hạn {targetsCount}/{maxTargets} targets của gói{" "}
-            <span className="font-mono font-semibold uppercase">{planTier}</span>. Hãy xoá bớt
-            target hoặc nâng cấp gói để thêm mới.
+          <div className="flex items-center justify-between gap-2 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-warn">
+            <span>
+              Đã đạt giới hạn {targetsCount}/{maxTargets} targets của gói{" "}
+              <span className="font-mono font-semibold uppercase">{planTier}</span>. Hãy xoá bớt
+              target hoặc nâng cấp gói để thêm mới.
+            </span>
+            <Link
+              to="/pricing"
+              onClick={() => setOpen(false)}
+              className="shrink-0 font-semibold underline underline-offset-2 hover:opacity-80"
+            >
+              Xem bảng giá
+            </Link>
           </div>
         ) : null}
         <div className="space-y-3">

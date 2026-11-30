@@ -4839,7 +4839,7 @@
           "users"
         ],
         "summary": "List Users",
-        "description": "Lấy danh sách người dùng dành cho Admin/Owner.",
+        "description": "L\u1ea5y danh s\u00e1ch ng\u01b0\u1eddi d\u00f9ng d\u00e0nh cho Admin/Owner.",
         "operationId": "list_users_api_v1_users_get",
         "parameters": [
           {
@@ -4849,11 +4849,11 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "description": "Số trang (1-indexed)",
+              "description": "S\u1ed1 trang (1-indexed)",
               "default": 1,
               "title": "Page"
             },
-            "description": "Số trang (1-indexed)"
+            "description": "S\u1ed1 trang (1-indexed)"
           },
           {
             "name": "page_size",
@@ -4863,11 +4863,11 @@
               "type": "integer",
               "maximum": 100,
               "minimum": 1,
-              "description": "Kích thước trang",
+              "description": "K\u00edch th\u01b0\u1edbc trang",
               "default": 20,
               "title": "Page Size"
             },
-            "description": "Kích thước trang"
+            "description": "K\u00edch th\u01b0\u1edbc trang"
           },
           {
             "name": "q",
@@ -4882,10 +4882,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Tìm kiếm theo email hoặc tên",
+              "description": "T\u00ecm ki\u1ebfm theo email ho\u1eb7c t\u00ean",
               "title": "Q"
             },
-            "description": "Tìm kiếm theo email hoặc tên"
+            "description": "T\u00ecm ki\u1ebfm theo email ho\u1eb7c t\u00ean"
           },
           {
             "name": "role",
@@ -4900,10 +4900,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Lọc theo vai trò",
+              "description": "L\u1ecdc theo vai tr\u00f2",
               "title": "Role"
             },
-            "description": "Lọc theo vai trò"
+            "description": "L\u1ecdc theo vai tr\u00f2"
           },
           {
             "name": "plan",
@@ -4918,10 +4918,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Lọc theo gói dịch vụ",
+              "description": "L\u1ecdc theo g\u00f3i d\u1ecbch v\u1ee5",
               "title": "Plan"
             },
-            "description": "Lọc theo gói dịch vụ"
+            "description": "L\u1ecdc theo g\u00f3i d\u1ecbch v\u1ee5"
           },
           {
             "name": "authorization",
@@ -4984,7 +4984,7 @@
           "users"
         ],
         "summary": "Create User",
-        "description": "Tạo mới một người dùng (hỗ trợ đăng nhập Auth0).",
+        "description": "T\u1ea1o m\u1edbi m\u1ed9t ng\u01b0\u1eddi d\u00f9ng (h\u1ed7 tr\u1ee3 \u0111\u0103ng nh\u1eadp Auth0).",
         "operationId": "create_user_api_v1_users_post",
         "parameters": [
           {
@@ -5060,7 +5060,7 @@
           "users"
         ],
         "summary": "Get User Detail",
-        "description": "Xem chi tiết một người dùng.",
+        "description": "Xem chi ti\u1ebft m\u1ed9t ng\u01b0\u1eddi d\u00f9ng.",
         "operationId": "get_user_detail_api_v1_users__user_id__get",
         "parameters": [
           {
@@ -5133,7 +5133,7 @@
           "users"
         ],
         "summary": "Update User",
-        "description": "Cập nhật thông tin/vai trò của người dùng.",
+        "description": "C\u1eadp nh\u1eadt th\u00f4ng tin/vai tr\u00f2 c\u1ee7a ng\u01b0\u1eddi d\u00f9ng.",
         "operationId": "update_user_api_v1_users__user_id__patch",
         "parameters": [
           {
@@ -5216,7 +5216,7 @@
           "users"
         ],
         "summary": "Delete User",
-        "description": "Xóa một người dùng (không cho phép tự xóa chính mình).",
+        "description": "X\u00f3a m\u1ed9t ng\u01b0\u1eddi d\u00f9ng (kh\u00f4ng cho ph\u00e9p t\u1ef1 x\u00f3a ch\u00ednh m\u00ecnh).",
         "operationId": "delete_user_api_v1_users__user_id__delete",
         "parameters": [
           {
@@ -5970,6 +5970,384 @@
           }
         }
       }
+    },
+    "/api/v1/billing/plans": {
+      "get": {
+        "tags": [
+          "billing"
+        ],
+        "summary": "Get Billing Plans",
+        "description": "Public plan catalog with pricing in VND, TTL, and gateway readiness.",
+        "operationId": "get_billing_plans_api_v1_billing_plans_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingPlansOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/billing/orders": {
+      "post": {
+        "tags": [
+          "billing"
+        ],
+        "summary": "Create Billing Order",
+        "description": "Create a pending upgrade order with a unique SK... code and 10-minute TTL.",
+        "operationId": "create_billing_order_api_v1_billing_orders_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-Auth0-Id-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Auth0-Id-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOrderIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentOrderOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/billing/orders/me": {
+      "get": {
+        "tags": [
+          "billing"
+        ],
+        "summary": "List My Billing Orders",
+        "description": "Return the authenticated user's 20 most recent billing orders.",
+        "operationId": "list_my_billing_orders_api_v1_billing_orders_me_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-Auth0-Id-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Auth0-Id-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PaymentOrderOut"
+                  },
+                  "title": "Response List My Billing Orders Api V1 Billing Orders Me Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/billing/orders/{order_code}": {
+      "get": {
+        "tags": [
+          "billing"
+        ],
+        "summary": "Get Billing Order",
+        "description": "Get status/details of a single billing order (owner or admin only).",
+        "operationId": "get_billing_order_api_v1_billing_orders__order_code__get",
+        "parameters": [
+          {
+            "name": "order_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Order Code"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-Auth0-Id-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Auth0-Id-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentOrderOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/billing/orders/{order_code}/confirm": {
+      "post": {
+        "tags": [
+          "billing"
+        ],
+        "summary": "Confirm Billing Order",
+        "description": "Manually confirm a pending/expired order (Admin/Owner only) and activate the plan.",
+        "operationId": "confirm_billing_order_api_v1_billing_orders__order_code__confirm_post",
+        "parameters": [
+          {
+            "name": "order_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Order Code"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "name": "X-Auth0-Id-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Auth0-Id-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ConfirmOrderIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentOrderOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/billing/webhook/{provider}": {
+      "post": {
+        "tags": [
+          "billing"
+        ],
+        "summary": "Billing Webhook",
+        "description": "Provider-agnostic payment webhook delegated to the PaymentProvider adapter.\n\nFail-closed: returns 503 until BILLING_WEBHOOK_SECRET is configured.\nEnforces signature verification, order expiry, amount check, and atomic idempotency.",
+        "operationId": "billing_webhook_api_v1_billing_webhook__provider__post",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Provider"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookResultOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -6171,6 +6549,111 @@
         ],
         "title": "AuditLogOut"
       },
+      "BillingPlanOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "free",
+              "pro",
+              "unlimited"
+            ],
+            "title": "Id"
+          },
+          "max_targets": {
+            "type": "integer",
+            "title": "Max Targets"
+          },
+          "can_export_mp4": {
+            "type": "boolean",
+            "title": "Can Export Mp4"
+          },
+          "prices_vnd": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Prices Vnd"
+          },
+          "cycle_days": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Cycle Days"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "max_targets",
+          "can_export_mp4",
+          "prices_vnd",
+          "cycle_days"
+        ],
+        "title": "BillingPlanOut"
+      },
+      "BillingPlansOut": {
+        "properties": {
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "default": "VND"
+          },
+          "vietqr_configured": {
+            "type": "boolean",
+            "title": "Vietqr Configured"
+          },
+          "order_ttl_seconds": {
+            "type": "integer",
+            "title": "Order Ttl Seconds",
+            "default": 600
+          },
+          "supported_providers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Supported Providers"
+          },
+          "bank_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Name"
+          },
+          "bank_account_masked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Account Masked"
+          },
+          "plans": {
+            "items": {
+              "$ref": "#/components/schemas/BillingPlanOut"
+            },
+            "type": "array",
+            "title": "Plans"
+          }
+        },
+        "type": "object",
+        "required": [
+          "vietqr_configured",
+          "supported_providers",
+          "plans"
+        ],
+        "title": "BillingPlansOut"
+      },
       "Body_upload_export_file_api_v1_nodes_upload_export_file_post": {
         "properties": {
           "job_id": {
@@ -6363,6 +6846,36 @@
         ],
         "title": "ConfigItemOut"
       },
+      "ConfirmOrderIn": {
+        "properties": {
+          "provider_tx_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Tx Id"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "title": "ConfirmOrderIn"
+      },
       "CountsOut": {
         "properties": {
           "users": {
@@ -6446,6 +6959,39 @@
           "logical_cores"
         ],
         "title": "CpuOut"
+      },
+      "CreateOrderIn": {
+        "properties": {
+          "plan_tier": {
+            "type": "string",
+            "enum": [
+              "pro",
+              "unlimited"
+            ],
+            "title": "Plan Tier"
+          },
+          "billing_cycle": {
+            "type": "string",
+            "enum": [
+              "monthly",
+              "quarterly",
+              "yearly"
+            ],
+            "title": "Billing Cycle",
+            "default": "monthly"
+          },
+          "provider": {
+            "type": "string",
+            "maxLength": 32,
+            "title": "Provider",
+            "default": "vietqr"
+          }
+        },
+        "type": "object",
+        "required": [
+          "plan_tier"
+        ],
+        "title": "CreateOrderIn"
       },
       "DatabaseOut": {
         "properties": {
@@ -7595,6 +8141,170 @@
         ],
         "title": "OrgOut"
       },
+      "PaymentOrderOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "order_code": {
+            "type": "string",
+            "title": "Order Code"
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "plan_tier": {
+            "type": "string",
+            "title": "Plan Tier"
+          },
+          "billing_cycle": {
+            "type": "string",
+            "title": "Billing Cycle"
+          },
+          "amount_vnd": {
+            "type": "integer",
+            "title": "Amount Vnd"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "duration_days": {
+            "type": "integer",
+            "title": "Duration Days"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "provider_tx_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Tx Id"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "paid_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid At"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "transfer_memo": {
+            "type": "string",
+            "title": "Transfer Memo"
+          },
+          "qr_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Qr Url"
+          },
+          "checkout_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checkout Url"
+          },
+          "bank_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Name"
+          },
+          "bank_account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Account"
+          },
+          "bank_account_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bank Account Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "order_code",
+          "user_id",
+          "plan_tier",
+          "billing_cycle",
+          "amount_vnd",
+          "currency",
+          "duration_days",
+          "status",
+          "provider",
+          "expires_at",
+          "created_at",
+          "transfer_memo"
+        ],
+        "title": "PaymentOrderOut"
+      },
       "PlatformOut": {
         "properties": {
           "code": {
@@ -7714,7 +8424,7 @@
           "platform"
         ],
         "title": "ProfileSearchOut",
-        "description": "Envelope for a typeahead answer.\n\n`supported=False` means \"this platform's adapter cannot search\" (not an\nerror): the form falls back to plain manual entry. `cached=True` means the\nanswer came from the short-lived server cache. `degraded=True` means the\nplatform search itself failed or timed out — the list may be incomplete and\nwas not cached, so the UI should offer a retry instead of claiming the\nprofile does not exist."
+        "description": "Envelope for a typeahead answer.\n\n`supported=False` means \"this platform's adapter cannot search\" (not an\nerror): the form falls back to plain manual entry. `cached=True` means the\nanswer came from the short-lived server cache. `degraded=True` means the\nplatform search itself failed or timed out \u2014 the list may be incomplete and\nwas not cached, so the UI should offer a retry instead of claiming the\nprofile does not exist."
       },
       "ProfileSuggestionOut": {
         "properties": {
@@ -9313,6 +10023,35 @@
           "is_enabled"
         ],
         "title": "WebhookOut"
+      },
+      "WebhookResultOut": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "default": true
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "order_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "WebhookResultOut"
       },
       "WorkersOut": {
         "properties": {

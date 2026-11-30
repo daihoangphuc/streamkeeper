@@ -19,6 +19,29 @@ ALLOWED_PLAN_TIERS = frozenset({PLAN_FREE, PLAN_PRO, PLAN_UNLIMITED})
 FREE_MAX_TARGETS = 2
 PRO_MAX_TARGETS = 10
 
+BILLING_CYCLE_DAYS: dict[str, int] = {
+    "monthly": 30,
+    "quarterly": 90,
+    "yearly": 365,
+}
+
+PLAN_PRICES_VND: dict[str, dict[str, int]] = {
+    PLAN_FREE: {"monthly": 0, "quarterly": 0, "yearly": 0},
+    PLAN_PRO: {"monthly": 79_000, "quarterly": 199_000, "yearly": 699_000},
+    PLAN_UNLIMITED: {"monthly": 249_000, "quarterly": 649_000, "yearly": 2_290_000},
+}
+
+
+def resolve_plan_price(plan_tier: str, billing_cycle: str) -> tuple[int, int]:
+    """Return (amount_vnd, duration_days) for a paid plan_tier and billing_cycle."""
+    tier = (plan_tier or "").strip().lower()
+    cycle = (billing_cycle or "").strip().lower()
+    if tier not in (PLAN_PRO, PLAN_UNLIMITED):
+        raise ValueError(f"Unsupported paid plan tier: {tier}")
+    if cycle not in BILLING_CYCLE_DAYS:
+        raise ValueError(f"Unsupported billing cycle: {cycle}")
+    return PLAN_PRICES_VND[tier][cycle], BILLING_CYCLE_DAYS[cycle]
+
 
 @dataclass(frozen=True, slots=True)
 class UserEntitlements:

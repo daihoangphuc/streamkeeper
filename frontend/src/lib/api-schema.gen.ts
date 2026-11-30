@@ -1203,6 +1203,129 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/billing/plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Billing Plans
+         * @description Public plan catalog with pricing in VND, TTL, and gateway readiness.
+         */
+        get: operations["get_billing_plans_api_v1_billing_plans_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/billing/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Billing Order
+         * @description Create a pending upgrade order with a unique SK... code and 10-minute TTL.
+         */
+        post: operations["create_billing_order_api_v1_billing_orders_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/billing/orders/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List My Billing Orders
+         * @description Return the authenticated user's 20 most recent billing orders.
+         */
+        get: operations["list_my_billing_orders_api_v1_billing_orders_me_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/billing/orders/{order_code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Billing Order
+         * @description Get status/details of a single billing order (owner or admin only).
+         */
+        get: operations["get_billing_order_api_v1_billing_orders__order_code__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/billing/orders/{order_code}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Billing Order
+         * @description Manually confirm a pending/expired order (Admin/Owner only) and activate the plan.
+         */
+        post: operations["confirm_billing_order_api_v1_billing_orders__order_code__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/billing/webhook/{provider}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Billing Webhook
+         * @description Provider-agnostic payment webhook delegated to the PaymentProvider adapter.
+         *
+         *     Fail-closed: returns 503 until BILLING_WEBHOOK_SECRET is configured.
+         *     Enforces signature verification, order expiry, amount check, and atomic idempotency.
+         */
+        post: operations["billing_webhook_api_v1_billing_webhook__provider__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1278,6 +1401,49 @@ export interface components {
              */
             created_at: string;
         };
+        /** BillingPlanOut */
+        BillingPlanOut: {
+            /**
+             * Id
+             * @enum {string}
+             */
+            id: "free" | "pro" | "unlimited";
+            /** Max Targets */
+            max_targets: number;
+            /** Can Export Mp4 */
+            can_export_mp4: boolean;
+            /** Prices Vnd */
+            prices_vnd: {
+                [key: string]: number;
+            };
+            /** Cycle Days */
+            cycle_days: {
+                [key: string]: number;
+            };
+        };
+        /** BillingPlansOut */
+        BillingPlansOut: {
+            /**
+             * Currency
+             * @default VND
+             */
+            currency: string;
+            /** Vietqr Configured */
+            vietqr_configured: boolean;
+            /**
+             * Order Ttl Seconds
+             * @default 600
+             */
+            order_ttl_seconds: number;
+            /** Supported Providers */
+            supported_providers: string[];
+            /** Bank Name */
+            bank_name?: string | null;
+            /** Bank Account Masked */
+            bank_account_masked?: string | null;
+            /** Plans */
+            plans: components["schemas"]["BillingPlanOut"][];
+        };
         /** Body_upload_export_file_api_v1_nodes_upload_export_file_post */
         Body_upload_export_file_api_v1_nodes_upload_export_file_post: {
             /** Job Id */
@@ -1347,6 +1513,13 @@ export interface components {
              */
             sensitive: boolean;
         };
+        /** ConfirmOrderIn */
+        ConfirmOrderIn: {
+            /** Provider Tx Id */
+            provider_tx_id?: string | null;
+            /** Note */
+            note?: string | null;
+        };
         /** CountsOut */
         CountsOut: {
             /** Users */
@@ -1372,6 +1545,25 @@ export interface components {
             load_avg_15m?: number | null;
             /** Logical Cores */
             logical_cores: number;
+        };
+        /** CreateOrderIn */
+        CreateOrderIn: {
+            /**
+             * Plan Tier
+             * @enum {string}
+             */
+            plan_tier: "pro" | "unlimited";
+            /**
+             * Billing Cycle
+             * @default monthly
+             * @enum {string}
+             */
+            billing_cycle: "monthly" | "quarterly" | "yearly";
+            /**
+             * Provider
+             * @default vietqr
+             */
+            provider: string;
         };
         /** DatabaseOut */
         DatabaseOut: {
@@ -1806,6 +1998,57 @@ export interface components {
             created_at: string;
             /** Role */
             role?: string | null;
+        };
+        /** PaymentOrderOut */
+        PaymentOrderOut: {
+            /** Id */
+            id: string;
+            /** Order Code */
+            order_code: string;
+            /** User Id */
+            user_id: string;
+            /** Plan Tier */
+            plan_tier: string;
+            /** Billing Cycle */
+            billing_cycle: string;
+            /** Amount Vnd */
+            amount_vnd: number;
+            /** Currency */
+            currency: string;
+            /** Duration Days */
+            duration_days: number;
+            /** Status */
+            status: string;
+            /** Provider */
+            provider: string;
+            /** Provider Tx Id */
+            provider_tx_id?: string | null;
+            /** Note */
+            note?: string | null;
+            /** Paid At */
+            paid_at?: string | null;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Transfer Memo */
+            transfer_memo: string;
+            /** Qr Url */
+            qr_url?: string | null;
+            /** Checkout Url */
+            checkout_url?: string | null;
+            /** Bank Name */
+            bank_name?: string | null;
+            /** Bank Account */
+            bank_account?: string | null;
+            /** Bank Account Name */
+            bank_account_name?: string | null;
         };
         /** PlatformOut */
         PlatformOut: {
@@ -2495,6 +2738,18 @@ export interface components {
             target_id?: string | null;
             /** Is Enabled */
             is_enabled: boolean;
+        };
+        /** WebhookResultOut */
+        WebhookResultOut: {
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+            /** Status */
+            status: string;
+            /** Order Code */
+            order_code?: string | null;
         };
         /** WorkersOut */
         WorkersOut: {
@@ -5285,6 +5540,197 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_billing_plans_api_v1_billing_plans_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingPlansOut"];
+                };
+            };
+        };
+    };
+    create_billing_order_api_v1_billing_orders_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "X-Auth0-Id-Token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateOrderIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentOrderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_my_billing_orders_api_v1_billing_orders_me_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "X-Auth0-Id-Token"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentOrderOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_billing_order_api_v1_billing_orders__order_code__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "X-Auth0-Id-Token"?: string | null;
+            };
+            path: {
+                order_code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentOrderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_billing_order_api_v1_billing_orders__order_code__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "X-Auth0-Id-Token"?: string | null;
+            };
+            path: {
+                order_code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ConfirmOrderIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentOrderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    billing_webhook_api_v1_billing_webhook__provider__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookResultOut"];
                 };
             };
             /** @description Validation Error */

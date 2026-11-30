@@ -150,6 +150,7 @@ export default {
   "nav.discovery": "Discovery",
   "nav.targets": "Targets",
   "nav.recordings": "Recordings",
+  "nav.pricing": "Pricing",
   "nav.nodes": "Edge Nodes",
   "nav.proxies": "Proxies & Anti-Bot",
   "nav.webhooks": "Webhooks",

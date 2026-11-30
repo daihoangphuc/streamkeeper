@@ -143,6 +143,14 @@ function RecordingDetail() {
       lang === "vi"
         ? "Tính năng Xuất MP4 dành cho gói Pro (10 targets + Xuất MP4)."
         : "MP4 export requires a Pro plan or higher.",
+      {
+        action: {
+          label: lang === "vi" ? "Xem bảng giá" : "View pricing",
+          onClick: () => {
+            void navigate({ to: "/pricing" });
+          },
+        },
+      },
     );
   }
 

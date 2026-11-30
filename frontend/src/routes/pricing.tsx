@@ -1,0 +1,905 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import {
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Clock,
+  Copy,
+  Crown,
+  Loader2,
+  QrCode,
+  ShieldCheck,
+  Sparkles,
+  X,
+  Zap,
+} from "lucide-react";
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
+
+import { PublicPageShell } from "@/components/public-page-shell";
+import { usePublicAuthState } from "@/lib/use-public-auth";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { describeApiError } from "@/lib/api-error";
+import { useLang } from "@/lib/i18n";
+import { qk } from "@/lib/queries";
+import {
+  createBillingOrder,
+  getBillingOrder,
+  getBillingPlans,
+  type BillingCycle,
+  type BillingPlanId,
+  type PaymentOrderDto,
+} from "@/lib/repositories/billing";
+import { useCurrentUser } from "@/lib/use-current-user";
+import { cn } from "@/lib/utils";
+
+export const Route = createFileRoute("/pricing")({
+  head: () => ({
+    meta: [
+      { title: "Pricing — StreamKeeper" },
+      {
+        name: "description",
+        content: "Transparent plans for automated 24/7 livestream recording and MP4 archival.",
+      },
+    ],
+  }),
+  component: PricingPage,
+});
+
+const FALLBACK_PRICES: Record<BillingPlanId, Record<BillingCycle, number>> = {
+  free: { monthly: 0, quarterly: 0, yearly: 0 },
+  pro: { monthly: 79_000, quarterly: 199_000, yearly: 699_000 },
+  unlimited: { monthly: 249_000, quarterly: 649_000, yearly: 2_290_000 },
+};
+
+function formatVnd(amount: number): string {
+  if (amount <= 0) return "0đ";
+  return `${new Intl.NumberFormat("vi-VN").format(amount)}đ`;
+}
+
+function getMonthlyEquivalent(amount: number, cycle: BillingCycle): number {
+  if (amount <= 0) return 0;
+  if (cycle === "quarterly") return Math.round(amount / 3);
+  if (cycle === "yearly") return Math.round(amount / 12);
+  return amount;
+}
+
+function PricingPage() {
+  const lang = useLang();
+  const vi = lang === "vi";
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const isAuthenticated = usePublicAuthState();
+  const currentUser = useCurrentUser({ enabled: isAuthenticated });
+
+  const [cycle, setCycle] = useState<BillingCycle>("monthly");
+  const [openFaq, setOpenFaq] = useState<number | null>(0);
+  const [activeOrder, setActiveOrder] = useState<PaymentOrderDto | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const remainingSeconds =
+    activeOrder && activeOrder.status === "pending"
+      ? Math.max(0, Math.floor((Date.parse(activeOrder.expires_at) - nowMs) / 1000))
+      : 0;
+  const isOrderExpired = Boolean(
+    activeOrder &&
+    (activeOrder.status === "expired" ||
+      (activeOrder.status === "pending" && remainingSeconds <= 0)),
+  );
+
+  useEffect(() => {
+    if (!activeOrder || activeOrder.status !== "pending") return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [activeOrder]);
+
+  function formatCountdown(secs: number): string {
+    const m = Math.floor(secs / 60);
+    const s = secs % 60;
+    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+
+  const plansQuery = useQuery({
+    queryKey: ["billing", "plans"],
+    queryFn: ({ signal }) => getBillingPlans(signal),
+    staleTime: 5 * 60 * 1000,
+    retry: 1,
+  });
+
+  const createOrderMutation = useMutation({
+    mutationFn: (planTier: "pro" | "unlimited") =>
+      createBillingOrder({
+        plan_tier: planTier,
+        billing_cycle: cycle,
+        provider: plansQuery.data?.vietqr_configured ? "vietqr" : "manual",
+      }),
+    onSuccess: (order) => {
+      setActiveOrder(order);
+    },
+    onError: (err) => {
+      toast.error(describeApiError(err).message);
+    },
+  });
+
+  // Poll order status every 5 seconds while checkout dialog is open, pending, and not expired
+  const orderPollQuery = useQuery({
+    queryKey: ["billing", "order", activeOrder?.order_code],
+    queryFn: ({ signal }) => getBillingOrder(activeOrder!.order_code, signal),
+    enabled: Boolean(activeOrder && activeOrder.status === "pending" && !isOrderExpired),
+    refetchInterval: 5000,
+    retry: 1,
+  });
+
+  useEffect(() => {
+    if (orderPollQuery.data && activeOrder) {
+      if (orderPollQuery.data.status !== activeOrder.status) {
+        setActiveOrder(orderPollQuery.data);
+      }
+      if (orderPollQuery.data.status === "paid" && activeOrder.status !== "paid") {
+        toast.success(
+          vi
+            ? "Thanh toán thành công! Gói của bạn đã được kích hoạt."
+            : "Payment confirmed! Your plan is now active.",
+        );
+        void queryClient.invalidateQueries({ queryKey: qk.currentUser() });
+      }
+    }
+  }, [orderPollQuery.data, activeOrder, queryClient, vi]);
+
+  const priceMap: Record<BillingPlanId, Record<BillingCycle, number>> = {
+    free: FALLBACK_PRICES.free,
+    pro: FALLBACK_PRICES.pro,
+    unlimited: FALLBACK_PRICES.unlimited,
+  };
+  if (plansQuery.data?.plans) {
+    for (const p of plansQuery.data.plans) {
+      priceMap[p.id] = p.prices_vnd;
+    }
+  }
+
+  const activePlanTier: BillingPlanId | null = isAuthenticated ? currentUser.planTier : null;
+
+  function handleSelectPlan(planId: BillingPlanId) {
+    if (planId === "free") {
+      void navigate({ to: isAuthenticated ? "/targets" : "/login" });
+      return;
+    }
+    if (!isAuthenticated) {
+      void navigate({ to: "/login", search: { redirect: "/pricing" } });
+      return;
+    }
+    createOrderMutation.mutate(planId);
+  }
+
+  async function copyText(key: string, text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      toast.success(vi ? "Đã sao chép" : "Copied to clipboard");
+      setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 2000);
+    } catch {
+      toast.error(vi ? "Không thể sao chép" : "Failed to copy");
+    }
+  }
+
+  const cycles: ReadonlyArray<{
+    id: BillingCycle;
+    label: string;
+    badge?: string;
+  }> = [
+    { id: "monthly", label: vi ? "1 tháng" : "Monthly" },
+    { id: "quarterly", label: vi ? "3 tháng" : "Quarterly", badge: "-16%" },
+    { id: "yearly", label: vi ? "1 năm" : "Yearly", badge: "-26%" },
+  ];
+
+  const tiers: ReadonlyArray<{
+    id: BillingPlanId;
+    name: string;
+    tagline: string;
+    badge?: string;
+    highlight?: boolean;
+    icon: typeof Zap;
+    features: string[];
+  }> = [
+    {
+      id: "free",
+      name: "Free",
+      tagline: vi
+        ? "Trải nghiệm ghi hình tự động hoàn toàn miễn phí."
+        : "Try automated 24/7 livestream recording at zero cost.",
+      icon: Zap,
+      features: vi
+        ? [
+            "Tối đa 2 kênh theo dõi tự động",
+            "Ghi hình 24/7 chất lượng gốc (Source)",
+            "Xem lại trực tuyến mượt mà (HLS + CDN)",
+            "Lưu trữ tự động — không cần tự cấu hình",
+            "Đăng nhập nhanh bằng Google",
+          ]
+        : [
+            "Up to 2 automated monitored channels",
+            "24/7 original-quality (Source) recording",
+            "Smooth online HLS playback via CDN",
+            "Zero-config automatic cloud archiving",
+            "Fast Google sign-in",
+          ],
+    },
+    {
+      id: "pro",
+      name: "Pro",
+      tagline: vi
+        ? "Dành cho Creator, Reviewer và Editor cần tải MP4 nhanh."
+        : "Built for Creators, Reviewers, and Editors who need MP4 exports.",
+      badge: vi ? "Phổ biến nhất" : "Most Popular",
+      highlight: true,
+      icon: Sparkles,
+      features: vi
+        ? [
+            "Tối đa 10 kênh theo dõi đồng thời",
+            "Mở khóa xuất & tải video MP4 không giới hạn",
+            "Ghi hình 1080p60 Source độ nét cao nhất",
+            "Ưu tiên phân bổ trên hệ thống Edge Worker",
+            "Hỗ trợ Webhook & thông báo khi kênh lên sóng",
+          ]
+        : [
+            "Up to 10 concurrent monitored channels",
+            "Unlimited MP4 remux & direct download",
+            "Highest available 1080p60 Source capture",
+            "Priority Edge Worker recording slots",
+            "Live-start Webhooks & notifications",
+          ],
+    },
+    {
+      id: "unlimited",
+      name: "Unlimited",
+      tagline: vi
+        ? "Cho Agency, Team MCN và kho lưu trữ quy mô lớn."
+        : "Designed for Agencies, MCN teams, and high-volume archives.",
+      icon: Crown,
+      features: vi
+        ? [
+            "Không giới hạn số lượng kênh theo dõi",
+            "Toàn bộ quyền lợi của gói Pro",
+            "Xuất MP4 ưu tiên hàng đợi tốc độ cao",
+            "Cách ly dữ liệu đa người dùng chuyên biệt",
+            "Hỗ trợ kỹ thuật ưu tiên từ quản trị viên",
+          ]
+        : [
+            "Unlimited monitored channels",
+            "Everything included in Pro",
+            "High-priority MP4 export queue",
+            "Dedicated multi-tenant data isolation",
+            "Priority administrator technical support",
+          ],
+    },
+  ];
+
+  const comparisonRows: ReadonlyArray<{
+    label: string;
+    free: string | boolean;
+    pro: string | boolean;
+    unlimited: string | boolean;
+  }> = [
+    {
+      label: vi ? "Số kênh theo dõi tự động" : "Monitored channels",
+      free: vi ? "2 kênh" : "2 channels",
+      pro: vi ? "10 kênh" : "10 channels",
+      unlimited: vi ? "Không giới hạn" : "Unlimited",
+    },
+    {
+      label: vi ? "Chất lượng ghi hình" : "Capture quality",
+      free: "Source (HD/FHD)",
+      pro: "Source 1080p60",
+      unlimited: "Source 1080p60",
+    },
+    {
+      label: vi ? "Xem lại trực tuyến (HLS Player)" : "Online HLS playback",
+      free: true,
+      pro: true,
+      unlimited: true,
+    },
+    {
+      label: vi ? "Xuất & tải file MP4" : "MP4 export & download",
+      free: false,
+      pro: true,
+      unlimited: true,
+    },
+    {
+      label: vi ? "Lưu trữ tự động 0 cấu hình" : "Zero-config auto archiving",
+      free: true,
+      pro: true,
+      unlimited: true,
+    },
+    {
+      label: vi ? "Ưu tiên cụm Edge Worker" : "Priority Edge Worker routing",
+      free: false,
+      pro: true,
+      unlimited: true,
+    },
+    {
+      label: vi ? "Hỗ trợ ưu tiên" : "Priority support",
+      free: false,
+      pro: false,
+      unlimited: true,
+    },
+  ];
+
+  const faqs: ReadonlyArray<{ q: string; a: string }> = vi
+    ? [
+        {
+          q: "Tôi có cần tự tạo kênh Telegram hay cấu hình máy chủ không?",
+          a: "Không. Toàn bộ hạ tầng ghi hình và lưu trữ đã được StreamKeeper vận hành tự động ở phía máy chủ. Bạn chỉ cần thêm tên kênh muốn theo dõi và xem lại ngay trên trình duyệt.",
+        },
+        {
+          q: "Thanh toán và kích hoạt gói diễn ra như thế nào?",
+          a: "Khi bạn chọn nâng cấp, hệ thống tạo một mã đơn hàng duy nhất (dạng SKxxxxxxxx). Khi cổng thanh toán tự động (VietQR / SePay / PayOS) được kích hoạt hoặc quản trị viên xác nhận giao dịch, gói của bạn sẽ tự động nâng cấp ngay lập tức mà không cần tải lại trang.",
+        },
+        {
+          q: "Nếu gói Pro / Unlimited hết hạn thì các bản ghi cũ có bị mất không?",
+          a: "Tài khoản sẽ tự động chuyển về hạn mức gói Free (giới hạn 2 kênh mới và khóa nút xuất MP4), nhưng danh sách kênh và các bản ghi hiện có vẫn được giữ nguyên để bạn xem lại.",
+        },
+        {
+          q: "Tôi có thể gia hạn sớm hoặc nâng từ Pro lên Unlimited không?",
+          a: "Có. Khi gia hạn cùng gói trước khi hết hạn, số ngày mới sẽ được cộng dồn trực tiếp vào hạn sử dụng hiện tại của bạn.",
+        },
+      ]
+    : [
+        {
+          q: "Do I need to set up my own server or Telegram channel?",
+          a: "No. Recording workers and archive storage are fully managed on the server side. Simply add the channels you want to monitor and watch recordings directly in your browser.",
+        },
+        {
+          q: "How does checkout and plan activation work?",
+          a: "Selecting a paid plan generates a unique order code (SKxxxxxxxx). Once verified via our payment webhook (VietQR / SePay / PayOS) or confirmed by an administrator, your plan upgrades automatically in real time.",
+        },
+        {
+          q: "What happens to my recordings if my paid plan expires?",
+          a: "Your account gracefully falls back to Free tier limits (2 channels, MP4 export locked). Your existing monitored channels and recordings remain viewable.",
+        },
+        {
+          q: "Can I renew early without losing remaining days?",
+          a: "Yes. Renewing the same plan tier before expiration extends your active expiration date by the full purchased duration.",
+        },
+      ];
+
+  const cycleSuffix =
+    cycle === "monthly"
+      ? vi
+        ? "/tháng"
+        : "/mo"
+      : cycle === "quarterly"
+        ? vi
+          ? "/3 tháng"
+          : "/3 mo"
+        : vi
+          ? "/năm"
+          : "/yr";
+
+  return (
+    <PublicPageShell maxWidthClass="max-w-6xl">
+      <div className="space-y-14 sm:space-y-16">
+        {/* Hero */}
+        <section className="mx-auto max-w-2xl space-y-5 text-center">
+          <div className="inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/8 px-3.5 py-1 text-xs font-medium text-primary">
+            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>
+              {vi
+                ? "Bảng giá minh bạch · Không chi phí ẩn"
+                : "Transparent pricing · No hidden fees"}
+            </span>
+          </div>
+
+          <h1 className="text-3xl font-extrabold tracking-tight text-foreground sm:text-4xl lg:text-5xl">
+            {vi
+              ? "Ghi hình livestream 24/7, trả phí đúng nhu cầu"
+              : "Automated 24/7 livestream archiving at fair pricing"}
+          </h1>
+
+          <p className="text-sm leading-relaxed text-muted-foreground sm:text-base">
+            {vi
+              ? "Bắt đầu miễn phí ngay hôm nay. Nâng cấp lên Pro hoặc Unlimited bất cứ lúc nào để theo dõi nhiều kênh hơn và tải video MP4 không giới hạn."
+              : "Start free today. Upgrade to Pro or Unlimited anytime for higher channel quotas and unlimited MP4 downloads."}
+          </p>
+
+          {/* Billing cycle switcher */}
+          <div className="flex justify-center pt-2">
+            <div
+              role="group"
+              aria-label={vi ? "Chọn chu kỳ thanh toán" : "Choose billing cycle"}
+              className="inline-flex flex-wrap items-center justify-center gap-1 rounded-xl border border-border bg-surface p-1 shadow-xs"
+            >
+              {cycles.map((item) => {
+                const active = cycle === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setCycle(item.id)}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-all sm:text-sm",
+                      active
+                        ? "bg-primary text-primary-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <span>{item.label}</span>
+                    {item.badge ? (
+                      <span
+                        className={cn(
+                          "rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none",
+                          active
+                            ? "bg-primary-foreground/20 text-primary-foreground"
+                            : "bg-success/15 text-success",
+                        )}
+                      >
+                        {item.badge}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* Pricing Cards */}
+        <section
+          aria-label={vi ? "Các gói dịch vụ" : "Subscription plans"}
+          className="grid grid-cols-1 gap-6 lg:grid-cols-3 lg:items-stretch"
+        >
+          {tiers.map((tier) => {
+            const Icon = tier.icon;
+            const totalPrice = priceMap[tier.id][cycle];
+            const monthlyEq = getMonthlyEquivalent(totalPrice, cycle);
+            const isCurrent = activePlanTier === tier.id;
+            const isCreating =
+              createOrderMutation.isPending && createOrderMutation.variables === tier.id;
+
+            return (
+              <div
+                key={tier.id}
+                className={cn(
+                  "relative flex flex-col rounded-2xl border bg-surface p-6 transition-all sm:p-7",
+                  tier.highlight
+                    ? "border-primary shadow-lg ring-1 ring-primary/20"
+                    : "border-border shadow-xs hover:border-border/80",
+                )}
+              >
+                {tier.badge ? (
+                  <div className="absolute -top-3 left-6">
+                    <Badge className="rounded-full px-3 py-0.5 text-[11px] font-semibold shadow-xs">
+                      {tier.badge}
+                    </Badge>
+                  </div>
+                ) : null}
+
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <span
+                      className={cn(
+                        "grid h-10 w-10 place-items-center rounded-xl",
+                        tier.highlight ? "bg-primary/15 text-primary" : "bg-muted text-foreground",
+                      )}
+                    >
+                      <Icon className="h-5 w-5" aria-hidden="true" />
+                    </span>
+                    <div>
+                      <h2 className="text-lg font-bold tracking-tight">{tier.name}</h2>
+                      {isCurrent ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-success">
+                          <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                          {vi ? "Gói hiện tại" : "Current plan"}
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+
+                <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{tier.tagline}</p>
+
+                <div className="mt-6 border-b border-border/80 pb-6">
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="text-3xl font-extrabold tracking-tight tabular-nums sm:text-4xl">
+                      {formatVnd(totalPrice)}
+                    </span>
+                    {totalPrice > 0 ? (
+                      <span className="text-sm text-muted-foreground">{cycleSuffix}</span>
+                    ) : null}
+                  </div>
+                  <p className="mt-1.5 min-h-[1.25rem] text-xs text-muted-foreground">
+                    {totalPrice === 0
+                      ? vi
+                        ? "Miễn phí mãi mãi · Không cần thẻ"
+                        : "Free forever · No card required"
+                      : cycle === "monthly"
+                        ? vi
+                          ? "Gia hạn linh hoạt từng 30 ngày"
+                          : "Flexible 30-day billing"
+                        : vi
+                          ? `Chỉ tương đương ~${formatVnd(monthlyEq)}/tháng`
+                          : `Equivalent to ~${formatVnd(monthlyEq)}/mo`}
+                  </p>
+                </div>
+
+                <ul className="mt-6 flex-1 space-y-3 text-sm">
+                  {tier.features.map((feat) => (
+                    <li key={feat} className="flex items-start gap-2.5 text-foreground/90">
+                      <span className="mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full bg-primary/12 text-primary">
+                        <Check className="h-3 w-3" aria-hidden="true" />
+                      </span>
+                      <span className="leading-snug">{feat}</span>
+                    </li>
+                  ))}
+                </ul>
+
+                <div className="mt-7 pt-2">
+                  <Button
+                    type="button"
+                    variant={tier.highlight ? "default" : "outline"}
+                    className="h-10 w-full font-semibold"
+                    disabled={isCreating}
+                    onClick={() => handleSelectPlan(tier.id)}
+                  >
+                    {isCreating ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                        {vi ? "Đang tạo đơn..." : "Creating order..."}
+                      </>
+                    ) : tier.id === "free" ? (
+                      isAuthenticated ? (
+                        vi ? (
+                          "Vào quản lý kênh"
+                        ) : (
+                          "Go to Channels"
+                        )
+                      ) : vi ? (
+                        "Bắt đầu miễn phí"
+                      ) : (
+                        "Start for Free"
+                      )
+                    ) : isCurrent ? (
+                      vi ? (
+                        `Gia hạn gói ${tier.name}`
+                      ) : (
+                        `Renew ${tier.name}`
+                      )
+                    ) : vi ? (
+                      `Nâng cấp lên ${tier.name}`
+                    ) : (
+                      `Upgrade to ${tier.name}`
+                    )}
+                  </Button>
+                </div>
+              </div>
+            );
+          })}
+        </section>
+
+        {/* Feature Comparison Table */}
+        <section className="space-y-5">
+          <div className="space-y-1 text-center">
+            <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
+              {vi ? "So sánh chi tiết các gói" : "Detailed plan comparison"}
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              {vi
+                ? "Mọi gói đều được cách ly dữ liệu theo tài khoản và hỗ trợ xem lại đa thiết bị."
+                : "Every tier includes multi-tenant data isolation and cross-device playback."}
+            </p>
+          </div>
+
+          <div className="overflow-hidden rounded-2xl border border-border bg-surface">
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[540px] text-left text-sm">
+                <thead>
+                  <tr className="border-b border-border bg-surface-2/60">
+                    <th className="px-5 py-3.5 font-semibold text-foreground">
+                      {vi ? "Tính năng" : "Feature"}
+                    </th>
+                    <th className="px-4 py-3.5 text-center font-semibold text-foreground">Free</th>
+                    <th className="px-4 py-3.5 text-center font-semibold text-primary">Pro</th>
+                    <th className="px-4 py-3.5 text-center font-semibold text-foreground">
+                      Unlimited
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/70">
+                  {comparisonRows.map((row) => (
+                    <tr key={row.label} className="transition-colors hover:bg-muted/30">
+                      <td className="px-5 py-3.5 font-medium text-foreground">{row.label}</td>
+                      {(["free", "pro", "unlimited"] as const).map((col) => {
+                        const val = row[col];
+                        return (
+                          <td key={col} className="px-4 py-3.5 text-center">
+                            {typeof val === "boolean" ? (
+                              val ? (
+                                <Check
+                                  className="mx-auto h-4 w-4 text-success"
+                                  aria-label={vi ? "Có hỗ trợ" : "Included"}
+                                />
+                              ) : (
+                                <X
+                                  className="mx-auto h-4 w-4 text-muted-foreground/45"
+                                  aria-label={vi ? "Không bao gồm" : "Not included"}
+                                />
+                              )
+                            ) : (
+                              <span
+                                className={cn(
+                                  "text-xs font-medium sm:text-sm",
+                                  col === "pro" ? "text-primary" : "text-muted-foreground",
+                                )}
+                              >
+                                {val}
+                              </span>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        {/* FAQ */}
+        <section className="mx-auto max-w-3xl space-y-5">
+          <div className="space-y-1 text-center">
+            <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
+              {vi ? "Câu hỏi thường gặp" : "Frequently Asked Questions"}
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              {vi
+                ? "Giải đáp nhanh về cách hoạt động, thanh toán và gia hạn."
+                : "Quick answers about billing, upgrades, and recording storage."}
+            </p>
+          </div>
+
+          <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface">
+            {faqs.map((item, idx) => {
+              const isOpen = openFaq === idx;
+              return (
+                <div key={item.q}>
+                  <button
+                    type="button"
+                    aria-expanded={isOpen}
+                    onClick={() => setOpenFaq(isOpen ? null : idx)}
+                    className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left text-sm font-semibold text-foreground transition-colors hover:bg-muted/40 sm:px-6"
+                  >
+                    <span>{item.q}</span>
+                    <ChevronDown
+                      className={cn(
+                        "h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200",
+                        isOpen && "rotate-180 text-primary",
+                      )}
+                      aria-hidden="true"
+                    />
+                  </button>
+                  {isOpen ? (
+                    <div className="px-5 pb-4 text-sm leading-relaxed text-muted-foreground sm:px-6">
+                      {item.a}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+
+      {/* Checkout Dialog */}
+      <Dialog open={Boolean(activeOrder)} onOpenChange={(open) => !open && setActiveOrder(null)}>
+        <DialogContent className="max-w-md">
+          {activeOrder ? (
+            <>
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2">
+                  {activeOrder.status === "paid" ? (
+                    <CheckCircle2 className="h-5 w-5 text-success" aria-hidden="true" />
+                  ) : (
+                    <QrCode className="h-5 w-5 text-primary" aria-hidden="true" />
+                  )}
+                  <span>
+                    {activeOrder.status === "paid"
+                      ? vi
+                        ? "Nâng cấp thành công!"
+                        : "Upgrade complete!"
+                      : vi
+                        ? `Đơn nâng cấp gói ${activeOrder.plan_tier.toUpperCase()}`
+                        : `Upgrade to ${activeOrder.plan_tier.toUpperCase()}`}
+                  </span>
+                </DialogTitle>
+                <DialogDescription>
+                  {activeOrder.status === "paid"
+                    ? vi
+                      ? "Tài khoản của bạn đã được mở khóa quyền lợi mới."
+                      : "Your account entitlements have been updated."
+                    : vi
+                      ? "Lưu lại mã đơn hàng bên dưới. Hệ thống tự động kiểm tra trạng thái thanh toán mỗi 5 giây."
+                      : "Keep your order code below. Status refreshes automatically every 5 seconds."}
+                </DialogDescription>
+              </DialogHeader>
+
+              {activeOrder.status === "paid" ? (
+                <div className="space-y-4 py-2">
+                  <div className="rounded-xl border border-success/30 bg-success/10 p-4 text-center text-sm text-success">
+                    {vi
+                      ? `Đã kích hoạt gói ${activeOrder.plan_tier.toUpperCase()} (+${activeOrder.duration_days} ngày).`
+                      : `Activated ${activeOrder.plan_tier.toUpperCase()} (+${activeOrder.duration_days} days).`}
+                  </div>
+                  <Button
+                    type="button"
+                    className="w-full"
+                    onClick={() => {
+                      setActiveOrder(null);
+                      void navigate({ to: "/targets" });
+                    }}
+                  >
+                    {vi ? "Bắt đầu sử dụng ngay" : "Go to Channels"}
+                  </Button>
+                </div>
+              ) : isOrderExpired ? (
+                <div className="space-y-4 py-2">
+                  <div className="rounded-xl border border-warn/35 bg-warn/10 p-4 text-center text-sm text-warn">
+                    {vi
+                      ? `Phiên thanh toán ${activeOrder.order_code} đã hết hạn sau 10 phút. Vui lòng tạo mã thanh toán mới để tiếp tục.`
+                      : `Checkout session ${activeOrder.order_code} expired after 10 minutes. Generate a new payment code to continue.`}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="flex-1"
+                      onClick={() => setActiveOrder(null)}
+                    >
+                      {vi ? "Đóng" : "Close"}
+                    </Button>
+                    <Button
+                      type="button"
+                      className="flex-1"
+                      disabled={createOrderMutation.isPending}
+                      onClick={() => createOrderMutation.mutate(activeOrder.plan_tier)}
+                    >
+                      {createOrderMutation.isPending ? (
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      ) : null}
+                      {vi ? "Tạo mã mới" : "Create new code"}
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {/* VietQR image if configured */}
+                  {activeOrder.qr_url ? (
+                    <div className="flex flex-col items-center rounded-xl border border-border bg-background p-4">
+                      <img
+                        src={activeOrder.qr_url}
+                        alt={vi ? "Mã VietQR thanh toán" : "VietQR payment code"}
+                        className="h-56 w-56 rounded-lg object-contain"
+                      />
+                      <p className="mt-2 text-xs text-muted-foreground">
+                        {vi
+                          ? "Quét bằng ứng dụng ngân hàng để tự động điền số tiền và nội dung"
+                          : "Scan with any VietQR banking app to auto-fill amount and memo"}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-primary/25 bg-primary/8 p-3.5 text-xs leading-relaxed text-foreground">
+                      <div className="flex items-start gap-2.5">
+                        <ShieldCheck
+                          className="mt-0.5 h-4 w-4 shrink-0 text-primary"
+                          aria-hidden="true"
+                        />
+                        <p>
+                          {vi
+                            ? "Đơn hàng của bạn đã được ghi nhận trên hệ thống. Cổng thanh toán tự động (VietQR) sẽ hiển thị mã QR ngay khi quản trị viên gắn tài khoản nhận tiền — bạn có thể gửi mã đơn bên dưới cho quản trị viên để kích hoạt thủ công."
+                            : "Your order has been recorded. Automatic VietQR will appear once the payment gateway is connected — you can share the order code below with an administrator for manual activation."}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Order summary & copyable fields */}
+                  <div className="space-y-2.5 rounded-xl border border-border bg-surface-2/50 p-4 text-sm">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-muted-foreground">{vi ? "Số tiền" : "Amount"}</span>
+                      <span className="font-bold tabular-nums text-foreground">
+                        {formatVnd(activeOrder.amount_vnd)}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-muted-foreground">{vi ? "Thời hạn" : "Duration"}</span>
+                      <span className="font-medium text-foreground">
+                        {activeOrder.duration_days} {vi ? "ngày" : "days"}
+                      </span>
+                    </div>
+
+                    {activeOrder.bank_name ? (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-muted-foreground">{vi ? "Ngân hàng" : "Bank"}</span>
+                        <span className="font-medium text-foreground">{activeOrder.bank_name}</span>
+                      </div>
+                    ) : null}
+
+                    {activeOrder.bank_account ? (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-muted-foreground">
+                          {vi ? "Số tài khoản" : "Account"}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => copyText("account", activeOrder.bank_account!)}
+                          className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-foreground hover:text-primary"
+                        >
+                          <span>{activeOrder.bank_account}</span>
+                          {copiedKey === "account" ? (
+                            <Check className="h-3.5 w-3.5 text-success" />
+                          ) : (
+                            <Copy className="h-3.5 w-3.5 text-muted-foreground" />
+                          )}
+                        </button>
+                      </div>
+                    ) : null}
+
+                    <div className="flex items-center justify-between gap-2 border-t border-border/70 pt-2.5">
+                      <span className="text-muted-foreground">
+                        {vi ? "Nội dung CK / Mã đơn" : "Transfer memo / Code"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => copyText("memo", activeOrder.transfer_memo)}
+                        className="inline-flex items-center gap-1.5 rounded-md bg-primary/12 px-2.5 py-1 font-mono text-xs font-bold text-primary transition-colors hover:bg-primary/20"
+                      >
+                        <span>{activeOrder.transfer_memo}</span>
+                        {copiedKey === "memo" ? (
+                          <Check className="h-3.5 w-3.5 text-success" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Clock className="h-3.5 w-3.5 animate-pulse text-primary" />
+                      <span>
+                        {vi ? "Hết hạn sau" : "Expires in"}{" "}
+                        <strong className="font-mono font-semibold text-foreground tabular-nums">
+                          {formatCountdown(remainingSeconds)}
+                        </strong>
+                      </span>
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2 text-xs"
+                      onClick={() => setActiveOrder(null)}
+                    >
+                      {vi ? "Đóng" : "Close"}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </>
+          ) : null}
+        </DialogContent>
+      </Dialog>
+    </PublicPageShell>
+  );
+}

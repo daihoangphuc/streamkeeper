@@ -76,12 +76,14 @@ export function getNodeApiOrigin(): string {
 
 type UnauthorizedHandler = () => void;
 
+const PUBLIC_PATHS = new Set(["/login", "/privacy", "/terms", "/pricing"]);
+
 function defaultUnauthorizedHandler() {
   if (typeof window === "undefined") return;
   if (isBffEnabled()) {
     markBffUnauthorized();
     purgeGlobalQueryCache();
-    if (window.location.pathname !== "/login") {
+    if (!PUBLIC_PATHS.has(window.location.pathname)) {
       const redirect = encodeURIComponent(window.location.pathname + window.location.search);
       window.location.assign(`/login?reason=unauthorized&redirect=${redirect}`);
     }
@@ -93,7 +95,7 @@ function defaultUnauthorizedHandler() {
   }
   setExplicitAuth0Token(null);
   purgeGlobalQueryCache();
-  if (window.location.pathname !== "/login") {
+  if (!PUBLIC_PATHS.has(window.location.pathname)) {
     const redirect = encodeURIComponent(window.location.pathname + window.location.search);
     window.location.assign(`/login?reason=unauthorized&redirect=${redirect}`);
   }

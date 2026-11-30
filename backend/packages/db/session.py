@@ -133,6 +133,7 @@ async def ensure_schema_compatibility() -> None:
                 AuditLog,
                 Organization,
                 OrganizationMember,
+                PaymentOrder,
                 Permission,
                 Role,
                 RolePermission,
@@ -149,6 +150,14 @@ async def ensure_schema_compatibility() -> None:
                 RolePermission.__table__.create(sync_conn, checkfirst=True)
             if "audit_logs" not in tables:
                 AuditLog.__table__.create(sync_conn, checkfirst=True)
+            if "payment_orders" not in tables:
+                PaymentOrder.__table__.create(sync_conn, checkfirst=True)
+            sync_conn.execute(
+                sqlalchemy.text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_orders_provider_tx_id"
+                    " ON payment_orders(provider_tx_id)"
+                )
+            )
             if "targets" in tables:
                 sync_conn.execute(sqlalchemy.text("UPDATE targets SET check_interval_seconds = 60 WHERE check_interval_seconds < 60"))
                 sync_conn.execute(sqlalchemy.text("CREATE INDEX IF NOT EXISTS idx_targets_status ON targets(status)"))

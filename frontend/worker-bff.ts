@@ -526,7 +526,11 @@ export async function prepareBffApiProxy(
     return { headers, setCookies: [] };
   }
 
-  if (!isBffConfigured(env) || url.pathname.startsWith("/media/")) {
+  if (
+    !isBffConfigured(env) ||
+    url.pathname.startsWith("/media/") ||
+    url.pathname.startsWith("/api/v1/billing/webhook/")
+  ) {
     return { headers, setCookies: [] };
   }
 
