@@ -8,10 +8,10 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { DeleteProgressBar } from "@/components/upload-progress";
 import type { RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
 import { fmtAgo, fmtBytes, fmtDuration } from "@/lib/format";
-import { useT } from "@/lib/i18n";
+import { useLang, useT } from "@/lib/i18n";
 import { cancelPlaybackPrefetch, schedulePlaybackPrefetch } from "@/lib/playback-prefetch";
 import { getWatchProgressPct } from "@/lib/player-prefs";
-import { isDeleting, storageKeyLabel } from "@/lib/recording-display";
+import { formatRecordingTitle, isDeleting } from "@/lib/recording-display";
 import { cn } from "@/lib/utils";
 
 export type JoinedRecording = {
@@ -34,17 +34,26 @@ export const RecordingCard = memo(function RecordingCard({
   onToggle,
   progress,
   eager = false,
+  isAdmin = false,
 }: {
   row: JoinedRecording;
   selected: boolean;
   onToggle: () => void;
   eager?: boolean;
   progress: DeleteProgressSnapshot | null;
+  isAdmin?: boolean;
 }) {
   const tr = useT();
+  const lang = useLang();
   const r = row.recording;
   const deleting = isDeleting(r) || Boolean(progress && progress.state !== "deleted");
   const watchedPct = getWatchProgressPct(r.id, r.duration_seconds);
+  const title = formatRecordingTitle({
+    recording: r,
+    session: row.session,
+    target: row.target,
+    lang,
+  });
   return (
     <div
       style={{ contentVisibility: "auto", containIntrinsicSize: "auto 320px" }}
@@ -78,9 +87,15 @@ export const RecordingCard = memo(function RecordingCard({
             </span>
           ) : null}
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/80 to-transparent" />
-          <span className="absolute left-2 top-2 rounded bg-black/70 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-primary backdrop-blur">
-            {r.format}
-          </span>
+          {isAdmin ? (
+            <span className="absolute left-2 top-2 rounded bg-black/70 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-primary backdrop-blur">
+              {r.format}
+            </span>
+          ) : r.resolution ? (
+            <span className="absolute left-2 top-2 rounded bg-background/85 px-1.5 py-0.5 font-mono text-[10px] font-medium backdrop-blur">
+              {r.resolution}
+            </span>
+          ) : null}
           <span className="absolute bottom-2 right-2 rounded bg-background/85 px-1.5 py-0.5 font-mono text-[10px]">
             {fmtDuration(r.duration_seconds)}
           </span>
@@ -111,20 +126,31 @@ export const RecordingCard = memo(function RecordingCard({
           onMouseLeave={() => cancelPlaybackPrefetch(r.id)}
           className="block"
         >
-          <div className="truncate text-sm font-medium hover:text-primary">
-            {storageKeyLabel(r.storage_key)}
-          </div>
+          <div className="truncate text-sm font-medium hover:text-primary">{title}</div>
         </Link>
         <div className="flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
           {row.target ? <PlatformDot platform={row.target.platform} /> : null}
           <span className="truncate">
-            {row.target ? `@${row.target.username}` : tr("recordings.targetUnknown")}
+            {row.target
+              ? row.target.display_name || `@${row.target.username}`
+              : tr("recordings.targetUnknown")}
           </span>
         </div>
-        <div className="font-mono text-[11px] text-muted-foreground">
-          {fmtBytes(r.file_size_bytes)} · {r.resolution ?? "—"} · {r.format} · {r.storage_tier}
-        </div>
-        <div className="font-mono text-[11px] text-muted-foreground">{fmtAgo(r.created_at)}</div>
+        {isAdmin ? (
+          <>
+            <div className="font-mono text-[11px] text-muted-foreground">
+              {fmtBytes(r.file_size_bytes)} · {r.resolution ?? "—"} · {r.format} · {r.storage_tier}
+            </div>
+            <div className="font-mono text-[11px] text-muted-foreground">
+              {fmtAgo(r.created_at)}
+            </div>
+          </>
+        ) : (
+          <div className="text-xs text-muted-foreground">
+            {fmtAgo(r.created_at)} · {fmtBytes(r.file_size_bytes)}
+            {r.resolution ? ` · ${r.resolution}` : ""}
+          </div>
+        )}
         {progress ? (
           <DeleteProgressBar
             progress={{ ...progress, recording_id: r.id, at: Date.now() }}

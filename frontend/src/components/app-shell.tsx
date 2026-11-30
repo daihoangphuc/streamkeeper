@@ -1,5 +1,5 @@
 import { Link, useRouterState } from "@tanstack/react-router";
-import { useState, useSyncExternalStore } from "react";
+import { useContext, useState, useSyncExternalStore } from "react";
 import {
   Activity,
   BookOpen,
@@ -23,6 +23,7 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { LangToggle, SidebarLogout, ThemeToggle } from "@/components/user-menu";
 import { type I18nKey, useT } from "@/lib/i18n";
 import { useCurrentUser } from "@/lib/use-current-user";
+import { UserShellContext } from "@/lib/user-shell-context";
 
 const NAV_DEFINITIONS: ReadonlyArray<{
   to: string;
@@ -276,6 +277,24 @@ export function Topbar({
   subtitle?: string;
   actions?: React.ReactNode;
 }) {
+  const inUserShell = useContext(UserShellContext);
+
+  if (inUserShell) {
+    return (
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
+        <div className="min-w-0 flex-1">
+          <h1 className="page-header-title truncate">{title}</h1>
+          {subtitle ? <p className="page-header-subtitle truncate">{subtitle}</p> : null}
+        </div>
+        {actions ? (
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+            {actions}
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
   return (
     // Mobile: 2 hàng — (Menu + Title + Lang/Theme) rồi (Actions).
     // Desktop (lg): vẫn 1 hàng như sidebar. `shrink-0` là BẮT BUỘC để không bị ép.

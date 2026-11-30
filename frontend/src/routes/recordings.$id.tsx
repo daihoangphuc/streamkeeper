@@ -22,9 +22,9 @@ import { useLang, useT } from "@/lib/i18n";
 import { qk, useRepoQuery } from "@/lib/queries";
 import {
   deleteProgressPercent,
+  formatRecordingTitle,
   isDeleting,
   isSegmented,
-  storageKeyLabel,
 } from "@/lib/recording-display";
 import { recordingsRepository, sessionsRepository, targetsRepository } from "@/lib/repositories";
 import { useCurrentUser } from "@/lib/use-current-user";
@@ -39,7 +39,8 @@ export const Route = createFileRoute("/recordings/$id")({
 function RecordingDetail() {
   const tr = useT();
   const lang = useLang();
-  const { canExportMp4 } = useCurrentUser();
+  const vi = lang === "vi";
+  const { canExportMp4, isAdmin } = useCurrentUser();
   const { id } = Route.useParams();
   const navigate = useNavigate();
 
@@ -109,9 +110,16 @@ function RecordingDetail() {
     setActionError(null);
     try {
       await recordingsRepository.remove(recording.id);
-      toast.success("Đã nhận yêu cầu xoá (202 accepted)", {
-        description: "Backend xử lý bất đồng bộ; trạng thái sẽ chuyển sang deleting.",
-      });
+      toast.success(
+        isAdmin
+          ? "Đã nhận yêu cầu xoá (202 accepted)"
+          : vi
+            ? "Đã xoá bản ghi"
+            : "Recording deleted",
+        isAdmin
+          ? { description: "Backend xử lý bất đồng bộ; trạng thái sẽ chuyển sang deleting." }
+          : undefined,
+      );
       setConfirmOpen(false);
       void navigate({ to: "/recordings" });
     } catch (err) {
@@ -294,7 +302,13 @@ function RecordingDetail() {
               <div className="sk-shimmer h-9 w-16 rounded-md lg:h-7" />
             </div>
           </div>
-          <div className="sk-fade-in grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+          <div
+            className={
+              isAdmin
+                ? "sk-fade-in grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]"
+                : "sk-fade-in mx-auto w-full max-w-5xl"
+            }
+          >
             <div className="panel overflow-hidden">
               <div className="relative aspect-video w-full overflow-hidden bg-black">
                 <div className="sk-shimmer absolute inset-0 opacity-30" />
@@ -320,18 +334,20 @@ function RecordingDetail() {
                 </div>
               </div>
             </div>
-            <div className="space-y-6">
-              <div className="panel space-y-2.5 p-4 sm:p-5">
-                <div className="sk-shimmer h-3 w-20 rounded" />
-                {Array.from({ length: 6 }).map((_, i) => (
-                  <div key={i} className="sk-shimmer h-4 w-full rounded" />
-                ))}
+            {isAdmin ? (
+              <div className="space-y-6">
+                <div className="panel space-y-2.5 p-4 sm:p-5">
+                  <div className="sk-shimmer h-3 w-20 rounded" />
+                  {Array.from({ length: 6 }).map((_, i) => (
+                    <div key={i} className="sk-shimmer h-4 w-full rounded" />
+                  ))}
+                </div>
+                <div className="panel space-y-2.5 p-4 sm:p-5">
+                  <div className="sk-shimmer h-3 w-28 rounded" />
+                  <div className="sk-shimmer h-5 w-2/3 rounded" />
+                </div>
               </div>
-              <div className="panel space-y-2.5 p-4 sm:p-5">
-                <div className="sk-shimmer h-3 w-28 rounded" />
-                <div className="sk-shimmer h-5 w-2/3 rounded" />
-              </div>
-            </div>
+            ) : null}
           </div>
         </div>
       </>
@@ -353,6 +369,7 @@ function RecordingDetail() {
 
   const segmented = isSegmented(recording);
   const deleting = isDeleting(recording);
+  const displayTitle = formatRecordingTitle({ recording, session, target, lang });
 
   return (
     <>
@@ -375,7 +392,9 @@ function RecordingDetail() {
       ) : null}
       <Topbar
         title={tr("page.recording.title")}
-        subtitle={`${recording.format} · ${recording.storage_tier} · ${recording.id}`}
+        subtitle={
+          isAdmin ? `${recording.format} · ${recording.storage_tier} · ${recording.id}` : undefined
+        }
       />
 
       <div className="page-container">
@@ -501,14 +520,20 @@ function RecordingDetail() {
           </div>
         ) : null}
 
-        <div className="sk-fade-in grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <div
+          className={
+            isAdmin
+              ? "sk-fade-in grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]"
+              : "sk-fade-in mx-auto w-full max-w-5xl"
+          }
+        >
           <section className="panel overflow-hidden">
             <RecordingPlayer
               recordingId={recording.id}
               initialSource={playbackQuery.data ?? null}
               poster={recording.thumbnail_url ?? null}
               storyboardUrl={segmented ? recordingsRepository.urls.storyboard(recording.id) : null}
-              title={storageKeyLabel(recording.storage_key)}
+              title={displayTitle}
               artist={target ? target.display_name || `@${target.username}` : undefined}
               onDurationResolved={(dur) => {
                 if (Number.isFinite(dur) && dur > 0) {
@@ -519,7 +544,7 @@ function RecordingDetail() {
             <div className="space-y-4 border-t border-border p-4 sm:p-5">
               <div className="min-w-0">
                 <h1 className="break-words text-base font-semibold leading-snug sm:text-lg">
-                  {storageKeyLabel(recording.storage_key)}
+                  {displayTitle}
                 </h1>
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums text-muted-foreground">
                   <span>{fmtAgo(recording.created_at)}</span>
@@ -527,6 +552,12 @@ function RecordingDetail() {
                   <span>{fmtDuration(displayDurationSeconds)}</span>
                   <span aria-hidden="true">·</span>
                   <span>{fmtBytes(recording.file_size_bytes)}</span>
+                  {!isAdmin && recording.resolution ? (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>{recording.resolution}</span>
+                    </>
+                  ) : null}
                 </div>
               </div>
               {target ? (
@@ -553,20 +584,24 @@ function RecordingDetail() {
                   </div>
                 </Link>
               ) : null}
-              <details className="border-t border-border/70 pt-3">
-                <summary className="cursor-pointer data-label hover:text-foreground">
-                  storage_key
-                </summary>
-                <div className="mt-2 break-all font-mono text-xs">{recording.storage_key}</div>
-              </details>
+              {isAdmin ? (
+                <details className="border-t border-border/70 pt-3">
+                  <summary className="cursor-pointer data-label hover:text-foreground">
+                    storage_key
+                  </summary>
+                  <div className="mt-2 break-all font-mono text-xs">{recording.storage_key}</div>
+                </details>
+              ) : null}
             </div>
           </section>
 
-          <RecordingMetadataSidebar
-            recording={recording}
-            displayDurationSeconds={displayDurationSeconds}
-            session={session}
-          />
+          {isAdmin ? (
+            <RecordingMetadataSidebar
+              recording={recording}
+              displayDurationSeconds={displayDurationSeconds}
+              session={session}
+            />
+          ) : null}
         </div>
       </div>
     </>

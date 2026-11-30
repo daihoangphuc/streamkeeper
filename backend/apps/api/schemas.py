@@ -92,6 +92,7 @@ class SessionOut(BaseModel):
     target_id: UUID
     status: str
     room_external_id: str | None = None
+    title: str | None = None
     worker_id: str | None = None
     started_at: UtcDatetime | None = None
     ended_at: UtcDatetime | None = None
@@ -107,6 +108,7 @@ class SessionOut(BaseModel):
             target_id=s.target_id,
             status=s.status,
             room_external_id=s.room_external_id,
+            title=getattr(s, "title", None),
             worker_id=s.worker_id,
             started_at=s.started_at,
             ended_at=s.ended_at,
@@ -121,6 +123,7 @@ class RecordingOut(BaseModel):
     id: UUID
     session_id: UUID
     storage_key: str
+    title: str | None = None
     thumbnail_key: str | None = None
     thumbnail_url: str | None = None
     file_size_bytes: int | None = None
@@ -137,12 +140,18 @@ class RecordingOut(BaseModel):
     created_at: UtcDatetime
 
     @classmethod
-    def from_model(cls, f, thumbnail_url: str | None = None) -> "RecordingOut":
+    def from_model(
+        cls,
+        f,
+        thumbnail_url: str | None = None,
+        title: str | None = None,
+    ) -> "RecordingOut":
         from packages.core.settings import get_settings
         return cls(
             id=f.id,
             session_id=f.session_id,
             storage_key=f.storage_key,
+            title=title,
             thumbnail_key=f.thumbnail_key,
             thumbnail_url=thumbnail_url,
             file_size_bytes=f.file_size_bytes,
@@ -160,7 +169,9 @@ class RecordingOut(BaseModel):
         )
 
     @classmethod
-    async def from_model_async(cls, f) -> "RecordingOut":
+    async def from_model_async(
+        cls, f, title: str | None = None
+    ) -> "RecordingOut":
         from packages.storage import get_storage
         thumb_url = None
         if f.thumbnail_key:
@@ -168,7 +179,7 @@ class RecordingOut(BaseModel):
                 thumb_url = await get_storage().presign_download(f.thumbnail_key)
             except Exception:
                 pass
-        return cls.from_model(f, thumbnail_url=thumb_url)
+        return cls.from_model(f, thumbnail_url=thumb_url, title=title)
 
 
 class RecordingDeleteOut(BaseModel):

@@ -109,3 +109,43 @@ export function AppShellSkeleton({ label }: { label?: string }) {
     </div>
   );
 }
+
+/**
+ * Skeleton nhẹ trung tính (header ngang + nội dung) khi đang xác định phiên & role,
+ * tránh nháy khung sidebar Admin đối với user thường.
+ */
+export function WorkspaceBootSkeleton({ label }: { label?: string }) {
+  return (
+    <div className="min-app-frame flex w-full flex-col bg-background">
+      <header aria-hidden="true" className="border-b border-border bg-background/85">
+        <div className="mx-auto flex h-16 w-full max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:h-20">
+          <div className="flex items-center gap-6">
+            <div className="sk-shimmer h-8 w-36 rounded-md" />
+            <div className="hidden items-center gap-2 lg:flex">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <div key={i} className="sk-shimmer h-7 w-16 rounded-md" />
+              ))}
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="sk-shimmer h-9 w-9 rounded-md" />
+            <div className="sk-shimmer h-9 w-9 rounded-md" />
+          </div>
+        </div>
+      </header>
+      <main className="flex-1">
+        <div className="mx-auto w-full max-w-7xl space-y-4 px-4 py-6 sm:px-6 sm:py-8">
+          {label ? <div className="section-eyebrow">{label}</div> : null}
+          <div className="panel space-y-3 p-4 sm:p-5">
+            <div className="sk-shimmer h-5 w-44 rounded" />
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} className="sk-shimmer h-28 w-full rounded-md" />
+              ))}
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}

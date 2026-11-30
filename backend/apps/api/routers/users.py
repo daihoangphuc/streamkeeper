@@ -39,6 +39,7 @@ class UserProfileOut(BaseModel):
     name: str | None = None
     picture: str | None = None
     role: str
+    is_admin: bool = False
     auth_subject: str | None = None
     auth_type: str = "api_key"
     plan_tier: str = PLAN_FREE
@@ -92,6 +93,7 @@ async def get_current_user_profile(
         name=user.name,
         picture=user.picture,
         role=user.role,
+        is_admin=is_admin_user(user),
         auth_subject=user.auth_subject,
         auth_type=auth_type,
         plan_tier=entitlements.plan_tier,
@@ -198,6 +200,7 @@ class UserAdminOut(BaseModel):
     name: str | None = None
     picture: str | None = None
     role: str
+    is_admin: bool = False
     auth_subject: str | None = None
     is_linked_auth0: bool = False
     telegram_chat_id: str | None = None
@@ -286,6 +289,7 @@ def _to_user_admin_out(u: User, targets_count: int = 0, recordings_count: int = 
         name=u.name,
         picture=u.picture,
         role=u.role,
+        is_admin=is_admin_user(u),
         auth_subject=u.auth_subject,
         is_linked_auth0=bool(u.auth_subject),
         telegram_chat_id=u.telegram_chat_id,

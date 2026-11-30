@@ -3,6 +3,7 @@ import { Activity, Film, HardDrive, Radio } from "lucide-react";
 import { useMemo } from "react";
 
 import { Topbar } from "@/components/app-shell";
+import { AdminGuard } from "@/components/admin-guard";
 import { ApiHealthChip } from "@/components/health-status";
 import { LoadError } from "@/components/load-error";
 import { ArchiveTrend, TREND_DAYS, TrendLegend } from "@/components/overview/archive-trend";
@@ -35,7 +36,11 @@ export const Route = createFileRoute("/dashboard")({
       },
     ],
   }),
-  component: Overview,
+  component: () => (
+    <AdminGuard>
+      <Overview />
+    </AdminGuard>
+  ),
 });
 
 /** Số bản ghi cho các panel "gần nhất" — KHÔNG dùng cho KPI lưu trữ. */

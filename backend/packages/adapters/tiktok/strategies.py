@@ -247,6 +247,7 @@ class WebScraperStrategy(BaseStrategy):
                     return LiveStatus(
                         is_live=bool(worker_data.get("is_live")),
                         room_id=w_room_id or target.room_id,
+                        title=worker_data.get("title") or None,
                         avatar_url=worker_data.get("avatar_url"),
                         display_name=worker_data.get("nickname"),
                     )

@@ -76,6 +76,8 @@ async def ensure_schema_compatibility() -> None:
                 cols = [c["name"] for c in inspector.get_columns("recording_sessions")]
                 if "node_region" not in cols:
                     sync_conn.execute(sqlalchemy.text("ALTER TABLE recording_sessions ADD COLUMN node_region TEXT"))
+                if "title" not in cols:
+                    sync_conn.execute(sqlalchemy.text("ALTER TABLE recording_sessions ADD COLUMN title TEXT"))
             if "worker_nodes" not in tables:
                 from packages.db.models import WorkerNode
                 WorkerNode.__table__.create(sync_conn, checkfirst=True)

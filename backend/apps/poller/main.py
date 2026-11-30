@@ -213,12 +213,18 @@ async def _record_failure(target_id, message: str, threshold: int) -> None:
             target.status = "error"
 
 
-async def _open_session(target_id, room_id: str | None) -> bool:
+async def _open_session(target_id, room_id: str | None, title: str | None = None) -> bool:
     """Atomically create a pending session; the partial unique index deduplicates pollers."""
+    clean_title = (title or "").strip()[:300] or None
     try:
         async with session_scope() as session:
             session.add(
-                RecordingSession(target_id=target_id, status="pending", room_external_id=room_id)
+                RecordingSession(
+                    target_id=target_id,
+                    status="pending",
+                    room_external_id=room_id,
+                    title=clean_title,
+                )
             )
             await session.flush()
     except IntegrityError as exc:
@@ -382,7 +388,7 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
 
     sem = asyncio.Semaphore(settings.poller_max_concurrency)
     checks: list[tuple] = []
-    to_open: list[tuple[object, str | None]] = []
+    to_open: list[tuple[object, str | None, str | None]] = []
 
     async def handle(target: Target) -> None:
         # Jitter phai nam NGOAI semaphore. Truoc day no o ben trong, nghia la
@@ -434,7 +440,7 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
                 and target.id in active_watched_target_ids
                 and target.id not in active_ids
             ):
-                to_open.append((target.id, status.room_id))
+                to_open.append((target.id, status.room_id, status.title))
 
     skip_active = bool(getattr(settings, "poller_skip_active_sessions", True))
     due = [
@@ -456,8 +462,8 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
     await _flush_checks(checks)
     # Mo session van phai tach rieng: _open_session dua vao IntegrityError cua
     # partial unique index de chong trung, nen no can transaction cua rieng no.
-    for target_id, room_id in to_open:
-        await _open_session(target_id, room_id)
+    for target_id, room_id, title in to_open:
+        await _open_session(target_id, room_id, title)
 
 
 async def run() -> None:

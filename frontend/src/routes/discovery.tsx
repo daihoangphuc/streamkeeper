@@ -14,7 +14,8 @@ import { usePlatforms, useTargets } from "@/lib/queries";
 import { fmtNumber } from "@/lib/format";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { useT } from "@/lib/i18n";
+import { useLang, useT } from "@/lib/i18n";
+import { useCurrentUser } from "@/lib/use-current-user";
 import {
   Select,
   SelectContent,
@@ -46,6 +47,9 @@ const SEARCH_LIMIT = 5;
 
 function Discovery() {
   const tr = useT();
+  const lang = useLang();
+  const vi = lang === "vi";
+  const { isAdmin } = useCurrentUser();
   const [q, setQ] = useState("");
   const [debouncedQ, setDebouncedQ] = useState("");
   const [platform, setPlatform] = useState("tiktok");
@@ -111,7 +115,7 @@ function Discovery() {
             <div className="mx-auto max-w-2xl">
               <div className="mb-3 flex items-center gap-2 data-label">
                 <span className="h-1.5 w-1.5 rounded-full bg-primary" />
-                Cross-platform search
+                {vi ? "Tìm kiếm kênh trực tuyến" : "Creator search"}
               </div>
               <h2 className="text-3xl font-bold tracking-tight">{tr("page.discovery.heading")}</h2>
               <p className="mt-1 text-sm text-muted-foreground">
@@ -182,10 +186,10 @@ function Discovery() {
                     {result.results?.length ?? 0} kết quả gợi ý
                   </span>
                   <div>
-                    {result.degraded ? (
+                    {isAdmin && result.degraded ? (
                       <span className="text-warn">⚠ {tr("page.discovery.degraded")}</span>
                     ) : null}
-                    {result.cached ? (
+                    {isAdmin && result.cached ? (
                       <span className="text-success">✓ {tr("page.discovery.cached")}</span>
                     ) : null}
                     {result.supported ? null : (

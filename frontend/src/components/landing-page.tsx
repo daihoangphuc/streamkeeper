@@ -4,6 +4,7 @@ import { Check, Cloud, Film, Lock, Smartphone } from "lucide-react";
 import { PublicPageShell } from "@/components/public-page-shell";
 import { Button } from "@/components/ui/button";
 import { useLang } from "@/lib/i18n";
+import { useCurrentUser } from "@/lib/use-current-user";
 import { usePublicAuthState } from "@/lib/use-public-auth";
 import { cn } from "@/lib/utils";
 
@@ -11,6 +12,15 @@ export function LandingPage() {
   const lang = useLang();
   const vi = lang === "vi";
   const isAuthenticated = usePublicAuthState();
+  const { isAdmin } = useCurrentUser({ enabled: isAuthenticated });
+  const workspaceTo = isAdmin ? "/dashboard" : "/targets";
+  const workspaceLabel = isAdmin
+    ? vi
+      ? "Vào bảng điều khiển"
+      : "Open console"
+    : vi
+      ? "Quản lý kênh theo dõi"
+      : "Manage channels";
 
   const pipelineStages = vi
     ? [
@@ -206,7 +216,7 @@ export function LandingPage() {
             <div className="flex flex-wrap items-center gap-3">
               {isAuthenticated ? (
                 <Button asChild size="lg">
-                  <Link to="/dashboard">{vi ? "Vào bảng điều khiển" : "Open console"}</Link>
+                  <Link to={workspaceTo}>{workspaceLabel}</Link>
                 </Button>
               ) : (
                 <Button asChild size="lg">
@@ -436,7 +446,7 @@ export function LandingPage() {
                   >
                     {plan.id === "free" ? (
                       isAuthenticated ? (
-                        <Link to="/dashboard">{vi ? "Vào bảng điều khiển" : "Open console"}</Link>
+                        <Link to={workspaceTo}>{workspaceLabel}</Link>
                       ) : (
                         <Link to="/login" search={{ mode: "register" } as never}>
                           {vi ? "Đăng ký miễn phí" : "Sign up free"}

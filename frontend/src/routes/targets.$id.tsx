@@ -9,14 +9,17 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { RecordingThumb } from "@/components/recording-thumb";
 import { fmtAgo, fmtBytes, fmtDuration, fmtTime } from "@/lib/format";
 import { describeApiError } from "@/lib/api-client";
+import type { SessionOut } from "@/lib/api-types";
+import { useQuery } from "@tanstack/react-query";
 import { recordingsRepository, targetsRepository } from "@/lib/repositories";
 import { qk, useRepoQuery } from "@/lib/queries";
 import { useIsLive, useUploadProgress } from "@/hooks/use-live-events";
 import { TargetAvatar } from "@/components/target-avatar";
 import { UploadProgressBar } from "@/components/upload-progress";
-import { storageKeyLabel } from "@/lib/recording-display";
+import { formatRecordingTitle } from "@/lib/recording-display";
 import { Button } from "@/components/ui/button";
-import { useT } from "@/lib/i18n";
+import { useLang, useT } from "@/lib/i18n";
+import { useCurrentUser } from "@/lib/use-current-user";
 
 export const Route = createFileRoute("/targets/$id")({
   head: () => ({
@@ -27,13 +30,28 @@ export const Route = createFileRoute("/targets/$id")({
 
 function TargetDetail() {
   const tr = useT();
+  const lang = useLang();
+  const vi = lang === "vi";
+  const { isAdmin } = useCurrentUser();
   const { id } = Route.useParams();
   const navigate = useNavigate();
 
   const targetState = useRepoQuery(qk.target(id), () => targetsRepository.get(id));
-  const sessionsState = useRepoQuery(qk.targetSessions(id, 50), () =>
-    targetsRepository.listSessions(id, { limit: 50 }),
-  );
+  const sessionsQuery = useQuery<SessionOut[], Error>({
+    queryKey: qk.targetSessions(id, 50),
+    queryFn: () => targetsRepository.listSessions(id, { limit: 50 }),
+    enabled: isAdmin,
+    staleTime: 30000,
+    gcTime: 600000,
+    refetchOnWindowFocus: false,
+  });
+  const sessionsState = {
+    data: sessionsQuery.data ?? null,
+    error: sessionsQuery.error ?? null,
+    loading: sessionsQuery.isFetching,
+    initialLoading: sessionsQuery.isPending && sessionsQuery.data === undefined,
+    refetch: () => void sessionsQuery.refetch(),
+  };
   const recordingsState = useRepoQuery(qk.recordings({ target_id: id, limit: 20 }), () =>
     recordingsRepository.list({ target_id: id, limit: 20 }),
   );
@@ -72,11 +90,15 @@ function TargetDetail() {
         sessionsState.refetch();
       } else {
         const result = await targetsRepository.remove(target.id);
-        toast.success(tr("target.deletedToast").replace("{username}", target.username), {
-          description: tr("target.deletedToastDesc")
-            .replace("{sessions}", String(result.stopped_sessions?.length ?? 0))
-            .replace("{recordings}", String(result.deleting_recordings?.length ?? 0)),
-        });
+        if (isAdmin) {
+          toast.success(tr("target.deletedToast").replace("{username}", target.username), {
+            description: tr("target.deletedToastDesc")
+              .replace("{sessions}", String(result.stopped_sessions?.length ?? 0))
+              .replace("{recordings}", String(result.deleting_recordings?.length ?? 0)),
+          });
+        } else {
+          toast.success(vi ? `Đã xoá kênh @${target.username}` : `Removed @${target.username}`);
+        }
         setConfirmOpen(false);
         void navigate({ to: "/targets" });
         return;
@@ -128,8 +150,10 @@ function TargetDetail() {
         onConfirm={() => void run("delete")}
       />
       <Topbar
-        title={`@${target.username}`}
-        subtitle={`${target.platform} · ${target.id}`}
+        title={isAdmin ? `@${target.username}` : target.display_name || `@${target.username}`}
+        subtitle={
+          isAdmin ? `${target.platform} · ${target.id}` : `@${target.username} · ${target.platform}`
+        }
         actions={
           // Trên mobile chỉ hiện icon (có aria-label/title), từ sm hiện cả nhãn —
           // giữ topbar gọn, tránh phải xuống dòng nhiều lần.
@@ -154,24 +178,24 @@ function TargetDetail() {
                 {target.status === "paused" ? tr("common.resume") : tr("common.pause")}
               </span>
             </Button>
-            {/* POST to the stop endpoint is the only documented live action.
-                There is no "force check" endpoint, so that button was removed. */}
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => run("stop")}
-              disabled={busy !== null || !liveSession}
-              aria-label={tr("common.stop")}
-              title={tr("common.stop")}
-              className="touch-44"
-            >
-              {busy === "stop" ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Square className="h-3.5 w-3.5" />
-              )}
-              <span className="hidden sm:inline">{tr("common.stop")}</span>
-            </Button>
+            {isAdmin ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => run("stop")}
+                disabled={busy !== null || !liveSession}
+                aria-label={tr("common.stop")}
+                title={tr("common.stop")}
+                className="touch-44"
+              >
+                {busy === "stop" ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Square className="h-3.5 w-3.5" />
+                )}
+                <span className="hidden sm:inline">{tr("common.stop")}</span>
+              </Button>
+            ) : null}
             <Button
               size="sm"
               variant="ghost"
@@ -219,30 +243,77 @@ function TargetDetail() {
             />
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-lg font-semibold">@{target.username}</span>
+                <span className="text-lg font-semibold">
+                  {isAdmin ? `@${target.username}` : target.display_name || `@${target.username}`}
+                </span>
                 <PlatformDot platform={target.platform} />
                 <LiveBadge live={liveOverride} />
                 <StatusPill status={target.status} />
               </div>
-              <div className="mt-1 font-mono text-[11px] text-muted-foreground">id {target.id}</div>
+              {isAdmin ? (
+                <div className="mt-1 font-mono text-[11px] text-muted-foreground">
+                  id {target.id}
+                </div>
+              ) : target.display_name ? (
+                <div className="mt-0.5 font-mono text-xs text-muted-foreground">
+                  @{target.username}
+                </div>
+              ) : null}
             </div>
           </div>
 
-          <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <Stat label="quality_pref" value={target.quality_pref} />
-            <Stat label="check_interval" value={`${target.check_interval_seconds}s`} />
-            <Stat
-              label="last_checked_at"
-              value={target.last_checked_at ? fmtAgo(target.last_checked_at) : "—"}
-            />
-            <Stat
-              label="last_live_at"
-              value={target.last_live_at ? fmtAgo(target.last_live_at) : "—"}
-            />
-          </div>
+          {isAdmin ? (
+            <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <Stat label="quality_pref" value={target.quality_pref} />
+              <Stat label="check_interval" value={`${target.check_interval_seconds}s`} />
+              <Stat
+                label="last_checked_at"
+                value={target.last_checked_at ? fmtAgo(target.last_checked_at) : "—"}
+              />
+              <Stat
+                label="last_live_at"
+                value={target.last_live_at ? fmtAgo(target.last_live_at) : "—"}
+              />
+            </div>
+          ) : (
+            <div className="mt-5 grid gap-4 border-t border-border/70 pt-4 sm:grid-cols-3">
+              <Stat
+                label={vi ? "Chế độ theo dõi" : "Monitoring"}
+                value={
+                  target.status === "paused"
+                    ? vi
+                      ? "Đang tạm dừng"
+                      : "Paused"
+                    : vi
+                      ? "Tự động 24/7"
+                      : "Auto 24/7"
+                }
+              />
+              <Stat
+                label={vi ? "Chất lượng ghi" : "Capture quality"}
+                value={
+                  target.quality_pref === "source"
+                    ? vi
+                      ? "Bản gốc (Source)"
+                      : "Original (Source)"
+                    : target.quality_pref.toUpperCase()
+                }
+              />
+              <Stat
+                label={vi ? "Lên sóng gần nhất" : "Last live"}
+                value={
+                  target.last_live_at
+                    ? fmtAgo(target.last_live_at)
+                    : vi
+                      ? "Chưa ghi nhận"
+                      : "Not yet"
+                }
+              />
+            </div>
+          )}
         </section>
 
-        {liveSession ? (
+        {isAdmin && liveSession ? (
           <section className="panel scanline p-5">
             <PanelHeader kicker="live session" title={`Session ${liveSession.id.slice(0, 8)}`} />
             <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -267,78 +338,164 @@ function TargetDetail() {
           </section>
         ) : null}
 
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-          <section className="panel">
-            <div className="border-b border-border px-5 py-3">
-              <PanelHeader kicker="sessions" title={tr("target.recentSessions")} />
-            </div>
-            {sessionsState.initialLoading ? (
-              <RowSkeleton rows={4} />
-            ) : sessionsState.error ? (
-              <LoadError error={sessionsState.error} onRetry={sessionsState.refetch} />
-            ) : sessions.length === 0 ? (
-              <div className="p-10 text-center text-sm text-muted-foreground">
-                {tr("target.noSessions")}
+        {isAdmin ? (
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+            <section className="panel">
+              <div className="border-b border-border px-5 py-3">
+                <PanelHeader kicker="sessions" title={tr("target.recentSessions")} />
               </div>
-            ) : (
-              <div className="divide-y divide-border">
-                {sessions.map((s) => (
-                  <div key={s.id} className="flex flex-wrap items-center gap-3 px-5 py-3">
-                    <StatusPill status={s.status} />
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate font-mono text-xs">{s.id}</div>
-                      <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">
-                        {s.started_at ? fmtAgo(s.started_at) : tr("target.notStarted")}
-                        {s.ended_at ? ` → ${fmtTime(s.ended_at)}` : ""} · {s.quality ?? "—"}
-                      </div>
-                      {s.error_message ? (
-                        <div className="mt-1 font-mono text-[11px] text-destructive">
-                          {s.error_message}
+              {sessionsState.initialLoading ? (
+                <RowSkeleton rows={4} />
+              ) : sessionsState.error ? (
+                <LoadError error={sessionsState.error} onRetry={sessionsState.refetch} />
+              ) : sessions.length === 0 ? (
+                <div className="p-10 text-center text-sm text-muted-foreground">
+                  {tr("target.noSessions")}
+                </div>
+              ) : (
+                <div className="divide-y divide-border">
+                  {sessions.map((s) => (
+                    <div key={s.id} className="flex flex-wrap items-center gap-3 px-5 py-3">
+                      <StatusPill status={s.status} />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-mono text-xs">{s.title || s.id}</div>
+                        <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                          {s.started_at ? fmtAgo(s.started_at) : tr("target.notStarted")}
+                          {s.ended_at ? ` → ${fmtTime(s.ended_at)}` : ""} · {s.quality ?? "—"}
                         </div>
-                      ) : null}
+                        {s.error_message ? (
+                          <div className="mt-1 font-mono text-[11px] text-destructive">
+                            {s.error_message}
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section className="panel">
+              <div className="border-b border-border px-5 py-3">
+                <PanelHeader kicker="recordings" title={tr("target.recordingsList")} />
+              </div>
+              {recordingsState.initialLoading ? (
+                <RowSkeleton rows={3} />
+              ) : recordingsState.error ? (
+                <LoadError error={recordingsState.error} onRetry={recordingsState.refetch} />
+              ) : recordings.length === 0 ? (
+                <div className="p-10 text-center text-sm text-muted-foreground">
+                  {tr("target.noRecordings")}
+                </div>
+              ) : (
+                <div className="divide-y divide-border">
+                  {recordings.map((r) => (
+                    <Link
+                      key={r.id}
+                      to="/recordings/$id"
+                      params={{ id: r.id }}
+                      className="flex items-center gap-3 px-5 py-3 transition hover:bg-surface-2/40"
+                    >
+                      <div className="h-10 w-16 shrink-0 overflow-hidden rounded bg-black">
+                        <RecordingThumb
+                          recordingId={r.id}
+                          thumbnailKey={r.thumbnail_key}
+                          thumbnailUrl={r.thumbnail_url}
+                          label=""
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-xs font-medium">
+                          {formatRecordingTitle({
+                            recording: r,
+                            target,
+                            lang,
+                            includeCreator: false,
+                          })}
+                        </div>
+                        <div className="font-mono text-[11px] text-muted-foreground">
+                          {fmtDuration(r.duration_seconds)} · {fmtBytes(r.file_size_bytes)} ·{" "}
+                          {r.format}
+                        </div>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        ) : (
+          <section className="space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h2 className="section-heading">{tr("target.recordingsList")}</h2>
+                <p className="text-xs text-muted-foreground">
+                  {vi
+                    ? `${recordings.length} video đã lưu tự động từ kênh này`
+                    : `${recordings.length} saved videos from this creator`}
+                </p>
+              </div>
+              {recordings.length > 0 ? (
+                <Button asChild variant="outline" size="sm">
+                  <Link to="/recordings">{vi ? "Xem tất cả bản ghi" : "All recordings"}</Link>
+                </Button>
+              ) : null}
+            </div>
+
+            {recordingsState.initialLoading ? (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <div key={i} className="panel overflow-hidden">
+                    <div className="sk-shimmer aspect-video w-full" />
+                    <div className="space-y-2 p-4">
+                      <div className="sk-shimmer h-4 w-3/4 rounded" />
+                      <div className="sk-shimmer h-3 w-1/2 rounded" />
                     </div>
                   </div>
                 ))}
               </div>
-            )}
-          </section>
-
-          <section className="panel">
-            <div className="border-b border-border px-5 py-3">
-              <PanelHeader kicker="recordings" title={tr("target.recordingsList")} />
-            </div>
-            {recordingsState.initialLoading ? (
-              <RowSkeleton rows={3} />
             ) : recordingsState.error ? (
-              <LoadError error={recordingsState.error} onRetry={recordingsState.refetch} />
+              <div className="panel">
+                <LoadError error={recordingsState.error} onRetry={recordingsState.refetch} />
+              </div>
             ) : recordings.length === 0 ? (
-              <div className="p-10 text-center text-sm text-muted-foreground">
+              <div className="panel p-12 text-center text-sm text-muted-foreground">
                 {tr("target.noRecordings")}
               </div>
             ) : (
-              <div className="divide-y divide-border">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {recordings.map((r) => (
                   <Link
                     key={r.id}
                     to="/recordings/$id"
                     params={{ id: r.id }}
-                    className="flex items-center gap-3 px-5 py-3 transition hover:bg-surface-2/40"
+                    className="panel group overflow-hidden transition hover:border-primary/40"
                   >
-                    <div className="h-10 w-16 shrink-0 overflow-hidden rounded bg-black">
-                      <RecordingThumb
-                        recordingId={r.id}
-                        thumbnailKey={r.thumbnail_key}
-                        thumbnailUrl={r.thumbnail_url}
-                        label=""
-                      />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-xs font-medium">
-                        {storageKeyLabel(r.storage_key)}
+                    <div className="relative aspect-video overflow-hidden bg-black">
+                      <div className="h-full w-full transition duration-500 group-hover:scale-105">
+                        <RecordingThumb
+                          recordingId={r.id}
+                          thumbnailKey={r.thumbnail_key}
+                          thumbnailUrl={r.thumbnail_url}
+                        />
                       </div>
-                      <div className="font-mono text-[11px] text-muted-foreground">
-                        {fmtDuration(r.duration_seconds)} · {fmtBytes(r.file_size_bytes)} ·{" "}
-                        {r.format}
+                      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/80 to-transparent" />
+                      <span className="absolute bottom-2 right-2 rounded bg-background/85 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
+                        {fmtDuration(r.duration_seconds)}
+                      </span>
+                    </div>
+                    <div className="space-y-1 p-4">
+                      <div className="truncate text-sm font-medium group-hover:text-primary">
+                        {formatRecordingTitle({
+                          recording: r,
+                          target,
+                          lang,
+                          includeCreator: false,
+                        })}
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        {fmtAgo(r.created_at)} · {fmtBytes(r.file_size_bytes)}
+                        {r.resolution ? ` · ${r.resolution}` : ""}
                       </div>
                     </div>
                   </Link>
@@ -346,7 +503,7 @@ function TargetDetail() {
               </div>
             )}
           </section>
-        </div>
+        )}
       </div>
     </>
   );

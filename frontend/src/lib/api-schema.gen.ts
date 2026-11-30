@@ -2227,6 +2227,8 @@ export interface components {
             session_id: string;
             /** Storage Key */
             storage_key: string;
+            /** Title */
+            title?: string | null;
             /** Thumbnail Key */
             thumbnail_key?: string | null;
             /** Thumbnail Url */
@@ -2291,6 +2293,8 @@ export interface components {
             status: string;
             /** Room External Id */
             room_external_id?: string | null;
+            /** Title */
+            title?: string | null;
             /** Worker Id */
             worker_id?: string | null;
             /** Started At */
@@ -2524,6 +2528,11 @@ export interface components {
             picture?: string | null;
             /** Role */
             role: string;
+            /**
+             * Is Admin
+             * @default false
+             */
+            is_admin: boolean;
             /** Auth Subject */
             auth_subject?: string | null;
             /**
@@ -2621,6 +2630,11 @@ export interface components {
             picture?: string | null;
             /** Role */
             role: string;
+            /**
+             * Is Admin
+             * @default false
+             */
+            is_admin: boolean;
             /** Auth Subject */
             auth_subject?: string | null;
             /**

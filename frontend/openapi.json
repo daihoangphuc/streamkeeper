@@ -8642,6 +8642,17 @@
             "type": "string",
             "title": "Storage Key"
           },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
           "thumbnail_key": {
             "anyOf": [
               {
@@ -8814,6 +8825,17 @@
               }
             ],
             "title": "Room External Id"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
           },
           "worker_id": {
             "anyOf": [
@@ -9437,6 +9459,11 @@
             "type": "string",
             "title": "Role"
           },
+          "is_admin": {
+            "type": "boolean",
+            "title": "Is Admin",
+            "default": false
+          },
           "auth_subject": {
             "anyOf": [
               {
@@ -9677,6 +9704,11 @@
           "role": {
             "type": "string",
             "title": "Role"
+          },
+          "is_admin": {
+            "type": "boolean",
+            "title": "Is Admin",
+            "default": false
           },
           "auth_subject": {
             "anyOf": [

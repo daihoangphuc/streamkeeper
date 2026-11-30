@@ -56,10 +56,12 @@ export const Route = createFileRoute("/targets/")({
   component: Targets,
 });
 
-// Mobile/tablet (<lg): mỗi hàng là card xếp dọc đủ 6 trường; desktop (lg:) giữ nguyên
-// lưới 6 cột như trước — không trường nào bị ẩn, chỉ đổi cách trình bày.
-const GRID =
+// Mobile/tablet (<lg): mỗi hàng là card xếp dọc; desktop (lg:) Admin giữ đủ 6 cột kỹ thuật,
+// còn User thường gọn 4 cột (Kênh / Trạng thái / Lên sóng gần nhất / Thao tác).
+const ADMIN_GRID =
   "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 lg:grid-cols-[minmax(0,3fr)_100px_120px_120px_140px_80px] lg:items-center lg:gap-4";
+const USER_GRID =
+  "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 lg:grid-cols-[minmax(0,3fr)_140px_180px_100px] lg:items-center lg:gap-4";
 const CELL = "col-span-2 flex items-center justify-between gap-3 lg:col-span-1 lg:block";
 const LABEL = "data-label lg:hidden";
 const PAGE_SIZES = [5, 10, 15, 20, 50, 100] as const;
@@ -67,8 +69,10 @@ const PAGE_SIZES = [5, 10, 15, 20, 50, 100] as const;
 function Targets() {
   const tr = useT();
   const lang = useLang();
+  const vi = lang === "vi";
   const queryClient = useQueryClient();
-  const { planTier, maxTargets } = useCurrentUser();
+  const { planTier, maxTargets, isAdmin } = useCurrentUser();
+  const gridClass = isAdmin ? ADMIN_GRID : USER_GRID;
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [pageSize, setPageSize] = useState<number>(10);
@@ -223,17 +227,30 @@ function Targets() {
 
         <section className="panel overflow-hidden">
           {/* Hàng tiêu đề cột chỉ hiện ở desktop; dưới lg nhãn nằm trong từng card. */}
-          <div className={`${GRID} hidden border-b border-border px-5 py-2.5 data-label lg:grid`}>
-            <span>target</span>
-            <span>status</span>
-            <span>quality</span>
-            <span>interval</span>
-            <span>last checked</span>
-            <span className="text-right">actions</span>
-          </div>
+          {isAdmin ? (
+            <div
+              className={`${gridClass} hidden border-b border-border px-5 py-2.5 data-label lg:grid`}
+            >
+              <span>target</span>
+              <span>status</span>
+              <span>quality</span>
+              <span>interval</span>
+              <span>last checked</span>
+              <span className="text-right">actions</span>
+            </div>
+          ) : (
+            <div
+              className={`${gridClass} hidden border-b border-border px-5 py-2.5 data-label lg:grid`}
+            >
+              <span>{vi ? "Kênh theo dõi" : "Channel"}</span>
+              <span>{vi ? "Trạng thái" : "Status"}</span>
+              <span>{vi ? "Lên sóng gần nhất" : "Last live"}</span>
+              <span className="text-right">{vi ? "Thao tác" : "Actions"}</span>
+            </div>
+          )}
 
           {targetsState.initialLoading ? (
-            <TargetRowsSkeleton />
+            <TargetRowsSkeleton isAdmin={isAdmin} gridClass={gridClass} />
           ) : targetsState.error ? (
             <LoadError error={targetsState.error} onRetry={targetsState.refetch} />
           ) : filtered.length === 0 ? (
@@ -245,7 +262,13 @@ function Targets() {
           ) : (
             <div className="sk-fade-in divide-y divide-border">
               {paged.map((t) => (
-                <TargetRow key={t.id} target={t} onChanged={refreshTargetsAndQuota} />
+                <TargetRow
+                  key={t.id}
+                  target={t}
+                  isAdmin={isAdmin}
+                  gridClass={gridClass}
+                  onChanged={refreshTargetsAndQuota}
+                />
               ))}
             </div>
           )}
@@ -288,8 +311,19 @@ function Targets() {
   );
 }
 
-function TargetRow({ target, onChanged }: { target: TargetOut; onChanged: () => void }) {
+function TargetRow({
+  target,
+  isAdmin,
+  gridClass,
+  onChanged,
+}: {
+  target: TargetOut;
+  isAdmin: boolean;
+  gridClass: string;
+  onChanged: () => void;
+}) {
   const tr = useT();
+  const vi = useLang() === "vi";
   const live = useIsLive(target);
   const upload = useUploadProgress(target.id);
   const [busy, setBusy] = useState<"toggle" | "delete" | null>(null);
@@ -316,11 +350,15 @@ function TargetRow({ target, onChanged }: { target: TargetOut; onChanged: () => 
     setError(null);
     try {
       const result = await targetsRepository.remove(target.id);
-      toast.success(tr("target.deletedToast").replace("{username}", target.username), {
-        description: tr("target.deletedToastDesc")
-          .replace("{sessions}", String(result.stopped_sessions?.length ?? 0))
-          .replace("{recordings}", String(result.deleting_recordings?.length ?? 0)),
-      });
+      if (isAdmin) {
+        toast.success(tr("target.deletedToast").replace("{username}", target.username), {
+          description: tr("target.deletedToastDesc")
+            .replace("{sessions}", String(result.stopped_sessions?.length ?? 0))
+            .replace("{recordings}", String(result.deleting_recordings?.length ?? 0)),
+        });
+      } else {
+        toast.success(vi ? `Đã xoá kênh @${target.username}` : `Removed @${target.username}`);
+      }
       setConfirmOpen(false);
       onChanged();
     } catch (err) {
@@ -333,7 +371,7 @@ function TargetRow({ target, onChanged }: { target: TargetOut; onChanged: () => 
 
   return (
     <div className="px-5 py-3 transition hover:bg-surface-2/40">
-      <div className={GRID}>
+      <div className={gridClass}>
         <ConfirmDialog
           open={confirmOpen}
           onOpenChange={setConfirmOpen}
@@ -384,25 +422,40 @@ function TargetRow({ target, onChanged }: { target: TargetOut; onChanged: () => 
         </div>
 
         <div className={CELL}>
-          <span className={LABEL}>status</span>
+          <span className={LABEL}>{isAdmin ? "status" : vi ? "Trạng thái" : "Status"}</span>
           <StatusPill status={target.status} />
         </div>
-        <div className={CELL}>
-          <span className={LABEL}>quality</span>
-          <span className="font-mono text-xs text-muted-foreground">{target.quality_pref}</span>
-        </div>
-        <div className={CELL}>
-          <span className={LABEL}>interval</span>
-          <span className="font-mono text-xs text-muted-foreground">
-            {target.check_interval_seconds}s
-          </span>
-        </div>
-        <div className={CELL}>
-          <span className={LABEL}>last checked</span>
-          <span className="truncate font-mono text-xs text-muted-foreground">
-            {target.last_checked_at ? fmtAgo(target.last_checked_at) : "—"}
-          </span>
-        </div>
+        {isAdmin ? (
+          <>
+            <div className={CELL}>
+              <span className={LABEL}>quality</span>
+              <span className="font-mono text-xs text-muted-foreground">{target.quality_pref}</span>
+            </div>
+            <div className={CELL}>
+              <span className={LABEL}>interval</span>
+              <span className="font-mono text-xs text-muted-foreground">
+                {target.check_interval_seconds}s
+              </span>
+            </div>
+            <div className={CELL}>
+              <span className={LABEL}>last checked</span>
+              <span className="truncate font-mono text-xs text-muted-foreground">
+                {target.last_checked_at ? fmtAgo(target.last_checked_at) : "—"}
+              </span>
+            </div>
+          </>
+        ) : (
+          <div className={CELL}>
+            <span className={LABEL}>{vi ? "Lên sóng gần nhất" : "Last live"}</span>
+            <span className="truncate font-mono text-xs text-muted-foreground">
+              {target.last_live_at
+                ? fmtAgo(target.last_live_at)
+                : vi
+                  ? "Chưa phát sóng"
+                  : "Not live yet"}
+            </span>
+          </div>
+        )}
 
         <div className="mt-1 flex items-center justify-end gap-1.5 max-lg:col-start-2 max-lg:row-start-1 lg:mt-0">
           {/* PATCH /targets/{id} with {enabled} is the only documented pause/resume.
@@ -452,18 +505,22 @@ function TargetRow({ target, onChanged }: { target: TargetOut; onChanged: () => 
   );
 }
 
-function TargetRowsSkeleton() {
+function TargetRowsSkeleton({ isAdmin, gridClass }: { isAdmin: boolean; gridClass: string }) {
   return (
     <div className="divide-y divide-border">
       {Array.from({ length: 6 }).map((_, i) => (
-        <div key={i} className={`${GRID} px-5 py-3`}>
+        <div key={i} className={`${gridClass} px-5 py-3`}>
           <div className="flex items-center gap-3">
             <div className="h-9 w-9 shrink-0 animate-pulse rounded-full bg-surface-2" />
             <div className="h-4 w-40 animate-pulse rounded bg-surface-2" />
           </div>
           <div className="h-4 w-16 animate-pulse rounded bg-surface-2" />
-          <div className="h-4 w-14 animate-pulse rounded bg-surface-2" />
-          <div className="h-4 w-12 animate-pulse rounded bg-surface-2" />
+          {isAdmin ? (
+            <>
+              <div className="h-4 w-14 animate-pulse rounded bg-surface-2" />
+              <div className="h-4 w-12 animate-pulse rounded bg-surface-2" />
+            </>
+          ) : null}
           <div className="h-4 w-20 animate-pulse rounded bg-surface-2" />
           <div className="ml-auto h-7 w-16 animate-pulse rounded bg-surface-2" />
         </div>

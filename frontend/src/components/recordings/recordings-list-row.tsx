@@ -8,13 +8,15 @@ import type {
 import { Checkbox } from "@/components/ui/checkbox";
 import { DeleteProgressBar } from "@/components/upload-progress";
 import { fmtAgo, fmtBytes, fmtDuration } from "@/lib/format";
-import { useT } from "@/lib/i18n";
+import { useLang, useT } from "@/lib/i18n";
 import { cancelPlaybackPrefetch, schedulePlaybackPrefetch } from "@/lib/playback-prefetch";
-import { storageKeyLabel } from "@/lib/recording-display";
+import { formatRecordingTitle } from "@/lib/recording-display";
 import { cn } from "@/lib/utils";
 
-const LIST_GRID =
+const ADMIN_LIST_GRID =
   "grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1.5 lg:grid-cols-[28px_minmax(0,3fr)_120px_110px_110px_120px] lg:items-center lg:gap-4";
+const USER_LIST_GRID =
+  "grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1.5 lg:grid-cols-[28px_minmax(0,3fr)_120px_110px_130px] lg:items-center lg:gap-4";
 const LIST_CELL =
   "col-start-2 flex items-center justify-between gap-3 lg:col-start-auto lg:block lg:min-w-0";
 const LIST_LABEL = "data-label lg:hidden";
@@ -24,35 +26,46 @@ export function RecordingsListTable({
   selected,
   deleteProgress,
   onToggle,
+  isAdmin = false,
 }: {
   rows: JoinedRecording[];
   selected: Set<string>;
   deleteProgress: Record<string, DeleteProgressSnapshot | undefined>;
   onToggle: (id: string) => void;
+  isAdmin?: boolean;
 }) {
   const tr = useT();
+  const lang = useLang();
+  const vi = lang === "vi";
+  const gridClass = isAdmin ? ADMIN_LIST_GRID : USER_LIST_GRID;
 
   return (
     <section className="panel overflow-hidden">
       <div
-        className={cn(LIST_GRID, "hidden border-b border-border px-5 py-2.5 data-label lg:grid")}
+        className={cn(gridClass, "hidden border-b border-border px-5 py-2.5 data-label lg:grid")}
       >
         <span />
-        <span>storage_key</span>
-        <span>duration</span>
-        <span>size</span>
-        <span>format</span>
-        <span>created</span>
+        <span>{vi ? "Bản ghi" : "Recording"}</span>
+        <span>{vi ? "Thời lượng" : "Duration"}</span>
+        <span>{vi ? "Dung lượng" : "Size"}</span>
+        {isAdmin ? <span>format</span> : null}
+        <span>{vi ? "Thời gian" : "Created"}</span>
       </div>
       <div className="divide-y divide-border">
         {rows.map((row) => {
           const progress = deleteProgress[row.recording.id] ?? null;
+          const title = formatRecordingTitle({
+            recording: row.recording,
+            session: row.session,
+            target: row.target,
+            lang,
+          });
           return (
             <div
               key={row.recording.id}
               className="px-4 py-3 transition hover:bg-surface-2/40 sm:px-5"
             >
-              <div className={LIST_GRID}>
+              <div className={gridClass}>
                 <Checkbox
                   checked={selected.has(row.recording.id)}
                   onCheckedChange={() => onToggle(row.recording.id)}
@@ -65,34 +78,36 @@ export function RecordingsListTable({
                   onMouseLeave={() => cancelPlaybackPrefetch(row.recording.id)}
                   className="min-w-0"
                 >
-                  <div className="truncate text-sm hover:text-primary">
-                    {storageKeyLabel(row.recording.storage_key)}
-                  </div>
+                  <div className="truncate text-sm font-medium hover:text-primary">{title}</div>
                   <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
                     {row.target ? <PlatformDot platform={row.target.platform} /> : null}
-                    {row.target ? `@${row.target.username}` : tr("recordings.targetUnknown")}
+                    {row.target
+                      ? row.target.display_name || `@${row.target.username}`
+                      : tr("recordings.targetUnknown")}
                   </div>
                 </Link>
                 <div className={LIST_CELL}>
-                  <span className={LIST_LABEL}>duration</span>
+                  <span className={LIST_LABEL}>{vi ? "Thời lượng" : "Duration"}</span>
                   <span className="font-mono text-xs tabular-nums text-muted-foreground">
                     {fmtDuration(row.recording.duration_seconds)}
                   </span>
                 </div>
                 <div className={LIST_CELL}>
-                  <span className={LIST_LABEL}>size</span>
+                  <span className={LIST_LABEL}>{vi ? "Dung lượng" : "Size"}</span>
                   <span className="font-mono text-xs tabular-nums text-muted-foreground">
                     {fmtBytes(row.recording.file_size_bytes)}
                   </span>
                 </div>
+                {isAdmin ? (
+                  <div className={LIST_CELL}>
+                    <span className={LIST_LABEL}>format</span>
+                    <span className="font-mono text-xs text-muted-foreground">
+                      {row.recording.format}
+                    </span>
+                  </div>
+                ) : null}
                 <div className={LIST_CELL}>
-                  <span className={LIST_LABEL}>format</span>
-                  <span className="font-mono text-xs text-muted-foreground">
-                    {row.recording.format}
-                  </span>
-                </div>
-                <div className={LIST_CELL}>
-                  <span className={LIST_LABEL}>created</span>
+                  <span className={LIST_LABEL}>{vi ? "Thời gian" : "Created"}</span>
                   <span className="font-mono text-xs tabular-nums text-muted-foreground">
                     {fmtAgo(row.recording.created_at)}
                   </span>

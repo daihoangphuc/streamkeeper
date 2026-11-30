@@ -6,7 +6,8 @@ import { toast } from "sonner";
 import { InlineApiError } from "@/components/load-error";
 import { API_LIMITS, type PlatformOut, type QualityPref } from "@/lib/api-types";
 import { targetsRepository } from "@/lib/repositories";
-import { useT } from "@/lib/i18n";
+import { useLang, useT } from "@/lib/i18n";
+import { useCurrentUser } from "@/lib/use-current-user";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -40,6 +41,8 @@ export function AddTargetDialog({
   maxTargets?: number;
   targetsCount?: number;
 }) {
+  const vi = useLang() === "vi";
+  const { isAdmin } = useCurrentUser();
   const [open, setOpen] = useState(false);
   const [platform, setPlatform] = useState("tiktok");
   const [username, setUsername] = useState("");
@@ -153,46 +156,50 @@ export function AddTargetDialog({
               className="font-mono"
             />
             <p className="text-[11px] text-muted-foreground">
-              Bắt buộc — bỏ trống sẽ nhận 422 <code>error.target_username_required</code>.
+              {vi
+                ? "Nhập @username của kênh cần theo dõi tự động 24/7."
+                : "Enter the creator's @username to monitor 24/7."}
             </p>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label>Quality</Label>
-              <Select value={quality} onValueChange={(v) => setQuality(v as QualityPref)}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="source">source</SelectItem>
-                  <SelectItem value="fhd">fhd (1080p)</SelectItem>
-                  <SelectItem value="hd">hd (720p)</SelectItem>
-                  <SelectItem value="sd">sd</SelectItem>
-                </SelectContent>
-              </Select>
+          {isAdmin ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label>Quality</Label>
+                <Select value={quality} onValueChange={(v) => setQuality(v as QualityPref)}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="source">source</SelectItem>
+                    <SelectItem value="fhd">fhd (1080p)</SelectItem>
+                    <SelectItem value="hd">hd (720p)</SelectItem>
+                    <SelectItem value="sd">sd</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Check interval</Label>
+                <Select value={interval} onValueChange={setIntervalValue}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={String(API_LIMITS.checkIntervalSeconds.min)}>
+                      {API_LIMITS.checkIntervalSeconds.min}s (tối thiểu)
+                    </SelectItem>
+                    <SelectItem value="10">10s</SelectItem>
+                    <SelectItem value="30">30s</SelectItem>
+                    <SelectItem value="60">60s</SelectItem>
+                    <SelectItem value="300">5 phút</SelectItem>
+                    <SelectItem value="900">15 phút</SelectItem>
+                    <SelectItem value={String(API_LIMITS.checkIntervalSeconds.max)}>
+                      1 giờ (tối đa)
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
-            <div className="space-y-1.5">
-              <Label>Check interval</Label>
-              <Select value={interval} onValueChange={setIntervalValue}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={String(API_LIMITS.checkIntervalSeconds.min)}>
-                    {API_LIMITS.checkIntervalSeconds.min}s (tối thiểu)
-                  </SelectItem>
-                  <SelectItem value="10">10s</SelectItem>
-                  <SelectItem value="30">30s</SelectItem>
-                  <SelectItem value="60">60s</SelectItem>
-                  <SelectItem value="300">5 phút</SelectItem>
-                  <SelectItem value="900">15 phút</SelectItem>
-                  <SelectItem value={String(API_LIMITS.checkIntervalSeconds.max)}>
-                    1 giờ (tối đa)
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
+          ) : null}
           <InlineApiError error={error} />
         </div>
         <DialogFooter>
@@ -239,6 +246,7 @@ export function BulkAddTargetDialog({
   targetsCount?: number;
 }) {
   const tr = useT();
+  const { isAdmin } = useCurrentUser();
   const [open, setOpen] = useState(false);
   const [platform, setPlatform] = useState("tiktok");
   const [rawText, setRawText] = useState("");
@@ -334,36 +342,38 @@ export function BulkAddTargetDialog({
               </div>
             ) : null}
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label>Quality</Label>
-              <Select value={quality} onValueChange={(v) => setQuality(v as QualityPref)}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="source">source</SelectItem>
-                  <SelectItem value="fhd">fhd (1080p)</SelectItem>
-                  <SelectItem value="hd">hd (720p)</SelectItem>
-                  <SelectItem value="sd">sd</SelectItem>
-                </SelectContent>
-              </Select>
+          {isAdmin ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label>Quality</Label>
+                <Select value={quality} onValueChange={(v) => setQuality(v as QualityPref)}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="source">source</SelectItem>
+                    <SelectItem value="fhd">fhd (1080p)</SelectItem>
+                    <SelectItem value="hd">hd (720p)</SelectItem>
+                    <SelectItem value="sd">sd</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Check interval</Label>
+                <Select value={interval} onValueChange={setIntervalValue}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="30">30s</SelectItem>
+                    <SelectItem value="60">60s</SelectItem>
+                    <SelectItem value="120">2 phút</SelectItem>
+                    <SelectItem value="300">5 phút</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
-            <div className="space-y-1.5">
-              <Label>Check interval</Label>
-              <Select value={interval} onValueChange={setIntervalValue}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="30">30s</SelectItem>
-                  <SelectItem value="60">60s</SelectItem>
-                  <SelectItem value="120">2 phút</SelectItem>
-                  <SelectItem value="300">5 phút</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
+          ) : null}
           <InlineApiError error={error} />
         </div>
         <DialogFooter>

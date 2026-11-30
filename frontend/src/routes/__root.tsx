@@ -10,7 +10,8 @@ import {
 import { useEffect, useState } from "react";
 
 import { AppSidebar, MobileNavDrawer } from "@/components/app-shell";
-import { AppShellSkeleton, RouteProgressBar } from "@/components/page-skeleton";
+import { RouteProgressBar, WorkspaceBootSkeleton } from "@/components/page-skeleton";
+import { PublicPageShell } from "@/components/public-page-shell";
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 import { useDocumentTitle } from "@/hooks/use-document-title";
@@ -28,7 +29,7 @@ function NotFoundComponent() {
         <h1 className="text-7xl font-black tracking-tighter">{tr("notFound.title")}</h1>
         <p className="mt-2 text-sm text-muted-foreground">{tr("notFound.description")}</p>
         <Button asChild className="mt-6">
-          <Link to="/dashboard">{tr("notFound.action")}</Link>
+          <Link to="/">{tr("notFound.action")}</Link>
         </Button>
       </div>
     </div>
@@ -56,7 +57,7 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
             {tr("errorBoundary.retry")}
           </Button>
           <Button asChild variant="outline">
-            <Link to="/dashboard">{tr("errorBoundary.overview")}</Link>
+            <Link to="/">{tr("errorBoundary.overview")}</Link>
           </Button>
         </div>
       </div>
@@ -75,6 +76,7 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
 import { Auth0ProviderWrapper, getAuth0Config, useAuth0 } from "@/lib/auth0";
 import { hasAnyAuthCredential, hasApiKeyCredential, setExplicitAuth0Token } from "@/lib/auth-token";
 import { useBffSession } from "@/lib/bff-auth";
+import { useCurrentUser } from "@/lib/use-current-user";
 
 function RootContent() {
   const tr = useT();
@@ -98,6 +100,9 @@ function RootContent() {
     pathname === "/terms";
   // Single-user API key counts as a valid session even when OAuth is dormant.
   const hasAuth = bff.enabled ? bff.authenticated : isAuth0Authenticated || hasAnyAuthCredential();
+  const authReady =
+    bff.checked && hasAuth && !isAuth0Loading && (!isAuth0Authenticated || tokenHydrated);
+  const currentUser = useCurrentUser({ enabled: authReady });
 
   // Hydrate Auth0 access token once per session state change (never on every route change)
   useEffect(() => {
@@ -164,16 +169,26 @@ function RootContent() {
     }
   }, [bff.checked, hasAuth, isPublicRoute, isAuth0Loading, pathname, navigate]);
 
+  // Regular users use the horizontal PublicPageShell and must not stay on Admin /dashboard.
+  useEffect(() => {
+    if (authReady && !currentUser.isLoading && !currentUser.isAdmin && pathname === "/dashboard") {
+      void navigate({ to: "/targets", replace: true });
+    }
+  }, [authReady, currentUser.isLoading, currentUser.isAdmin, pathname, navigate]);
+
   return (
     <QueryClientProvider client={queryClient}>
       <RouteProgressBar />
       {isPublicRoute ? (
         <Outlet />
-      ) : !bff.checked || isAuth0Loading || (isAuth0Authenticated && !tokenHydrated) ? (
-        <AppShellSkeleton label={!bff.checked ? tr("auth.checking") : tr("auth.authorizing")} />
-      ) : !hasAuth ? (
-        <AppShellSkeleton label={tr("auth.checking")} />
-      ) : (
+      ) : !authReady ||
+        !hasAuth ||
+        currentUser.isLoading ||
+        (!currentUser.isAdmin && pathname === "/dashboard") ? (
+        <WorkspaceBootSkeleton
+          label={!bff.checked ? tr("auth.checking") : tr("auth.authorizing")}
+        />
+      ) : currentUser.isAdmin ? (
         <div className="app-frame flex w-full overflow-hidden">
           <a
             href="#main-content"
@@ -191,6 +206,10 @@ function RootContent() {
             <Outlet />
           </main>
         </div>
+      ) : (
+        <PublicPageShell workspace>
+          <Outlet />
+        </PublicPageShell>
       )}
       <Toaster position="bottom-right" closeButton richColors />
     </QueryClientProvider>

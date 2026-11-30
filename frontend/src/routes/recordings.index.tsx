@@ -18,15 +18,16 @@ import { Button } from "@/components/ui/button";
 import { useDeleteProgressMap } from "@/hooks/use-live-events";
 import { describeApiError } from "@/lib/api-client";
 import type { SessionOut, TargetOut } from "@/lib/api-types";
-import { useT } from "@/lib/i18n";
+import { useLang, useT } from "@/lib/i18n";
 import {
   loadRecordingsUiPrefs,
   type RecordingsPageSize,
   saveRecordingsUiPrefs,
 } from "@/lib/player-prefs";
 import { getGlobalQueryClient, qk } from "@/lib/queries";
-import { storageKeyLabel } from "@/lib/recording-display";
+import { formatRecordingTitle } from "@/lib/recording-display";
 import { recordingsRepository, sessionsRepository, targetsRepository } from "@/lib/repositories";
+import { useCurrentUser } from "@/lib/use-current-user";
 import { cn } from "@/lib/utils";
 
 /**
@@ -152,6 +153,9 @@ function useRecordingsPage(params: {
 
 function Recordings() {
   const tr = useT();
+  const lang = useLang();
+  const vi = lang === "vi";
+  const { isAdmin } = useCurrentUser();
   const [uiPrefs] = useState(() => loadRecordingsUiPrefs());
   const [limit, setLimit] = useState<number>(uiPrefs.limit);
   const [offset, setOffset] = useState(0);
@@ -227,7 +231,7 @@ function Recordings() {
     if (ids.length === 0) return;
     setDeleting(true);
     const failures: string[] = [];
-    const labelById = new Map(rows.map((r) => [r.recording.id, r.recording.storage_key]));
+    const rowById = new Map(rows.map((r) => [r.recording.id, r]));
 
     for (let i = 0; i < ids.length; i += 4) {
       const batch = ids.slice(i, i + 4);
@@ -240,9 +244,16 @@ function Recordings() {
       results.forEach((res, idx) => {
         if (res.status === "rejected") {
           const id = batch[idx];
-          failures.push(
-            `${storageKeyLabel(labelById.get(id) ?? id)}: ${describeApiError(res.reason).message}`,
-          );
+          const matched = rowById.get(id);
+          const recLabel = matched
+            ? formatRecordingTitle({
+                recording: matched.recording,
+                session: matched.session,
+                target: matched.target,
+                lang,
+              })
+            : id;
+          failures.push(`${recLabel}: ${describeApiError(res.reason).message}`);
         }
       });
     }
@@ -252,9 +263,16 @@ function Recordings() {
     setSelected(new Set());
 
     if (failures.length === 0) {
-      toast.success(`Đã nhận yêu cầu xoá ${ids.length} bản ghi (202 accepted)`, {
-        description: "Backend xoá bất đồng bộ; tiến trình hiện ngay trên từng dòng.",
-      });
+      toast.success(
+        isAdmin
+          ? `Đã nhận yêu cầu xoá ${ids.length} bản ghi (202 accepted)`
+          : vi
+            ? `Đã xoá ${ids.length} bản ghi`
+            : `Deleted ${ids.length} recordings`,
+        isAdmin
+          ? { description: "Backend xoá bất đồng bộ; tiến trình hiện ngay trên từng dòng." }
+          : undefined,
+      );
     } else {
       toast.error(`${failures.length}/${ids.length} yêu cầu xoá thất bại`, {
         description: failures.slice(0, 3).join(" · "),
@@ -283,9 +301,13 @@ function Recordings() {
             ? tr("page.recordings.loading")
             : state.error
               ? tr("common.error")
-              : tr("recordings.subtitle")
-                  .replace("{n}", String(pageLength))
-                  .replace("{o}", String(offset))
+              : isAdmin
+                ? tr("recordings.subtitle")
+                    .replace("{n}", String(pageLength))
+                    .replace("{o}", String(offset))
+                : vi
+                  ? `${pageLength} bản ghi đã lưu`
+                  : `${pageLength} saved recordings`
         }
         actions={
           <div className="flex items-center gap-2">
@@ -400,6 +422,7 @@ function Recordings() {
                 key={row.recording.id}
                 row={row}
                 eager={i < 6}
+                isAdmin={isAdmin}
                 selected={selected.has(row.recording.id)}
                 onToggle={() => toggle(row.recording.id)}
                 progress={deleteProgress[row.recording.id] ?? null}
@@ -413,6 +436,7 @@ function Recordings() {
               selected={selected}
               deleteProgress={deleteProgress}
               onToggle={toggle}
+              isAdmin={isAdmin}
             />
           </div>
         )}

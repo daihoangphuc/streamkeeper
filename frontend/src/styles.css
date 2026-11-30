@@ -558,6 +558,11 @@ main > * {
   }
 }
 
+[data-user-shell="true"] .page-container {
+  padding-inline: 0;
+  padding-top: 0;
+}
+
 @utility safe-bottom {
   padding-bottom: max(1rem, env(safe-area-inset-bottom));
 }

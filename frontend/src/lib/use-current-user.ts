@@ -9,6 +9,7 @@ export interface UserProfile {
   name: string | null;
   picture: string | null;
   role: string;
+  is_admin?: boolean;
   auth_subject: string | null;
   auth_type: string;
   plan_tier?: string;
@@ -40,7 +41,7 @@ export function useCurrentUser(options?: { enabled?: boolean }) {
 
   const email = (query.data?.email || auth0UserEmail || "").toLowerCase().trim();
   const role = (query.data?.role || "").toLowerCase().trim();
-  const isAdmin = role === "admin" || role === "owner";
+  const isAdmin = Boolean(query.data?.is_admin) || role === "admin" || role === "owner";
 
   const rawPlan = (query.data?.plan_tier || (isAdmin ? "unlimited" : "free")).toLowerCase().trim();
   const planTier =

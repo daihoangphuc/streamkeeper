@@ -41,11 +41,16 @@ try {
     "src/components/__video_storyboard_probe.mjs",
   );
   const queryProbe = transpileProbe("src/lib/query-client.ts", "src/lib/__query_client_probe.mjs");
-  probeFiles.push(prefsProbe, storyProbe, queryProbe);
+  const recDisplayProbe = transpileProbe(
+    "src/lib/recording-display.ts",
+    "src/lib/__recording_display_probe.mjs",
+  );
+  probeFiles.push(prefsProbe, storyProbe, queryProbe, recDisplayProbe);
 
   const prefs = await import(pathToFileURL(prefsProbe).href);
   const story = await import(pathToFileURL(storyProbe).href);
   const qc = await import(pathToFileURL(queryProbe).href);
+  const recDisplay = await import(pathToFileURL(recDisplayProbe).href);
 
   // 1) Player preferences load/save + validation + clamping + corrupt JSON safety
   const storage = makeMemoryStorage();
@@ -169,6 +174,70 @@ try {
     shouldSend: true,
     bucket: 2,
   });
+
+  // 8) Broadcast title resolution replaces raw UUID storage keys with friendly titles
+  assert.equal(recDisplay.isUuidLikeLabel("b8cf22c7-2019-4b4b-b014-cfaf99f18fe7"), true);
+  assert.equal(recDisplay.isUuidLikeLabel("luna.streams · 2026-07-20"), false);
+
+  assert.equal(
+    recDisplay.formatRecordingTitle({
+      recording: {
+        storage_key: "b8cf22c7-2019-4b4b-b014-cfaf99f18fe7/index.m3u8",
+        created_at: "2026-11-30T13:15:00Z",
+        title: "Chơi game cùng fan tối nay",
+      },
+      session: { title: "Fallback session title" },
+      target: { username: "nguynhong01", display_name: "Nguyễn Hong" },
+      lang: "vi",
+    }),
+    "Chơi game cùng fan tối nay",
+  );
+
+  assert.equal(
+    recDisplay.formatRecordingTitle({
+      recording: {
+        storage_key: "b8cf22c7-2019-4b4b-b014-cfaf99f18fe7/index.m3u8",
+        created_at: "2026-11-30T13:15:00Z",
+      },
+      session: { title: "Tâm sự đêm khuya" },
+      target: { username: "nguynhong01", display_name: "Nguyễn Hong" },
+      lang: "vi",
+    }),
+    "Tâm sự đêm khuya",
+  );
+
+  assert.equal(
+    recDisplay.formatRecordingTitle({
+      recording: {
+        storage_key: "recordings/luna.streams/2026-07-20/session-4/output.mp4",
+        created_at: "2026-11-30T13:15:00Z",
+      },
+      lang: "en",
+    }),
+    "luna.streams · 2026-07-20 · session-4",
+  );
+
+  const fallbackVi = recDisplay.formatRecordingTitle({
+    recording: {
+      storage_key: "b8cf22c7-2019-4b4b-b014-cfaf99f18fe7/index.m3u8",
+      created_at: "2026-11-30T13:15:00Z",
+    },
+    target: { username: "nguynhong01", display_name: "Nguyễn Hong" },
+    lang: "vi",
+  });
+  assert.match(fallbackVi, /^Phiên live của Nguyễn Hong · /);
+  assert.doesNotMatch(fallbackVi, /b8cf22c7/i);
+
+  const fallbackTargetDetailEn = recDisplay.formatRecordingTitle({
+    recording: {
+      storage_key: "b8cf22c7-2019-4b4b-b014-cfaf99f18fe7/index.m3u8",
+      created_at: "2026-11-30T13:15:00Z",
+    },
+    target: { username: "nguynhong01", display_name: "Nguyễn Hong" },
+    lang: "en",
+    includeCreator: false,
+  });
+  assert.match(fallbackTargetDetailEn, /^Livestream · /);
 } finally {
   for (const file of probeFiles) {
     fs.rmSync(file, { force: true });

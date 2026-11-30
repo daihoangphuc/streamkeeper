@@ -225,6 +225,8 @@ async def list_recordings(
         stmt = stmt.where(
             func.lower(RecordingFile.storage_key).like(needle)
             | func.lower(Target.external_username).like(needle)
+            | func.lower(func.coalesce(RecordingSession.title, "")).like(needle)
+            | func.lower(func.coalesce(Target.display_name, "")).like(needle)
         )
     if d_from:
         try:
@@ -268,7 +270,22 @@ async def list_recordings(
                     if _warmed >= 8:
                         break
 
-    return await asyncio.gather(*(RecordingOut.from_model_async(f) for f in rows))
+    if not rows:
+        return []
+
+    session_ids = list({f.session_id for f in rows})
+    titles_by_session = dict(
+        (
+            await session.execute(
+                select(RecordingSession.id, RecordingSession.title).where(
+                    RecordingSession.id.in_(session_ids)
+                )
+            )
+        ).all()
+    )
+    return await asyncio.gather(
+        *(RecordingOut.from_model_async(f, title=titles_by_session.get(f.session_id)) for f in rows)
+    )
 
 
 @router.get("/{recording_id}", response_model=RecordingOut)
@@ -279,7 +296,12 @@ async def get_recording(
     user: User = Depends(get_current_user),
 ):
     row = await _owned_recording(session, user, recording_id, request.state.lang)
-    return await RecordingOut.from_model_async(row)
+    s_title = (
+        await session.execute(
+            select(RecordingSession.title).where(RecordingSession.id == row.session_id)
+        )
+    ).scalar_one_or_none()
+    return await RecordingOut.from_model_async(row, title=s_title)
 
 
 @router.get("/{recording_id}/playback", response_model=PlaybackOut)

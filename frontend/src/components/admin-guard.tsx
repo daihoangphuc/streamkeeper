@@ -11,7 +11,7 @@ export function AdminGuard({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!isLoading && !isAdmin) {
-      void navigate({ to: "/dashboard", replace: true });
+      void navigate({ to: "/targets", replace: true });
     }
   }, [isLoading, isAdmin, navigate]);
 

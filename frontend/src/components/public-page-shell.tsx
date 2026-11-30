@@ -2,69 +2,162 @@ import { Link, useRouterState } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
-import { LangToggle, ThemeToggle } from "@/components/user-menu";
+import { LangToggle, SidebarLogout, ThemeToggle } from "@/components/user-menu";
 import { useLang } from "@/lib/i18n";
+import { useCurrentUser } from "@/lib/use-current-user";
 import { usePublicAuthState } from "@/lib/use-public-auth";
+import { UserShellContext } from "@/lib/user-shell-context";
 import { cn } from "@/lib/utils";
 
 interface PublicPageShellProps {
   children: ReactNode;
   maxWidthClass?: string;
+  workspace?: boolean;
 }
 
-export function PublicPageShell({ children, maxWidthClass = "max-w-7xl" }: PublicPageShellProps) {
+export function PublicPageShell({
+  children,
+  maxWidthClass = "max-w-7xl",
+  workspace = false,
+}: PublicPageShellProps) {
   const lang = useLang();
   const vi = lang === "vi";
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const isAuthenticated = usePublicAuthState();
+  const {
+    isAdmin,
+    isLoading: userLoading,
+    planTier,
+  } = useCurrentUser({
+    enabled: isAuthenticated,
+  });
 
-  const navLinks = [
-    { to: "/", label: vi ? "Trang chủ" : "Home" },
-    { to: "/pricing", label: vi ? "Bảng giá" : "Pricing" },
-    { to: "/privacy", label: vi ? "Bảo mật" : "Privacy" },
-    { to: "/terms", label: vi ? "Điều khoản" : "Terms" },
-  ] as const;
+  const showUserWorkspaceNav = isAuthenticated && !userLoading && !isAdmin;
+
+  const navLinks: ReadonlyArray<{ to: string; label: string; matchPrefix: boolean }> =
+    showUserWorkspaceNav
+      ? [
+          { to: "/", label: vi ? "Trang chủ" : "Home", matchPrefix: false },
+          { to: "/discovery", label: vi ? "Khám phá" : "Discovery", matchPrefix: true },
+          { to: "/targets", label: "Targets", matchPrefix: true },
+          { to: "/recordings", label: vi ? "Bản ghi" : "Recordings", matchPrefix: true },
+          { to: "/pricing", label: vi ? "Bảng giá" : "Pricing", matchPrefix: false },
+          { to: "/privacy", label: vi ? "Bảo mật" : "Privacy", matchPrefix: false },
+          { to: "/terms", label: vi ? "Điều khoản" : "Terms", matchPrefix: false },
+        ]
+      : [
+          { to: "/", label: vi ? "Trang chủ" : "Home", matchPrefix: false },
+          { to: "/pricing", label: vi ? "Bảng giá" : "Pricing", matchPrefix: false },
+          { to: "/privacy", label: vi ? "Bảo mật" : "Privacy", matchPrefix: false },
+          { to: "/terms", label: vi ? "Điều khoản" : "Terms", matchPrefix: false },
+        ];
+
+  const isActiveLink = (item: { to: string; matchPrefix: boolean }) =>
+    item.matchPrefix
+      ? pathname === item.to || pathname.startsWith(`${item.to}/`)
+      : pathname === item.to;
 
   return (
-    <div className="min-app-frame flex w-full flex-col overflow-y-auto bg-background text-foreground">
-      <header className="sticky top-0 z-30 border-b border-border bg-background/85 backdrop-blur">
-        <div
-          className={cn(
-            "mx-auto flex h-16 w-full items-center justify-between gap-3 px-4 sm:px-6 lg:h-20",
-            maxWidthClass,
-          )}
-        >
-          <div className="flex min-w-0 items-center gap-6 lg:gap-8">
-            <Link
-              to="/"
-              aria-label="StreamKeeper"
-              className="inline-flex shrink-0 items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <img
-                src="/logo.svg"
-                alt="StreamKeeper"
-                width={160}
-                height={40}
-                className="h-9 w-auto sm:h-10"
-              />
-            </Link>
+    <UserShellContext.Provider value={true}>
+      <div className="min-app-frame flex w-full flex-col overflow-y-auto bg-background text-foreground">
+        <header className="sticky top-0 z-30 border-b border-border bg-background/85 backdrop-blur">
+          <div
+            className={cn(
+              "mx-auto flex h-16 w-full items-center justify-between gap-3 px-4 sm:px-6 lg:h-20",
+              maxWidthClass,
+            )}
+          >
+            <div className="flex min-w-0 items-center gap-5 lg:gap-7">
+              <Link
+                to="/"
+                aria-label="StreamKeeper"
+                className="inline-flex shrink-0 items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <img
+                  src="/logo.svg"
+                  alt="StreamKeeper"
+                  width={160}
+                  height={40}
+                  className="h-8 w-auto sm:h-10"
+                />
+              </Link>
 
+              <nav
+                aria-label={vi ? "Điều hướng chính" : "Main navigation"}
+                className="hidden items-center gap-1 lg:flex"
+              >
+                {navLinks.map((item) => {
+                  const active = isActiveLink(item);
+                  return (
+                    <Link
+                      key={item.to}
+                      to={item.to}
+                      aria-current={active ? "page" : undefined}
+                      className={cn(
+                        "relative whitespace-nowrap rounded-md px-2.5 py-2 text-sm font-medium transition-colors",
+                        active
+                          ? "bg-muted text-foreground before:absolute before:inset-x-2.5 before:-bottom-[1px] before:h-0.5 before:bg-primary"
+                          : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                      )}
+                    >
+                      {item.label}
+                    </Link>
+                  );
+                })}
+              </nav>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+              {showUserWorkspaceNav ? (
+                <Link
+                  to="/pricing"
+                  title={vi ? "Xem gói dịch vụ" : "View plan & quota"}
+                  className="hidden items-center rounded-md border border-border bg-surface-2 px-2.5 py-1.5 font-mono text-xs font-semibold uppercase text-foreground transition-colors hover:border-primary/40 sm:inline-flex"
+                >
+                  {planTier}
+                </Link>
+              ) : null}
+              <LangToggle />
+              <ThemeToggle />
+              {!isAuthenticated ? (
+                <>
+                  <Button asChild variant="outline" size="sm" className="ml-1 px-2.5 sm:px-3">
+                    <Link to="/login">{vi ? "Đăng nhập" : "Sign in"}</Link>
+                  </Button>
+                  <Button asChild size="sm" className="px-2.5 sm:px-3">
+                    <Link to="/login" search={{ mode: "register" } as never}>
+                      {vi ? "Đăng ký" : "Sign up"}
+                    </Link>
+                  </Button>
+                </>
+              ) : userLoading ? null : isAdmin ? (
+                <Button asChild size="sm" className="ml-1">
+                  <Link to="/dashboard">{vi ? "Bảng điều khiển" : "Console"}</Link>
+                </Button>
+              ) : (
+                <SidebarLogout className="border-input hover:bg-accent" />
+              )}
+            </div>
+          </div>
+
+          {/* Mobile & tablet sub-navigation bar */}
+          <div className="border-t border-border bg-surface/60 lg:hidden">
             <nav
-              aria-label={vi ? "Điều hướng trang công khai" : "Public navigation"}
-              className="hidden items-center gap-1 md:flex"
+              aria-label={vi ? "Điều hướng di động" : "Mobile navigation"}
+              className="mx-auto flex items-center gap-1 overflow-x-auto px-4 py-1.5 sm:px-6"
             >
               {navLinks.map((item) => {
-                const active = pathname === item.to;
+                const active = isActiveLink(item);
                 return (
                   <Link
                     key={item.to}
                     to={item.to}
                     aria-current={active ? "page" : undefined}
                     className={cn(
-                      "relative rounded-md px-3 py-2 text-sm font-medium transition-colors",
+                      "shrink-0 rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
                       active
-                        ? "bg-muted text-foreground before:absolute before:inset-x-3 before:-bottom-[1px] before:h-0.5 before:bg-primary"
-                        : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                        ? "bg-primary text-primary-foreground"
+                        : "text-muted-foreground hover:bg-muted hover:text-foreground",
                     )}
                   >
                     {item.label}
@@ -73,100 +166,71 @@ export function PublicPageShell({ children, maxWidthClass = "max-w-7xl" }: Publi
               })}
             </nav>
           </div>
+        </header>
 
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            <LangToggle />
-            <ThemeToggle />
-            {isAuthenticated ? (
-              <Button asChild size="sm" className="ml-1">
-                <Link to="/dashboard">{vi ? "Bảng điều khiển" : "Console"}</Link>
-              </Button>
-            ) : (
-              <>
-                <Button asChild variant="outline" size="sm" className="ml-1 px-2.5 sm:px-3">
-                  <Link to="/login">{vi ? "Đăng nhập" : "Sign in"}</Link>
-                </Button>
-                <Button asChild size="sm" className="px-2.5 sm:px-3">
-                  <Link to="/login" search={{ mode: "register" } as never}>
-                    {vi ? "Đăng ký" : "Sign up"}
-                  </Link>
-                </Button>
-              </>
+        <main className="flex-1" data-user-shell={workspace ? "true" : undefined}>
+          <div
+            className={cn(
+              "mx-auto w-full px-4 sm:px-6",
+              workspace ? "py-6 sm:py-8" : "py-8 sm:py-12",
+              maxWidthClass,
             )}
-          </div>
-        </div>
-
-        {/* Mobile sub-navigation bar */}
-        <div className="border-t border-border bg-surface/60 md:hidden">
-          <nav
-            aria-label={vi ? "Điều hướng di động" : "Mobile navigation"}
-            className="mx-auto flex items-center gap-1 overflow-x-auto px-4 py-1.5"
           >
-            {navLinks.map((item) => {
-              const active = pathname === item.to;
-              return (
-                <Link
-                  key={item.to}
-                  to={item.to}
-                  aria-current={active ? "page" : undefined}
-                  className={cn(
-                    "shrink-0 rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
-                    active
-                      ? "bg-primary text-primary-foreground"
-                      : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                  )}
-                >
-                  {item.label}
-                </Link>
-              );
-            })}
-          </nav>
-        </div>
-      </header>
-
-      <main className="flex-1">
-        <div className={cn("mx-auto w-full px-4 py-8 sm:px-6 sm:py-12", maxWidthClass)}>
-          {children}
-        </div>
-      </main>
-
-      <footer className="border-t border-border bg-surface/40">
-        <div
-          className={cn(
-            "mx-auto flex w-full flex-col items-start justify-between gap-4 px-4 py-6 text-xs text-muted-foreground sm:flex-row sm:items-center sm:px-6",
-            maxWidthClass,
-          )}
-        >
-          <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
-            <img
-              src="/logo.svg"
-              alt="StreamKeeper"
-              width={128}
-              height={32}
-              className="h-7 w-auto"
-            />
-            <span>
-              {vi
-                ? "Hệ thống ghi hình và lưu trữ livestream tự động"
-                : "Automated livestream archiving platform"}
-            </span>
+            {children}
           </div>
-          <div className="flex flex-wrap items-center gap-4">
-            <Link to="/" className="transition-colors hover:text-foreground">
-              {vi ? "Trang chủ" : "Home"}
-            </Link>
-            <Link to="/pricing" className="transition-colors hover:text-foreground">
-              {vi ? "Bảng giá" : "Pricing"}
-            </Link>
-            <Link to="/privacy" className="transition-colors hover:text-foreground">
-              {vi ? "Chính sách bảo mật" : "Privacy Policy"}
-            </Link>
-            <Link to="/terms" className="transition-colors hover:text-foreground">
-              {vi ? "Điều khoản dịch vụ" : "Terms of Service"}
-            </Link>
+        </main>
+
+        <footer className="border-t border-border bg-surface/40">
+          <div
+            className={cn(
+              "mx-auto flex w-full flex-col items-start justify-between gap-4 px-4 py-6 text-xs text-muted-foreground sm:flex-row sm:items-center sm:px-6",
+              maxWidthClass,
+            )}
+          >
+            <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
+              <img
+                src="/logo.svg"
+                alt="StreamKeeper"
+                width={128}
+                height={32}
+                className="h-7 w-auto"
+              />
+              <span>
+                {vi
+                  ? "Hệ thống ghi hình và lưu trữ livestream tự động"
+                  : "Automated livestream archiving platform"}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-4">
+              <Link to="/" className="transition-colors hover:text-foreground">
+                {vi ? "Trang chủ" : "Home"}
+              </Link>
+              {showUserWorkspaceNav ? (
+                <>
+                  <Link to="/discovery" className="transition-colors hover:text-foreground">
+                    {vi ? "Khám phá" : "Discovery"}
+                  </Link>
+                  <Link to="/targets" className="transition-colors hover:text-foreground">
+                    Targets
+                  </Link>
+                  <Link to="/recordings" className="transition-colors hover:text-foreground">
+                    {vi ? "Bản ghi" : "Recordings"}
+                  </Link>
+                </>
+              ) : null}
+              <Link to="/pricing" className="transition-colors hover:text-foreground">
+                {vi ? "Bảng giá" : "Pricing"}
+              </Link>
+              <Link to="/privacy" className="transition-colors hover:text-foreground">
+                {vi ? "Chính sách bảo mật" : "Privacy Policy"}
+              </Link>
+              <Link to="/terms" className="transition-colors hover:text-foreground">
+                {vi ? "Điều khoản dịch vụ" : "Terms of Service"}
+              </Link>
+            </div>
           </div>
-        </div>
-      </footer>
-    </div>
+        </footer>
+      </div>
+    </UserShellContext.Provider>
   );
 }
