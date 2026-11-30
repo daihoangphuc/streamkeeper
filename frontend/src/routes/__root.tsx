@@ -82,7 +82,6 @@ import { useCurrentUser } from "@/lib/use-current-user";
 function RootContent() {
   const tr = useT();
   useDocumentTitle();
-  const { queryClient } = Route.useRouteContext();
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const bff = useBffSession();
@@ -198,7 +197,7 @@ function RootContent() {
     !(!currentUser.isAdmin && pathname === "/dashboard");
 
   return (
-    <QueryClientProvider client={queryClient}>
+    <>
       <RouteProgressBar />
       {isPublicRoute ? (
         <Outlet />
@@ -230,15 +229,18 @@ function RootContent() {
         </PublicPageShell>
       )}
       <Toaster position="bottom-right" closeButton richColors />
-    </QueryClientProvider>
+    </>
   );
 }
 
 function RootComponent() {
+  const { queryClient } = Route.useRouteContext();
   return (
-    <Auth0ProviderWrapper>
-      <RootContent />
-    </Auth0ProviderWrapper>
+    <QueryClientProvider client={queryClient}>
+      <Auth0ProviderWrapper>
+        <RootContent />
+      </Auth0ProviderWrapper>
+    </QueryClientProvider>
   );
 }
 

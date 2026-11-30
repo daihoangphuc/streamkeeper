@@ -96,4 +96,31 @@ assert.match(
   "Safari/iOS native HLS fallback when hls.js MSE is unavailable",
 );
 
+const routerSrc = fs.readFileSync(path.resolve(srcDir, "router.tsx"), "utf8");
+assert.match(
+  routerSrc,
+  /Wrap:\s*\(\{\s*children\s*\}\)\s*=>\s*\(\s*<QueryClientProvider\s+client=\{queryClient\}>/,
+  "router.tsx must provide QueryClientProvider via Wrap for the entire router tree",
+);
+
+const rootSrc = fs.readFileSync(path.resolve(srcDir, "routes/__root.tsx"), "utf8");
+const rootContentMatch = rootSrc.match(
+  /function RootContent\(\)\s*\{([\s\S]*?)\r?\n\}\s*function RootComponent\(\)/,
+);
+assert.ok(rootContentMatch, "must locate RootContent() in src/routes/__root.tsx");
+const rootComponentMatch = rootSrc.match(
+  /function RootComponent\(\)\s*\{([\s\S]*?)\r?\n\}\s*export const Route/,
+);
+assert.ok(rootComponentMatch, "must locate RootComponent() in src/routes/__root.tsx");
+assert.doesNotMatch(
+  rootContentMatch[1],
+  /<QueryClientProvider/,
+  "QueryClientProvider must wrap RootContent from above instead of being rendered inside RootContent",
+);
+assert.match(
+  rootComponentMatch[1],
+  /<QueryClientProvider\s+client=\{queryClient\}>[\s\S]*<RootContent\s*\/>[\s\S]*<\/QueryClientProvider>/,
+  "RootComponent must wrap RootContent inside QueryClientProvider",
+);
+
 console.log("design system, a11y & modularity regressions: OK");
