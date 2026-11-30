@@ -12,29 +12,67 @@ export function LandingPage() {
   const vi = lang === "vi";
   const isAuthenticated = usePublicAuthState();
 
-  const captureRows = [
-    {
-      handle: "@creator.live",
-      badge: "REC",
-      badgeClass: "bg-record/15 text-record",
-      metric: "01:42:18",
-      platform: "TikTok Live",
-    },
-    {
-      handle: "@studio.review",
-      badge: "HLS",
-      badgeClass: "bg-signal/15 text-signal",
-      metric: "1080p60",
-      platform: "TikTok Live",
-    },
-    {
-      handle: "@gaming.daily",
-      badge: "MP4",
-      badgeClass: "bg-success/15 text-success",
-      metric: "2.4 GB",
-      platform: "TikTok Live",
-    },
-  ] as const;
+  const pipelineStages = vi
+    ? [
+        {
+          title: "Phát hiện tín hiệu",
+          subtitle: "Tự động kiểm tra trạng thái phát sóng",
+          badge: "AUTO",
+          badgeClass: "bg-live/15 text-live",
+          metric: "24/7",
+        },
+        {
+          title: "Ghi hình phân tán",
+          subtitle: "Cụm Edge Worker ghi luồng gốc",
+          badge: "REC",
+          badgeClass: "bg-record/15 text-record",
+          metric: "1080p60",
+        },
+        {
+          title: "Phát lại trực tuyến",
+          subtitle: "Phân phối phân đoạn qua CDN",
+          badge: "HLS",
+          badgeClass: "bg-signal/15 text-signal",
+          metric: "Adaptive",
+        },
+        {
+          title: "Xuất tệp bản gốc",
+          subtitle: "Ghép luồng không nén lại",
+          badge: "MP4",
+          badgeClass: "bg-success/15 text-success",
+          metric: "Pro+",
+        },
+      ]
+    : [
+        {
+          title: "Live Detection",
+          subtitle: "Automated broadcast polling",
+          badge: "AUTO",
+          badgeClass: "bg-live/15 text-live",
+          metric: "24/7",
+        },
+        {
+          title: "Distributed Capture",
+          subtitle: "Edge Worker source stream capture",
+          badge: "REC",
+          badgeClass: "bg-record/15 text-record",
+          metric: "1080p60",
+        },
+        {
+          title: "Online Playback",
+          subtitle: "CDN-accelerated HLS playback",
+          badge: "HLS",
+          badgeClass: "bg-signal/15 text-signal",
+          metric: "Adaptive",
+        },
+        {
+          title: "Direct Export",
+          subtitle: "Lossless remux download",
+          badge: "MP4",
+          badgeClass: "bg-success/15 text-success",
+          metric: "Pro+",
+        },
+      ];
 
   const steps = vi
     ? [
@@ -210,67 +248,71 @@ export function LandingPage() {
             </div>
           </div>
 
-          {/* Broadcast Signal Desk Preview */}
+          {/* Automated Capture Pipeline Panel */}
           <div
-            aria-label={vi ? "Mô phỏng bảng điều khiển Signal Desk" : "Signal Desk console preview"}
+            aria-label={vi ? "Kiến trúc luồng xử lý tự động" : "Automated capture pipeline"}
             className="panel overflow-hidden"
           >
             <div className="flex items-center justify-between border-b border-border bg-surface-2/70 px-4 py-2.5">
               <div className="flex items-center gap-2">
                 <span className="h-2 w-2 rounded-full bg-live" aria-hidden="true" />
-                <span className="text-xs font-semibold text-foreground">Signal Desk</span>
+                <span className="text-xs font-semibold text-foreground">
+                  {vi ? "Luồng xử lý tự động" : "Automated Capture Pipeline"}
+                </span>
               </div>
-              <span className="font-mono text-xs text-success">Edge Worker Online</span>
+              <span className="font-mono text-xs text-success">24/7 Architecture</span>
             </div>
 
             <div className="grid grid-cols-3 gap-2.5 border-b border-border p-4">
               <div className="rounded-md border border-border border-t-2 border-t-live bg-background/60 p-3">
                 <div className="text-[11px] text-muted-foreground">
-                  {vi ? "Live bây giờ" : "Live now"}
+                  {vi ? "Nền tảng" : "Platform"}
                 </div>
-                <div className="mt-1 font-display text-2xl font-bold leading-none tabular-nums">
-                  2
+                <div className="mt-1 font-display text-lg font-bold leading-none sm:text-xl">
+                  TikTok Live
                 </div>
               </div>
               <div className="rounded-md border border-border border-t-2 border-t-primary bg-background/60 p-3">
                 <div className="text-[11px] text-muted-foreground">
-                  {vi ? "Đang ghi" : "Recording"}
+                  {vi ? "Độ phân giải" : "Resolution"}
                 </div>
-                <div className="mt-1 font-display text-2xl font-bold leading-none tabular-nums">
-                  2
+                <div className="mt-1 font-display text-lg font-bold leading-none sm:text-xl">
+                  Source
                 </div>
               </div>
               <div className="rounded-md border border-border border-t-2 border-t-signal bg-background/60 p-3">
                 <div className="text-[11px] text-muted-foreground">
-                  {vi ? "Chất lượng" : "Quality"}
+                  {vi ? "Định dạng" : "Formats"}
                 </div>
-                <div className="mt-1 font-display text-xl font-bold leading-none">Source</div>
+                <div className="mt-1 font-display text-lg font-bold leading-none sm:text-xl">
+                  HLS / MP4
+                </div>
               </div>
             </div>
 
             <div className="divide-y divide-border px-4">
-              {captureRows.map((row) => (
+              {pipelineStages.map((stage) => (
                 <div
-                  key={row.handle}
+                  key={stage.title}
                   className="flex items-center justify-between gap-3 py-3 text-xs"
                 >
                   <div className="min-w-0">
-                    <div className="truncate font-mono font-medium text-foreground">
-                      {row.handle}
+                    <div className="truncate font-semibold text-foreground">{stage.title}</div>
+                    <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                      {stage.subtitle}
                     </div>
-                    <div className="mt-0.5 text-[11px] text-muted-foreground">{row.platform}</div>
                   </div>
                   <div className="flex shrink-0 items-center gap-3">
                     <span
                       className={cn(
                         "rounded px-2 py-0.5 font-mono text-[11px] font-semibold",
-                        row.badgeClass,
+                        stage.badgeClass,
                       )}
                     >
-                      {row.badge}
+                      {stage.badge}
                     </span>
                     <span className="w-16 text-right font-mono tabular-nums text-muted-foreground">
-                      {row.metric}
+                      {stage.metric}
                     </span>
                   </div>
                 </div>

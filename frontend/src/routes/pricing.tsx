@@ -34,6 +34,7 @@ import {
   createBillingOrder,
   getBillingOrder,
   getBillingPlans,
+  listMyBillingOrders,
   type BillingCycle,
   type BillingPlanId,
   type PaymentOrderDto,
@@ -117,6 +118,14 @@ function PricingPage() {
     retry: 1,
   });
 
+  const myOrdersQuery = useQuery({
+    queryKey: ["billing", "orders", "me"],
+    queryFn: ({ signal }) => listMyBillingOrders(signal),
+    enabled: isAuthenticated,
+    staleTime: 30_000,
+    retry: 1,
+  });
+
   const createOrderMutation = useMutation({
     mutationFn: (planTier: "pro" | "unlimited") =>
       createBillingOrder({
@@ -126,6 +135,7 @@ function PricingPage() {
       }),
     onSuccess: (order) => {
       setActiveOrder(order);
+      void queryClient.invalidateQueries({ queryKey: ["billing", "orders", "me"] });
     },
     onError: (err) => {
       toast.error(describeApiError(err).message);
@@ -153,6 +163,7 @@ function PricingPage() {
             : "Payment confirmed! Your plan is now active.",
         );
         void queryClient.invalidateQueries({ queryKey: qk.currentUser() });
+        void queryClient.invalidateQueries({ queryKey: ["billing", "orders", "me"] });
       }
     }
   }, [orderPollQuery.data, activeOrder, queryClient, vi]);
@@ -248,16 +259,16 @@ function PricingPage() {
         ? [
             "Tối đa 10 kênh theo dõi đồng thời",
             "Mở khóa xuất và tải video MP4 không giới hạn",
-            "Ghi hình 1080p60 Source độ nét cao nhất",
-            "Ưu tiên phân bổ trên hệ thống Edge Worker",
-            "Hỗ trợ Webhook thông báo khi kênh lên sóng",
+            "Ưu tiên luồng chất lượng gốc 1080p60",
+            "Lưu trữ tự động phía máy chủ, không cần cấu hình",
+            "Cách ly dữ liệu riêng tư theo tài khoản",
           ]
         : [
             "Up to 10 concurrent monitored channels",
             "Unlimited MP4 remux and direct download",
-            "Highest available 1080p60 Source capture",
-            "Priority Edge Worker recording slots",
-            "Live-start Webhooks and notifications",
+            "Prioritized 1080p60 Source capture",
+            "Automatic server-side cloud storage",
+            "Private per-account data isolation",
           ],
     },
     {
@@ -445,6 +456,70 @@ function PricingPage() {
           </div>
         </section>
 
+        {/* Real Current Plan Status Bar */}
+        {isAuthenticated && currentUser.user ? (
+          <section
+            aria-label={vi ? "Trạng thái gói hiện tại" : "Current subscription status"}
+            className="panel grid grid-cols-2 gap-4 bg-surface-2/40 p-4 sm:grid-cols-4 sm:p-5"
+          >
+            <div>
+              <div className="text-[11px] text-muted-foreground">
+                {vi ? "Gói đang sử dụng" : "Active plan"}
+              </div>
+              <div className="mt-1 flex items-center gap-2">
+                <Badge
+                  variant="secondary"
+                  className="rounded px-2 py-0.5 font-mono text-xs text-primary"
+                >
+                  {currentUser.planTier.toUpperCase()}
+                </Badge>
+              </div>
+            </div>
+            <div>
+              <div className="text-[11px] text-muted-foreground">
+                {vi ? "Hạn mức kênh (Targets)" : "Channel quota"}
+              </div>
+              <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-foreground">
+                {currentUser.targetsUsed} /{" "}
+                {currentUser.maxTargets === 0 ? "∞" : currentUser.maxTargets}
+              </div>
+            </div>
+            <div>
+              <div className="text-[11px] text-muted-foreground">
+                {vi ? "Xuất & tải MP4" : "MP4 export"}
+              </div>
+              <div
+                className={cn(
+                  "mt-1 text-sm font-semibold",
+                  currentUser.canExportMp4 ? "text-success" : "text-muted-foreground",
+                )}
+              >
+                {currentUser.canExportMp4
+                  ? vi
+                    ? "Đã mở khóa"
+                    : "Unlocked"
+                  : vi
+                    ? "Chưa mở khóa"
+                    : "Locked"}
+              </div>
+            </div>
+            <div>
+              <div className="text-[11px] text-muted-foreground">
+                {vi ? "Hạn sử dụng gói" : "Plan expiration"}
+              </div>
+              <div className="mt-1 font-mono text-sm font-medium tabular-nums text-foreground">
+                {currentUser.planExpiresAt
+                  ? new Date(currentUser.planExpiresAt).toLocaleDateString("vi-VN")
+                  : currentUser.planTier === "free"
+                    ? vi
+                      ? "Không giới hạn thời gian"
+                      : "No expiration"
+                    : "∞"}
+              </div>
+            </div>
+          </section>
+        ) : null}
+
         {/* Pricing Panels */}
         <section
           aria-label={vi ? "Các gói dịch vụ" : "Subscription plans"}
@@ -573,6 +648,95 @@ function PricingPage() {
             );
           })}
         </section>
+
+        {/* Recent Billing Orders */}
+        {isAuthenticated && myOrdersQuery.data && myOrdersQuery.data.length > 0 ? (
+          <section className="space-y-4">
+            <div className="space-y-1">
+              <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
+                {vi ? "Đơn hàng gần đây" : "Recent orders"}
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                {vi
+                  ? "Lịch sử các yêu cầu nâng cấp gói gần nhất của bạn."
+                  : "Your most recent upgrade orders and payment status."}
+              </p>
+            </div>
+
+            <div className="panel overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[560px] text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-border bg-surface-2/60">
+                      <th className="px-5 py-3 font-semibold text-foreground">
+                        {vi ? "Mã đơn" : "Order code"}
+                      </th>
+                      <th className="px-4 py-3 font-semibold text-foreground">
+                        {vi ? "Gói" : "Plan"}
+                      </th>
+                      <th className="px-4 py-3 font-semibold text-foreground">
+                        {vi ? "Số tiền" : "Amount"}
+                      </th>
+                      <th className="px-4 py-3 font-semibold text-foreground">
+                        {vi ? "Trạng thái" : "Status"}
+                      </th>
+                      <th className="px-4 py-3 text-right font-semibold text-foreground">
+                        {vi ? "Thao tác" : "Action"}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/70">
+                    {myOrdersQuery.data.slice(0, 8).map((order) => (
+                      <tr key={order.id} className="hover:bg-muted/30">
+                        <td className="px-5 py-3 font-mono text-xs font-semibold text-foreground">
+                          {order.order_code}
+                        </td>
+                        <td className="px-4 py-3 font-mono text-xs text-muted-foreground">
+                          {order.plan_tier.toUpperCase()} ({order.duration_days}d)
+                        </td>
+                        <td className="px-4 py-3 font-mono text-xs font-semibold tabular-nums text-foreground">
+                          {formatVnd(order.amount_vnd)}
+                        </td>
+                        <td className="px-4 py-3">
+                          <span
+                            className={cn(
+                              "inline-flex rounded px-2 py-0.5 font-mono text-[11px] font-semibold",
+                              order.status === "paid"
+                                ? "bg-success/15 text-success"
+                                : order.status === "pending"
+                                  ? "bg-warn/15 text-warn"
+                                  : "bg-muted text-muted-foreground",
+                            )}
+                          >
+                            {order.status}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          {order.status === "pending" ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setActiveOrder(order)}
+                            >
+                              {vi ? "Xem mã" : "View code"}
+                            </Button>
+                          ) : (
+                            <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                              {new Date(order.paid_at || order.created_at).toLocaleDateString(
+                                "vi-VN",
+                              )}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+        ) : null}
 
         {/* Feature Comparison Table */}
         <section className="space-y-4">
