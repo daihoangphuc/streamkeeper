@@ -293,6 +293,7 @@ async def refresh_target_profile(
     user: User = Depends(get_current_user),
 ):
     """Lay lai avatar/ten hien thi cho mot target da co san."""
+    ensure_writer(user)
     target, user_target = await _owned_target(session, user, target_id, request.state.lang)
     changed = await _enrich_profile(session, target, target.platform)
     if changed:

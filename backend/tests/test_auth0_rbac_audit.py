@@ -23,6 +23,13 @@ from apps.api.auth0 import (
 )
 from apps.api.routers.audit import list_audit_logs
 from apps.api.routers.organizations import OrgCreateIn, create_organization, list_user_organizations
+from apps.api.routers.recordings import cancel_export_job
+from apps.api.routers.users import (
+    get_storage_settings,
+)
+from apps.api.routers.users import (
+    test_storage_connection as call_test_storage_connection,
+)
 from packages.core.settings import get_settings
 from packages.db.models import (
     Base,
@@ -495,3 +502,63 @@ async def test_owner_visibility_without_user_target():
         member_rec_rows = (await session.execute(_owned_stmt(member).where(RecordingFile.id == rec_file_id))).all()
         assert len(member_rec_rows) == 0
 
+
+
+@pytest.mark.asyncio
+async def test_non_admin_storage_redaction_and_viewer_write_guards(monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "telegram_chat_id", "-100999888777")
+    monkeypatch.setattr(settings, "telegram_bot_token", "123:abc")
+    monkeypatch.setattr(settings, "telegram_bot_tokens", "123:abc,456:def")
+
+    async with session_scope() as session:
+        member = User(
+            email=f"member_{uuid4().hex[:6]}@ex.com",
+            role="member",
+            api_key_hash=f"h_{uuid4().hex}",
+        )
+        owner = User(
+            email=f"owner_{uuid4().hex[:6]}@ex.com",
+            role="owner",
+            api_key_hash=f"h_{uuid4().hex}",
+        )
+        viewer = User(
+            email=f"viewer_{uuid4().hex[:6]}@ex.com",
+            role="viewer",
+            api_key_hash=f"h_{uuid4().hex}",
+        )
+        session.add_all([member, owner, viewer])
+        await session.flush()
+
+        # 1. Member must NOT receive operator system_default_chat_id or bot_pool_size
+        member_storage = await get_storage_settings(user=member)
+        assert member_storage.system_default_chat_id is None
+        assert member_storage.bot_pool_size == 0
+
+        # 2. Owner/Admin still receives system_default_chat_id and bot_pool_size
+        owner_storage = await get_storage_settings(user=owner)
+        assert owner_storage.system_default_chat_id == "-100999888777"
+        assert owner_storage.bot_pool_size == 2
+
+        # 3. Read-only viewer gets 403 on write/side-effect endpoints
+        dummy_req = MagicMock()
+        dummy_req.state = MagicMock(lang="en", correlation_id="cid")
+        dummy_req.client = None
+        dummy_req.headers = {}
+
+        with pytest.raises(HTTPException) as exc_test_conn:
+            await call_test_storage_connection(payload=None, user=viewer)
+        assert exc_test_conn.value.status_code == 403
+
+        with pytest.raises(HTTPException) as exc_org:
+            await create_organization(
+                payload=OrgCreateIn(name="Viewer Org"),
+                request=dummy_req,
+                user=viewer,
+                db=session,
+            )
+        assert exc_org.value.status_code == 403
+
+        with pytest.raises(HTTPException) as exc_cancel:
+            await cancel_export_job(job_id="missing-job", user=viewer)
+        assert exc_cancel.value.status_code == 403

@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth import get_current_user, is_admin_user
+from apps.api.auth import ensure_writer, get_current_user, is_admin_user
 from apps.api.auth0 import record_audit_log
 from apps.api.schemas import UtcDatetime
 from packages.db.models import Organization, OrganizationMember, User
@@ -78,6 +78,7 @@ async def create_organization(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ) -> OrgOut:
+    ensure_writer(user)
     slug = _slugify(payload.slug or payload.name)
 
     # Check slug duplicate

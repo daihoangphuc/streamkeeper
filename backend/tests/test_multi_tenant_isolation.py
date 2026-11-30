@@ -295,3 +295,75 @@ def test_rate_limiter_does_not_keep_raw_bearer_key_in_memory():
 
     assert key.startswith("token:")
     assert token not in key
+
+
+@pytest.mark.asyncio
+async def test_configured_super_admin_sees_legacy_owner_recordings_and_overview_totals(monkeypatch):
+    from apps.api.routers.overview import overview_storage
+    from apps.api.routers.recordings import _owned_stmt
+
+    settings = get_settings()
+    super_email = f"super_{uuid4().hex[:6]}@ex.com"
+    monkeypatch.setattr(settings, "admin_emails", super_email)
+
+    async with session_scope() as session:
+        plat = Platform(code=f"p_{uuid4().hex[:6]}", display_name="TikTok", adapter_class="dummy")
+        legacy_owner = User(
+            email=f"panda_{uuid4().hex[:6]}@ex.com",
+            role="owner",
+            api_key_hash=uuid4().hex,
+        )
+        super_admin = User(
+            email=super_email,
+            role="owner",
+            api_key_hash=uuid4().hex,
+        )
+        other_member = User(
+            email=f"member_{uuid4().hex[:6]}@ex.com",
+            role="member",
+            api_key_hash=uuid4().hex,
+        )
+        session.add_all([plat, legacy_owner, super_admin, other_member])
+        await session.flush()
+
+        target = Target(platform_id=plat.id, external_username=f"creator_{uuid4().hex[:6]}")
+        session.add(target)
+        await session.flush()
+        session.add(UserTarget(user_id=legacy_owner.id, target_id=target.id, status="active"))
+
+        rec_sess = RecordingSession(target_id=target.id, status="completed")
+        session.add(rec_sess)
+        await session.flush()
+
+        rec_file = RecordingFile(
+            session_id=rec_sess.id,
+            storage_key=f"recordings/{uuid4().hex}/video.m3u8",
+            file_size_bytes=2048,
+            duration_seconds=120,
+            state="active",
+        )
+        session.add(rec_file)
+        await session.flush()
+        session.add(UserRecording(user_id=legacy_owner.id, recording_file_id=rec_file.id))
+
+        super_id = super_admin.id
+        member_id = other_member.id
+        file_id = rec_file.id
+
+    req = DummyRequest()
+    async with session_scope() as session:
+        sa = await session.get(User, super_id)
+        mb = await session.get(User, member_id)
+
+        sa_rows = (await session.execute(_owned_stmt(sa).where(RecordingFile.id == file_id))).all()
+        assert len(sa_rows) == 1
+
+        sa_list = await list_recordings(req, Response(), session=session, user=sa)
+        assert any(r.id == file_id for r in sa_list)
+
+        mb_list = await list_recordings(req, Response(), session=session, user=mb)
+        assert not any(r.id == file_id for r in mb_list)
+
+        sa_storage = await overview_storage(days=14, tz_offset_minutes=0, tz_offsets_minutes=[], db=session, user=sa)
+        assert sa_storage.storage_bytes >= 2048
+        assert sa_storage.storage_count >= 1

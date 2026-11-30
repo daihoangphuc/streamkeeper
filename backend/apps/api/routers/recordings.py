@@ -130,7 +130,19 @@ async def _run_export_job(
     await run_export_job(job_id, recording_id, storage_key, file_size_bytes, get_settings())
 
 
+def _is_configured_super_admin(user: User) -> bool:
+    email = (getattr(user, "email", None) or "").strip().lower()
+    return bool(email and email in get_settings().admin_emails_set)
+
+
 def _owned_stmt(user: User):
+    if _is_configured_super_admin(user):
+        return (
+            select(RecordingFile)
+            .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+            .join(Target, Target.id == RecordingSession.target_id)
+            .where(RecordingFile.state != "deleted")
+        )
     has_user_rec = (
         select(literal(1))
         .select_from(UserRecording)
@@ -409,12 +421,16 @@ async def delete_recording(
     from apps.worker.queue import finalize_queue
 
     row = await _owned_recording(session, user, recording_id, request.state.lang)
-    await session.execute(
+    del_res = await session.execute(
         delete(UserRecording).where(
             UserRecording.user_id == user.id,
             UserRecording.recording_file_id == recording_id,
         )
     )
+    if _is_configured_super_admin(user) and (del_res.rowcount or 0) == 0:
+        await session.execute(
+            delete(UserRecording).where(UserRecording.recording_file_id == recording_id)
+        )
     await session.flush()
 
     remaining = (
@@ -458,6 +474,7 @@ async def create_export_job(
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
+    ensure_writer(user)
     _ensure_export_allowed(user, request.state.lang)
     row = await _owned_recording(session, user, recording_id, request.state.lang)
     if row.format != "hls":
@@ -537,6 +554,7 @@ async def cancel_export_job(
     user: User = Depends(get_current_user),
 ):
     """Cancel a queued export job."""
+    ensure_writer(user)
     job = export_jobs.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="job not found")

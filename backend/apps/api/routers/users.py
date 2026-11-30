@@ -13,6 +13,7 @@ from apps.api.auth import (
     ensure_writer,
     get_current_user,
     invalidate_api_key_cache,
+    is_admin_user,
     require_role,
 )
 from apps.api.schemas import UtcDatetime
@@ -59,12 +60,13 @@ class UserStorageSettingsOut(BaseModel):
 
 def _build_storage_settings_out(u: User) -> UserStorageSettingsOut:
     settings = get_settings()
+    admin = is_admin_user(u)
     return UserStorageSettingsOut(
         telegram_chat_id=u.telegram_chat_id,
         has_custom_bot_token=bool(u.telegram_bot_token and u.telegram_bot_token.strip()),
         is_configured=bool(u.telegram_chat_id and u.telegram_chat_id.strip()),
-        bot_pool_size=len(settings.bot_tokens_pool),
-        system_default_chat_id=settings.telegram_chat_id,
+        bot_pool_size=len(settings.bot_tokens_pool) if admin else 0,
+        system_default_chat_id=settings.telegram_chat_id if admin else None,
     )
 
 
@@ -146,6 +148,7 @@ async def test_storage_connection(
     payload: TestStorageIn | None = None,
     user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
+    ensure_writer(user)
     chat_id = payload.telegram_chat_id if payload and payload.telegram_chat_id else user.telegram_chat_id
     bot_token = payload.telegram_bot_token if payload and payload.telegram_bot_token else user.telegram_bot_token
 
