@@ -107,9 +107,9 @@ function AdminAccountPanel() {
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
         Hệ thống StreamKeeper hiện được bảo vệ toàn diện bằng cơ chế{" "}
-        <span className="font-semibold text-foreground">Auth0 OpenID Connect & PKCE</span>. Toàn bộ
-        phiên làm việc được quản lý tự động, an toàn và phân quyền theo mô hình Role-Based Access
-        Control (RBAC).
+        <span className="font-semibold text-foreground">Google OAuth 2.0 (OIDC) & Edge BFF</span>.
+        Toàn bộ phiên làm việc được quản lý tự động, an toàn và phân quyền theo mô hình Role-Based
+        Access Control (RBAC).
       </p>
 
       <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">

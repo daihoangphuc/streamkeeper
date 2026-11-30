@@ -90,8 +90,8 @@ function RootContent() {
   const { getAccessTokenSilently, getIdTokenClaims, user: auth0User } = auth0;
 
   const [tokenHydrated, setTokenHydrated] = useState(!auth0Configured || hasAnyAuthCredential());
-  const isLoginRoute = pathname === "/login";
-  // Single-user API key counts as a valid session even when Auth0 is dormant.
+  const isPublicRoute = pathname === "/login" || pathname === "/privacy" || pathname === "/terms";
+  // Single-user API key counts as a valid session even when OAuth is dormant.
   const hasAuth = bff.enabled ? bff.authenticated : isAuth0Authenticated || hasAnyAuthCredential();
 
   // Hydrate Auth0 access token once per session state change (never on every route change)
@@ -149,7 +149,7 @@ function RootContent() {
   ]);
 
   useEffect(() => {
-    if (!bff.checked || isLoginRoute || isAuth0Loading) return;
+    if (!bff.checked || isPublicRoute || isAuth0Loading) return;
     if (!hasAuth) {
       void navigate({
         to: "/login",
@@ -157,12 +157,12 @@ function RootContent() {
         search: { redirect: pathname } as never,
       });
     }
-  }, [bff.checked, hasAuth, isLoginRoute, isAuth0Loading, pathname, navigate]);
+  }, [bff.checked, hasAuth, isPublicRoute, isAuth0Loading, pathname, navigate]);
 
   return (
     <QueryClientProvider client={queryClient}>
       <RouteProgressBar />
-      {isLoginRoute ? (
+      {isPublicRoute ? (
         <Outlet />
       ) : !bff.checked || isAuth0Loading || (isAuth0Authenticated && !tokenHydrated) ? (
         <AppShellSkeleton label={!bff.checked ? tr("auth.checking") : tr("auth.authorizing")} />

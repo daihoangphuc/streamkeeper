@@ -12,7 +12,12 @@ from fastapi import Depends, Header, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth0 import get_or_sync_auth0_user, verify_auth0_jwt
+from apps.api.auth0 import (
+    get_or_sync_auth0_user,
+    is_google_jwt,
+    verify_auth0_jwt,
+    verify_google_id_token,
+)
 from packages.core.i18n import t
 from packages.core.settings import get_settings
 from packages.db.models import User
@@ -105,22 +110,37 @@ async def authenticate_credential(
     settings = get_settings()
     from apps.api.auth0 import _TEST_JWKS_OVERRIDE
 
-    # 1. Dual-Auth: Nếu token có cấu trúc JWT và Auth0 được cấu hình (hoặc test override đang bật)
-    if is_jwt_token(raw) and (settings.auth0_domain.strip() or _TEST_JWKS_OVERRIDE is not None):
-        try:
-            payload = await verify_auth0_jwt(raw)
-            user = await get_or_sync_auth0_user(
-                session,
-                payload,
-                raw_token=raw,
-                id_token=id_token,
-                hint_email=hint_email,
-            )
-            return user, "auth0_jwt"
-        except HTTPException:
-            raise
-        except Exception as exc:
-            raise HTTPException(status_code=401, detail=f"Token verification failed: {exc}")
+    # 1. Dual-Auth: Google OIDC ID Token (direct) hoặc Auth0 JWT (legacy fallback)
+    if is_jwt_token(raw):
+        if (settings.google_client_id.strip() or _TEST_JWKS_OVERRIDE is not None) and is_google_jwt(raw):
+            try:
+                payload = await verify_google_id_token(raw)
+                user = await get_or_sync_auth0_user(
+                    session,
+                    payload,
+                    hint_email=hint_email,
+                )
+                return user, "google_oidc"
+            except HTTPException:
+                raise
+            except Exception as exc:
+                raise HTTPException(status_code=401, detail=f"Google token verification failed: {exc}")
+
+        if settings.auth0_domain.strip() or _TEST_JWKS_OVERRIDE is not None:
+            try:
+                payload = await verify_auth0_jwt(raw)
+                user = await get_or_sync_auth0_user(
+                    session,
+                    payload,
+                    raw_token=raw,
+                    id_token=id_token,
+                    hint_email=hint_email,
+                )
+                return user, "auth0_jwt"
+            except HTTPException:
+                raise
+            except Exception as exc:
+                raise HTTPException(status_code=401, detail=f"Token verification failed: {exc}")
 
     # 2. Dual-Auth: Fallback về API-Key Authentication
     key_hash = hash_api_key(raw)

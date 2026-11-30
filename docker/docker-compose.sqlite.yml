@@ -200,7 +200,10 @@ services:
       EDGE_NODE_AUTH_SECRET: ${EDGE_NODE_AUTH_SECRET:-}
       EDGE_NODE_ALLOW_OPEN_REGISTRATION: ${EDGE_NODE_ALLOW_OPEN_REGISTRATION:-false}
       EDGE_NODE_HEARTBEAT_TIMEOUT_SECONDS: ${EDGE_NODE_HEARTBEAT_TIMEOUT_SECONDS:-45}
-      # --- Auth0 OIDC PKCE --------------------------------------------------
+      # --- Google OAuth 2.0 / OIDC Direct -----------------------------------
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-639804421045-f0irh7944ivsj75puteomhv307m7v51j.apps.googleusercontent.com}
+      REQUIRE_BYOS_STORAGE_FOR_FREE: ${REQUIRE_BYOS_STORAGE_FOR_FREE:-false}
+      # --- Auth0 OIDC PKCE (legacy fallback) --------------------------------
       AUTH0_DOMAIN: ${AUTH0_DOMAIN:-}
       AUTH0_AUDIENCE: ${AUTH0_AUDIENCE:-}
       AUTH0_CLIENT_ID: ${AUTH0_CLIENT_ID:-}

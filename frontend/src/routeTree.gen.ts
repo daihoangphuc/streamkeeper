@@ -14,9 +14,11 @@ import { Route as DiscoveryRouteImport } from './routes/discovery'
 import { Route as GuideRouteImport } from './routes/guide'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as NodesRouteImport } from './routes/nodes'
+import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as ProxiesRouteImport } from './routes/proxies'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SystemRouteImport } from './routes/system'
+import { Route as TermsRouteImport } from './routes/terms'
 import { Route as UsersRouteImport } from './routes/users'
 import { Route as WebhooksRouteImport } from './routes/webhooks'
 import { Route as RecordingsIndexRouteImport } from './routes/recordings.index'
@@ -49,6 +51,11 @@ const NodesRoute = NodesRouteImport.update({
   path: '/nodes',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PrivacyRoute = PrivacyRouteImport.update({
+  id: '/privacy',
+  path: '/privacy',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ProxiesRoute = ProxiesRouteImport.update({
   id: '/proxies',
   path: '/proxies',
@@ -62,6 +69,11 @@ const SettingsRoute = SettingsRouteImport.update({
 const SystemRoute = SystemRouteImport.update({
   id: '/system',
   path: '/system',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TermsRoute = TermsRouteImport.update({
+  id: '/terms',
+  path: '/terms',
   getParentRoute: () => rootRouteImport,
 } as any)
 const UsersRoute = UsersRouteImport.update({
@@ -101,9 +113,11 @@ export interface FileRoutesByFullPath {
   '/guide': typeof GuideRoute
   '/login': typeof LoginRoute
   '/nodes': typeof NodesRoute
+  '/privacy': typeof PrivacyRoute
   '/proxies': typeof ProxiesRoute
   '/settings': typeof SettingsRoute
   '/system': typeof SystemRoute
+  '/terms': typeof TermsRoute
   '/users': typeof UsersRoute
   '/webhooks': typeof WebhooksRoute
   '/recordings/$id': typeof RecordingsIdRoute
@@ -117,9 +131,11 @@ export interface FileRoutesByTo {
   '/guide': typeof GuideRoute
   '/login': typeof LoginRoute
   '/nodes': typeof NodesRoute
+  '/privacy': typeof PrivacyRoute
   '/proxies': typeof ProxiesRoute
   '/settings': typeof SettingsRoute
   '/system': typeof SystemRoute
+  '/terms': typeof TermsRoute
   '/users': typeof UsersRoute
   '/webhooks': typeof WebhooksRoute
   '/recordings/$id': typeof RecordingsIdRoute
@@ -134,9 +150,11 @@ export interface FileRoutesById {
   '/guide': typeof GuideRoute
   '/login': typeof LoginRoute
   '/nodes': typeof NodesRoute
+  '/privacy': typeof PrivacyRoute
   '/proxies': typeof ProxiesRoute
   '/settings': typeof SettingsRoute
   '/system': typeof SystemRoute
+  '/terms': typeof TermsRoute
   '/users': typeof UsersRoute
   '/webhooks': typeof WebhooksRoute
   '/recordings/$id': typeof RecordingsIdRoute
@@ -152,9 +170,11 @@ export interface FileRouteTypes {
     | '/guide'
     | '/login'
     | '/nodes'
+    | '/privacy'
     | '/proxies'
     | '/settings'
     | '/system'
+    | '/terms'
     | '/users'
     | '/webhooks'
     | '/recordings/$id'
@@ -168,9 +188,11 @@ export interface FileRouteTypes {
     | '/guide'
     | '/login'
     | '/nodes'
+    | '/privacy'
     | '/proxies'
     | '/settings'
     | '/system'
+    | '/terms'
     | '/users'
     | '/webhooks'
     | '/recordings/$id'
@@ -184,9 +206,11 @@ export interface FileRouteTypes {
     | '/guide'
     | '/login'
     | '/nodes'
+    | '/privacy'
     | '/proxies'
     | '/settings'
     | '/system'
+    | '/terms'
     | '/users'
     | '/webhooks'
     | '/recordings/$id'
@@ -201,9 +225,11 @@ export interface RootRouteChildren {
   GuideRoute: typeof GuideRoute
   LoginRoute: typeof LoginRoute
   NodesRoute: typeof NodesRoute
+  PrivacyRoute: typeof PrivacyRoute
   ProxiesRoute: typeof ProxiesRoute
   SettingsRoute: typeof SettingsRoute
   SystemRoute: typeof SystemRoute
+  TermsRoute: typeof TermsRoute
   UsersRoute: typeof UsersRoute
   WebhooksRoute: typeof WebhooksRoute
   RecordingsIdRoute: typeof RecordingsIdRoute
@@ -249,6 +275,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof NodesRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/privacy': {
+      id: '/privacy'
+      path: '/privacy'
+      fullPath: '/privacy'
+      preLoaderRoute: typeof PrivacyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/proxies': {
       id: '/proxies'
       path: '/proxies'
@@ -268,6 +301,13 @@ declare module '@tanstack/react-router' {
       path: '/system'
       fullPath: '/system'
       preLoaderRoute: typeof SystemRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/terms': {
+      id: '/terms'
+      path: '/terms'
+      fullPath: '/terms'
+      preLoaderRoute: typeof TermsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/users': {
@@ -321,9 +361,11 @@ const rootRouteChildren: RootRouteChildren = {
   GuideRoute: GuideRoute,
   LoginRoute: LoginRoute,
   NodesRoute: NodesRoute,
+  PrivacyRoute: PrivacyRoute,
   ProxiesRoute: ProxiesRoute,
   SettingsRoute: SettingsRoute,
   SystemRoute: SystemRoute,
+  TermsRoute: TermsRoute,
   UsersRoute: UsersRoute,
   WebhooksRoute: WebhooksRoute,
   RecordingsIdRoute: RecordingsIdRoute,

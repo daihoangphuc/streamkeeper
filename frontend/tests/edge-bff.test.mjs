@@ -81,7 +81,12 @@ try {
     );
     assert.equal(res.status, 200);
     const data = await res.json();
-    assert.deepEqual(data, { enabled: false, authenticated: false, auth0Enabled: false });
+    assert.deepEqual(data, {
+      enabled: false,
+      authenticated: false,
+      googleEnabled: false,
+      auth0Enabled: false,
+    });
   }
 
   // 3) POST /bff/login/key: CSRF protection + upstream verify + HttpOnly cookie (never leaks token)
@@ -156,6 +161,7 @@ try {
     assert.deepEqual(sessJson, {
       enabled: true,
       authenticated: true,
+      googleEnabled: false,
       auth0Enabled: true,
       mode: "api_key",
       email: "Operator@Example.com",
@@ -359,6 +365,140 @@ try {
     assert.equal(refreshedCalled, true);
     assert.equal(res.headers.get("authorization"), "Bearer fresh_access_token");
     assert.ok(res.setCookies.length >= 1, "refreshed token emits updated HttpOnly cookie");
+  }
+
+  // 7) Direct Google OAuth 2.0 PKCE login, callback, silent refresh, and logout
+  {
+    const GOOGLE_ENV = {
+      BFF_COOKIE_SECRET: SECRET,
+      GOOGLE_CLIENT_ID: "639804421045-test.apps.googleusercontent.com",
+      GOOGLE_CLIENT_SECRET: "GOCSPX-test-secret",
+    };
+
+    const sessRes = await bff.handleBffRequest(
+      new Request("https://streamkeeper.phucndh.tech/bff/session"),
+      GOOGLE_ENV,
+      ORIGIN,
+    );
+    const sessBody = await sessRes.json();
+    assert.equal(sessBody.googleEnabled, true);
+    assert.equal(sessBody.auth0Enabled, false);
+
+    const loginRes = await bff.handleBffRequest(
+      new Request("https://streamkeeper.phucndh.tech/bff/login/google?redirect=%2Ftargets"),
+      GOOGLE_ENV,
+      ORIGIN,
+    );
+    assert.equal(loginRes.status, 302);
+    const authUrl = new URL(loginRes.headers.get("location"));
+    assert.equal(authUrl.origin, "https://accounts.google.com");
+    assert.equal(authUrl.pathname, "/o/oauth2/v2/auth");
+    assert.equal(authUrl.searchParams.get("client_id"), GOOGLE_ENV.GOOGLE_CLIENT_ID);
+    assert.equal(authUrl.searchParams.get("code_challenge_method"), "S256");
+    assert.equal(authUrl.searchParams.get("access_type"), "offline");
+    assert.equal(authUrl.searchParams.get("prompt"), "select_account consent");
+    const state = authUrl.searchParams.get("state");
+    const pkceCookie = setCookiesToCookieHeader(getSetCookies(loginRes));
+
+    const googleIdToken = makeFakeJwt({
+      iss: "https://accounts.google.com",
+      sub: "100200300",
+      email: "creator@gmail.com",
+    });
+    let exchangedForm = null;
+    globalThis.fetch = async (url, init) => {
+      assert.equal(String(url), "https://oauth2.googleapis.com/token");
+      exchangedForm = new URLSearchParams(String(init?.body));
+      return new Response(
+        JSON.stringify({
+          access_token: "ya29.opaque",
+          id_token: googleIdToken,
+          refresh_token: "1//google_rt_abc",
+          expires_in: 3600,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    };
+
+    const cbRes = await bff.handleBffRequest(
+      new Request(
+        `https://streamkeeper.phucndh.tech/bff/callback?code=g_code_1&state=${encodeURIComponent(state)}`,
+        { headers: { Cookie: pkceCookie } },
+      ),
+      GOOGLE_ENV,
+      ORIGIN,
+    );
+    assert.equal(cbRes.status, 302);
+    assert.equal(cbRes.headers.get("location"), "https://streamkeeper.phucndh.tech/targets");
+    assert.equal(exchangedForm.get("grant_type"), "authorization_code");
+    assert.equal(exchangedForm.get("client_secret"), GOOGLE_ENV.GOOGLE_CLIENT_SECRET);
+
+    const sessionJar = setCookiesToCookieHeader(getSetCookies(cbRes));
+    const apiUrl = new URL("https://streamkeeper.phucndh.tech/api/v1/users/me");
+    const proxied = await bff.prepareBffApiProxy(
+      new Request(apiUrl, { headers: { Cookie: sessionJar } }),
+      apiUrl,
+      GOOGLE_ENV,
+    );
+    assert.equal(proxied.headers.get("authorization"), `Bearer ${googleIdToken}`);
+
+    // Silent refresh when Google id_token is expiring within 120s
+    const expiringSealed = await bff.sealJson(
+      {
+        mode: "google",
+        token: googleIdToken,
+        idToken: googleIdToken,
+        refreshToken: "1//google_rt_abc",
+        email: "creator@gmail.com",
+        exp: Math.floor(Date.now() / 1000) + 30,
+      },
+      SECRET,
+    );
+    const freshGoogleId = makeFakeJwt({
+      iss: "https://accounts.google.com",
+      sub: "100200300",
+      email: "creator@gmail.com",
+      n: 2,
+    });
+    let googleRefreshed = false;
+    globalThis.fetch = async (url, init) => {
+      googleRefreshed = true;
+      assert.equal(String(url), "https://oauth2.googleapis.com/token");
+      const form = new URLSearchParams(String(init?.body));
+      assert.equal(form.get("grant_type"), "refresh_token");
+      assert.equal(form.get("refresh_token"), "1//google_rt_abc");
+      return new Response(JSON.stringify({ id_token: freshGoogleId, expires_in: 3600 }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    };
+
+    const refreshedProxy = await bff.prepareBffApiProxy(
+      new Request(apiUrl, { headers: { Cookie: `__Host-sk_session=${expiringSealed}` } }),
+      apiUrl,
+      GOOGLE_ENV,
+    );
+    assert.equal(googleRefreshed, true);
+    assert.equal(refreshedProxy.headers.get("authorization"), `Bearer ${freshGoogleId}`);
+    assert.ok(refreshedProxy.setCookies.length >= 1);
+
+    // Logout clears session cookie with no Auth0 logoutUrl
+    const logoutRes = await bff.handleBffRequest(
+      new Request("https://streamkeeper.phucndh.tech/bff/logout", {
+        method: "POST",
+        headers: {
+          Cookie: sessionJar,
+          Origin: "https://streamkeeper.phucndh.tech",
+          "X-Requested-With": "StreamKeeper",
+        },
+      }),
+      GOOGLE_ENV,
+      ORIGIN,
+    );
+    assert.equal(logoutRes.status, 200);
+    const logoutJson = await logoutRes.json();
+    assert.equal(logoutJson.ok, true);
+    assert.equal(logoutJson.logoutUrl, undefined);
   }
 } finally {
   globalThis.fetch = origFetch;

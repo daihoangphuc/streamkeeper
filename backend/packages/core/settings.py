@@ -28,6 +28,7 @@ class Settings(BaseSettings):
 
     # Multi-tenant Quota & Rate Limiting (bảo vệ VPS 1GB; <= 0 = không giới hạn)
     max_targets_per_user: int = 200
+    require_byos_storage_for_free: bool = False
     rate_limit_api_requests_per_minute: int = 180
     admin_emails: str = ""
     # API-key authentication cache. The key itself is NEVER stored: only its
@@ -37,7 +38,10 @@ class Settings(BaseSettings):
     # user mutations invalidate immediately (see auth.invalidate_api_key_cache).
     api_key_cache_ttl_seconds: float = 30.0
 
-    # Auth0 / OIDC Identity Provider Configuration
+    # Google OAuth 2.0 / OIDC Direct Configuration
+    google_client_id: str = ""
+
+    # Auth0 / OIDC Identity Provider Configuration (legacy / optional fallback)
     auth0_domain: str = ""
     auth0_audience: str = ""
     auth0_client_id: str = ""

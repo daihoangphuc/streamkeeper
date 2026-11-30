@@ -4,8 +4,9 @@ export type BffSessionState = {
   checked: boolean;
   enabled: boolean;
   authenticated: boolean;
+  googleEnabled: boolean;
   auth0Enabled: boolean;
-  mode?: "api_key" | "auth0";
+  mode?: "api_key" | "auth0" | "google";
   email?: string;
 };
 
@@ -15,6 +16,7 @@ let state: BffSessionState = {
   checked: false,
   enabled: false,
   authenticated: false,
+  googleEnabled: false,
   auth0Enabled: false,
 };
 
@@ -110,6 +112,7 @@ export async function initBffSession(force = false): Promise<BffSessionState> {
           checked: true,
           enabled: false,
           authenticated: false,
+          googleEnabled: false,
           auth0Enabled: false,
         });
         return state;
@@ -117,8 +120,11 @@ export async function initBffSession(force = false): Promise<BffSessionState> {
 
       let authenticated = Boolean(data.authenticated);
       let mode: BffSessionState["mode"] =
-        data.mode === "api_key" || data.mode === "auth0" ? data.mode : undefined;
+        data.mode === "api_key" || data.mode === "auth0" || data.mode === "google"
+          ? data.mode
+          : undefined;
       let email = typeof data.email === "string" ? data.email : undefined;
+      const googleEnabled = Boolean(data.googleEnabled);
       const auth0Enabled = Boolean(data.auth0Enabled);
 
       if (authenticated) {
@@ -158,6 +164,7 @@ export async function initBffSession(force = false): Promise<BffSessionState> {
         checked: true,
         enabled: true,
         authenticated,
+        googleEnabled,
         auth0Enabled,
         ...(authenticated ? { mode, email } : {}),
       });
@@ -167,6 +174,7 @@ export async function initBffSession(force = false): Promise<BffSessionState> {
         checked: true,
         enabled: false,
         authenticated: false,
+        googleEnabled: false,
         auth0Enabled: false,
       });
       return state;
@@ -204,11 +212,20 @@ export async function loginBffWithApiKey(apiKey: string): Promise<BffSessionStat
     checked: true,
     enabled: true,
     authenticated: true,
+    googleEnabled: Boolean(data?.googleEnabled),
     auth0Enabled: Boolean(data?.auth0Enabled),
     mode: "api_key",
     email: typeof data?.email === "string" ? data.email : undefined,
   });
   return state;
+}
+
+export function startBffGoogleLogin(redirectPath?: string): void {
+  const safeRedirect =
+    redirectPath && redirectPath.startsWith("/") && !redirectPath.startsWith("//")
+      ? redirectPath
+      : "/";
+  window.location.assign(`/bff/login/google?redirect=${encodeURIComponent(safeRedirect)}`);
 }
 
 export function startBffAuth0Login(redirectPath?: string): void {

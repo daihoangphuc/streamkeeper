@@ -34,22 +34,25 @@ def set_test_jwks_override(jwks: dict[str, Any] | None) -> None:
     _TEST_JWKS_OVERRIDE = jwks
 
 
-async def _fetch_jwks(domain: str) -> dict[str, Any]:
+GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
+GOOGLE_ISSUERS = ("https://accounts.google.com", "accounts.google.com")
+
+
+async def _fetch_jwks_url(cache_key: str, url: str) -> dict[str, Any]:
     if _TEST_JWKS_OVERRIDE is not None:
         return _TEST_JWKS_OVERRIDE
 
     now = time.monotonic()
-    cached = _JWKS_CACHE.get(domain)
+    cached = _JWKS_CACHE.get(cache_key)
     if cached and (now - cached[1] < _JWKS_TTL_SECONDS):
         return cached[0]
 
     async with _jwks_lock:
         # Double-check inside lock
-        cached = _JWKS_CACHE.get(domain)
+        cached = _JWKS_CACHE.get(cache_key)
         if cached and (now - cached[1] < _JWKS_TTL_SECONDS):
             return cached[0]
 
-        url = f"https://{domain}/.well-known/jwks.json"
         last_exc: Exception | None = None
         async with httpx.AsyncClient(timeout=10.0) as client:
             for attempt in range(3):
@@ -60,7 +63,7 @@ async def _fetch_jwks(domain: str) -> dict[str, Any]:
                         continue
                     resp.raise_for_status()
                     data = resp.json()
-                    _JWKS_CACHE[domain] = (data, time.monotonic())
+                    _JWKS_CACHE[cache_key] = (data, time.monotonic())
                     return data
                 except (httpx.TransportError, httpx.HTTPStatusError, ValueError) as exc:
                     last_exc = exc
@@ -68,8 +71,82 @@ async def _fetch_jwks(domain: str) -> dict[str, Any]:
                         await asyncio.sleep(0.25 * (2**attempt))
                         continue
                     break
-        log.error("auth0.jwks_fetch_failed", domain=domain, error=str(last_exc))
-        raise HTTPException(status_code=503, detail="Unable to verify token (Auth0 JWKS unavailable)")
+        log.error("oidc.jwks_fetch_failed", cache_key=cache_key, error=str(last_exc))
+        raise HTTPException(status_code=503, detail="Unable to verify token (OIDC JWKS unavailable)")
+
+
+async def _fetch_jwks(domain: str) -> dict[str, Any]:
+    return await _fetch_jwks_url(domain, f"https://{domain}/.well-known/jwks.json")
+
+
+def is_google_jwt(token: str) -> bool:
+    """Return True if an unverified JWT carries a Google OIDC issuer."""
+    try:
+        claims = jwt.decode(
+            token,
+            options={"verify_signature": False, "verify_exp": False, "verify_aud": False},
+        )
+    except jwt.PyJWTError:
+        return False
+    return claims.get("iss") in GOOGLE_ISSUERS
+
+
+async def verify_google_id_token(token: str) -> dict[str, Any]:
+    """Verify a Google OIDC RS256 ID token against Google's public JWKS."""
+    settings = get_settings()
+    expected_client_id = settings.google_client_id.strip()
+    if not expected_client_id and _TEST_JWKS_OVERRIDE is None:
+        raise HTTPException(status_code=500, detail="Google OAuth client_id is not configured")
+
+    try:
+        unverified_header = jwt.get_unverified_header(token)
+    except jwt.PyJWTError as exc:
+        raise HTTPException(status_code=401, detail=f"Invalid token header: {exc}")
+
+    kid = unverified_header.get("kid")
+    if not kid:
+        raise HTTPException(status_code=401, detail="Token header missing 'kid'")
+
+    jwks = await _fetch_jwks_url("google_oidc", GOOGLE_JWKS_URL)
+    matching_key = next((k for k in jwks.get("keys", []) if k.get("kid") == kid), None)
+    if not matching_key:
+        raise HTTPException(status_code=401, detail="Token signature key not found in Google JWKS")
+
+    try:
+        public_key = jwt.algorithms.RSAAlgorithm.from_jwk(matching_key)
+    except Exception as exc:
+        raise HTTPException(status_code=401, detail=f"Invalid Google public key format: {exc}")
+
+    decode_kwargs: dict[str, Any] = {
+        "algorithms": ["RS256"],
+        "issuer": list(GOOGLE_ISSUERS),
+        "options": {
+            "verify_signature": True,
+            "verify_exp": True,
+            "verify_iss": True,
+            "verify_aud": bool(expected_client_id),
+        },
+    }
+    if expected_client_id:
+        decode_kwargs["audience"] = expected_client_id
+
+    try:
+        payload = jwt.decode(token, public_key, **decode_kwargs)
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Google token has expired")
+    except jwt.InvalidAudienceError:
+        raise HTTPException(status_code=401, detail="Invalid Google token audience")
+    except jwt.InvalidIssuerError:
+        raise HTTPException(status_code=401, detail="Invalid Google token issuer")
+    except jwt.PyJWTError as exc:
+        raise HTTPException(status_code=401, detail=f"Google token verification failed: {exc}")
+
+    raw_sub = str(payload.get("sub") or "").strip()
+    if not raw_sub:
+        raise HTTPException(status_code=401, detail="Google token missing 'sub' subject claim")
+    if not raw_sub.startswith("google|"):
+        payload["sub"] = f"google|{raw_sub}"
+    return payload
 
 
 async def _decode_and_verify_rs256(

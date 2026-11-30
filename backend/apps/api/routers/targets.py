@@ -65,6 +65,23 @@ _revive_target = revive_target
 _stop_lock = stop_lock
 
 
+def _ensure_free_byos_configured(user: User, entitlements, settings, lang: str) -> None:
+    """Optionally require Free-plan users to link a personal Telegram storage channel."""
+    if (
+        settings.require_byos_storage_for_free
+        and entitlements.plan_tier == "free"
+        and not (user.telegram_chat_id or "").strip()
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Gói Free yêu cầu liên kết kênh Telegram lưu trữ cá nhân trước khi thêm target."
+                if lang == "vi"
+                else "Free plan requires linking a personal Telegram storage channel before adding targets."
+            ),
+        )
+
+
 @router.post("/bulk", response_model=TargetBulkCreateOut, status_code=201)
 async def create_targets_bulk(
     body: TargetBulkCreate,
@@ -118,6 +135,8 @@ async def create_targets_bulk(
     new_links_needed = sum(
         1 for u in usernames if u not in existing_by_name or existing_by_name[u].id not in existing_links_set
     )
+    if new_links_needed > 0:
+        _ensure_free_byos_configured(user, entitlements, settings, lang)
     if quota_limit > 0 and new_links_needed > 0:
         current_count = (
             await session.execute(
@@ -231,6 +250,7 @@ async def create_target(
     if link is None:
         settings = get_settings()
         entitlements = resolve_user_entitlements(user, settings)
+        _ensure_free_byos_configured(user, entitlements, settings, lang)
         quota_limit = entitlements.max_targets
         if quota_limit > 0:
             count = (

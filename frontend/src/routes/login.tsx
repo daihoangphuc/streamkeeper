@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { KeyRound, Loader2, Lock, ShieldCheck, Signal } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import {
   initBffSession,
   loginBffWithApiKey,
   startBffAuth0Login,
+  startBffGoogleLogin,
   useBffSession,
 } from "@/lib/bff-auth";
 import { useT } from "@/lib/i18n";
@@ -63,7 +64,8 @@ function Login() {
     void initBffSession();
   }, []);
 
-  const showAuth0Button = bff.enabled ? bff.auth0Enabled : auth0Configured;
+  const showGoogleButton = bff.enabled && bff.googleEnabled;
+  const showAuth0Button = !showGoogleButton && (bff.enabled ? bff.auth0Enabled : auth0Configured);
   const isAlreadyAuthed = bff.enabled
     ? bff.authenticated
     : auth0Authenticated || hasAnyAuthCredential();
@@ -141,7 +143,31 @@ function Login() {
             </div>
           ) : null}
 
-          <form onSubmit={(event) => void submitApiKey(event)} className="space-y-3 pt-2">
+          {showGoogleButton ? (
+            <>
+              <Button
+                type="button"
+                size="lg"
+                onClick={() => startBffGoogleLogin(redirect)}
+                className="flex w-full items-center justify-center gap-2.5 py-3 text-sm font-medium transition-colors"
+              >
+                <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="currentColor"
+                    d="M21.35 11.1h-9.18v2.92h5.27c-.23 1.48-1.69 4.35-5.27 4.35-3.17 0-5.76-2.63-5.76-5.87s2.59-5.87 5.76-5.87c1.81 0 3.02.77 3.71 1.43l2.53-2.44C16.79 4.1 14.69 3.2 12.17 3.2 7.12 3.2 3.04 7.28 3.04 12.5s4.08 9.3 9.13 9.3c5.27 0 8.77-3.7 8.77-8.92 0-.6-.06-1.06-.15-1.78z"
+                  />
+                </svg>
+                Tiếp tục với Google
+              </Button>
+              <div className="flex items-center justify-center gap-2 data-label">
+                <span className="h-px flex-1 bg-border/60" />
+                hoặc Admin API Key
+                <span className="h-px flex-1 bg-border/60" />
+              </div>
+            </>
+          ) : null}
+
+          <form onSubmit={(event) => void submitApiKey(event)} className="space-y-3 pt-1">
             <label htmlFor="api-key" className="block text-xs font-medium">
               {tr("page.login.apiKey")}
             </label>
@@ -162,8 +188,9 @@ function Login() {
             <Button
               type="submit"
               size="lg"
+              variant={showGoogleButton ? "outline" : "default"}
               disabled={submitting}
-              className="w-full flex items-center justify-center gap-2.5 font-medium py-3 text-sm transition-colors"
+              className="flex w-full items-center justify-center gap-2.5 py-3 text-sm font-medium transition-colors"
             >
               {submitting ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -196,28 +223,34 @@ function Login() {
                     },
                   );
                 }}
-                className="w-full flex items-center justify-center gap-2.5 font-medium py-3 text-sm transition-colors"
+                className="flex w-full items-center justify-center gap-2.5 py-3 text-sm font-medium transition-colors"
               >
                 {auth0Loading ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
                   <ShieldCheck className="h-4 w-4" />
                 )}
-                Đăng nhập với Auth0 (SSO / Google)
+                Đăng nhập với SSO
               </Button>
             </>
           ) : null}
 
-          <div className="pt-2 border-t border-border/60 flex items-center justify-center gap-2 text-muted-foreground">
+          <div className="flex items-center justify-center gap-2 border-t border-border/60 pt-2 text-muted-foreground">
             <Lock className="h-3.5 w-3.5" />
             <span className="font-mono text-[10.5px]">{tr("page.login.help")}</span>
           </div>
           <p className="text-center text-[11px] text-muted-foreground">{tr("page.login.note")}</p>
         </div>
 
-        <p className="mt-4 text-center font-mono text-[10px] text-muted-foreground">
-          Secure broadcast recording
-        </p>
+        <div className="mt-4 flex items-center justify-center gap-3 font-mono text-[10px] text-muted-foreground">
+          <Link to="/privacy" className="hover:text-foreground hover:underline">
+            Privacy Policy
+          </Link>
+          <span>·</span>
+          <Link to="/terms" className="hover:text-foreground hover:underline">
+            Terms of Service
+          </Link>
+        </div>
       </div>
     </div>
   );
