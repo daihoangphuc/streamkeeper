@@ -1,6 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { KeyRound, Loader2, Lock, ShieldCheck, Signal } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { KeyRound, Loader2, ShieldCheck, Signal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/user-menu";
 import { isApiBaseUrlConfigured } from "@/lib/api-client";
@@ -49,6 +49,8 @@ function Login() {
   const auth0Authenticated = auth0.isAuthenticated;
 
   const [apiKey, setApiKey] = useState("");
+  const [showApiKeyForm, setShowApiKeyForm] = useState(false);
+  const apiKeyInputRef = useRef<HTMLInputElement | null>(null);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -161,44 +163,91 @@ function Login() {
               </Button>
               <div className="flex items-center justify-center gap-2 data-label">
                 <span className="h-px flex-1 bg-border/60" />
-                hoặc Admin API Key
+                hoặc
                 <span className="h-px flex-1 bg-border/60" />
               </div>
             </>
           ) : null}
 
-          <form onSubmit={(event) => void submitApiKey(event)} className="space-y-3 pt-1">
-            <label htmlFor="api-key" className="block text-xs font-medium">
-              {tr("page.login.apiKey")}
-            </label>
-            <input
-              id="api-key"
-              type="password"
-              autoComplete="current-password"
-              spellCheck={false}
-              value={apiKey}
-              onChange={(event) => {
-                setApiKey(event.target.value);
-                if (error) setError("");
-              }}
-              placeholder={tr("page.login.placeholder")}
-              className="w-full rounded-md border border-border bg-background px-3 py-2.5 font-mono text-sm outline-none transition-colors placeholder:text-muted-foreground/60 focus:border-live"
-            />
-            {error ? <p className="text-xs text-destructive">{error}</p> : null}
-            <Button
-              type="submit"
-              size="lg"
-              variant={showGoogleButton ? "outline" : "default"}
-              disabled={submitting}
-              className="flex w-full items-center justify-center gap-2.5 py-3 text-sm font-medium transition-colors"
+          <form onSubmit={(event) => void submitApiKey(event)} className="space-y-3">
+            <div
+              className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                !showGoogleButton || showApiKeyForm
+                  ? "grid-rows-[1fr] opacity-100"
+                  : "pointer-events-none grid-rows-[0fr] opacity-0"
+              }`}
+              aria-hidden={showGoogleButton && !showApiKeyForm}
             >
-              {submitting ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <KeyRound className="h-4 w-4" />
-              )}
-              {tr("page.login.submit")}
-            </Button>
+              <div className="overflow-hidden">
+                <div className="space-y-2 pb-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="api-key" className="block text-xs font-medium">
+                      {tr("page.login.apiKey")}
+                    </label>
+                    {showGoogleButton ? (
+                      <button
+                        type="button"
+                        tabIndex={showApiKeyForm ? 0 : -1}
+                        onClick={() => {
+                          setShowApiKeyForm(false);
+                          setError("");
+                        }}
+                        className="text-[11px] text-muted-foreground hover:text-foreground"
+                      >
+                        Ẩn
+                      </button>
+                    ) : null}
+                  </div>
+                  <input
+                    ref={apiKeyInputRef}
+                    id="api-key"
+                    type="password"
+                    tabIndex={!showGoogleButton || showApiKeyForm ? 0 : -1}
+                    autoComplete="current-password"
+                    spellCheck={false}
+                    value={apiKey}
+                    onChange={(event) => {
+                      setApiKey(event.target.value);
+                      if (error) setError("");
+                    }}
+                    placeholder={tr("page.login.placeholder")}
+                    className="w-full rounded-md border border-border bg-background px-3 py-2.5 font-mono text-sm outline-none transition-colors placeholder:text-muted-foreground/60 focus:border-live"
+                  />
+                  {error ? <p className="text-xs text-destructive">{error}</p> : null}
+                </div>
+              </div>
+            </div>
+
+            {showGoogleButton && !showApiKeyForm ? (
+              <Button
+                type="button"
+                size="lg"
+                variant="outline"
+                onClick={() => {
+                  setShowApiKeyForm(true);
+                  window.setTimeout(() => apiKeyInputRef.current?.focus(), 160);
+                }}
+                className="flex w-full items-center justify-center gap-2.5 py-3 text-sm font-medium transition-colors"
+              >
+                <KeyRound className="h-4 w-4" aria-hidden="true" />
+                {tr("page.login.submit")}
+              </Button>
+            ) : (
+              <Button
+                type="submit"
+                size="lg"
+                variant={showGoogleButton ? "outline" : "default"}
+                disabled={submitting}
+                className="flex w-full items-center justify-center gap-2.5 py-3 text-sm font-medium transition-colors"
+              >
+                {submitting ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <KeyRound className="h-4 w-4" aria-hidden="true" />
+                )}
+                {tr("page.login.submit")}
+              </Button>
+            )}
           </form>
 
           {showAuth0Button ? (
@@ -234,12 +283,6 @@ function Login() {
               </Button>
             </>
           ) : null}
-
-          <div className="flex items-center justify-center gap-2 border-t border-border/60 pt-2 text-muted-foreground">
-            <Lock className="h-3.5 w-3.5" />
-            <span className="font-mono text-[10.5px]">{tr("page.login.help")}</span>
-          </div>
-          <p className="text-center text-[11px] text-muted-foreground">{tr("page.login.note")}</p>
         </div>
 
         <div className="mt-4 flex items-center justify-center gap-3 font-mono text-[10px] text-muted-foreground">
