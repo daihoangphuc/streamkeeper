@@ -16,6 +16,11 @@
  */
 
 @theme inline {
+  /* Unified fast exponential ease-out curve for crisp, zero-lag transitions. */
+  --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+  --default-transition-duration: 150ms;
+  --default-transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+
   /* Radius is a hierarchy, not one value on everything:
      4px controls -> 6px inputs -> 8px panels -> 12px dialogs. */
   --radius-sm: calc(var(--radius) - 4px);
@@ -208,6 +213,7 @@
     background-color: var(--color-background);
     font-family: var(--font-sans);
     -webkit-text-size-adjust: 100%;
+    scroll-behavior: smooth;
     /* KHONG khoá width=device-width: cho phép user zoom trên mobile (a11y). */
     tab-size: 4;
     -webkit-tap-highlight-color: transparent;
@@ -378,10 +384,10 @@
   transform-origin: left center;
 }
 
-/* Soft opacity-only reveal when real data replaces a skeleton (zero vertical jump). */
+/* Soft opacity-only reveal when real data replaces a skeleton (zero vertical jump, readable on frame 1). */
 @keyframes sk-fade-in {
   from {
-    opacity: 0;
+    opacity: 0.35;
   }
   to {
     opacity: 1;
@@ -389,7 +395,39 @@
 }
 
 @utility sk-fade-in {
-  animation: sk-fade-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: sk-fade-in 100ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Smooth Dark <-> Light circular reveal via View Transitions API */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
+}
+
+/* Disable element color transitions during View Transition snapshot capture
+   so the new snapshot captures final tokens cleanly without double-fade ghosting. */
+html[data-theme-transition="true"] *,
+html[data-theme-transition="true"] *::before,
+html[data-theme-transition="true"] *::after {
+  transition: none !important;
+}
+
+/* Scoped 240ms fallback fade for browsers without View Transitions API (Firefox).
+   Removed immediately after 240ms so HLS playback and tables pay zero overhead. */
+html.theme-transitioning,
+html.theme-transitioning *:not(video):not(.sk-spinner):not(.sk-route-bar) {
+  transition-property: background-color, border-color, color, fill, stroke !important;
+  transition-duration: 220ms !important;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
 
 /* Instrument panel: flat, one hairline, no blanket shadow. */

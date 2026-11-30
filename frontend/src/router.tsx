@@ -26,7 +26,7 @@ export const getRouter = () => {
     defaultPreload: "intent",
     defaultPendingComponent: RoutePageSkeleton,
     defaultPendingMs: 600,
-    defaultPendingMinMs: 200,
+    defaultPendingMinMs: 0,
   });
 };
 

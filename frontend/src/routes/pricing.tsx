@@ -840,11 +840,18 @@ function PricingPage() {
                       aria-hidden="true"
                     />
                   </button>
-                  {isOpen ? (
-                    <div className="px-5 pb-4 text-sm leading-relaxed text-muted-foreground sm:px-6">
-                      {item.a}
+                  <div
+                    className={cn(
+                      "grid transition-[grid-template-rows,opacity] duration-200 ease-smooth",
+                      isOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+                    )}
+                  >
+                    <div className="overflow-hidden" aria-hidden={!isOpen}>
+                      <div className="px-5 pb-4 text-sm leading-relaxed text-muted-foreground sm:px-6">
+                        {item.a}
+                      </div>
                     </div>
-                  ) : null}
+                  </div>
                 </div>
               );
             })}

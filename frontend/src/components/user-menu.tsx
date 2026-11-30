@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { purgeGlobalQueryCache } from "@/lib/queries";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
-import { themeStore, toggleTheme } from "@/lib/theme";
+import { themeStore, toggleThemeWithTransition } from "@/lib/theme";
 import { setLang, useLang, useT } from "@/lib/i18n";
 import { useAuth0 } from "@/lib/auth0";
 import { setApiKeyCredential } from "@/lib/auth-token";
@@ -46,16 +46,31 @@ export function ThemeToggle({ className }: { className?: string }) {
       type="button"
       variant="outline"
       size="icon"
-      onClick={() => toggleTheme()}
+      onClick={(e) => {
+        const rect = e.currentTarget.getBoundingClientRect();
+        toggleThemeWithTransition({
+          x: rect.left + rect.width / 2,
+          y: rect.top + rect.height / 2,
+        });
+      }}
       aria-label={dark ? tr("shell.themeToLight") : tr("shell.themeToDark")}
       title={dark ? tr("shell.themeLight") : tr("shell.themeDark")}
       className={cn("touch-44 h-9 w-9 shrink-0 text-muted-foreground", className)}
     >
-      {dark ? (
-        <Sun className="h-4 w-4" aria-hidden="true" />
-      ) : (
-        <Moon className="h-4 w-4" aria-hidden="true" />
-      )}
+      <span className="relative grid h-4 w-4 place-items-center" aria-hidden="true">
+        <Sun
+          className={cn(
+            "h-4 w-4 transition-[transform,opacity] duration-250 ease-smooth",
+            dark ? "rotate-0 scale-100 opacity-100" : "-rotate-90 scale-0 opacity-0",
+          )}
+        />
+        <Moon
+          className={cn(
+            "absolute h-4 w-4 transition-[transform,opacity] duration-250 ease-smooth",
+            dark ? "rotate-90 scale-0 opacity-0" : "rotate-0 scale-100 opacity-100",
+          )}
+        />
+      </span>
     </Button>
   );
 }

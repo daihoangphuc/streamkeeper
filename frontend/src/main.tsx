@@ -4,11 +4,15 @@ import { createRoot } from "react-dom/client";
 
 import "./styles/fonts.css";
 import "./styles.css";
+import { initBffSession } from "./lib/bff-auth";
 import { getRouter } from "./router";
 
 // SPA entry point. The app used to be a TanStack Start (SSR/nitro) build; on the
 // VPS it is served as pure static files by the same Caddy container that
 // reverse-proxies /api and /media, so no Node runtime is needed at all.
+// Fire /bff/session probe immediately on module load (parallel with router/React
+// initialization) so cold-reload auth resolution never waits for useEffect commit.
+void initBffSession();
 const router = getRouter();
 
 const rootElement = document.getElementById("root");

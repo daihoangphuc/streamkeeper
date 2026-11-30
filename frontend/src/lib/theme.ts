@@ -76,6 +76,84 @@ export function toggleTheme(): Theme {
   return next;
 }
 
+function prefersReducedMotion(): boolean {
+  if (!isBrowser() || typeof window.matchMedia !== "function") return false;
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+let fallbackTimer: number | null = null;
+
+/**
+ * Đổi Dark <-> Light mượt mà: dùng View Transitions API lan toả hình tròn từ
+ * vị trí nút bấm (Chrome/Edge/Safari 18+) và fallback class chuyển màu tạm
+ * thời 240ms cho Firefox — tuyệt đối không áp transition toàn cục vĩnh viễn.
+ */
+export function toggleThemeWithTransition(origin?: { x: number; y: number }): Theme {
+  const next: Theme = getTheme() === "dark" ? "light" : "dark";
+  if (!isBrowser() || prefersReducedMotion()) {
+    setTheme(next);
+    return next;
+  }
+
+  const doc = document as Document & {
+    startViewTransition?: (cb: () => void) => {
+      ready: Promise<void>;
+      finished: Promise<void>;
+    };
+  };
+
+  if (typeof doc.startViewTransition === "function") {
+    const x = origin?.x ?? window.innerWidth / 2;
+    const y = origin?.y ?? window.innerHeight / 2;
+    const endRadius = Math.hypot(
+      Math.max(x, window.innerWidth - x),
+      Math.max(y, window.innerHeight - y),
+    );
+    const root = document.documentElement;
+    root.setAttribute("data-theme-transition", "true");
+
+    const transition = doc.startViewTransition(() => {
+      setTheme(next);
+    });
+
+    transition.ready
+      .then(() => {
+        root.animate(
+          {
+            clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${endRadius}px at ${x}px ${y}px)`],
+          },
+          {
+            duration: 300,
+            easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+            pseudoElement: "::view-transition-new(root)",
+          },
+        );
+      })
+      .catch(() => {});
+
+    transition.finished
+      .catch(() => {})
+      .finally(() => {
+        root.removeAttribute("data-theme-transition");
+      });
+
+    return next;
+  }
+
+  if (fallbackTimer !== null) {
+    window.clearTimeout(fallbackTimer);
+  }
+  const root = document.documentElement;
+  root.classList.add("theme-transitioning");
+  setTheme(next);
+  fallbackTimer = window.setTimeout(() => {
+    root.classList.remove("theme-transitioning");
+    fallbackTimer = null;
+  }, 240);
+
+  return next;
+}
+
 export function subscribeTheme(listener: Listener): () => void {
   listeners.add(listener);
   return () => {

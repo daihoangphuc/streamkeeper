@@ -122,7 +122,7 @@ export function AppSidebar() {
   return (
     <aside
       className={cn(
-        "hidden h-full shrink-0 flex-col border-r border-sidebar-border bg-sidebar transition-[width] duration-200 lg:flex",
+        "hidden h-full shrink-0 flex-col overflow-hidden border-r border-sidebar-border bg-sidebar transition-[width] duration-200 ease-smooth lg:flex",
         collapsed ? "w-16" : "w-60",
       )}
     >

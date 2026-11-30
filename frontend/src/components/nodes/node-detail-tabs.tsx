@@ -90,7 +90,7 @@ export function NodeSystemTab({
 
           <div className="h-2 w-full overflow-hidden rounded-full bg-accent">
             <div
-              className={`h-full transition-all duration-300 ${
+              className={`h-full transition-[width,background-color] duration-300 ease-smooth ${
                 cpuPct > 80 ? "bg-destructive" : cpuPct > 50 ? "bg-warn" : "bg-success"
               }`}
               style={{ width: `${Math.min(100, Math.max(2, cpuPct))}%` }}
@@ -137,7 +137,7 @@ export function NodeSystemTab({
 
           <div className="h-2 w-full overflow-hidden rounded-full bg-accent">
             <div
-              className={`h-full transition-all duration-300 ${
+              className={`h-full transition-[width,background-color] duration-300 ease-smooth ${
                 memPct > 85 ? "bg-destructive" : memPct > 65 ? "bg-warn" : "bg-success"
               }`}
               style={{ width: `${Math.min(100, Math.max(2, memPct))}%` }}
@@ -179,7 +179,7 @@ export function NodeSystemTab({
 
           <div className="h-2 w-full overflow-hidden rounded-full bg-accent">
             <div
-              className={`h-full transition-all duration-300 ${
+              className={`h-full transition-[width,background-color] duration-300 ease-smooth ${
                 diskPct !== null && diskPct > 85 ? "bg-destructive" : "bg-signal"
               }`}
               style={{ width: `${Math.min(100, Math.max(0, diskPct ?? 0))}%` }}
