@@ -766,9 +766,9 @@ async def test_serve_media_telegram_retries_transient_get_file_and_ignores_db_wr
 
 
 @pytest.mark.asyncio
-async def test_get_or_refresh_file_path_refreshes_expired_nonlocal_path(tmp_path):
-    """Expired remote file paths must refresh when not actually present on the local volume."""
-    from apps.api.routers._telegram_media import get_or_refresh_file_path
+async def test_serve_media_telegram_refreshes_stale_cached_path_on_404(tmp_path):
+    """If a cached remote path answers 404 from Bot API, serve_media_telegram refreshes once."""
+    import httpx
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
@@ -781,24 +781,19 @@ async def test_get_or_refresh_file_path_refreshes_expired_nonlocal_path(tmp_path
         telegram_cache_dir=str(tmp_path),
         secret_key="some_test_secret_key_that_is_long_enough_to_pass_validation",
     )
+    payload = b"fresh-after-404"
     storage = TelegramStorage(settings)
+    await storage.ensure_bucket()
     key = "twitch/foo/sess-exp/seg_00500.ts"
     await _seed_object(
         storage_key=key,
         file_id="tg_file_exp_500",
         state="uploaded",
-        size_bytes=12,
+        size_bytes=len(payload),
         content_type="video/mp2t",
         file_path_cache="/var/lib/telegram-bot-api/documents/stale_500.ts",
         file_path_expires_at=datetime.now(timezone.utc) - timedelta(hours=2),
     )
-
-    from sqlalchemy import select as sa_select
-
-    async with session_scope() as session:
-        obj = (
-            await session.execute(sa_select(TelegramObject).where(TelegramObject.storage_key == key))
-        ).scalar_one()
 
     calls = 0
 
@@ -807,11 +802,24 @@ async def test_get_or_refresh_file_path_refreshes_expired_nonlocal_path(tmp_path
         calls += 1
         return "documents/fresh_500.ts"
 
+    async def fake_stream(file_path: str, chunk_size: int = 65536):
+        if "stale_500.ts" in file_path:
+            req = httpx.Request("GET", "https://api.telegram.org/file/bot123/stale_500.ts")
+            raise httpx.HTTPStatusError(
+                "404 Not Found",
+                request=req,
+                response=httpx.Response(404, request=req),
+            )
+        yield payload
+
     storage.client.get_file_path = fresh_get_file_path
+    storage.client.stream_file = fake_stream
     try:
-        resolved = await get_or_refresh_file_path(obj, storage.client, settings)
+        response = await serve_media_telegram(storage, key, "999", "sig", dl=0, p=1)
         assert calls == 1
-        assert resolved.replace("\\", "/") == "/var/lib/telegram-bot-api/documents/fresh_500.ts"
+        assert isinstance(response, FileResponse)
+        with open(response.path, "rb") as fh:
+            assert fh.read() == payload
     finally:
         await storage.client.close()
         async with engine.begin() as conn:

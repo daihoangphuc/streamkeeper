@@ -10,7 +10,6 @@ import time
 import uuid
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
-from typing import Any
 
 import httpx
 from fastapi import HTTPException, Request
@@ -274,10 +273,12 @@ class _FileIdLock:
                 _file_id_locks[self._key] = (lock, refs - 1)
 
 
-def _get_mem_file_path(api_base: str, file_id: str | None, now: datetime) -> str | None:
-    if not file_id:
+def _get_mem_file_path(
+    api_base: str, obj_id: str, file_id: str | None, now: datetime
+) -> str | None:
+    if not obj_id or not file_id:
         return None
-    cache_key = (api_base, file_id)
+    cache_key = (f"{api_base}:{obj_id}", file_id)
     entry = _FILE_PATH_MEM_CACHE.get(cache_key)
     if not entry:
         return None
@@ -289,10 +290,12 @@ def _get_mem_file_path(api_base: str, file_id: str | None, now: datetime) -> str
     return path
 
 
-def _set_mem_file_path(api_base: str, file_id: str | None, path: str, exp: datetime) -> None:
-    if not file_id or not path:
+def _set_mem_file_path(
+    api_base: str, obj_id: str, file_id: str | None, path: str, exp: datetime
+) -> None:
+    if not obj_id or not file_id or not path:
         return
-    cache_key = (api_base, file_id)
+    cache_key = (f"{api_base}:{obj_id}", file_id)
     _FILE_PATH_MEM_CACHE[cache_key] = (path, exp)
     _FILE_PATH_MEM_CACHE.move_to_end(cache_key)
     while len(_FILE_PATH_MEM_CACHE) > _FILE_PATH_MEM_CACHE_MAX:
@@ -332,47 +335,48 @@ async def get_or_refresh_file_path(
 ) -> str:
     now = _utc_now()
     api_base = getattr(settings, "telegram_api_base", "") or ""
+    raw_obj_id = getattr(obj, "id", None)
+    obj_id = str(raw_obj_id) if raw_obj_id is not None else ""
+    storage_key = getattr(obj, "storage_key", "") or ""
     # SQLite tra ve datetime KHONG co tzinfo, Postgres thi CO. So sanh truc tiep
     # se nem TypeError: can't compare offset-naive and offset-aware datetimes,
     # bi khoi except o duoi bien thanh HTTP 500.
-    cached_exp = obj.file_path_expires_at
+    cached_exp = getattr(obj, "file_path_expires_at", None)
     if cached_exp is not None and cached_exp.tzinfo is None:
         cached_exp = cached_exp.replace(tzinfo=timezone.utc)
     # Rows cached before path normalization may hold a bot-api-relative path;
     # map them onto the shared volume before deciding whether the TTL matters.
     cached_path = _to_local_path(settings, obj.file_path_cache) if obj.file_path_cache else ""
-    exists_locally = bool(cached_path) and os.path.isabs(cached_path) and await asyncio.to_thread(os.path.exists, cached_path)
-    # Legacy un-expiring rows (or tests setting file_path_expires_at=None on a
-    # relative Bot API path) still honour POSIX/Windows absolute hints unless
-    # an explicit expiry timestamp says the remote URL already expired.
-    legacy_local_hint = (
-        bool(cached_path)
-        and cached_exp is None
-        and (os.path.isabs(cached_path) or cached_path.startswith("/"))
+    # An absolute path is a permanent file on the shared bot-api volume
+    # (TELEGRAM_LOCAL=true); stale remote URLs that answer 403/404 still
+    # trigger force_refresh=True inside serve_media_telegram's retry loop.
+    is_local_path = bool(cached_path) and (
+        os.path.isabs(cached_path) or cached_path.startswith("/")
     )
     if not force_refresh and cached_path and (
-        exists_locally or legacy_local_hint or (cached_exp is not None and cached_exp > now)
+        is_local_path or (cached_exp is not None and cached_exp > now)
     ):
-        if cached_exp is not None and cached_exp > now and obj.file_id:
-            _set_mem_file_path(api_base, obj.file_id, cached_path, cached_exp)
+        if cached_exp is not None and cached_exp > now and obj.file_id and obj_id:
+            _set_mem_file_path(api_base, obj_id, obj.file_id, cached_path, cached_exp)
         return cached_path
 
     if not force_refresh:
-        mem_path = _get_mem_file_path(api_base, obj.file_id, now)
+        mem_path = _get_mem_file_path(api_base, obj_id, obj.file_id, now)
         if mem_path:
             return mem_path
 
-    lock_key = obj.file_id or obj.storage_key
+    lock_key = obj.file_id or storage_key
     async with _FileIdLock(lock_key):
         now = _utc_now()
         if not force_refresh:
-            mem_path = _get_mem_file_path(api_base, obj.file_id, now)
+            mem_path = _get_mem_file_path(api_base, obj_id, obj.file_id, now)
             if mem_path:
                 return mem_path
 
-        preferred_token = await _resolve_session_bot_token(obj.storage_key)
-        if preferred_token and hasattr(client, "note_candidate_token"):
-            client.note_candidate_token(preferred_token, file_id=obj.file_id)
+        if storage_key:
+            preferred_token = await _resolve_session_bot_token(storage_key)
+            if preferred_token and hasattr(client, "note_candidate_token"):
+                client.note_candidate_token(preferred_token, file_id=obj.file_id)
 
         file_path = await client.get_file_path(obj.file_id)
         # Resolve onto the shared volume BEFORE caching: with TELEGRAM_LOCAL=true
@@ -380,27 +384,28 @@ async def get_or_refresh_file_path(
         # mounted here -- reading those bytes from disk skips an entire HTTP hop.
         file_path = _to_local_path(settings, file_path)
         expires_at = now + timedelta(seconds=settings.telegram_file_path_ttl_seconds)
-        _set_mem_file_path(api_base, obj.file_id, file_path, expires_at)
+        _set_mem_file_path(api_base, obj_id, obj.file_id, file_path, expires_at)
         obj.file_path_cache = file_path
         obj.file_path_expires_at = expires_at
 
         # Best-effort DB write: transient SQLite write contention must never turn
         # an already-resolved Telegram file_path into an HTTP 500 for the viewer.
-        try:
-            async with session_scope() as session:
-                stmt = select(TelegramObject).where(TelegramObject.id == obj.id)
-                res = await session.execute(stmt)
-                db_obj = res.scalar_one_or_none()
-                if db_obj:
-                    db_obj.file_path_cache = file_path
-                    db_obj.file_path_expires_at = expires_at
-                    session.add(db_obj)
-        except Exception as db_exc:  # noqa: BLE001
-            log.warning(
-                "telegram.file_path_cache_persist_failed",
-                key=obj.storage_key,
-                error_type=type(db_exc).__name__,
-            )
+        if raw_obj_id is not None:
+            try:
+                async with session_scope() as session:
+                    stmt = select(TelegramObject).where(TelegramObject.id == raw_obj_id)
+                    res = await session.execute(stmt)
+                    db_obj = res.scalar_one_or_none()
+                    if db_obj:
+                        db_obj.file_path_cache = file_path
+                        db_obj.file_path_expires_at = expires_at
+                        session.add(db_obj)
+            except Exception as db_exc:  # noqa: BLE001
+                log.warning(
+                    "telegram.file_path_cache_persist_failed",
+                    key=storage_key,
+                    error_type=type(db_exc).__name__,
+                )
 
         return file_path
 
