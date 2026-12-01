@@ -363,3 +363,47 @@ def test_sanitize_vod_manifest_annotates_audio_only_and_discontinuity():
     assert "#EXT-X-DISCONTINUITY\n#EXTINF:20.000000,\nseg_00002.ts" in annotated
     # Idempotent re-run without segment_sizes keeps annotations & discontinuities intact
     assert sanitize_vod_manifest(annotated, annotate_tracks=True) == annotated
+
+
+def test_close_playlist_uses_extra_segment_sizes_and_skips_empty_track_map():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        playlist = os.path.join(tmpdir, "index.m3u8")
+        # Streaming upload already deleted .ts files from scratch, so DB sizes are passed via extra_segment_sizes.
+        with open(playlist, "w", encoding="utf-8") as fh:
+            fh.write(
+                "#EXTM3U\n"
+                "#EXT-X-VERSION:3\n"
+                "#EXT-X-TARGETDURATION:20\n"
+                "#EXTINF:20.000000,\n"
+                "seg_00000.ts\n"
+                "#EXTINF:20.000000,\n"
+                "seg_00001.ts\n"
+                "#EXTINF:20.000000,\n"
+                "seg_00002.ts\n"
+                "#EXTINF:20.000000,\n"
+                "seg_00003.ts\n"
+            )
+
+        dur = _close_playlist(
+            playlist,
+            extra_segment_sizes={
+                "seg_00000.ts": 2_600_000,
+                "seg_00001.ts": 940,  # tiny broken stub <= 1880B
+                "seg_00002.ts": 170_000,  # audio-only
+                "seg_00003.ts": 2_500_000,
+            },
+        )
+        assert dur == 60.0
+        with open(playlist, "r", encoding="utf-8") as fh:
+            body = fh.read()
+        assert manifest_has_track_map(body)
+        assert "seg_00001.ts" not in body
+        assert "#EXT-X-DISCONTINUITY\n#EXTINF:20.000000,sk:audio\nseg_00002.ts" in body
+
+        # Without local .ts files or extra_segment_sizes, do not stamp an empty track map.
+        bare_playlist = os.path.join(tmpdir, "bare.m3u8")
+        with open(bare_playlist, "w", encoding="utf-8") as fh:
+            fh.write("#EXTM3U\n#EXT-X-TARGETDURATION:20\n#EXTINF:20.000000,\nseg_00000.ts\n")
+        assert _close_playlist(bare_playlist) == 20.0
+        with open(bare_playlist, "r", encoding="utf-8") as fh:
+            assert not manifest_has_track_map(fh.read())

@@ -161,3 +161,14 @@ def test_seg_regex():
     assert _SEG_RE.match("seg_00042.ts.tmp") is None
     assert _SEG_RE.match("thumb.jpg") is None
     assert _SEG_RE.match("index.m3u8") is None
+
+
+def test_edge_recorder_watchdog_tracks_known_segments():
+    """Watchdog must compare len(known_segs) across ticks because streaming upload unlinks disk_segs."""
+    from pathlib import Path
+
+    recorder_src = Path(__file__).resolve().parents[1] / "apps" / "edge_worker" / "recorder.py"
+    src = recorder_src.read_text(encoding="utf-8")
+    assert "last_seg_count = len(known_segs)" in src
+    assert "if len(known_segs) > last_seg_count:" in src
+    assert "len(disk_segs) > last_seg_count" not in src

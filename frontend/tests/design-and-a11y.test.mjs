@@ -194,4 +194,15 @@ for (const legalRoute of ["routes/privacy.tsx", "routes/terms.tsx"]) {
   );
 }
 
+assert.match(
+  hlsPlayerSrc,
+  /isAbortPlayError/,
+  "use-hls-player.ts must suppress benign AbortError when play() is interrupted by source switch/load",
+);
+assert.match(
+  hlsPlayerSrc,
+  /if\s*\(!data\?\.fatal\)\s*return;\s*\r?\n\s*console\.error\("\[HLS Error\]",\s*data\)/,
+  "use-hls-player.ts must only log console.error('[HLS Error]') on fatal HLS errors",
+);
+
 console.log("design system, a11y & modularity regressions: OK");

@@ -58,6 +58,7 @@ from packages.db.models import (
     RecordingFile,
     RecordingSession,
     Target,
+    TelegramObject,
     User,
     UserRecording,
     UserTarget,
@@ -648,7 +649,26 @@ async def upload_manifest(
 
     tmp_path = await asyncio.to_thread(_write_temp_manifest, manifest_content)
     try:
-        await asyncio.to_thread(close_playlist, tmp_path)
+        seg_sizes: dict[str, int] = {}
+        try:
+            seg_rows = (
+                await db.execute(
+                    select(TelegramObject.storage_key, TelegramObject.size_bytes).where(
+                        TelegramObject.storage_key.like(f"{session_id}/seg_%"),
+                        TelegramObject.state == "uploaded",
+                    )
+                )
+            ).all()
+            seg_sizes = {
+                k.rsplit("/", 1)[-1]: int(sz)
+                for k, sz in seg_rows
+                if sz is not None
+            }
+        except Exception:  # noqa: BLE001
+            seg_sizes = {}
+        await asyncio.to_thread(
+            close_playlist, tmp_path, extra_segment_sizes=seg_sizes or None
+        )
         chat_id, bot_token = await get_session_storage_credentials(db, session_uuid)
         res = await storage.upload_file(
             tmp_path,

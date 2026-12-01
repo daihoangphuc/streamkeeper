@@ -674,11 +674,18 @@ async def warm_playback_cache(
                     except Exception as exc:  # noqa: BLE001
                         log.debug("playback.warm_one_failed", key=target_obj.storage_key, error=_mask_string(str(exc)))
 
-            # Warm the first segment alone before spending bandwidth on the
-            # following segments. The player may request it as soon as the
-            # signed URL arrives, so concurrent eager downloads only compete
-            # with the segment needed to produce the first frame.
-            await one(selected[0])
+            async def _warm_manifest() -> None:
+                manifest_cache_path = store.cache_path_for(manifest_key)
+                if await asyncio.to_thread(os.path.exists, manifest_cache_path):
+                    return
+                try:
+                    await _load_clean_manifest_body(store, manifest_key, settings)
+                except Exception as exc:  # noqa: BLE001
+                    log.debug("playback.warm_manifest_failed", key=manifest_key, error=_mask_string(str(exc)))
+
+            # Warm the manifest + opening segment before spending bandwidth on the
+            # following segments. The player requests both immediately on open.
+            await asyncio.gather(_warm_manifest(), one(selected[0]))
             await asyncio.gather(*(one(obj) for obj in selected[1:]))
 
             log.info(
@@ -777,11 +784,13 @@ async def warm_seek_cache(
                     except Exception as exc:  # noqa: BLE001
                         log.debug("seek.warm_one_failed", key=target_obj.storage_key, error=str(exc))
 
-            # Finish the requested segment before warming its look-ahead
-            # window. The player can share the same key lock without being
-            # queued behind unrelated segments from the seek window.
-            await one(to_warm[0])
-            await asyncio.gather(*(one(o) for o in to_warm[1:]))
+            # Warm target + immediate next segment in parallel so seeking near the
+            # tail of a segment does not stall waiting for segment N+1; then warm the rest.
+            head = to_warm[:2]
+            tail = to_warm[2:]
+            await asyncio.gather(*(one(o) for o in head))
+            if tail:
+                await asyncio.gather(*(one(o) for o in tail))
             log.info("seek.warm_done", prefix=prefix, target=target_segment, warmed=len(to_warm))
         except Exception as exc:  # noqa: BLE001
             log.warning("seek.warm_failed", prefix=prefix, target=target_segment, error=str(exc))
@@ -873,7 +882,12 @@ def _write_text_sync(path: str, content: str) -> None:
 
 
 async def _synthesize_manifest_body(
-    store: TelegramStorage, key: str, settings: Settings, cache_path: str
+    store: TelegramStorage,
+    key: str,
+    settings: Settings,
+    cache_path: str,
+    *,
+    persist_cache: bool = True,
 ) -> str:
     """Tự dựng playlist VOD khi object index.m3u8 bị mất (upload lỗi/node chết).
 
@@ -935,62 +949,170 @@ async def _synthesize_manifest_body(
     lines.append("#EXT-X-ENDLIST")
     body = "\n".join(lines) + "\n"
 
-    try:
-        await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
-        await asyncio.to_thread(_write_text_sync, cache_path, body)
-    except Exception:  # noqa: BLE001
-        pass
+    if persist_cache:
+        partial_path = f"{cache_path}.{uuid.uuid4().hex}.partial"
+        try:
+            await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
+            await asyncio.to_thread(_write_text_sync, partial_path, body)
+            await asyncio.to_thread(os.replace, partial_path, cache_path)
+        except OSError:
+            if await asyncio.to_thread(os.path.exists, partial_path):
+                try:
+                    await asyncio.to_thread(os.remove, partial_path)
+                except OSError:
+                    pass
     return body
 
 
 async def _load_manifest_body(store: TelegramStorage, key: str, settings: Settings) -> str:
-    """Nội dung thô của manifest: cache đĩa -> Telegram/DB -> tự dựng VOD.
+    """Nội dung thô của manifest: cache đĩa -> _KeyLock -> Telegram/DB (+retry) -> synth fallback.
 
-    Dùng chung cho cả phục vụ /media (serve_media_telegram) và seek-hint, để mọi
-    đường đều thấy cùng một manifest và không lặp logic fetch.
+    Serialized per key with `_KeyLock` so parallel `/media/.../index.m3u8` and
+    `/storyboard.vtt` requests share one download instead of racing on `.partial`.
     """
     cache_path = store.cache_path_for(key)
     if await asyncio.to_thread(os.path.exists, cache_path):
         return await asyncio.to_thread(_read_text_sync, cache_path)
 
-    async with session_scope() as session:
-        stmt = select(TelegramObject).where(TelegramObject.storage_key == key)
-        res = await session.execute(stmt)
-        obj = res.scalar_one_or_none()
+    async with _KeyLock(key):
+        if await asyncio.to_thread(os.path.exists, cache_path):
+            return await asyncio.to_thread(_read_text_sync, cache_path)
 
-    if not obj or not obj.file_id:
-        return await _synthesize_manifest_body(store, key, settings, cache_path)
+        async with session_scope() as session:
+            stmt = select(TelegramObject).where(TelegramObject.storage_key == key)
+            res = await session.execute(stmt)
+            obj = res.scalar_one_or_none()
 
-    file_path = await get_or_refresh_file_path(obj, store.client, settings)
-    if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path):
-        body = await asyncio.to_thread(_read_text_sync, file_path)
-        try:
-            await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
-            await asyncio.to_thread(_write_text_sync, cache_path, body)
-        except Exception:  # noqa: BLE001
-            pass
-        return body
+        if not obj or not obj.file_id:
+            return await _synthesize_manifest_body(store, key, settings, cache_path)
 
-    await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
-    chunks = []
-    partial_path = cache_path + ".partial"
-    try:
-        f = await asyncio.to_thread(open, partial_path, "wb")
-        with f:
-            async for chunk in store.client.stream_file(file_path):
-                # Synchronous write is accepted here because chunk size is small (256 KB max)
-                f.write(chunk)
-                chunks.append(chunk)
-        await asyncio.to_thread(os.replace, partial_path, cache_path)
-        return b"".join(chunks).decode("utf-8")
-    except Exception as e:
-        if await asyncio.to_thread(os.path.exists, partial_path):
+        last_error: Exception | None = None
+        refresh_file_path = False
+        file_path_refresh_used = False
+
+        for attempt in range(3):
+            force_refresh_this_attempt = refresh_file_path
+            refresh_file_path = False
+            partial_path = f"{cache_path}.{uuid.uuid4().hex}.partial"
+            resolve_failed = False
             try:
-                await asyncio.to_thread(os.remove, partial_path)
-            except Exception:  # noqa: BLE001
-                pass
-        log.error("telegram.manifest_fetch_failed", key=key, error=str(e))
-        raise HTTPException(status_code=500, detail="Unable to load media manifest") from None
+                try:
+                    file_path = await get_or_refresh_file_path(
+                        obj,
+                        store.client,
+                        settings,
+                        force_refresh=force_refresh_this_attempt,
+                    )
+                except Exception as resolve_exc:  # noqa: BLE001
+                    resolve_failed = True
+                    raise resolve_exc
+
+                if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path):
+                    body = await asyncio.to_thread(_read_text_sync, file_path)
+                    try:
+                        await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
+                        await asyncio.to_thread(_write_text_sync, partial_path, body)
+                        await asyncio.to_thread(os.replace, partial_path, cache_path)
+                    except OSError:
+                        if await asyncio.to_thread(os.path.exists, partial_path):
+                            try:
+                                await asyncio.to_thread(os.remove, partial_path)
+                            except OSError:
+                                pass
+                    return body
+
+                await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
+                if hasattr(store.client, "note_candidate_token"):
+                    preferred_token = await _resolve_session_bot_token(key)
+                    if preferred_token:
+                        store.client.note_candidate_token(
+                            preferred_token, file_id=obj.file_id, file_path=file_path
+                        )
+
+                chunks: list[bytes] = []
+                f = await asyncio.to_thread(open, partial_path, "wb")
+                try:
+                    async for chunk in store.client.stream_file(file_path):
+                        await asyncio.to_thread(f.write, chunk)
+                        chunks.append(chunk)
+                finally:
+                    await asyncio.to_thread(f.close)
+                await asyncio.to_thread(os.replace, partial_path, cache_path)
+                return b"".join(chunks).decode("utf-8")
+            except asyncio.CancelledError:
+                if await asyncio.to_thread(os.path.exists, partial_path):
+                    try:
+                        await asyncio.to_thread(os.remove, partial_path)
+                    except OSError:
+                        pass
+                raise
+            except Exception as exc:  # noqa: BLE001
+                last_error = exc
+                if await asyncio.to_thread(os.path.exists, partial_path):
+                    try:
+                        await asyncio.to_thread(os.remove, partial_path)
+                    except OSError:
+                        pass
+
+                upstream_status = (
+                    exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                )
+                if (
+                    upstream_status in (403, 404)
+                    and not file_path_refresh_used
+                    and not resolve_failed
+                ):
+                    refresh_file_path = True
+                    file_path_refresh_used = True
+
+                retryable = (
+                    not isinstance(exc, TelegramFileTooBigError)
+                    and (
+                        upstream_status in (403, 404, 408, 425, 429, 500, 502, 503, 504)
+                        or isinstance(exc, (httpx.TransportError, OSError, TimeoutError, RuntimeError))
+                    )
+                )
+                retry_delay = min(0.3 * (2**attempt), 1.0)
+                log.warning(
+                    "telegram.manifest_fetch_retry",
+                    key=key,
+                    attempt=attempt + 1,
+                    stage="resolve" if resolve_failed else "download",
+                    upstream_status=upstream_status,
+                    force_refreshed_path=force_refresh_this_attempt,
+                    retryable=retryable,
+                    error_type=type(exc).__name__,
+                )
+                if attempt < 2 and retryable:
+                    await asyncio.sleep(retry_delay)
+                elif not retryable:
+                    break
+
+        log.warning(
+            "telegram.manifest_fetch_failed",
+            key=key,
+            error_type=type(last_error).__name__ if last_error else "UnknownError",
+            error=_mask_string(str(last_error)) if last_error else None,
+        )
+        try:
+            body = await _synthesize_manifest_body(
+                store, key, settings, cache_path, persist_cache=False
+            )
+            log.info("telegram.manifest_synthesized_fallback", key=key)
+            return body
+        except HTTPException:
+            pass
+        except Exception as synth_exc:  # noqa: BLE001
+            log.warning(
+                "telegram.manifest_synth_fallback_failed",
+                key=key,
+                error_type=type(synth_exc).__name__,
+            )
+        raise HTTPException(
+            status_code=502,
+            detail="Unable to load media manifest",
+            headers={"Retry-After": "1"},
+        ) from None
 
 
 async def _load_clean_manifest_body(
@@ -1338,17 +1460,37 @@ async def serve_media_telegram(
                 error=_mask_string(str(last_error)),
             )
 
-    try:
-        file_path = await get_or_refresh_file_path(obj, store.client, settings)
-    except Exception as e:
+    file_path: str | None = None
+    resolve_exc: Exception | None = None
+    for attempt in range(2):
+        try:
+            file_path = await get_or_refresh_file_path(
+                obj, store.client, settings, force_refresh=attempt > 0
+            )
+            resolve_exc = None
+            break
+        except Exception as e:  # noqa: BLE001
+            resolve_exc = e
+            if attempt == 0 and not isinstance(e, TelegramFileTooBigError):
+                await asyncio.sleep(0.25)
+
+    if file_path is None:
         log.error(
             "telegram.file_path_resolve_failed",
             key=key,
-            error_type=type(e).__name__,
-            upstream_status=e.response.status_code if isinstance(e, httpx.HTTPStatusError) else None,
-            error=_mask_string(str(e)),
+            error_type=type(resolve_exc).__name__ if resolve_exc else "UnknownError",
+            upstream_status=(
+                resolve_exc.response.status_code
+                if isinstance(resolve_exc, httpx.HTTPStatusError)
+                else None
+            ),
+            error=_mask_string(str(resolve_exc)) if resolve_exc else None,
         )
-        raise HTTPException(status_code=500, detail="Unable to resolve media file") from None
+        raise HTTPException(
+            status_code=502,
+            detail="Unable to resolve media file",
+            headers={"Retry-After": "1"},
+        ) from None
 
     # Neu file co san tren local disk (tu volume telegram-bot-api), phuc vu truc tiep
     if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path):
@@ -1402,26 +1544,60 @@ async def serve_media_telegram(
                 write_failed = True
 
             try:
-                if hasattr(store.client, "note_candidate_token"):
-                    preferred_token = await _resolve_session_bot_token(key)
-                    if preferred_token:
-                        store.client.note_candidate_token(
-                            preferred_token, file_id=obj.file_id, file_path=file_path
-                        )
-                async for chunk in store.client.stream_file(file_path):
-                    yield chunk
-                    if not write_failed and f:
-                        try:
-                            # Synchronous write is acceptable because chunk size is small (256 KB max)
-                            f.write(chunk)
-                        except OSError as err:
-                            log.warning("telegram.cache_write_failed", path=partial_path, error=str(err))
-                            write_failed = True
-                            try:
-                                await asyncio.to_thread(f.close)
-                            except Exception:
-                                pass
-                            f = None
+                current_file_path = file_path
+                yielded_any = False
+                refreshed_once = False
+                while True:
+                    try:
+                        if hasattr(store.client, "note_candidate_token"):
+                            preferred_token = await _resolve_session_bot_token(key)
+                            if preferred_token:
+                                store.client.note_candidate_token(
+                                    preferred_token, file_id=obj.file_id, file_path=current_file_path
+                                )
+                        async for chunk in store.client.stream_file(current_file_path):
+                            yielded_any = True
+                            yield chunk
+                            if not write_failed and f:
+                                try:
+                                    # Synchronous write is acceptable because chunk size is small (256 KB max)
+                                    f.write(chunk)
+                                except OSError as err:
+                                    log.warning("telegram.cache_write_failed", path=partial_path, error=str(err))
+                                    write_failed = True
+                                    try:
+                                        await asyncio.to_thread(f.close)
+                                    except Exception:
+                                        pass
+                                    f = None
+                        break
+                    except httpx.HTTPStatusError as http_exc:
+                        if (
+                            http_exc.response.status_code in (403, 404)
+                            and not yielded_any
+                            and not refreshed_once
+                        ):
+                            refreshed_once = True
+                            log.warning(
+                                "telegram.stream_stale_path_refresh",
+                                key=key,
+                                status_code=http_exc.response.status_code,
+                            )
+                            current_file_path = await get_or_refresh_file_path(
+                                obj, store.client, settings, force_refresh=True
+                            )
+                            if not write_failed and f:
+                                try:
+                                    await asyncio.to_thread(f.close)
+                                except Exception:
+                                    pass
+                                try:
+                                    f = await asyncio.to_thread(open, partial_path, "wb")
+                                except OSError:
+                                    f = None
+                                    write_failed = True
+                            continue
+                        raise
 
                 if f:
                     await asyncio.to_thread(f.close)

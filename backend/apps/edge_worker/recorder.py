@@ -508,7 +508,13 @@ async def run_recording_job(node: Any, session_data: dict[str, Any]) -> None:
                     break
                 continue
 
-            last_seg_count = len(disk_segs)
+            for fname in disk_segs:
+                known_segs.add(fname)
+                match = _SEG_RE.match(fname)
+                if match:
+                    next_start = max(next_start, int(match.group(1)) + 1)
+
+            last_seg_count = len(known_segs)
             last_seg_progress = time.monotonic()
             while proc.returncode is None:
                 await asyncio.sleep(4.0)
@@ -521,8 +527,8 @@ async def run_recording_job(node: Any, session_data: dict[str, Any]) -> None:
                     if match:
                         next_start = max(next_start, int(match.group(1)) + 1)
 
-                if len(disk_segs) > last_seg_count:
-                    last_seg_count = len(disk_segs)
+                if len(known_segs) > last_seg_count:
+                    last_seg_count = len(known_segs)
                     last_seg_progress = time.monotonic()
                 elif time.monotonic() - last_seg_progress > 90.0:
                     log.warning(

@@ -824,3 +824,229 @@ async def test_serve_media_telegram_refreshes_stale_cached_path_on_404(tmp_path)
         await storage.client.close()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_load_manifest_body_serializes_concurrent_requests_without_500(tmp_path):
+    """Concurrent /media/.../index.m3u8 and /storyboard.vtt calls must share one download via _KeyLock."""
+    from apps.api.routers._telegram_media import _load_manifest_body
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    settings = _settings(str(tmp_path))
+    storage = TelegramStorage(settings)
+    await store_ensure_and_seed(storage)
+    manifest_body = "#EXTM3U\n#EXT-X-TARGETDURATION:20\n#EXTINF:20.0,\nseg_00000.ts\n#EXT-X-ENDLIST\n"
+    key = "twitch/foo/sess-m-race/index.m3u8"
+    await _seed_object(
+        storage_key=key,
+        file_id="tg_manifest_race",
+        state="uploaded",
+        size_bytes=len(manifest_body.encode("utf-8")),
+        content_type="application/vnd.apple.mpegurl",
+        file_path_cache="documents/race.m3u8",
+        file_path_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+    )
+
+    stream_calls = 0
+
+    async def slow_stream(_file_path: str, chunk_size: int = 65536):
+        nonlocal stream_calls
+        stream_calls += 1
+        await asyncio.sleep(0.05)
+        yield manifest_body.encode("utf-8")
+
+    storage.client.stream_file = slow_stream
+    try:
+        res_a, res_b = await asyncio.gather(
+            _load_manifest_body(storage, key, settings),
+            _load_manifest_body(storage, key, settings),
+        )
+        assert res_a == manifest_body
+        assert res_b == manifest_body
+        assert stream_calls == 1
+    finally:
+        await storage.client.close()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+
+
+async def store_ensure_and_seed(storage: TelegramStorage) -> None:
+    await storage.ensure_bucket()
+
+
+@pytest.mark.asyncio
+async def test_load_manifest_body_refreshes_stale_404_and_synthesizes_on_total_failure(tmp_path):
+    """Manifest fetch refreshes once on 404, synthesizes VOD (without persisting) on outage, and returns 502 if empty."""
+    import httpx
+    from fastapi import HTTPException
+
+    from apps.api.routers._telegram_media import _load_manifest_body
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    settings = _settings(str(tmp_path))
+    storage = TelegramStorage(settings)
+    await storage.ensure_bucket()
+    manifest_body = "#EXTM3U\n#EXT-X-TARGETDURATION:20\n#EXTINF:20.0,\nseg_00000.ts\n#EXT-X-ENDLIST\n"
+
+    key_refresh = "twitch/foo/sess-m-404/index.m3u8"
+    await _seed_object(
+        storage_key=key_refresh,
+        file_id="tg_manifest_404",
+        state="uploaded",
+        size_bytes=len(manifest_body.encode("utf-8")),
+        content_type="application/vnd.apple.mpegurl",
+        file_path_cache="documents/stale.m3u8",
+        file_path_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+    )
+
+    key_synth = "twitch/foo/sess-m-synth/index.m3u8"
+    await _seed_object(
+        storage_key=key_synth,
+        file_id="tg_manifest_synth",
+        state="uploaded",
+        size_bytes=len(manifest_body.encode("utf-8")),
+        content_type="application/vnd.apple.mpegurl",
+        file_path_cache="documents/broken_synth.m3u8",
+        file_path_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+    )
+    await _seed_object(
+        storage_key="twitch/foo/sess-m-synth/seg_00000.ts",
+        file_id="tg_seg_synth_0",
+        state="uploaded",
+        size_bytes=50_000,
+        content_type="video/mp2t",
+    )
+
+    key_empty = "twitch/foo/sess-m-empty/index.m3u8"
+    await _seed_object(
+        storage_key=key_empty,
+        file_id="tg_manifest_empty",
+        state="uploaded",
+        size_bytes=len(manifest_body.encode("utf-8")),
+        content_type="application/vnd.apple.mpegurl",
+        file_path_cache="documents/broken_empty.m3u8",
+        file_path_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+    )
+
+    refresh_calls = 0
+
+    async def fake_get_file_path(_file_id: str) -> str:
+        nonlocal refresh_calls
+        refresh_calls += 1
+        return "documents/fresh.m3u8"
+
+    async def fake_stream(file_path: str, chunk_size: int = 65536):
+        if "stale.m3u8" in file_path:
+            req = httpx.Request("GET", "https://api.telegram.org/file/bot123/stale.m3u8")
+            raise httpx.HTTPStatusError("404", request=req, response=httpx.Response(404, request=req))
+        if "fresh.m3u8" in file_path:
+            yield manifest_body.encode("utf-8")
+            return
+        if False:
+            yield b""
+        raise OSError("network unavailable")
+
+    storage.client.get_file_path = fake_get_file_path
+    storage.client.stream_file = fake_stream
+    try:
+        recovered = await _load_manifest_body(storage, key_refresh, settings)
+        assert recovered == manifest_body
+        assert refresh_calls == 1
+
+        synth = await _load_manifest_body(storage, key_synth, settings)
+        assert "#EXTM3U" in synth
+        assert "seg_00000.ts" in synth
+        assert not os.path.exists(storage.cache_path_for(key_synth))
+
+        with pytest.raises(HTTPException) as exc_info:
+            await _load_manifest_body(storage, key_empty, settings)
+        assert exc_info.value.status_code == 502
+    finally:
+        await storage.client.close()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_storyboard_vtt_falls_back_to_thumbnail_instead_of_500(tmp_path, monkeypatch):
+    """If manifest loading fails with 502, storyboard_vtt falls back to a thumbnail cue rather than returning 500."""
+    import uuid
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from apps.api.routers import _telegram_media, recordings
+
+    settings = _settings(str(tmp_path))
+    storage = TelegramStorage(settings)
+    await storage.ensure_bucket()
+    rec_id = uuid.uuid4()
+    row = SimpleNamespace(
+        id=rec_id,
+        format="hls",
+        duration_seconds=120,
+        storyboard_key=None,
+        thumbnail_key="twitch/foo/sess-vtt/thumb.jpg",
+        storage_key="twitch/foo/sess-vtt/index.m3u8",
+    )
+
+    async def fake_owned(*_args, **_kwargs):
+        return row
+
+    async def failing_manifest(*_args, **_kwargs):
+        raise HTTPException(status_code=502, detail="Unable to load media manifest")
+
+    monkeypatch.setattr(recordings, "_owned_recording", fake_owned)
+    monkeypatch.setattr(recordings, "get_storage", lambda: storage)
+    monkeypatch.setattr(_telegram_media, "_load_clean_manifest_body", failing_manifest)
+
+    fake_req = SimpleNamespace(state=SimpleNamespace(lang="vi"))
+    fake_user = SimpleNamespace(id=uuid.uuid4())
+    try:
+        resp = await recordings.storyboard_vtt(rec_id, fake_req, session=None, user=fake_user)
+        assert resp.status_code == 200
+        assert resp.media_type == "text/vtt"
+        body = resp.body.decode("utf-8")
+        assert body.startswith("WEBVTT")
+        assert "00:00:00.000 --> 00:02:00.000" in body
+        assert "thumb.jpg" in body
+    finally:
+        await storage.client.close()
+
+
+@pytest.mark.asyncio
+async def test_serve_media_telegram_non_ts_resolve_failure_returns_502(tmp_path):
+    """Non-.ts Telegram resolution failures return retryable 502 instead of 500."""
+    from fastapi import HTTPException
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    settings = _settings(str(tmp_path))
+    storage = TelegramStorage(settings)
+    await storage.ensure_bucket()
+    key = "twitch/foo/sess-mp4/recording.mp4"
+    await _seed_object(
+        storage_key=key,
+        file_id="tg_mp4_fail",
+        state="uploaded",
+        size_bytes=1024,
+        content_type="video/mp4",
+    )
+
+    async def fail_get_file(_file_id: str) -> str:
+        raise TimeoutError("bot-api timeout")
+
+    storage.client.get_file_path = fail_get_file
+    try:
+        with pytest.raises(HTTPException) as exc_info:
+            await serve_media_telegram(storage, key, "999", "sig", dl=0, p=0)
+        assert exc_info.value.status_code == 502
+    finally:
+        await storage.client.close()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)

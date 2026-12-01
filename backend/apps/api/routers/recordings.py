@@ -48,10 +48,10 @@ from packages.core.hls import (
     sanitize_vod_manifest,
 )
 from packages.core.i18n import t
-from packages.core.logging import get_logger
+from packages.core.logging import _mask_string, get_logger
 from packages.core.plans import resolve_user_entitlements
 from packages.core.settings import get_settings
-from packages.core.storyboard import storyboard_layout, storyboard_vtt_body
+from packages.core.storyboard import format_vtt_ts, storyboard_layout, storyboard_vtt_body
 from packages.db.models import (
     RecordingFile,
     RecordingSession,
@@ -627,6 +627,28 @@ async def storyboard_vtt(
     storage = get_storage()
     settings = get_settings()
 
+    async def _safe_thumb_url() -> str | None:
+        if not row.thumbnail_key:
+            return None
+        try:
+            return await storage.presign_download(row.thumbnail_key)
+        except Exception:  # noqa: BLE001
+            return None
+
+    async def _fallback_single_cue_or_503() -> Response:
+        thumb = await _safe_thumb_url()
+        if duration > 0 and thumb:
+            return Response(
+                content=f"WEBVTT\n\n00:00:00.000 --> {format_vtt_ts(duration)}\n{thumb}\n\n",
+                media_type="text/vtt",
+                headers={"Cache-Control": "private, max-age=60"},
+            )
+        raise HTTPException(
+            status_code=503,
+            detail="Storyboard temporarily unavailable",
+            headers={"Retry-After": "2"},
+        ) from None
+
     duration = float(row.duration_seconds or 0)
     if row.storyboard_key and duration > 0:
         layout = storyboard_layout(
@@ -662,24 +684,27 @@ async def storyboard_vtt(
                 body = sanitize_vod_manifest(body, segment_sizes=seg_sizes or None)
         else:
             body = await _load_clean_manifest_body(storage, row.storage_key, storage.settings)
-    except HTTPException:
-        raise
-    except Exception as exc:  # noqa: BLE001
-        log.error(
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise
+        log.warning(
             "recording.manifest_load_failed",
             recording_id=str(recording_id),
             storage_key=row.storage_key,
-            error=str(exc),
+            status_code=exc.status_code,
+            error=_mask_string(str(exc.detail)),
         )
-        raise HTTPException(status_code=500, detail="Unable to load recording manifest") from None
+        return await _fallback_single_cue_or_503()
+    except Exception as exc:  # noqa: BLE001
+        log.warning(
+            "recording.manifest_load_failed",
+            recording_id=str(recording_id),
+            storage_key=row.storage_key,
+            error=_mask_string(str(exc)),
+        )
+        return await _fallback_single_cue_or_503()
 
-    thumb_url = None
-    if row.thumbnail_key:
-        try:
-            thumb_url = await storage.presign_download(row.thumbnail_key)
-        except Exception:  # noqa: BLE001
-            thumb_url = None
-
+    thumb_url = await _safe_thumb_url()
     vtt = build_fallback_storyboard_vtt(body, thumb_url)
     if vtt is None:
         raise HTTPException(status_code=404, detail="no segments in manifest")

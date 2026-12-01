@@ -143,7 +143,12 @@ async def uploaded_objects(base: str) -> dict[str, tuple[int, str]]:
     return {key.rsplit("/", 1)[-1]: (int(size or 0), state) for key, size, state in rows}
 
 
-def close_playlist(playlist: str) -> float:
+def close_playlist(
+    playlist: str,
+    *,
+    extra_segment_sizes: dict[str, int] | None = None,
+    extra_segment_modes: dict[str, str] | None = None,
+) -> float:
     """Turn the still-open live playlist into a finished VOD one and return its
     total duration (sum of #EXTINF), which is exact and free -- no ffprobe pass
     over the whole recording.
@@ -155,16 +160,21 @@ def close_playlist(playlist: str) -> float:
         lines = fh.read().splitlines()
 
     vod_content = ensure_vod_manifest("\n".join(lines) + "\n")
-    if manifest_needs_sanitization(vod_content) or not manifest_has_track_map(vod_content):
+    needs_sanitize = manifest_needs_sanitization(vod_content)
+    if needs_sanitize or not manifest_has_track_map(vod_content):
         sdir = os.path.dirname(playlist)
-        seg_sizes = local_ts_segment_sizes(sdir)
-        seg_modes = local_ts_segment_modes(sdir)
-        vod_content = sanitize_vod_manifest(
-            vod_content,
-            segment_sizes=seg_sizes or None,
-            segment_modes=seg_modes or None,
-            annotate_tracks=True,
-        )
+        disk_sizes = local_ts_segment_sizes(sdir)
+        disk_modes = local_ts_segment_modes(sdir)
+        merged_sizes = {**(extra_segment_sizes or {}), **disk_sizes}
+        merged_modes = {**(extra_segment_modes or {}), **disk_modes}
+        annotate_tracks = bool(merged_sizes or merged_modes)
+        if needs_sanitize or annotate_tracks:
+            vod_content = sanitize_vod_manifest(
+                vod_content,
+                segment_sizes=merged_sizes or None,
+                segment_modes=merged_modes or None,
+                annotate_tracks=annotate_tracks,
+            )
 
     total = total_hls_duration_seconds(vod_content)
 
@@ -393,7 +403,6 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
                 recordings_finished_total.labels(platform=platform_code, result="failed").inc()
                 return
 
-            duration = int(await asyncio.to_thread(close_playlist, playlist))
             # Kich thuoc lay tu dia neu file con do, nguoc lai lay tu bang object
             # da luu tru. uploaded_names = segment da upload THANH CONG o lan thu
             # truoc -- lan thu lai bo qua chung (idempotent retry), chi upload
@@ -403,6 +412,14 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             uploaded_names = {
                 name for name, (_size, state) in remote_objects.items() if state == "uploaded"
             }
+            merged_sizes = {**remote_sizes, **disk_sizes}
+            duration = int(
+                await asyncio.to_thread(
+                    close_playlist,
+                    playlist,
+                    extra_segment_sizes=merged_sizes or None,
+                )
+            )
 
             def _seg_size(name: str) -> int:
                 if name in on_disk:

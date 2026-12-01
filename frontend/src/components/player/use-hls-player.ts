@@ -43,6 +43,10 @@ function getHlsModule(): Promise<typeof import("hls.js")> {
   return hlsModulePromise;
 }
 
+function isAbortPlayError(err: unknown): boolean {
+  return err instanceof DOMException && err.name === "AbortError";
+}
+
 export function useHlsPlayer({
   recordingId,
   poster,
@@ -207,6 +211,7 @@ export function useHlsPlayer({
     initialSeekResetRef.current = false;
     loadStartRef.current = typeof performance !== "undefined" ? performance.now() : 0;
 
+    const storyboardAbort = new AbortController();
     setStory(null);
     void (async () => {
       try {
@@ -214,6 +219,7 @@ export function useHlsPlayer({
         const res = await api.get<string>(`/api/v1/recordings/${recordingId}/storyboard.vtt`, {
           parse: "text",
           suppressUnauthorizedRedirect: true,
+          signal: storyboardAbort.signal,
         });
         const text = typeof res.data === "string" ? res.data : "";
         const parsed = parseStoryboardVtt(text);
@@ -262,6 +268,7 @@ export function useHlsPlayer({
 
     return () => {
       cancelled = true;
+      storyboardAbort.abort();
     };
   }, [recordingId, storyboardUrl, poster, initialSource?.url, initialSource?.format]);
 
@@ -526,8 +533,11 @@ export function useHlsPlayer({
       }
       if (pendingResumeAfterSwitch) {
         pendingResumeAfterSwitch = false;
+        resumeAfterRecoveryRef.current = false;
         void video.play().catch((err: unknown) => {
-          console.warn("Play failed after track mode switch:", err);
+          if (!isAbortPlayError(err)) {
+            console.warn("Play failed after track mode switch:", err);
+          }
         });
       }
     };
@@ -611,10 +621,13 @@ export function useHlsPlayer({
       }
       if (resumeAfterRecoveryRef.current) {
         resumeAfterRecoveryRef.current = false;
+        pendingResumeAfterSwitch = false;
         window.setTimeout(() => {
           if (!destroyed) {
             void video.play().catch((err: unknown) => {
-              console.warn("Play failed after stream recovery:", err);
+              if (!isAbortPlayError(err)) {
+                console.warn("Play failed after stream recovery:", err);
+              }
             });
           }
         }, 0);
@@ -714,7 +727,7 @@ export function useHlsPlayer({
                   maxTimeToFirstByteMs: 15_000,
                   maxLoadTimeMs: 60_000,
                   timeoutRetry: { maxNumRetry: 2, retryDelayMs: 400, maxRetryDelayMs: 1_500 },
-                  errorRetry: { maxNumRetry: 2, retryDelayMs: 500, maxRetryDelayMs: 2_000 },
+                  errorRetry: { maxNumRetry: 3, retryDelayMs: 400, maxRetryDelayMs: 2_000 },
                 },
               },
               enableWorker: true,
@@ -731,6 +744,8 @@ export function useHlsPlayer({
               abrEwmaDefaultEstimate: 5_000_000,
               maxBufferHole: 0.5,
               maxFragLookUpTolerance: 0.25,
+              nudgeOffset: 0.15,
+              nudgeMaxRetry: 5,
             });
             hls = instance;
 
@@ -862,7 +877,6 @@ export function useHlsPlayer({
             instance.on(Hls.Events.ERROR, (_evt: unknown, data: HlsErrorPayload) => {
               if (instance !== hls) return;
               fragLoadingSince = 0;
-              console.error("[HLS Error]", data);
               if (data.type === Hls.ErrorTypes.MEDIA_ERROR && data.frag) {
                 const fragMode = detectFragTrackMode(data.frag.elementaryStreams);
                 if (
@@ -875,10 +889,11 @@ export function useHlsPlayer({
                 }
               }
               if (!data?.fatal) return;
+              console.error("[HLS Error]", data);
               if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
                 netErrors++;
                 const status = data.response?.code;
-                if (status === 403 || status === 404 || netErrors > 1) {
+                if (status === 403 || status === 404 || netErrors > 2) {
                   resumeAfterRecoveryRef.current = resumeAfterRecoveryRef.current || !video.paused;
                   const reason =
                     status !== 403 && status !== 404
@@ -1126,6 +1141,7 @@ export function useHlsPlayer({
       }
       setIsEnded(false);
       void video.play().catch((err) => {
+        if (isAbortPlayError(err)) return;
         console.warn("Play failed:", err);
         if (err instanceof DOMException && err.name === "NotSupportedError") {
           retryPositionRef.current = Number.isFinite(video.currentTime) ? video.currentTime : 0;
