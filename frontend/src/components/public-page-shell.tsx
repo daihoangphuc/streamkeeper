@@ -65,7 +65,7 @@ export function PublicPageShell({
 
   return (
     <UserShellContext.Provider value={true}>
-      <div className="min-app-frame flex w-full flex-col overflow-y-auto bg-background text-foreground">
+      <div className="min-app-frame flex w-full flex-col overflow-x-clip bg-background text-foreground">
         <a
           href="#main-content"
           className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:outline-none focus:ring-2 focus:ring-ring"

@@ -148,4 +148,50 @@ assert.match(
   "worker.ts must strip cookies from /media/* proxy requests",
 );
 
+const publicShellSrc = fs.readFileSync(
+  path.resolve(srcDir, "components/public-page-shell.tsx"),
+  "utf8",
+);
+assert.doesNotMatch(
+  publicShellSrc,
+  /min-app-frame[^"']*overflow-y-auto|overflow-y-auto[^"']*min-app-frame/,
+  "PublicPageShell must not combine min-app-frame with overflow-y-auto (breaks position: sticky)",
+);
+assert.match(
+  publicShellSrc,
+  /min-app-frame[^"']*overflow-x-clip/,
+  "PublicPageShell must use overflow-x-clip so sticky header and sidebars stick to the viewport",
+);
+
+const legalDocSrc = fs.readFileSync(
+  path.resolve(srcDir, "components/legal/legal-document-page.tsx"),
+  "utf8",
+);
+assert.match(legalDocSrc, /lg:sticky/, "LegalDocumentPage must keep desktop TOC sticky");
+assert.match(legalDocSrc, /scroll-mt-/, "LegalDocumentPage sections must offset sticky headers");
+assert.match(
+  legalDocSrc,
+  /aria-current=\{isActive \? ["']location["'] : undefined\}/,
+  "LegalDocumentPage must mark active TOC anchor with aria-current='location'",
+);
+
+const legalSpySrc = fs.readFileSync(
+  path.resolve(srcDir, "components/legal/use-legal-scroll-spy.ts"),
+  "utf8",
+);
+assert.match(
+  legalSpySrc,
+  /scrollY \+ viewportHeight >= docHeight -/,
+  "useLegalScrollSpy must force-activate the final section at the bottom of the page",
+);
+
+for (const legalRoute of ["routes/privacy.tsx", "routes/terms.tsx"]) {
+  const routeSrc = fs.readFileSync(path.resolve(srcDir, legalRoute), "utf8");
+  assert.match(
+    routeSrc,
+    /<LegalDocumentPage\b/,
+    `${legalRoute} must render shared LegalDocumentPage`,
+  );
+}
+
 console.log("design system, a11y & modularity regressions: OK");
