@@ -445,17 +445,22 @@ function RecordingsPage() {
           }}
           filtersActive={filtersActive}
           onClearFilters={clearFilters}
+          isAdmin={isAdmin}
+          showChannelFilter={isAdmin || targets.length > 1 || Boolean(targetId)}
+          showLimitSelector={isAdmin || offset > 0 || hasNextPage || limit !== 24}
         />
 
-        <RecordingsBulkBar
-          visibleCount={visibleIds.length}
-          selectedCount={selected.size}
-          allSelected={allSelected}
-          deleting={deleting}
-          onToggleAll={toggleAll}
-          onDeleteSelected={() => setConfirmOpen(true)}
-          onDeselectAll={() => setSelected(new Set())}
-        />
+        {rows.length > 0 ? (
+          <RecordingsBulkBar
+            visibleCount={visibleIds.length}
+            selectedCount={selected.size}
+            allSelected={allSelected}
+            deleting={deleting}
+            onToggleAll={toggleAll}
+            onDeleteSelected={() => setConfirmOpen(true)}
+            onDeselectAll={() => setSelected(new Set())}
+          />
+        ) : null}
 
         {state.initialLoading ? (
           view === "list" ? (
@@ -526,23 +531,25 @@ function RecordingsPage() {
           </div>
         )}
 
-        <RecordingsPagination
-          offset={offset}
-          limit={limit}
-          rowCount={rows.length}
-          loading={state.loading}
-          hasNextPage={hasNextPage}
-          onPrev={() => {
-            setOffset(Math.max(0, offset - limit));
-            setSelected(new Set());
-            scrollToTopAccessible();
-          }}
-          onNext={() => {
-            setOffset(offset + limit);
-            setSelected(new Set());
-            scrollToTopAccessible();
-          }}
-        />
+        {isAdmin || offset > 0 || hasNextPage ? (
+          <RecordingsPagination
+            offset={offset}
+            limit={limit}
+            rowCount={rows.length}
+            loading={state.loading}
+            hasNextPage={hasNextPage}
+            onPrev={() => {
+              setOffset(Math.max(0, offset - limit));
+              setSelected(new Set());
+              scrollToTopAccessible();
+            }}
+            onNext={() => {
+              setOffset(offset + limit);
+              setSelected(new Set());
+              scrollToTopAccessible();
+            }}
+          />
+        ) : null}
       </div>
     </>
   );

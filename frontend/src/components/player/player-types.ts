@@ -13,6 +13,7 @@ export type RecordingPlayerProps = {
   storyboardUrl?: string | null;
   title?: string;
   artist?: string;
+  isAdmin?: boolean;
   onDurationResolved?: (durationSeconds: number) => void;
   className?: string;
 };
@@ -35,7 +36,7 @@ export function getPlayerLabels(lang: Lang) {
       pipExit: "Exit Picture in Picture",
       fullscreenEnter: "Fullscreen",
       fullscreenExit: "Exit fullscreen",
-      fetchingUrl: "fetching playback URL…",
+      fetchingUrl: "Loading video…",
       audioOnlyBanner: "Audio-only segment (broadcast disabled video)",
       audioOnlyBadge: "Audio only",
       audioOnlyTitle: "Audio-only segment",
@@ -73,7 +74,7 @@ export function getPlayerLabels(lang: Lang) {
     pipExit: "Thoát Hình trong hình",
     fullscreenEnter: "Toàn màn hình",
     fullscreenExit: "Thoát toàn màn hình",
-    fetchingUrl: "đang xin URL phát…",
+    fetchingUrl: "Đang tải video…",
     audioOnlyBanner: "Đoạn này chỉ có âm thanh (nguồn live tắt hình)",
     audioOnlyBadge: "Chỉ âm thanh",
     audioOnlyTitle: "Đoạn chỉ có âm thanh",

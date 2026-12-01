@@ -5,7 +5,7 @@ import type { ExportJobOut } from "@/lib/api-types";
 import { useLang } from "@/lib/i18n";
 
 /** Nhan cho tung pha cua job export. */
-function exportPhaseLabel(job: ExportJobOut, vi: boolean): string {
+function exportPhaseLabel(job: ExportJobOut, vi: boolean, isAdmin: boolean): string {
   if (job.state === "failed") {
     if (job.error === "cancelled") return vi ? "Đã huỷ" : "Cancelled";
     return vi ? "Thất bại" : "Failed";
@@ -20,7 +20,15 @@ function exportPhaseLabel(job: ExportJobOut, vi: boolean): string {
     }
     return vi ? "Đang chuẩn bị dữ liệu video" : "Preparing video data";
   }
-  if (job.phase === "remuxing") return vi ? "Đang ghép MP4 (ffmpeg)" : "Remuxing MP4 (ffmpeg)";
+  if (job.phase === "remuxing") {
+    return isAdmin
+      ? vi
+        ? "Đang ghép MP4 (ffmpeg)"
+        : "Remuxing MP4 (ffmpeg)"
+      : vi
+        ? "Đang hoàn tất file MP4"
+        : "Finalizing MP4 file";
+  }
   const queue = job.queue_position ?? 0;
   if (queue > 0) {
     return vi ? `Đang chờ hàng đợi (vị trí ${queue})` : `Queued (position ${queue})`;
@@ -31,11 +39,13 @@ function exportPhaseLabel(job: ExportJobOut, vi: boolean): string {
 export function ExportJobPanel({
   job,
   durationMs,
+  isAdmin = false,
   onCancel,
   onDownloadAgain,
 }: {
   job: ExportJobOut;
   durationMs: number | null;
+  isAdmin?: boolean;
   onCancel: () => void;
   onDownloadAgain: () => void;
 }) {
@@ -54,8 +64,16 @@ export function ExportJobPanel({
       }`}
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="data-label">
-          export mp4 · <span className="text-signal">{job.job_id.slice(0, 8)}</span>
+        <div className={isAdmin ? "data-label" : "text-xs font-semibold text-foreground"}>
+          {isAdmin ? (
+            <>
+              export mp4 · <span className="text-signal">{job.job_id.slice(0, 8)}</span>
+            </>
+          ) : vi ? (
+            "Xuất video MP4"
+          ) : (
+            "MP4 export"
+          )}
         </div>
         <div className="flex items-center gap-3">
           <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
@@ -90,9 +108,9 @@ export function ExportJobPanel({
         </div>
       ) : null}
       <div className="mt-1 font-mono text-[11px] text-muted-foreground">
-        {exportPhaseLabel(job, vi)}
-        {failed && job.error && job.error !== "cancelled" ? ` · ${job.error}` : ""}
-        {job.state === "done" && durationMs !== null
+        {exportPhaseLabel(job, vi, isAdmin)}
+        {isAdmin && failed && job.error && job.error !== "cancelled" ? ` · ${job.error}` : ""}
+        {isAdmin && job.state === "done" && durationMs !== null
           ? ` · ${vi ? "xong trong" : "completed in"} ${(durationMs / 1000).toFixed(1)}s`
           : ""}
       </div>

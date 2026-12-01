@@ -57,6 +57,28 @@ function fmtOrderDate(iso: string, vi: boolean): string {
   return (vi ? DATE_FMT_VI : DATE_FMT_EN).format(d);
 }
 
+function formatPlanName(tier: string): string {
+  const norm = tier.toLowerCase();
+  if (norm === "pro") return "Pro";
+  if (norm === "unlimited") return "Unlimited";
+  return "Free";
+}
+
+function formatOrderStatus(status: string, vi: boolean): string {
+  switch (status) {
+    case "paid":
+      return vi ? "Đã thanh toán" : "Paid";
+    case "pending":
+      return vi ? "Chờ thanh toán" : "Pending";
+    case "expired":
+      return vi ? "Hết hạn" : "Expired";
+    case "cancelled":
+      return vi ? "Đã huỷ" : "Cancelled";
+    default:
+      return status;
+  }
+}
+
 export const Route = createFileRoute("/pricing")({
   validateSearch: (search: Record<string, unknown>): PricingSearch => {
     if (
@@ -292,16 +314,16 @@ function PricingPage() {
       features: vi
         ? [
             "Tối đa 2 kênh theo dõi tự động",
-            "Ghi hình 24/7 chất lượng gốc (Source)",
-            "Xem lại trực tuyến mượt mà (HLS + CDN)",
-            "Lưu trữ tự động, không cần tự cấu hình",
+            "Ghi hình 24/7 chất lượng gốc",
+            "Xem lại trực tuyến mượt mà trên trình duyệt",
+            "Lưu trữ tự động, không cần cài đặt",
             "Đăng nhập nhanh bằng Google",
           ]
         : [
             "Up to 2 automated monitored channels",
-            "24/7 original-quality (Source) recording",
-            "Smooth online HLS playback via CDN",
-            "Zero-config automatic cloud archiving",
+            "24/7 original-quality recording",
+            "Smooth online browser playback",
+            "Automatic cloud archiving",
             "Fast Google sign-in",
           ],
     },
@@ -310,7 +332,7 @@ function PricingPage() {
       name: "Pro",
       tagline: vi
         ? "Dành cho Creator, Reviewer và Editor cần tải MP4 nhanh."
-        : "Built for Creators, Reviewers, and Editors who need MP4 exports.",
+        : "Built for Creators, Reviewers, and Editors who need MP4 downloads.",
       badge: vi ? "Phổ biến nhất" : "Most popular",
       highlight: true,
       icon: Radio,
@@ -318,16 +340,16 @@ function PricingPage() {
         ? [
             "Tối đa 10 kênh theo dõi đồng thời",
             "Mở khóa xuất và tải video MP4 không giới hạn",
-            "Ưu tiên luồng chất lượng gốc 1080p60",
-            "Lưu trữ tự động phía máy chủ, không cần cấu hình",
-            "Cách ly dữ liệu riêng tư theo tài khoản",
+            "Ưu tiên ghi hình chất lượng gốc 1080p60",
+            "Lưu trữ đám mây tự động hoàn toàn",
+            "Dữ liệu riêng tư theo từng tài khoản",
           ]
         : [
             "Up to 10 concurrent monitored channels",
-            "Unlimited MP4 remux and direct download",
-            "Prioritized 1080p60 Source capture",
-            "Automatic server-side cloud storage",
-            "Private per-account data isolation",
+            "Unlimited MP4 downloads",
+            "Prioritized 1080p60 original-quality capture",
+            "Automatic cloud storage",
+            "Private per-account workspace",
           ],
     },
     {
@@ -341,15 +363,15 @@ function PricingPage() {
         ? [
             "Không giới hạn số lượng kênh theo dõi",
             "Toàn bộ quyền lợi của gói Pro",
-            "Xuất MP4 ưu tiên hàng đợi tốc độ cao",
-            "Cách ly dữ liệu đa người dùng chuyên biệt",
+            "Ưu tiên tốc độ tạo file MP4",
+            "Không gian lưu trữ tách biệt, riêng tư",
             "Hỗ trợ kỹ thuật ưu tiên từ quản trị viên",
           ]
         : [
             "Unlimited monitored channels",
             "Everything included in Pro",
-            "High-priority MP4 export queue",
-            "Dedicated multi-tenant data isolation",
+            "High-priority MP4 download queue",
+            "Dedicated private account isolation",
             "Priority administrator technical support",
           ],
     },
@@ -369,12 +391,12 @@ function PricingPage() {
     },
     {
       label: vi ? "Chất lượng ghi hình" : "Capture quality",
-      free: "Source (HD/FHD)",
-      pro: "Source 1080p60",
-      unlimited: "Source 1080p60",
+      free: vi ? "Bản gốc (HD/FHD)" : "Original (HD/FHD)",
+      pro: vi ? "Bản gốc 1080p60" : "Original 1080p60",
+      unlimited: vi ? "Bản gốc 1080p60" : "Original 1080p60",
     },
     {
-      label: vi ? "Xem lại trực tuyến (HLS Player)" : "Online HLS playback",
+      label: vi ? "Xem lại trực tuyến trên trình duyệt" : "Online browser playback",
       free: true,
       pro: true,
       unlimited: true,
@@ -386,13 +408,13 @@ function PricingPage() {
       unlimited: true,
     },
     {
-      label: vi ? "Lưu trữ tự động 0 cấu hình" : "Zero-config auto archiving",
+      label: vi ? "Lưu trữ đám mây tự động" : "Automatic cloud archiving",
       free: true,
       pro: true,
       unlimited: true,
     },
     {
-      label: vi ? "Ưu tiên cụm Edge Worker" : "Priority Edge Worker routing",
+      label: vi ? "Ưu tiên ghi hình tốc độ cao" : "Priority recording capacity",
       free: false,
       pro: true,
       unlimited: true,
@@ -408,12 +430,12 @@ function PricingPage() {
   const faqs: ReadonlyArray<{ q: string; a: string }> = vi
     ? [
         {
-          q: "Tôi có cần tự tạo kênh Telegram hay cấu hình máy chủ không?",
-          a: "Không. Toàn bộ hạ tầng ghi hình và lưu trữ đã được StreamKeeper vận hành tự động ở phía máy chủ. Bạn chỉ cần thêm tên kênh muốn theo dõi và xem lại ngay trên trình duyệt.",
+          q: "Tôi có cần cấu hình máy chủ hay cài đặt phần mềm không?",
+          a: "Không. Toàn bộ quá trình ghi hình và lưu trữ đã được StreamKeeper vận hành tự động trên đám mây. Bạn chỉ cần thêm tên kênh muốn theo dõi và xem lại ngay trên trình duyệt.",
         },
         {
           q: "Thanh toán và kích hoạt gói diễn ra như thế nào?",
-          a: "Khi bạn chọn nâng cấp, hệ thống tạo một mã đơn hàng duy nhất (dạng SKxxxxxxxx) có hiệu lực 10 phút. Khi cổng thanh toán tự động (VietQR / SePay / PayOS) được kích hoạt hoặc quản trị viên xác nhận giao dịch, gói của bạn sẽ tự động nâng cấp ngay lập tức.",
+          a: "Khi bạn chọn nâng cấp, hệ thống tạo một mã thanh toán riêng có hiệu lực 10 phút. Sau khi bạn chuyển khoản đúng nội dung qua VietQR hoặc được quản trị viên xác nhận, gói sẽ tự động kích hoạt ngay lập tức.",
         },
         {
           q: "Nếu gói Pro / Unlimited hết hạn thì các bản ghi cũ có bị mất không?",
@@ -426,12 +448,12 @@ function PricingPage() {
       ]
     : [
         {
-          q: "Do I need to set up my own server or Telegram channel?",
-          a: "No. Recording workers and archive storage are fully managed on the server side. Simply add the channels you want to monitor and watch recordings directly in your browser.",
+          q: "Do I need to set up a server or install any software?",
+          a: "No. All recording and cloud archiving run automatically on StreamKeeper. Simply add the channels you want to monitor and watch recordings directly in your browser.",
         },
         {
           q: "How does checkout and plan activation work?",
-          a: "Selecting a paid plan generates a unique order code (SKxxxxxxxx) valid for 10 minutes. Once verified via our payment webhook (VietQR / SePay / PayOS) or confirmed by an administrator, your plan upgrades automatically in real time.",
+          a: "Selecting a paid plan generates a unique payment code valid for 10 minutes. Once verified via VietQR or confirmed by an administrator, your plan upgrades automatically.",
         },
         {
           q: "What happens to my recordings if my paid plan expires?",
@@ -535,15 +557,15 @@ function PricingPage() {
               <div className="mt-1 flex items-center gap-2">
                 <Badge
                   variant="secondary"
-                  className="rounded px-2 py-0.5 font-mono text-xs text-primary"
+                  className="rounded px-2.5 py-0.5 text-xs font-semibold text-primary"
                 >
-                  {currentUser.planTier.toUpperCase()}
+                  {formatPlanName(currentUser.planTier)}
                 </Badge>
               </div>
             </div>
             <div>
               <div className="text-[11px] text-muted-foreground">
-                {vi ? "Hạn mức kênh (Targets)" : "Channel quota"}
+                {vi ? "Hạn mức kênh" : "Channel quota"}
               </div>
               <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-foreground">
                 {currentUser.targetsUsed} /{" "}
@@ -760,8 +782,9 @@ function PricingPage() {
                         >
                           {order.order_code}
                         </td>
-                        <td className="px-4 py-3 font-mono text-xs text-muted-foreground">
-                          {order.plan_tier.toUpperCase()} ({order.duration_days}d)
+                        <td className="px-4 py-3 text-xs text-muted-foreground">
+                          {formatPlanName(order.plan_tier)} ({order.duration_days}{" "}
+                          {vi ? "ngày" : "days"})
                         </td>
                         <td className="px-4 py-3 font-mono text-xs font-semibold tabular-nums text-foreground">
                           {formatVnd(order.amount_vnd)}
@@ -769,7 +792,7 @@ function PricingPage() {
                         <td className="px-4 py-3">
                           <span
                             className={cn(
-                              "inline-flex rounded px-2 py-0.5 font-mono text-[11px] font-semibold",
+                              "inline-flex rounded px-2 py-0.5 text-[11px] font-semibold",
                               order.status === "paid"
                                 ? "bg-success/15 text-success"
                                 : order.status === "pending"
@@ -777,7 +800,7 @@ function PricingPage() {
                                   : "bg-muted text-muted-foreground",
                             )}
                           >
-                            {order.status}
+                            {formatOrderStatus(order.status, vi)}
                           </span>
                         </td>
                         <td className="px-4 py-3 text-right">
@@ -816,8 +839,8 @@ function PricingPage() {
             </h2>
             <p className="text-sm text-muted-foreground">
               {vi
-                ? "Mọi gói đều được cách ly dữ liệu theo tài khoản và hỗ trợ xem lại đa thiết bị."
-                : "Every tier includes multi-tenant data isolation and cross-device playback."}
+                ? "Mọi gói đều bảo mật dữ liệu riêng tư theo từng tài khoản và hỗ trợ xem lại trên nhiều thiết bị."
+                : "Every plan keeps your account private and supports smooth playback across all your devices."}
             </p>
           </div>
 
@@ -970,8 +993,8 @@ function PricingPage() {
                         ? "Nâng cấp thành công!"
                         : "Upgrade complete!"
                       : vi
-                        ? `Đơn nâng cấp gói ${resolvedOrder.plan_tier.toUpperCase()}`
-                        : `Upgrade to ${resolvedOrder.plan_tier.toUpperCase()}`}
+                        ? `Đơn nâng cấp gói ${formatPlanName(resolvedOrder.plan_tier)}`
+                        : `Upgrade to ${formatPlanName(resolvedOrder.plan_tier)}`}
                   </span>
                 </DialogTitle>
                 <DialogDescription>
@@ -980,8 +1003,8 @@ function PricingPage() {
                       ? "Tài khoản của bạn đã được mở khóa quyền lợi mới."
                       : "Your account entitlements have been updated."
                     : vi
-                      ? "Lưu lại mã đơn hàng bên dưới. Hệ thống tự động kiểm tra trạng thái thanh toán mỗi 5 giây."
-                      : "Keep your order code below. Status refreshes automatically every 5 seconds."}
+                      ? "Lưu lại mã thanh toán bên dưới. Trạng thái sẽ tự động cập nhật ngay khi giao dịch hoàn tất."
+                      : "Keep your payment code below. Status updates automatically once your transfer is confirmed."}
                 </DialogDescription>
               </DialogHeader>
 
@@ -989,8 +1012,8 @@ function PricingPage() {
                 <div className="space-y-4 py-2">
                   <div className="rounded-lg border border-success/30 bg-success/10 p-4 text-center text-sm text-success">
                     {vi
-                      ? `Đã kích hoạt gói ${resolvedOrder.plan_tier.toUpperCase()} (+${resolvedOrder.duration_days} ngày).`
-                      : `Activated ${resolvedOrder.plan_tier.toUpperCase()} (+${resolvedOrder.duration_days} days).`}
+                      ? `Đã kích hoạt gói ${formatPlanName(resolvedOrder.plan_tier)} (+${resolvedOrder.duration_days} ngày).`
+                      : `Activated ${formatPlanName(resolvedOrder.plan_tier)} (+${resolvedOrder.duration_days} days).`}
                   </div>
                   <Button
                     type="button"
@@ -1063,8 +1086,8 @@ function PricingPage() {
                         />
                         <p>
                           {vi
-                            ? "Đơn hàng của bạn đã được ghi nhận trên hệ thống. Cổng thanh toán tự động (VietQR) sẽ hiển thị mã QR ngay khi quản trị viên gắn tài khoản nhận tiền — bạn có thể gửi mã đơn bên dưới cho quản trị viên để kích hoạt thủ công."
-                            : "Your order has been recorded. Automatic VietQR will appear once the payment gateway is connected — you can share the order code below with an administrator for manual activation."}
+                            ? "Đơn hàng của bạn đã được ghi nhận. Vui lòng gửi mã đơn bên dưới cho quản trị viên để hoàn tất thanh toán và kích hoạt gói."
+                            : "Your order has been recorded. Share the order code below with an administrator to complete activation."}
                         </p>
                       </div>
                     </div>

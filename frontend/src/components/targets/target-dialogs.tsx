@@ -84,12 +84,21 @@ export function AddTargetDialog({
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <Button type="button" size="sm">
-          <Plus className="h-3.5 w-3.5" aria-hidden="true" /> {vi ? "Thêm target" : "Add target"}
+          <Plus className="h-3.5 w-3.5" aria-hidden="true" />{" "}
+          {isAdmin ? (vi ? "Thêm target" : "Add target") : vi ? "Thêm kênh" : "Add channel"}
         </Button>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{vi ? "Thêm target mới" : "Add target"}</DialogTitle>
+          <DialogTitle>
+            {isAdmin
+              ? vi
+                ? "Thêm target mới"
+                : "Add target"
+              : vi
+                ? "Thêm kênh mới"
+                : "Add channel"}
+          </DialogTitle>
           <DialogDescription>
             {vi
               ? "Nhập trực tiếp username của streamer để thêm ngay vào danh sách theo dõi."
@@ -116,15 +125,15 @@ export function AddTargetDialog({
             <span>
               {vi ? (
                 <>
-                  Đã đạt giới hạn {targetsCount}/{maxTargets} targets của gói{" "}
-                  <span className="font-mono font-semibold uppercase">{planTier}</span>. Hãy xoá bớt
-                  target hoặc nâng cấp gói để thêm mới.
+                  Đã đạt giới hạn {targetsCount}/{maxTargets} {isAdmin ? "targets" : "kênh"} của gói{" "}
+                  <span className="font-semibold uppercase">{planTier}</span>. Hãy xoá bớt{" "}
+                  {isAdmin ? "target" : "kênh"} hoặc nâng cấp gói để thêm mới.
                 </>
               ) : (
                 <>
-                  Reached limit of {targetsCount}/{maxTargets} targets on the{" "}
-                  <span className="font-mono font-semibold uppercase">{planTier}</span> plan. Remove
-                  a target or upgrade to add more.
+                  Reached limit of {targetsCount}/{maxTargets} {isAdmin ? "targets" : "channels"} on
+                  the <span className="font-semibold uppercase">{planTier}</span> plan. Remove a{" "}
+                  {isAdmin ? "target" : "channel"} or upgrade to add more.
                 </>
               )}
             </span>
@@ -144,24 +153,26 @@ export function AddTargetDialog({
           }}
           className="space-y-3"
         >
-          <div className="space-y-1.5">
-            <Label htmlFor="add-target-platform">{vi ? "Nền tảng" : "Platform"}</Label>
-            <Select value={platform} onValueChange={setPlatform}>
-              <SelectTrigger id="add-target-platform">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {(enabledPlatforms.length > 0
-                  ? enabledPlatforms
-                  : [{ code: "tiktok", display_name: "TikTok", is_enabled: true }]
-                ).map((p) => (
-                  <SelectItem key={p.code} value={p.code}>
-                    {p.display_name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+          {isAdmin || enabledPlatforms.length > 1 ? (
+            <div className="space-y-1.5">
+              <Label htmlFor="add-target-platform">{vi ? "Nền tảng" : "Platform"}</Label>
+              <Select value={platform} onValueChange={setPlatform}>
+                <SelectTrigger id="add-target-platform">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {(enabledPlatforms.length > 0
+                    ? enabledPlatforms
+                    : [{ code: "tiktok", display_name: "TikTok", is_enabled: true }]
+                  ).map((p) => (
+                    <SelectItem key={p.code} value={p.code}>
+                      {p.display_name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          ) : null}
           <div className="space-y-1.5">
             <Label htmlFor="add-target-username">Username</Label>
             <Input
@@ -233,7 +244,7 @@ export function AddTargetDialog({
               {submitting ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
               ) : null}{" "}
-              {vi ? "Thêm target" : "Add target"}
+              {isAdmin ? (vi ? "Thêm target" : "Add target") : vi ? "Thêm kênh" : "Add channel"}
             </Button>
           </DialogFooter>
         </form>
@@ -273,6 +284,7 @@ export function BulkAddTargetDialog({
   targetsCount?: number;
 }) {
   const tr = useT();
+  const vi = useLang() === "vi";
   const { isAdmin } = useCurrentUser();
   const [open, setOpen] = useState(false);
   const [platform, setPlatform] = useState("tiktok");
@@ -299,9 +311,13 @@ export function BulkAddTargetDialog({
         check_interval_seconds: Number(interval),
       });
       toast.success(
-        tr("targets.bulkSuccess")
-          .replace("{created}", String(res.created_count))
-          .replace("{existing}", String(res.existing_count)),
+        isAdmin
+          ? tr("targets.bulkSuccess")
+              .replace("{created}", String(res.created_count))
+              .replace("{existing}", String(res.existing_count))
+          : vi
+            ? `Đã thêm ${res.created_count} kênh mới (${res.existing_count} kênh đã có).`
+            : `Added ${res.created_count} new channels (${res.existing_count} already tracked).`,
       );
       setOpen(false);
       setRawText("");
@@ -322,7 +338,13 @@ export function BulkAddTargetDialog({
       </DialogTrigger>
       <DialogContent className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>{tr("targets.bulkTitle")}</DialogTitle>
+          <DialogTitle>
+            {isAdmin
+              ? tr("targets.bulkTitle")
+              : vi
+                ? "Thêm nhiều kênh cùng lúc"
+                : "Add multiple channels"}
+          </DialogTitle>
           <DialogDescription>{tr("targets.bulkDescription")}</DialogDescription>
         </DialogHeader>
         <form
@@ -332,26 +354,34 @@ export function BulkAddTargetDialog({
           }}
           className="space-y-3"
         >
+          {isAdmin || enabledPlatforms.length > 1 ? (
+            <div className="space-y-1.5">
+              <Label htmlFor="bulk-target-platform">{vi ? "Nền tảng" : "Platform"}</Label>
+              <Select value={platform} onValueChange={setPlatform}>
+                <SelectTrigger id="bulk-target-platform">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {(enabledPlatforms.length > 0
+                    ? enabledPlatforms
+                    : [{ code: "tiktok", display_name: "TikTok", is_enabled: true }]
+                  ).map((p) => (
+                    <SelectItem key={p.code} value={p.code}>
+                      {p.display_name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          ) : null}
           <div className="space-y-1.5">
-            <Label htmlFor="bulk-target-platform">Platform</Label>
-            <Select value={platform} onValueChange={setPlatform}>
-              <SelectTrigger id="bulk-target-platform">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {(enabledPlatforms.length > 0
-                  ? enabledPlatforms
-                  : [{ code: "tiktok", display_name: "TikTok", is_enabled: true }]
-                ).map((p) => (
-                  <SelectItem key={p.code} value={p.code}>
-                    {p.display_name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="bulk-target-usernames">Handles / URLs</Label>
+            <Label htmlFor="bulk-target-usernames">
+              {isAdmin
+                ? "Handles / URLs"
+                : vi
+                  ? "Danh sách @username hoặc liên kết TikTok"
+                  : "Handles or TikTok URLs"}
+            </Label>
             <textarea
               id="bulk-target-usernames"
               name="handles"
@@ -362,16 +392,23 @@ export function BulkAddTargetDialog({
               placeholder={tr("targets.bulkPlaceholder")}
               className="w-full rounded-md border border-border bg-surface px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
-            <p className="font-mono text-[11px] tabular-nums text-muted-foreground">
-              {tr("targets.bulkCount").replace("{n}", String(parsedHandles.length))}
+            <p className="text-[11px] tabular-nums text-muted-foreground">
+              {isAdmin
+                ? tr("targets.bulkCount").replace("{n}", String(parsedHandles.length))
+                : vi
+                  ? `Đã nhận diện ${parsedHandles.length} tên kênh hợp lệ`
+                  : `Detected ${parsedHandles.length} valid handles`}
               {remainingSlots !== null
-                ? ` · Còn ${remainingSlots}/${maxTargets} slot (gói ${planTier.toUpperCase()})`
+                ? vi
+                  ? ` · Còn ${remainingSlots}/${maxTargets} kênh trống`
+                  : ` · ${remainingSlots}/${maxTargets} remaining`
                 : ""}
             </p>
             {atQuotaLimit ? (
               <div className="rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-warn">
-                Đã đạt giới hạn {targetsCount}/{maxTargets} targets của gói{" "}
-                <span className="font-mono font-semibold uppercase">{planTier}</span>.
+                {vi
+                  ? `Đã đạt giới hạn ${targetsCount}/${maxTargets} ${isAdmin ? "targets" : "kênh"} của gói ${planTier.toUpperCase()}.`
+                  : `Reached limit of ${targetsCount}/${maxTargets} ${isAdmin ? "targets" : "channels"} on the ${planTier.toUpperCase()} plan.`}
               </div>
             ) : null}
           </div>
@@ -424,7 +461,11 @@ export function BulkAddTargetDialog({
               {submitting ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
               ) : null}
-              {tr("targets.bulkSubmit").replace("{n}", String(parsedHandles.length))}
+              {isAdmin
+                ? tr("targets.bulkSubmit").replace("{n}", String(parsedHandles.length))
+                : vi
+                  ? `Thêm ${parsedHandles.length} kênh`
+                  : `Add ${parsedHandles.length} channels`}
             </Button>
           </DialogFooter>
         </form>

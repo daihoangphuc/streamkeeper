@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 
 export function PlayerOverlays({
   recordingId,
+  isAdmin = false,
   hasStarted,
   isEnded,
   controlsShown,
@@ -26,6 +27,7 @@ export function PlayerOverlays({
   labels,
 }: {
   recordingId: string;
+  isAdmin?: boolean;
   hasStarted: boolean;
   isEnded: boolean;
   controlsShown: boolean;
@@ -172,9 +174,11 @@ export function PlayerOverlays({
           <div className="max-w-md">
             <AlertTriangle className="mx-auto h-5 w-5 text-destructive" aria-hidden="true" />
             <div className="mt-2 text-xs text-destructive">{error}</div>
-            <div className="mt-1 break-all font-mono text-[10px] text-muted-foreground">
-              GET /api/v1/recordings/{recordingId}/playback
-            </div>
+            {isAdmin ? (
+              <div className="mt-1 break-all font-mono text-[10px] text-muted-foreground">
+                GET /api/v1/recordings/{recordingId}/playback
+              </div>
+            ) : null}
             <div className="mt-3 flex flex-wrap justify-center gap-2">
               <button
                 type="button"
@@ -206,15 +210,22 @@ export function PlayerFooterBar({
   pipSupported,
   bufferedPct,
   ttffMs,
+  isAdmin = false,
   labels,
 }: {
   pipSupported: boolean;
   bufferedPct: number;
   ttffMs: number | null;
+  isAdmin?: boolean;
   labels: PlayerLabels;
 }) {
   return (
-    <div className="flex items-center justify-between gap-2 border-t border-border/40 bg-muted/20 px-3 py-1.5 text-[11px] text-muted-foreground">
+    <div
+      className={cn(
+        "items-center justify-between gap-2 border-t border-border/40 bg-muted/20 px-3 py-1.5 text-[11px] text-muted-foreground",
+        isAdmin ? "flex" : "hidden md:flex",
+      )}
+    >
       <div className="hidden flex-wrap items-center gap-3 font-mono md:flex">
         <span>
           <kbd className="rounded border bg-muted px-1">←</kbd>{" "}
@@ -246,16 +257,18 @@ export function PlayerFooterBar({
           <kbd className="rounded border bg-muted px-1">M</kbd> {labels.muteKey}
         </span>
       </div>
-      <div className="ml-auto flex items-center gap-2 font-mono tabular-nums">
-        {bufferedPct > 0 ? (
-          <span title={labels.bufferTitle}>buf {bufferedPct.toFixed(0)}%</span>
-        ) : null}
-        {ttffMs !== null ? (
-          <span title={labels.ttffTitle} className={ttffMs < 1000 ? "text-success" : "text-warn"}>
-            TTFF {(ttffMs / 1000).toFixed(2)}s
-          </span>
-        ) : null}
-      </div>
+      {isAdmin ? (
+        <div className="ml-auto flex items-center gap-2 font-mono tabular-nums">
+          {bufferedPct > 0 ? (
+            <span title={labels.bufferTitle}>buf {bufferedPct.toFixed(0)}%</span>
+          ) : null}
+          {ttffMs !== null ? (
+            <span title={labels.ttffTitle} className={ttffMs < 1000 ? "text-success" : "text-warn"}>
+              TTFF {(ttffMs / 1000).toFixed(2)}s
+            </span>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

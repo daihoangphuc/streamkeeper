@@ -139,33 +139,33 @@ function DiscoveryPage() {
           <div className="absolute inset-0 bg-gradient-to-br from-primary/5 via-transparent to-signal/5" />
           <div className="relative p-5 sm:p-8">
             <div className="mx-auto max-w-2xl">
-              <div className="mb-3 flex items-center gap-2 data-label">
-                <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden="true" />
-                {vi ? "Tìm kiếm kênh trực tuyến" : "Creator search"}
-              </div>
-              <h2 className="text-3xl font-bold tracking-tight">{tr("page.discovery.heading")}</h2>
+              <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">
+                {tr("page.discovery.heading")}
+              </h2>
               <p className="mt-1 text-sm text-muted-foreground">
                 {tr("page.discovery.description")}
               </p>
               <div className="mt-5 flex flex-col gap-2 sm:flex-row">
-                <Select value={platform} onValueChange={setPlatform}>
-                  <SelectTrigger
-                    aria-label={vi ? "Nền tảng" : "Platform"}
-                    className="w-full bg-surface sm:w-[140px]"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {(enabledPlatforms.length > 0
-                      ? enabledPlatforms
-                      : [{ code: "tiktok", display_name: "TikTok", is_enabled: true }]
-                    ).map((p) => (
-                      <SelectItem key={p.code} value={p.code}>
-                        {p.display_name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                {isAdmin || enabledPlatforms.length > 1 ? (
+                  <Select value={platform} onValueChange={setPlatform}>
+                    <SelectTrigger
+                      aria-label={vi ? "Nền tảng" : "Platform"}
+                      className="w-full bg-surface sm:w-[140px]"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {(enabledPlatforms.length > 0
+                        ? enabledPlatforms
+                        : [{ code: "tiktok", display_name: "TikTok", is_enabled: true }]
+                      ).map((p) => (
+                        <SelectItem key={p.code} value={p.code}>
+                          {p.display_name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : null}
                 <div className="relative flex-1">
                   <Search
                     className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
@@ -220,12 +220,14 @@ function DiscoveryPage() {
                   {tr("page.discovery.search")}
                 </Button>
               </div>
-              {result ? (
+              {result && (isAdmin || !result.supported) ? (
                 <div className="mt-2 flex items-center justify-between font-mono text-[10px] tabular-nums">
                   <span className="text-muted-foreground">
-                    {vi
-                      ? `${result.results?.length ?? 0} kết quả gợi ý`
-                      : `${result.results?.length ?? 0} suggestions`}
+                    {isAdmin
+                      ? vi
+                        ? `${result.results?.length ?? 0} kết quả gợi ý`
+                        : `${result.results?.length ?? 0} suggestions`
+                      : null}
                   </span>
                   <div>
                     {isAdmin && result.degraded ? (
@@ -300,6 +302,7 @@ function DiscoveryPage() {
                   key={`${p.platform}:${p.username}`}
                   suggestion={p}
                   tracked={tracked.has(`${p.platform}:${p.username}`)}
+                  isAdmin={isAdmin}
                   onTracked={targetsState.refetch}
                 />
               ))}
@@ -314,10 +317,12 @@ function DiscoveryPage() {
 function SuggestionCard({
   suggestion: p,
   tracked,
+  isAdmin = false,
   onTracked,
 }: {
   suggestion: ProfileSuggestionOut;
   tracked: boolean;
+  isAdmin?: boolean;
   onTracked: () => void;
 }) {
   const vi = useLang() !== "en";
@@ -341,7 +346,13 @@ function SuggestionCard({
         vi ? `Đã thêm @${p.username} vào danh sách theo dõi` : `Added @${p.username} to watchlist`,
         {
           action: {
-            label: vi ? "Xem Targets" : "View Targets",
+            label: isAdmin
+              ? vi
+                ? "Xem Targets"
+                : "View Targets"
+              : vi
+                ? "Xem kênh theo dõi"
+                : "View channels",
             onClick: () => {
               void navigate({ to: "/targets" });
             },
@@ -379,23 +390,32 @@ function SuggestionCard({
             <PlatformDot platform={p.platform} /> @{p.username}
           </div>
         </div>
-        <LiveBadge live={p.is_live} />
+        <LiveBadge live={p.is_live} friendly={!isAdmin} />
       </div>
 
-      <div className="grid grid-cols-2 gap-2 border-t border-border pt-3 text-[11px]">
-        <div>
-          <div className="data-label">followers</div>
-          <div className="font-sans text-sm font-semibold tabular-nums text-foreground">
+      {isAdmin ? (
+        <div className="grid grid-cols-2 gap-2 border-t border-border pt-3 text-[11px]">
+          <div>
+            <div className="data-label">followers</div>
+            <div className="font-sans text-sm font-semibold tabular-nums text-foreground">
+              {fmtNumber(p.follower_count)}
+            </div>
+          </div>
+          <div>
+            <div className="data-label">room</div>
+            <div className="truncate font-sans text-sm font-semibold tabular-nums text-foreground">
+              {p.room_id ?? "—"}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="flex items-center justify-between gap-2 border-t border-border pt-3 text-xs">
+          <span className="text-muted-foreground">{vi ? "Người theo dõi" : "Followers"}</span>
+          <span className="font-semibold tabular-nums text-foreground">
             {fmtNumber(p.follower_count)}
-          </div>
+          </span>
         </div>
-        <div>
-          <div className="data-label">room</div>
-          <div className="truncate font-sans text-sm font-semibold tabular-nums text-foreground">
-            {p.room_id ?? "—"}
-          </div>
-        </div>
-      </div>
+      )}
 
       {error ? (
         <div role="alert" className="text-[11px] text-destructive">

@@ -29,6 +29,9 @@ export function RecordingsToolbar({
   onLimitChange,
   filtersActive,
   onClearFilters,
+  isAdmin = false,
+  showChannelFilter = true,
+  showLimitSelector = true,
 }: {
   query: string;
   onQueryChange: (val: string) => void;
@@ -43,6 +46,9 @@ export function RecordingsToolbar({
   onLimitChange: (next: RecordingsPageSize) => void;
   filtersActive: boolean;
   onClearFilters: () => void;
+  isAdmin?: boolean;
+  showChannelFilter?: boolean;
+  showLimitSelector?: boolean;
 }) {
   const tr = useT();
   const vi = useLang() !== "en";
@@ -65,29 +71,54 @@ export function RecordingsToolbar({
           spellCheck={false}
           value={query}
           onChange={(e) => onQueryChange(e.target.value)}
-          placeholder={tr("page.recordings.filterPlaceholder")}
+          placeholder={
+            isAdmin
+              ? tr("page.recordings.filterPlaceholder")
+              : vi
+                ? "Tìm theo tên kênh hoặc tiêu đề…"
+                : "Search by channel or title…"
+          }
           className="bg-surface pl-9 font-mono"
         />
       </div>
 
-      <div className="w-full sm:w-auto sm:min-w-[180px]">
-        <label htmlFor="rec-filter-target" className="mb-1 block data-label">
-          target
-        </label>
-        <Select value={targetId ?? ALL} onValueChange={(v) => onTargetChange(v === ALL ? null : v)}>
-          <SelectTrigger id="rec-filter-target" aria-label="Target" className="bg-surface">
-            <SelectValue placeholder={tr("page.recordings.allTargets")} />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ALL}>{tr("recordings.allTargets")}</SelectItem>
-            {targets.map((t) => (
-              <SelectItem key={t.id} value={t.id}>
-                @{t.username}
+      {showChannelFilter ? (
+        <div className="w-full sm:w-auto sm:min-w-[180px]">
+          <label htmlFor="rec-filter-target" className="mb-1 block data-label">
+            {isAdmin ? "target" : vi ? "Kênh" : "Channel"}
+          </label>
+          <Select
+            value={targetId ?? ALL}
+            onValueChange={(v) => onTargetChange(v === ALL ? null : v)}
+          >
+            <SelectTrigger
+              id="rec-filter-target"
+              aria-label={isAdmin ? "Target" : vi ? "Kênh" : "Channel"}
+              className="bg-surface"
+            >
+              <SelectValue
+                placeholder={
+                  isAdmin ? tr("page.recordings.allTargets") : vi ? "Tất cả kênh" : "All channels"
+                }
+              />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL}>
+                {isAdmin ? tr("recordings.allTargets") : vi ? "Tất cả kênh" : "All channels"}
               </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
+              {targets.map((t) => (
+                <SelectItem key={t.id} value={t.id}>
+                  {isAdmin
+                    ? `@${t.username}`
+                    : t.display_name
+                      ? `${t.display_name} (@${t.username})`
+                      : `@${t.username}`}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      ) : null}
 
       <div className="grid grid-cols-2 gap-3 sm:contents">
         <div>
@@ -119,30 +150,32 @@ export function RecordingsToolbar({
         </div>
       </div>
 
-      <div className="w-full sm:w-[120px]">
-        <label htmlFor="rec-filter-limit" className="mb-1 block data-label">
-          {tr("recordings.perPage")}
-        </label>
-        <Select
-          value={String(limit)}
-          onValueChange={(v) => onLimitChange(Number(v) as RecordingsPageSize)}
-        >
-          <SelectTrigger
-            id="rec-filter-limit"
-            aria-label={tr("recordings.perPage")}
-            className="bg-surface"
+      {showLimitSelector ? (
+        <div className="w-full sm:w-[120px]">
+          <label htmlFor="rec-filter-limit" className="mb-1 block data-label">
+            {tr("recordings.perPage")}
+          </label>
+          <Select
+            value={String(limit)}
+            onValueChange={(v) => onLimitChange(Number(v) as RecordingsPageSize)}
           >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {RECORDINGS_PAGE_SIZES.map((n) => (
-              <SelectItem key={n} value={String(n)}>
-                {n} / {vi ? "trang" : "page"}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
+            <SelectTrigger
+              id="rec-filter-limit"
+              aria-label={tr("recordings.perPage")}
+              className="bg-surface"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {RECORDINGS_PAGE_SIZES.map((n) => (
+                <SelectItem key={n} value={String(n)}>
+                  {n} / {vi ? "trang" : "page"}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      ) : null}
 
       {filtersActive ? (
         <Button type="button" size="sm" variant="ghost" onClick={onClearFilters}>

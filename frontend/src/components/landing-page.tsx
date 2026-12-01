@@ -12,29 +12,29 @@ const LANDING_COPY = {
   vi: {
     pipelineStages: [
       {
-        title: "Phát hiện tín hiệu",
-        subtitle: "Tự động kiểm tra trạng thái phát sóng",
-        badge: "AUTO",
+        title: "Phát hiện lên sóng",
+        subtitle: "Tự động theo dõi trạng thái kênh",
+        badge: "Tự động",
         badgeClass: "bg-live/15 text-live",
         metric: "24/7",
       },
       {
-        title: "Ghi hình phân tán",
-        subtitle: "Cụm Edge Worker ghi luồng gốc",
-        badge: "REC",
+        title: "Tự động ghi hình",
+        subtitle: "Bắt đầu ghi ngay khi kênh phát sóng",
+        badge: "Ghi hình",
         badgeClass: "bg-record/15 text-record",
         metric: "1080p60",
       },
       {
-        title: "Phát lại trực tuyến",
-        subtitle: "Phân phối phân đoạn qua CDN",
-        badge: "HLS",
+        title: "Xem lại trực tuyến",
+        subtitle: "Phát mượt mà trên điện thoại và máy tính",
+        badge: "Xem ngay",
         badgeClass: "bg-signal/15 text-signal",
-        metric: "Adaptive",
+        metric: "Mọi thiết bị",
       },
       {
-        title: "Xuất tệp bản gốc",
-        subtitle: "Ghép luồng không nén lại",
+        title: "Tải video MP4",
+        subtitle: "Xuất tệp sắc nét, giữ nguyên chất lượng",
         badge: "MP4",
         badgeClass: "bg-success/15 text-success",
         metric: "Pro+",
@@ -44,39 +44,39 @@ const LANDING_COPY = {
       {
         num: "01",
         title: "Thêm kênh theo dõi",
-        desc: "Nhập @username hoặc tìm nhanh trong mục Khám phá để hệ thống đưa kênh vào danh sách giám sát.",
+        desc: "Nhập @username hoặc tìm nhanh trong mục Khám phá để hệ thống đưa kênh vào danh sách theo dõi.",
       },
       {
         num: "02",
         title: "Tự động phát hiện và ghi hình",
-        desc: "Cụm Edge Worker theo dõi tín hiệu 24/7 và bắt luồng chất lượng gốc ngay khi kênh bắt đầu phát sóng.",
+        desc: "Hệ thống theo dõi tín hiệu 24/7 và bắt đầu ghi hình chất lượng gốc ngay khi kênh lên sóng.",
       },
       {
         num: "03",
         title: "Xem lại trực tuyến và tải MP4",
-        desc: "Phát lại video HLS mượt mà qua CDN trên mọi thiết bị, hoặc xuất file MP4 một chạm ở gói Pro.",
+        desc: "Xem lại mượt mà ngay trên trình duyệt mọi lúc mọi nơi, hoặc tải file MP4 về máy chỉ với một chạm ở gói Pro.",
       },
     ],
     capabilities: [
       {
         icon: Film,
         title: "Ghi hình chất lượng gốc 1080p60",
-        desc: "Ưu tiên luồng có độ phân giải và bitrate cao nhất từ nền tảng phát sóng, giữ nguyên chất lượng âm thanh và hình ảnh.",
+        desc: "Giữ nguyên độ phân giải và âm thanh sắc nét nhất từ buổi phát sóng gốc, không làm giảm chất lượng.",
       },
       {
         icon: Cloud,
-        title: "Lưu trữ đám mây tự động, không cần tự cấu hình",
-        desc: "Mọi bản ghi được lưu và lập chỉ mục tự động ở phía máy chủ. Không cần tự cài VPS, bot hay tạo kênh lưu trữ thủ công.",
+        title: "Lưu trữ đám mây tự động",
+        desc: "Mọi bản ghi được lưu trữ an toàn và sắp xếp gọn gàng theo từng kênh — không cần tự thuê máy chủ hay cài đặt phức tạp.",
       },
       {
         icon: Lock,
-        title: "Cách ly tài khoản & bảo mật tại biên mạng",
-        desc: "Danh sách kênh và kho bản ghi tách biệt theo từng tài khoản; phiên Google được mã hoá HttpOnly tại Cloudflare Edge.",
+        title: "Riêng tư & an toàn theo tài khoản",
+        desc: "Danh sách kênh và kho video tách biệt hoàn toàn theo từng tài khoản, đăng nhập nhanh và bảo mật qua Google.",
       },
       {
         icon: Smartphone,
-        title: "Đồng bộ hoàn hảo trên máy tính và điện thoại",
-        desc: "Bảng điều khiển và trình phát HLS thích ứng linh hoạt với mọi kích thước màn hình, hỗ trợ cả giao diện tối và sáng.",
+        title: "Mượt mà trên máy tính và điện thoại",
+        desc: "Giao diện và trình phát video thích ứng linh hoạt với mọi màn hình, hỗ trợ đầy đủ chế độ sáng và tối.",
       },
     ],
     planPreviews: [
@@ -87,7 +87,7 @@ const LANDING_COPY = {
         period: "Mãi mãi",
         highlight: false,
         summary: "2 kênh theo dõi tự động",
-        bullets: ["Ghi hình 24/7 chất lượng gốc", "Xem lại HLS trực tuyến qua CDN"],
+        bullets: ["Ghi hình 24/7 chất lượng gốc", "Xem lại trực tuyến trên mọi thiết bị"],
       },
       {
         id: "pro",
@@ -96,7 +96,7 @@ const LANDING_COPY = {
         period: "/ tháng",
         highlight: true,
         summary: "10 kênh + Xuất MP4 không giới hạn",
-        bullets: ["Tải file MP4 tốc độ cao", "Ưu tiên cụm Edge Worker 1080p60"],
+        bullets: ["Tải video MP4 không giới hạn", "Ưu tiên ghi hình chất lượng gốc 1080p60"],
       },
       {
         id: "unlimited",
@@ -113,28 +113,28 @@ const LANDING_COPY = {
     pipelineStages: [
       {
         title: "Live Detection",
-        subtitle: "Automated broadcast polling",
-        badge: "AUTO",
+        subtitle: "Automatic live status checks",
+        badge: "Auto",
         badgeClass: "bg-live/15 text-live",
         metric: "24/7",
       },
       {
-        title: "Distributed Capture",
-        subtitle: "Edge Worker source stream capture",
-        badge: "REC",
+        title: "Auto Recording",
+        subtitle: "Starts recording as soon as a stream begins",
+        badge: "Record",
         badgeClass: "bg-record/15 text-record",
         metric: "1080p60",
       },
       {
         title: "Online Playback",
-        subtitle: "CDN-accelerated HLS playback",
-        badge: "HLS",
+        subtitle: "Smooth streaming on mobile and desktop",
+        badge: "Watch",
         badgeClass: "bg-signal/15 text-signal",
-        metric: "Adaptive",
+        metric: "Any device",
       },
       {
-        title: "Direct Export",
-        subtitle: "Lossless remux download",
+        title: "MP4 Download",
+        subtitle: "Export crisp video in original quality",
         badge: "MP4",
         badgeClass: "bg-success/15 text-success",
         metric: "Pro+",
@@ -144,39 +144,39 @@ const LANDING_COPY = {
       {
         num: "01",
         title: "Add channels to monitor",
-        desc: "Enter a handle or pick creators from Discovery to enqueue continuous live checks.",
+        desc: "Enter a handle or pick creators from Discovery to start automatic monitoring.",
       },
       {
         num: "02",
         title: "Detect and record automatically",
-        desc: "Distributed Edge Workers watch broadcast status 24/7 and capture the source stream on start.",
+        desc: "StreamKeeper watches live status 24/7 and starts recording in original quality as soon as a creator goes live.",
       },
       {
         num: "03",
         title: "Watch online or download MP4",
-        desc: "Stream smooth HLS playback via CDN on desktop or mobile, and export MP4 with one click on Pro.",
+        desc: "Watch smoothly in your browser on desktop or mobile, and download MP4 files with one click on Pro.",
       },
     ],
     capabilities: [
       {
         icon: Film,
-        title: "Source-quality 1080p60 capture",
-        desc: "Selects the highest available source rendition without unnecessary transcoding loss.",
+        title: "Original 1080p60 capture quality",
+        desc: "Preserves the highest available picture resolution and audio clarity directly from the broadcast.",
       },
       {
         icon: Cloud,
-        title: "Automatic server-side cloud storage",
-        desc: "Recordings are uploaded and indexed automatically with zero server or storage setup required.",
+        title: "Automatic cloud storage",
+        desc: "Recordings are saved and organized automatically by channel — zero servers or technical setup needed.",
       },
       {
         icon: Lock,
-        title: "Per-account isolation and edge security",
-        desc: "Channels and recordings are isolated per user, backed by encrypted HttpOnly sessions at the edge.",
+        title: "Private per-account workspace",
+        desc: "Channels and saved videos remain strictly private to your account with fast, secure Google sign-in.",
       },
       {
         icon: Smartphone,
         title: "Built for desktop and mobile",
-        desc: "Both console controls and the HLS video player adapt cleanly across mobile and desktop screens.",
+        desc: "Every screen and video player adapts smoothly across phones, tablets, and desktops in light or dark mode.",
       },
     ],
     planPreviews: [
@@ -187,7 +187,7 @@ const LANDING_COPY = {
         period: "Forever",
         highlight: false,
         summary: "Up to 2 monitored channels",
-        bullets: ["24/7 source capture", "Online HLS playback via CDN"],
+        bullets: ["24/7 original-quality recording", "Smooth online playback on any device"],
       },
       {
         id: "pro",
@@ -196,7 +196,7 @@ const LANDING_COPY = {
         period: "/ month",
         highlight: true,
         summary: "10 channels + Unlimited MP4 export",
-        bullets: ["Unlimited MP4 remux download", "Priority 1080p60 Edge Worker slots"],
+        bullets: ["Unlimited MP4 downloads", "Priority 1080p60 recording quality"],
       },
       {
         id: "unlimited",
@@ -205,7 +205,7 @@ const LANDING_COPY = {
         period: "/ month",
         highlight: false,
         summary: "Unlimited channels",
-        bullets: ["Built for Agencies and editors", "Full Pro suite with priority support"],
+        bullets: ["Built for Agencies and editors", "All Pro features plus priority support"],
       },
     ],
   },
@@ -243,8 +243,8 @@ export function LandingPage() {
               </h1>
               <p className="max-w-[58ch] text-sm leading-relaxed text-muted-foreground sm:text-base">
                 {vi
-                  ? "Theo dõi kênh TikTok Live 24/7, tự động bắt luồng chất lượng gốc khi lên sóng, xem lại ngay trên trình duyệt bằng HLS và tải về MP4 khi cần — không cần tự cài đặt máy chủ."
-                  : "Monitor TikTok Live channels 24/7, capture source streams as soon as creators go live, watch immediately with HLS playback, and export MP4 files without running your own servers."}
+                  ? "Theo dõi kênh TikTok Live 24/7, tự động ghi hình chất lượng gốc khi lên sóng, xem lại ngay trên trình duyệt và tải về MP4 khi cần — không cần tự cài đặt máy chủ."
+                  : "Monitor TikTok Live channels 24/7, automatically record in original quality as soon as creators go live, watch right in your browser, and download MP4 files whenever you need — no server setup required."}
               </p>
             </div>
 
@@ -271,15 +271,15 @@ export function LandingPage() {
                   1080p60
                 </div>
                 <div className="mt-0.5 text-xs text-muted-foreground">
-                  {vi ? "Chất lượng gốc Source" : "Original Source quality"}
+                  {vi ? "Chất lượng gốc sắc nét" : "Crisp original quality"}
                 </div>
               </div>
               <div className="min-w-0">
                 <div className="font-display text-base font-bold tracking-tight sm:text-xl">
-                  HLS & MP4
+                  {vi ? "Xem & Tải MP4" : "Watch & MP4"}
                 </div>
                 <div className="mt-0.5 text-xs text-muted-foreground">
-                  {vi ? "Xem trực tuyến và tải về" : "Stream live or download"}
+                  {vi ? "Xem trực tuyến hoặc tải về máy" : "Watch online or download"}
                 </div>
               </div>
               <div className="min-w-0">
@@ -295,44 +295,19 @@ export function LandingPage() {
 
           {/* Automated Capture Pipeline Panel */}
           <div
-            aria-label={vi ? "Kiến trúc luồng xử lý tự động" : "Automated capture pipeline"}
+            aria-label={vi ? "Quy trình ghi hình tự động" : "Automated recording workflow"}
             className="panel overflow-hidden"
           >
             <div className="flex items-center justify-between border-b border-border bg-surface-2/70 px-4 py-2.5">
               <div className="flex items-center gap-2">
                 <span className="h-2 w-2 rounded-full bg-live" aria-hidden="true" />
                 <span className="text-xs font-semibold text-foreground">
-                  {vi ? "Luồng xử lý tự động" : "Automated Capture Pipeline"}
+                  {vi ? "Quy trình ghi hình tự động" : "Automated Recording Flow"}
                 </span>
               </div>
-              <span className="font-mono text-xs text-success">24/7 Architecture</span>
-            </div>
-
-            <div className="grid grid-cols-1 gap-2.5 border-b border-border p-4 min-[380px]:grid-cols-3">
-              <div className="min-w-0 rounded-md border border-border border-t-2 border-t-live bg-background/60 p-3">
-                <div className="text-[11px] text-muted-foreground">
-                  {vi ? "Nền tảng" : "Platform"}
-                </div>
-                <div className="mt-1 truncate font-display text-base font-bold leading-none sm:text-xl">
-                  TikTok Live
-                </div>
-              </div>
-              <div className="min-w-0 rounded-md border border-border border-t-2 border-t-primary bg-background/60 p-3">
-                <div className="text-[11px] text-muted-foreground">
-                  {vi ? "Độ phân giải" : "Resolution"}
-                </div>
-                <div className="mt-1 truncate font-display text-base font-bold leading-none sm:text-xl">
-                  Source
-                </div>
-              </div>
-              <div className="min-w-0 rounded-md border border-border border-t-2 border-t-signal bg-background/60 p-3">
-                <div className="text-[11px] text-muted-foreground">
-                  {vi ? "Định dạng" : "Formats"}
-                </div>
-                <div className="mt-1 truncate font-display text-base font-bold leading-none sm:text-xl">
-                  HLS / MP4
-                </div>
-              </div>
+              <span className="text-xs font-medium text-success">
+                {vi ? "Hoạt động 24/7" : "Always-on 24/7"}
+              </span>
             </div>
 
             <div className="divide-y divide-border px-4">
@@ -350,13 +325,13 @@ export function LandingPage() {
                   <div className="flex shrink-0 items-center gap-3">
                     <span
                       className={cn(
-                        "rounded px-2 py-0.5 font-mono text-[11px] font-semibold",
+                        "rounded px-2 py-0.5 text-[11px] font-semibold",
                         stage.badgeClass,
                       )}
                     >
                       {stage.badge}
                     </span>
-                    <span className="w-16 text-right font-mono tabular-nums text-muted-foreground">
+                    <span className="w-20 text-right tabular-nums text-muted-foreground">
                       {stage.metric}
                     </span>
                   </div>
@@ -374,7 +349,7 @@ export function LandingPage() {
             </h2>
             <p className="text-sm text-muted-foreground">
               {vi
-                ? "Thiết lập một lần, toàn bộ quá trình giám sát và lưu trữ chạy hoàn toàn tự động."
+                ? "Thiết lập một lần, toàn bộ quá trình theo dõi và lưu trữ chạy hoàn toàn tự động."
                 : "Set it up once and let automated monitoring and archiving handle every broadcast."}
             </p>
           </div>
@@ -394,12 +369,14 @@ export function LandingPage() {
         <section className="space-y-5">
           <div className="space-y-1">
             <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
-              {vi ? "Hạ tầng sẵn sàng cho lưu trữ liên tục" : "Built for continuous capture"}
+              {vi
+                ? "Sẵn sàng lưu trữ mọi buổi phát sóng"
+                : "Built for reliable livestream archiving"}
             </h2>
             <p className="text-sm text-muted-foreground">
               {vi
-                ? "Từ cụm Edge Worker bắt luồng tới phát lại HLS, mọi khâu đều được tối ưu độ trễ và độ ổn định."
-                : "Every stage from Edge Worker capture to HLS streaming is tuned for reliability."}
+                ? "Từ lúc kênh lên sóng tới khi xem lại hay tải MP4, mọi bước đều mượt mà và ổn định."
+                : "From live detection to smooth browser playback and MP4 downloads, everything works automatically."}
             </p>
           </div>
 

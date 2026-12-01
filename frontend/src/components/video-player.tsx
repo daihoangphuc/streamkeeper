@@ -26,6 +26,7 @@ export function RecordingPlayer({
   storyboardUrl,
   title,
   artist,
+  isAdmin = false,
   onDurationResolved,
   className,
 }: RecordingPlayerProps) {
@@ -136,6 +137,7 @@ export function RecordingPlayer({
 
         <PlayerOverlays
           recordingId={recordingId}
+          isAdmin={isAdmin}
           hasStarted={player.hasStarted}
           isEnded={player.isEnded}
           controlsShown={ui.showControls && !player.loading && !player.error}
@@ -218,6 +220,7 @@ export function RecordingPlayer({
           pipSupported={ui.pipSupported}
           bufferedPct={player.bufferedPct}
           ttffMs={player.ttffMs}
+          isAdmin={isAdmin}
           labels={labels}
         />
       ) : null}

@@ -97,17 +97,13 @@ export const RecordingCard = memo(function RecordingCard({
             <span className="absolute left-2 top-2 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-white/90 backdrop-blur">
               {r.format}
             </span>
-          ) : r.resolution ? (
-            <span className="absolute left-2 top-2 rounded bg-background/85 px-1.5 py-0.5 font-mono text-[10px] font-medium backdrop-blur">
-              {r.resolution}
-            </span>
           ) : null}
           <span className="absolute bottom-2 right-2 rounded bg-background/85 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
             {fmtDuration(r.duration_seconds)}
           </span>
           {r.state !== "active" ? (
             <span className="absolute right-2 top-10">
-              <StatusPill status={isDeleting(r) ? "deleting" : r.state} />
+              <StatusPill status={isDeleting(r) ? "deleting" : r.state} friendly={!isAdmin} />
             </span>
           ) : null}
           {watchedPct > 0 ? (

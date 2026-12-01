@@ -11,6 +11,12 @@ import { usePublicAuthState } from "@/lib/use-public-auth";
 import { UserShellContext } from "@/lib/user-shell-context";
 import { cn } from "@/lib/utils";
 
+function formatPlanLabel(tier: string): string {
+  if (tier === "pro") return "Pro";
+  if (tier === "unlimited") return "Unlimited";
+  return "Free";
+}
+
 interface PublicPageShellProps {
   children: ReactNode;
   maxWidthClass?: string;
@@ -43,13 +49,10 @@ export function PublicPageShell({
   const navLinks: ReadonlyArray<{ to: string; label: string; matchPrefix: boolean }> =
     showUserWorkspaceNav
       ? [
-          { to: "/", label: vi ? "Trang chủ" : "Home", matchPrefix: false },
           { to: "/discovery", label: vi ? "Khám phá" : "Discovery", matchPrefix: true },
-          { to: "/targets", label: "Targets", matchPrefix: true },
+          { to: "/targets", label: vi ? "Kênh theo dõi" : "Channels", matchPrefix: true },
           { to: "/recordings", label: vi ? "Bản ghi" : "Recordings", matchPrefix: true },
           { to: "/pricing", label: vi ? "Bảng giá" : "Pricing", matchPrefix: false },
-          { to: "/privacy", label: vi ? "Bảo mật" : "Privacy", matchPrefix: false },
-          { to: "/terms", label: vi ? "Điều khoản" : "Terms", matchPrefix: false },
         ]
       : [
           { to: "/", label: vi ? "Trang chủ" : "Home", matchPrefix: false },
@@ -126,9 +129,9 @@ export function PublicPageShell({
                 <Link
                   to="/pricing"
                   title={vi ? "Xem gói dịch vụ" : "View plan & quota"}
-                  className="hidden items-center rounded-md border border-border bg-surface-2 px-2.5 py-1.5 font-mono text-xs font-semibold uppercase text-foreground transition-colors hover:border-primary/40 sm:inline-flex"
+                  className="hidden items-center rounded-md border border-border bg-surface-2 px-2.5 py-1.5 text-xs font-semibold text-foreground transition-colors hover:border-primary/40 sm:inline-flex"
                 >
-                  {planTier}
+                  {formatPlanLabel(planTier)}
                 </Link>
               ) : null}
               <LangToggle />
@@ -232,7 +235,7 @@ export function PublicPageShell({
                     {vi ? "Khám phá" : "Discovery"}
                   </Link>
                   <Link to="/targets" className="transition-colors hover:text-foreground">
-                    Targets
+                    {vi ? "Kênh theo dõi" : "Channels"}
                   </Link>
                   <Link to="/recordings" className="transition-colors hover:text-foreground">
                     {vi ? "Bản ghi" : "Recordings"}

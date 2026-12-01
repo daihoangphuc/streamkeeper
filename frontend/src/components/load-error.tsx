@@ -1,6 +1,9 @@
 import { RefreshCw } from "lucide-react";
+import { useContext } from "react";
+
 import { describeApiError } from "@/lib/api-client";
 import { useT } from "@/lib/i18n";
+import { UserShellContext } from "@/lib/user-shell-context";
 import { Button } from "@/components/ui/button";
 
 /**
@@ -12,17 +15,18 @@ import { Button } from "@/components/ui/button";
  */
 export function LoadError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   const tr = useT();
+  const inUserShell = useContext(UserShellContext);
   const described = describeApiError(error);
   return (
     <div role="alert" aria-live="polite" className="space-y-3 p-12 text-center">
       <div className="text-sm font-medium text-destructive">{described.title}</div>
       <p className="mx-auto max-w-md text-xs text-muted-foreground">{described.message}</p>
-      {described.hint ? (
+      {!inUserShell && described.hint ? (
         <p className="mx-auto max-w-md font-mono text-[11px] text-muted-foreground/80">
           {described.hint}
         </p>
       ) : null}
-      <Button size="sm" variant="outline" onClick={onRetry}>
+      <Button type="button" size="sm" variant="outline" onClick={onRetry}>
         <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /> {tr("common.retry")}
       </Button>
     </div>
@@ -30,6 +34,7 @@ export function LoadError({ error, onRetry }: { error: unknown; onRetry: () => v
 }
 
 export function InlineApiError({ error }: { error: unknown }) {
+  const inUserShell = useContext(UserShellContext);
   if (!error) return null;
   const info = describeApiError(error);
   return (
@@ -40,7 +45,7 @@ export function InlineApiError({ error }: { error: unknown }) {
     >
       <div className="text-xs font-medium text-destructive">{info.title}</div>
       <div className="mt-0.5 text-[11px] text-muted-foreground">{info.message}</div>
-      {info.hint ? (
+      {!inUserShell && info.hint ? (
         <div className="mt-0.5 font-mono text-[10px] text-muted-foreground/80">{info.hint}</div>
       ) : null}
     </div>

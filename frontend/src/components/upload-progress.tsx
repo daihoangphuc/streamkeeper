@@ -60,7 +60,7 @@ export function UploadProgressBar({
           <>
             {progress.total > 0 ? (
               <span className="tabular-nums">
-                {progress.done}/{progress.total} segment
+                {progress.done}/{progress.total} phần
               </span>
             ) : null}
             {progress.bytes_total > 0 ? (
@@ -108,7 +108,7 @@ export function DeleteProgressBar({
     ? `Xoá thất bại: ${progress.error}`
     : progress.state === "deleted"
       ? "Đã xoá xong"
-      : "Đang xoá trên storage";
+      : "Đang xoá bản ghi";
 
   return (
     <div className={cn("w-full", className)} aria-live="polite">

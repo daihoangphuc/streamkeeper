@@ -62,16 +62,16 @@ export class ApiError extends Error {
 }
 
 export const STATUS_FALLBACK: Record<number, string> = {
-  400: "Yêu cầu không hợp lệ (400).",
-  401: "API key không hợp lệ hoặc đã bị thu hồi (401).",
-  403: "Không có quyền truy cập tài nguyên này hoặc link đã hết hạn (403).",
-  404: "Không tìm thấy tài nguyên (404).",
-  409: "Xung đột trạng thái, thao tác này không áp dụng được (409).",
-  422: "Dữ liệu gửi lên không đạt validation (422).",
-  429: "Hệ thống đang bận, thử lại sau (429).",
-  500: "Lỗi nội bộ của backend (500).",
-  501: "Tính năng này không được storage backend hiện tại hỗ trợ (501).",
-  507: "Backend không đủ dung lượng đĩa để xử lý yêu cầu (507).",
+  400: "Yêu cầu chưa hợp lệ, vui lòng kiểm tra lại thông tin.",
+  401: "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.",
+  403: "Bạn không có quyền truy cập nội dung này hoặc liên kết đã hết hạn.",
+  404: "Không tìm thấy nội dung được yêu cầu.",
+  409: "Thao tác đang xung đột với trạng thái hiện tại, vui lòng thử lại sau.",
+  422: "Thông tin nhập vào chưa đúng định dạng.",
+  429: "Hệ thống đang bận, vui lòng thử lại sau giây lát.",
+  500: "Hệ thống đang gặp sự cố tạm thời, vui lòng thử lại sau.",
+  501: "Tính năng này chưa được hỗ trợ.",
+  507: "Hệ thống tạm thời hết dung lượng lưu trữ.",
 };
 
 export function formatIssues(issues: ValidationIssue[]): string {
@@ -108,19 +108,27 @@ export function describeApiError(error: unknown): {
   if (error instanceof ApiError) {
     switch (error.kind) {
       case "config":
-        return { title: "Chưa cấu hình backend", message: error.message, hint: error.hint };
+        return { title: "Chưa kết nối được dịch vụ", message: error.message, hint: error.hint };
       case "network":
-        return { title: "Không kết nối được backend", message: error.message, hint: error.hint };
+        return { title: "Không thể kết nối tới máy chủ", message: error.message, hint: error.hint };
       case "timeout":
-        return { title: "Backend không phản hồi", message: error.message, hint: error.hint };
+        return { title: "Phản hồi quá lâu", message: error.message, hint: error.hint };
       case "parse":
-        return { title: "Phản hồi không đọc được", message: error.message, hint: error.hint };
-      default:
+        return { title: "Dữ liệu phản hồi chưa hợp lệ", message: error.message, hint: error.hint };
+      default: {
+        const techHint = [
+          error.status ? `HTTP ${error.status}` : null,
+          error.correlationId ? `x-correlation-id: ${error.correlationId}` : null,
+          error.hint ?? null,
+        ]
+          .filter(Boolean)
+          .join(" · ");
         return {
-          title: `Backend trả lỗi ${error.status ?? ""}`.trim(),
+          title: "Không thể xử lý yêu cầu",
           message: error.message,
-          hint: error.correlationId ? `x-correlation-id: ${error.correlationId}` : error.hint,
+          hint: techHint || undefined,
         };
+      }
     }
   }
   return {

@@ -1,3 +1,4 @@
+import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 export function TikTokIcon({ className }: { className?: string }) {
@@ -53,22 +54,71 @@ export function PlatformDot({ platform, className }: { platform: string; classNa
   );
 }
 
-export function LiveBadge({ live, className }: { live: boolean; className?: string }) {
+export function LiveBadge({
+  live,
+  friendly = false,
+  className,
+}: {
+  live: boolean;
+  friendly?: boolean;
+  className?: string;
+}) {
+  const vi = useLang() !== "en";
   if (!live) {
+    if (friendly) {
+      return (
+        <span className={cn("text-[11px] font-medium text-muted-foreground", className)}>
+          {vi ? "Ngoại tuyến" : "Offline"}
+        </span>
+      );
+    }
     return <span className={cn("data-label", className)}>offline</span>;
   }
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded border border-live/40 bg-live/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-live",
+        "inline-flex items-center gap-1 rounded border border-live/40 bg-live/10 px-1.5 py-0.5 text-[10px] font-semibold text-live",
+        !friendly && "font-mono font-medium",
         className,
       )}
     >
       <span className="pulse-live h-1.5 w-1.5 rounded-full bg-live" aria-hidden="true" />
-      live
+      {friendly ? "LIVE" : "live"}
     </span>
   );
 }
+
+const FRIENDLY_STATUS_VI: Record<string, string> = {
+  active: "Đang theo dõi",
+  paused: "Tạm dừng",
+  recording: "Đang ghi",
+  idle: "Đang chờ",
+  error: "Lỗi kết nối",
+  deleting: "Đang xoá",
+  stopping: "Đang dừng",
+  finalizing: "Đang lưu",
+  completed: "Hoàn tất",
+  finished: "Hoàn tất",
+  failed: "Thất bại",
+  pending: "Đang chờ",
+  claimed: "Đang chuẩn bị",
+};
+
+const FRIENDLY_STATUS_EN: Record<string, string> = {
+  active: "Active",
+  paused: "Paused",
+  recording: "Recording",
+  idle: "Idle",
+  error: "Connection error",
+  deleting: "Deleting",
+  stopping: "Stopping",
+  finalizing: "Saving",
+  completed: "Completed",
+  finished: "Completed",
+  failed: "Failed",
+  pending: "Pending",
+  claimed: "Preparing",
+};
 
 const STATUS_STYLES: Record<string, string> = {
   idle: "border-border bg-surface-2 text-muted-foreground",
@@ -91,16 +141,29 @@ const STATUS_STYLES: Record<string, string> = {
   deleting: "border-destructive/40 bg-destructive/10 text-destructive",
 };
 
-export function StatusPill({ status, className }: { status: string; className?: string }) {
+export function StatusPill({
+  status,
+  friendly = false,
+  className,
+}: {
+  status: string;
+  friendly?: boolean;
+  className?: string;
+}) {
+  const vi = useLang() !== "en";
+  const label = friendly
+    ? ((vi ? FRIENDLY_STATUS_VI : FRIENDLY_STATUS_EN)[status] ?? status)
+    : status;
   return (
     <span
       className={cn(
-        "inline-flex w-fit items-center rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium",
+        "inline-flex w-fit items-center rounded border px-1.5 py-0.5 text-[10px] font-medium",
+        !friendly && "font-mono",
         STATUS_STYLES[status] ?? "border-border bg-surface-2 text-muted-foreground",
         className,
       )}
     >
-      {status}
+      {label}
     </span>
   );
 }

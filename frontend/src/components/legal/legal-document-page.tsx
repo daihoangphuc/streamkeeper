@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { ArrowUp, Check, ChevronUp, Link2, List, Printer, type LucideIcon } from "lucide-react";
+import { ArrowUp, Check, ChevronUp, Link2, List, type LucideIcon } from "lucide-react";
 import { type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -28,10 +28,8 @@ export interface LegalSection {
 
 export interface LegalDocumentPageProps {
   docId: "privacy" | "terms";
-  eyebrow: string;
   title: string;
   lead: string;
-  version: string;
   highlights: readonly LegalHighlight[];
   sections: readonly LegalSection[];
   relatedTitle: string;
@@ -48,10 +46,8 @@ function formatIndex(index: number): string {
 
 export function LegalDocumentPage({
   docId,
-  eyebrow,
   title,
   lead,
-  version,
   highlights,
   sections,
   relatedTitle,
@@ -169,70 +165,45 @@ export function LegalDocumentPage({
       <div className="space-y-8 pb-20 lg:pb-0">
         {/* Document header band */}
         <section className="space-y-6 border-b border-border pb-7">
-          <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-            <div className="space-y-3">
-              {/* Quick sibling legal document switcher */}
-              <nav
-                aria-label={vi ? "Tài liệu pháp lý" : "Legal documents"}
-                className="inline-flex w-fit flex-wrap items-center gap-1 rounded-lg border border-border bg-surface p-1 print:hidden"
+          <div className="space-y-3">
+            {/* Quick sibling legal document switcher */}
+            <nav
+              aria-label={vi ? "Tài liệu pháp lý" : "Legal documents"}
+              className="inline-flex w-fit flex-wrap items-center gap-1 rounded-lg border border-border bg-surface p-1 print:hidden"
+            >
+              <Link
+                to="/privacy"
+                aria-current={docId === "privacy" ? "page" : undefined}
+                className={cn(
+                  "inline-flex min-h-8 items-center rounded-md px-3 py-1 text-xs font-semibold transition-colors",
+                  docId === "privacy"
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
               >
-                <Link
-                  to="/privacy"
-                  aria-current={docId === "privacy" ? "page" : undefined}
-                  className={cn(
-                    "inline-flex min-h-8 items-center rounded-md px-3 py-1 text-xs font-semibold transition-colors",
-                    docId === "privacy"
-                      ? "bg-primary text-primary-foreground"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {vi ? "Chính sách Bảo mật" : "Privacy Policy"}
-                </Link>
-                <Link
-                  to="/terms"
-                  aria-current={docId === "terms" ? "page" : undefined}
-                  className={cn(
-                    "inline-flex min-h-8 items-center rounded-md px-3 py-1 text-xs font-semibold transition-colors",
-                    docId === "terms"
-                      ? "bg-primary text-primary-foreground"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {vi ? "Điều khoản Dịch vụ" : "Terms of Service"}
-                </Link>
-              </nav>
+                {vi ? "Chính sách Bảo mật" : "Privacy Policy"}
+              </Link>
+              <Link
+                to="/terms"
+                aria-current={docId === "terms" ? "page" : undefined}
+                className={cn(
+                  "inline-flex min-h-8 items-center rounded-md px-3 py-1 text-xs font-semibold transition-colors",
+                  docId === "terms"
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {vi ? "Điều khoản Dịch vụ" : "Terms of Service"}
+              </Link>
+            </nav>
 
-              <div className="space-y-2">
-                <p className="text-xs font-medium text-primary">{eyebrow}</p>
-                <h1 className="text-balance text-2xl font-bold tracking-tight text-foreground sm:text-3xl lg:text-4xl">
-                  {title}
-                </h1>
-                <p className="max-w-[64ch] text-sm leading-relaxed text-muted-foreground sm:text-base">
-                  {lead}
-                </p>
-              </div>
-            </div>
-
-            {/* Compact metadata readout */}
-            <div className="grid shrink-0 grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border text-xs sm:grid-cols-3">
-              <div className="col-span-2 bg-surface px-3.5 py-2.5 sm:col-span-1">
-                <div className="data-label">{vi ? "Áp dụng cho" : "Applies to"}</div>
-                <div translate="no" className="mt-0.5 font-mono font-semibold text-foreground">
-                  streamkeeper.phucndh.tech
-                </div>
-              </div>
-              <div className="bg-surface px-3.5 py-2.5">
-                <div className="data-label">{vi ? "Phiên bản" : "Version"}</div>
-                <div className="mt-0.5 font-mono font-medium tabular-nums text-foreground">
-                  {version}
-                </div>
-              </div>
-              <div className="bg-surface px-3.5 py-2.5">
-                <div className="data-label">{vi ? "Cấu trúc" : "Structure"}</div>
-                <div className="mt-0.5 font-mono font-medium tabular-nums text-foreground">
-                  {vi ? `${sections.length} mục` : `${sections.length} sections`}
-                </div>
-              </div>
+            <div className="space-y-2">
+              <h1 className="text-balance text-2xl font-bold tracking-tight text-foreground sm:text-3xl lg:text-4xl">
+                {title}
+              </h1>
+              <p className="max-w-[64ch] text-sm leading-relaxed text-muted-foreground sm:text-base">
+                {lead}
+              </p>
             </div>
           </div>
 
@@ -261,11 +232,8 @@ export function LegalDocumentPage({
           aria-label={vi ? "Mục lục nhanh" : "Quick outline"}
           className="panel p-4 lg:hidden print:hidden"
         >
-          <div className="flex items-center justify-between gap-2">
+          <div>
             <span className="data-label">{vi ? "Mục lục nhanh" : "Quick outline"}</span>
-            <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-              {vi ? `${sections.length} mục` : `${sections.length} sections`}
-            </span>
           </div>
 
           <nav
@@ -384,23 +352,12 @@ export function LegalDocumentPage({
                   <span>{vi ? "Về đầu trang" : "Back to top"}</span>
                 </button>
 
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => window.print()}
-                    aria-label={vi ? "In tài liệu" : "Print document"}
-                    title={vi ? "In tài liệu" : "Print document"}
-                    className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                  >
-                    <Printer className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                  <Link
-                    to={siblingTo}
-                    className="inline-flex min-h-8 items-center rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                  >
-                    {siblingShortLabel}
-                  </Link>
-                </div>
+                <Link
+                  to={siblingTo}
+                  className="inline-flex min-h-8 items-center rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                  {siblingShortLabel}
+                </Link>
               </div>
             </div>
           </aside>

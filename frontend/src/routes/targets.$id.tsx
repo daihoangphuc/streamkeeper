@@ -134,13 +134,17 @@ function TargetDetailPage() {
   if (targetState.initialLoading) {
     return (
       <>
-        <Topbar title={tr("page.target.title")} subtitle={tr("page.target.loading")} />
+        <Topbar
+          title={isAdmin ? tr("page.target.title") : vi ? "Kênh theo dõi" : "Channel"}
+          subtitle={tr("page.target.loading")}
+        />
         <div className="page-container">
           <Link
             to="/targets"
             className="touch-44 inline-flex min-h-[44px] items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground sm:min-h-7"
           >
-            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> {tr("page.target.all")}
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />{" "}
+            {isAdmin ? tr("page.target.all") : vi ? "Tất cả kênh theo dõi" : "All channels"}
           </Link>
           <div className="panel sk-shimmer h-32 bg-surface-2/40" />
           <div className="panel sk-shimmer h-64 bg-surface-2/40" />
@@ -152,13 +156,17 @@ function TargetDetailPage() {
   if (targetState.error || !target) {
     return (
       <>
-        <Topbar title={tr("page.target.title")} subtitle={tr("target.infoSubtitle")} />
+        <Topbar
+          title={isAdmin ? tr("page.target.title") : vi ? "Kênh theo dõi" : "Channel"}
+          subtitle={tr("target.infoSubtitle")}
+        />
         <div className="page-container">
           <Link
             to="/targets"
             className="touch-44 inline-flex min-h-[44px] items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground sm:min-h-7"
           >
-            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> {tr("page.target.all")}
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />{" "}
+            {isAdmin ? tr("page.target.all") : vi ? "Tất cả kênh theo dõi" : "All channels"}
           </Link>
           <div className="panel">
             <LoadError error={targetState.error} onRetry={targetState.refetch} />
@@ -173,9 +181,17 @@ function TargetDetailPage() {
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
-        title={tr("page.target.deleteTitle").replace("{username}", target.username)}
+        title={
+          isAdmin
+            ? tr("page.target.deleteTitle").replace("{username}", target.username)
+            : vi
+              ? `Xoá kênh @${target.username}?`
+              : `Remove @${target.username}?`
+        }
         description={tr("page.target.deleteDescription")}
-        confirmLabel={tr("page.target.deleteConfirm")}
+        confirmLabel={
+          isAdmin ? tr("page.target.deleteConfirm") : vi ? "Xoá kênh" : "Remove channel"
+        }
         destructive
         loading={busy === "delete"}
         onConfirm={() => void run("delete")}
@@ -196,9 +212,7 @@ function TargetDetailPage() {
       />
       <Topbar
         title={isAdmin ? `@${target.username}` : target.display_name || `@${target.username}`}
-        subtitle={
-          isAdmin ? `${target.platform} · ${target.id}` : `@${target.username} · ${target.platform}`
-        }
+        subtitle={isAdmin ? `${target.platform} · ${target.id}` : `@${target.username}`}
         actions={
           // Trên mobile chỉ hiện icon (có aria-label/title), từ sm hiện cả nhãn —
           // giữ topbar gọn, tránh phải xuống dòng nhiều lần.
@@ -269,7 +283,8 @@ function TargetDetailPage() {
           to="/targets"
           className="touch-44 inline-flex min-h-[44px] items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground sm:min-h-7"
         >
-          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> {tr("page.target.all")}
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />{" "}
+          {isAdmin ? tr("page.target.all") : vi ? "Tất cả kênh theo dõi" : "All channels"}
         </Link>
 
         {actionError ? <InlineError error={actionError} /> : null}
@@ -295,8 +310,8 @@ function TargetDetailPage() {
                   {isAdmin ? `@${target.username}` : target.display_name || `@${target.username}`}
                 </span>
                 <PlatformDot platform={target.platform} />
-                <LiveBadge live={liveOverride} />
-                <StatusPill status={target.status} />
+                <LiveBadge live={liveOverride} friendly={!isAdmin} />
+                <StatusPill status={target.status} friendly={!isAdmin} />
               </div>
               {isAdmin ? (
                 <div className="mt-1 font-mono text-[11px] text-muted-foreground">
@@ -342,8 +357,8 @@ function TargetDetailPage() {
                 value={
                   target.quality_pref === "source"
                     ? vi
-                      ? "Bản gốc (Source)"
-                      : "Original (Source)"
+                      ? "Bản gốc"
+                      : "Original"
                     : target.quality_pref.toUpperCase()
                 }
               />

@@ -200,17 +200,19 @@ function RecordingDetail() {
     document.body.appendChild(a);
     a.click();
     a.remove();
-    toast.success("File MP4 đã sẵn sàng", { description: "Trình duyệt đang tải file về." });
+    toast.success(vi ? "File MP4 đã sẵn sàng" : "MP4 file is ready", {
+      description: vi ? "Trình duyệt đang tải file về." : "Your browser download has started.",
+    });
   }
 
   function showExportUpgradeToast() {
     toast.info(
-      lang === "vi"
-        ? "Tính năng Xuất MP4 dành cho gói Pro (10 targets + Xuất MP4)."
+      vi
+        ? "Tính năng Xuất MP4 dành cho gói Pro trở lên (10 kênh + Tải MP4 không giới hạn)."
         : "MP4 export requires a Pro plan or higher.",
       {
         action: {
-          label: lang === "vi" ? "Xem bảng giá" : "View pricing",
+          label: vi ? "Xem bảng giá" : "View pricing",
           onClick: () => {
             void navigate({ to: "/pricing" });
           },
@@ -278,18 +280,42 @@ function RecordingDetail() {
     try {
       await recordingsRepository.cancelExportJob(jid);
       setExportJob((prev) => (prev ? { ...prev, state: "failed", error: "cancelled" } : null));
-      toast.info("Đã huỷ job export", { description: "Job queued đã được gỡ khỏi hàng đợi." });
+      toast.info(
+        isAdmin ? "Đã huỷ job export" : vi ? "Đã huỷ yêu cầu xuất video" : "Export cancelled",
+        isAdmin ? { description: "Job queued đã được gỡ khỏi hàng đợi." } : undefined,
+      );
     } catch (err) {
       const status = (err as { status?: number })?.status;
       const info = describeApiError(err);
-      toast.error(status === 409 ? "Job đang remux, không huỷ được" : info.title, {
-        description:
-          status === 409 ? "ffmpeg -c copy chỉ mất vài giây nữa, vui lòng đợi thêm." : info.message,
-      });
+      toast.error(
+        isAdmin
+          ? status === 409
+            ? "Job đang remux, không huỷ được"
+            : info.title
+          : status === 409
+            ? vi
+              ? "Video đang được hoàn tất, không thể huỷ"
+              : "Video is finalizing and cannot be cancelled"
+            : info.title,
+        {
+          description: isAdmin
+            ? status === 409
+              ? "ffmpeg -c copy chỉ mất vài giây nữa, vui lòng đợi thêm."
+              : info.message
+            : status === 409
+              ? vi
+                ? "Quá trình tạo file MP4 chỉ mất vài giây nữa."
+                : "Your MP4 file will be ready in a few seconds."
+              : info.message,
+        },
+      );
     }
   }
 
   const jobId = exportJob?.job_id ?? null;
+  const exportCtxRef = useRef({ vi, isAdmin, finishExport });
+  exportCtxRef.current = { vi, isAdmin, finishExport };
+
   useEffect(() => {
     if (!jobId) return;
     if (exportJob?.state === "done" || exportJob?.state === "failed") return;
@@ -299,11 +325,14 @@ function RecordingDetail() {
     const MAX_POLL_MS = 5 * 60 * 1000;
     const timer = window.setInterval(() => {
       if (document.visibilityState === "hidden") return;
+      const { vi: isVi, finishExport: completeExport } = exportCtxRef.current;
       if (Date.now() - startedAt > MAX_POLL_MS) {
         window.clearInterval(timer);
         if (!cancelled) {
-          toast.error("Export quá lâu", {
-            description: "Job vẫn chưa xong sau 5 phút, vui lòng thử lại.",
+          toast.error(isVi ? "Xuất video quá lâu" : "Export timed out", {
+            description: isVi
+              ? "Quá trình tạo MP4 mất nhiều thời gian hơn dự kiến, vui lòng thử lại."
+              : "Export took longer than expected. Please try again.",
           });
         }
         return;
@@ -312,19 +341,25 @@ function RecordingDetail() {
         try {
           const next = await recordingsRepository.getExportJob(jobId);
           if (cancelled) return;
+          const ctx = exportCtxRef.current;
           failCount = 0;
           setExportJob(next);
           if (next.state === "done") {
             window.clearInterval(timer);
-            finishExport(next);
+            completeExport(next);
           } else if (next.state === "failed") {
             window.clearInterval(timer);
-            toast.error("Export thất bại", {
-              description: next.error ?? "ffmpeg không tạo được file MP4.",
+            toast.error(ctx.vi ? "Xuất MP4 thất bại" : "Export failed", {
+              description: ctx.isAdmin
+                ? (next.error ?? "ffmpeg không tạo được file MP4.")
+                : ctx.vi
+                  ? "Không thể tạo file MP4 lúc này. Vui lòng thử lại."
+                  : "Could not create the MP4 file right now. Please try again.",
             });
           }
         } catch (err: unknown) {
           if (cancelled) return;
+          const ctx = exportCtxRef.current;
           failCount++;
           const status = (err as { status?: number })?.status;
           if (status === 404 || failCount > 8) {
@@ -334,9 +369,18 @@ function RecordingDetail() {
                 ? { ...prev, state: "failed", error: "Job không tồn tại hoặc đã hết hạn." }
                 : null,
             );
-            toast.error("Không thể theo dõi tiến trình xuất file", {
-              description: "Job export không tồn tại hoặc đã hết hạn trên máy chủ.",
-            });
+            toast.error(
+              ctx.vi
+                ? "Không thể theo dõi tiến trình xuất file"
+                : "Unable to track export progress",
+              {
+                description: ctx.isAdmin
+                  ? "Job export không tồn tại hoặc đã hết hạn trên máy chủ."
+                  : ctx.vi
+                    ? "Yêu cầu đã hết hạn, vui lòng nhấn Xuất MP4 lại."
+                    : "The export session expired. Please try again.",
+              },
+            );
           }
         }
       })();
@@ -375,7 +419,7 @@ function RecordingDetail() {
                       aria-hidden="true"
                       className="sk-spinner inline-block h-4 w-4 rounded-full border-2 border-muted-foreground/30 border-t-primary"
                     />
-                    <span>Đang chuẩn bị trình phát…</span>
+                    <span>{vi ? "Đang chuẩn bị trình phát…" : "Preparing player…"}</span>
                   </div>
                 </div>
               </div>
@@ -414,7 +458,10 @@ function RecordingDetail() {
   if (recordingQuery.error || !recording) {
     return (
       <>
-        <Topbar title={tr("page.recording.title")} subtitle="Thông tin bản ghi" />
+        <Topbar
+          title={tr("page.recording.title")}
+          subtitle={vi ? "Thông tin bản ghi" : "Recording details"}
+        />
         <div className="page-container">
           <div className="panel">
             <LoadError error={recordingQuery.error} onRetry={() => void recordingQuery.refetch()} />
@@ -558,6 +605,7 @@ function RecordingDetail() {
           <ExportJobPanel
             job={exportJob}
             durationMs={exportDurationMs}
+            isAdmin={isAdmin}
             onCancel={cancelExport}
             onDownloadAgain={() => {
               downloadedJobRef.current = null;
@@ -591,8 +639,14 @@ function RecordingDetail() {
               />
             </div>
             <div className="mt-1 font-mono text-[11px] tabular-nums text-muted-foreground">
-              {recording.delete_progress_done}/{recording.delete_progress_total}
-              {recording.delete_error ? ` · ${recording.delete_error}` : ""}
+              {isAdmin ? (
+                <>
+                  {recording.delete_progress_done}/{recording.delete_progress_total}
+                  {recording.delete_error ? ` · ${recording.delete_error}` : ""}
+                </>
+              ) : (
+                <>{Math.round(deleteProgressPercent(recording))}%</>
+              )}
             </div>
           </div>
         ) : null}
@@ -613,6 +667,7 @@ function RecordingDetail() {
               storyboardUrl={segmented ? recordingsRepository.urls.storyboard(recording.id) : null}
               title={displayTitle}
               artist={target ? target.display_name || `@${target.username}` : undefined}
+              isAdmin={isAdmin}
               onDurationResolved={(dur) => {
                 if (Number.isFinite(dur) && dur > 0) {
                   setResolvedDurationById({ id, value: Math.round(dur) });
@@ -656,8 +711,8 @@ function RecordingDetail() {
                       {target.display_name || `@${target.username}`}
                     </div>
                     <div className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <PlatformDot platform={target.platform} />@{target.username} ·{" "}
-                      {target.platform}
+                      <PlatformDot platform={target.platform} />
+                      <span>@{target.username}</span>
                     </div>
                   </div>
                 </Link>

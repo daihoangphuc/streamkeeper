@@ -143,24 +143,40 @@ function TargetsPage() {
 
   const atQuotaLimit = maxTargets > 0 && targets.length >= maxTargets;
   const liveCount = targets.filter((t) => t.is_live).length;
+  const showFilters = isAdmin || targets.length > 2 || Boolean(query) || statusFilter !== "all";
+  const showPageSize = isAdmin || filtered.length > 10;
+  const planDisplayName =
+    planTier === "pro" ? "Pro" : planTier === "unlimited" ? "Unlimited" : "Free";
   const subtitle = targetsState.initialLoading
-    ? vi
-      ? "Đang tải targets…"
-      : "Loading targets…"
-    : targetsState.error
+    ? isAdmin
       ? vi
-        ? "Không tải được danh sách targets"
-        : "Could not load targets"
-      : tr("targets.subtitlePage")
-          .replace("{total}", String(targets.length))
-          .replace("{live}", String(liveCount))
-          .replace("{p}", String(safePage + 1))
-          .replace("{pages}", String(pageCount));
+        ? "Đang tải targets…"
+        : "Loading targets…"
+      : vi
+        ? "Đang tải danh sách kênh…"
+        : "Loading channels…"
+    : targetsState.error
+      ? isAdmin
+        ? vi
+          ? "Không tải được danh sách targets"
+          : "Could not load targets"
+        : vi
+          ? "Không tải được danh sách kênh"
+          : "Could not load channels"
+      : isAdmin
+        ? tr("targets.subtitlePage")
+            .replace("{total}", String(targets.length))
+            .replace("{live}", String(liveCount))
+            .replace("{p}", String(safePage + 1))
+            .replace("{pages}", String(pageCount))
+        : vi
+          ? `${targets.length} kênh${liveCount > 0 ? ` · ${liveCount} đang live` : ""}`
+          : `${targets.length} channels${liveCount > 0 ? ` · ${liveCount} live` : ""}`;
 
   return (
     <>
       <Topbar
-        title={tr("page.targets.title")}
+        title={isAdmin ? tr("page.targets.title") : vi ? "Kênh theo dõi" : "Channels"}
         subtitle={subtitle}
         actions={
           <div className="flex items-center gap-2">
@@ -177,13 +193,15 @@ function TargetsPage() {
               />{" "}
               {tr("common.refresh")}
             </Button>
-            <BulkAddTargetDialog
-              platforms={platformsState.data ?? []}
-              onCreated={refreshTargetsAndQuota}
-              planTier={planTier}
-              maxTargets={maxTargets}
-              targetsCount={targets.length}
-            />
+            {isAdmin || maxTargets === 0 || maxTargets > 2 ? (
+              <BulkAddTargetDialog
+                platforms={platformsState.data ?? []}
+                onCreated={refreshTargetsAndQuota}
+                planTier={planTier}
+                maxTargets={maxTargets}
+                targetsCount={targets.length}
+              />
+            ) : null}
             <AddTargetDialog
               platforms={platformsState.data ?? []}
               onCreated={refreshTargetsAndQuota}
@@ -197,85 +215,101 @@ function TargetsPage() {
 
       <div className="page-container">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="relative w-full sm:min-w-[200px] sm:max-w-sm sm:flex-1">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <Input
-              type="search"
-              name="q"
-              autoComplete="off"
-              spellCheck={false}
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setPage(0);
-              }}
-              placeholder={tr("page.targets.filterPlaceholder")}
-              aria-label={tr("page.targets.filterPlaceholder")}
-              className="bg-surface pl-9 font-mono"
-            />
-          </div>
-          <div className="flex w-full items-center gap-2 sm:w-auto">
-            <Select
-              value={statusFilter}
-              onValueChange={(v) => {
-                setStatusFilter(v);
-                setPage(0);
-              }}
-            >
-              <SelectTrigger
-                aria-label={tr("page.targets.statusFilter")}
-                className="h-10 w-full bg-surface sm:h-9 sm:min-w-[150px]"
+          {showFilters ? (
+            <>
+              <div className="relative w-full sm:min-w-[200px] sm:max-w-sm sm:flex-1">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <Input
+                  type="search"
+                  name="q"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={query}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    setPage(0);
+                  }}
+                  placeholder={tr("page.targets.filterPlaceholder")}
+                  aria-label={tr("page.targets.filterPlaceholder")}
+                  className="bg-surface pl-9 font-mono"
+                />
+              </div>
+              <div className="flex w-full items-center gap-2 sm:w-auto">
+                <Select
+                  value={statusFilter}
+                  onValueChange={(v) => {
+                    setStatusFilter(v);
+                    setPage(0);
+                  }}
+                >
+                  <SelectTrigger
+                    aria-label={tr("page.targets.statusFilter")}
+                    className="h-10 w-full bg-surface sm:h-9 sm:min-w-[150px]"
+                  >
+                    <SelectValue placeholder={tr("page.targets.statusFilter")} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">{tr("page.targets.filterAll")}</SelectItem>
+                    <SelectItem value="active">{tr("page.targets.filterActive")}</SelectItem>
+                    <SelectItem value="paused">{tr("page.targets.filterPaused")}</SelectItem>
+                    <SelectItem value="live">{tr("page.targets.filterLive")}</SelectItem>
+                    <SelectItem value="offline">{tr("page.targets.filterOffline")}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </>
+          ) : null}
+          {showPageSize ? (
+            <div className="flex items-center gap-2">
+              <span className="data-label">{tr("page.targets.page")}</span>
+              <Select
+                value={String(pageSize)}
+                onValueChange={(v) => {
+                  setPageSize(Number(v));
+                  setPage(0);
+                }}
               >
-                <SelectValue placeholder={tr("page.targets.statusFilter")} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">{tr("page.targets.filterAll")}</SelectItem>
-                <SelectItem value="active">{tr("page.targets.filterActive")}</SelectItem>
-                <SelectItem value="paused">{tr("page.targets.filterPaused")}</SelectItem>
-                <SelectItem value="live">{tr("page.targets.filterLive")}</SelectItem>
-                <SelectItem value="offline">{tr("page.targets.filterOffline")}</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="data-label">{tr("page.targets.page")}</span>
-            <Select
-              value={String(pageSize)}
-              onValueChange={(v) => {
-                setPageSize(Number(v));
-                setPage(0);
-              }}
-            >
-              <SelectTrigger
-                aria-label={tr("page.targets.page")}
-                className="h-9 w-[88px] bg-surface"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {PAGE_SIZES.map((n) => (
-                  <SelectItem key={n} value={String(n)}>
-                    {n}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+                <SelectTrigger
+                  aria-label={tr("page.targets.page")}
+                  className="h-9 w-[88px] bg-surface"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {PAGE_SIZES.map((n) => (
+                    <SelectItem key={n} value={String(n)}>
+                      {n}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          ) : null}
           <div
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 font-mono text-xs sm:ml-auto ${
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs sm:ml-auto ${
+              isAdmin ? "font-mono " : ""
+            }${
               atQuotaLimit
                 ? "border-warn/40 bg-warn/10 text-warn"
                 : "border-border bg-surface-2/60 text-muted-foreground"
             }`}
           >
-            <span className="font-semibold uppercase text-foreground">{planTier}</span>
+            <span
+              className={
+                isAdmin
+                  ? "font-semibold uppercase text-foreground"
+                  : "font-semibold text-foreground"
+              }
+            >
+              {isAdmin ? planTier : planDisplayName}
+            </span>
             <span>·</span>
             <span className="tabular-nums">
               {targets.length} / {maxTargets === 0 ? "∞" : maxTargets}{" "}
-              {lang === "vi" ? "targets" : "targets"}
+              {isAdmin ? "targets" : vi ? "kênh" : "channels"}
             </span>
           </div>
         </div>
@@ -330,7 +364,10 @@ function TargetsPage() {
         </section>
 
         {/* Phan trang client-side: dong bo cach hien thi voi trang /recordings. */}
-        {!targetsState.initialLoading && !targetsState.error && filtered.length > 0 ? (
+        {!targetsState.initialLoading &&
+        !targetsState.error &&
+        filtered.length > 0 &&
+        (isAdmin || pageCount > 1) ? (
           <div className="flex items-center justify-between">
             <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
               {tr("page.targets.pageLabel")
@@ -435,9 +472,17 @@ function TargetRow({
         <ConfirmDialog
           open={confirmOpen}
           onOpenChange={setConfirmOpen}
-          title={tr("page.target.deleteTitle").replace("{username}", target.username)}
+          title={
+            isAdmin
+              ? tr("page.target.deleteTitle").replace("{username}", target.username)
+              : vi
+                ? `Xoá kênh @${target.username}?`
+                : `Remove @${target.username}?`
+          }
           description={tr("page.target.deleteDescription")}
-          confirmLabel={tr("page.target.deleteConfirm")}
+          confirmLabel={
+            isAdmin ? tr("page.target.deleteConfirm") : vi ? "Xoá kênh" : "Remove channel"
+          }
           destructive
           loading={busy === "delete"}
           onConfirm={() => void remove()}
@@ -471,7 +516,7 @@ function TargetRow({
             </Link>
             <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
               <PlatformDot platform={target.platform} />
-              <LiveBadge live={live} />
+              <LiveBadge live={live} friendly={!isAdmin} />
             </div>
             {error ? (
               <div role="alert" className="mt-1 text-[11px] text-destructive">
@@ -483,7 +528,7 @@ function TargetRow({
 
         <div className={CELL}>
           <span className={LABEL}>{isAdmin ? "status" : vi ? "Trạng thái" : "Status"}</span>
-          <StatusPill status={target.status} />
+          <StatusPill status={target.status} friendly={!isAdmin} />
         </div>
         {isAdmin ? (
           <>
@@ -545,9 +590,13 @@ function TargetRow({
                   ? "Tiếp tục theo dõi"
                   : "Resume"
                 : isError
-                  ? vi
-                    ? "Thử lại target (xoá lỗi)"
-                    : "Retry target"
+                  ? isAdmin
+                    ? vi
+                      ? "Thử lại target (xoá lỗi)"
+                      : "Retry target"
+                    : vi
+                      ? "Thử lại theo dõi"
+                      : "Retry monitoring"
                   : vi
                     ? "Tạm dừng"
                     : "Pause"

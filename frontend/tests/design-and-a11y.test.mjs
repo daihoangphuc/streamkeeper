@@ -205,4 +205,32 @@ assert.match(
   "use-hls-player.ts must only log console.error('[HLS Error]') on fatal HLS errors",
 );
 
+assert.doesNotMatch(
+  legalDocSrc,
+  /Áp dụng cho|Applies to/,
+  "LegalDocumentPage must not show redundant domain/version metadata strip",
+);
+
+const overlaysSrc = fs.readFileSync(
+  path.resolve(srcDir, "components/player/player-overlays.tsx"),
+  "utf8",
+);
+assert.match(
+  overlaysSrc,
+  /\{isAdmin\s*\?[\s\S]*GET \/api\/v1\/recordings\/\{recordingId\}\/playback/,
+  "PlayerOverlays must hide raw playback API endpoint path from non-admin users",
+);
+assert.match(
+  overlaysSrc,
+  /\{isAdmin\s*\?[\s\S]*TTFF/,
+  "PlayerFooterBar must guard TTFF and buffer telemetry behind isAdmin",
+);
+
+const discoverySrc = fs.readFileSync(path.resolve(srcDir, "routes/discovery.tsx"), "utf8");
+assert.match(
+  discoverySrc,
+  /isAdmin\s*\?[\s\S]*p\.room_id/,
+  "DiscoveryPage must guard internal room_id metadata behind isAdmin",
+);
+
 console.log("design system, a11y & modularity regressions: OK");

@@ -56,9 +56,7 @@ function formatCallbackError(raw: string | null, vi: boolean): string | null {
       ? "Phiên xác thực đã hết hạn. Vui lòng thử lại."
       : "The login session expired. Please try again.";
   }
-  return vi
-    ? `Đăng nhập không thành công (${raw}). Vui lòng thử lại.`
-    : `Sign-in failed (${raw}). Please try again.`;
+  return vi ? "Đăng nhập không thành công. Vui lòng thử lại." : "Sign-in failed. Please try again.";
 }
 
 function Login() {
@@ -194,116 +192,110 @@ function Login() {
           ) : null}
 
           {showGoogleButton ? (
-            <>
-              <Button
-                type="button"
-                size="lg"
-                onClick={() => startBffGoogleLogin(redirect)}
-                className="flex w-full items-center justify-center gap-2.5 py-3 text-sm font-medium transition-colors"
-              >
-                <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    fill="currentColor"
-                    d="M21.35 11.1h-9.18v2.92h5.27c-.23 1.48-1.69 4.35-5.27 4.35-3.17 0-5.76-2.63-5.76-5.87s2.59-5.87 5.76-5.87c1.81 0 3.02.77 3.71 1.43l2.53-2.44C16.79 4.1 14.69 3.2 12.17 3.2 7.12 3.2 3.04 7.28 3.04 12.5s4.08 9.3 9.13 9.3c5.27 0 8.77-3.7 8.77-8.92 0-.6-.06-1.06-.15-1.78z"
-                  />
-                </svg>
-                {vi ? "Tiếp tục với Google" : "Continue with Google"}
-              </Button>
-              <div className="flex items-center justify-center gap-2 data-label">
-                <span className="h-px flex-1 bg-border/60" />
-                {vi ? "hoặc" : "or"}
-                <span className="h-px flex-1 bg-border/60" />
-              </div>
-            </>
+            <Button
+              type="button"
+              size="lg"
+              onClick={() => startBffGoogleLogin(redirect)}
+              className="flex w-full items-center justify-center gap-2.5 py-3 text-sm font-medium transition-colors"
+            >
+              <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="currentColor"
+                  d="M21.35 11.1h-9.18v2.92h5.27c-.23 1.48-1.69 4.35-5.27 4.35-3.17 0-5.76-2.63-5.76-5.87s2.59-5.87 5.76-5.87c1.81 0 3.02.77 3.71 1.43l2.53-2.44C16.79 4.1 14.69 3.2 12.17 3.2 7.12 3.2 3.04 7.28 3.04 12.5s4.08 9.3 9.13 9.3c5.27 0 8.77-3.7 8.77-8.92 0-.6-.06-1.06-.15-1.78z"
+                />
+              </svg>
+              {vi ? "Tiếp tục với Google" : "Continue with Google"}
+            </Button>
           ) : null}
 
-          <form onSubmit={(event) => void submitApiKey(event)} className="space-y-3">
-            <div
-              className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
-                !showGoogleButton || showApiKeyForm
-                  ? "grid-rows-[1fr] opacity-100"
-                  : "pointer-events-none grid-rows-[0fr] opacity-0"
-              }`}
-              aria-hidden={showGoogleButton && !showApiKeyForm}
-            >
-              <div className="overflow-hidden">
-                <div className="space-y-2 pb-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <label htmlFor="api-key" className="block text-xs font-medium">
-                      {tr("page.login.apiKey")}
-                    </label>
-                    {showGoogleButton ? (
-                      <button
-                        type="button"
-                        tabIndex={showApiKeyForm ? 0 : -1}
-                        onClick={() => {
-                          setShowApiKeyForm(false);
-                          setError("");
-                        }}
-                        className="touch-expand rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        {vi ? "Ẩn" : "Hide"}
-                      </button>
+          {!showGoogleButton || !isRegister ? (
+            <form onSubmit={(event) => void submitApiKey(event)} className="space-y-3">
+              <div
+                className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                  !showGoogleButton || showApiKeyForm
+                    ? "grid-rows-[1fr] opacity-100"
+                    : "pointer-events-none grid-rows-[0fr] opacity-0"
+                }`}
+                aria-hidden={showGoogleButton && !showApiKeyForm}
+              >
+                <div className="overflow-hidden">
+                  <div className="space-y-2 pb-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="api-key" className="block text-xs font-medium">
+                        {tr("page.login.apiKey")}
+                      </label>
+                      {showGoogleButton ? (
+                        <button
+                          type="button"
+                          tabIndex={showApiKeyForm ? 0 : -1}
+                          onClick={() => {
+                            setShowApiKeyForm(false);
+                            setError("");
+                          }}
+                          className="touch-expand rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          {vi ? "Ẩn" : "Hide"}
+                        </button>
+                      ) : null}
+                    </div>
+                    <input
+                      ref={apiKeyInputRef}
+                      id="api-key"
+                      name="apiKey"
+                      type="password"
+                      tabIndex={!showGoogleButton || showApiKeyForm ? 0 : -1}
+                      autoComplete="current-password"
+                      spellCheck={false}
+                      aria-invalid={Boolean(error) || undefined}
+                      aria-describedby={error ? "api-key-error" : undefined}
+                      value={apiKey}
+                      onChange={(event) => {
+                        setApiKey(event.target.value);
+                        if (error) setError("");
+                      }}
+                      placeholder={tr("page.login.placeholder")}
+                      className="w-full rounded-md border border-input bg-background px-3 py-2.5 font-mono text-sm transition-colors placeholder:text-muted-foreground/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    />
+                    {error ? (
+                      <p id="api-key-error" role="alert" className="text-xs text-destructive">
+                        {error}
+                      </p>
                     ) : null}
                   </div>
-                  <input
-                    ref={apiKeyInputRef}
-                    id="api-key"
-                    name="apiKey"
-                    type="password"
-                    tabIndex={!showGoogleButton || showApiKeyForm ? 0 : -1}
-                    autoComplete="current-password"
-                    spellCheck={false}
-                    aria-invalid={Boolean(error) || undefined}
-                    aria-describedby={error ? "api-key-error" : undefined}
-                    value={apiKey}
-                    onChange={(event) => {
-                      setApiKey(event.target.value);
-                      if (error) setError("");
-                    }}
-                    placeholder={tr("page.login.placeholder")}
-                    className="w-full rounded-md border border-input bg-background px-3 py-2.5 font-mono text-sm transition-colors placeholder:text-muted-foreground/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  />
-                  {error ? (
-                    <p id="api-key-error" role="alert" className="text-xs text-destructive">
-                      {error}
-                    </p>
-                  ) : null}
                 </div>
               </div>
-            </div>
 
-            {showGoogleButton && !showApiKeyForm ? (
-              <Button
-                type="button"
-                size="lg"
-                variant="outline"
-                onClick={() => {
-                  setShowApiKeyForm(true);
-                  window.setTimeout(() => apiKeyInputRef.current?.focus(), 160);
-                }}
-                className="flex w-full items-center justify-center gap-2.5 py-3 text-sm font-medium transition-colors"
-              >
-                <KeyRound className="h-4 w-4" aria-hidden="true" />
-                {tr("page.login.submit")}
-              </Button>
-            ) : (
-              <Button
-                type="submit"
-                size="lg"
-                variant={showGoogleButton ? "outline" : "default"}
-                disabled={submitting}
-                className="flex w-full items-center justify-center gap-2.5 py-3 text-sm font-medium transition-colors"
-              >
-                {submitting ? (
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                ) : (
-                  <KeyRound className="h-4 w-4" aria-hidden="true" />
-                )}
-                {tr("page.login.submit")}
-              </Button>
-            )}
-          </form>
+              {showGoogleButton && !showApiKeyForm ? (
+                <div className="flex justify-center pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowApiKeyForm(true);
+                      window.setTimeout(() => apiKeyInputRef.current?.focus(), 160);
+                    }}
+                    className="touch-expand rounded px-2 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {vi ? "Đăng nhập bằng API Key (Quản trị)" : "Sign in with API Key (Admin)"}
+                  </button>
+                </div>
+              ) : (
+                <Button
+                  type="submit"
+                  size="lg"
+                  variant={showGoogleButton ? "outline" : "default"}
+                  disabled={submitting}
+                  className="flex w-full items-center justify-center gap-2.5 py-3 text-sm font-medium transition-colors"
+                >
+                  {submitting ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <KeyRound className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  {tr("page.login.submit")}
+                </Button>
+              )}
+            </form>
+          ) : null}
 
           {showAuth0Button ? (
             <>
