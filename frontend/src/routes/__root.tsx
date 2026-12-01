@@ -10,7 +10,11 @@ import {
 import { Suspense, lazy, useEffect, useState } from "react";
 
 import { AppSidebar, MobileNavDrawer } from "@/components/app-shell";
-import { RouteProgressBar, WorkspaceBootSkeleton } from "@/components/page-skeleton";
+import {
+  RoutePageSkeleton,
+  RouteProgressBar,
+  WorkspaceBootSkeleton,
+} from "@/components/page-skeleton";
 import { PublicPageShell } from "@/components/public-page-shell";
 import { Button } from "@/components/ui/button";
 import { useDocumentTitle } from "@/hooks/use-document-title";
@@ -74,19 +78,37 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
   );
 }
 
+function normalizePathname(raw: string): string {
+  return raw.replace(/\/+$/, "") || "/";
+}
+
+function isPublicPath(pathname: string): boolean {
+  return (
+    pathname === "/" ||
+    pathname === "/login" ||
+    pathname === "/pricing" ||
+    pathname === "/privacy" ||
+    pathname === "/terms"
+  );
+}
+
 /**
  * Cổng đăng nhập + khung layout.
  *
  * - Chưa có API key -> đẩy sang /login (kèm ?redirect= để quay lại đúng trang),
  *   thay vì ném người dùng vào /settings như bản cũ.
  * - /login render trần, không có sidebar.
- * - Khung app: `h-screen overflow-hidden` để SIDEBAR ĐỨNG YÊN, chỉ <main> cuộn.
+ * - Giữ nguyên PublicPageShell qua cả route công khai lẫn workspace user thường
+ *   dựa theo `resolvedLocation` để tránh tháo shell khi chunk lazy route đang tải.
  */
 function RootContent() {
   const tr = useT();
   useDocumentTitle();
   const navigate = useNavigate();
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const pathname = useRouterState({ select: (s) => normalizePathname(s.location.pathname) });
+  const resolvedPathname = useRouterState({
+    select: (s) => normalizePathname(s.resolvedLocation?.pathname ?? s.location.pathname),
+  });
   const bff = useBffSession();
   const auth0 = useAuth0();
   const auth0Configured = auth0.isConfigured && bff.checked && !bff.enabled;
@@ -95,12 +117,8 @@ function RootContent() {
   const { getAccessTokenSilently, getIdTokenClaims, user: auth0User } = auth0;
 
   const [tokenHydrated, setTokenHydrated] = useState(!auth0Configured || hasAnyAuthCredential());
-  const isPublicRoute =
-    pathname === "/" ||
-    pathname === "/login" ||
-    pathname === "/pricing" ||
-    pathname === "/privacy" ||
-    pathname === "/terms";
+  const isPublicRoute = isPublicPath(pathname);
+  const isPublicResolvedRoute = isPublicPath(resolvedPathname);
   // Single-user API key counts as a valid session even when OAuth is dormant.
   const hasAuth = bff.enabled ? bff.authenticated : isAuth0Authenticated || hasAnyAuthCredential();
   const bootHint = readUiBootHint();
@@ -198,19 +216,30 @@ function RootContent() {
     optimisticAuthed &&
     roleKnown &&
     !(!currentUser.isAdmin && pathname === "/dashboard");
+  const usePublicShell =
+    resolvedPathname !== "/login" &&
+    (isPublicResolvedRoute || (readyToRenderWorkspace && !currentUser.isAdmin));
 
   useEnsureLiveEvents(!isPublicRoute && readyToRenderWorkspace);
 
   return (
     <>
       <RouteProgressBar />
-      {isPublicRoute ? (
-        <Outlet />
+      {resolvedPathname === "/login" ? (
+        <Suspense fallback={<RoutePageSkeleton />}>
+          <Outlet />
+        </Suspense>
+      ) : usePublicShell ? (
+        <PublicPageShell workspace={!isPublicResolvedRoute}>
+          <Suspense fallback={<RoutePageSkeleton />}>
+            <Outlet />
+          </Suspense>
+        </PublicPageShell>
       ) : !readyToRenderWorkspace ? (
         <WorkspaceBootSkeleton
           label={!bff.checked ? tr("auth.checking") : tr("auth.authorizing")}
         />
-      ) : currentUser.isAdmin ? (
+      ) : (
         <div className="app-frame flex w-full overflow-hidden">
           <a
             href="#main-content"
@@ -225,13 +254,11 @@ function RootContent() {
             tabIndex={-1}
             className="flex min-w-0 flex-1 flex-col overflow-y-auto focus:outline-none"
           >
-            <Outlet />
+            <Suspense fallback={<RoutePageSkeleton />}>
+              <Outlet />
+            </Suspense>
           </main>
         </div>
-      ) : (
-        <PublicPageShell workspace>
-          <Outlet />
-        </PublicPageShell>
       )}
       <Suspense fallback={null}>
         <LazyToaster position="bottom-right" closeButton richColors />

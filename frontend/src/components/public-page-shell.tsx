@@ -1,8 +1,8 @@
 import { Link, useRouterState } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
-import { LangToggle, SidebarLogout, ThemeToggle } from "@/components/user-menu";
+import { LangToggle, ThemeToggle, UserAccountMenu } from "@/components/user-menu";
 import { useBffSession } from "@/lib/bff-auth";
 import { useLang } from "@/lib/i18n";
 import { readUiBootHint } from "@/lib/ui-boot-hint";
@@ -23,14 +23,15 @@ interface PublicPageShellProps {
   workspace?: boolean;
 }
 
-export function PublicPageShell({
+function PublicPageShellInner({
   children,
   maxWidthClass = "max-w-7xl",
   workspace = false,
 }: PublicPageShellProps) {
   const lang = useLang();
   const vi = lang === "vi";
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const rawPathname = useRouterState({ select: (s) => s.location.pathname });
+  const pathname = rawPathname.replace(/\/+$/, "") || "/";
   const bff = useBffSession();
   const isAuthenticated = usePublicAuthState();
   const bootHint = readUiBootHint();
@@ -49,6 +50,7 @@ export function PublicPageShell({
   const navLinks: ReadonlyArray<{ to: string; label: string; matchPrefix: boolean }> =
     showUserWorkspaceNav
       ? [
+          { to: "/", label: vi ? "Trang chủ" : "Home", matchPrefix: false },
           { to: "/discovery", label: vi ? "Khám phá" : "Discovery", matchPrefix: true },
           { to: "/targets", label: vi ? "Kênh theo dõi" : "Channels", matchPrefix: true },
           { to: "/recordings", label: vi ? "Bản ghi" : "Recordings", matchPrefix: true },
@@ -82,7 +84,7 @@ export function PublicPageShell({
               maxWidthClass,
             )}
           >
-            <div className="flex min-w-0 items-center gap-5 lg:gap-7">
+            <div className="flex min-w-0 items-center gap-4 xl:gap-7">
               <Link
                 to="/"
                 aria-label="StreamKeeper"
@@ -129,7 +131,7 @@ export function PublicPageShell({
                 <Link
                   to="/pricing"
                   title={vi ? "Xem gói dịch vụ" : "View plan & quota"}
-                  className="hidden items-center rounded-md border border-border bg-surface-2 px-2.5 py-1.5 text-xs font-semibold text-foreground transition-colors hover:border-primary/40 sm:inline-flex"
+                  className="hidden items-center rounded-md border border-border bg-surface-2 px-2.5 py-1.5 text-xs font-semibold text-foreground transition-colors hover:border-primary/40 md:inline-flex"
                 >
                   {formatPlanLabel(planTier)}
                 </Link>
@@ -148,11 +150,19 @@ export function PublicPageShell({
                   </Button>
                 </>
               ) : !roleReady ? null : isAdmin ? (
-                <Button asChild size="sm" className="ml-1">
-                  <Link to="/dashboard">{vi ? "Bảng điều khiển" : "Console"}</Link>
-                </Button>
+                <>
+                  <Button
+                    asChild
+                    variant="outline"
+                    size="sm"
+                    className="ml-1 hidden sm:inline-flex"
+                  >
+                    <Link to="/dashboard">{vi ? "Bảng điều khiển" : "Console"}</Link>
+                  </Button>
+                  <UserAccountMenu />
+                </>
               ) : (
-                <SidebarLogout className="border-input hover:bg-accent" />
+                <UserAccountMenu />
               )}
             </div>
           </div>
@@ -256,5 +266,27 @@ export function PublicPageShell({
         </footer>
       </div>
     </UserShellContext.Provider>
+  );
+}
+
+/**
+ * Horizontal navigation shell shared by public marketing pages and authenticated
+ * regular-user workspace pages. Collapses cleanly when already nested inside an
+ * outer PublicPageShell (for example, __root.tsx keeping the shell mounted
+ * during lazy route transitions).
+ */
+export function PublicPageShell({
+  children,
+  maxWidthClass = "max-w-7xl",
+  workspace = false,
+}: PublicPageShellProps) {
+  const inParentShell = useContext(UserShellContext);
+  if (inParentShell) {
+    return <>{children}</>;
+  }
+  return (
+    <PublicPageShellInner maxWidthClass={maxWidthClass} workspace={workspace}>
+      {children}
+    </PublicPageShellInner>
   );
 }

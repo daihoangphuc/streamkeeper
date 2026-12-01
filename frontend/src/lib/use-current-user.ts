@@ -46,6 +46,8 @@ export function useCurrentUser(options?: { enabled?: boolean }) {
 
   const hasLoaded = Boolean(query.data);
   const email = (query.data?.email || auth0UserEmail || bootHint?.email || "").toLowerCase().trim();
+  const name = query.data?.name?.trim() || user?.name?.trim() || bootHint?.name || null;
+  const picture = query.data?.picture?.trim() || user?.picture?.trim() || bootHint?.picture || null;
   const role = (query.data?.role || "").toLowerCase().trim();
   const isAdmin = hasLoaded
     ? Boolean(query.data?.is_admin) || role === "admin" || role === "owner"
@@ -73,6 +75,8 @@ export function useCurrentUser(options?: { enabled?: boolean }) {
       isAdmin,
       planTier,
       email: (query.data.email || "").toLowerCase().trim() || undefined,
+      name: query.data.name?.trim() || undefined,
+      picture: query.data.picture?.trim() || undefined,
     });
   }, [query.data, isAdmin, planTier]);
 
@@ -94,6 +98,8 @@ export function useCurrentUser(options?: { enabled?: boolean }) {
     ...query,
     user: query.data,
     email,
+    name,
+    picture,
     role,
     isAdmin,
     isEnvAdmin: Boolean(query.data?.is_env_admin),

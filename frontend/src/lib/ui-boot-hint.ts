@@ -14,6 +14,14 @@ export interface UiBootHint {
   isAdmin: boolean;
   planTier: UiBootPlanTier;
   email?: string;
+  name?: string;
+  picture?: string;
+}
+
+function sanitizeAvatarUrl(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  return /^https?:\/\//i.test(trimmed) ? trimmed : "";
 }
 
 const STORAGE_KEY = "streamkeeper.ui_boot_hint.v1";
@@ -63,11 +71,16 @@ export function readUiBootHint(): UiBootHint | null {
     }
     const planTier: UiBootPlanTier =
       parsed.planTier === "pro" || parsed.planTier === "unlimited" ? parsed.planTier : "free";
+    const cleanEmail = typeof parsed.email === "string" ? parsed.email.toLowerCase().trim() : "";
+    const cleanName = typeof parsed.name === "string" ? parsed.name.trim() : "";
+    const cleanPicture = sanitizeAvatarUrl(parsed.picture);
     cachedHint = {
       authenticated: true,
       isAdmin: Boolean(parsed.isAdmin),
       planTier,
-      email: typeof parsed.email === "string" ? parsed.email.toLowerCase().trim() : undefined,
+      ...(cleanEmail ? { email: cleanEmail } : {}),
+      ...(cleanName ? { name: cleanName } : {}),
+      ...(cleanPicture ? { picture: cleanPicture } : {}),
     };
     return cachedHint;
   } catch {
@@ -80,11 +93,16 @@ export function writeUiBootHint(hint: UiBootHint): void {
   const storage = syncStorageRef();
   if (!storage) return;
   try {
+    const cleanEmail = typeof hint.email === "string" ? hint.email.toLowerCase().trim() : "";
+    const cleanName = typeof hint.name === "string" ? hint.name.trim() : "";
+    const cleanPicture = sanitizeAvatarUrl(hint.picture);
     const payload: UiBootHint = {
       authenticated: Boolean(hint.authenticated),
       isAdmin: Boolean(hint.isAdmin),
       planTier: hint.planTier === "pro" || hint.planTier === "unlimited" ? hint.planTier : "free",
-      ...(hint.email ? { email: hint.email.toLowerCase().trim() } : {}),
+      ...(cleanEmail ? { email: cleanEmail } : {}),
+      ...(cleanName ? { name: cleanName } : {}),
+      ...(cleanPicture ? { picture: cleanPicture } : {}),
     };
     cachedHint = payload.authenticated ? payload : null;
     storage.setItem(STORAGE_KEY, JSON.stringify(payload));

@@ -269,6 +269,22 @@ try {
       planTier: "pro",
       email: "user@example.com",
     });
+    bootHint.writeUiBootHint({
+      authenticated: true,
+      isAdmin: false,
+      planTier: "free",
+      email: "member@example.com",
+      name: "  Member Name  ",
+      picture: "https://lh3.googleusercontent.com/a/avatar.png",
+    });
+    assert.deepEqual(bootHint.readUiBootHint(), {
+      authenticated: true,
+      isAdmin: false,
+      planTier: "free",
+      email: "member@example.com",
+      name: "Member Name",
+      picture: "https://lh3.googleusercontent.com/a/avatar.png",
+    });
     bootHint.clearUiBootHint();
     assert.equal(bootHint.readUiBootHint(), null);
   } finally {

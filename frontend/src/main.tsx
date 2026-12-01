@@ -23,17 +23,31 @@ if (!rootElement) {
 }
 
 // A tab opened before a deploy can reference a chunk hash that no longer exists.
-// Vite emits this event when a dynamic import fails; reload exactly once so the
-// fresh index.html points at the current chunks. The sessionStorage flag stops
-// a reload loop if the asset is still unavailable after the reload.
-const PRELOAD_RELOAD_FLAG = "streamkeeper.preloadReloaded";
+// Vite emits this event when a dynamic import fails; reload automatically so the
+// fresh index.html points at the current chunks. Use a timestamp cooldown instead
+// of a permanent sessionStorage flag so multiple deploys in one tab always recover.
+const LEGACY_PRELOAD_FLAG = "streamkeeper.preloadReloaded";
+const PRELOAD_RELOAD_TS_KEY = "streamkeeper.preloadReloadTs";
+const PRELOAD_RELOAD_COOLDOWN_MS = 15_000;
+
+try {
+  sessionStorage.removeItem(LEGACY_PRELOAD_FLAG);
+} catch {
+  // Ignore storage restrictions in private mode.
+}
+
 window.addEventListener("vite:preloadError", (event) => {
   event.preventDefault();
+  const now = Date.now();
   try {
-    if (sessionStorage.getItem(PRELOAD_RELOAD_FLAG) === "1") return;
-    sessionStorage.setItem(PRELOAD_RELOAD_FLAG, "1");
+    const lastRaw = sessionStorage.getItem(PRELOAD_RELOAD_TS_KEY);
+    const lastTs = lastRaw ? Number(lastRaw) : 0;
+    if (Number.isFinite(lastTs) && lastTs > 0 && now - lastTs < PRELOAD_RELOAD_COOLDOWN_MS) {
+      return;
+    }
+    sessionStorage.setItem(PRELOAD_RELOAD_TS_KEY, String(now));
   } catch {
-    // Private mode may deny sessionStorage; still attempt the single reload.
+    // Private mode may deny sessionStorage; still attempt reload.
   }
   window.location.reload();
 });

@@ -296,4 +296,39 @@ assert.match(
 );
 assert.match(usersRouteSrc, /<MergeUserDialog\b/, "routes/users.tsx must render MergeUserDialog");
 
+assert.match(
+  publicShellSrc,
+  /useContext\(UserShellContext\)/,
+  "PublicPageShell must collapse cleanly when already nested inside an outer shell",
+);
+assert.match(
+  publicShellSrc,
+  /showUserWorkspaceNav\s*\?\s*\[\s*\{\s*to:\s*["']\/["'],\s*label:\s*vi\s*\?\s*["']Trang chủ["']/,
+  "PublicPageShell logged-in user nav must include Trang chủ (/) as the first item",
+);
+assert.match(
+  publicShellSrc,
+  /<UserAccountMenu\b/,
+  "PublicPageShell must render UserAccountMenu in the top-right header when authenticated",
+);
+
+const userMenuSrc = fs.readFileSync(path.resolve(srcDir, "components/user-menu.tsx"), "utf8");
+assert.match(
+  userMenuSrc,
+  /export function UserAccountMenu\([\s\S]*role="menu"[\s\S]*\{email\}/,
+  "user-menu.tsx must export UserAccountMenu displaying user email inside role='menu'",
+);
+
+const mainEntrySrc = fs.readFileSync(path.resolve(srcDir, "main.tsx"), "utf8");
+assert.match(
+  mainEntrySrc,
+  /PRELOAD_RELOAD_TS_KEY[\s\S]*PRELOAD_RELOAD_COOLDOWN_MS/,
+  "main.tsx must recover from stale dynamic-import preload errors using a cooldown rather than a permanent session lock",
+);
+assert.match(
+  rootSrc,
+  /resolvedLocation\?\.pathname[\s\S]*<Suspense\s+fallback=\{<RoutePageSkeleton\s*\/>\}>/,
+  "routes/__root.tsx must use resolvedLocation.pathname and wrap Outlet with Suspense to keep shells intact during lazy chunk transitions",
+);
+
 console.log("design system, a11y & modularity regressions: OK");

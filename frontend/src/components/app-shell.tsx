@@ -20,7 +20,7 @@ import {
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
-import { LangToggle, SidebarLogout, ThemeToggle } from "@/components/user-menu";
+import { LangToggle, SidebarLogout, ThemeToggle, UserAccountMenu } from "@/components/user-menu";
 import { type I18nKey, useT } from "@/lib/i18n";
 import { useCurrentUser } from "@/lib/use-current-user";
 import { UserShellContext } from "@/lib/user-shell-context";
@@ -314,15 +314,16 @@ export function Topbar({
       </div>
 
       {/*
-        `contents` trên mobile đưa Lang/Theme thẳng vào flex của <header> nên chúng
+        `contents` trên mobile đưa Lang/Theme/Avatar thẳng vào flex của <header> nên chúng
         nằm hàng 1 cạnh tiêu đề; cụm actions có w-full tự xuống hàng 2.
-        Từ lg cụm này là flex bình thường: Lang/Theme + actions cùng 1 hàng.
+        Từ lg cụm này là flex bình thường: actions rồi Lang/Theme/Avatar ở góc phải.
       */}
       <div className="contents lg:flex lg:w-auto lg:shrink-0 lg:items-center lg:gap-2">
         <LangToggle />
         <ThemeToggle />
+        <UserAccountMenu />
         {actions ? (
-          <div className="order-last flex w-full min-w-0 flex-wrap items-center justify-end gap-1.5 sm:gap-2 lg:order-none lg:w-auto lg:flex-nowrap">
+          <div className="order-last flex w-full min-w-0 flex-wrap items-center justify-end gap-1.5 sm:gap-2 lg:order-first lg:w-auto lg:flex-nowrap">
             {actions}
           </div>
         ) : null}
