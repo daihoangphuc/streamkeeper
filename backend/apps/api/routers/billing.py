@@ -11,6 +11,7 @@ import secrets
 import uuid
 from datetime import datetime, timedelta
 from typing import Literal
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
@@ -150,6 +151,10 @@ class WebhookResultOut(BaseModel):
     order_code: str | None = None
 
 
+class BillingPortalOut(BaseModel):
+    portal_url: str
+
+
 def _mask_account(account: str) -> str | None:
     raw = (account or "").strip()
     if not raw:
@@ -184,6 +189,40 @@ def _derive_public_origin(request: Request | None) -> str | None:
         return None
     proto = (request.headers.get("x-forwarded-proto") or "https").split(",")[0].strip() or "https"
     return f"{proto}://{host}"
+
+
+def _derive_portal_return_url(settings: Settings, request: Request | None) -> str | None:
+    configured = (settings.polar_success_url or "").strip()
+    if configured:
+        parts = urlsplit(configured)
+        if parts.scheme in ("http", "https") and parts.netloc:
+            return f"{parts.scheme}://{parts.netloc}/pricing"
+    origin = _derive_public_origin(request)
+    if origin:
+        return f"{origin}/pricing"
+    return None
+
+
+async def _has_active_polar_subscription(db: AsyncSession, user: User) -> bool:
+    """Return True when the user currently holds an unexpired paid plan backed by Polar."""
+    tier = (user.plan_tier or PLAN_FREE).strip().lower()
+    if tier not in PAID_PLAN_TIERS:
+        return False
+    exp = as_utc(user.plan_expires_at)
+    if exp is not None and exp <= utc_now():
+        return False
+    paid_polar = (
+        await db.execute(
+            select(PaymentOrder.id)
+            .where(
+                PaymentOrder.user_id == user.id,
+                PaymentOrder.provider == "polar",
+                PaymentOrder.status == "paid",
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    return paid_polar is not None
 
 
 async def _allocate_order_code(db: AsyncSession) -> str:
@@ -258,6 +297,7 @@ async def _fulfill_order(
     note: str | None = None,
     allow_expired: bool = False,
     period_end: datetime | None = None,
+    exact_period_end: bool = False,
 ) -> Literal["paid", "already_paid", "duplicate_tx", "expired"]:
     """Atomically & idempotently mark an order paid and upgrade/extend the user's plan.
 
@@ -337,13 +377,16 @@ async def _fulfill_order(
 
         computed_exp = base_time + timedelta(days=int(order.duration_days))
         resolved_period_end = as_utc(period_end) if period_end is not None else None
-        if resolved_period_end is not None and resolved_period_end > computed_exp:
+        if exact_period_end and resolved_period_end is not None and resolved_period_end > now:
+            next_exp = resolved_period_end
+        elif resolved_period_end is not None and resolved_period_end > computed_exp:
             next_exp = resolved_period_end
         else:
             next_exp = computed_exp
 
-        user.plan_tier = order.plan_tier
-        user.plan_expires_at = next_exp
+        if not is_admin_user(user):
+            user.plan_tier = order.plan_tier
+            user.plan_expires_at = next_exp
 
         await db.commit()
     except IntegrityError:
@@ -448,6 +491,15 @@ async def create_billing_order(
     ensure_writer(user)
     settings = get_settings()
     adapter = get_payment_provider(body.provider)
+
+    if adapter.name == "polar" and await _has_active_polar_subscription(db, user):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "You already have an active Polar subscription. "
+                "Please use the Billing Portal to upgrade, switch, or manage your plan."
+            ),
+        )
 
     try:
         if adapter.name == "polar":
@@ -578,6 +630,67 @@ async def get_billing_order(
     if order.user_id != user.id and not is_admin_user(user):
         raise HTTPException(status_code=404, detail="Order not found")
     await _expire_if_overdue(db, order)
+    return _serialize_order(order, settings)
+
+
+@router.post("/portal", response_model=BillingPortalOut)
+async def create_billing_portal_session(
+    request: Request = None,  # type: ignore[assignment]
+    user: User = Depends(get_current_user),
+) -> BillingPortalOut:
+    """Create a pre-authenticated Polar.sh Customer Portal session URL.
+
+    Allows existing subscribers to upgrade/downgrade between Pro and Studio with
+    automatic proration, switch billing cycles, download invoices, update cards,
+    or cancel renewal without hitting duplicate-subscription checkout errors.
+    """
+    ensure_writer(user)
+    settings = get_settings()
+    adapter = get_payment_provider("polar")
+    if not isinstance(adapter, PolarProvider):
+        raise HTTPException(status_code=503, detail="Polar billing portal is unavailable")
+    try:
+        portal_url = await adapter.create_customer_portal_session(
+            user,
+            settings,
+            return_url=_derive_portal_return_url(settings, request),
+        )
+    except PaymentGatewayError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    return BillingPortalOut(portal_url=portal_url)
+
+
+@router.post("/orders/{order_code}/cancel", response_model=PaymentOrderOut)
+async def cancel_billing_order(
+    order_code: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_session),
+) -> PaymentOrderOut:
+    """Cancel an unpaid pending billing order (owner or admin only)."""
+    ensure_writer(user)
+    settings = get_settings()
+    code = order_code.strip().upper()
+    order = (
+        await db.execute(select(PaymentOrder).where(PaymentOrder.order_code == code))
+    ).scalar_one_or_none()
+    if order is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if order.user_id != user.id and not is_admin_user(user):
+        raise HTTPException(status_code=404, detail="Order not found")
+    if order.status == "paid":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Paid orders cannot be cancelled",
+        )
+    if order.status == "pending":
+        res = await db.execute(
+            update(PaymentOrder)
+            .where(PaymentOrder.id == order.id, PaymentOrder.status == "pending")
+            .values(status="cancelled", note=f"Cancelled by {user.email}"[:255])
+        )
+        if res.rowcount:
+            await db.commit()
+        await db.refresh(order)
     return _serialize_order(order, settings)
 
 
@@ -732,8 +845,78 @@ async def _handle_polar_webhook(
             note=f"Polar.sh {verification.billing_reason or 'order.paid'}",
             allow_expired=True,
             period_end=period_end,
+            exact_period_end=(verification.billing_reason == "subscription_update"),
         )
         return WebhookResultOut(ok=True, status=outcome, order_code=renewal_order.order_code)
+
+    if event_type in ("subscription.updated", "subscription.active"):
+        target_user = await _resolve_user_from_webhook(db, verification)
+        if target_user is None:
+            log.warning(
+                "billing.polar_subscription_user_not_found",
+                event_type=event_type,
+                customer_email=verification.customer_email,
+                user_id=verification.user_id,
+            )
+            return WebhookResultOut(
+                ok=True,
+                status="user_not_found",
+                order_code=verification.order_code,
+            )
+
+        if is_admin_user(target_user):
+            return WebhookResultOut(ok=True, status="ignored", order_code=verification.order_code)
+
+        sub_status = (verification.subscription_status or "").lower()
+        if sub_status == "revoked":
+            target_user.plan_tier = PLAN_FREE
+            target_user.plan_expires_at = None
+            await db.commit()
+            invalidate_api_key_cache(target_user.id)
+            log.info(
+                "billing.polar_plan_revoked",
+                event_type=event_type,
+                user_id=str(target_user.id),
+                email=target_user.email,
+            )
+            return WebhookResultOut(ok=True, status="revoked", order_code=verification.order_code)
+
+        if sub_status in ("active", "trialing"):
+            resolved_plan = resolve_plan_from_polar_product(settings, verification.product_id)
+            plan_tier = resolved_plan[0] if resolved_plan else verification.plan_tier
+            billing_cycle = resolved_plan[1] if resolved_plan else verification.billing_cycle
+            if plan_tier not in PAID_PLAN_TIERS:
+                log.warning(
+                    "billing.polar_subscription_unmapped_product",
+                    event_type=event_type,
+                    product_id=verification.product_id,
+                    plan_tier=plan_tier,
+                )
+                return WebhookResultOut(
+                    ok=True, status="ignored", order_code=verification.order_code
+                )
+
+            period_end = _parse_iso_datetime(verification.period_end)
+            target_user.plan_tier = plan_tier
+            if period_end is not None:
+                target_user.plan_expires_at = period_end
+            elif target_user.plan_expires_at is None:
+                days = BILLING_CYCLE_DAYS.get(billing_cycle or "monthly", 30)
+                target_user.plan_expires_at = utc_now() + timedelta(days=days)
+
+            await db.commit()
+            invalidate_api_key_cache(target_user.id)
+            log.info(
+                "billing.polar_subscription_synced",
+                event_type=event_type,
+                user_id=str(target_user.id),
+                plan_tier=plan_tier,
+                product_id=verification.product_id,
+                subscription_status=sub_status,
+            )
+            return WebhookResultOut(ok=True, status="synced", order_code=verification.order_code)
+
+        return WebhookResultOut(ok=True, status="ignored", order_code=verification.order_code)
 
     if event_type in ("subscription.revoked", "order.refunded"):
         matched_user_id: uuid.UUID | None = None

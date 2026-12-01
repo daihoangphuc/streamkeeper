@@ -587,3 +587,184 @@ async def test_webhook_body_limit_and_pending_order_spam_cap(monkeypatch):
                 db=session,
             )
         assert exc_429.value.status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_polar_portal_active_sub_guard_cancel_order_and_subscription_updated(monkeypatch):
+    await _setup_db()
+    settings = get_settings()
+    monkeypatch.setattr(settings, "polar_access_token", "polar_oat_portal_test")
+    monkeypatch.setattr(settings, "polar_webhook_secret", "polar_whs_portal_secret")
+    monkeypatch.setattr(settings, "polar_sandbox", True)
+    monkeypatch.setattr(
+        settings,
+        "polar_success_url",
+        "https://streamkeeper.phucndh.tech/pricing?checkout=success&order={ORDER_CODE}",
+    )
+    monkeypatch.setattr(settings, "polar_product_pro_monthly", "prod_pro_mo_portal")
+    monkeypatch.setattr(settings, "polar_product_studio_monthly", "prod_studio_mo_portal")
+
+    async with session_scope() as session:
+        subscriber = User(
+            email=f"polar_sub_portal_{uuid4().hex[:6]}@ex.com",
+            role="member",
+            plan_tier=PLAN_PRO,
+            plan_expires_at=utc_now() + timedelta(days=28),
+            api_key_hash=hash_api_key(generate_api_key()),
+        )
+        other_user = User(
+            email=f"other_cancel_{uuid4().hex[:6]}@ex.com",
+            role="member",
+            plan_tier=PLAN_FREE,
+            api_key_hash=hash_api_key(generate_api_key()),
+        )
+        session.add_all([subscriber, other_user])
+        await session.flush()
+
+        paid_order = PaymentOrder(
+            order_code=f"SK{uuid4().hex[:8].upper()}",
+            user_id=subscriber.id,
+            plan_tier=PLAN_PRO,
+            billing_cycle="monthly",
+            amount_vnd=599,
+            currency="USD",
+            duration_days=30,
+            status="paid",
+            provider="polar",
+            provider_tx_id=f"polar:ord_{uuid4().hex[:8]}",
+            paid_at=utc_now() - timedelta(days=2),
+            expires_at=utc_now() + timedelta(minutes=30),
+            created_at=utc_now() - timedelta(days=2),
+        )
+        abandoned_pending = PaymentOrder(
+            order_code=f"SK{uuid4().hex[:8].upper()}",
+            user_id=subscriber.id,
+            plan_tier=PLAN_STUDIO,
+            billing_cycle="monthly",
+            amount_vnd=1499,
+            currency="USD",
+            duration_days=30,
+            status="pending",
+            provider="polar",
+            checkout_url="https://sandbox-checkout.polar.sh/abandoned",
+            expires_at=utc_now() + timedelta(minutes=30),
+            created_at=utc_now(),
+        )
+        session.add_all([paid_order, abandoned_pending])
+        await session.commit()
+
+        # 1. Active Polar subscriber calling POST /orders -> 409 Conflict (must use Portal)
+        with pytest.raises(HTTPException) as exc_409:
+            await billing.create_billing_order(
+                billing.CreateOrderIn(plan_tier="studio", billing_cycle="monthly", provider="polar"),
+                user=subscriber,
+                db=session,
+            )
+        assert exc_409.value.status_code == 409
+
+        # 2. Cancel abandoned pending order works; cancelling paid order -> 409; other user -> 404
+        with pytest.raises(HTTPException) as exc_other:
+            await billing.cancel_billing_order(
+                abandoned_pending.order_code, user=other_user, db=session
+            )
+        assert exc_other.value.status_code == 404
+
+        cancelled = await billing.cancel_billing_order(
+            abandoned_pending.order_code, user=subscriber, db=session
+        )
+        assert cancelled.status == "cancelled"
+        assert cancelled.checkout_url is None
+
+        with pytest.raises(HTTPException) as exc_paid:
+            await billing.cancel_billing_order(
+                paid_order.order_code, user=subscriber, db=session
+            )
+        assert exc_paid.value.status_code == 409
+
+        # 3. Customer Portal session calls POST /v1/customer-sessions/
+        portal_captured: dict[str, object] = {}
+
+        async def fake_portal_post(self, url, headers=None, json=None):
+            portal_captured["url"] = str(url)
+            portal_captured["headers"] = dict(headers or {})
+            portal_captured["json"] = dict(json or {})
+            return httpx.Response(
+                201,
+                json={
+                    "token": "polar_cst_123",
+                    "customer_portal_url": "https://sandbox.polar.sh/streamkeeper/portal?token=polar_cst_123",
+                },
+            )
+
+        monkeypatch.setattr(httpx.AsyncClient, "post", fake_portal_post)
+        portal_res = await billing.create_billing_portal_session(user=subscriber)
+        assert portal_captured["url"] == "https://sandbox-api.polar.sh/v1/customer-sessions/"
+        assert portal_captured["json"]["external_customer_id"] == str(subscriber.id)
+        assert portal_captured["json"]["return_url"] == "https://streamkeeper.phucndh.tech/pricing"
+        assert portal_res.portal_url.startswith("https://sandbox.polar.sh/streamkeeper/portal")
+
+        # Missing customer_sessions:write scope -> 502 with clear hint
+        async def fake_portal_403(self, url, headers=None, json=None):
+            return httpx.Response(403, json={"detail": "Insufficient scope"})
+
+        monkeypatch.setattr(httpx.AsyncClient, "post", fake_portal_403)
+        with pytest.raises(HTTPException) as exc_scope:
+            await billing.create_billing_portal_session(user=subscriber)
+        assert exc_scope.value.status_code == 502
+        assert "customer_sessions:write" in str(exc_scope.value.detail)
+
+        # 4. Polar `subscription.updated` upgrades user Pro -> Studio immediately
+        target_period_end = (utc_now() + timedelta(days=28)).replace(microsecond=0)
+        sub_updated_payload = json.dumps(
+            {
+                "type": "subscription.updated",
+                "data": {
+                    "id": f"sub_{uuid4().hex[:8]}",
+                    "status": "active",
+                    "product_id": "prod_studio_mo_portal",
+                    "current_period_end": target_period_end.isoformat(),
+                    "customer": {"email": subscriber.email, "external_id": str(subscriber.id)},
+                },
+            }
+        ).encode("utf-8")
+        res_sync = await billing.billing_webhook(
+            "polar",
+            _make_json_request(
+                sub_updated_payload,
+                headers=_sign_polar_webhook(sub_updated_payload, "polar_whs_portal_secret"),
+            ),
+            db=session,
+        )
+        assert res_sync.status == "synced"
+        await session.refresh(subscriber)
+        assert subscriber.plan_tier == PLAN_STUDIO
+        assert as_utc(subscriber.plan_expires_at) == target_period_end
+
+        # 5. Subsequent proration `order.paid` (`billing_reason="subscription_update"`)
+        #    records the payment WITHOUT double-extending `plan_expires_at`!
+        proration_payload = json.dumps(
+            {
+                "type": "order.paid",
+                "data": {
+                    "id": f"ord_prorate_{uuid4().hex[:8]}",
+                    "subtotal_amount": 900,
+                    "currency": "usd",
+                    "billing_reason": "subscription_update",
+                    "product_id": "prod_studio_mo_portal",
+                    "subscription": {"current_period_end": target_period_end.isoformat()},
+                    "customer": {"email": subscriber.email, "external_id": str(subscriber.id)},
+                },
+            }
+        ).encode("utf-8")
+        res_prorate = await billing.billing_webhook(
+            "polar",
+            _make_json_request(
+                proration_payload,
+                headers=_sign_polar_webhook(proration_payload, "polar_whs_portal_secret"),
+            ),
+            db=session,
+        )
+        assert res_prorate.status == "paid"
+        await session.refresh(subscriber)
+        assert subscriber.plan_tier == PLAN_STUDIO
+        assert as_utc(subscriber.plan_expires_at) == target_period_end

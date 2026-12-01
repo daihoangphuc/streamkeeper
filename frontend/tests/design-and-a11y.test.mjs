@@ -334,10 +334,22 @@ assert.match(
 const pricingRouteSrc = fs.readFileSync(path.resolve(srcDir, "routes/pricing.tsx"), "utf8");
 assert.match(pricingRouteSrc, /Polar/, "routes/pricing.tsx must use Polar.sh checkout");
 assert.match(pricingRouteSrc, /Studio/, "routes/pricing.tsx must offer capped Studio tier");
+assert.match(
+  pricingRouteSrc,
+  /createBillingPortalSession[\s\S]*cancelBillingOrder[\s\S]*hasActivePolarSubscription/,
+  "routes/pricing.tsx must route active Polar subscribers to Customer Portal and support cancelling pending orders",
+);
 assert.doesNotMatch(
   pricingRouteSrc,
   /VietQR|img\.vietqr\.io/i,
   "routes/pricing.tsx must not render legacy VietQR bank transfer UI",
+);
+
+const billingRepoSrc = fs.readFileSync(path.resolve(srcDir, "lib/repositories/billing.ts"), "utf8");
+assert.match(
+  billingRepoSrc,
+  /\/api\/v1\/billing\/portal[\s\S]*\/cancel|\/cancel[\s\S]*\/api\/v1\/billing\/portal/,
+  "lib/repositories/billing.ts must expose both billing portal and pending-order cancel API helpers",
 );
 
 const wranglerSrc = fs.readFileSync(path.resolve(root, "wrangler.jsonc"), "utf8");

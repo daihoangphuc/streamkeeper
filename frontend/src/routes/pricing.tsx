@@ -20,11 +20,13 @@ import { toast } from "sonner";
 import { PublicPageShell } from "@/components/public-page-shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { describeApiError } from "@/lib/api-error";
+import { ApiError, describeApiError } from "@/lib/api-error";
 import { useLang } from "@/lib/i18n";
 import { qk } from "@/lib/queries";
 import {
+  cancelBillingOrder,
   createBillingOrder,
+  createBillingPortalSession,
   getBillingOrder,
   getBillingPlans,
   listMyBillingOrders,
@@ -201,6 +203,37 @@ function PricingPage() {
     void queryClient.invalidateQueries({ queryKey: ["billing", "orders", "me"] });
   }, [returnOrderQuery.data, queryClient, vi]);
 
+  const openPortalMutation = useMutation({
+    mutationFn: () => createBillingPortalSession(),
+    onSuccess: (res) => {
+      if (res.portal_url) {
+        window.location.assign(res.portal_url);
+        return;
+      }
+      toast.error(
+        vi
+          ? "Không nhận được liên kết Polar Customer Portal. Vui lòng thử lại sau."
+          : "Could not open Polar Customer Portal. Please try again shortly.",
+      );
+    },
+    onError: (err) => {
+      toast.error(describeApiError(err).message);
+    },
+  });
+
+  const cancelOrderMutation = useMutation({
+    mutationFn: (orderCode: string) => cancelBillingOrder(orderCode),
+    onSuccess: (order) => {
+      void queryClient.invalidateQueries({ queryKey: ["billing", "orders", "me"] });
+      toast.success(
+        vi ? `Đã huỷ đơn ${order.order_code}.` : `Cancelled pending order ${order.order_code}.`,
+      );
+    },
+    onError: (err) => {
+      toast.error(describeApiError(err).message);
+    },
+  });
+
   const createOrderMutation = useMutation({
     mutationFn: (planTier: PaidPlanId) =>
       createBillingOrder({
@@ -221,6 +254,10 @@ function PricingPage() {
       );
     },
     onError: (err) => {
+      if (err instanceof ApiError && err.status === 409) {
+        openPortalMutation.mutate();
+        return;
+      }
       toast.error(describeApiError(err).message);
     },
   });
@@ -240,6 +277,15 @@ function PricingPage() {
 
   const activePlanTier = isAuthenticated ? currentUser.planTier : null;
   const polarConfigured = plansQuery.data ? plansQuery.data.polar_configured : true;
+  const isPaidPlanActive = Boolean(
+    isAuthenticated &&
+    (currentUser.planTier === "pro" || currentUser.planTier === "studio") &&
+    (!currentUser.planExpiresAt || new Date(currentUser.planExpiresAt).getTime() > Date.now()),
+  );
+  const hasPaidPolarOrder = Boolean(
+    myOrdersQuery.data?.some((o) => o.provider === "polar" && o.status === "paid"),
+  );
+  const hasActivePolarSubscription = isPaidPlanActive && hasPaidPolarOrder;
 
   function handleSelectPlan(planId: BillingPlanId) {
     if (planId === "free") {
@@ -248,6 +294,10 @@ function PricingPage() {
     }
     if (!isAuthenticated) {
       void navigate({ to: "/login", search: { redirect: "/pricing" } });
+      return;
+    }
+    if (hasActivePolarSubscription) {
+      openPortalMutation.mutate();
       return;
     }
     createOrderMutation.mutate(planId);
@@ -576,63 +626,84 @@ function PricingPage() {
         {isAuthenticated && currentUser.user ? (
           <section
             aria-label={vi ? "Trạng thái gói hiện tại" : "Current subscription status"}
-            className="panel grid grid-cols-2 gap-4 bg-surface-2/40 p-4 sm:grid-cols-4 sm:p-5"
+            className="panel flex flex-col justify-between gap-4 bg-surface-2/40 p-4 sm:p-5 lg:flex-row lg:items-center"
           >
-            <div>
-              <div className="text-[11px] text-muted-foreground">
-                {vi ? "Gói đang sử dụng" : "Active plan"}
+            <div className="grid flex-1 grid-cols-2 gap-4 sm:grid-cols-4">
+              <div>
+                <div className="text-[11px] text-muted-foreground">
+                  {vi ? "Gói đang sử dụng" : "Active plan"}
+                </div>
+                <div className="mt-1 flex items-center gap-2">
+                  <Badge
+                    variant="secondary"
+                    className="rounded px-2.5 py-0.5 text-xs font-semibold text-primary"
+                  >
+                    {formatPlanName(currentUser.planTier)}
+                  </Badge>
+                </div>
               </div>
-              <div className="mt-1 flex items-center gap-2">
-                <Badge
-                  variant="secondary"
-                  className="rounded px-2.5 py-0.5 text-xs font-semibold text-primary"
+              <div>
+                <div className="text-[11px] text-muted-foreground">
+                  {vi ? "Hạn mức kênh" : "Channel quota"}
+                </div>
+                <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-foreground">
+                  {currentUser.targetsUsed} /{" "}
+                  {currentUser.maxTargets === 0 ? "∞" : currentUser.maxTargets}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-muted-foreground">
+                  {vi ? "Xuất & tải MP4" : "MP4 export"}
+                </div>
+                <div
+                  className={cn(
+                    "mt-1 text-sm font-semibold",
+                    currentUser.canExportMp4 ? "text-success" : "text-muted-foreground",
+                  )}
                 >
-                  {formatPlanName(currentUser.planTier)}
-                </Badge>
-              </div>
-            </div>
-            <div>
-              <div className="text-[11px] text-muted-foreground">
-                {vi ? "Hạn mức kênh" : "Channel quota"}
-              </div>
-              <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-foreground">
-                {currentUser.targetsUsed} /{" "}
-                {currentUser.maxTargets === 0 ? "∞" : currentUser.maxTargets}
-              </div>
-            </div>
-            <div>
-              <div className="text-[11px] text-muted-foreground">
-                {vi ? "Xuất & tải MP4" : "MP4 export"}
-              </div>
-              <div
-                className={cn(
-                  "mt-1 text-sm font-semibold",
-                  currentUser.canExportMp4 ? "text-success" : "text-muted-foreground",
-                )}
-              >
-                {currentUser.canExportMp4
-                  ? vi
-                    ? "Đã mở khóa"
-                    : "Unlocked"
-                  : vi
-                    ? "Chưa mở khóa"
-                    : "Locked"}
-              </div>
-            </div>
-            <div>
-              <div className="text-[11px] text-muted-foreground">
-                {vi ? "Hạn sử dụng gói" : "Plan expiration"}
-              </div>
-              <div className="mt-1 font-mono text-sm font-medium tabular-nums text-foreground">
-                {currentUser.planExpiresAt
-                  ? fmtOrderDate(currentUser.planExpiresAt, vi)
-                  : currentUser.planTier === "free"
+                  {currentUser.canExportMp4
                     ? vi
-                      ? "Không giới hạn thời gian"
-                      : "No expiration"
-                    : "∞"}
+                      ? "Đã mở khóa"
+                      : "Unlocked"
+                    : vi
+                      ? "Chưa mở khóa"
+                      : "Locked"}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-muted-foreground">
+                  {vi ? "Hạn sử dụng gói" : "Plan expiration"}
+                </div>
+                <div className="mt-1 font-mono text-sm font-medium tabular-nums text-foreground">
+                  {currentUser.planExpiresAt
+                    ? fmtOrderDate(currentUser.planExpiresAt, vi)
+                    : currentUser.planTier === "free"
+                      ? vi
+                        ? "Không giới hạn thời gian"
+                        : "No expiration"
+                      : "∞"}
+                </div>
               </div>
             </div>
+            {hasActivePolarSubscription ? (
+              <div className="shrink-0">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={openPortalMutation.isPending}
+                  onClick={() => openPortalMutation.mutate()}
+                  className="w-full lg:w-auto"
+                >
+                  {openPortalMutation.isPending ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  {vi ? "Quản lý / Đổi gói" : "Manage / Switch Plan"}
+                </Button>
+              </div>
+            ) : null}
           </section>
         ) : null}
 
@@ -645,7 +716,8 @@ function PricingPage() {
               const monthlyEqCents = getMonthlyEquivalentCents(totalCents, cycle);
               const isCurrent = activePlanTier === tier.id;
               const isCreating =
-                createOrderMutation.isPending && createOrderMutation.variables === tier.id;
+                (createOrderMutation.isPending && createOrderMutation.variables === tier.id) ||
+                (openPortalMutation.isPending && hasActivePolarSubscription && tier.id !== "free");
 
               return (
                 <div
@@ -738,7 +810,13 @@ function PricingPage() {
                       {isCreating ? (
                         <>
                           <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                          {vi ? "Đang chuyển đến Polar…" : "Opening Polar checkout…"}
+                          {hasActivePolarSubscription
+                            ? vi
+                              ? "Đang mở Polar Portal…"
+                              : "Opening Polar Portal…"
+                            : vi
+                              ? "Đang chuyển đến Polar…"
+                              : "Opening Polar checkout…"}
                         </>
                       ) : tier.id === "free" ? (
                         isAuthenticated ? (
@@ -751,6 +829,18 @@ function PricingPage() {
                           "Bắt đầu miễn phí"
                         ) : (
                           "Start for free"
+                        )
+                      ) : hasActivePolarSubscription ? (
+                        isCurrent ? (
+                          vi ? (
+                            `Quản lý gói ${tier.name}`
+                          ) : (
+                            `Manage ${tier.name}`
+                          )
+                        ) : vi ? (
+                          `Chuyển sang ${tier.name}`
+                        ) : (
+                          `Switch to ${tier.name}`
                         )
                       ) : isCurrent ? (
                         vi ? (
@@ -878,16 +968,40 @@ function PricingPage() {
                           </span>
                         </td>
                         <td className="px-4 py-3 text-right">
-                          {order.status === "pending" && order.checkout_url ? (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              onClick={() => window.location.assign(order.checkout_url!)}
-                            >
-                              {vi ? "Tiếp tục thanh toán" : "Resume checkout"}
-                              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                            </Button>
+                          {order.status === "pending" ? (
+                            <div className="inline-flex items-center justify-end gap-2">
+                              {!hasActivePolarSubscription && order.checkout_url ? (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => window.location.assign(order.checkout_url!)}
+                                >
+                                  {vi ? "Tiếp tục thanh toán" : "Resume checkout"}
+                                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                                </Button>
+                              ) : null}
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                className="text-muted-foreground hover:text-destructive"
+                                disabled={
+                                  cancelOrderMutation.isPending &&
+                                  cancelOrderMutation.variables === order.order_code
+                                }
+                                onClick={() => cancelOrderMutation.mutate(order.order_code)}
+                              >
+                                {cancelOrderMutation.isPending &&
+                                cancelOrderMutation.variables === order.order_code ? (
+                                  <Loader2
+                                    className="h-3.5 w-3.5 animate-spin"
+                                    aria-hidden="true"
+                                  />
+                                ) : null}
+                                {vi ? "Huỷ đơn" : "Cancel"}
+                              </Button>
+                            </div>
                           ) : (
                             <span className="font-mono text-xs tabular-nums text-muted-foreground">
                               {fmtOrderDate(order.paid_at || order.created_at, vi)}

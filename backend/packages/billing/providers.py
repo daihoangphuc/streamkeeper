@@ -79,6 +79,7 @@ class WebhookVerificationResult:
     currency: str | None = None
     billing_reason: str | None = None
     period_end: str | None = None
+    subscription_status: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -418,6 +419,88 @@ class PolarProvider(PaymentProvider):
             raise PaymentGatewayError(502, "Polar.sh checkout response did not include a checkout URL")
         return checkout_url, checkout_id
 
+    async def create_customer_portal_session(
+        self,
+        user: Any,
+        settings: Settings,
+        *,
+        return_url: str | None = None,
+    ) -> str:
+        """Create a pre-authenticated Polar Customer Portal URL (`POST /v1/customer-sessions/`).
+
+        Requires the ``customer_sessions:write`` scope on ``POLAR_ACCESS_TOKEN``.
+        Used when an existing Polar subscriber wants to upgrade/switch plans (e.g.
+        Pro <-> Studio with automatic proration), change billing cycle, update
+        payment method, download invoices, or cancel renewal.
+        """
+        token = (settings.polar_access_token or "").strip()
+        if not token:
+            raise PaymentGatewayError(
+                503,
+                "Polar.sh billing portal is not configured yet (missing POLAR_ACCESS_TOKEN).",
+            )
+
+        base_url = (
+            "https://sandbox-api.polar.sh" if settings.polar_sandbox else "https://api.polar.sh"
+        )
+        body: dict[str, Any] = {
+            "external_customer_id": str(user.id),
+        }
+        clean_return = (return_url or "").strip()
+        if clean_return.startswith(("https://", "http://")):
+            body["return_url"] = clean_return
+
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.post(
+                    f"{base_url}/v1/customer-sessions/",
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "Content-Type": "application/json",
+                        "Accept": "application/json",
+                    },
+                    json=body,
+                )
+        except httpx.HTTPError as exc:
+            raise PaymentGatewayError(
+                502,
+                f"Could not reach Polar.sh customer portal API: {exc}",
+            ) from exc
+
+        if resp.status_code in (401, 403):
+            raise PaymentGatewayError(
+                502,
+                "Polar access token lacks customer_sessions:write scope or is invalid.",
+            )
+        if resp.status_code in (404, 422):
+            raise PaymentGatewayError(
+                404,
+                "No Polar customer profile found for this account yet.",
+            )
+        if resp.status_code not in (200, 201):
+            detail = "Polar.sh customer portal session creation failed."
+            try:
+                err_json = resp.json()
+                err_msg = err_json.get("detail") or err_json.get("error")
+                if err_msg:
+                    detail = f"Polar.sh portal error ({resp.status_code}): {err_msg}"
+            except Exception:
+                detail = f"Polar.sh portal error ({resp.status_code})."
+            raise PaymentGatewayError(502, detail)
+
+        try:
+            data = resp.json()
+        except Exception as exc:
+            raise PaymentGatewayError(502, "Invalid JSON from Polar.sh portal API") from exc
+
+        portal_url = str(data.get("customer_portal_url") or data.get("url") or "").strip()
+        if not portal_url:
+            raise PaymentGatewayError(
+                502,
+                "Polar.sh customer session response did not include customer_portal_url",
+            )
+        return portal_url
+
     def verify_webhook(
         self,
         headers: Mapping[str, str],
@@ -521,6 +604,10 @@ class PolarProvider(PaymentProvider):
             ).strip()
             or None
         )
+        if event_type and event_type.startswith("subscription."):
+            subscription_status = str(data.get("status") or "").strip().lower() or None
+        else:
+            subscription_status = str(subscription.get("status") or "").strip().lower() or None
 
         return WebhookVerificationResult(
             verified=True,
@@ -536,6 +623,7 @@ class PolarProvider(PaymentProvider):
             currency=currency,
             billing_reason=billing_reason,
             period_end=period_end,
+            subscription_status=subscription_status,
         )
 
 

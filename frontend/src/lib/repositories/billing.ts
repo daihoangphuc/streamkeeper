@@ -51,6 +51,10 @@ export interface PaymentOrderDto {
   bank_account_name: string | null;
 }
 
+export interface BillingPortalResponse {
+  portal_url: string;
+}
+
 export async function getBillingPlans(signal?: AbortSignal): Promise<BillingPlansResponse> {
   const res = await apiRequest<BillingPlansResponse>("/api/v1/billing/plans", {
     skipAuth: true,
@@ -87,5 +91,20 @@ export async function getBillingOrder(
 
 export async function listMyBillingOrders(signal?: AbortSignal): Promise<PaymentOrderDto[]> {
   const res = await apiRequest<PaymentOrderDto[]>("/api/v1/billing/orders/me", { signal });
+  return res.data;
+}
+
+export async function cancelBillingOrder(orderCode: string): Promise<PaymentOrderDto> {
+  const res = await apiRequest<PaymentOrderDto>(
+    `/api/v1/billing/orders/${encodeURIComponent(orderCode)}/cancel`,
+    { method: "POST" },
+  );
+  return res.data;
+}
+
+export async function createBillingPortalSession(): Promise<BillingPortalResponse> {
+  const res = await apiRequest<BillingPortalResponse>("/api/v1/billing/portal", {
+    method: "POST",
+  });
   return res.data;
 }
