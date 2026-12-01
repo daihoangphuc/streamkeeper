@@ -49,7 +49,9 @@ export const Route = createFileRoute("/users")({
     const out: UsersSearch = {};
     if (typeof search.q === "string" && search.q) out.q = search.q;
     if (typeof search.role === "string" && search.role && search.role !== "all") {
-      out.role = search.role;
+      const norm = search.role.trim().toLowerCase();
+      if (norm === "owner" || norm === "admin") out.role = "admin";
+      else if (norm === "member" || norm === "user") out.role = "user";
     }
     if (typeof search.plan === "string" && search.plan && search.plan !== "all") {
       out.plan = search.plan;
@@ -128,8 +130,8 @@ function UsersPage() {
       setIsAddOpen(false);
       toast.success(
         lang === "vi"
-          ? `Đã thêm người dùng ${newUser.email}! Họ có thể đăng nhập bằng Google OAuth ngay bây giờ.`
-          : `User ${newUser.email} added! They can now sign in with Google OAuth.`,
+          ? `Đã thêm người dùng ${newUser.email}! Họ có thể đăng nhập bằng Google ngay bây giờ.`
+          : `User ${newUser.email} added! They can now sign in with Google.`,
       );
     },
     onError: (err) => {
@@ -254,11 +256,8 @@ function UsersPage() {
                 <SelectItem value="all">
                   {lang === "vi" ? "Tất cả vai trò" : "All Roles"}
                 </SelectItem>
-                <SelectItem value="owner">Owner</SelectItem>
                 <SelectItem value="admin">Admin</SelectItem>
-                <SelectItem value="member">Member</SelectItem>
-                <SelectItem value="operator">Operator</SelectItem>
-                <SelectItem value="viewer">Viewer</SelectItem>
+                <SelectItem value="user">User</SelectItem>
               </SelectContent>
             </Select>
             <Select
@@ -295,6 +294,7 @@ function UsersPage() {
           lang={lang}
           currentUserId={currentUser?.id}
           currentUserEmail={currentUser?.email}
+          canManageOwners={Boolean(currentUser?.role === "owner" || currentUser?.is_env_admin)}
           onRetry={() => void refetch()}
           onPageChange={setPage}
           onEdit={setEditingUser}
@@ -340,11 +340,20 @@ function UsersPage() {
               </p>
               <div className="flex items-start gap-2 rounded bg-destructive/10 p-2.5 text-xs text-destructive">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>
-                  {lang === "vi"
-                    ? "Hành động này không thể hoàn tác. Mọi cấu hình theo dõi target của người dùng này sẽ bị hủy bỏ."
-                    : "This action cannot be undone. All target tracking subscriptions belonging to this user will be removed."}
-                </span>
+                <div className="space-y-1">
+                  {deletingUser.targets_count > 0 || deletingUser.recordings_count > 0 ? (
+                    <p className="font-semibold">
+                      {lang === "vi"
+                        ? `Cảnh báo: Tài khoản này đang sở hữu ${deletingUser.targets_count} targets và ${deletingUser.recordings_count} bản ghi.`
+                        : `Warning: This account owns ${deletingUser.targets_count} targets and ${deletingUser.recordings_count} recordings.`}
+                    </p>
+                  ) : null}
+                  <span>
+                    {lang === "vi"
+                      ? "Hành động này không thể hoàn tác. Mọi cấu hình theo dõi target và liên kết bản ghi của người dùng này sẽ bị gỡ bỏ."
+                      : "This action cannot be undone. All target tracking subscriptions and recording links belonging to this user will be removed."}
+                  </span>
+                </div>
               </div>
             </div>
           }

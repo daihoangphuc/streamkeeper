@@ -12,7 +12,12 @@ from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy import delete, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth import ensure_writer, get_current_user, is_admin_user
+from apps.api.auth import (
+    ensure_writer,
+    get_current_user,
+    is_admin_user,
+    is_configured_super_admin,
+)
 from apps.api.export_engine import (
     _ACTIVE_BACKGROUND_TASKS,
     _ACTIVE_EXPORT_TASKS,
@@ -130,13 +135,8 @@ async def _run_export_job(
     await run_export_job(job_id, recording_id, storage_key, file_size_bytes, get_settings())
 
 
-def _is_configured_super_admin(user: User) -> bool:
-    email = (getattr(user, "email", None) or "").strip().lower()
-    return bool(email and email in get_settings().admin_emails_set)
-
-
 def _owned_stmt(user: User):
-    if _is_configured_super_admin(user):
+    if is_configured_super_admin(user):
         return (
             select(RecordingFile)
             .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
@@ -510,7 +510,7 @@ async def delete_recording(
             UserRecording.recording_file_id == recording_id,
         )
     )
-    if _is_configured_super_admin(user) and (del_res.rowcount or 0) == 0:
+    if is_configured_super_admin(user) and (del_res.rowcount or 0) == 0:
         await session.execute(
             delete(UserRecording).where(UserRecording.recording_file_id == recording_id)
         )

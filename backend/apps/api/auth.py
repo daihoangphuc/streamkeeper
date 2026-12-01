@@ -206,13 +206,24 @@ async def authenticate_credential(
     return User(**{field: getattr(user, field, None) for field in _API_KEY_SNAPSHOT_FIELDS}), "api_key"
 
 
+def is_configured_super_admin(user: User) -> bool:
+    """Return True if user's email is explicitly listed in ADMIN_EMAILS."""
+    email = (getattr(user, "email", None) or "").strip().lower()
+    return bool(email and email in get_settings().admin_emails_set)
+
+
+def is_owner_privileged(user: User) -> bool:
+    """Return True if user holds the owner role or is listed in ADMIN_EMAILS."""
+    role = (getattr(user, "role", None) or "").strip().lower()
+    return role == "owner" or is_configured_super_admin(user)
+
+
 def is_admin_user(user: User) -> bool:
     """Return True if user holds the owner/admin role or is listed in ADMIN_EMAILS."""
     role = (getattr(user, "role", None) or "").strip().lower()
     if role in ("owner", "admin"):
         return True
-    email = (getattr(user, "email", None) or "").strip().lower()
-    return bool(email and email in get_settings().admin_emails_set)
+    return is_configured_super_admin(user)
 
 
 def ensure_writer(user: User) -> User:

@@ -13,6 +13,7 @@ export interface UserProfile {
   picture: string | null;
   role: string;
   is_admin?: boolean;
+  is_env_admin?: boolean;
   auth_subject: string | null;
   auth_type: string;
   plan_tier?: string;
@@ -95,6 +96,7 @@ export function useCurrentUser(options?: { enabled?: boolean }) {
     email,
     role,
     isAdmin,
+    isEnvAdmin: Boolean(query.data?.is_env_admin),
     planTier,
     configuredPlanTier: query.data?.configured_plan_tier ?? planTier,
     isPlanExpired: Boolean(query.data?.is_plan_expired),

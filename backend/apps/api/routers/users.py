@@ -14,6 +14,8 @@ from apps.api.auth import (
     get_current_user,
     invalidate_api_key_cache,
     is_admin_user,
+    is_configured_super_admin,
+    is_owner_privileged,
     require_role,
 )
 from apps.api.schemas import UtcDatetime
@@ -40,6 +42,7 @@ class UserProfileOut(BaseModel):
     picture: str | None = None
     role: str
     is_admin: bool = False
+    is_env_admin: bool = False
     auth_subject: str | None = None
     auth_type: str = "api_key"
     plan_tier: str = PLAN_FREE
@@ -94,6 +97,7 @@ async def get_current_user_profile(
         picture=user.picture,
         role=user.role,
         is_admin=is_admin_user(user),
+        is_env_admin=is_configured_super_admin(user),
         auth_subject=user.auth_subject,
         auth_type=auth_type,
         plan_tier=entitlements.plan_tier,
@@ -188,10 +192,28 @@ async def auto_create_channel(
 
 
 # =====================================================================
-# Admin User Management Endpoints (Auth0 OIDC Integration)
+# Admin User Management Endpoints (Google OIDC / API Key RBAC)
 # =====================================================================
 
-ALLOWED_ROLES = {"owner", "admin", "member", "operator", "viewer"}
+ALLOWED_ROLES = {"owner", "admin", "member", "viewer"}
+
+
+def _normalize_role_input(raw: str | None, default: str = "member") -> str:
+    clean = (raw or "").strip().lower() or default
+    if clean == "user":
+        return "member"
+    return clean
+
+
+def _resolve_auth_provider(u: User) -> str:
+    subject = (getattr(u, "auth_subject", None) or "").strip()
+    if subject.startswith("google|"):
+        return "google"
+    if subject:
+        return "auth0"
+    if getattr(u, "api_key_hash", None):
+        return "api_key"
+    return "pending"
 
 
 class UserAdminOut(BaseModel):
@@ -201,8 +223,11 @@ class UserAdminOut(BaseModel):
     picture: str | None = None
     role: str
     is_admin: bool = False
+    is_env_admin: bool = False
     auth_subject: str | None = None
     is_linked_auth0: bool = False
+    has_api_key: bool = False
+    auth_provider: str = "pending"
     telegram_chat_id: str | None = None
     created_at: UtcDatetime
     targets_count: int = 0
@@ -290,8 +315,11 @@ def _to_user_admin_out(u: User, targets_count: int = 0, recordings_count: int = 
         picture=u.picture,
         role=u.role,
         is_admin=is_admin_user(u),
+        is_env_admin=is_configured_super_admin(u),
         auth_subject=u.auth_subject,
         is_linked_auth0=bool(u.auth_subject),
+        has_api_key=bool(u.api_key_hash),
+        auth_provider=_resolve_auth_provider(u),
         telegram_chat_id=u.telegram_chat_id,
         created_at=u.created_at,
         targets_count=int(targets_count or 0),
@@ -324,26 +352,39 @@ async def list_users(
     db: AsyncSession = Depends(get_session),
 ) -> UserListResponse:
     """Lấy danh sách người dùng dành cho Admin/Owner."""
+    admin_emails = sorted(get_settings().admin_emails_set)
+    is_admin_expr = (
+        or_(func.lower(User.role).in_(["owner", "admin"]), func.lower(User.email).in_(admin_emails))
+        if admin_emails
+        else func.lower(User.role).in_(["owner", "admin"])
+    )
+
     base_filter = []
     if q and q.strip():
         search_pattern = f"%{q.strip()}%"
         base_filter.append(or_(User.email.ilike(search_pattern), User.name.ilike(search_pattern)))
     if role and role.strip():
-        base_filter.append(User.role == role.strip().lower())
+        clean_role = role.strip().lower()
+        if clean_role == "admin":
+            base_filter.append(is_admin_expr)
+        elif clean_role == "user":
+            base_filter.append(~is_admin_expr)
+        else:
+            base_filter.append(func.lower(User.role) == clean_role)
     if isinstance(plan, str) and plan.strip():
         clean_plan = plan.strip().lower()
         if clean_plan == PLAN_UNLIMITED:
             base_filter.append(
                 or_(
                     User.plan_tier == PLAN_UNLIMITED,
-                    and_(User.plan_tier.is_(None), func.lower(User.role).in_(["owner", "admin"])),
+                    and_(User.plan_tier.is_(None), is_admin_expr),
                 )
             )
         elif clean_plan == PLAN_FREE:
             base_filter.append(
                 or_(
                     User.plan_tier == PLAN_FREE,
-                    and_(User.plan_tier.is_(None), ~func.lower(User.role).in_(["owner", "admin"])),
+                    and_(User.plan_tier.is_(None), ~is_admin_expr),
                 )
             )
         else:
@@ -382,14 +423,14 @@ async def create_user(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Định dạng email không hợp lệ.",
         )
-    clean_role = payload.role.strip().lower() if payload.role else "member"
+    clean_role = _normalize_role_input(payload.role)
 
     if clean_role not in ALLOWED_ROLES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Vai trò '{clean_role}' không hợp lệ. Các vai trò cho phép: {', '.join(sorted(ALLOWED_ROLES))}",
         )
-    if clean_role == "owner" and current_user.role != "owner":
+    if clean_role == "owner" and not is_owner_privileged(current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Chỉ owner mới có quyền tạo tài khoản owner.",
@@ -408,7 +449,11 @@ async def create_user(
         payload.plan_tier,
         payload.max_targets_override,
     )
-    resolved_plan = clean_plan or (PLAN_UNLIMITED if clean_role in ("owner", "admin") else PLAN_FREE)
+    if clean_email in get_settings().admin_emails_set:
+        clean_role = "owner"
+        resolved_plan = PLAN_UNLIMITED
+    else:
+        resolved_plan = clean_plan or (PLAN_UNLIMITED if clean_role in ("owner", "admin") else PLAN_FREE)
 
     new_user = User(
         email=clean_email,
@@ -459,23 +504,28 @@ async def update_user(
     target_user = (await db.execute(select(User).where(User.id == uid))).scalar_one_or_none()
     if not target_user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Người dùng không tồn tại.")
-    if target_user.role == "owner" and current_user.role != "owner":
+    if (target_user.role == "owner" or is_configured_super_admin(target_user)) and not is_owner_privileged(current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Chỉ owner mới có quyền chỉnh sửa tài khoản owner.",
         )
 
     if payload.role is not None:
-        clean_role = payload.role.strip().lower()
+        clean_role = _normalize_role_input(payload.role)
         if clean_role not in ALLOWED_ROLES:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Vai trò '{clean_role}' không hợp lệ. Các vai trò cho phép: {', '.join(sorted(ALLOWED_ROLES))}",
             )
-        if clean_role == "owner" and current_user.role != "owner":
+        if clean_role == "owner" and not is_owner_privileged(current_user):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Chỉ owner mới có quyền gán vai trò owner.",
+            )
+        if is_configured_super_admin(target_user) and clean_role not in ("admin", "owner"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Tài khoản này nằm trong biến môi trường ADMIN_EMAILS nên không thể hạ quyền từ giao diện. Hãy gỡ email khỏi ADMIN_EMAILS trước.",
             )
         if current_user.id == target_user.id and clean_role not in ("admin", "owner"):
             admin_count = (
@@ -531,7 +581,12 @@ async def delete_user(
     target_user = (await db.execute(select(User).where(User.id == uid))).scalar_one_or_none()
     if not target_user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Người dùng không tồn tại.")
-    if target_user.role == "owner" and current_user.role != "owner":
+    if is_configured_super_admin(target_user):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Không thể xóa tài khoản đang được cấu hình trong biến môi trường ADMIN_EMAILS.",
+        )
+    if target_user.role == "owner" and not is_owner_privileged(current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Chỉ owner mới có quyền xóa tài khoản owner.",

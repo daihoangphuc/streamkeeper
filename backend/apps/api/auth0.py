@@ -459,7 +459,7 @@ async def get_or_sync_auth0_user(
             and current_email_norm in admin_emails
             and (trusted_email is None or current_email_norm == trusted_email)
         )
-        if can_promote and user.role not in ("owner", "admin"):
+        if can_promote and user.role != "owner":
             user.role = "owner"
             if user.plan_tier in (None, "free"):
                 user.plan_tier = "unlimited"

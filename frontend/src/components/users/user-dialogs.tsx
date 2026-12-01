@@ -123,8 +123,8 @@ export function CreateUserDialog({
           </DialogTitle>
           <DialogDescription>
             {lang === "vi"
-              ? "Cấp trước tài khoản và phân quyền cho người dùng đăng nhập bằng Auth0."
-              : "Pre-provision account and role for user logging in via Auth0."}
+              ? "Cấp trước tài khoản và phân quyền cho người dùng đăng nhập bằng Google."
+              : "Pre-provision an account and role for a user signing in with Google."}
           </DialogDescription>
         </DialogHeader>
 
@@ -150,8 +150,8 @@ export function CreateUserDialog({
             />
             <p className="text-[11px] text-muted-foreground">
               {lang === "vi"
-                ? "Người dùng sẽ đăng nhập bằng tài khoản Auth0/Google có cùng email này."
-                : "The user will log in using an Auth0/Google account matching this email."}
+                ? "Người dùng sẽ đăng nhập bằng tài khoản Google có cùng email này."
+                : "The user will log in using a Google account matching this email."}
             </p>
           </div>
 
@@ -176,18 +176,15 @@ export function CreateUserDialog({
                 value={role}
                 onValueChange={(nextRole) => {
                   setRole(nextRole);
-                  if (nextRole === "owner" || nextRole === "admin") setPlanTier("unlimited");
+                  if (nextRole === "admin") setPlanTier("unlimited");
                 }}
               >
                 <SelectTrigger id="create-role">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="member">Member</SelectItem>
-                  <SelectItem value="operator">Operator</SelectItem>
+                  <SelectItem value="member">User</SelectItem>
                   <SelectItem value="admin">Admin</SelectItem>
-                  <SelectItem value="owner">Owner</SelectItem>
-                  <SelectItem value="viewer">Viewer</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -304,6 +301,15 @@ export function CreateUserDialog({
   );
 }
 
+function toUiRole(user: UserAdminItem): "admin" | "member" {
+  return user.is_admin ||
+    user.role === "owner" ||
+    user.role === "admin" ||
+    Boolean(user.is_env_admin)
+    ? "admin"
+    : "member";
+}
+
 export function EditUserDialog({
   user,
   open,
@@ -321,8 +327,11 @@ export function EditUserDialog({
   loading: boolean;
   onSubmit: (payload: UserUpdateIn) => void;
 }) {
+  const initialUiRole = toUiRole(user);
+  const roleLocked = isSelf || Boolean(user.is_env_admin);
+
   const [name, setName] = useState(user.name || "");
-  const [role, setRole] = useState(user.role || "member");
+  const [role, setRole] = useState<"admin" | "member">(initialUiRole);
   const [planTier, setPlanTier] = useState(user.configured_plan_tier || user.plan_tier || "free");
   const [overrideStr, setOverrideStr] = useState(
     user.max_targets_override !== null && user.max_targets_override !== undefined
@@ -336,7 +345,7 @@ export function EditUserDialog({
 
   useEffect(() => {
     setName(user.name || "");
-    setRole(user.role || "member");
+    setRole(toUiRole(user));
     setPlanTier(user.configured_plan_tier || user.plan_tier || "free");
     setOverrideStr(
       user.max_targets_override !== null && user.max_targets_override !== undefined
@@ -357,14 +366,17 @@ export function EditUserDialog({
       overrideRef.current?.focus();
       return;
     }
-    onSubmit({
+    const payload: UserUpdateIn = {
       name: name.trim() ? name.trim() : null,
-      role,
       plan_tier: planTier,
       max_targets_override: parsed.override,
       plan_expires_at: parsed.expiresIso,
       telegram_chat_id: telegramChatId.trim() ? telegramChatId.trim() : null,
-    });
+    };
+    if (role !== initialUiRole) {
+      payload.role = role;
+    }
+    onSubmit(payload);
   };
 
   return (
@@ -394,25 +406,34 @@ export function EditUserDialog({
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label htmlFor="edit-role">{lang === "vi" ? "Vai trò" : "Role"}</Label>
-              <Select value={role} onValueChange={setRole} disabled={isSelf}>
+              <Select
+                value={role}
+                onValueChange={(nextRole) => {
+                  const normalized = nextRole === "admin" ? "admin" : "member";
+                  setRole(normalized);
+                  if (normalized === "admin") setPlanTier("unlimited");
+                }}
+                disabled={roleLocked}
+              >
                 <SelectTrigger id="edit-role">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="member">Member</SelectItem>
-                  <SelectItem value="operator">Operator</SelectItem>
+                  <SelectItem value="member">User</SelectItem>
                   <SelectItem value="admin">Admin</SelectItem>
-                  <SelectItem value="owner">Owner</SelectItem>
-                  <SelectItem value="viewer">Viewer</SelectItem>
                 </SelectContent>
               </Select>
-              {isSelf && (
+              {roleLocked ? (
                 <p className="text-[10px] text-muted-foreground">
-                  {lang === "vi"
-                    ? "Không thể tự đổi vai trò của chính bạn"
-                    : "Cannot change your own role"}
+                  {user.is_env_admin
+                    ? lang === "vi"
+                      ? "Cố định bởi biến môi trường ADMIN_EMAILS"
+                      : "Locked by ADMIN_EMAILS environment setting"
+                    : lang === "vi"
+                      ? "Không thể tự đổi vai trò của chính bạn"
+                      : "Cannot change your own role"}
                 </p>
-              )}
+              ) : null}
             </div>
 
             <div className="space-y-1.5">

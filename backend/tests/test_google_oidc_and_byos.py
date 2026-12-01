@@ -127,6 +127,47 @@ async def test_google_id_token_verification_and_jit_provisioning(google_rsa_keys
             assert admin_user.role == "owner"
             assert admin_user.plan_tier == PLAN_UNLIMITED
 
+        # Pre-existing DB row with role="admin" whose email is in ADMIN_EMAILS upgrades to "owner"
+        admin_existing_email = f"env_adm_{uuid4().hex[:6]}@gmail.com"
+        monkeypatch.setenv("ADMIN_EMAILS", f"{admin_email},{admin_existing_email}")
+        get_settings.cache_clear()
+        async with session_scope() as session:
+            session.add(
+                User(
+                    email=admin_existing_email,
+                    role="admin",
+                    plan_tier=PLAN_FREE,
+                    auth_subject=f"google|existing_{uuid4().hex[:6]}",
+                )
+            )
+            await session.commit()
+
+        async with session_scope() as session:
+            from sqlalchemy import select as sa_select
+
+            existing_u = (
+                await session.execute(sa_select(User).where(User.email == admin_existing_email))
+            ).scalar_one()
+            sub_existing = existing_u.auth_subject.removeprefix("google|")
+
+        existing_token = _sign_google_token(
+            google_rsa_keys,
+            {
+                "iss": "https://accounts.google.com",
+                "aud": client_id,
+                "sub": sub_existing,
+                "email": admin_existing_email,
+                "email_verified": True,
+                "name": "Promoted Admin",
+                "exp": now + 3600,
+                "iat": now,
+            },
+        )
+        async with session_scope() as session:
+            promoted, _ = await authenticate_credential(session, existing_token)
+            assert promoted.role == "owner"
+            assert promoted.plan_tier == PLAN_UNLIMITED
+
         # Wrong audience -> 401
         wrong_aud = _sign_google_token(
             google_rsa_keys,

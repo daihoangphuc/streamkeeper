@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Clock,
   Edit2,
+  KeyRound,
   Radio,
   Send,
   Trash2,
@@ -29,28 +30,35 @@ import { Button } from "@/components/ui/button";
 import type { Lang } from "@/lib/i18n";
 import type { UserAdminItem } from "@/lib/repositories/users";
 
-const ROLE_CONFIG: Record<string, { label: string; color: string }> = {
-  owner: {
-    label: "Owner",
-    color: "bg-primary/15 text-primary border-primary/30",
-  },
-  admin: {
-    label: "Admin",
-    color: "bg-signal/15 text-signal border-signal/30",
-  },
-  member: {
-    label: "Member",
-    color: "bg-muted text-muted-foreground border-border",
-  },
-  operator: {
-    label: "Operator",
-    color: "bg-warn/15 text-warn border-warn/30",
-  },
-  viewer: {
-    label: "Viewer",
-    color: "bg-success/15 text-success border-success/30",
-  },
-};
+function RoleBadge({ u, lang }: { u: UserAdminItem; lang: Lang }) {
+  const isAdminRole =
+    u.is_admin || u.role === "owner" || u.role === "admin" || Boolean(u.is_env_admin);
+  const label = isAdminRole ? "Admin" : u.role === "viewer" ? "Viewer" : "User";
+  const color = isAdminRole
+    ? "bg-primary/15 text-primary border-primary/30"
+    : "bg-muted text-muted-foreground border-border";
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <Badge variant="outline" className={`border font-mono text-xs ${color}`}>
+        {label}
+      </Badge>
+      {u.is_env_admin ? (
+        <Badge
+          variant="outline"
+          title={
+            lang === "vi"
+              ? "Cấu hình qua biến môi trường ADMIN_EMAILS"
+              : "Configured via ADMIN_EMAILS environment variable"
+          }
+          className="border-signal/35 bg-signal/10 px-1.5 py-0 font-mono text-[10px] font-normal text-signal"
+        >
+          ADMIN_EMAILS
+        </Badge>
+      ) : null}
+    </div>
+  );
+}
 
 const PLAN_CONFIG: Record<string, { label: string; color: string }> = {
   unlimited: {
@@ -115,7 +123,28 @@ function UserAvatar({ u }: { u: UserAdminItem }) {
 }
 
 function AuthStatusBadge({ u, lang }: { u: UserAdminItem; lang: Lang }) {
-  if (u.is_linked_auth0 || u.auth_subject) {
+  const provider =
+    u.auth_provider ??
+    ((u.auth_subject ?? "").startsWith("google|")
+      ? "google"
+      : u.is_linked_auth0 || u.auth_subject
+        ? "auth0"
+        : u.has_api_key
+          ? "api_key"
+          : "pending");
+
+  if (provider === "google") {
+    return (
+      <Badge
+        variant="outline"
+        className="inline-flex items-center gap-1 border-success/40 bg-success/10 text-[11px] font-normal text-success"
+      >
+        <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+        Google
+      </Badge>
+    );
+  }
+  if (provider === "auth0") {
     return (
       <Badge
         variant="outline"
@@ -123,6 +152,17 @@ function AuthStatusBadge({ u, lang }: { u: UserAdminItem; lang: Lang }) {
       >
         <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
         {lang === "vi" ? "Đã liên kết" : "Connected"}
+      </Badge>
+    );
+  }
+  if (provider === "api_key") {
+    return (
+      <Badge
+        variant="outline"
+        className="inline-flex items-center gap-1 border-signal/40 bg-signal/10 text-[11px] font-normal text-signal"
+      >
+        <KeyRound className="h-3 w-3" aria-hidden="true" />
+        API Key
       </Badge>
     );
   }
@@ -148,6 +188,7 @@ export function UsersList({
   lang,
   currentUserEmail,
   currentUserId,
+  canManageOwners = false,
   onRetry,
   onPageChange,
   onEdit,
@@ -163,6 +204,7 @@ export function UsersList({
   lang: Lang;
   currentUserId?: string;
   currentUserEmail?: string;
+  canManageOwners?: boolean;
   onRetry: () => void;
   onPageChange: (nextPage: number) => void;
   onEdit: (user: UserAdminItem) => void;
@@ -173,6 +215,35 @@ export function UsersList({
       currentUserId === u.id ||
       (currentUserEmail && currentUserEmail.toLowerCase() === u.email.toLowerCase()),
     );
+
+  const getPermissions = (u: UserAdminItem) => {
+    const isSelf = isSelfUser(u);
+    const isProtectedTarget = Boolean((u.role === "owner" || u.is_env_admin) && !canManageOwners);
+    const canEdit = isSelf || !isProtectedTarget;
+    const canDelete = !isSelf && !u.is_env_admin && !isProtectedTarget;
+
+    const editTitle = !canEdit
+      ? lang === "vi"
+        ? "Chỉ quản trị viên chính mới có quyền chỉnh sửa tài khoản này"
+        : "Only primary administrators can edit this account"
+      : undefined;
+
+    const deleteTitle = isSelf
+      ? lang === "vi"
+        ? "Không thể tự xóa tài khoản của bạn"
+        : "Cannot delete your own account"
+      : u.is_env_admin
+        ? lang === "vi"
+          ? "Không thể xóa tài khoản được cấu hình trong ADMIN_EMAILS"
+          : "Cannot delete an account listed in ADMIN_EMAILS"
+        : isProtectedTarget
+          ? lang === "vi"
+            ? "Chỉ quản trị viên chính mới có quyền xóa tài khoản này"
+            : "Only primary administrators can delete this account"
+          : undefined;
+
+    return { isSelf, canEdit, canDelete, editTitle, deleteTitle };
+  };
 
   return (
     <div className="panel overflow-hidden">
@@ -196,11 +267,7 @@ export function UsersList({
           {/* Mobile card view */}
           <div className="divide-y divide-border md:hidden">
             {users.map((u) => {
-              const isSelf = isSelfUser(u);
-              const roleBadge = ROLE_CONFIG[u.role] || {
-                label: u.role,
-                color: "bg-muted text-foreground",
-              };
+              const { isSelf, canEdit, canDelete, editTitle, deleteTitle } = getPermissions(u);
 
               return (
                 <div key={u.id} className="space-y-3 p-4">
@@ -231,6 +298,8 @@ export function UsersList({
                         type="button"
                         size="iconSm"
                         variant="ghost"
+                        disabled={!canEdit}
+                        title={editTitle}
                         onClick={() => onEdit(u)}
                         aria-label={lang === "vi" ? `Chỉnh sửa ${u.email}` : `Edit ${u.email}`}
                       >
@@ -241,15 +310,9 @@ export function UsersList({
                         size="iconSm"
                         variant="ghost"
                         className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                        disabled={isSelf}
+                        disabled={!canDelete}
                         aria-label={lang === "vi" ? `Xóa ${u.email}` : `Delete ${u.email}`}
-                        title={
-                          isSelf
-                            ? lang === "vi"
-                              ? "Không thể tự xóa tài khoản của bạn"
-                              : "Cannot delete your own account"
-                            : undefined
-                        }
+                        title={deleteTitle}
                         onClick={() => onDelete(u)}
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -258,12 +321,7 @@ export function UsersList({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <Badge
-                      variant="outline"
-                      className={`border font-mono text-xs ${roleBadge.color}`}
-                    >
-                      {roleBadge.label}
-                    </Badge>
+                    <RoleBadge u={u} lang={lang} />
                     <PlanBadge u={u} lang={lang} />
                     <AuthStatusBadge u={u} lang={lang} />
                   </div>
@@ -300,9 +358,7 @@ export function UsersList({
                   <th className="px-4 py-3">{lang === "vi" ? "Người dùng" : "User"}</th>
                   <th className="px-4 py-3">{lang === "vi" ? "Vai trò" : "Role"}</th>
                   <th className="px-4 py-3">{lang === "vi" ? "Gói / Hạn" : "Plan"}</th>
-                  <th className="px-4 py-3">
-                    {lang === "vi" ? "Trạng thái Auth0" : "Auth0 Status"}
-                  </th>
+                  <th className="px-4 py-3">{lang === "vi" ? "Đăng nhập" : "Sign-in"}</th>
                   <th className="px-4 py-3">
                     {lang === "vi" ? "Targets & Bản ghi" : "Targets & Recs"}
                   </th>
@@ -313,11 +369,7 @@ export function UsersList({
               </thead>
               <tbody className="divide-y divide-border tabular-nums">
                 {users.map((u) => {
-                  const isSelf = isSelfUser(u);
-                  const roleBadge = ROLE_CONFIG[u.role] || {
-                    label: u.role,
-                    color: "bg-muted text-foreground",
-                  };
+                  const { isSelf, canEdit, canDelete, editTitle, deleteTitle } = getPermissions(u);
 
                   return (
                     <tr key={u.id} className="transition-colors hover:bg-muted/30">
@@ -346,12 +398,7 @@ export function UsersList({
                       </td>
 
                       <td className="px-4 py-3">
-                        <Badge
-                          variant="outline"
-                          className={`border font-mono text-xs ${roleBadge.color}`}
-                        >
-                          {roleBadge.label}
-                        </Badge>
+                        <RoleBadge u={u} lang={lang} />
                       </td>
 
                       <td className="px-4 py-3">
@@ -407,6 +454,8 @@ export function UsersList({
                             size="sm"
                             variant="ghost"
                             className="h-8 px-2.5"
+                            disabled={!canEdit}
+                            title={editTitle}
                             onClick={() => onEdit(u)}
                             aria-label={lang === "vi" ? `Chỉnh sửa ${u.email}` : `Edit ${u.email}`}
                           >
@@ -421,15 +470,9 @@ export function UsersList({
                             size="sm"
                             variant="ghost"
                             className="h-8 px-2.5 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                            disabled={isSelf}
+                            disabled={!canDelete}
                             aria-label={lang === "vi" ? `Xóa ${u.email}` : `Delete ${u.email}`}
-                            title={
-                              isSelf
-                                ? lang === "vi"
-                                  ? "Không thể tự xóa tài khoản của bạn"
-                                  : "Cannot delete your own account"
-                                : undefined
-                            }
+                            title={deleteTitle}
                             onClick={() => onDelete(u)}
                           >
                             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />

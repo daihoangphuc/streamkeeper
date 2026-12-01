@@ -233,4 +233,31 @@ assert.match(
   "DiscoveryPage must guard internal room_id metadata behind isAdmin",
 );
 
+const usersRouteSrc = fs.readFileSync(path.resolve(srcDir, "routes/users.tsx"), "utf8");
+assert.doesNotMatch(
+  usersRouteSrc,
+  /<SelectItem\s+value=["'](?:operator|viewer|owner|member)["']/,
+  "routes/users.tsx role filter must expose only clean 2-role choices (Admin / User)",
+);
+
+const userDialogsSrc = fs.readFileSync(
+  path.resolve(srcDir, "components/users/user-dialogs.tsx"),
+  "utf8",
+);
+assert.doesNotMatch(
+  userDialogsSrc,
+  /<SelectItem\s+value=["'](?:operator|viewer|owner)["']/,
+  "user-dialogs.tsx must not expose dead operator/viewer/owner choices",
+);
+
+const usersListSrc = fs.readFileSync(
+  path.resolve(srcDir, "components/users/users-list.tsx"),
+  "utf8",
+);
+assert.doesNotMatch(
+  usersListSrc,
+  /Trạng thái Auth0|Auth0 Status/,
+  "users-list.tsx must label sign-in status generically rather than legacy Auth0",
+);
+
 console.log("design system, a11y & modularity regressions: OK");

@@ -6,8 +6,12 @@ export interface UserAdminItem {
   name: string | null;
   picture: string | null;
   role: string;
+  is_admin: boolean;
+  is_env_admin?: boolean;
   auth_subject: string | null;
   is_linked_auth0: boolean;
+  has_api_key?: boolean;
+  auth_provider?: "google" | "auth0" | "api_key" | "pending" | string;
   telegram_chat_id: string | null;
   created_at: string;
   targets_count: number;

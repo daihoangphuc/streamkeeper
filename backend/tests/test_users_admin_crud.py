@@ -113,10 +113,10 @@ async def test_update_and_delete_user():
         session.add_all([admin, member])
         await session.commit()
 
-        # Update member info
+        # Update member info -> promote to admin
         update_payload = users.UserUpdateIn(
             name="Updated Member Name",
-            role="operator",
+            role="admin",
             telegram_chat_id="999888",
         )
         updated = await users.update_user(
@@ -126,7 +126,7 @@ async def test_update_and_delete_user():
             db=session,
         )
         assert updated.name == "Updated Member Name"
-        assert updated.role == "operator"
+        assert updated.role == "admin"
         assert updated.telegram_chat_id == "999888"
 
         # Self delete guard: admin tries to delete their own account -> 400
@@ -151,3 +151,131 @@ async def test_update_and_delete_user():
         with pytest.raises(HTTPException) as exc_info:
             await users.get_user_detail(user_id=str(member.id), current_user=admin, db=session)
         assert exc_info.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_role_normalization_admin_emails_precedence_and_auth_provider(monkeypatch):
+    from packages.core.settings import get_settings
+
+    await _setup_db()
+    prefix = uuid.uuid4().hex[:6]
+    env_admin_email = f"env_admin_{prefix}@example.com"
+    monkeypatch.setenv("ADMIN_EMAILS", env_admin_email)
+    get_settings.cache_clear()
+
+    try:
+        async with session_scope() as session:
+            # Simulates user listed in ADMIN_EMAILS whose DB row was set to "admin"
+            env_admin = User(
+                email=env_admin_email,
+                role="admin",
+                auth_subject=f"google|{prefix}_env",
+            )
+            legacy_owner = User(
+                email=f"panda_{prefix}@streamkeeper.com",
+                role="owner",
+                api_key_hash=f"hash_{prefix}",
+            )
+            plain_admin = User(
+                email=f"plain_admin_{prefix}@example.com",
+                role="admin",
+                api_key_hash=f"hash_adm_{prefix}",
+            )
+            pending_member = User(
+                email=f"pending_{prefix}@example.com",
+                role="member",
+            )
+            session.add_all([env_admin, legacy_owner, plain_admin, pending_member])
+            await session.commit()
+
+            # 1. Dead "operator" role must be rejected (400) on create and update
+            with pytest.raises(HTTPException) as exc_op_create:
+                await users.create_user(
+                    payload=users.UserCreateIn(email=f"op_{prefix}@example.com", role="operator"),
+                    current_user=env_admin,
+                    db=session,
+                )
+            assert exc_op_create.value.status_code == 400
+
+            with pytest.raises(HTTPException) as exc_op_update:
+                await users.update_user(
+                    user_id=str(pending_member.id),
+                    payload=users.UserUpdateIn(role="operator"),
+                    current_user=env_admin,
+                    db=session,
+                )
+            assert exc_op_update.value.status_code == 400
+
+            # 2. "user" role alias normalizes to "member"
+            created_alias = await users.create_user(
+                payload=users.UserCreateIn(email=f"alias_{prefix}@example.com", role="user"),
+                current_user=env_admin,
+                db=session,
+            )
+            assert created_alias.role == "member"
+            assert created_alias.auth_provider == "pending"
+
+            # 3. ADMIN_EMAILS user (even with DB role="admin") can edit legacy owner,
+            # while non-ADMIN_EMAILS plain DB admin still receives 403
+            edited_owner = await users.update_user(
+                user_id=str(legacy_owner.id),
+                payload=users.UserUpdateIn(name="Panda System"),
+                current_user=env_admin,
+                db=session,
+            )
+            assert edited_owner.name == "Panda System"
+            assert edited_owner.role == "owner"
+            assert edited_owner.has_api_key is True
+            assert edited_owner.auth_provider == "api_key"
+
+            with pytest.raises(HTTPException) as exc_plain:
+                await users.update_user(
+                    user_id=str(legacy_owner.id),
+                    payload=users.UserUpdateIn(name="Blocked"),
+                    current_user=plain_admin,
+                    db=session,
+                )
+            assert exc_plain.value.status_code == 403
+
+            # 4. ADMIN_EMAILS user cannot be demoted or deleted via API (400)
+            with pytest.raises(HTTPException) as exc_demote_env:
+                await users.update_user(
+                    user_id=str(env_admin.id),
+                    payload=users.UserUpdateIn(role="member"),
+                    current_user=legacy_owner,
+                    db=session,
+                )
+            assert exc_demote_env.value.status_code == 400
+
+            with pytest.raises(HTTPException) as exc_del_env:
+                await users.delete_user(
+                    user_id=str(env_admin.id),
+                    current_user=legacy_owner,
+                    db=session,
+                )
+            assert exc_del_env.value.status_code == 400
+
+            # 5. Filtered queries for "admin" and "user" + metadata fields
+            admin_list = await users.list_users(
+                page=1, page_size=100, q=prefix, role="admin", current_user=env_admin, db=session
+            )
+            admin_emails_found = {u.email for u in admin_list.items}
+            assert env_admin_email in admin_emails_found
+            assert legacy_owner.email in admin_emails_found
+            assert plain_admin.email in admin_emails_found
+            assert pending_member.email not in admin_emails_found
+
+            env_out = next(u for u in admin_list.items if u.email == env_admin_email)
+            assert env_out.is_env_admin is True
+            assert env_out.auth_provider == "google"
+
+            user_list = await users.list_users(
+                page=1, page_size=100, q=prefix, role="user", current_user=env_admin, db=session
+            )
+            user_emails_found = {u.email for u in user_list.items}
+            assert pending_member.email in user_emails_found
+            assert created_alias.email in user_emails_found
+            assert env_admin_email not in user_emails_found
+            assert legacy_owner.email not in user_emails_found
+    finally:
+        get_settings.cache_clear()
