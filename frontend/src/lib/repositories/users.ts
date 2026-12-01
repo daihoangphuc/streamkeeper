@@ -51,6 +51,19 @@ export interface UserUpdateIn {
   plan_expires_at?: string | null;
 }
 
+export interface UserMergeOut {
+  ok: boolean;
+  message: string;
+  deleted_user_id: string;
+  deleted_email: string;
+  target_user: UserAdminItem;
+  moved_targets: number;
+  deduped_targets: number;
+  moved_user_recordings: number;
+  moved_webhooks: number;
+  moved_orders: number;
+}
+
 export const usersRepository = {
   async list(params?: {
     page?: number;
@@ -79,6 +92,14 @@ export const usersRepository = {
 
   async update(id: string, payload: UserUpdateIn): Promise<UserAdminItem> {
     return (await api.patch<UserAdminItem>(`/api/v1/users/${id}`, payload)).data;
+  },
+
+  async merge(sourceId: string, targetUserId: string): Promise<UserMergeOut> {
+    return (
+      await api.post<UserMergeOut>(`/api/v1/users/${sourceId}/merge`, {
+        target_user_id: targetUserId,
+      })
+    ).data;
   },
 
   async delete(id: string): Promise<{ ok: boolean; message: string }> {

@@ -306,6 +306,43 @@ async def reset_api_key(email: str) -> None:
     print("")
 
 
+async def merge_users_cli(source_email: str, target_email: str) -> None:
+    """Gộp toàn bộ dữ liệu từ source_email sang target_email và xóa source_email."""
+    from sqlalchemy import func
+
+    from apps.api.routers.users import merge_user_into
+
+    src_clean = source_email.strip().lower()
+    dst_clean = target_email.strip().lower()
+    async with session_scope() as session:
+        source_user = (
+            await session.execute(select(User).where(func.lower(User.email) == src_clean))
+        ).scalar_one_or_none()
+        if source_user is None:
+            raise SystemExit(f"Source user not found: {source_email}")
+
+        target_user = (
+            await session.execute(select(User).where(func.lower(User.email) == dst_clean))
+        ).scalar_one_or_none()
+        if target_user is None:
+            raise SystemExit(f"Target user not found: {target_email}")
+
+        res = await merge_user_into(
+            session,
+            source_user,
+            target_user,
+            operator_email="cli:bootstrap",
+        )
+        print(
+            f"Merged {res.deleted_email} -> {res.target_user.email}: "
+            f"moved_targets={res.moved_targets}, deduped_targets={res.deduped_targets}, "
+            f"moved_user_recordings={res.moved_user_recordings}, "
+            f"moved_webhooks={res.moved_webhooks}, moved_orders={res.moved_orders}, "
+            f"total_targets={res.target_user.targets_count}, "
+            f"total_recordings={res.target_user.recordings_count}"
+        )
+
+
 def restore_sqlite_backup(backup_path: str, target_db_path: str | None = None) -> dict[str, Any]:
     """Verify and atomically restore a SQLite snapshot (.db or .db.gz), removing stale WAL/SHM."""
     from apps.postprocess_worker.maintenance import sqlite_path_from_url
@@ -404,6 +441,9 @@ def main() -> None:
     create.add_argument("email")
     reset_k = sub.add_parser("reset-key", help="Reset and print a new API key for user")
     reset_k.add_argument("email", nargs="?", default="admin@example.com")
+    merge_p = sub.add_parser("merge-user", help="Merge all data from source user into target user and delete source user")
+    merge_p.add_argument("source_email")
+    merge_p.add_argument("target_email")
     sub.add_parser("purge-recordings", help="Purge all recording files and sessions (keeps targets & users)")
     sub.add_parser("reset-all", help="Reset all data back to clean state (keeps only users & platforms)")
     seed_p = sub.add_parser("seed-targets", help="Seed TikTok targets from --handles or SEED_TIKTOK_HANDLES")
@@ -423,6 +463,8 @@ def main() -> None:
         asyncio.run(create_user(args.email))
     elif args.command == "reset-key":
         asyncio.run(reset_api_key(args.email))
+    elif args.command == "merge-user":
+        asyncio.run(merge_users_cli(args.source_email, args.target_email))
     elif args.command == "purge-recordings":
         asyncio.run(purge_recordings())
     elif args.command == "reset-all":

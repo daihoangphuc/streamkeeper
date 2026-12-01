@@ -259,5 +259,41 @@ assert.doesNotMatch(
   /Trạng thái Auth0|Auth0 Status/,
   "users-list.tsx must label sign-in status generically rather than legacy Auth0",
 );
+assert.match(
+  usersListSrc,
+  /\bonMerge\(/,
+  "users-list.tsx must trigger onMerge for merging user data cleanly",
+);
+
+const loginRouteSrc = fs.readFileSync(path.resolve(srcDir, "routes/login.tsx"), "utf8");
+assert.match(
+  loginRouteSrc,
+  /allowBreakGlassApiKey\s*=\s*params\.get\(["']apikey["']\)\s*===\s*["']1["']/,
+  "routes/login.tsx must gate break-glass API key form behind ?apikey=1",
+);
+assert.match(
+  loginRouteSrc,
+  /showApiKeyLogin\s*=\s*!showGoogleButton\s*\|\|\s*allowBreakGlassApiKey/,
+  "routes/login.tsx must show API key login only when Google is disabled or ?apikey=1 is passed",
+);
+assert.doesNotMatch(
+  loginRouteSrc,
+  /Đăng nhập bằng API Key|Sign in with API Key/,
+  "routes/login.tsx must not expose the public API key toggle when Google OAuth is active",
+);
+
+assert.match(
+  userDialogsSrc,
+  /export function MergeUserDialog\(/,
+  "user-dialogs.tsx must export MergeUserDialog",
+);
+
+const usersRepoSrc = fs.readFileSync(path.resolve(srcDir, "lib/repositories/users.ts"), "utf8");
+assert.match(
+  usersRepoSrc,
+  /async merge\(/,
+  "lib/repositories/users.ts must expose merge(sourceId, targetUserId)",
+);
+assert.match(usersRouteSrc, /<MergeUserDialog\b/, "routes/users.tsx must render MergeUserDialog");
 
 console.log("design system, a11y & modularity regressions: OK");

@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Clock,
   Edit2,
+  GitMerge,
   KeyRound,
   Radio,
   Send,
@@ -192,6 +193,7 @@ export function UsersList({
   onRetry,
   onPageChange,
   onEdit,
+  onMerge,
   onDelete,
 }: {
   users: UserAdminItem[];
@@ -208,6 +210,7 @@ export function UsersList({
   onRetry: () => void;
   onPageChange: (nextPage: number) => void;
   onEdit: (user: UserAdminItem) => void;
+  onMerge: (user: UserAdminItem) => void;
   onDelete: (user: UserAdminItem) => void;
 }) {
   const isSelfUser = (u: UserAdminItem) =>
@@ -242,7 +245,13 @@ export function UsersList({
             : "Only primary administrators can delete this account"
           : undefined;
 
-    return { isSelf, canEdit, canDelete, editTitle, deleteTitle };
+    const mergeTitle = !canDelete
+      ? deleteTitle
+      : lang === "vi"
+        ? `Gộp dữ liệu và xóa ${u.email}`
+        : `Merge data and delete ${u.email}`;
+
+    return { isSelf, canEdit, canDelete, editTitle, mergeTitle, deleteTitle };
   };
 
   return (
@@ -267,7 +276,8 @@ export function UsersList({
           {/* Mobile card view */}
           <div className="divide-y divide-border md:hidden">
             {users.map((u) => {
-              const { isSelf, canEdit, canDelete, editTitle, deleteTitle } = getPermissions(u);
+              const { isSelf, canEdit, canDelete, editTitle, mergeTitle, deleteTitle } =
+                getPermissions(u);
 
               return (
                 <div key={u.id} className="space-y-3 p-4">
@@ -304,6 +314,22 @@ export function UsersList({
                         aria-label={lang === "vi" ? `Chỉnh sửa ${u.email}` : `Edit ${u.email}`}
                       >
                         <Edit2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+                      </Button>
+                      <Button
+                        type="button"
+                        size="iconSm"
+                        variant="ghost"
+                        className="text-signal hover:bg-signal/10 hover:text-signal"
+                        disabled={!canDelete}
+                        aria-label={
+                          lang === "vi"
+                            ? `Gộp dữ liệu và xóa ${u.email}`
+                            : `Merge data and delete ${u.email}`
+                        }
+                        title={mergeTitle}
+                        onClick={() => onMerge(u)}
+                      >
+                        <GitMerge className="h-3.5 w-3.5" aria-hidden="true" />
                       </Button>
                       <Button
                         type="button"
@@ -369,7 +395,8 @@ export function UsersList({
               </thead>
               <tbody className="divide-y divide-border tabular-nums">
                 {users.map((u) => {
-                  const { isSelf, canEdit, canDelete, editTitle, deleteTitle } = getPermissions(u);
+                  const { isSelf, canEdit, canDelete, editTitle, mergeTitle, deleteTitle } =
+                    getPermissions(u);
 
                   return (
                     <tr key={u.id} className="transition-colors hover:bg-muted/30">
@@ -464,6 +491,23 @@ export function UsersList({
                               aria-hidden="true"
                             />
                             <span className="sr-only">Edit</span>
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-8 px-2.5 text-signal hover:bg-signal/10 hover:text-signal"
+                            disabled={!canDelete}
+                            aria-label={
+                              lang === "vi"
+                                ? `Gộp dữ liệu và xóa ${u.email}`
+                                : `Merge data and delete ${u.email}`
+                            }
+                            title={mergeTitle}
+                            onClick={() => onMerge(u)}
+                          >
+                            <GitMerge className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span className="sr-only">Merge</span>
                           </Button>
                           <Button
                             type="button"

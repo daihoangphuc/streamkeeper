@@ -6,7 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import (
@@ -19,6 +19,7 @@ from apps.api.auth import (
     require_role,
 )
 from apps.api.schemas import UtcDatetime
+from apps.api.target_service import detach_target
 from packages.core.logging import get_logger
 from packages.core.plans import (
     ALLOWED_PLAN_TIERS,
@@ -27,7 +28,17 @@ from packages.core.plans import (
     resolve_user_entitlements,
 )
 from packages.core.settings import get_settings
-from packages.db.models import RecordingSession, User, UserTarget
+from packages.db.models import (
+    AuditLog,
+    OrganizationMember,
+    PaymentOrder,
+    RecordingSession,
+    Target,
+    User,
+    UserRecording,
+    UserTarget,
+    Webhook,
+)
 from packages.db.session import get_session
 from packages.telegram.userbot import auto_create_channel_for_user, verify_channel_access
 
@@ -265,6 +276,23 @@ class UserUpdateIn(BaseModel):
     plan_tier: str | None = None
     max_targets_override: int | None = None
     plan_expires_at: UtcDatetime | None = None
+
+
+class UserMergeIn(BaseModel):
+    target_user_id: str
+
+
+class UserMergeOut(BaseModel):
+    ok: bool = True
+    message: str
+    deleted_user_id: str
+    deleted_email: str
+    target_user: UserAdminOut
+    moved_targets: int = 0
+    deduped_targets: int = 0
+    moved_user_recordings: int = 0
+    moved_webhooks: int = 0
+    moved_orders: int = 0
 
 
 def _validate_plan_fields(
@@ -564,6 +592,235 @@ async def update_user(
     return _to_user_admin_out(target_user, t_cnt, r_cnt)
 
 
+async def merge_user_into(
+    db: AsyncSession,
+    source_user: User,
+    target_user: User,
+    *,
+    operator_email: str | None = None,
+) -> UserMergeOut:
+    """Atomically transfer all owned resources from source_user to target_user and delete source_user."""
+    if source_user.id == target_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Không thể gộp tài khoản vào chính nó.",
+        )
+    if is_configured_super_admin(source_user):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Không thể gộp và xóa tài khoản đang được cấu hình trong biến môi trường ADMIN_EMAILS.",
+        )
+
+    source_id = source_user.id
+    source_email = source_user.email
+    target_id = target_user.id
+
+    existing_target_ids = set(
+        (
+            await db.execute(
+                select(UserTarget.target_id).where(UserTarget.user_id == target_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    source_targets = (
+        await db.execute(select(UserTarget).where(UserTarget.user_id == source_id))
+    ).scalars().all()
+    moved_targets = 0
+    deduped_targets = 0
+    for ut in source_targets:
+        if ut.target_id not in existing_target_ids:
+            existing_target_ids.add(ut.target_id)
+            db.add(
+                UserTarget(
+                    user_id=target_id,
+                    target_id=ut.target_id,
+                    status=ut.status,
+                    quality_pref=ut.quality_pref,
+                    check_interval_seconds=ut.check_interval_seconds,
+                    added_at=ut.added_at,
+                )
+            )
+            moved_targets += 1
+        else:
+            deduped_targets += 1
+    await db.execute(delete(UserTarget).where(UserTarget.user_id == source_id))
+
+    existing_rec_ids = set(
+        (
+            await db.execute(
+                select(UserRecording.recording_file_id).where(UserRecording.user_id == target_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    source_recs = (
+        await db.execute(select(UserRecording).where(UserRecording.user_id == source_id))
+    ).scalars().all()
+    moved_user_recordings = 0
+    for ur in source_recs:
+        if ur.recording_file_id not in existing_rec_ids:
+            existing_rec_ids.add(ur.recording_file_id)
+            db.add(
+                UserRecording(
+                    user_id=target_id,
+                    recording_file_id=ur.recording_file_id,
+                    created_at=ur.created_at,
+                )
+            )
+            moved_user_recordings += 1
+    await db.execute(delete(UserRecording).where(UserRecording.user_id == source_id))
+
+    wh_res = await db.execute(
+        update(Webhook).where(Webhook.user_id == source_id).values(user_id=target_id)
+    )
+    moved_webhooks = int(wh_res.rowcount or 0)
+
+    po_res = await db.execute(
+        update(PaymentOrder).where(PaymentOrder.user_id == source_id).values(user_id=target_id)
+    )
+    moved_orders = int(po_res.rowcount or 0)
+
+    existing_org_ids = set(
+        (
+            await db.execute(
+                select(OrganizationMember.organization_id).where(
+                    OrganizationMember.user_id == target_id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    source_orgs = (
+        await db.execute(select(OrganizationMember).where(OrganizationMember.user_id == source_id))
+    ).scalars().all()
+    for om in source_orgs:
+        if om.organization_id not in existing_org_ids:
+            existing_org_ids.add(om.organization_id)
+            db.add(
+                OrganizationMember(
+                    organization_id=om.organization_id,
+                    user_id=target_id,
+                    role=om.role,
+                    joined_at=om.joined_at,
+                )
+            )
+    await db.execute(delete(OrganizationMember).where(OrganizationMember.user_id == source_id))
+
+    await db.execute(
+        update(AuditLog).where(AuditLog.user_id == source_id).values(user_id=target_id)
+    )
+    db.add(
+        AuditLog(
+            user_id=target_id,
+            action="admin.user_merged",
+            resource_type="user",
+            resource_id=str(source_id),
+            payload_json={
+                "source_email": source_email,
+                "target_email": target_user.email,
+                "moved_targets": moved_targets,
+                "deduped_targets": deduped_targets,
+                "moved_user_recordings": moved_user_recordings,
+                "moved_webhooks": moved_webhooks,
+                "moved_orders": moved_orders,
+                "operator": operator_email or target_user.email,
+            },
+        )
+    )
+
+    if not (target_user.telegram_chat_id or "").strip() and (source_user.telegram_chat_id or "").strip():
+        target_user.telegram_chat_id = source_user.telegram_chat_id.strip()
+    if not (target_user.telegram_bot_token or "").strip() and (source_user.telegram_bot_token or "").strip():
+        target_user.telegram_bot_token = source_user.telegram_bot_token.strip()
+
+    # Flush child transfers/deletes before deleting source_user so ON DELETE CASCADE never hits moved rows.
+    await db.flush()
+    await db.delete(source_user)
+    await db.commit()
+    await db.refresh(target_user)
+
+    invalidate_api_key_cache(source_id)
+    invalidate_api_key_cache(target_id)
+
+    targets_sub, recs_sub = _user_counts_subqueries(target_id)
+    t_cnt, r_cnt = (await db.execute(select(targets_sub, recs_sub))).one()
+    target_out = _to_user_admin_out(target_user, t_cnt, r_cnt)
+
+    log.info(
+        "admin.user_merged",
+        source_id=str(source_id),
+        source_email=source_email,
+        target_id=str(target_id),
+        target_email=target_user.email,
+        moved_targets=moved_targets,
+        operator=operator_email or target_user.email,
+    )
+    return UserMergeOut(
+        ok=True,
+        message=(
+            f"Đã gộp {moved_targets} targets và {moved_user_recordings} bản ghi từ "
+            f"{source_email} vào {target_user.email} và xóa tài khoản cũ."
+        ),
+        deleted_user_id=str(source_id),
+        deleted_email=source_email,
+        target_user=target_out,
+        moved_targets=moved_targets,
+        deduped_targets=deduped_targets,
+        moved_user_recordings=moved_user_recordings,
+        moved_webhooks=moved_webhooks,
+        moved_orders=moved_orders,
+    )
+
+
+@router.post("/{user_id}/merge", response_model=UserMergeOut)
+async def merge_user(
+    user_id: str,
+    payload: UserMergeIn,
+    current_user: User = Depends(require_role(["admin", "owner"])),
+    db: AsyncSession = Depends(get_session),
+) -> UserMergeOut:
+    """Gộp toàn bộ dữ liệu từ user_id sang target_user_id và xóa tài khoản nguồn."""
+    source_uid = _parse_user_uuid(user_id)
+    target_uid = _parse_user_uuid(payload.target_user_id)
+    if current_user.id == source_uid:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Không thể gộp và xóa tài khoản bạn đang dùng để đăng nhập. Hãy đăng nhập bằng tài khoản đích rồi thực hiện.",
+        )
+    if source_uid == target_uid:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Không thể gộp tài khoản vào chính nó.",
+        )
+
+    source_user = (await db.execute(select(User).where(User.id == source_uid))).scalar_one_or_none()
+    if not source_user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Người dùng nguồn không tồn tại.")
+
+    target_user = (await db.execute(select(User).where(User.id == target_uid))).scalar_one_or_none()
+    if not target_user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Người dùng đích không tồn tại.")
+
+    if is_configured_super_admin(source_user):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Không thể gộp và xóa tài khoản đang được cấu hình trong biến môi trường ADMIN_EMAILS.",
+        )
+    if (source_user.role == "owner" or target_user.role == "owner") and not is_owner_privileged(
+        current_user
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Chỉ owner mới có quyền gộp tài khoản owner.",
+        )
+
+    return await merge_user_into(db, source_user, target_user, operator_email=current_user.email)
+
+
 @router.delete("/{user_id}", response_model=dict[str, Any])
 async def delete_user(
     user_id: str,
@@ -593,6 +850,21 @@ async def delete_user(
         )
 
     user_email = target_user.email
+    watched_target_ids = list(
+        (await db.execute(select(UserTarget.target_id).where(UserTarget.user_id == uid)))
+        .scalars()
+        .all()
+    )
+    await db.execute(delete(UserTarget).where(UserTarget.user_id == uid))
+    await db.execute(delete(UserRecording).where(UserRecording.user_id == uid))
+    await db.execute(delete(Webhook).where(Webhook.user_id == uid))
+    await db.execute(delete(OrganizationMember).where(OrganizationMember.user_id == uid))
+    await db.flush()
+    for tid in watched_target_ids:
+        tgt = await db.get(Target, tid)
+        if tgt is not None:
+            await detach_target(db, tgt)
+
     await db.delete(target_user)
     await db.commit()
     invalidate_api_key_cache(uid)

@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { AlertTriangle, RefreshCw, Search, UserPlus } from "lucide-react";
-import { useEffect, useState } from "react";
+import { AlertTriangle, GitMerge, RefreshCw, Search, UserPlus } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import { AdminGuard } from "@/components/admin-guard";
@@ -16,7 +16,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { CreateUserDialog, EditUserDialog } from "@/components/users/user-dialogs";
+import {
+  CreateUserDialog,
+  EditUserDialog,
+  MergeUserDialog,
+  type MergeUserCandidate,
+} from "@/components/users/user-dialogs";
 import { UsersList } from "@/components/users/users-list";
 import { describeApiError } from "@/lib/api-client";
 import { useLang } from "@/lib/i18n";
@@ -82,6 +87,7 @@ function UsersPage() {
 
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserAdminItem | null>(null);
+  const [mergingUser, setMergingUser] = useState<UserAdminItem | null>(null);
   const [deletingUser, setDeletingUser] = useState<UserAdminItem | null>(null);
 
   useEffect(() => {
@@ -155,10 +161,30 @@ function UsersPage() {
     },
   });
 
+  const mergeMutation = useMutation({
+    mutationFn: ({ sourceId, targetUserId }: { sourceId: string; targetUserId: string }) =>
+      usersRepository.merge(sourceId, targetUserId),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: qk.users() });
+      void queryClient.invalidateQueries({ queryKey: qk.currentUser() });
+      void queryClient.invalidateQueries({ queryKey: qk.targets() });
+      void queryClient.invalidateQueries({ queryKey: ["recordings"] });
+      void queryClient.invalidateQueries({ queryKey: ["recordings-page"] });
+      void queryClient.invalidateQueries({ queryKey: ["overview"] });
+      void queryClient.invalidateQueries({ queryKey: qk.webhooks() });
+      setMergingUser(null);
+      toast.success(res.message);
+    },
+    onError: (err) => {
+      toast.error(describeApiError(err).message);
+    },
+  });
+
   const deleteMutation = useMutation({
     mutationFn: (id: string) => usersRepository.delete(id),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: qk.users() });
+      void queryClient.invalidateQueries({ queryKey: qk.targets() });
       setDeletingUser(null);
       toast.success(lang === "vi" ? "Đã xóa người dùng thành công!" : "User deleted successfully!");
     },
@@ -167,9 +193,38 @@ function UsersPage() {
     },
   });
 
-  const users = data?.items ?? [];
+  const users = useMemo(() => data?.items ?? [], [data?.items]);
   const total = data?.total ?? 0;
   const totalPages = Math.ceil(total / pageSize) || 1;
+
+  const mergeCandidates = useMemo<MergeUserCandidate[]>(() => {
+    if (!mergingUser) return [];
+    const seen = new Set<string>();
+    const list: MergeUserCandidate[] = [];
+    if (currentUser && currentUser.id !== mergingUser.id) {
+      seen.add(currentUser.id);
+      list.push({
+        id: currentUser.id,
+        email: currentUser.email,
+        name: currentUser.name,
+        isSelf: true,
+      });
+    }
+    for (const u of users) {
+      if (u.id === mergingUser.id || seen.has(u.id)) continue;
+      seen.add(u.id);
+      list.push({
+        id: u.id,
+        email: u.email,
+        name: u.name,
+        isSelf: Boolean(
+          currentUser?.id === u.id ||
+          (currentUser?.email && currentUser.email.toLowerCase() === u.email.toLowerCase()),
+        ),
+      });
+    }
+    return list;
+  }, [mergingUser, currentUser, users]);
 
   return (
     <>
@@ -298,6 +353,7 @@ function UsersPage() {
           onRetry={() => void refetch()}
           onPageChange={setPage}
           onEdit={setEditingUser}
+          onMerge={setMergingUser}
           onDelete={setDeletingUser}
         />
       </div>
@@ -326,6 +382,25 @@ function UsersPage() {
         />
       ) : null}
 
+      {mergingUser ? (
+        <MergeUserDialog
+          sourceUser={mergingUser}
+          candidateTargets={mergeCandidates}
+          defaultTargetId={
+            currentUser && currentUser.id !== mergingUser.id
+              ? currentUser.id
+              : (mergeCandidates[0]?.id ?? "")
+          }
+          open={Boolean(mergingUser)}
+          onOpenChange={(open) => !open && setMergingUser(null)}
+          lang={lang}
+          loading={mergeMutation.isPending}
+          onSubmit={(targetUserId) =>
+            mergeMutation.mutate({ sourceId: mergingUser.id, targetUserId })
+          }
+        />
+      ) : null}
+
       {deletingUser ? (
         <ConfirmDialog
           open={Boolean(deletingUser)}
@@ -340,7 +415,7 @@ function UsersPage() {
               </p>
               <div className="flex items-start gap-2 rounded bg-destructive/10 p-2.5 text-xs text-destructive">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   {deletingUser.targets_count > 0 || deletingUser.recordings_count > 0 ? (
                     <p className="font-semibold">
                       {lang === "vi"
@@ -348,11 +423,30 @@ function UsersPage() {
                         : `Warning: This account owns ${deletingUser.targets_count} targets and ${deletingUser.recordings_count} recordings.`}
                     </p>
                   ) : null}
-                  <span>
+                  <span className="block">
                     {lang === "vi"
                       ? "Hành động này không thể hoàn tác. Mọi cấu hình theo dõi target và liên kết bản ghi của người dùng này sẽ bị gỡ bỏ."
                       : "This action cannot be undone. All target tracking subscriptions and recording links belonging to this user will be removed."}
                   </span>
+                  {(deletingUser.targets_count > 0 || deletingUser.recordings_count > 0) &&
+                  currentUser ? (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      className="mt-1 border-destructive/40 bg-background text-foreground hover:bg-muted"
+                      onClick={() => {
+                        const target = deletingUser;
+                        setDeletingUser(null);
+                        setMergingUser(target);
+                      }}
+                    >
+                      <GitMerge className="h-3 w-3 text-signal" aria-hidden="true" />
+                      {lang === "vi"
+                        ? "Chuyển sang Gộp dữ liệu & Xóa an toàn"
+                        : "Switch to Merge Data & Safe Delete"}
+                    </Button>
+                  ) : null}
                 </div>
               </div>
             </div>

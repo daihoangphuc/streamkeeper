@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Edit2, Info, Loader2, UserPlus } from "lucide-react";
+import { AlertTriangle, Edit2, GitMerge, Info, Loader2, UserPlus } from "lucide-react";
 
 import type { UserAdminItem, UserCreateIn, UserUpdateIn } from "@/lib/repositories/users";
 import { Button } from "@/components/ui/button";
@@ -541,6 +541,122 @@ export function EditUserDialog({
             <Button type="submit" disabled={loading}>
               {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}
               {lang === "vi" ? "Lưu thay đổi" : "Save Changes"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export interface MergeUserCandidate {
+  id: string;
+  email: string;
+  name?: string | null;
+  isSelf?: boolean;
+}
+
+export function MergeUserDialog({
+  sourceUser,
+  candidateTargets,
+  defaultTargetId,
+  open,
+  onOpenChange,
+  lang,
+  loading,
+  onSubmit,
+}: {
+  sourceUser: UserAdminItem;
+  candidateTargets: MergeUserCandidate[];
+  defaultTargetId: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  lang: string;
+  loading: boolean;
+  onSubmit: (targetUserId: string) => void;
+}) {
+  const [targetUserId, setTargetUserId] = useState(
+    defaultTargetId || candidateTargets[0]?.id || "",
+  );
+
+  useEffect(() => {
+    setTargetUserId(defaultTargetId || candidateTargets[0]?.id || "");
+  }, [open, sourceUser.id, defaultTargetId, candidateTargets]);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!targetUserId) return;
+    onSubmit(targetUserId);
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => (loading ? null : onOpenChange(next))}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <GitMerge className="h-5 w-5 text-signal" aria-hidden="true" />
+            {lang === "vi" ? "Gộp dữ liệu & Xóa tài khoản" : "Merge Data & Delete Account"}
+          </DialogTitle>
+          <DialogDescription>
+            {lang === "vi"
+              ? `Chuyển toàn bộ dữ liệu từ ${sourceUser.email} (${sourceUser.targets_count} targets · ${sourceUser.recordings_count} bản ghi) sang tài khoản đích rồi xóa tài khoản cũ.`
+              : `Transfer all data from ${sourceUser.email} (${sourceUser.targets_count} targets · ${sourceUser.recordings_count} recordings) to the destination account and delete the old account.`}
+          </DialogDescription>
+        </DialogHeader>
+
+        <form noValidate onSubmit={handleSubmit} className="space-y-4 py-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="merge-target">
+              {lang === "vi" ? "Tài khoản đích nhận dữ liệu" : "Destination Account"}
+            </Label>
+            <Select value={targetUserId} onValueChange={setTargetUserId} disabled={loading}>
+              <SelectTrigger id="merge-target">
+                <SelectValue
+                  placeholder={lang === "vi" ? "Chọn tài khoản đích…" : "Select destination…"}
+                />
+              </SelectTrigger>
+              <SelectContent>
+                {candidateTargets.map((candidate) => (
+                  <SelectItem key={candidate.id} value={candidate.id}>
+                    {candidate.email}
+                    {candidate.isSelf ? (lang === "vi" ? " (Bạn)" : " (You)") : ""}
+                    {candidate.name ? ` — ${candidate.name}` : ""}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="flex items-start gap-2.5 rounded-md border border-signal/25 bg-signal/5 p-3 text-xs text-muted-foreground">
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-signal" aria-hidden="true" />
+            <span>
+              {lang === "vi"
+                ? "Toàn bộ target đang theo dõi, bản ghi video, webhook, lịch sử thanh toán và cấu hình Telegram lưu trữ (nếu tài khoản đích chưa có) sẽ được chuyển nguyên vẹn sang tài khoản đích."
+                : "All watched targets, video recordings, webhooks, billing history, and Telegram storage fallback (if destination has none) will be transferred intact to the destination account."}
+            </span>
+          </div>
+
+          <div className="flex items-start gap-2.5 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>
+              {lang === "vi"
+                ? `Tài khoản ${sourceUser.email} sẽ bị xóa vĩnh viễn và API Key (nếu có) sẽ bị vô hiệu hóa ngay lập tức.`
+                : `Account ${sourceUser.email} will be permanently deleted and its API Key (if any) will be immediately revoked.`}
+            </span>
+          </div>
+
+          <DialogFooter className="pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+              disabled={loading}
+            >
+              {lang === "vi" ? "Hủy" : "Cancel"}
+            </Button>
+            <Button type="submit" variant="destructive" disabled={loading || !targetUserId}>
+              {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}
+              {lang === "vi" ? "Gộp dữ liệu & Xóa tài khoản" : "Merge Data & Delete Account"}
             </Button>
           </DialogFooter>
         </form>
