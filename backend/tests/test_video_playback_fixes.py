@@ -1050,3 +1050,314 @@ async def test_serve_media_telegram_non_ts_resolve_failure_returns_502(tmp_path)
         await storage.client.close()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_cold_ts_with_null_cache_serves_local_bot_api_without_sync_copy(tmp_path, monkeypatch):
+    """Cold .ts with file_path_cache=None resolving to a local Bot API file serves
+    directly via FileResponse instead of blocking first byte on a full cache copy."""
+    from apps.api.routers import _telegram_media as module
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    botapi_dir = tmp_path / "botapi"
+    docs_dir = botapi_dir / "documents"
+    docs_dir.mkdir(parents=True)
+    local_ts = docs_dir / "file_99.ts"
+    payload = b"local-bot-api-cold-ts-bytes"
+    local_ts.write_bytes(payload)
+
+    cache_dir = tmp_path / "tgcache"
+    settings = Settings(
+        telegram_bot_token="123456:ABC-DEF",
+        telegram_chat_id="-1001234567890",
+        telegram_api_base="https://api.telegram.org",
+        telegram_bot_api_data_dir=str(botapi_dir),
+        telegram_cache_dir=str(cache_dir),
+        secret_key="some_test_secret_key_that_is_long_enough_to_pass_validation",
+    )
+    storage = TelegramStorage(settings)
+    await storage.ensure_bucket()
+
+    key = "twitch/foo/sess-local/seg_00099.ts"
+    await _seed_object(
+        storage_key=key,
+        file_id="tg_local_99",
+        state="uploaded",
+        size_bytes=len(payload),
+        content_type="video/mp2t",
+        file_path_cache=None,
+    )
+
+    async def resolve_relative(_file_id: str) -> str:
+        return "documents/file_99.ts"
+
+    async def forbidden_download(*_args, **_kwargs):
+        raise AssertionError("_download_key_to_cache must not block local bot-api FileResponse")
+
+    scheduled_copies: list[str] = []
+    monkeypatch.setattr(storage.client, "get_file_path", resolve_relative)
+    monkeypatch.setattr(module, "_download_key_to_cache", forbidden_download)
+    monkeypatch.setattr(
+        module,
+        "_schedule_cache_copy",
+        lambda k, path, _st: scheduled_copies.append(f"{k}:{path}"),
+    )
+
+    try:
+        resp = await serve_media_telegram(storage, key, "999", "sig", dl=0, p=1)
+        assert isinstance(resp, FileResponse)
+        assert os.path.normpath(resp.path) == os.path.normpath(str(local_ts))
+        assert resp.headers.get("X-StreamKeeper-Media-Source") == "local-bot-api"
+        assert [os.path.normpath(x) for x in scheduled_copies] == [
+            os.path.normpath(f"{key}:{local_ts}")
+        ]
+    finally:
+        for t in list(module._PREFETCH_TASKS):
+            t.cancel()
+        if module._PREFETCH_TASKS:
+            await asyncio.gather(*list(module._PREFETCH_TASKS), return_exceptions=True)
+        await storage.client.close()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_warm_seek_cache_serializes_target_and_cancels_competing_tasks(tmp_path, monkeypatch):
+    """warm_seek_cache finishes target_segment before tail and cancels playback/old seeks."""
+    from apps.api.routers import _telegram_media as module
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    settings = _settings(str(tmp_path))
+    storage = TelegramStorage(settings)
+    await storage.ensure_bucket()
+    prefix = "twitch/foo/sess-seek-prio"
+    for idx in (10, 11, 12, 20, 21):
+        await _seed_object(
+            storage_key=f"{prefix}/seg_{idx:05d}.ts",
+            file_id=f"fid_{idx}",
+            state="uploaded",
+            size_bytes=16,
+            content_type="video/mp2t",
+        )
+
+    pb_cancelled = asyncio.Event()
+    old_seek_cancelled = asyncio.Event()
+    pb_started = asyncio.Event()
+    old_seek_started = asyncio.Event()
+
+    async def fake_bg(started: asyncio.Event, flag: asyncio.Event):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            flag.set()
+            raise
+
+    pb_task = asyncio.create_task(fake_bg(pb_started, pb_cancelled))
+    old_seek_task = asyncio.create_task(fake_bg(old_seek_started, old_seek_cancelled))
+    await asyncio.gather(pb_started.wait(), old_seek_started.wait())
+    module._PLAYBACK_WARM_TASKS[prefix] = pb_task
+    module._SEEK_WARM_TASKS[f"{prefix}:seek:10"] = old_seek_task
+
+    events: list[str] = []
+
+    async def spy_download(_store, key: str, _settings, prefetched_obj=None):
+        events.append(f"start:{key.rsplit('/', 1)[-1]}")
+        if key.endswith("seg_00020.ts"):
+            await asyncio.sleep(0.02)
+        events.append(f"done:{key.rsplit('/', 1)[-1]}")
+
+    monkeypatch.setattr(module, "_download_key_to_cache", spy_download)
+    try:
+        await module.warm_seek_cache(storage, f"{prefix}/index.m3u8", settings, target_segment=20, window=1)
+        task = module._SEEK_WARM_TASKS.get(f"{prefix}:seek:20")
+        assert task is not None
+        await task
+        await asyncio.gather(pb_task, old_seek_task, return_exceptions=True)
+
+        assert pb_cancelled.is_set()
+        assert old_seek_cancelled.is_set()
+        assert events.index("done:seg_00020.ts") < events.index("start:seg_00021.ts")
+    finally:
+        module._PLAYBACK_WARM_TASKS.pop(prefix, None)
+        for k in list(module._SEEK_WARM_TASKS):
+            if k.startswith(f"{prefix}:seek:"):
+                module._SEEK_WARM_TASKS.pop(k, None)
+        await storage.client.close()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_warm_playback_cache_tail_yields_to_foreground_media(tmp_path, monkeypatch):
+    """warm_playback_cache(max_segments=6) pauses selected[1:] while _ForegroundMediaGuard is active."""
+    from apps.api.routers import _telegram_media as module
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    settings = _settings(str(tmp_path))
+    storage = TelegramStorage(settings)
+    await storage.ensure_bucket()
+    prefix = "twitch/foo/sess-yield"
+    for idx in range(3):
+        await _seed_object(
+            storage_key=f"{prefix}/seg_{idx:05d}.ts",
+            file_id=f"fid_{idx}",
+            state="uploaded",
+            size_bytes=16,
+            content_type="video/mp2t",
+        )
+    # Seed cached manifest so _warm_manifest is an instant cache hit.
+    m_path = storage.cache_path_for(f"{prefix}/index.m3u8")
+    os.makedirs(os.path.dirname(m_path), exist_ok=True)
+    with open(m_path, "w", encoding="utf-8") as fh:
+        fh.write("#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10.0,\nseg_00000.ts\n#EXT-X-ENDLIST\n")
+
+    downloaded: list[str] = []
+    seg0_done = asyncio.Event()
+
+    async def spy_download(_store, key: str, _settings, prefetched_obj=None):
+        downloaded.append(key.rsplit("/", 1)[-1])
+        if key.endswith("seg_00000.ts"):
+            seg0_done.set()
+
+    monkeypatch.setattr(module, "_download_key_to_cache", spy_download)
+    try:
+        async with module._ForegroundMediaGuard():
+            await module.warm_playback_cache(storage, f"{prefix}/index.m3u8", settings, max_segments=6)
+            await asyncio.wait_for(seg0_done.wait(), timeout=2.0)
+            await asyncio.sleep(0.05)
+            # While foreground guard stays active, tail segments must remain paused.
+            assert downloaded == ["seg_00000.ts"]
+
+        task = module._PLAYBACK_WARM_TASKS.get(prefix)
+        if task is not None:
+            await asyncio.wait_for(task, timeout=2.0)
+        assert downloaded == ["seg_00000.ts", "seg_00001.ts", "seg_00002.ts"]
+    finally:
+        module._PLAYBACK_WARM_TASKS.pop(prefix, None)
+        await storage.client.close()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_playback_recording_warms_resume_segment_when_start_seconds_given(tmp_path, monkeypatch):
+    """playback_recording(..., start_seconds>0) invokes warm_seek_cache on the resolved segment."""
+    import uuid
+    from types import SimpleNamespace
+
+    from apps.api.routers import _telegram_media, recordings
+
+    settings = _settings(str(tmp_path))
+    storage = TelegramStorage(settings)
+    await storage.ensure_bucket()
+    rec_id = uuid.uuid4()
+    row = SimpleNamespace(
+        storage_key=f"twitch/foo/{rec_id}/index.m3u8",
+        format="hls",
+    )
+
+    async def fake_owned(*_args, **_kwargs):
+        return row
+
+    seek_calls: list[tuple[int, int]] = []
+    playback_calls: list[int | None] = []
+
+    async def fake_seg_index(_store, _key, _settings, t_sec: float):
+        assert t_sec == pytest.approx(125.5)
+        return 6
+
+    async def spy_seek(_store, _key, _settings, target_segment: int, window: int = 3):
+        seek_calls.append((target_segment, window))
+
+    async def spy_playback(_store, _key, _settings, max_segments=None):
+        playback_calls.append(max_segments)
+
+    spawned: list[asyncio.Task] = []
+    monkeypatch.setattr(recordings, "_owned_recording", fake_owned)
+    monkeypatch.setattr(recordings, "get_storage", lambda: storage)
+    monkeypatch.setattr(recordings, "_spawn_background_task", lambda c: spawned.append(asyncio.create_task(c)) or spawned[-1])
+    monkeypatch.setattr(_telegram_media, "segment_index_for_time", fake_seg_index)
+    monkeypatch.setattr(_telegram_media, "warm_seek_cache", spy_seek)
+    monkeypatch.setattr(_telegram_media, "warm_playback_cache", spy_playback)
+
+    fake_req = SimpleNamespace(state=SimpleNamespace(lang="vi"))
+    fake_user = SimpleNamespace(id=uuid.uuid4())
+    try:
+        await recordings.playback_recording(
+            rec_id, fake_req, prefetch=True, start_seconds=125.5, session=None, user=fake_user
+        )
+        await recordings.playback_recording(
+            rec_id, fake_req, prefetch=False, start_seconds=125.5, session=None, user=fake_user
+        )
+        if spawned:
+            await asyncio.gather(*spawned)
+        assert seek_calls == [(6, 1), (6, 3)]
+        assert playback_calls == []
+    finally:
+        await storage.client.close()
+
+
+@pytest.mark.asyncio
+async def test_vod_manifest_mem_cache_reuses_parsed_timeline_and_invalidates_on_change(tmp_path, monkeypatch):
+    """_VOD_MANIFEST_MEM_CACHE serves clean manifest + bisect seek without re-reading disk."""
+    from apps.api.routers import _telegram_media as module
+
+    settings = _settings(str(tmp_path))
+    storage = TelegramStorage(settings)
+    await storage.ensure_bucket()
+    key = "twitch/foo/sess-mem/index.m3u8"
+    cache_path = storage.cache_path_for(key)
+    os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+    with open(cache_path, "w", encoding="utf-8") as fh:
+        fh.write(
+            "#EXTM3U\n"
+            "#EXT-X-TARGETDURATION:10\n"
+            "#EXT-X-SK-TRACK-MAP:1\n"
+            "#EXTINF:10.0,\nseg_00000.ts\n"
+            "#EXTINF:10.0,\nseg_00001.ts\n"
+            "#EXT-X-ENDLIST\n"
+        )
+
+    read_calls = 0
+    orig_read = module._read_text_sync
+
+    def spy_read(path: str) -> str:
+        nonlocal read_calls
+        if path == cache_path:
+            read_calls += 1
+        return orig_read(path)
+
+    monkeypatch.setattr(module, "_read_text_sync", spy_read)
+    try:
+        assert await module.segment_index_for_time(storage, key, settings, 12.0) == 1
+        assert read_calls == 1
+        # Repeated seek-hints hit RAM without re-reading disk.
+        assert await module.segment_index_for_time(storage, key, settings, 2.0) == 0
+        assert await module.segment_index_for_time(storage, key, settings, 15.0) == 1
+        assert read_calls == 1
+
+        # Rewriting manifest with a new size invalidates the cached mtime/size entry.
+        with open(cache_path, "w", encoding="utf-8") as fh:
+            fh.write(
+                "#EXTM3U\n"
+                "#EXT-X-TARGETDURATION:10\n"
+                "#EXT-X-SK-TRACK-MAP:1\n"
+                "#EXTINF:10.0,\nseg_00000.ts\n"
+                "#EXTINF:10.0,\nseg_00001.ts\n"
+                "#EXTINF:10.0,\nseg_00002.ts\n"
+                "#EXT-X-ENDLIST\n"
+            )
+        assert await module.segment_index_for_time(storage, key, settings, 25.0) == 2
+        assert read_calls == 2
+    finally:
+        for k in list(module._VOD_MANIFEST_MEM_CACHE):
+            if k[0] == cache_path:
+                module._VOD_MANIFEST_MEM_CACHE.pop(k, None)
+        await storage.client.close()

@@ -14,12 +14,14 @@ import { TargetAvatar } from "@/components/target-avatar";
 import { Button } from "@/components/ui/button";
 import { DeleteProgressBar } from "@/components/upload-progress";
 import { RecordingPlayer } from "@/components/video-player";
+import { preloadHlsModule } from "@/components/player/use-hls-player";
 import { useDeleteProgress } from "@/hooks/use-live-events";
-import { apiUrl, describeApiError } from "@/lib/api-client";
+import { ApiError, apiUrl, describeApiError } from "@/lib/api-client";
 import type { ExportJobOut, RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
 import { fmtAgo, fmtBytes, fmtDuration } from "@/lib/format";
 import { useLang, useT } from "@/lib/i18n";
-import { qk, getGlobalQueryClient, useRepoQuery } from "@/lib/queries";
+import { getResumeSeconds, getWatchProgress } from "@/lib/player-prefs";
+import { getGlobalQueryClient, qk } from "@/lib/queries";
 import {
   deleteProgressPercent,
   formatRecordingTitle,
@@ -38,6 +40,30 @@ export const Route = createFileRoute("/recordings/$id")({
   component: RecordingDetail,
 });
 
+function findCachedRecording(recordingId: string): RecordingOut | undefined {
+  const qc = getGlobalQueryClient();
+  if (!qc) return undefined;
+  for (const [, data] of qc.getQueriesData<{ rows?: Array<{ recording?: RecordingOut }> }>({
+    queryKey: ["recordings-page"],
+  })) {
+    const hit = data?.rows?.find((item) => item?.recording?.id === recordingId)?.recording;
+    if (hit) return hit;
+  }
+  for (const [, data] of qc.getQueriesData<RecordingOut[]>({ queryKey: ["recordings"] })) {
+    if (Array.isArray(data)) {
+      const hit = data.find((item) => item?.id === recordingId);
+      if (hit) return hit;
+    }
+  }
+  for (const [, data] of qc.getQueriesData<{ recordings?: RecordingOut[] }>({
+    queryKey: ["overview"],
+  })) {
+    const hit = data?.recordings?.find((item) => item?.id === recordingId);
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
 function RecordingDetail() {
   const tr = useT();
   const lang = useLang();
@@ -46,12 +72,36 @@ function RecordingDetail() {
   const { id } = Route.useParams();
   const navigate = useNavigate();
 
-  const recordingState = useRepoQuery<RecordingOut>(qk.recording(id), () =>
-    recordingsRepository.get(id),
-  );
+  useEffect(() => {
+    preloadHlsModule();
+  }, []);
+
+  const recordingQuery = useQuery<RecordingOut, Error>({
+    queryKey: qk.recording(id),
+    queryFn: () => recordingsRepository.get(id),
+    initialData: () => findCachedRecording(id),
+    initialDataUpdatedAt: 0,
+    staleTime: 30_000,
+    gcTime: 600_000,
+    retry: (failureCount, error) => {
+      if (
+        error instanceof ApiError &&
+        (error.status === 401 || error.status === 403 || error.status === 429)
+      ) {
+        return false;
+      }
+      return failureCount < 1;
+    },
+    refetchOnWindowFocus: false,
+  });
   const playbackQuery = useQuery<{ url: string; format?: string } | null>({
     queryKey: qk.playback(id),
-    queryFn: () => recordingsRepository.playback(id).catch(() => null),
+    queryFn: () => {
+      const startSeconds = getResumeSeconds(getWatchProgress(id)) ?? undefined;
+      return recordingsRepository
+        .playback(id, startSeconds ? { startSeconds } : undefined)
+        .catch(() => null);
+    },
     staleTime: 30 * 60 * 1000,
     gcTime: 60 * 60 * 1000,
     refetchOnWindowFocus: false,
@@ -64,8 +114,7 @@ function RecordingDetail() {
   } | null>(null);
   const resolvedDuration = resolvedDurationById?.id === id ? resolvedDurationById.value : null;
 
-  const initialLoading =
-    recordingState.initialLoading || (playbackQuery.isPending && playbackQuery.data === undefined);
+  const initialLoading = recordingQuery.isPending && recordingQuery.data === undefined;
 
   const [busy, setBusy] = useState<"delete" | "export" | "download" | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -76,7 +125,7 @@ function RecordingDetail() {
   const exportStartedAtRef = useRef<number | null>(null);
   const [exportDurationMs, setExportDurationMs] = useState<number | null>(null);
 
-  const recording = recordingState.data;
+  const recording = recordingQuery.data ?? null;
   const displayDurationSeconds =
     recording &&
     resolvedDuration !== null &&
@@ -362,13 +411,13 @@ function RecordingDetail() {
     );
   }
 
-  if (recordingState.error || !recording) {
+  if (recordingQuery.error || !recording) {
     return (
       <>
         <Topbar title={tr("page.recording.title")} subtitle="Thông tin bản ghi" />
         <div className="page-container">
           <div className="panel">
-            <LoadError error={recordingState.error} onRetry={recordingState.refetch} />
+            <LoadError error={recordingQuery.error} onRetry={() => void recordingQuery.refetch()} />
           </div>
         </div>
       </>
@@ -559,6 +608,7 @@ function RecordingDetail() {
             <RecordingPlayer
               recordingId={recording.id}
               initialSource={playbackQuery.data ?? null}
+              initialSourcePending={playbackQuery.isPending && playbackQuery.data === undefined}
               poster={recording.thumbnail_url ?? null}
               storyboardUrl={segmented ? recordingsRepository.urls.storyboard(recording.id) : null}
               title={displayTitle}

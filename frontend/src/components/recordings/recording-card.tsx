@@ -9,7 +9,11 @@ import { DeleteProgressBar } from "@/components/upload-progress";
 import type { RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
 import { fmtAgo, fmtBytes, fmtDuration } from "@/lib/format";
 import { useLang, useT } from "@/lib/i18n";
-import { cancelPlaybackPrefetch, schedulePlaybackPrefetch } from "@/lib/playback-prefetch";
+import {
+  cancelPlaybackPrefetch,
+  prefetchPlayback,
+  schedulePlaybackPrefetch,
+} from "@/lib/playback-prefetch";
 import { getWatchProgressPct } from "@/lib/player-prefs";
 import { formatRecordingTitle, isDeleting } from "@/lib/recording-display";
 import { cn } from "@/lib/utils";
@@ -70,6 +74,7 @@ export const RecordingCard = memo(function RecordingCard({
           params={{ id: r.id }}
           onMouseEnter={() => schedulePlaybackPrefetch(r.id)}
           onMouseLeave={() => cancelPlaybackPrefetch(r.id)}
+          onPointerDown={() => prefetchPlayback(r.id)}
           className="scanline relative block aspect-video overflow-hidden bg-black"
         >
           <div className="h-full w-full transition-transform duration-500 group-hover:scale-105">
@@ -129,6 +134,7 @@ export const RecordingCard = memo(function RecordingCard({
           params={{ id: r.id }}
           onMouseEnter={() => schedulePlaybackPrefetch(r.id)}
           onMouseLeave={() => cancelPlaybackPrefetch(r.id)}
+          onPointerDown={() => prefetchPlayback(r.id)}
           className="block"
         >
           <div className="truncate text-sm font-medium hover:text-primary">{title}</div>

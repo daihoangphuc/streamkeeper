@@ -331,6 +331,7 @@ async def playback_recording(
     recording_id: UUID,
     request: Request,
     prefetch: bool = Query(False),
+    start_seconds: float | None = Query(None, ge=0),
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
@@ -344,16 +345,54 @@ async def playback_recording(
             )
         url = await storage.presign_prefix(row.storage_key)
         if getattr(storage, "cache_dir", None):
-            from apps.api.routers._telegram_media import warm_playback_cache
-            is_prefetch = prefetch is True
-            _spawn_background_task(
-                warm_playback_cache(
-                    storage,
-                    row.storage_key,
-                    storage.settings,
-                    max_segments=2 if is_prefetch else 6,
-                )
+            from apps.api.routers._telegram_media import (
+                segment_index_for_time,
+                warm_playback_cache,
+                warm_seek_cache,
             )
+
+            is_prefetch = prefetch is True
+            resume_at = (
+                float(start_seconds)
+                if (
+                    isinstance(start_seconds, (int, float))
+                    and not isinstance(start_seconds, bool)
+                    and start_seconds > 0
+                )
+                else 0.0
+            )
+            if resume_at > 0:
+
+                async def _warm_from_resume() -> None:
+                    resolved = await segment_index_for_time(
+                        storage, row.storage_key, storage.settings, resume_at
+                    )
+                    if resolved is not None and resolved > 0:
+                        await warm_seek_cache(
+                            storage,
+                            row.storage_key,
+                            storage.settings,
+                            resolved,
+                            window=1 if is_prefetch else 3,
+                        )
+                    else:
+                        await warm_playback_cache(
+                            storage,
+                            row.storage_key,
+                            storage.settings,
+                            max_segments=2 if is_prefetch else 6,
+                        )
+
+                _spawn_background_task(_warm_from_resume())
+            else:
+                _spawn_background_task(
+                    warm_playback_cache(
+                        storage,
+                        row.storage_key,
+                        storage.settings,
+                        max_segments=2 if is_prefetch else 6,
+                    )
+                )
     else:
         url = await storage.presign_download(row.storage_key)
     return {"url": url, "format": row.format}

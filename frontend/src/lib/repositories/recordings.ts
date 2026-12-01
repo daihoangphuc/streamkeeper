@@ -99,11 +99,20 @@ export const recordingsRepository = {
 
   async playback(
     id: string,
-    opts?: { prefetch?: boolean },
+    opts?: { prefetch?: boolean; startSeconds?: number },
   ): Promise<{ url: string; format?: string }> {
+    const query: Record<string, string | boolean> = {};
+    if (opts?.prefetch) query.prefetch = true;
+    if (
+      typeof opts?.startSeconds === "number" &&
+      Number.isFinite(opts.startSeconds) &&
+      opts.startSeconds > 0
+    ) {
+      query.start_seconds = opts.startSeconds.toFixed(2);
+    }
     return (
       await api.get<{ url: string; format?: string }>(`/api/v1/recordings/${id}/playback`, {
-        query: opts?.prefetch ? { prefetch: true } : undefined,
+        query: Object.keys(query).length > 0 ? query : undefined,
       })
     ).data;
   },

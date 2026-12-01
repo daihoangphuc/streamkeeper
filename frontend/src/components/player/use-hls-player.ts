@@ -43,6 +43,10 @@ function getHlsModule(): Promise<typeof import("hls.js")> {
   return hlsModulePromise;
 }
 
+export function preloadHlsModule(): void {
+  void getHlsModule().catch(() => {});
+}
+
 function isAbortPlayError(err: unknown): boolean {
   return err instanceof DOMException && err.name === "AbortError";
 }
@@ -51,6 +55,7 @@ export function useHlsPlayer({
   recordingId,
   poster,
   initialSource,
+  initialSourcePending = false,
   storyboardUrl,
   title,
   artist,
@@ -66,6 +71,7 @@ export function useHlsPlayer({
   | "recordingId"
   | "poster"
   | "initialSource"
+  | "initialSourcePending"
   | "storyboardUrl"
   | "title"
   | "artist"
@@ -211,24 +217,6 @@ export function useHlsPlayer({
     initialSeekResetRef.current = false;
     loadStartRef.current = typeof performance !== "undefined" ? performance.now() : 0;
 
-    const storyboardAbort = new AbortController();
-    setStory(null);
-    void (async () => {
-      try {
-        if (!storyboardUrl) return;
-        const res = await api.get<string>(`/api/v1/recordings/${recordingId}/storyboard.vtt`, {
-          parse: "text",
-          suppressUnauthorizedRedirect: true,
-          signal: storyboardAbort.signal,
-        });
-        const text = typeof res.data === "string" ? res.data : "";
-        const parsed = parseStoryboardVtt(text);
-        if (!cancelled && parsed) setStory(parsed);
-      } catch {
-        /* storyboard is non-critical */
-      }
-    })();
-
     void (async () => {
       if (poster === undefined) {
         void recordingsRepository
@@ -241,7 +229,7 @@ export function useHlsPlayer({
 
       if (initialSource?.url) {
         if (initialSource.format === "hls" || initialSource.url.includes(".m3u8")) {
-          void getHlsModule().catch(() => {});
+          preloadHlsModule();
         }
         hasLoadedSourceRef.current = true;
         setSource({ url: apiUrl(initialSource.url), format: initialSource.format ?? "mp4" });
@@ -249,8 +237,14 @@ export function useHlsPlayer({
         return;
       }
 
+      if (initialSourcePending) {
+        preloadHlsModule();
+        setLoading(true);
+        return;
+      }
+
       // Warm the hls.js chunk in parallel with GET /playback to eliminate the 3-step waterfall.
-      void getHlsModule().catch(() => {});
+      preloadHlsModule();
       try {
         const res = await api.get<PlaybackSource>(`/api/v1/recordings/${recordingId}/playback`);
         if (cancelled) return;
@@ -268,9 +262,58 @@ export function useHlsPlayer({
 
     return () => {
       cancelled = true;
-      storyboardAbort.abort();
     };
-  }, [recordingId, storyboardUrl, poster, initialSource?.url, initialSource?.format]);
+  }, [recordingId, poster, initialSource?.url, initialSource?.format, initialSourcePending]);
+
+  const hasResolvedSource = Boolean(source);
+  useEffect(() => {
+    setStory(null);
+    if (!storyboardUrl || !hasResolvedSource) return;
+
+    let cancelled = false;
+    let triggered = false;
+    let timer: number | null = null;
+    const storyboardAbort = new AbortController();
+    const video = videoRef.current;
+
+    const startFetch = () => {
+      if (triggered || cancelled) return;
+      triggered = true;
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      video?.removeEventListener("loadedmetadata", startFetch);
+      void (async () => {
+        try {
+          const res = await api.get<string>(`/api/v1/recordings/${recordingId}/storyboard.vtt`, {
+            parse: "text",
+            suppressUnauthorizedRedirect: true,
+            signal: storyboardAbort.signal,
+          });
+          const text = typeof res.data === "string" ? res.data : "";
+          const parsed = parseStoryboardVtt(text);
+          if (!cancelled && parsed) setStory(parsed);
+        } catch {
+          /* storyboard is non-critical */
+        }
+      })();
+    };
+
+    if (video && video.readyState >= 1) {
+      startFetch();
+    } else {
+      video?.addEventListener("loadedmetadata", startFetch, { once: true });
+      timer = window.setTimeout(startFetch, 1500);
+    }
+
+    return () => {
+      cancelled = true;
+      storyboardAbort.abort();
+      if (timer !== null) window.clearTimeout(timer);
+      video?.removeEventListener("loadedmetadata", startFetch);
+    };
+  }, [recordingId, storyboardUrl, hasResolvedSource]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -441,8 +484,8 @@ export function useHlsPlayer({
           return;
         }
       }
-      video.currentTime = clamped;
       sendSeekHintRef.current(clamped, true);
+      video.currentTime = clamped;
     };
 
     const onWaiting = () => {
@@ -610,7 +653,7 @@ export function useHlsPlayer({
       if (recoveryPosition === null) {
         if (!initialSeekResetRef.current) {
           initialSeekResetRef.current = true;
-          if (video.currentTime > 0) video.currentTime = 0;
+          if (video.paused && video.currentTime > 1) video.currentTime = 0;
         }
         return;
       }
@@ -999,6 +1042,9 @@ export function useHlsPlayer({
           };
 
           mountHls(startPos, false);
+          if (startPos > 0) {
+            dispatchSeekHint(startPos, false);
+          }
 
           let stallSince = 0;
           watchdogTimer = window.setInterval(() => {

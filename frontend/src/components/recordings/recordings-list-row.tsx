@@ -9,7 +9,11 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { DeleteProgressBar } from "@/components/upload-progress";
 import { fmtAgo, fmtBytes, fmtDuration } from "@/lib/format";
 import { useLang, useT } from "@/lib/i18n";
-import { cancelPlaybackPrefetch, schedulePlaybackPrefetch } from "@/lib/playback-prefetch";
+import {
+  cancelPlaybackPrefetch,
+  prefetchPlayback,
+  schedulePlaybackPrefetch,
+} from "@/lib/playback-prefetch";
 import { formatRecordingTitle } from "@/lib/recording-display";
 import { cn } from "@/lib/utils";
 
@@ -78,6 +82,7 @@ export function RecordingsListTable({
                   params={{ id: row.recording.id }}
                   onMouseEnter={() => schedulePlaybackPrefetch(row.recording.id)}
                   onMouseLeave={() => cancelPlaybackPrefetch(row.recording.id)}
+                  onPointerDown={() => prefetchPlayback(row.recording.id)}
                   className="min-w-0"
                 >
                   <div className="truncate text-sm font-medium hover:text-primary">{title}</div>

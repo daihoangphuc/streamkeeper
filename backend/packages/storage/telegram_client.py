@@ -482,7 +482,7 @@ class TelegramClient:
         assert last_exc is not None
         raise last_exc
 
-    async def stream_file(self, file_path: str, chunk_size: int = 65536) -> AsyncIterator[bytes]:
+    async def stream_file(self, file_path: str, chunk_size: int = 262144) -> AsyncIterator[bytes]:
         if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path):
             f = await asyncio.to_thread(open, file_path, "rb")
             try:

@@ -8,6 +8,7 @@ export type RecordingPlayerProps = {
   recordingId: string;
   poster?: string | null;
   initialSource?: { url: string; format?: string } | null;
+  initialSourcePending?: boolean;
   /** URL WebVTT storyboard (/recordings/{id}/storyboard.vtt). Co thi hover timeline hien preview. */
   storyboardUrl?: string | null;
   title?: string;

@@ -22,6 +22,7 @@ export function RecordingPlayer({
   recordingId,
   poster,
   initialSource,
+  initialSourcePending,
   storyboardUrl,
   title,
   artist,
@@ -45,6 +46,7 @@ export function RecordingPlayer({
     recordingId,
     poster,
     initialSource,
+    initialSourcePending,
     storyboardUrl,
     title,
     artist,
@@ -124,7 +126,7 @@ export function RecordingPlayer({
           ref={player.videoRef}
           controls={false}
           playsInline
-          preload="metadata"
+          preload="auto"
           poster={player.posterUrl ?? undefined}
           onPointerDown={ui.handleVideoPointerDown}
           onClick={ui.handleVideoClick}
