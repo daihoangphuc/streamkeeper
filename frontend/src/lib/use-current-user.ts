@@ -64,9 +64,9 @@ export function useCurrentUser(options?: { enabled?: boolean }) {
     .toLowerCase()
     .trim();
   const planTier =
-    rawPlan === "pro" || rawPlan === "unlimited"
+    rawPlan === "pro" || rawPlan === "studio" || rawPlan === "unlimited"
       ? rawPlan
-      : ("free" as "free" | "pro" | "unlimited");
+      : ("free" as "free" | "pro" | "studio" | "unlimited");
 
   useEffect(() => {
     if (!query.data) return;
@@ -85,9 +85,11 @@ export function useCurrentUser(options?: { enabled?: boolean }) {
       ? query.data.max_targets
       : isAdmin
         ? 0
-        : planTier === "pro"
-          ? 10
-          : 2;
+        : planTier === "studio"
+          ? 35
+          : planTier === "pro"
+            ? 10
+            : 2;
   const targetsUsed = typeof query.data?.targets_used === "number" ? query.data.targets_used : 0;
   const canExportMp4 =
     typeof query.data?.can_export_mp4 === "boolean"

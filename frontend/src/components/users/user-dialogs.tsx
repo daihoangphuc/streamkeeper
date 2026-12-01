@@ -198,7 +198,8 @@ export function CreateUserDialog({
                 <SelectContent>
                   <SelectItem value="free">Free (2 targets)</SelectItem>
                   <SelectItem value="pro">Pro (10 · MP4)</SelectItem>
-                  <SelectItem value="unlimited">Unlimited (∞)</SelectItem>
+                  <SelectItem value="studio">Studio (35 · MP4)</SelectItem>
+                  <SelectItem value="unlimited">Unlimited (∞ · Admin)</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -445,7 +446,8 @@ export function EditUserDialog({
                 <SelectContent>
                   <SelectItem value="free">Free (2 targets)</SelectItem>
                   <SelectItem value="pro">Pro (10 · MP4)</SelectItem>
-                  <SelectItem value="unlimited">Unlimited (∞)</SelectItem>
+                  <SelectItem value="studio">Studio (35 · MP4)</SelectItem>
+                  <SelectItem value="unlimited">Unlimited (∞ · Admin)</SelectItem>
                 </SelectContent>
               </Select>
             </div>

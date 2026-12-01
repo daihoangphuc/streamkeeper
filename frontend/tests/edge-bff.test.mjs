@@ -1,6 +1,7 @@
 // Regressions for Cloudflare Worker Edge BFF (AES-GCM cookies, chunking, PKCE, CSRF, proxy auth).
 // Run with: npm test (from frontend/)
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -16,6 +17,13 @@ const js = ts.transpileModule(source, {
 
 const probeFile = path.resolve(root, "__worker_bff_probe.mjs");
 fs.writeFileSync(probeFile, js);
+
+const queueSrcPath = path.resolve(root, "worker-billing-queue.ts");
+const queueJs = ts.transpileModule(fs.readFileSync(queueSrcPath, "utf8"), {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+const queueProbeFile = path.resolve(root, "__worker_billing_queue_probe.mjs");
+fs.writeFileSync(queueProbeFile, queueJs);
 
 function getSetCookies(res) {
   if (typeof res.headers.getSetCookie === "function") {
@@ -524,9 +532,153 @@ try {
     assert.equal(res.headers.get("authorization"), null);
     assert.equal(res.setCookies.length, 0);
   }
+
+  // 9) Cloudflare Queues Edge Producer & Consumer for Polar.sh Standard Webhooks
+  {
+    const bq = await import(pathToFileURL(queueProbeFile).href);
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    function signPolar(
+      rawBody,
+      secret,
+      { id = "msg_edge_1", ts = nowSec, decodeWhsec = false } = {},
+    ) {
+      const key = decodeWhsec
+        ? Buffer.from(secret.slice("whsec_".length), "base64")
+        : Buffer.from(secret, "utf8");
+      const sig = crypto
+        .createHmac("sha256", key)
+        .update(`${id}.${ts}.${rawBody}`, "utf8")
+        .digest("base64");
+      return {
+        "Content-Type": "application/json",
+        "webhook-id": id,
+        "webhook-timestamp": String(ts),
+        "webhook-signature": `v1,${sig}`,
+      };
+    }
+
+    const polarSecret = "polar_whs_edge_test_secret_999";
+    const sampleBody = JSON.stringify({
+      type: "order.paid",
+      data: { id: "ord_polar_edge_1", subtotal_amount: 599, currency: "usd" },
+    });
+
+    // Edge signature verifier accepts both literal polar_whs_ and base64 whsec_ secrets
+    const validHeaders = new Headers(signPolar(sampleBody, polarSecret));
+    const okLiteral = await bq.verifyPolarWebhookSignatureEdge(
+      sampleBody,
+      validHeaders,
+      polarSecret,
+      nowSec,
+    );
+    assert.equal(okLiteral.ok, true);
+
+    const whsecSecret =
+      "whsec_" + Buffer.from("0123456789abcdef0123456789abcdef").toString("base64");
+    const whsecHeaders = new Headers(signPolar(sampleBody, whsecSecret, { decodeWhsec: true }));
+    const okWhsec = await bq.verifyPolarWebhookSignatureEdge(
+      sampleBody,
+      whsecHeaders,
+      whsecSecret,
+      nowSec,
+    );
+    assert.equal(okWhsec.ok, true);
+
+    // Reject stale timestamp (> 300s) and tampered body before enqueueing
+    const staleHeaders = new Headers(signPolar(sampleBody, polarSecret, { ts: nowSec - 600 }));
+    const staleRes = await bq.verifyPolarWebhookSignatureEdge(
+      sampleBody,
+      staleHeaders,
+      polarSecret,
+      nowSec,
+    );
+    assert.equal(staleRes.ok, false);
+
+    const queuedMessages = [];
+    const queueEnv = {
+      POLAR_WEBHOOK_SECRET: polarSecret,
+      BILLING_QUEUE_RELAY_SECRET: "relay-secret-abc",
+      BILLING_WEBHOOK_QUEUE: {
+        async send(msg) {
+          queuedMessages.push(msg);
+        },
+      },
+    };
+
+    const webhookUrl = new URL("https://streamkeeper.phucndh.tech/api/v1/billing/webhook/polar");
+    // Unauthenticated spam must be rejected with 401 and burn ZERO queue operations
+    const badReq = new Request(webhookUrl, {
+      method: "POST",
+      headers: signPolar(sampleBody, "wrong-secret"),
+      body: sampleBody,
+    });
+    const badRes = await bq.handleEdgeBillingWebhook(badReq, webhookUrl, queueEnv);
+    assert.equal(badRes.status, 401);
+    assert.equal(queuedMessages.length, 0);
+
+    // Valid signed webhook enqueues immediately and replies 200 without contacting origin
+    const goodReq = new Request(webhookUrl, {
+      method: "POST",
+      headers: signPolar(sampleBody, polarSecret),
+      body: sampleBody,
+    });
+    const goodRes = await bq.handleEdgeBillingWebhook(goodReq, webhookUrl, queueEnv);
+    assert.equal(goodRes.status, 200);
+    const goodJson = await goodRes.json();
+    assert.equal(goodJson.ok, true);
+    assert.equal(goodJson.status, "queued");
+    assert.equal(queuedMessages.length, 1);
+    assert.equal(queuedMessages[0].provider, "polar");
+    assert.equal(queuedMessages[0].rawBody, sampleBody);
+
+    // Consumer relays to origin with X-SK-Queue-Relay headers; acks 200, retries 502 with backoff
+    const acked = [];
+    const retried = [];
+    let relayedHeaders = null;
+    let callCount = 0;
+    globalThis.fetch = async (targetUrl, init) => {
+      callCount += 1;
+      assert.equal(String(targetUrl), "https://origin.internal.test/api/v1/billing/webhook/polar");
+      relayedHeaders = new Headers(init?.headers);
+      if (callCount === 1) {
+        return new Response("Bad Gateway", { status: 502 });
+      }
+      return new Response(JSON.stringify({ ok: true, status: "paid" }), { status: 200 });
+    };
+
+    const makeBatch = (attempts) => ({
+      queue: "streamkeeper-billing-webhooks",
+      messages: [
+        {
+          id: "qmsg-1",
+          timestamp: new Date(),
+          attempts,
+          body: queuedMessages[0],
+          ack: () => acked.push(attempts),
+          retry: (opts) => retried.push({ attempts, delaySeconds: opts?.delaySeconds }),
+        },
+      ],
+    });
+
+    // Attempt 1 -> VPS returns 502 (restarting) -> retries with 15s backoff
+    await bq.consumeBillingWebhookBatch(makeBatch(1), queueEnv, ORIGIN);
+    assert.equal(acked.length, 0);
+    assert.deepEqual(retried, [{ attempts: 1, delaySeconds: 15 }]);
+    assert.equal(relayedHeaders.get("x-sk-queue-relay"), "1");
+    assert.equal(relayedHeaders.get("x-sk-queue-relay-secret"), "relay-secret-abc");
+
+    // Attempt 2 -> VPS is back (200 OK) -> acked!
+    await bq.consumeBillingWebhookBatch(makeBatch(2), queueEnv, ORIGIN);
+    assert.deepEqual(acked, [2]);
+    assert.equal(bq.computeRetryDelaySeconds(1), 15);
+    assert.equal(bq.computeRetryDelaySeconds(3), 60);
+    assert.equal(bq.computeRetryDelaySeconds(8), 300);
+  }
 } finally {
   globalThis.fetch = origFetch;
   fs.rmSync(probeFile, { force: true });
+  fs.rmSync(queueProbeFile, { force: true });
 }
 
 console.log("edge BFF session, chunking, PKCE, CSRF & proxy regressions: OK");

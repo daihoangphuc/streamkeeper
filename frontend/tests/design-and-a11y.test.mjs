@@ -331,4 +331,20 @@ assert.match(
   "routes/__root.tsx must use resolvedLocation.pathname and wrap Outlet with Suspense to keep shells intact during lazy chunk transitions",
 );
 
+const pricingRouteSrc = fs.readFileSync(path.resolve(srcDir, "routes/pricing.tsx"), "utf8");
+assert.match(pricingRouteSrc, /Polar/, "routes/pricing.tsx must use Polar.sh checkout");
+assert.match(pricingRouteSrc, /Studio/, "routes/pricing.tsx must offer capped Studio tier");
+assert.doesNotMatch(
+  pricingRouteSrc,
+  /VietQR|img\.vietqr\.io/i,
+  "routes/pricing.tsx must not render legacy VietQR bank transfer UI",
+);
+
+const wranglerSrc = fs.readFileSync(path.resolve(root, "wrangler.jsonc"), "utf8");
+assert.match(
+  wranglerSrc,
+  /streamkeeper-billing-webhooks[\s\S]*streamkeeper-billing-dlq/,
+  "wrangler.jsonc must bind Cloudflare Queue producer, consumer, and dead-letter queue",
+);
+
 console.log("design system, a11y & modularity regressions: OK");

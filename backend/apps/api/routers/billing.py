@@ -1,13 +1,15 @@
-"""Payment-provider-agnostic billing router.
+"""Payment-provider-agnostic billing router with Polar.sh primary USD checkout.
 
-Delegates gateway-specific concerns (payment link / QR generation, webhook
-signature verification, status lookup) to ``packages.billing.providers`` while
-enforcing atomic idempotency and 10-minute checkout session expiry in the core.
+Delegates gateway-specific concerns (Polar hosted checkout creation, Standard
+Webhooks HMAC-SHA256 verification, legacy manual/bank confirmation) to
+``packages.billing.providers`` while enforcing atomic idempotency, recurring
+renewal handling, and subscription revocation in the core.
 """
 from __future__ import annotations
 
 import secrets
-from datetime import timedelta
+import uuid
+from datetime import datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -24,17 +26,30 @@ from apps.api.auth import (
     require_role,
 )
 from apps.api.schemas import UtcDatetime
-from packages.billing import get_payment_provider, list_payment_providers
+from packages.billing import (
+    PaymentGatewayError,
+    PolarProvider,
+    WebhookVerificationResult,
+    get_payment_provider,
+    get_polar_product_id,
+    is_polar_configured,
+    list_payment_providers,
+    resolve_plan_from_polar_product,
+)
 from packages.core.logging import get_logger
 from packages.core.plans import (
     BILLING_CYCLE_DAYS,
     FREE_MAX_TARGETS,
+    PAID_PLAN_TIERS,
     PLAN_FREE,
+    PLAN_PRICES_USD_CENTS,
     PLAN_PRICES_VND,
     PLAN_PRO,
-    PLAN_UNLIMITED,
+    PLAN_STUDIO,
     PRO_MAX_TARGETS,
+    STUDIO_MAX_TARGETS,
     resolve_plan_price,
+    resolve_plan_price_usd_cents,
 )
 from packages.core.settings import Settings, get_settings
 from packages.core.timeutil import as_utc, utc_now
@@ -46,6 +61,7 @@ log = get_logger("api.billing")
 
 _MAX_WEBHOOK_BODY_BYTES = 65_536
 _MAX_PENDING_ORDERS_PER_USER = 5
+_POLAR_ORDER_MIN_TTL_SECONDS = 1800
 
 
 async def _read_bounded_body(
@@ -71,17 +87,21 @@ async def _read_bounded_body(
 
 
 class BillingPlanOut(BaseModel):
-    id: Literal["free", "pro", "unlimited"]
+    id: Literal["free", "pro", "studio"]
     max_targets: int
     can_export_mp4: bool
+    prices_usd_cents: dict[str, int]
     prices_vnd: dict[str, int]
     cycle_days: dict[str, int]
 
 
 class BillingPlansOut(BaseModel):
-    currency: str = "VND"
-    vietqr_configured: bool
-    order_ttl_seconds: int = 600
+    currency: str = "USD"
+    primary_provider: str = "polar"
+    polar_configured: bool = False
+    polar_sandbox: bool = False
+    vietqr_configured: bool = False
+    order_ttl_seconds: int = _POLAR_ORDER_MIN_TTL_SECONDS
     supported_providers: list[str]
     bank_name: str | None = None
     bank_account_masked: str | None = None
@@ -89,9 +109,9 @@ class BillingPlansOut(BaseModel):
 
 
 class CreateOrderIn(BaseModel):
-    plan_tier: Literal["pro", "unlimited"]
+    plan_tier: Literal["pro", "studio"]
     billing_cycle: Literal["monthly", "quarterly", "yearly"] = "monthly"
-    provider: str = Field(default="vietqr", max_length=32)
+    provider: str = Field(default="polar", max_length=32)
 
 
 class PaymentOrderOut(BaseModel):
@@ -100,6 +120,7 @@ class PaymentOrderOut(BaseModel):
     user_id: str
     plan_tier: str
     billing_cycle: str
+    amount_cents: int = 0
     amount_vnd: int
     currency: str
     duration_days: int
@@ -143,6 +164,39 @@ def _resolved_order_ttl_seconds(settings: Settings) -> int:
     return max(60, min(86_400, raw))
 
 
+def _parse_iso_datetime(raw: str | None) -> datetime | None:
+    if not raw or not raw.strip():
+        return None
+    try:
+        return as_utc(datetime.fromisoformat(raw.strip().replace("Z", "+00:00")))
+    except ValueError:
+        return None
+
+
+def _derive_public_origin(request: Request | None) -> str | None:
+    if request is None:
+        return None
+    origin = (request.headers.get("origin") or "").strip().rstrip("/")
+    if origin.startswith("https://") or origin.startswith("http://"):
+        return origin
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").strip()
+    if not host or host.startswith(("localhost", "127.0.0.1", "testserver", "api")):
+        return None
+    proto = (request.headers.get("x-forwarded-proto") or "https").split(",")[0].strip() or "https"
+    return f"{proto}://{host}"
+
+
+async def _allocate_order_code(db: AsyncSession) -> str:
+    for _ in range(6):
+        candidate = f"SK{secrets.token_hex(4).upper()}"
+        exists = (
+            await db.execute(select(PaymentOrder.id).where(PaymentOrder.order_code == candidate))
+        ).scalar_one_or_none()
+        if exists is None:
+            return candidate
+    raise HTTPException(status_code=500, detail="Could not allocate unique order code")
+
+
 async def _expire_if_overdue(db: AsyncSession, order: PaymentOrder) -> bool:
     """Persist ``expired`` status if a pending order has passed ``expires_at``."""
     if order.status != "pending":
@@ -168,12 +222,14 @@ def _serialize_order(order: PaymentOrder, settings: Settings) -> PaymentOrderOut
     status_info = adapter.get_payment_status(order, settings)
     link = adapter.create_payment_link(order, settings)
     is_pending = status_info.status == "pending"
+    is_usd = (order.currency or "").upper() == "USD"
     return PaymentOrderOut(
         id=str(order.id),
         order_code=order.order_code,
         user_id=str(order.user_id),
         plan_tier=order.plan_tier,
         billing_cycle=order.billing_cycle,
+        amount_cents=int(order.amount_vnd) if is_usd else 0,
         amount_vnd=int(order.amount_vnd),
         currency=order.currency,
         duration_days=int(order.duration_days),
@@ -186,7 +242,7 @@ def _serialize_order(order: PaymentOrder, settings: Settings) -> PaymentOrderOut
         created_at=order.created_at,
         transfer_memo=link.transfer_memo,
         qr_url=link.qr_url if is_pending else None,
-        checkout_url=link.checkout_url if is_pending else None,
+        checkout_url=(order.checkout_url or link.checkout_url) if is_pending else None,
         bank_name=link.bank_name,
         bank_account=link.bank_account,
         bank_account_name=link.bank_account_name,
@@ -201,11 +257,13 @@ async def _fulfill_order(
     provider_tx_id: str | None = None,
     note: str | None = None,
     allow_expired: bool = False,
+    period_end: datetime | None = None,
 ) -> Literal["paid", "already_paid", "duplicate_tx", "expired"]:
     """Atomically & idempotently mark an order paid and upgrade/extend the user's plan.
 
     Uses a conditional ``UPDATE ... WHERE id = :id AND status IN (...)`` so two
-    concurrent duplicate webhooks can never double-extend ``plan_expires_at``.
+    concurrent duplicate webhooks (for example Cloudflare Queues at-least-once
+    delivery) can never double-extend ``plan_expires_at``.
     Also rejects replayed ``provider_tx_id`` values already used on another order.
     """
     if order.status == "paid":
@@ -277,8 +335,15 @@ async def _fulfill_order(
         else:
             base_time = now
 
+        computed_exp = base_time + timedelta(days=int(order.duration_days))
+        resolved_period_end = as_utc(period_end) if period_end is not None else None
+        if resolved_period_end is not None and resolved_period_end > computed_exp:
+            next_exp = resolved_period_end
+        else:
+            next_exp = computed_exp
+
         user.plan_tier = order.plan_tier
-        user.plan_expires_at = base_time + timedelta(days=int(order.duration_days))
+        user.plan_expires_at = next_exp
 
         await db.commit()
     except IntegrityError:
@@ -303,18 +368,43 @@ async def _fulfill_order(
     return "paid"
 
 
+async def _resolve_user_from_webhook(
+    db: AsyncSession,
+    verification: WebhookVerificationResult,
+) -> User | None:
+    if verification.user_id:
+        try:
+            uid = uuid.UUID(verification.user_id)
+            by_id = (await db.execute(select(User).where(User.id == uid))).scalar_one_or_none()
+            if by_id is not None:
+                return by_id
+        except ValueError:
+            pass
+    if verification.customer_email:
+        return (
+            await db.execute(
+                select(User).where(func.lower(User.email) == verification.customer_email.lower())
+            )
+        ).scalar_one_or_none()
+    return None
+
+
 @router.get("/plans", response_model=BillingPlansOut)
 async def get_billing_plans() -> BillingPlansOut:
-    """Public plan catalog with pricing in VND, TTL, and gateway readiness."""
+    """Public plan catalog with global USD pricing (Polar.sh) and capped Studio tier."""
     settings = get_settings()
+    polar_ready = is_polar_configured(settings)
     vietqr_ready = bool(
         (settings.billing_bank_bin or "").strip()
         and (settings.billing_bank_account or "").strip()
     )
     return BillingPlansOut(
-        currency="VND",
+        currency="USD",
+        primary_provider="polar",
+        polar_configured=polar_ready,
+        polar_sandbox=bool(settings.polar_sandbox),
         vietqr_configured=vietqr_ready,
-        order_ttl_seconds=_resolved_order_ttl_seconds(settings),
+        order_ttl_seconds=max(_resolved_order_ttl_seconds(settings), _POLAR_ORDER_MIN_TTL_SECONDS),
         supported_providers=list_payment_providers(),
         bank_name=(settings.billing_bank_name or "").strip() or None,
         bank_account_masked=_mask_account(settings.billing_bank_account),
@@ -323,6 +413,7 @@ async def get_billing_plans() -> BillingPlansOut:
                 id=PLAN_FREE,
                 max_targets=FREE_MAX_TARGETS,
                 can_export_mp4=False,
+                prices_usd_cents=dict(PLAN_PRICES_USD_CENTS[PLAN_FREE]),
                 prices_vnd=dict(PLAN_PRICES_VND[PLAN_FREE]),
                 cycle_days=dict(BILLING_CYCLE_DAYS),
             ),
@@ -330,14 +421,16 @@ async def get_billing_plans() -> BillingPlansOut:
                 id=PLAN_PRO,
                 max_targets=PRO_MAX_TARGETS,
                 can_export_mp4=True,
+                prices_usd_cents=dict(PLAN_PRICES_USD_CENTS[PLAN_PRO]),
                 prices_vnd=dict(PLAN_PRICES_VND[PLAN_PRO]),
                 cycle_days=dict(BILLING_CYCLE_DAYS),
             ),
             BillingPlanOut(
-                id=PLAN_UNLIMITED,
-                max_targets=0,
+                id=PLAN_STUDIO,
+                max_targets=STUDIO_MAX_TARGETS,
                 can_export_mp4=True,
-                prices_vnd=dict(PLAN_PRICES_VND[PLAN_UNLIMITED]),
+                prices_usd_cents=dict(PLAN_PRICES_USD_CENTS[PLAN_STUDIO]),
+                prices_vnd=dict(PLAN_PRICES_VND[PLAN_STUDIO]),
                 cycle_days=dict(BILLING_CYCLE_DAYS),
             ),
         ],
@@ -347,18 +440,27 @@ async def get_billing_plans() -> BillingPlansOut:
 @router.post("/orders", response_model=PaymentOrderOut, status_code=status.HTTP_201_CREATED)
 async def create_billing_order(
     body: CreateOrderIn,
+    request: Request = None,  # type: ignore[assignment]
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_session),
 ) -> PaymentOrderOut:
-    """Create a pending upgrade order with a unique SK... code and 10-minute TTL."""
+    """Create a pending upgrade order and (for Polar) open a real hosted checkout session."""
     ensure_writer(user)
     settings = get_settings()
+    adapter = get_payment_provider(body.provider)
+
     try:
-        amount_vnd, duration_days = resolve_plan_price(body.plan_tier, body.billing_cycle)
+        if adapter.name == "polar":
+            amount_minor, duration_days = resolve_plan_price_usd_cents(
+                body.plan_tier, body.billing_cycle
+            )
+            currency = "USD"
+        else:
+            amount_minor, duration_days = resolve_plan_price(body.plan_tier, body.billing_cycle)
+            currency = "VND"
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    adapter = get_payment_provider(body.provider)
     now = utc_now()
 
     await db.execute(
@@ -391,34 +493,37 @@ async def create_billing_order(
             detail="Too many active pending orders. Please complete or wait for existing orders to expire.",
         )
 
-    order_code = ""
-    for _ in range(6):
-        candidate = f"SK{secrets.token_hex(4).upper()}"
-        exists = (
-            await db.execute(
-                select(PaymentOrder.id).where(PaymentOrder.order_code == candidate)
-            )
-        ).scalar_one_or_none()
-        if exists is None:
-            order_code = candidate
-            break
-    if not order_code:
-        raise HTTPException(status_code=500, detail="Could not allocate unique order code")
-
+    order_code = await _allocate_order_code(db)
     ttl_seconds = _resolved_order_ttl_seconds(settings)
+    if adapter.name == "polar":
+        ttl_seconds = max(ttl_seconds, _POLAR_ORDER_MIN_TTL_SECONDS)
+
     order = PaymentOrder(
         order_code=order_code,
         user_id=user.id,
         plan_tier=body.plan_tier,
         billing_cycle=body.billing_cycle,
-        amount_vnd=amount_vnd,
-        currency="VND",
+        amount_vnd=amount_minor,
+        currency=currency,
         duration_days=duration_days,
         status="pending",
         provider=adapter.name,
         expires_at=now + timedelta(seconds=ttl_seconds),
         created_at=now,
     )
+
+    if isinstance(adapter, PolarProvider):
+        try:
+            checkout_url, _checkout_id = await adapter.create_checkout_session(
+                order,
+                user,
+                settings,
+                public_origin=_derive_public_origin(request),
+            )
+        except PaymentGatewayError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+        order.checkout_url = checkout_url
+
     db.add(order)
     await db.commit()
     await db.refresh(order)
@@ -428,7 +533,9 @@ async def create_billing_order(
         user_id=str(user.id),
         plan_tier=order.plan_tier,
         billing_cycle=order.billing_cycle,
-        amount_vnd=order.amount_vnd,
+        amount=order.amount_vnd,
+        currency=order.currency,
+        provider=order.provider,
         ttl_seconds=ttl_seconds,
     )
     return _serialize_order(order, settings)
@@ -507,16 +614,175 @@ async def confirm_billing_order(
     return _serialize_order(order, settings)
 
 
+async def _handle_polar_webhook(
+    db: AsyncSession,
+    verification: WebhookVerificationResult,
+    settings: Settings,
+) -> WebhookResultOut:
+    event_type = (verification.event_type or "").lower()
+
+    if event_type == "order.paid":
+        tx_id = verification.provider_tx_id
+        if tx_id:
+            existing_tx_order = (
+                await db.execute(
+                    select(PaymentOrder).where(PaymentOrder.provider_tx_id == tx_id)
+                )
+            ).scalar_one_or_none()
+            if existing_tx_order is not None and existing_tx_order.status == "paid":
+                return WebhookResultOut(
+                    ok=True,
+                    status="already_paid",
+                    order_code=existing_tx_order.order_code,
+                )
+
+        period_end = _parse_iso_datetime(verification.period_end)
+
+        # 1. Try matching an existing pending/expired checkout order created by StreamKeeper
+        order: PaymentOrder | None = None
+        if verification.order_code:
+            order = (
+                await db.execute(
+                    select(PaymentOrder).where(PaymentOrder.order_code == verification.order_code)
+                )
+            ).scalar_one_or_none()
+
+        if order is not None and order.status in ("pending", "expired"):
+            expected_pid = get_polar_product_id(settings, order.plan_tier, order.billing_cycle)
+            if expected_pid and verification.product_id and verification.product_id != expected_pid:
+                log.warning(
+                    "billing.polar_product_mismatch",
+                    order_code=order.order_code,
+                    expected_product=expected_pid,
+                    received_product=verification.product_id,
+                )
+                return WebhookResultOut(
+                    ok=True,
+                    status="product_mismatch",
+                    order_code=order.order_code,
+                )
+
+            outcome = await _fulfill_order(
+                db,
+                order,
+                provider="polar",
+                provider_tx_id=tx_id,
+                note="Verified via Polar.sh webhook",
+                allow_expired=True,
+                period_end=period_end,
+            )
+            return WebhookResultOut(ok=True, status=outcome, order_code=order.order_code)
+
+        # 2. Recurring subscription renewal (`subscription_cycle`) or direct Polar purchase
+        target_user = await _resolve_user_from_webhook(db, verification)
+        if target_user is None:
+            log.warning(
+                "billing.polar_user_not_found",
+                order_code=verification.order_code,
+                customer_email=verification.customer_email,
+                user_id=verification.user_id,
+            )
+            return WebhookResultOut(
+                ok=True,
+                status="user_not_found",
+                order_code=verification.order_code,
+            )
+
+        resolved_plan = resolve_plan_from_polar_product(settings, verification.product_id)
+        plan_tier = resolved_plan[0] if resolved_plan else verification.plan_tier
+        billing_cycle = resolved_plan[1] if resolved_plan else verification.billing_cycle
+        if plan_tier not in PAID_PLAN_TIERS or billing_cycle not in BILLING_CYCLE_DAYS:
+            log.warning(
+                "billing.polar_unmapped_product",
+                product_id=verification.product_id,
+                plan_tier=plan_tier,
+                billing_cycle=billing_cycle,
+            )
+            return WebhookResultOut(
+                ok=True,
+                status="ignored",
+                order_code=verification.order_code,
+            )
+
+        amount_cents, duration_days = resolve_plan_price_usd_cents(plan_tier, billing_cycle)
+        renewal_code = await _allocate_order_code(db)
+        now = utc_now()
+        renewal_order = PaymentOrder(
+            order_code=renewal_code,
+            user_id=target_user.id,
+            plan_tier=plan_tier,
+            billing_cycle=billing_cycle,
+            amount_vnd=verification.paid_amount
+            if verification.paid_amount is not None
+            else amount_cents,
+            currency="USD",
+            duration_days=duration_days,
+            status="pending",
+            provider="polar",
+            expires_at=now + timedelta(minutes=30),
+            created_at=now,
+        )
+        db.add(renewal_order)
+        await db.flush()
+        outcome = await _fulfill_order(
+            db,
+            renewal_order,
+            provider="polar",
+            provider_tx_id=tx_id,
+            note=f"Polar.sh {verification.billing_reason or 'order.paid'}",
+            allow_expired=True,
+            period_end=period_end,
+        )
+        return WebhookResultOut(ok=True, status=outcome, order_code=renewal_order.order_code)
+
+    if event_type in ("subscription.revoked", "order.refunded"):
+        matched_user_id: uuid.UUID | None = None
+        if event_type == "order.refunded" and verification.provider_tx_id:
+            refunded_order = (
+                await db.execute(
+                    select(PaymentOrder).where(
+                        PaymentOrder.provider_tx_id == verification.provider_tx_id
+                    )
+                )
+            ).scalar_one_or_none()
+            if refunded_order is not None:
+                refunded_order.status = "refunded"
+                refunded_order.note = "Refunded via Polar.sh"
+                matched_user_id = refunded_order.user_id
+
+        target_user = await _resolve_user_from_webhook(db, verification)
+        if target_user is None and matched_user_id is not None:
+            target_user = await db.get(User, matched_user_id)
+
+        if target_user is not None and not is_admin_user(target_user):
+            target_user.plan_tier = PLAN_FREE
+            target_user.plan_expires_at = None
+            await db.commit()
+            invalidate_api_key_cache(target_user.id)
+            log.info(
+                "billing.polar_plan_revoked",
+                event_type=event_type,
+                user_id=str(target_user.id),
+                email=target_user.email,
+            )
+        else:
+            await db.commit()
+        return WebhookResultOut(ok=True, status="revoked", order_code=verification.order_code)
+
+    return WebhookResultOut(ok=True, status="ignored", order_code=verification.order_code)
+
+
 @router.post("/webhook/{provider}", response_model=WebhookResultOut)
 async def billing_webhook(
     provider: str,
     request: Request,
     db: AsyncSession = Depends(get_session),
 ) -> WebhookResultOut:
-    """Provider-agnostic payment webhook delegated to the PaymentProvider adapter.
+    """Provider-agnostic payment webhook (Polar Standard Webhooks + legacy adapters).
 
-    Fail-closed: returns 503 until BILLING_WEBHOOK_SECRET is configured.
-    Enforces signature verification, order expiry, amount check, and atomic idempotency.
+    Fail-closed: returns 503 until the provider webhook secret is configured.
+    Enforces cryptographic signature verification and atomic idempotency so
+    Cloudflare Queues at-least-once retries are always safe.
     """
     settings = get_settings()
     adapter = get_payment_provider(provider)
@@ -537,6 +803,9 @@ async def billing_webhook(
             else status.HTTP_401_UNAUTHORIZED,
             detail=verification.reason or "Invalid webhook signature",
         )
+
+    if isinstance(adapter, PolarProvider):
+        return await _handle_polar_webhook(db, verification, settings)
 
     order_code = verification.order_code
     if not order_code:

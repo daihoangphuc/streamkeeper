@@ -13,11 +13,15 @@ if TYPE_CHECKING:
 
 PLAN_FREE = "free"
 PLAN_PRO = "pro"
+PLAN_STUDIO = "studio"
 PLAN_UNLIMITED = "unlimited"
-ALLOWED_PLAN_TIERS = frozenset({PLAN_FREE, PLAN_PRO, PLAN_UNLIMITED})
+ALLOWED_PLAN_TIERS = frozenset({PLAN_FREE, PLAN_PRO, PLAN_STUDIO, PLAN_UNLIMITED})
+SELLABLE_PLAN_TIERS = (PLAN_FREE, PLAN_PRO, PLAN_STUDIO)
+PAID_PLAN_TIERS = frozenset({PLAN_PRO, PLAN_STUDIO})
 
 FREE_MAX_TARGETS = 2
 PRO_MAX_TARGETS = 10
+STUDIO_MAX_TARGETS = 35
 
 BILLING_CYCLE_DAYS: dict[str, int] = {
     "monthly": 30,
@@ -25,18 +29,38 @@ BILLING_CYCLE_DAYS: dict[str, int] = {
     "yearly": 365,
 }
 
+# Primary global pricing in USD cents (Polar.sh Merchant of Record).
+# Quarterly saves ~16–17%, yearly saves ~28–30%.
+PLAN_PRICES_USD_CENTS: dict[str, dict[str, int]] = {
+    PLAN_FREE: {"monthly": 0, "quarterly": 0, "yearly": 0},
+    PLAN_PRO: {"monthly": 599, "quarterly": 1499, "yearly": 4999},
+    PLAN_STUDIO: {"monthly": 1499, "quarterly": 3799, "yearly": 12999},
+}
+
+# Reference localized VND amounts retained for historical/manual billing compatibility.
 PLAN_PRICES_VND: dict[str, dict[str, int]] = {
     PLAN_FREE: {"monthly": 0, "quarterly": 0, "yearly": 0},
-    PLAN_PRO: {"monthly": 79_000, "quarterly": 199_000, "yearly": 699_000},
-    PLAN_UNLIMITED: {"monthly": 249_000, "quarterly": 649_000, "yearly": 2_290_000},
+    PLAN_PRO: {"monthly": 99_000, "quarterly": 249_000, "yearly": 890_000},
+    PLAN_STUDIO: {"monthly": 299_000, "quarterly": 749_000, "yearly": 2_690_000},
 }
 
 
-def resolve_plan_price(plan_tier: str, billing_cycle: str) -> tuple[int, int]:
-    """Return (amount_vnd, duration_days) for a paid plan_tier and billing_cycle."""
+def resolve_plan_price_usd_cents(plan_tier: str, billing_cycle: str) -> tuple[int, int]:
+    """Return (amount_usd_cents, duration_days) for a sellable paid plan_tier and billing_cycle."""
     tier = (plan_tier or "").strip().lower()
     cycle = (billing_cycle or "").strip().lower()
-    if tier not in (PLAN_PRO, PLAN_UNLIMITED):
+    if tier not in PAID_PLAN_TIERS:
+        raise ValueError(f"Unsupported paid plan tier: {tier}")
+    if cycle not in BILLING_CYCLE_DAYS:
+        raise ValueError(f"Unsupported billing cycle: {cycle}")
+    return PLAN_PRICES_USD_CENTS[tier][cycle], BILLING_CYCLE_DAYS[cycle]
+
+
+def resolve_plan_price(plan_tier: str, billing_cycle: str) -> tuple[int, int]:
+    """Return (amount_vnd, duration_days) for a sellable paid plan_tier and billing_cycle."""
+    tier = (plan_tier or "").strip().lower()
+    cycle = (billing_cycle or "").strip().lower()
+    if tier not in PAID_PLAN_TIERS:
         raise ValueError(f"Unsupported paid plan tier: {tier}")
     if cycle not in BILLING_CYCLE_DAYS:
         raise ValueError(f"Unsupported billing cycle: {cycle}")
@@ -121,6 +145,8 @@ def resolve_user_entitlements(
         default_limit = (
             0
             if effective == PLAN_UNLIMITED
+            else STUDIO_MAX_TARGETS
+            if effective == PLAN_STUDIO
             else PRO_MAX_TARGETS
             if effective == PLAN_PRO
             else FREE_MAX_TARGETS
@@ -130,7 +156,7 @@ def resolve_user_entitlements(
             if override is not None and not is_expired
             else default_limit
         )
-        can_export_mp4 = effective in (PLAN_PRO, PLAN_UNLIMITED)
+        can_export_mp4 = effective in (PLAN_PRO, PLAN_STUDIO, PLAN_UNLIMITED)
 
     return UserEntitlements(
         plan_tier=effective,

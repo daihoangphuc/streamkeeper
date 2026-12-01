@@ -12,9 +12,10 @@ def test_preload_error_reloads_once():
     main = MAIN.read_text(encoding="utf-8")
     assert "vite:preloadError" in main
     assert "event.preventDefault()" in main
-    assert 'PRELOAD_RELOAD_FLAG = "streamkeeper.preloadReloaded"' in main
-    assert "sessionStorage.getItem(PRELOAD_RELOAD_FLAG)" in main
-    assert "sessionStorage.setItem(PRELOAD_RELOAD_FLAG, \"1\")" in main
+    assert 'PRELOAD_RELOAD_TS_KEY = "streamkeeper.preloadReloadTs"' in main
+    assert "PRELOAD_RELOAD_COOLDOWN_MS" in main
+    assert "sessionStorage.getItem(PRELOAD_RELOAD_TS_KEY)" in main
+    assert "sessionStorage.setItem(PRELOAD_RELOAD_TS_KEY, String(now))" in main
     assert "window.location.reload()" in main
 
 

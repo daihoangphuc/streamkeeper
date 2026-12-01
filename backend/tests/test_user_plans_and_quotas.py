@@ -18,8 +18,10 @@ from packages.core.plans import (
     FREE_MAX_TARGETS,
     PLAN_FREE,
     PLAN_PRO,
+    PLAN_STUDIO,
     PLAN_UNLIMITED,
     PRO_MAX_TARGETS,
+    STUDIO_MAX_TARGETS,
     resolve_user_entitlements,
 )
 from packages.core.settings import get_settings
@@ -272,3 +274,47 @@ async def test_auth0_jit_assigns_free_or_unlimited_plan(monkeypatch):
             assert admin_user.plan_tier == PLAN_UNLIMITED
     finally:
         get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_studio_plan_enforces_35_target_cap_and_unlocks_mp4():
+    await _setup_db()
+    async with session_scope() as session:
+        plat = Platform(code=f"tk_{uuid4().hex[:6]}", display_name="TikTok", adapter_class="dummy")
+        studio_user = User(
+            email=f"studio_{uuid4().hex[:6]}@ex.com",
+            role="member",
+            plan_tier=PLAN_STUDIO,
+            plan_expires_at=utc_now() + timedelta(days=30),
+        )
+        session.add_all([plat, studio_user])
+        await session.flush()
+
+        ent = resolve_user_entitlements(studio_user)
+        assert ent.plan_tier == PLAN_STUDIO
+        assert ent.max_targets == STUDIO_MAX_TARGETS == 35
+        assert ent.can_export_mp4 is True
+
+        req = _dummy_request("en")
+        res = await targets.create_targets_bulk(
+            TargetBulkCreate(
+                platform=plat.code,
+                usernames=[f"studio_{i}_{uuid4().hex[:4]}" for i in range(STUDIO_MAX_TARGETS)],
+            ),
+            req,
+            session,
+            studio_user,
+        )
+        assert res.created_count == STUDIO_MAX_TARGETS
+        assert res.quota_limit == STUDIO_MAX_TARGETS
+
+        # 36th target exceeds Studio 35-channel stability cap -> 400
+        with pytest.raises(HTTPException) as exc_over:
+            await targets.create_target(
+                TargetCreate(platform=plat.code, username=f"studio_over_{uuid4().hex[:4]}"),
+                req,
+                session,
+                studio_user,
+            )
+        assert exc_over.value.status_code == 400
+        assert "quota exceeded" in str(exc_over.value.detail).lower()

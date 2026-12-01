@@ -115,11 +115,11 @@ function TermsOfService() {
                 "Quyền lợi và chu kỳ thanh toán được công bố công khai trên trang Bảng giá:",
               ],
               bullets: [
-                "Gói Free (0đ): tối đa 2 kênh theo dõi tự động, xem lại trực tuyến trên trình duyệt, không bao gồm xuất/tải MP4.",
-                "Gói Pro: tối đa 10 kênh theo dõi, mở khóa xuất & tải MP4 không giới hạn, ưu tiên chất lượng gốc 1080p60.",
-                "Gói Unlimited: không giới hạn số lượng kênh theo dõi và bao gồm toàn bộ quyền lợi của gói Pro.",
-                "Đơn hàng & hiệu lực thanh toán: mỗi yêu cầu nâng cấp tạo ra một mã thanh toán có hiệu lực trong 10 phút. Gói được kích hoạt tự động khi cổng thanh toán xác nhận giao dịch thành công hoặc được quản trị viên duyệt thủ công.",
-                "Hết hạn & gia hạn sớm: khi gói trả phí hết hạn, tài khoản tự động trở về hạn mức gói Free mà không xóa danh sách kênh hoặc bản ghi hiện có. Nếu gia hạn cùng gói trước khi hết hạn, số ngày mới được cộng dồn trực tiếp vào hạn sử dụng còn lại.",
+                "Gói Free ($0): tối đa 2 kênh theo dõi tự động, xem lại trực tuyến trên trình duyệt, không bao gồm xuất/tải MP4.",
+                "Gói Pro ($5.99/tháng): tối đa 10 kênh theo dõi, mở khóa xuất & tải MP4 không giới hạn, ưu tiên chất lượng gốc 1080p60.",
+                "Gói Studio ($14.99/tháng): tối đa 35 kênh theo dõi (đảm bảo ổn định hệ thống) cùng toàn bộ quyền lợi của gói Pro và hỗ trợ ưu tiên.",
+                "Thanh toán toàn cầu: giao dịch USD được xử lý an toàn qua Polar.sh (Merchant of Record). Gói được kích hoạt tự động ngay sau khi Polar xác nhận thanh toán.",
+                "Hết hạn & gia hạn: khi gói trả phí hết hạn hoặc ngừng gia hạn, tài khoản tự động trở về hạn mức gói Free mà không xóa danh sách kênh hoặc bản ghi hiện có.",
               ],
             },
             {
@@ -200,11 +200,11 @@ function TermsOfService() {
                 "Subscription limits and pricing are published transparently on our Pricing page:",
               ],
               bullets: [
-                "Free (0đ): up to 2 monitored channels with online browser playback; MP4 download excluded.",
-                "Pro: up to 10 monitored channels, unlimited MP4 downloads, and prioritized 1080p60 original-quality recording.",
-                "Unlimited: unlimited monitored channels plus all Pro features and priority support.",
-                "Checkout sessions: each upgrade generates a unique payment code valid for 10 minutes. Plan benefits activate automatically upon payment verification or manual administrator confirmation.",
-                "Expiration & early renewal: expired paid accounts revert to Free limits without deleting existing channels or recordings. Renewing the same tier prior to expiration extends the remaining active duration.",
+                "Free ($0): up to 2 monitored channels with online browser playback; MP4 download excluded.",
+                "Pro ($5.99/mo): up to 10 monitored channels, unlimited MP4 downloads, and prioritized 1080p60 original-quality recording.",
+                "Studio ($14.99/mo): up to 35 monitored channels (stability cap) plus all Pro features, priority export queue, and priority support.",
+                "Global checkout: USD payments and tax invoices are processed securely by Polar.sh (Merchant of Record). Plan entitlements activate automatically upon verified payment confirmation.",
+                "Expiration & renewal: expired or revoked paid accounts revert to Free limits without deleting existing channels or recordings. Renewals extend your active plan period seamlessly.",
               ],
             },
             {

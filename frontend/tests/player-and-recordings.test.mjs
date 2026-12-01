@@ -272,7 +272,7 @@ try {
     bootHint.writeUiBootHint({
       authenticated: true,
       isAdmin: false,
-      planTier: "free",
+      planTier: "studio",
       email: "member@example.com",
       name: "  Member Name  ",
       picture: "https://lh3.googleusercontent.com/a/avatar.png",
@@ -280,7 +280,7 @@ try {
     assert.deepEqual(bootHint.readUiBootHint(), {
       authenticated: true,
       isAdmin: false,
-      planTier: "free",
+      planTier: "studio",
       email: "member@example.com",
       name: "Member Name",
       picture: "https://lh3.googleusercontent.com/a/avatar.png",

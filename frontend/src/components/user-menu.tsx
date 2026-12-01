@@ -30,6 +30,7 @@ const LazyConfirmDialog = lazy(() =>
 );
 
 function formatMenuPlan(tier: string): string {
+  if (tier === "studio") return "Studio";
   if (tier === "pro") return "Pro";
   if (tier === "unlimited") return "Unlimited";
   return "Free";

@@ -66,6 +66,10 @@ const PLAN_CONFIG: Record<string, { label: string; color: string }> = {
     label: "Unlimited",
     color: "bg-primary/15 text-primary border-primary/30",
   },
+  studio: {
+    label: "Studio",
+    color: "bg-warn/15 text-warn border-warn/30",
+  },
   pro: {
     label: "Pro",
     color: "bg-signal/15 text-signal border-signal/30",

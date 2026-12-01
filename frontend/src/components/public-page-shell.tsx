@@ -12,6 +12,7 @@ import { UserShellContext } from "@/lib/user-shell-context";
 import { cn } from "@/lib/utils";
 
 function formatPlanLabel(tier: string): string {
+  if (tier === "studio") return "Studio";
   if (tier === "pro") return "Pro";
   if (tier === "unlimited") return "Unlimited";
   return "Free";

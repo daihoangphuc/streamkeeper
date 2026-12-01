@@ -5,7 +5,8 @@
     "vite.config.ts",
     "eslint.config.js",
     "worker.ts",
-    "worker-bff.ts"
+    "worker-bff.ts",
+    "worker-billing-queue.ts"
   ],
   "compilerOptions": {
     "target": "ES2022",

@@ -154,6 +154,12 @@ async def ensure_schema_compatibility() -> None:
                 AuditLog.__table__.create(sync_conn, checkfirst=True)
             if "payment_orders" not in tables:
                 PaymentOrder.__table__.create(sync_conn, checkfirst=True)
+            else:
+                po_cols = [c["name"] for c in inspector.get_columns("payment_orders")]
+                if "checkout_url" not in po_cols:
+                    sync_conn.execute(
+                        sqlalchemy.text("ALTER TABLE payment_orders ADD COLUMN checkout_url TEXT")
+                    )
             sync_conn.execute(
                 sqlalchemy.text(
                     "CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_orders_provider_tx_id"

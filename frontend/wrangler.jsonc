@@ -11,6 +11,28 @@
   "observability": {
     "enabled": true,
   },
+  // Cloudflare Queues (Free tier: 10,000 ops/day, 24h retention) dung de hung
+  // webhook Polar.sh tai Edge va tu retry khi VPS dang restart/deploy.
+  // Truoc khi deploy lan dau, tao 2 queue tren Cloudflare:
+  //   npx wrangler queues create streamkeeper-billing-webhooks
+  //   npx wrangler queues create streamkeeper-billing-dlq
+  "queues": {
+    "producers": [
+      {
+        "queue": "streamkeeper-billing-webhooks",
+        "binding": "BILLING_WEBHOOK_QUEUE",
+      },
+    ],
+    "consumers": [
+      {
+        "queue": "streamkeeper-billing-webhooks",
+        "max_batch_size": 10,
+        "max_batch_timeout": 5,
+        "max_retries": 8,
+        "dead_letter_queue": "streamkeeper-billing-dlq",
+      },
+    ],
+  },
   "assets": {
     "directory": "./dist",
     "not_found_handling": "single-page-application",

@@ -146,7 +146,13 @@ function TargetsPage() {
   const showFilters = isAdmin || targets.length > 2 || Boolean(query) || statusFilter !== "all";
   const showPageSize = isAdmin || filtered.length > 10;
   const planDisplayName =
-    planTier === "pro" ? "Pro" : planTier === "unlimited" ? "Unlimited" : "Free";
+    planTier === "studio"
+      ? "Studio"
+      : planTier === "pro"
+        ? "Pro"
+        : planTier === "unlimited"
+          ? "Unlimited"
+          : "Free";
   const subtitle = targetsState.initialLoading
     ? isAdmin
       ? vi

@@ -41,13 +41,27 @@ class Settings(BaseSettings):
     # Google OAuth 2.0 / OIDC Direct Configuration
     google_client_id: str = ""
 
-    # Billing / Payment Provider Framework (provider-agnostic: VietQR / SePay / PayOS)
+    # Billing / Payment Provider Framework (Polar.sh primary MoR + legacy adapters)
     billing_bank_bin: str = ""
     billing_bank_name: str = ""
     billing_bank_account: str = ""
     billing_bank_account_name: str = ""
     billing_webhook_secret: str = ""
     billing_order_ttl_seconds: int = 600
+    # Polar.sh Merchant of Record (Global USD checkout + Standard Webhooks)
+    polar_access_token: str = ""
+    polar_webhook_secret: str = ""
+    polar_sandbox: bool = False
+    polar_success_url: str = ""
+    polar_product_pro_monthly: str = ""
+    polar_product_pro_quarterly: str = ""
+    polar_product_pro_yearly: str = ""
+    polar_product_studio_monthly: str = ""
+    polar_product_studio_quarterly: str = ""
+    polar_product_studio_yearly: str = ""
+    # Shared secret proving a billing webhook was relayed from Cloudflare Queues
+    # (allows extending Polar Standard Webhook timestamp window up to 24h retry TTL).
+    billing_queue_relay_secret: str = ""
 
     # Auth0 / OIDC Identity Provider Configuration (legacy / optional fallback)
     auth0_domain: str = ""

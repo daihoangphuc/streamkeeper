@@ -10,6 +10,16 @@
  *   hoac proxy + Edge Cache tai Worker.
  */
 import { type BffEnv, handleBffRequest, prepareBffApiProxy } from "./worker-bff";
+import {
+  type BillingQueueEnv,
+  type BillingWebhookQueueMessage,
+  type MessageBatch,
+  consumeBillingWebhookBatch,
+  handleEdgeBillingWebhook,
+  matchBillingWebhookProvider,
+} from "./worker-billing-queue";
+
+type WorkerEnv = BffEnv & BillingQueueEnv;
 
 interface ExecutionContextLike {
   waitUntil(promise: Promise<unknown>): void;
@@ -77,13 +87,21 @@ function resolveOrigin(
 }
 
 export default {
-  async fetch(request: Request, env: BffEnv, ctx?: ExecutionContextLike): Promise<Response> {
+  async fetch(request: Request, env: WorkerEnv, ctx?: ExecutionContextLike): Promise<Response> {
     const url = new URL(request.url);
     const isBffRoute = url.pathname === "/bff" || url.pathname.startsWith("/bff/");
 
     if (isBffRoute) {
       const resolved = resolveOrigin(env, url);
       return handleBffRequest(request, env, resolved.origin ?? null);
+    }
+
+    if (
+      request.method === "POST" &&
+      env.BILLING_WEBHOOK_QUEUE &&
+      matchBillingWebhookProvider(url.pathname)
+    ) {
+      return handleEdgeBillingWebhook(request, url, env);
     }
 
     if (!PROXY_PATH.test(url.pathname)) {
@@ -193,5 +211,24 @@ export default {
     } catch {
       return jsonError(502, "Upstream origin unreachable");
     }
+  },
+
+  async queue(batch: MessageBatch<BillingWebhookQueueMessage>, env: WorkerEnv): Promise<void> {
+    const rawOrigin = env.ORIGIN_URL?.trim();
+    let origin: URL | null = null;
+    if (rawOrigin) {
+      try {
+        const parsed = new URL(rawOrigin);
+        if (
+          (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+          parsed.hostname.toLowerCase() !== "origin.example.com"
+        ) {
+          origin = parsed;
+        }
+      } catch {
+        origin = null;
+      }
+    }
+    await consumeBillingWebhookBatch(batch, env, origin);
   },
 };

@@ -7,7 +7,12 @@
  * vẫn được bảo vệ ở tầng Backend + Edge BFF HttpOnly cookie.
  */
 
-export type UiBootPlanTier = "free" | "pro" | "unlimited";
+export type UiBootPlanTier = "free" | "pro" | "studio" | "unlimited";
+
+function normalizePlanTier(raw: unknown): UiBootPlanTier {
+  if (raw === "pro" || raw === "studio" || raw === "unlimited") return raw;
+  return "free";
+}
 
 export interface UiBootHint {
   authenticated: boolean;
@@ -69,8 +74,7 @@ export function readUiBootHint(): UiBootHint | null {
       cachedHint = null;
       return null;
     }
-    const planTier: UiBootPlanTier =
-      parsed.planTier === "pro" || parsed.planTier === "unlimited" ? parsed.planTier : "free";
+    const planTier: UiBootPlanTier = normalizePlanTier(parsed.planTier);
     const cleanEmail = typeof parsed.email === "string" ? parsed.email.toLowerCase().trim() : "";
     const cleanName = typeof parsed.name === "string" ? parsed.name.trim() : "";
     const cleanPicture = sanitizeAvatarUrl(parsed.picture);
@@ -99,7 +103,7 @@ export function writeUiBootHint(hint: UiBootHint): void {
     const payload: UiBootHint = {
       authenticated: Boolean(hint.authenticated),
       isAdmin: Boolean(hint.isAdmin),
-      planTier: hint.planTier === "pro" || hint.planTier === "unlimited" ? hint.planTier : "free",
+      planTier: normalizePlanTier(hint.planTier),
       ...(cleanEmail ? { email: cleanEmail } : {}),
       ...(cleanName ? { name: cleanName } : {}),
       ...(cleanPicture ? { picture: cleanPicture } : {}),
