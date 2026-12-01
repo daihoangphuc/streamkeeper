@@ -1,27 +1,71 @@
 <!doctype html>
-<html lang="en">
+<html lang="vi">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f7f8fa" />
     <script>
-      // Theme bootstrap: chay truoc khi React mount de tranh nhap nhay mau.
-      // Nguon su that la localStorage "streamkeeper.theme" (xem src/lib/theme.ts),
-      // neu chua chon thi theo he dieu hanh.
+      // Theme, language, layout hint & early BFF session bootstrap before React mounts.
       (function () {
+        var root = document.documentElement;
         try {
-          var stored = localStorage.getItem("streamkeeper.theme");
+          var storedTheme = localStorage.getItem("streamkeeper.theme");
           var dark =
-            stored === "dark" ||
-            (stored !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
-          document.documentElement.classList.toggle("dark", dark);
-          document.body && document.body.classList.toggle("dark", dark);
+            storedTheme === "dark" ||
+            (storedTheme !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+          root.classList.toggle("dark", dark);
+          if (document.body) document.body.classList.toggle("dark", dark);
+          var themeMeta = document.querySelector('meta[name="theme-color"]');
+          if (themeMeta) themeMeta.setAttribute("content", dark ? "#06080d" : "#f7f8fa");
         } catch (e) {
-          /* localStorage bi chan -> giu light mac dinh */
+          /* localStorage blocked -> keep default light */
+        }
+        try {
+          var storedLang = localStorage.getItem("streamkeeper.lang");
+          root.lang = storedLang === "en" ? "en" : "vi";
+        } catch (e) {
+          root.lang = "vi";
+        }
+        try {
+          var path = window.location.pathname;
+          var isPublic =
+            path === "/" ||
+            path === "/login" ||
+            path === "/pricing" ||
+            path === "/privacy" ||
+            path === "/terms";
+          var layout = "top";
+          if (!isPublic) {
+            var rawHint = localStorage.getItem("streamkeeper.ui_boot_hint.v1");
+            if (rawHint) {
+              var parsed = JSON.parse(rawHint);
+              if (parsed && parsed.authenticated && parsed.isAdmin === true) {
+                layout =
+                  localStorage.getItem("streamkeeper.sidebar_collapsed") === "1"
+                    ? "admin-collapsed"
+                    : "admin";
+              }
+            }
+          }
+          root.setAttribute("data-boot-layout", layout);
+        } catch (e) {
+          root.setAttribute("data-boot-layout", "top");
+        }
+        try {
+          window.__skBffBoot = fetch("/bff/session", {
+            method: "GET",
+            headers: { Accept: "application/json" },
+            credentials: "same-origin",
+            cache: "no-store",
+          }).catch(function () {
+            return null;
+          });
+        } catch (e) {
+          /* ignore early probe failure */
         }
       })();
     </script>
-    <meta name="theme-color" content="#161a21" />
     <title>StreamKeeper — broadcast recording console</title>
 
     <!-- Fonts are self-hosted (SIL OFL): see src/styles/fonts.css + public/fonts/OFL-*.txt.
@@ -54,16 +98,23 @@
       type="font/woff2"
       crossorigin
     />
+    <link
+      rel="preload"
+      href="/fonts/chakra-petch-600-latin.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
     <style>
       #boot-shell {
         min-height: 100vh;
         min-height: 100dvh;
         display: flex;
-        background: #f8f9fb;
+        background: #f7f8fa;
         color: #1f2430;
       }
       html.dark #boot-shell {
-        background: #0d1017;
+        background: #06080d;
         color: #eef1f6;
       }
       #boot-bar {
@@ -82,13 +133,45 @@
           transform: translateX(200%);
         }
       }
+      @media (prefers-reduced-motion: reduce) {
+        #boot-bar {
+          animation: none;
+          width: 100%;
+          opacity: 0.5;
+        }
+      }
       .boot-block {
         border-radius: 6px;
         background: rgba(128, 138, 156, 0.16);
       }
-      @media (max-width: 1023px) {
-        #boot-aside {
-          display: none !important;
+      #boot-aside {
+        display: none;
+        flex-shrink: 0;
+        border-right: 1px solid rgba(128, 138, 156, 0.18);
+        padding: 20px 14px;
+        flex-direction: column;
+        gap: 10px;
+      }
+      #boot-topbar {
+        height: 64px;
+        border-bottom: 1px solid rgba(128, 138, 156, 0.18);
+        padding: 0 24px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      @media (min-width: 1024px) {
+        html[data-boot-layout="admin"] #boot-aside {
+          display: flex;
+          width: 240px;
+        }
+        html[data-boot-layout="admin-collapsed"] #boot-aside {
+          display: flex;
+          width: 64px;
+          padding: 20px 10px;
+        }
+        #boot-topbar {
+          height: 80px;
         }
       }
     </style>
@@ -97,35 +180,15 @@
     <div id="root">
       <div id="boot-shell" aria-busy="true" aria-label="Loading StreamKeeper">
         <div id="boot-bar"></div>
-        <div
-          id="boot-aside"
-          style="
-            width: 240px;
-            flex-shrink: 0;
-            border-right: 1px solid rgba(128, 138, 156, 0.18);
-            padding: 20px 14px;
-            display: flex;
-            flex-direction: column;
-            gap: 10px;
-          "
-        >
-          <div class="boot-block" style="height: 32px; width: 140px; margin-bottom: 18px"></div>
+        <div id="boot-aside">
+          <div class="boot-block" style="height: 32px; width: 100%; margin-bottom: 18px"></div>
           <div class="boot-block" style="height: 34px; width: 100%"></div>
           <div class="boot-block" style="height: 34px; width: 100%"></div>
           <div class="boot-block" style="height: 34px; width: 100%"></div>
           <div class="boot-block" style="height: 34px; width: 100%"></div>
         </div>
         <div style="flex: 1; min-width: 0; display: flex; flex-direction: column">
-          <div
-            style="
-              height: 64px;
-              border-bottom: 1px solid rgba(128, 138, 156, 0.18);
-              padding: 0 24px;
-              display: flex;
-              align-items: center;
-              justify-content: space-between;
-            "
-          >
+          <div id="boot-topbar">
             <div class="boot-block" style="height: 22px; width: 160px"></div>
             <div style="display: flex; gap: 8px">
               <div class="boot-block" style="height: 34px; width: 34px"></div>

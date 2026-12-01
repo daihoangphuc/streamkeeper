@@ -2,7 +2,7 @@ import { ChevronLeft, ChevronRight, Loader2, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { useT } from "@/lib/i18n";
+import { useLang, useT } from "@/lib/i18n";
 
 export function RecordingsBulkBar({
   visibleCount,
@@ -80,12 +80,13 @@ export function RecordingsPagination({
   onNext: () => void;
 }) {
   const tr = useT();
+  const vi = useLang() !== "en";
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-        Trang {Math.floor(offset / limit) + 1} ·{" "}
-        {rowCount > 0 ? `${offset + 1}–${offset + rowCount}` : "0 bản ghi"}
+        {vi ? "Trang" : "Page"} {Math.floor(offset / limit) + 1} ·{" "}
+        {rowCount > 0 ? `${offset + 1}–${offset + rowCount}` : vi ? "0 bản ghi" : "0 recordings"}
       </span>
       <div className="flex items-center gap-2">
         <Button

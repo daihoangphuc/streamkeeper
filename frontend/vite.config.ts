@@ -94,8 +94,24 @@ export default defineConfig(({ mode }) => {
               return "react-core";
             }
             if (file.includes("/node_modules/@tanstack/")) return "tanstack";
-            if (file.includes("/node_modules/@radix-ui/")) return "radix-ui";
-            if (file.includes("/node_modules/lucide-react/")) return "icons";
+            if (
+              file.includes("/node_modules/@radix-ui/react-slot/") ||
+              file.includes("/node_modules/@radix-ui/react-dialog/") ||
+              file.includes("/node_modules/@radix-ui/react-label/") ||
+              file.includes("/node_modules/@radix-ui/react-primitive/") ||
+              file.includes("/node_modules/@radix-ui/react-portal/") ||
+              file.includes("/node_modules/@radix-ui/react-compose-refs/") ||
+              file.includes("/node_modules/@radix-ui/react-context/") ||
+              file.includes("/node_modules/@radix-ui/react-dismissable-layer/") ||
+              file.includes("/node_modules/@radix-ui/react-focus-scope/") ||
+              file.includes("/node_modules/@radix-ui/react-focus-guards/") ||
+              file.includes("/node_modules/@radix-ui/react-presence/") ||
+              file.includes("/node_modules/@radix-ui/react-use-") ||
+              file.includes("/node_modules/@radix-ui/primitive/")
+            ) {
+              return "radix-core";
+            }
+            if (file.includes("/node_modules/@radix-ui/")) return "radix-controls";
             if (file.includes("/node_modules/date-fns/")) return "date-fns";
             if (file.includes("/node_modules/sonner/")) return "sonner";
             if (file.includes("/node_modules/hls.js/")) return "hls";

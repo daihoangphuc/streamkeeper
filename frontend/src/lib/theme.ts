@@ -45,14 +45,22 @@ function apply(theme: Theme) {
   root.classList.toggle("dark", theme === "dark");
   document.body?.classList.toggle("dark", theme === "dark");
   root.style.colorScheme = theme;
-  const meta = document.querySelector('meta[name="color-scheme"]');
-  if (meta) meta.setAttribute("content", theme);
+  const colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
+  if (colorSchemeMeta) colorSchemeMeta.setAttribute("content", theme);
+  const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeColorMeta) {
+    themeColorMeta.setAttribute("content", theme === "dark" ? "#06080d" : "#f7f8fa");
+  }
+}
+
+if (isBrowser()) {
+  current = read();
+  apply(current);
 }
 
 export function getTheme(): Theme {
   if (current === null) {
     current = read();
-    apply(current);
   }
   return current;
 }

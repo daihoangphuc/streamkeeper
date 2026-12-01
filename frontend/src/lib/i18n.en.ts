@@ -48,7 +48,7 @@ export default {
   "page.discovery.heading": "Find creators to record.",
   "page.discovery.description":
     "Search by handle across the enabled platform adapters. Cached results are marked with the cache tag.",
-  "page.discovery.inputPlaceholder": "Enter username or search keyword...",
+  "page.discovery.inputPlaceholder": "Enter username or search keyword…",
   "page.discovery.empty": "Enter a keyword and press Search to call the discovery endpoint.",
   "page.discovery.notFound": "No profiles found for “{q}”.",
   "page.discovery.search": "Search",
@@ -109,7 +109,7 @@ export default {
   "page.login.missingEnv":
     "VITE_API_BASE_URL is not configured yet, so the frontend does not know where to call the backend.",
   "page.login.apiKey": "API Key",
-  "page.login.placeholder": "sk_...",
+  "page.login.placeholder": "sk_…",
   "page.login.apiKeyRequired": "Please enter your API key.",
   "page.login.help": "API key is stored in this browser only",
   "page.login.submit": "Sign in with API Key",

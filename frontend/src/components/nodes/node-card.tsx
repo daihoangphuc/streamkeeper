@@ -16,6 +16,7 @@ import {
 
 import { getRegionBadge } from "@/components/nodes/region-badge";
 import { Button } from "@/components/ui/button";
+import { fmtTime } from "@/lib/format";
 import type { WorkerNodeWithInfo } from "@/lib/api-types";
 import type { Lang } from "@/lib/i18n";
 
@@ -68,7 +69,12 @@ export const NodeCard = memo(function NodeCard({
   onRotate: (node: WorkerNodeWithInfo) => void;
 }) {
   const [editingSlots, setEditingSlots] = useState(false);
-  const [tempSlotsValue, setTempSlotsValue] = useState(node.max_slots);
+  const [tempSlotsValue, setTempSlotsValue] = useState(String(node.max_slots));
+
+  const parseTempSlots = () => {
+    const parsed = parseInt(tempSlotsValue, 10);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.min(100, parsed) : node.max_slots;
+  };
 
   const reg = getRegionBadge(node.system_info?.geo?.country_code || node.region);
   const cpuPct = node.cpu_usage_pct ?? 0;
@@ -254,12 +260,19 @@ export const NodeCard = memo(function NodeCard({
               <span>CPU</span>
               <span className="font-mono tabular-nums">{cpuPct.toFixed(1)}%</span>
             </div>
-            <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-accent">
+            <div
+              role="progressbar"
+              aria-label="CPU"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(cpuPct)}
+              className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-accent"
+            >
               <div
-                className={`h-full ${
+                className={`h-full w-full origin-left transition-[transform,background-color] duration-300 ease-smooth ${
                   cpuPct > 80 ? "bg-destructive" : cpuPct > 50 ? "bg-warn" : "bg-primary"
                 }`}
-                style={{ width: `${Math.min(100, Math.max(2, cpuPct))}%` }}
+                style={{ transform: `scaleX(${Math.min(1, Math.max(0.02, cpuPct / 100))})` }}
               />
             </div>
           </div>
@@ -269,12 +282,19 @@ export const NodeCard = memo(function NodeCard({
               <span>RAM</span>
               <span className="font-mono tabular-nums">{memPct.toFixed(1)}%</span>
             </div>
-            <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-accent">
+            <div
+              role="progressbar"
+              aria-label="RAM"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(memPct)}
+              className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-accent"
+            >
               <div
-                className={`h-full ${
+                className={`h-full w-full origin-left transition-[transform,background-color] duration-300 ease-smooth ${
                   memPct > 80 ? "bg-destructive" : memPct > 50 ? "bg-warn" : "bg-success"
                 }`}
-                style={{ width: `${Math.min(100, Math.max(2, memPct))}%` }}
+                style={{ transform: `scaleX(${Math.min(1, Math.max(0.02, memPct / 100))})` }}
               />
             </div>
           </div>
@@ -287,11 +307,20 @@ export const NodeCard = memo(function NodeCard({
                 {node.system_info?.disk?.total_gb ? ` / ${node.system_info.disk.total_gb} GB` : ""}
               </span>
             </div>
-            <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-accent">
+            <div
+              role="progressbar"
+              aria-label="Disk"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={diskPct ?? 0}
+              className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-accent"
+            >
               {diskPct !== undefined ? (
                 <div
-                  className={`h-full ${diskPct > 85 ? "bg-destructive" : "bg-signal"}`}
-                  style={{ width: `${Math.min(100, Math.max(2, diskPct))}%` }}
+                  className={`h-full w-full origin-left transition-[transform,background-color] duration-300 ease-smooth ${
+                    diskPct > 85 ? "bg-destructive" : "bg-signal"
+                  }`}
+                  style={{ transform: `scaleX(${Math.min(1, Math.max(0.02, diskPct / 100))})` }}
                 />
               ) : null}
             </div>
@@ -309,16 +338,18 @@ export const NodeCard = memo(function NodeCard({
               <strong className="text-foreground tabular-nums">{node.active_slots} /</strong>
               <input
                 type="number"
+                name="max_slots"
                 inputMode="numeric"
                 aria-label={lang === "vi" ? "Số slots tối đa" : "Max slots"}
                 min="1"
                 max="100"
                 value={tempSlotsValue}
-                onChange={(e) => setTempSlotsValue(Math.max(1, parseInt(e.target.value) || 1))}
-                className="w-14 rounded border border-primary/50 bg-background px-1.5 py-0.5 font-mono text-xs font-bold text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                onChange={(e) => setTempSlotsValue(e.target.value)}
+                onBlur={() => setTempSlotsValue(String(parseTempSlots()))}
+                className="w-14 rounded border border-primary/50 bg-background px-1.5 py-0.5 font-mono text-xs font-bold tabular-nums text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
-                    onUpdateNode({ id: node.id, max_slots: tempSlotsValue });
+                    onUpdateNode({ id: node.id, max_slots: parseTempSlots() });
                     setEditingSlots(false);
                   } else if (e.key === "Escape") {
                     setEditingSlots(false);
@@ -330,7 +361,7 @@ export const NodeCard = memo(function NodeCard({
                 variant="ghost"
                 size="iconSm"
                 onClick={() => {
-                  onUpdateNode({ id: node.id, max_slots: tempSlotsValue });
+                  onUpdateNode({ id: node.id, max_slots: parseTempSlots() });
                   setEditingSlots(false);
                 }}
                 className="bg-primary/20 text-primary hover:bg-primary/30"
@@ -361,7 +392,7 @@ export const NodeCard = memo(function NodeCard({
                 variant="ghost"
                 size="iconSm"
                 onClick={() => {
-                  setTempSlotsValue(node.max_slots);
+                  setTempSlotsValue(String(node.max_slots));
                   setEditingSlots(true);
                 }}
                 className="opacity-70 hover:text-primary hover:opacity-100"
@@ -376,7 +407,7 @@ export const NodeCard = memo(function NodeCard({
         <div className="flex items-center gap-1">
           <Clock className="h-3.5 w-3.5" aria-hidden="true" />
           <span className="tabular-nums">
-            {node.last_heartbeat_at ? new Date(node.last_heartbeat_at).toLocaleTimeString() : "N/A"}
+            {node.last_heartbeat_at ? fmtTime(node.last_heartbeat_at) : "N/A"}
           </span>
         </div>
       </div>

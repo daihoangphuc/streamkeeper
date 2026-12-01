@@ -12,14 +12,24 @@ import { Kpi, PanelHeader } from "@/components/overview/kpi";
 import { OverviewLatestRecordings } from "@/components/overview/overview-latest-recordings";
 import { OverviewLivePanels } from "@/components/overview/overview-live-panels";
 import { Button } from "@/components/ui/button";
-import { useLiveEvents } from "@/hooks/use-live-events";
+import { useLiveOverrides } from "@/hooks/use-live-events";
 import { api } from "@/lib/api-client";
 import type { ArchiveStorageOut, RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
 import { fmtBytes, fmtDuration } from "@/lib/format";
-import { useT } from "@/lib/i18n";
+import { useLang, useT } from "@/lib/i18n";
 import { getGlobalQueryClient, qk, useRepoQuery } from "@/lib/queries";
 import { indexBy } from "@/lib/recording-display";
-import { recordingsRepository, sessionsRepository, targetsRepository } from "@/lib/repositories";
+import { recordingsRepository } from "@/lib/repositories/recordings";
+import { sessionsRepository } from "@/lib/repositories/sessions";
+import { targetsRepository } from "@/lib/repositories/targets";
+
+function DashboardGuard() {
+  return (
+    <AdminGuard>
+      <DashboardPage />
+    </AdminGuard>
+  );
+}
 
 export const Route = createFileRoute("/dashboard")({
   head: () => ({
@@ -36,11 +46,7 @@ export const Route = createFileRoute("/dashboard")({
       },
     ],
   }),
-  component: () => (
-    <AdminGuard>
-      <Overview />
-    </AdminGuard>
-  ),
+  component: DashboardGuard,
 });
 
 /** Số bản ghi cho các panel "gần nhất" — KHÔNG dùng cho KPI lưu trữ. */
@@ -69,17 +75,10 @@ type OverviewData = {
   targetByRecording: Map<string, TargetOut>;
 };
 
-function Overview() {
+function DashboardPage() {
   const tr = useT();
-  const {
-    events: liveEvents,
-    paused,
-    liveOverrides,
-    status: streamStatus,
-    error: streamError,
-    togglePaused,
-    clear,
-  } = useLiveEvents();
+  const lang = useLang();
+  const liveOverrides = useLiveOverrides();
 
   const state = useRepoQuery<OverviewData>(qk.overview(OVERVIEW_RECORDINGS_LIMIT), async () => {
     const qc = getGlobalQueryClient();
@@ -264,13 +263,13 @@ function Overview() {
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <section className="panel lg:col-span-2">
             <PanelHeader
-              eyebrow={`${TREND_DAYS} ngày`}
+              eyebrow={lang !== "en" ? `${TREND_DAYS} ngày` : `${TREND_DAYS} days`}
               title={tr("overview.trend.title")}
-              action={<TrendLegend />}
+              action={<TrendLegend lang={lang} />}
             />
             <div className="p-4 sm:p-5">
               {state.initialLoading ? (
-                <div className="h-56 animate-pulse rounded bg-surface-2" />
+                <div className="sk-shimmer h-56 rounded bg-surface-2" />
               ) : !storageStats ? (
                 <div className="py-12 text-center text-xs text-muted-foreground">
                   {tr("overview.trend.unavailable")}
@@ -289,7 +288,7 @@ function Overview() {
             <div className="space-y-3 p-4 sm:p-5">
               {state.initialLoading ? (
                 Array.from({ length: 4 }).map((_, i) => (
-                  <div key={i} className="h-8 animate-pulse rounded bg-surface-2" />
+                  <div key={i} className="sk-shimmer h-8 rounded bg-surface-2" />
                 ))
               ) : (
                 <ByTarget recordings={recordings} targetByRecording={targetByRecording} />
@@ -304,12 +303,6 @@ function Overview() {
           sessionByTarget={sessionByTarget}
           activeSessions={activeSessions}
           targetById={targetById}
-          liveEvents={liveEvents}
-          paused={paused}
-          streamStatus={streamStatus}
-          streamError={streamError}
-          onTogglePaused={togglePaused}
-          onClearEvents={clear}
         />
 
         <OverviewLatestRecordings

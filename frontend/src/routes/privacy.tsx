@@ -10,18 +10,33 @@ import {
   Share2,
   Trash2,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { PublicPageShell } from "@/components/public-page-shell";
 import { Button } from "@/components/ui/button";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
+const PRIVACY_IDS = new Set([
+  "data-collected",
+  "data-usage",
+  "session-isolation",
+  "third-parties",
+  "retention",
+  "user-rights",
+  "policy-updates",
+]);
+
 export const Route = createFileRoute("/privacy")({
   head: () => ({
     meta: [
       { title: "Privacy Policy — StreamKeeper" },
       { name: "description", content: "StreamKeeper privacy policy and data handling practices." },
+      { property: "og:title", content: "Privacy Policy — StreamKeeper" },
+      {
+        property: "og:description",
+        content: "StreamKeeper privacy policy and data handling practices.",
+      },
     ],
   }),
   component: PrivacyPolicy,
@@ -38,31 +53,58 @@ interface LegalSection {
 function PrivacyPolicy() {
   const lang = useLang();
   const vi = lang === "vi";
-  const [activeId, setActiveId] = useState("data-collected");
+  const [activeId, setActiveId] = useState(() => {
+    if (typeof window === "undefined") return "data-collected";
+    const hash = window.location.hash.slice(1);
+    return PRIVACY_IDS.has(hash) ? hash : "data-collected";
+  });
 
-  const highlights = [
-    {
-      icon: Lock,
-      title: vi ? "Không lưu token ở trình duyệt" : "Zero browser tokens",
-      desc: vi
-        ? "Phiên đăng nhập mã hoá AES-256-GCM trong HttpOnly Cookie tại Cloudflare Edge."
-        : "Sessions are AES-256-GCM encrypted in HttpOnly cookies at the Cloudflare Edge.",
-    },
-    {
-      icon: Database,
-      title: vi ? "Cách ly dữ liệu đa người dùng" : "Multi-tenant isolation",
-      desc: vi
-        ? "Danh sách kênh và bản ghi được tách biệt hoàn toàn theo từng tài khoản."
-        : "Monitored channels and recordings are strictly isolated per account.",
-    },
-    {
-      icon: EyeOff,
-      title: vi ? "Không bán dữ liệu cá nhân" : "No data monetization",
-      desc: vi
-        ? "Chỉ thu thập email, tên và ảnh đại diện cơ bản để định danh tài khoản."
-        : "Only minimal identity fields (email, name, avatar) are used to run your console.",
-    },
-  ];
+  useEffect(() => {
+    if (typeof IntersectionObserver === "undefined") return;
+    const elements = Array.from(PRIVACY_IDS)
+      .map((id) => document.getElementById(id))
+      .filter((el): el is HTMLElement => el !== null);
+    if (elements.length === 0) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries.find((entry) => entry.isIntersecting);
+        if (visible?.target.id) {
+          setActiveId(visible.target.id);
+        }
+      },
+      { rootMargin: "-20% 0px -65% 0px", threshold: 0 },
+    );
+    for (const el of elements) observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const highlights = useMemo(
+    () => [
+      {
+        icon: Lock,
+        title: vi ? "Không lưu token ở trình duyệt" : "Zero browser tokens",
+        desc: vi
+          ? "Phiên đăng nhập mã hoá AES-256-GCM trong HttpOnly Cookie tại Cloudflare Edge."
+          : "Sessions are AES-256-GCM encrypted in HttpOnly cookies at the Cloudflare Edge.",
+      },
+      {
+        icon: Database,
+        title: vi ? "Cách ly dữ liệu đa người dùng" : "Multi-tenant isolation",
+        desc: vi
+          ? "Danh sách kênh và bản ghi được tách biệt hoàn toàn theo từng tài khoản."
+          : "Monitored channels and recordings are strictly isolated per account.",
+      },
+      {
+        icon: EyeOff,
+        title: vi ? "Không bán dữ liệu cá nhân" : "No data monetization",
+        desc: vi
+          ? "Chỉ thu thập email, tên và ảnh đại diện cơ bản để định danh tài khoản."
+          : "Only minimal identity fields (email, name, avatar) are used to run your console.",
+      },
+    ],
+    [vi],
+  );
 
   const sections: LegalSection[] = vi
     ? [
@@ -240,7 +282,7 @@ function PrivacyPolicy() {
               <p className="text-xs font-medium text-primary">
                 {vi ? "Minh bạch và an toàn dữ liệu" : "Privacy and security"}
               </p>
-              <h1 className="text-2xl font-bold tracking-tight sm:text-3xl lg:text-4xl">
+              <h1 className="text-balance text-2xl font-bold tracking-tight sm:text-3xl lg:text-4xl">
                 {vi ? "Chính sách Bảo mật" : "Privacy Policy"}
               </h1>
               <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground sm:text-base">
@@ -255,7 +297,7 @@ function PrivacyPolicy() {
                 <div className="text-[11px] text-muted-foreground">
                   {vi ? "Áp dụng cho" : "Applies to"}
                 </div>
-                <div className="mt-0.5 font-mono font-semibold text-foreground">
+                <div translate="no" className="mt-0.5 font-mono font-semibold text-foreground">
                   streamkeeper.phucndh.tech
                 </div>
               </div>
@@ -263,7 +305,7 @@ function PrivacyPolicy() {
                 <div className="text-[11px] text-muted-foreground">
                   {vi ? "Phiên bản hiệu lực" : "Effective version"}
                 </div>
-                <div className="mt-0.5 font-mono text-foreground tabular-nums">v2.1 (2026)</div>
+                <div className="mt-0.5 font-mono tabular-nums text-foreground">v2.1 (2026)</div>
               </div>
               <div>
                 <div className="text-[11px] text-muted-foreground">
@@ -299,7 +341,7 @@ function PrivacyPolicy() {
         {/* Mobile TOC strip */}
         <nav
           aria-label={vi ? "Mục lục nhanh" : "Quick table of contents"}
-          className="flex items-center gap-2 overflow-x-auto pb-1 lg:hidden"
+          className="scroll-x flex items-center gap-2 pb-1 lg:hidden"
         >
           {sections.map((sec) => {
             const isActive = activeId === sec.id;
@@ -307,9 +349,10 @@ function PrivacyPolicy() {
               <a
                 key={sec.id}
                 href={`#${sec.id}`}
+                aria-current={isActive ? "location" : undefined}
                 onClick={() => setActiveId(sec.id)}
                 className={cn(
-                  "shrink-0 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors",
+                  "flex min-h-[40px] shrink-0 items-center rounded-md border px-3 py-1.5 text-xs font-medium transition-colors",
                   isActive
                     ? "border-primary bg-primary text-primary-foreground"
                     : "border-border bg-surface text-muted-foreground hover:border-primary/40 hover:text-foreground",
@@ -336,6 +379,7 @@ function PrivacyPolicy() {
                     <a
                       key={sec.id}
                       href={`#${sec.id}`}
+                      aria-current={isActive ? "location" : undefined}
                       onClick={() => setActiveId(sec.id)}
                       className={cn(
                         "block rounded-md px-2.5 py-2 text-xs font-medium transition-colors",
@@ -366,7 +410,7 @@ function PrivacyPolicy() {
                       {sec.title}
                     </h2>
                   </div>
-                  <div className="mt-4 space-y-3 text-sm leading-relaxed text-muted-foreground">
+                  <div className="mt-4 max-w-prose space-y-3 text-sm leading-relaxed text-muted-foreground">
                     {sec.paragraphs.map((paragraph) => (
                       <p key={paragraph}>{paragraph}</p>
                     ))}

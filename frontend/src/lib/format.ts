@@ -3,8 +3,37 @@ import { enUS } from "date-fns/locale/en-US";
 import { vi } from "date-fns/locale/vi";
 import { getLang } from "@/lib/i18n";
 
+const timeFormatters = new Map<string, Intl.DateTimeFormat>();
+const compactNumberFormatters = new Map<string, Intl.NumberFormat>();
+
+function getTimeFormatter(locale: string): Intl.DateTimeFormat {
+  let fmt = timeFormatters.get(locale);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(locale, {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+    timeFormatters.set(locale, fmt);
+  }
+  return fmt;
+}
+
+function getCompactFormatter(locale: string): Intl.NumberFormat {
+  let fmt = compactNumberFormatters.get(locale);
+  if (!fmt) {
+    fmt = new Intl.NumberFormat(locale, {
+      notation: "compact",
+      maximumFractionDigits: 1,
+    });
+    compactNumberFormatters.set(locale, fmt);
+  }
+  return fmt;
+}
+
 export function fmtBytes(n: number | null | undefined): string {
-  if (!n) return "0 B";
+  if (n == null || !Number.isFinite(n) || n <= 0) return "0\u00A0B";
   const units = ["B", "KB", "MB", "GB", "TB"];
   let i = 0;
   let v = n;
@@ -12,11 +41,11 @@ export function fmtBytes(n: number | null | undefined): string {
     v /= 1024;
     i++;
   }
-  return `${v.toFixed(v < 10 && i > 0 ? 2 : 1)} ${units[i]}`;
+  return `${v.toFixed(v < 10 && i > 0 ? 2 : 1)}\u00A0${units[i]}`;
 }
 
 export function fmtDuration(sec: number | null | undefined): string {
-  if (!sec) return "0s";
+  if (!sec || !Number.isFinite(sec) || sec <= 0) return "0s";
   const h = Math.floor(sec / 3600);
   const m = Math.floor((sec % 3600) / 60);
   const s = Math.floor(sec % 60);
@@ -26,10 +55,12 @@ export function fmtDuration(sec: number | null | undefined): string {
 }
 
 export function fmtNumber(n: number | null | undefined): string {
-  if (n == null) return "—";
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return String(n);
+  if (n == null || !Number.isFinite(n)) return "—";
+  const locale = getLang() === "vi" ? "vi-VN" : "en-US";
+  if (Math.abs(n) >= 1_000) {
+    return getCompactFormatter(locale).format(n);
+  }
+  return new Intl.NumberFormat(locale).format(n);
 }
 
 export function fmtAgo(iso: string): string {
@@ -47,12 +78,9 @@ export function fmtAgo(iso: string): string {
 
 export function fmtTime(iso: string): string {
   const d = new Date(iso);
-  return d.toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  });
+  if (Number.isNaN(d.getTime())) return iso;
+  const locale = getLang() === "vi" ? "vi-VN" : "en-US";
+  return getTimeFormatter(locale).format(d);
 }
 
 export function fmtUptime(seconds?: number | null, isVi = false): string {

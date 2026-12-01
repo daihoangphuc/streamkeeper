@@ -24,9 +24,10 @@ import {
   getEffectiveAuthIdToken,
   getEffectiveAuthToken,
   setExplicitAuth0Token,
+  subscribeAuthChange,
 } from "@/lib/auth-token";
 import { isAuth0Configured } from "@/lib/auth0";
-import { isBffEnabled, markBffUnauthorized } from "@/lib/bff-auth";
+import { initBffSession, isBffChecked, isBffEnabled, markBffUnauthorized } from "@/lib/bff-auth";
 import { purgeGlobalQueryCache } from "@/lib/query-client";
 
 export { ApiError, describeApiError, type ApiErrorKind, type ValidationIssue };
@@ -167,15 +168,41 @@ async function waitForAuth0Token(signal?: AbortSignal): Promise<string | null> {
   if (signal?.aborted) return null;
   if (!_sharedAuthTokenPromise) {
     _sharedAuthTokenPromise = (async () => {
-      let token = await getEffectiveAuthToken();
-      if (token || !isAuth0Configured()) return token;
-      for (let i = 0; i < 8; i++) {
-        if (signal?.aborted) break;
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        token = await getEffectiveAuthToken();
-        if (token) break;
-      }
-      return token;
+      const immediate = await getEffectiveAuthToken();
+      if (immediate || !isAuth0Configured()) return immediate;
+      return new Promise<string | null>((resolve) => {
+        let settled = false;
+        let unsub: (() => void) | null = null;
+        let timer: ReturnType<typeof setTimeout> | null = null;
+
+        const finish = (token: string | null) => {
+          if (settled) return;
+          settled = true;
+          if (timer !== null) clearTimeout(timer);
+          unsub?.();
+          signal?.removeEventListener("abort", onAbort);
+          resolve(token);
+        };
+
+        const check = async () => {
+          if (settled || signal?.aborted) {
+            finish(null);
+            return;
+          }
+          const t = await getEffectiveAuthToken();
+          if (t) finish(t);
+        };
+
+        const onAbort = () => finish(null);
+        signal?.addEventListener("abort", onAbort, { once: true });
+        unsub = subscribeAuthChange(() => {
+          void check();
+        });
+        timer = setTimeout(() => {
+          void getEffectiveAuthToken().then((t) => finish(t));
+        }, 800);
+        void check();
+      });
     })().finally(() => {
       _sharedAuthTokenPromise = null;
     });
@@ -206,14 +233,19 @@ export async function apiRequest<T = unknown>(
   const url = buildUrl(path, options.query);
   const headers = new Headers({ Accept: "application/json" });
 
-  if (!options.skipAuth && !isBffEnabled()) {
-    let token = await getEffectiveAuthToken();
-    if (!token && isAuth0Configured() && !options.signal?.aborted) {
-      token = await waitForAuth0Token(options.signal);
+  if (!options.skipAuth) {
+    if (!isBffChecked()) {
+      await initBffSession();
     }
-    if (token) headers.set("Authorization", `Bearer ${token}`);
-    const idToken = getEffectiveAuthIdToken();
-    if (idToken) headers.set("X-Auth0-Id-Token", idToken);
+    if (!isBffEnabled()) {
+      let token = await getEffectiveAuthToken();
+      if (!token && isAuth0Configured() && !options.signal?.aborted) {
+        token = await waitForAuth0Token(options.signal);
+      }
+      if (token) headers.set("Authorization", `Bearer ${token}`);
+      const idToken = getEffectiveAuthIdToken();
+      if (idToken) headers.set("X-Auth0-Id-Token", idToken);
+    }
   }
 
   if (method !== "GET") {
@@ -228,7 +260,11 @@ export async function apiRequest<T = unknown>(
 
   const controller = new AbortController();
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let didTimeout = false;
+  const timer = setTimeout(() => {
+    didTimeout = true;
+    controller.abort();
+  }, timeoutMs);
   const externalAbort = () => controller.abort();
   options.signal?.addEventListener("abort", externalAbort);
 
@@ -245,16 +281,25 @@ export async function apiRequest<T = unknown>(
       mode: baseUrl === "" ? "same-origin" : "cors",
     });
   } catch (cause) {
-    const aborted = controller.signal.aborted;
+    if (!didTimeout && options.signal?.aborted) {
+      throw new ApiError({
+        kind: "network",
+        method,
+        url,
+        cause,
+        message: "Yêu cầu đã bị huỷ.",
+      });
+    }
+    const timedOut = didTimeout;
     throw new ApiError({
-      kind: aborted ? "timeout" : "network",
+      kind: timedOut ? "timeout" : "network",
       method,
       url,
       cause,
-      message: aborted
+      message: timedOut
         ? `Backend không phản hồi trong ${Math.round(timeoutMs / 1000)}s.`
         : "Request không tới được backend — lỗi mạng, sai base URL, hoặc CORS chặn ở trình duyệt.",
-      hint: aborted
+      hint: timedOut
         ? "Kiểm tra backend có đang chạy và không bị treo ở tầng proxy."
         : `Mở DevTools → Network → ${method} ${url}. Nếu status là (failed) và Console báo "blocked by CORS policy" thì backend/Caddy chưa trả Access-Control-Allow-Origin — tài liệu §3 xác nhận app FastAPI KHÔNG cài CORSMiddleware.`,
     });

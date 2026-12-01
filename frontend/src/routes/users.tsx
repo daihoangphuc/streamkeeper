@@ -1,7 +1,7 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { AlertTriangle, RefreshCw, Search, UserPlus } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { AdminGuard } from "@/components/admin-guard";
@@ -21,49 +21,104 @@ import { UsersList } from "@/components/users/users-list";
 import { describeApiError } from "@/lib/api-client";
 import { useLang } from "@/lib/i18n";
 import { qk } from "@/lib/queries";
-import { usersRepository } from "@/lib/repositories";
-import type { UserAdminItem, UserCreateIn, UserUpdateIn } from "@/lib/repositories/users";
+import {
+  usersRepository,
+  type UserAdminItem,
+  type UserCreateIn,
+  type UserUpdateIn,
+} from "@/lib/repositories/users";
 import { useCurrentUser } from "@/lib/use-current-user";
 
-export const Route = createFileRoute("/users")({
-  head: () => ({
-    meta: [
-      { title: "Quản lý người dùng — StreamKeeper" },
-      { name: "description", content: "Quản lý người dùng và phân quyền hệ thống." },
-    ],
-  }),
-  component: () => (
+type UsersSearch = {
+  q?: string;
+  role?: string;
+  plan?: string;
+  page?: number;
+};
+
+function UsersGuard() {
+  return (
     <AdminGuard>
-      <UsersRoute />
+      <UsersPage />
     </AdminGuard>
-  ),
+  );
+}
+
+export const Route = createFileRoute("/users")({
+  validateSearch: (search: Record<string, unknown>): UsersSearch => {
+    const out: UsersSearch = {};
+    if (typeof search.q === "string" && search.q) out.q = search.q;
+    if (typeof search.role === "string" && search.role && search.role !== "all") {
+      out.role = search.role;
+    }
+    if (typeof search.plan === "string" && search.plan && search.plan !== "all") {
+      out.plan = search.plan;
+    }
+    const p = Number(search.page);
+    if (Number.isInteger(p) && p > 1) out.page = p;
+    return out;
+  },
+  head: () => ({
+    meta: [{ title: "Quản lý người dùng — StreamKeeper" }, { name: "robots", content: "noindex" }],
+  }),
+  component: UsersGuard,
 });
 
-function UsersRoute() {
+function UsersPage() {
   const lang = useLang();
+  const initialSearch = Route.useSearch();
+  const navigate = Route.useNavigate();
   const queryClient = useQueryClient();
   const { user: currentUser } = useCurrentUser();
 
-  const [searchQuery, setSearchQuery] = useState("");
-  const [selectedRole, setSelectedRole] = useState<string>("all");
-  const [selectedPlan, setSelectedPlan] = useState<string>("all");
-  const [page, setPage] = useState(1);
+  const [searchQuery, setSearchQuery] = useState(initialSearch.q ?? "");
+  const [debouncedQuery, setDebouncedQuery] = useState((initialSearch.q ?? "").trim());
+  const [selectedRole, setSelectedRole] = useState<string>(initialSearch.role ?? "all");
+  const [selectedPlan, setSelectedPlan] = useState<string>(initialSearch.plan ?? "all");
+  const [page, setPage] = useState(initialSearch.page ?? 1);
   const pageSize = 20;
 
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserAdminItem | null>(null);
   const [deletingUser, setDeletingUser] = useState<UserAdminItem | null>(null);
 
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery((prev) => {
+        if (prev !== trimmed) setPage(1);
+        return trimmed;
+      });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    const nextSearch: UsersSearch = {};
+    if (debouncedQuery) nextSearch.q = debouncedQuery;
+    if (selectedRole !== "all") nextSearch.role = selectedRole;
+    if (selectedPlan !== "all") nextSearch.plan = selectedPlan;
+    if (page > 1) nextSearch.page = page;
+    void navigate({ search: nextSearch, replace: true });
+  }, [navigate, debouncedQuery, selectedRole, selectedPlan, page]);
+
   const { data, error, isLoading, isFetching, refetch } = useQuery({
-    queryKey: qk.users({ page, pageSize, q: searchQuery, role: selectedRole, plan: selectedPlan }),
+    queryKey: qk.users({
+      page,
+      pageSize,
+      q: debouncedQuery,
+      role: selectedRole,
+      plan: selectedPlan,
+    }),
     queryFn: () =>
       usersRepository.list({
         page,
         page_size: pageSize,
-        q: searchQuery.trim() ? searchQuery.trim() : undefined,
+        q: debouncedQuery || undefined,
         role: selectedRole !== "all" ? selectedRole : undefined,
         plan: selectedPlan !== "all" ? selectedPlan : undefined,
       }),
+    placeholderData: keepPreviousData,
   });
 
   const createMutation = useMutation({
@@ -73,8 +128,8 @@ function UsersRoute() {
       setIsAddOpen(false);
       toast.success(
         lang === "vi"
-          ? `Đã thêm người dùng ${newUser.email}! Họ có thể đăng nhập bằng Auth0 ngay bây giờ.`
-          : `User ${newUser.email} added! They can now log in via Auth0.`,
+          ? `Đã thêm người dùng ${newUser.email}! Họ có thể đăng nhập bằng Google OAuth ngay bây giờ.`
+          : `User ${newUser.email} added! They can now sign in with Google OAuth.`,
       );
     },
     onError: (err) => {
@@ -128,6 +183,7 @@ function UsersRoute() {
         actions={
           <div className="flex items-center gap-1.5 sm:gap-2">
             <Button
+              type="button"
               size="sm"
               variant="outline"
               onClick={() => void refetch()}
@@ -143,6 +199,7 @@ function UsersRoute() {
               <span className="hidden sm:inline">{lang === "vi" ? "Làm mới" : "Refresh"}</span>
             </Button>
             <Button
+              type="button"
               size="sm"
               onClick={() => setIsAddOpen(true)}
               aria-label={lang === "vi" ? "Thêm người dùng" : "Add User"}
@@ -167,15 +224,16 @@ function UsersRoute() {
                 aria-hidden="true"
               />
               <Input
+                type="search"
+                name="q"
+                autoComplete="off"
+                spellCheck={false}
                 placeholder={
                   lang === "vi" ? "Tìm theo email hoặc tên…" : "Search by email or name…"
                 }
                 aria-label={lang === "vi" ? "Tìm theo email hoặc tên" : "Search by email or name"}
                 value={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setPage(1);
-                }}
+                onChange={(e) => setSearchQuery(e.target.value)}
                 className="pl-9"
               />
             </div>

@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import {
   Activity,
   Box,
@@ -54,24 +55,24 @@ export function NodeSystemTab({
     <div className="space-y-4">
       <div className="rounded-xl border border-primary/20 bg-primary/5 p-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <Cpu className="h-5 w-5 text-primary" />
+          <Cpu className="h-5 w-5 text-primary" aria-hidden="true" />
           <div>
-            <div className="text-xs font-bold text-foreground">{cpu?.model ?? "--"}</div>
-            <div className="text-[11px] text-muted-foreground">
+            <div className="text-xs font-bold text-foreground">{cpu?.model ?? "—"}</div>
+            <div className="text-[11px] text-muted-foreground tabular-nums">
               {cpu?.cores
                 ? `${cpu.cores} Cores (${cpu.logical_cores || cpu.threads || cpu.cores} Threads)`
-                : "--"}{" "}
-              &bull; {os?.host_os || os?.distro || "--"} ({os?.kernel || "--"})
+                : "—"}{" "}
+              &bull; {os?.host_os || os?.distro || "—"} ({os?.kernel || "—"})
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-2 font-mono text-xs">
+        <div className="flex items-center gap-2 font-mono text-xs tabular-nums">
           <span className="rounded bg-surface px-2.5 py-1 border border-border text-foreground">
-            RAM: <strong>{mem?.total_gb ? `${mem.total_gb} GB` : "--"}</strong>
+            RAM: <strong>{mem?.total_gb ? `${mem.total_gb} GB` : "—"}</strong>
             {mem?.swap_total_gb ? ` (+${mem.swap_total_gb}G Swap)` : ""}
           </span>
           <span className="rounded bg-surface px-2.5 py-1 border border-border text-foreground">
-            Disk: <strong>{diskTotalGb !== null ? `${diskTotalGb} GB` : "--"}</strong>
+            Disk: <strong>{diskTotalGb !== null ? `${diskTotalGb} GB` : "—"}</strong>
           </span>
         </div>
       </div>
@@ -83,17 +84,24 @@ export function NodeSystemTab({
               <Cpu className="h-4 w-4 text-primary" aria-hidden="true" />
               {isVi ? "Bộ vi xử lý (CPU)" : "Processor (CPU)"}
             </span>
-            <span className="font-mono text-sm font-bold text-foreground">
+            <span className="font-mono text-sm font-bold tabular-nums text-foreground">
               {cpuPct.toFixed(1)}%
             </span>
           </div>
 
-          <div className="h-2 w-full overflow-hidden rounded-full bg-accent">
+          <div
+            role="progressbar"
+            aria-label="CPU"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(cpuPct)}
+            className="h-2 w-full overflow-hidden rounded-full bg-accent"
+          >
             <div
-              className={`h-full transition-[width,background-color] duration-300 ease-smooth ${
+              className={`h-full w-full origin-left transition-[transform,background-color] duration-300 ease-smooth ${
                 cpuPct > 80 ? "bg-destructive" : cpuPct > 50 ? "bg-warn" : "bg-success"
               }`}
-              style={{ width: `${Math.min(100, Math.max(2, cpuPct))}%` }}
+              style={{ transform: `scaleX(${Math.min(1, Math.max(0.02, cpuPct / 100))})` }}
             />
           </div>
 
@@ -130,37 +138,44 @@ export function NodeSystemTab({
               <Layers className="h-4 w-4 text-success" aria-hidden="true" />
               {isVi ? "Bộ nhớ RAM & Swap" : "Memory (RAM & Swap)"}
             </span>
-            <span className="font-mono text-sm font-bold text-foreground">
+            <span className="font-mono text-sm font-bold tabular-nums text-foreground">
               {memPct.toFixed(1)}%
             </span>
           </div>
 
-          <div className="h-2 w-full overflow-hidden rounded-full bg-accent">
+          <div
+            role="progressbar"
+            aria-label="RAM"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(memPct)}
+            className="h-2 w-full overflow-hidden rounded-full bg-accent"
+          >
             <div
-              className={`h-full transition-[width,background-color] duration-300 ease-smooth ${
+              className={`h-full w-full origin-left transition-[transform,background-color] duration-300 ease-smooth ${
                 memPct > 85 ? "bg-destructive" : memPct > 65 ? "bg-warn" : "bg-success"
               }`}
-              style={{ width: `${Math.min(100, Math.max(2, memPct))}%` }}
+              style={{ transform: `scaleX(${Math.min(1, Math.max(0.02, memPct / 100))})` }}
             />
           </div>
 
           <div className="space-y-1.5 pt-1 border-t border-border/60 text-xs">
             <div className="flex items-center justify-between text-[11px]">
               <span className="text-muted-foreground">{isVi ? "Tổng RAM:" : "Total RAM:"}</span>
-              <strong className="text-foreground font-mono">
-                {mem?.total_gb ? `${mem.total_gb} GB` : "--"}
+              <strong className="text-foreground font-mono tabular-nums">
+                {mem?.total_gb ? `${mem.total_gb} GB` : "—"}
               </strong>
             </div>
             <div className="flex items-center justify-between text-[11px]">
               <span className="text-muted-foreground">{isVi ? "Còn trống:" : "Available:"}</span>
-              <strong className="text-success font-mono">
-                {mem?.available_gb ? `${mem.available_gb} GB` : "--"}
+              <strong className="text-success font-mono tabular-nums">
+                {mem?.available_gb ? `${mem.available_gb} GB` : "—"}
               </strong>
             </div>
             <div className="flex items-center justify-between text-[11px]">
               <span className="text-muted-foreground">{isVi ? "Bộ đệm Swap:" : "Swap File:"}</span>
-              <strong className="text-primary font-mono font-bold">
-                {mem?.swap_total_gb ? `${mem.swap_total_gb} GB` : "--"}
+              <strong className="text-primary font-mono font-bold tabular-nums">
+                {mem?.swap_total_gb ? `${mem.swap_total_gb} GB` : "—"}
               </strong>
             </div>
           </div>
@@ -172,17 +187,26 @@ export function NodeSystemTab({
               <HardDrive className="h-4 w-4 text-signal" aria-hidden="true" />
               {isVi ? "Ổ đĩa & Lưu trữ" : "Storage & Disk"}
             </span>
-            <span className="font-mono text-sm font-bold text-foreground">
-              {diskPct !== null ? `${diskPct}%` : "--"}
+            <span className="font-mono text-sm font-bold tabular-nums text-foreground">
+              {diskPct !== null ? `${diskPct}%` : "—"}
             </span>
           </div>
 
-          <div className="h-2 w-full overflow-hidden rounded-full bg-accent">
+          <div
+            role="progressbar"
+            aria-label="Disk"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={diskPct ?? 0}
+            className="h-2 w-full overflow-hidden rounded-full bg-accent"
+          >
             <div
-              className={`h-full transition-[width,background-color] duration-300 ease-smooth ${
+              className={`h-full w-full origin-left transition-[transform,background-color] duration-300 ease-smooth ${
                 diskPct !== null && diskPct > 85 ? "bg-destructive" : "bg-signal"
               }`}
-              style={{ width: `${Math.min(100, Math.max(0, diskPct ?? 0))}%` }}
+              style={{
+                transform: `scaleX(${Math.min(1, Math.max(0, (diskPct ?? 0) / 100))})`,
+              }}
             />
           </div>
 
@@ -245,8 +269,8 @@ export function NodeSystemTab({
                 {isVi ? "Môi trường chạy:" : "Environment:"}
               </span>
               <span className="inline-flex items-center gap-1 text-xs font-semibold text-foreground">
-                <Box className="h-3 w-3 text-primary" />
-                {os?.environment || "--"}
+                <Box className="h-3 w-3 text-primary" aria-hidden="true" />
+                {os?.environment || "—"}
               </span>
             </div>
           </div>
@@ -354,14 +378,14 @@ export function NodeWorkloadsTab({
           <Activity className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
           {isVi ? "Các Luồng Ghi Đang Hoạt Động Trên Node" : "Active Recording Sessions"}
         </h4>
-        <span className="text-xs text-muted-foreground font-mono">
+        <span className="font-mono text-xs tabular-nums text-muted-foreground">
           {activeSessions.length} {isVi ? "luồng đang ghi" : "active streams"}
         </span>
       </div>
 
       {activeSessions.length === 0 ? (
         <div className="rounded-xl border border-dashed border-border bg-surface-2/20 p-8 text-center space-y-2">
-          <CheckCircle2 className="mx-auto h-8 w-8 text-success/70" />
+          <CheckCircle2 className="mx-auto h-8 w-8 text-success/70" aria-hidden="true" />
           <p className="text-sm font-semibold text-foreground">
             {isVi ? "Node đang ở trạng thái nhàn rỗi (Idle)" : "Node is currently idle"}
           </p>
@@ -387,21 +411,24 @@ export function NodeWorkloadsTab({
                     {sess.platform_code || "stream"}
                   </span>
                   <span className="rounded-full bg-success/15 px-2 py-0.5 text-[10px] font-semibold text-success flex items-center gap-1">
-                    <span className="h-1.5 w-1.5 rounded-full bg-success animate-pulse" />
+                    <span
+                      className="h-1.5 w-1.5 rounded-full bg-success animate-pulse"
+                      aria-hidden="true"
+                    />
                     {sess.status}
                   </span>
                 </div>
-                <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground tabular-nums">
                   <span>
                     ID:{" "}
                     <code className="font-mono bg-accent/40 px-1 rounded">
-                      {sess.session_id.slice(0, 8)}...
+                      {sess.session_id.slice(0, 8)}…
                     </code>
                   </span>
                   {sess.duration_seconds !== null && (
                     <span>
                       {isVi ? "Thời lượng:" : "Duration:"}{" "}
-                      <strong className="text-foreground">
+                      <strong className="text-foreground tabular-nums">
                         {fmtDuration(sess.duration_seconds)}
                       </strong>
                     </span>
@@ -409,7 +436,7 @@ export function NodeWorkloadsTab({
                   {sess.progress_bytes_done > 0 && (
                     <span>
                       {isVi ? "Đã ghi:" : "Captured:"}{" "}
-                      <strong className="text-foreground font-mono">
+                      <strong className="text-foreground font-mono tabular-nums">
                         {fmtBytes(sess.progress_bytes_done)}
                       </strong>
                     </span>
@@ -478,6 +505,12 @@ export function NodeSettingsTab({
   copiedKey: string | null;
   onCopy: (text: string, key: string) => void;
 }) {
+  const [slotsDraft, setSlotsDraft] = useState(String(editMaxSlots));
+
+  useEffect(() => {
+    setSlotsDraft(String(editMaxSlots));
+  }, [editMaxSlots]);
+
   return (
     <div className="space-y-5">
       <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-4">
@@ -504,6 +537,7 @@ export function NodeSettingsTab({
             </label>
             <select
               id="node-op-status"
+              name="status"
               value={editStatus}
               onChange={(e) => {
                 setEditStatus(e.target.value);
@@ -511,11 +545,13 @@ export function NodeSettingsTab({
               }}
               className="h-10 w-full rounded-lg border border-border bg-background px-3 py-2 text-xs font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-9"
             >
-              <option value="online">
+              <option value="online" className="bg-popover text-popover-foreground">
                 🟢 Online ({isVi ? "Sẵn sàng nhận luồng mới" : "Accepting jobs"})
               </option>
-              <option value="paused">⏸️ Paused ({isVi ? "Tạm dừng nhận luồng" : "Paused"})</option>
-              <option value="draining">
+              <option value="paused" className="bg-popover text-popover-foreground">
+                ⏸️ Paused ({isVi ? "Tạm dừng nhận luồng" : "Paused"})
+              </option>
+              <option value="draining" className="bg-popover text-popover-foreground">
                 🟡 Draining ({isVi ? "Đợi xong luồng rồi dừng" : "Draining"})
               </option>
             </select>
@@ -531,6 +567,7 @@ export function NodeSettingsTab({
             </label>
             <input
               id="node-op-region"
+              name="region"
               type="text"
               spellCheck={false}
               autoComplete="off"
@@ -554,16 +591,27 @@ export function NodeSettingsTab({
             </label>
             <input
               id="node-op-slots"
+              name="max_slots"
               type="number"
               inputMode="numeric"
               min={1}
               max={100}
-              value={editMaxSlots}
+              value={slotsDraft}
               onChange={(e) => {
-                setEditMaxSlots(Math.max(1, parseInt(e.target.value) || 1));
+                setSlotsDraft(e.target.value);
+                const parsed = parseInt(e.target.value, 10);
+                if (Number.isFinite(parsed) && parsed > 0) {
+                  setEditMaxSlots(Math.min(100, parsed));
+                }
                 setIsFormDirty(true);
               }}
-              className="h-10 w-full rounded-lg border border-border bg-background px-3 py-2 text-xs font-mono font-bold text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-9"
+              onBlur={() => {
+                const parsed = parseInt(slotsDraft, 10);
+                const clamped = Number.isFinite(parsed) && parsed > 0 ? Math.min(100, parsed) : 1;
+                setEditMaxSlots(clamped);
+                setSlotsDraft(String(clamped));
+              }}
+              className="h-10 w-full rounded-lg border border-border bg-background px-3 py-2 text-xs font-mono font-bold tabular-nums text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-9"
             />
           </div>
         </div>
@@ -580,9 +628,11 @@ export function NodeSettingsTab({
           </span>
           <Button size="sm" disabled={!isFormDirty || isSaving} onClick={onSave}>
             {isSaving ? (
-              <RefreshCw className="h-3.5 w-3.5 animate-spin mr-1.5" />
+              <span className="sk-spinner mr-1.5 inline-flex" aria-hidden="true">
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              </span>
             ) : (
-              <Check className="h-3.5 w-3.5 mr-1.5" />
+              <Check className="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
             )}
             {isVi ? "Lưu Thay Đổi" : "Save Changes"}
           </Button>

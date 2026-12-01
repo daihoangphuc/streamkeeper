@@ -1,11 +1,53 @@
 import { AlertTriangle, Pause, Play, Terminal, Trash2 } from "lucide-react";
-import type { RefObject } from "react";
+import { memo, type RefObject } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { SystemLogEvent } from "@/lib/system-api";
 import { cn } from "@/lib/utils";
+
+const LOG_TIME_FMT = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+});
+
+function formatLogTime(ts: string): string {
+  if (!ts) return "";
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return "";
+  try {
+    return LOG_TIME_FMT.format(d);
+  } catch {
+    return "";
+  }
+}
+
+const SystemLogRow = memo(function SystemLogRow({
+  ev,
+  color,
+}: {
+  ev: SystemLogEvent;
+  color: string;
+}) {
+  const detail = Object.keys(ev.fields).length ? JSON.stringify(ev.fields) : "";
+  const time = formatLogTime(ev.ts);
+  return (
+    <div
+      className="flex gap-2 border-b border-border/50 py-0.5"
+      style={{ contentVisibility: "auto", containIntrinsicSize: "0 20px" }}
+    >
+      <span className="shrink-0 tabular-nums text-muted-foreground">{time}</span>
+      <span className={cn("w-16 shrink-0 font-semibold", color)}>{ev.level}</span>
+      <span className="min-w-0 break-all text-foreground">
+        {ev.event}
+        {detail ? <span className="text-muted-foreground"> {detail}</span> : null}
+      </span>
+    </div>
+  );
+});
 
 export function SystemLogsView({
   levels,
@@ -49,7 +91,7 @@ export function SystemLogsView({
           </span>
           <div>
             <div className="data-label">SSE · API process</div>
-            <div className="text-sm font-semibold">Log realtime / Live application logs</div>
+            <h2 className="text-sm font-semibold">Log realtime / Live application logs</h2>
           </div>
         </div>
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
@@ -65,22 +107,26 @@ export function SystemLogsView({
             title="DEBUG chỉ xuất hiện nếu server chạy với LOG_LEVEL=DEBUG (mặc định INFO)"
             value={level}
             onChange={(e) => onLevelChange(e.target.value)}
-            className="h-10 rounded-md border border-border bg-background px-2 text-xs text-foreground sm:h-9"
+            className="h-10 rounded-md border border-border bg-background px-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9"
           >
             {levels.map((l) => (
-              <option key={l} value={l}>
+              <option key={l} value={l} className="bg-popover text-popover-foreground">
                 {l}+
               </option>
             ))}
           </select>
           <Input
+            type="search"
+            name="q"
+            autoComplete="off"
+            spellCheck={false}
             value={queryInput}
             onChange={(e) => onQueryInputChange(e.target.value)}
             placeholder="Tìm trong log…"
             aria-label="Tìm trong log"
             className="h-10 min-w-0 flex-1 text-xs sm:h-9 sm:w-44 sm:flex-none"
           />
-          <Button variant="outline" size="sm" onClick={onTogglePaused}>
+          <Button type="button" variant="outline" size="sm" onClick={onTogglePaused}>
             {paused ? (
               <Play className="h-4 w-4" aria-hidden="true" />
             ) : (
@@ -88,7 +134,7 @@ export function SystemLogsView({
             )}
             {paused ? "Resume" : "Pause"}
           </Button>
-          <Button variant="ghost" size="sm" onClick={onClear}>
+          <Button type="button" variant="ghost" size="sm" onClick={onClear}>
             <Trash2 className="h-4 w-4" aria-hidden="true" />
             Clear
           </Button>
@@ -108,7 +154,10 @@ export function SystemLogsView({
         </label>
 
         {error ? (
-          <div className="mb-3 flex items-center gap-2 rounded-md border border-warn/30 bg-warn/10 px-3 py-2 text-xs text-warn">
+          <div
+            role="alert"
+            className="mb-3 flex items-center gap-2 rounded-md border border-warn/30 bg-warn/10 px-3 py-2 text-xs text-warn"
+          >
             <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
             {error}
           </div>
@@ -123,26 +172,9 @@ export function SystemLogsView({
               Chưa có log. Chọn level thấp hơn hoặc đợi sự kiện…
             </div>
           ) : null}
-          {visible.map((ev) => {
-            const detail = Object.keys(ev.fields).length ? JSON.stringify(ev.fields) : "";
-            const time = ev.ts ? new Date(ev.ts).toLocaleTimeString() : "";
-            return (
-              <div
-                key={ev.seq}
-                className="flex gap-2 border-b border-border/50 py-0.5"
-                style={{ contentVisibility: "auto", containIntrinsicSize: "0 20px" }}
-              >
-                <span className="shrink-0 text-muted-foreground">{time}</span>
-                <span className={cn("w-16 shrink-0 font-semibold", levelColor(ev.level))}>
-                  {ev.level}
-                </span>
-                <span className="min-w-0 break-all text-foreground">
-                  {ev.event}
-                  {detail ? <span className="text-muted-foreground"> {detail}</span> : null}
-                </span>
-              </div>
-            );
-          })}
+          {visible.map((ev) => (
+            <SystemLogRow key={ev.seq} ev={ev} color={levelColor(ev.level)} />
+          ))}
         </div>
         <p className="mt-3 text-xs text-muted-foreground">
           Log của tiến trình API (structlog, đã ẩn token). Log của worker xem bằng{" "}

@@ -1,6 +1,6 @@
 import { qk } from "@/lib/queries";
 import { getGlobalQueryClient, registerCachePurger } from "@/lib/query-client";
-import { recordingsRepository } from "@/lib/repositories";
+import { recordingsRepository } from "@/lib/repositories/recordings";
 
 const _prefetchTimers = new Map<string, number>();
 
@@ -17,10 +17,11 @@ export function prefetchPlayback(recordingId: string): void {
   const qc = getGlobalQueryClient();
   if (!qc) return;
   if (qc.getQueryData(qk.playback(recordingId))) return;
-  void recordingsRepository
-    .playback(recordingId, { prefetch: true })
-    .then((pb) => {
-      qc.setQueryData(qk.playback(recordingId), pb);
+  void qc
+    .prefetchQuery({
+      queryKey: qk.playback(recordingId),
+      queryFn: () => recordingsRepository.playback(recordingId, { prefetch: true }),
+      staleTime: 60_000,
     })
     .catch(() => {});
 }

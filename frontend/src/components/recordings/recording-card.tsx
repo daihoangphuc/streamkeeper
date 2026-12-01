@@ -38,13 +38,14 @@ export const RecordingCard = memo(function RecordingCard({
 }: {
   row: JoinedRecording;
   selected: boolean;
-  onToggle: () => void;
+  onToggle: (id: string) => void;
   eager?: boolean;
   progress: DeleteProgressSnapshot | null;
   isAdmin?: boolean;
 }) {
   const tr = useT();
   const lang = useLang();
+  const vi = lang !== "en";
   const r = row.recording;
   const deleting = isDeleting(r) || Boolean(progress && progress.state !== "deleted");
   const watchedPct = getWatchProgressPct(r.id, r.duration_seconds);
@@ -58,7 +59,7 @@ export const RecordingCard = memo(function RecordingCard({
     <div
       style={{ contentVisibility: "auto", containIntrinsicSize: "auto 320px" }}
       className={cn(
-        "panel group overflow-hidden transition hover:border-primary/40",
+        "panel group overflow-hidden transition-colors hover:border-primary/40",
         selected && "border-primary/60",
         deleting && "opacity-75",
       )}
@@ -71,7 +72,7 @@ export const RecordingCard = memo(function RecordingCard({
           onMouseLeave={() => cancelPlaybackPrefetch(r.id)}
           className="scanline relative block aspect-video overflow-hidden bg-black"
         >
-          <div className="h-full w-full transition duration-500 group-hover:scale-105">
+          <div className="h-full w-full transition-transform duration-500 group-hover:scale-105">
             <RecordingThumb
               recordingId={r.id}
               thumbnailKey={r.thumbnail_key}
@@ -82,13 +83,13 @@ export const RecordingCard = memo(function RecordingCard({
           {!deleting ? (
             <span className="pointer-events-none absolute inset-0 grid place-items-center bg-black/20 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
               <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/70 text-white shadow-lg ring-1 ring-white/25 backdrop-blur-sm">
-                <Play className="h-4 w-4 translate-x-0.5 fill-current" />
+                <Play className="h-4 w-4 translate-x-0.5 fill-current" aria-hidden="true" />
               </span>
             </span>
           ) : null}
           <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/80 to-transparent" />
           {isAdmin ? (
-            <span className="absolute left-2 top-2 rounded bg-black/70 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-primary backdrop-blur">
+            <span className="absolute left-2 top-2 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-white/90 backdrop-blur">
               {r.format}
             </span>
           ) : r.resolution ? (
@@ -96,7 +97,7 @@ export const RecordingCard = memo(function RecordingCard({
               {r.resolution}
             </span>
           ) : null}
-          <span className="absolute bottom-2 right-2 rounded bg-background/85 px-1.5 py-0.5 font-mono text-[10px]">
+          <span className="absolute bottom-2 right-2 rounded bg-background/85 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
             {fmtDuration(r.duration_seconds)}
           </span>
           {r.state !== "active" ? (
@@ -107,14 +108,18 @@ export const RecordingCard = memo(function RecordingCard({
           {watchedPct > 0 ? (
             <span className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-1 bg-white/20">
               <span
-                className="block h-full bg-primary"
-                style={{ width: `${watchedPct.toFixed(1)}%` }}
+                className="block h-full origin-left bg-primary"
+                style={{ transform: `scaleX(${Math.min(1, Math.max(0, watchedPct / 100))})` }}
               />
             </span>
           ) : null}
         </Link>
         <div className="touch-expand absolute right-2 top-2 rounded bg-background/85 p-1.5 backdrop-blur">
-          <Checkbox checked={selected} onCheckedChange={onToggle} aria-label="Chọn bản ghi" />
+          <Checkbox
+            checked={selected}
+            onCheckedChange={() => onToggle(r.id)}
+            aria-label={vi ? `Chọn ${title}` : `Select ${title}`}
+          />
         </div>
       </div>
 
@@ -138,7 +143,7 @@ export const RecordingCard = memo(function RecordingCard({
         </div>
         {isAdmin ? (
           <>
-            <div className="font-mono text-[11px] text-muted-foreground">
+            <div className="font-mono text-[11px] tabular-nums text-muted-foreground">
               {fmtBytes(r.file_size_bytes)} · {r.resolution ?? "—"} · {r.format} · {r.storage_tier}
             </div>
             <div className="font-mono text-[11px] text-muted-foreground">
@@ -146,17 +151,12 @@ export const RecordingCard = memo(function RecordingCard({
             </div>
           </>
         ) : (
-          <div className="text-xs text-muted-foreground">
+          <div className="text-xs tabular-nums text-muted-foreground">
             {fmtAgo(r.created_at)} · {fmtBytes(r.file_size_bytes)}
             {r.resolution ? ` · ${r.resolution}` : ""}
           </div>
         )}
-        {progress ? (
-          <DeleteProgressBar
-            progress={{ ...progress, recording_id: r.id, at: Date.now() }}
-            className="pt-1"
-          />
-        ) : null}
+        {progress ? <DeleteProgressBar progress={progress} className="pt-1" /> : null}
       </div>
     </div>
   );

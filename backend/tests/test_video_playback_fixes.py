@@ -646,3 +646,173 @@ async def test_warm_seek_cache_zero_window_fetches_only_target_segment(tmp_path,
         await storage.client.close()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_serve_media_telegram_resolves_multi_bot_pool_segment(tmp_path):
+    """Segments uploaded via a secondary bot in bot_tokens_pool resolve and stream."""
+    import httpx
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    settings = Settings(
+        telegram_bot_token="111:PRIMARY",
+        telegram_bot_tokens="111:PRIMARY,222:SECONDARY",
+        telegram_chat_id="-1001234567890",
+        telegram_api_base="https://api.telegram.org",
+        telegram_min_api_interval=0.0,
+        telegram_cache_dir=str(tmp_path),
+        secret_key="some_test_secret_key_that_is_long_enough_to_pass_validation",
+    )
+    payload = b"pool-segment-bytes"
+    storage = TelegramStorage(settings)
+    await storage.ensure_bucket()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "/bot111:PRIMARY/getFile" in url:
+            return httpx.Response(400, json={"ok": False, "description": "Bad Request: wrong file_id"})
+        if "/bot222:SECONDARY/getFile" in url:
+            return httpx.Response(200, json={"ok": True, "result": {"file_path": "documents/seg_01366.ts"}})
+        if "/file/bot222:SECONDARY/documents/seg_01366.ts" in url:
+            return httpx.Response(200, content=payload)
+        return httpx.Response(404)
+
+    storage.client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    key = "twitch/foo/sess-pool/seg_01366.ts"
+    await _seed_object(
+        storage_key=key,
+        file_id="pool_file_id_1366",
+        state="uploaded",
+        size_bytes=len(payload),
+        content_type="video/mp2t",
+    )
+
+    try:
+        response = await serve_media_telegram(storage, key, "999", "sig", dl=0, p=1)
+        assert isinstance(response, FileResponse)
+        with open(response.path, "rb") as fh:
+            assert fh.read() == payload
+    finally:
+        await storage.client.close()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_serve_media_telegram_retries_transient_get_file_and_ignores_db_write_lock(tmp_path, monkeypatch):
+    """A transient getFile error on attempt 1 recovers on retry, and a DB cache write
+    error does not crash an already-resolved segment."""
+    from apps.api.routers import _telegram_media as module
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    settings = _settings(str(tmp_path))
+    storage = TelegramStorage(settings)
+    await storage.ensure_bucket()
+    payload = b"retry-recovered-bytes"
+    key = "twitch/foo/sess-retry/seg_00077.ts"
+    await _seed_object(
+        storage_key=key,
+        file_id="tg_file_retry_77",
+        state="uploaded",
+        size_bytes=len(payload),
+        content_type="video/mp2t",
+    )
+
+    attempts = 0
+
+    async def flaky_get_file_path(_file_id: str) -> str:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise TimeoutError("transient getFile timeout")
+        return "documents/seg_00077.ts"
+
+    async def fake_stream(_file_path: str, chunk_size: int = 65536):
+        yield payload
+
+    orig_scope = module.session_scope
+
+    class FlakyWriteScope:
+        calls = 0
+
+        async def __aenter__(self):
+            FlakyWriteScope.calls += 1
+            if FlakyWriteScope.calls == 2:
+                raise RuntimeError("sqlite database is locked")
+            self._inner = orig_scope()
+            return await self._inner.__aenter__()
+
+        async def __aexit__(self, *args):
+            return await self._inner.__aexit__(*args)
+
+    storage.client.get_file_path = flaky_get_file_path
+    storage.client.stream_file = fake_stream
+    monkeypatch.setattr(module, "session_scope", lambda: FlakyWriteScope())
+
+    try:
+        response = await serve_media_telegram(storage, key, "999", "sig", dl=0, p=1)
+        assert isinstance(response, FileResponse)
+        assert attempts == 2
+        with open(response.path, "rb") as fh:
+            assert fh.read() == payload
+    finally:
+        await storage.client.close()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_get_or_refresh_file_path_refreshes_expired_nonlocal_path(tmp_path):
+    """Expired remote file paths must refresh when not actually present on the local volume."""
+    from apps.api.routers._telegram_media import get_or_refresh_file_path
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    settings = Settings(
+        telegram_bot_token="123456:ABC-DEF",
+        telegram_chat_id="-1001234567890",
+        telegram_api_base="https://api.telegram.org",
+        telegram_bot_api_data_dir="/var/lib/telegram-bot-api",
+        telegram_cache_dir=str(tmp_path),
+        secret_key="some_test_secret_key_that_is_long_enough_to_pass_validation",
+    )
+    storage = TelegramStorage(settings)
+    key = "twitch/foo/sess-exp/seg_00500.ts"
+    await _seed_object(
+        storage_key=key,
+        file_id="tg_file_exp_500",
+        state="uploaded",
+        size_bytes=12,
+        content_type="video/mp2t",
+        file_path_cache="/var/lib/telegram-bot-api/documents/stale_500.ts",
+        file_path_expires_at=datetime.now(timezone.utc) - timedelta(hours=2),
+    )
+
+    from sqlalchemy import select as sa_select
+
+    async with session_scope() as session:
+        obj = (
+            await session.execute(sa_select(TelegramObject).where(TelegramObject.storage_key == key))
+        ).scalar_one()
+
+    calls = 0
+
+    async def fresh_get_file_path(_file_id: str) -> str:
+        nonlocal calls
+        calls += 1
+        return "documents/fresh_500.ts"
+
+    storage.client.get_file_path = fresh_get_file_path
+    try:
+        resolved = await get_or_refresh_file_path(obj, storage.client, settings)
+        assert calls == 1
+        assert resolved.replace("\\", "/") == "/var/lib/telegram-bot-api/documents/fresh_500.ts"
+    finally:
+        await storage.client.close()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)

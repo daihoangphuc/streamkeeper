@@ -38,10 +38,16 @@ export function SystemConfigPanel() {
           </span>
           <div>
             <div className="data-label">Allowlist · secrets masked</div>
-            <div className="text-sm font-semibold">Cấu hình Backend / Server config</div>
+            <h2 className="text-sm font-semibold">Cấu hình Backend / Server config</h2>
           </div>
         </div>
-        <Button variant="ghost" size="sm" onClick={() => void refetch()} disabled={isFetching}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => void refetch()}
+          disabled={isFetching}
+        >
           <RefreshCw className={cn("h-4 w-4", isFetching && "animate-spin")} aria-hidden="true" />
           <span className="sr-only">Refresh</span>
         </Button>
@@ -49,7 +55,10 @@ export function SystemConfigPanel() {
 
       <div className="p-4 sm:p-5">
         {error ? (
-          <div className="mb-4 flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          <div
+            role="alert"
+            className="mb-4 flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          >
             <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
             {errorText(error)}
           </div>
@@ -63,6 +72,8 @@ export function SystemConfigPanel() {
               {data.groups.map((g, i) => (
                 <Button
                   key={g.name}
+                  type="button"
+                  aria-pressed={i === active}
                   variant={i === active ? "default" : "outline"}
                   size="sm"
                   onClick={() => setActive(i)}

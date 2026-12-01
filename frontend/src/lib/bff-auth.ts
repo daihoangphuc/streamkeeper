@@ -103,6 +103,10 @@ async function parseJsonSafe(res: Response): Promise<Record<string, unknown> | n
   }
 }
 
+type BootWindow = Window & {
+  __skBffBoot?: Promise<Response | null>;
+};
+
 export async function initBffSession(force = false): Promise<BffSessionState> {
   if (typeof window === "undefined") return state;
   if (!force && state.checked) return state;
@@ -110,12 +114,21 @@ export async function initBffSession(force = false): Promise<BffSessionState> {
 
   initPromise = (async () => {
     try {
-      const res = await fetch("/bff/session", {
-        method: "GET",
-        headers: { Accept: "application/json" },
-        credentials: "same-origin",
-        cache: "no-store",
-      });
+      let res: Response | null = null;
+      const bootWin = window as BootWindow;
+      if (!force && bootWin.__skBffBoot) {
+        const earlyPromise = bootWin.__skBffBoot;
+        delete bootWin.__skBffBoot;
+        res = await earlyPromise;
+      }
+      if (!res) {
+        res = await fetch("/bff/session", {
+          method: "GET",
+          headers: { Accept: "application/json" },
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+      }
       const data = await parseJsonSafe(res);
       if (!res.ok || !data || data.enabled !== true) {
         setState({

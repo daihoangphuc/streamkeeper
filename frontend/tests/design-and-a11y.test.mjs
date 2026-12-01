@@ -1,6 +1,7 @@
 // Architectural & design-system hygiene regressions.
 // Run with: npm test (from frontend/)
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -121,6 +122,30 @@ assert.match(
   rootComponentMatch[1],
   /<QueryClientProvider\s+client=\{queryClient\}>[\s\S]*<RootContent\s*\/>[\s\S]*<\/QueryClientProvider>/,
   "RootComponent must wrap RootContent inside QueryClientProvider",
+);
+
+const headersSrc = fs.readFileSync(path.resolve(root, "public/_headers"), "utf8");
+const cspMatch = headersSrc.match(/script-src\s+'self'\s+'sha256-([^']+)'/);
+assert.ok(cspMatch, "public/_headers must specify script-src inline SHA-256 hash");
+for (const htmlFile of ["index.html", "dist/index.html"]) {
+  const fullHtmlPath = path.resolve(root, htmlFile);
+  if (!fs.existsSync(fullHtmlPath)) continue;
+  const html = fs.readFileSync(fullHtmlPath, "utf8");
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, `${htmlFile} must include inline boot script`);
+  const actualHash = crypto.createHash("sha256").update(scriptMatch[1], "utf8").digest("base64");
+  assert.equal(
+    cspMatch[1],
+    actualHash,
+    `public/_headers CSP hash (${cspMatch[1]}) must match ${htmlFile} inline script (${actualHash})`,
+  );
+}
+
+const workerSrc = fs.readFileSync(path.resolve(root, "worker.ts"), "utf8");
+assert.match(
+  workerSrc,
+  /url\.pathname\.startsWith\(["']\/media\/["']\)[\s\S]*headers\.delete\(["']cookie["']\)/,
+  "worker.ts must strip cookies from /media/* proxy requests",
 );
 
 console.log("design system, a11y & modularity regressions: OK");

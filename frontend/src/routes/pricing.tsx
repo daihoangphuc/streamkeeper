@@ -14,7 +14,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { PublicPageShell } from "@/components/public-page-shell";
@@ -43,12 +43,41 @@ import { useCurrentUser } from "@/lib/use-current-user";
 import { usePublicAuthState } from "@/lib/use-public-auth";
 import { cn } from "@/lib/utils";
 
+type PricingSearch = {
+  cycle?: BillingCycle;
+};
+
+const VALID_CYCLES: readonly BillingCycle[] = ["monthly", "quarterly", "yearly"];
+const DATE_FMT_VI = new Intl.DateTimeFormat("vi-VN");
+const DATE_FMT_EN = new Intl.DateTimeFormat("en-US");
+
+function fmtOrderDate(iso: string, vi: boolean): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return (vi ? DATE_FMT_VI : DATE_FMT_EN).format(d);
+}
+
 export const Route = createFileRoute("/pricing")({
+  validateSearch: (search: Record<string, unknown>): PricingSearch => {
+    if (
+      typeof search.cycle === "string" &&
+      (VALID_CYCLES as readonly string[]).includes(search.cycle) &&
+      search.cycle !== "monthly"
+    ) {
+      return { cycle: search.cycle as BillingCycle };
+    }
+    return {};
+  },
   head: () => ({
     meta: [
       { title: "Pricing — StreamKeeper" },
       {
         name: "description",
+        content: "Transparent plans for automated 24/7 livestream recording and MP4 archival.",
+      },
+      { property: "og:title", content: "Pricing — StreamKeeper" },
+      {
+        property: "og:description",
         content: "Transparent plans for automated 24/7 livestream recording and MP4 archival.",
       },
     ],
@@ -74,42 +103,58 @@ function getMonthlyEquivalent(amount: number, cycle: BillingCycle): number {
   return amount;
 }
 
+function formatCountdown(secs: number): string {
+  const m = Math.floor(secs / 60);
+  const s = secs % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+function CheckoutCountdown({ expiresAt, onExpired }: { expiresAt: string; onExpired: () => void }) {
+  const [remaining, setRemaining] = useState(() =>
+    Math.max(0, Math.floor((Date.parse(expiresAt) - Date.now()) / 1000)),
+  );
+  const firedRef = useRef(false);
+  const onExpiredRef = useRef(onExpired);
+  onExpiredRef.current = onExpired;
+
+  useEffect(() => {
+    firedRef.current = false;
+    const tick = () => {
+      const next = Math.max(0, Math.floor((Date.parse(expiresAt) - Date.now()) / 1000));
+      setRemaining(next);
+      if (next <= 0 && !firedRef.current) {
+        firedRef.current = true;
+        onExpiredRef.current();
+      }
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [expiresAt]);
+
+  return (
+    <strong className="font-mono font-semibold tabular-nums text-foreground">
+      {formatCountdown(remaining)}
+    </strong>
+  );
+}
+
 function PricingPage() {
   const lang = useLang();
   const vi = lang === "vi";
   const navigate = useNavigate();
+  const routeNavigate = Route.useNavigate();
+  const routeSearch = Route.useSearch();
   const queryClient = useQueryClient();
   const isAuthenticated = usePublicAuthState();
   const currentUser = useCurrentUser({ enabled: isAuthenticated });
 
-  const [cycle, setCycle] = useState<BillingCycle>("monthly");
+  const [cycle, setCycle] = useState<BillingCycle>(routeSearch.cycle ?? "monthly");
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [activeOrder, setActiveOrder] = useState<PaymentOrderDto | null>(null);
+  const [expiredOrderCode, setExpiredOrderCode] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
-  const remainingSeconds =
-    activeOrder && activeOrder.status === "pending"
-      ? Math.max(0, Math.floor((Date.parse(activeOrder.expires_at) - nowMs) / 1000))
-      : 0;
-  const isOrderExpired = Boolean(
-    activeOrder &&
-    (activeOrder.status === "expired" ||
-      (activeOrder.status === "pending" && remainingSeconds <= 0)),
-  );
-
-  useEffect(() => {
-    if (!activeOrder || activeOrder.status !== "pending") return;
-    setNowMs(Date.now());
-    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [activeOrder]);
-
-  function formatCountdown(secs: number): string {
-    const m = Math.floor(secs / 60);
-    const s = secs % 60;
-    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-  }
+  const paidToastCodeRef = useRef<string | null>(null);
 
   const plansQuery = useQuery({
     queryKey: ["billing", "plans"],
@@ -134,6 +179,7 @@ function PricingPage() {
         provider: plansQuery.data?.vietqr_configured ? "vietqr" : "manual",
       }),
     onSuccess: (order) => {
+      setExpiredOrderCode(null);
       setActiveOrder(order);
       void queryClient.invalidateQueries({ queryKey: ["billing", "orders", "me"] });
     },
@@ -142,31 +188,44 @@ function PricingPage() {
     },
   });
 
+  const isLocalExpired = Boolean(
+    activeOrder &&
+    (expiredOrderCode === activeOrder.order_code ||
+      Date.parse(activeOrder.expires_at) <= Date.now()),
+  );
+
   // Poll order status every 5 seconds while checkout dialog is open, pending, and not expired
   const orderPollQuery = useQuery({
     queryKey: ["billing", "order", activeOrder?.order_code],
     queryFn: ({ signal }) => getBillingOrder(activeOrder!.order_code, signal),
-    enabled: Boolean(activeOrder && activeOrder.status === "pending" && !isOrderExpired),
+    enabled: Boolean(activeOrder && activeOrder.status === "pending" && !isLocalExpired),
     refetchInterval: 5000,
+    refetchIntervalInBackground: false,
     retry: 1,
   });
 
+  const resolvedOrder =
+    activeOrder && orderPollQuery.data?.order_code === activeOrder.order_code
+      ? orderPollQuery.data
+      : activeOrder;
+  const isOrderExpired = Boolean(
+    resolvedOrder &&
+    (resolvedOrder.status === "expired" || (resolvedOrder.status === "pending" && isLocalExpired)),
+  );
+
   useEffect(() => {
-    if (orderPollQuery.data && activeOrder) {
-      if (orderPollQuery.data.status !== activeOrder.status) {
-        setActiveOrder(orderPollQuery.data);
-      }
-      if (orderPollQuery.data.status === "paid" && activeOrder.status !== "paid") {
-        toast.success(
-          vi
-            ? "Thanh toán thành công! Gói của bạn đã được kích hoạt."
-            : "Payment confirmed! Your plan is now active.",
-        );
-        void queryClient.invalidateQueries({ queryKey: qk.currentUser() });
-        void queryClient.invalidateQueries({ queryKey: ["billing", "orders", "me"] });
-      }
-    }
-  }, [orderPollQuery.data, activeOrder, queryClient, vi]);
+    const polled = orderPollQuery.data;
+    if (!polled || polled.status !== "paid") return;
+    if (paidToastCodeRef.current === polled.order_code) return;
+    paidToastCodeRef.current = polled.order_code;
+    toast.success(
+      vi
+        ? "Thanh toán thành công! Gói của bạn đã được kích hoạt."
+        : "Payment confirmed! Your plan is now active.",
+    );
+    void queryClient.invalidateQueries({ queryKey: qk.currentUser() });
+    void queryClient.invalidateQueries({ queryKey: ["billing", "orders", "me"] });
+  }, [orderPollQuery.data, queryClient, vi]);
 
   const priceMap: Record<BillingPlanId, Record<BillingCycle, number>> = {
     free: FALLBACK_PRICES.free,
@@ -429,7 +488,14 @@ function PricingPage() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setCycle(item.id)}
+                  aria-pressed={active}
+                  onClick={() => {
+                    setCycle(item.id);
+                    void routeNavigate({
+                      search: item.id === "monthly" ? {} : { cycle: item.id },
+                      replace: true,
+                    });
+                  }}
                   className={cn(
                     "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors sm:text-sm",
                     active
@@ -509,7 +575,7 @@ function PricingPage() {
               </div>
               <div className="mt-1 font-mono text-sm font-medium tabular-nums text-foreground">
                 {currentUser.planExpiresAt
-                  ? new Date(currentUser.planExpiresAt).toLocaleDateString("vi-VN")
+                  ? fmtOrderDate(currentUser.planExpiresAt, vi)
                   : currentUser.planTier === "free"
                     ? vi
                       ? "Không giới hạn thời gian"
@@ -617,7 +683,7 @@ function PricingPage() {
                     {isCreating ? (
                       <>
                         <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                        {vi ? "Đang tạo đơn..." : "Creating order..."}
+                        {vi ? "Đang tạo đơn…" : "Creating order…"}
                       </>
                     ) : tier.id === "free" ? (
                       isAuthenticated ? (
@@ -688,7 +754,10 @@ function PricingPage() {
                   <tbody className="divide-y divide-border/70">
                     {myOrdersQuery.data.slice(0, 8).map((order) => (
                       <tr key={order.id} className="hover:bg-muted/30">
-                        <td className="px-5 py-3 font-mono text-xs font-semibold text-foreground">
+                        <td
+                          translate="no"
+                          className="px-5 py-3 font-mono text-xs font-semibold text-foreground"
+                        >
                           {order.order_code}
                         </td>
                         <td className="px-4 py-3 font-mono text-xs text-muted-foreground">
@@ -717,15 +786,16 @@ function PricingPage() {
                               type="button"
                               variant="outline"
                               size="sm"
-                              onClick={() => setActiveOrder(order)}
+                              onClick={() => {
+                                setExpiredOrderCode(null);
+                                setActiveOrder(order);
+                              }}
                             >
                               {vi ? "Xem mã" : "View code"}
                             </Button>
                           ) : (
-                            <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                              {new Date(order.paid_at || order.created_at).toLocaleDateString(
-                                "vi-VN",
-                              )}
+                            <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                              {fmtOrderDate(order.paid_at || order.created_at, vi)}
                             </span>
                           )}
                         </td>
@@ -776,15 +846,23 @@ function PricingPage() {
                           <td key={col} className="px-4 py-3.5 text-center">
                             {typeof val === "boolean" ? (
                               val ? (
-                                <Check
-                                  className="mx-auto h-4 w-4 text-success"
-                                  aria-label={vi ? "Có hỗ trợ" : "Included"}
-                                />
+                                <>
+                                  <Check
+                                    className="mx-auto h-4 w-4 text-success"
+                                    aria-hidden="true"
+                                  />
+                                  <span className="sr-only">{vi ? "Có hỗ trợ" : "Included"}</span>
+                                </>
                               ) : (
-                                <X
-                                  className="mx-auto h-4 w-4 text-muted-foreground/45"
-                                  aria-label={vi ? "Không bao gồm" : "Not included"}
-                                />
+                                <>
+                                  <X
+                                    className="mx-auto h-4 w-4 text-muted-foreground/45"
+                                    aria-hidden="true"
+                                  />
+                                  <span className="sr-only">
+                                    {vi ? "Không bao gồm" : "Not included"}
+                                  </span>
+                                </>
                               )
                             ) : (
                               <span
@@ -823,11 +901,15 @@ function PricingPage() {
           <div className="panel divide-y divide-border overflow-hidden">
             {faqs.map((item, idx) => {
               const isOpen = openFaq === idx;
+              const triggerId = `faq-trigger-${idx}`;
+              const panelId = `faq-panel-${idx}`;
               return (
                 <div key={item.q}>
                   <button
+                    id={triggerId}
                     type="button"
                     aria-expanded={isOpen}
+                    aria-controls={panelId}
                     onClick={() => setOpenFaq(isOpen ? null : idx)}
                     className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left text-sm font-semibold text-foreground transition-colors hover:bg-muted/40 sm:px-6"
                   >
@@ -841,6 +923,9 @@ function PricingPage() {
                     />
                   </button>
                   <div
+                    id={panelId}
+                    role="region"
+                    aria-labelledby={triggerId}
                     className={cn(
                       "grid transition-[grid-template-rows,opacity] duration-200 ease-smooth",
                       isOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
@@ -860,29 +945,37 @@ function PricingPage() {
       </div>
 
       {/* Checkout Dialog */}
-      <Dialog open={Boolean(activeOrder)} onOpenChange={(open) => !open && setActiveOrder(null)}>
+      <Dialog
+        open={Boolean(resolvedOrder)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setActiveOrder(null);
+            setExpiredOrderCode(null);
+          }
+        }}
+      >
         <DialogContent className="max-w-md">
-          {activeOrder ? (
+          {resolvedOrder ? (
             <>
               <DialogHeader>
                 <DialogTitle className="flex items-center gap-2">
-                  {activeOrder.status === "paid" ? (
+                  {resolvedOrder.status === "paid" ? (
                     <CheckCircle2 className="h-5 w-5 text-success" aria-hidden="true" />
                   ) : (
                     <QrCode className="h-5 w-5 text-primary" aria-hidden="true" />
                   )}
                   <span>
-                    {activeOrder.status === "paid"
+                    {resolvedOrder.status === "paid"
                       ? vi
                         ? "Nâng cấp thành công!"
                         : "Upgrade complete!"
                       : vi
-                        ? `Đơn nâng cấp gói ${activeOrder.plan_tier.toUpperCase()}`
-                        : `Upgrade to ${activeOrder.plan_tier.toUpperCase()}`}
+                        ? `Đơn nâng cấp gói ${resolvedOrder.plan_tier.toUpperCase()}`
+                        : `Upgrade to ${resolvedOrder.plan_tier.toUpperCase()}`}
                   </span>
                 </DialogTitle>
                 <DialogDescription>
-                  {activeOrder.status === "paid"
+                  {resolvedOrder.status === "paid"
                     ? vi
                       ? "Tài khoản của bạn đã được mở khóa quyền lợi mới."
                       : "Your account entitlements have been updated."
@@ -892,12 +985,12 @@ function PricingPage() {
                 </DialogDescription>
               </DialogHeader>
 
-              {activeOrder.status === "paid" ? (
+              {resolvedOrder.status === "paid" ? (
                 <div className="space-y-4 py-2">
                   <div className="rounded-lg border border-success/30 bg-success/10 p-4 text-center text-sm text-success">
                     {vi
-                      ? `Đã kích hoạt gói ${activeOrder.plan_tier.toUpperCase()} (+${activeOrder.duration_days} ngày).`
-                      : `Activated ${activeOrder.plan_tier.toUpperCase()} (+${activeOrder.duration_days} days).`}
+                      ? `Đã kích hoạt gói ${resolvedOrder.plan_tier.toUpperCase()} (+${resolvedOrder.duration_days} ngày).`
+                      : `Activated ${resolvedOrder.plan_tier.toUpperCase()} (+${resolvedOrder.duration_days} days).`}
                   </div>
                   <Button
                     type="button"
@@ -912,10 +1005,13 @@ function PricingPage() {
                 </div>
               ) : isOrderExpired ? (
                 <div className="space-y-4 py-2">
-                  <div className="rounded-lg border border-warn/35 bg-warn/10 p-4 text-center text-sm text-warn">
+                  <div
+                    role="alert"
+                    className="rounded-lg border border-warn/35 bg-warn/10 p-4 text-center text-sm text-warn"
+                  >
                     {vi
-                      ? `Phiên thanh toán ${activeOrder.order_code} đã hết hạn sau 10 phút. Vui lòng tạo mã thanh toán mới để tiếp tục.`
-                      : `Checkout session ${activeOrder.order_code} expired after 10 minutes. Generate a new payment code to continue.`}
+                      ? `Phiên thanh toán ${resolvedOrder.order_code} đã hết hạn sau 10 phút. Vui lòng tạo mã thanh toán mới để tiếp tục.`
+                      : `Checkout session ${resolvedOrder.order_code} expired after 10 minutes. Generate a new payment code to continue.`}
                   </div>
                   <div className="flex items-center gap-2">
                     <Button
@@ -930,7 +1026,7 @@ function PricingPage() {
                       type="button"
                       className="flex-1"
                       disabled={createOrderMutation.isPending}
-                      onClick={() => createOrderMutation.mutate(activeOrder.plan_tier)}
+                      onClick={() => createOrderMutation.mutate(resolvedOrder.plan_tier)}
                     >
                       {createOrderMutation.isPending ? (
                         <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -942,11 +1038,14 @@ function PricingPage() {
               ) : (
                 <div className="space-y-4">
                   {/* VietQR image if configured */}
-                  {activeOrder.qr_url ? (
+                  {resolvedOrder.qr_url ? (
                     <div className="flex flex-col items-center rounded-lg border border-border bg-background p-4">
                       <img
-                        src={activeOrder.qr_url}
+                        src={resolvedOrder.qr_url}
                         alt={vi ? "Mã VietQR thanh toán" : "VietQR payment code"}
+                        width={224}
+                        height={224}
+                        decoding="async"
                         className="h-56 w-56 rounded-md object-contain"
                       />
                       <p className="mt-2 text-xs text-muted-foreground">
@@ -976,39 +1075,44 @@ function PricingPage() {
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-muted-foreground">{vi ? "Số tiền" : "Amount"}</span>
                       <span className="font-bold tabular-nums text-foreground">
-                        {formatVnd(activeOrder.amount_vnd)}
+                        {formatVnd(resolvedOrder.amount_vnd)}
                       </span>
                     </div>
 
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-muted-foreground">{vi ? "Thời hạn" : "Duration"}</span>
-                      <span className="font-medium text-foreground">
-                        {activeOrder.duration_days} {vi ? "ngày" : "days"}
+                      <span className="font-medium tabular-nums text-foreground">
+                        {resolvedOrder.duration_days} {vi ? "ngày" : "days"}
                       </span>
                     </div>
 
-                    {activeOrder.bank_name ? (
+                    {resolvedOrder.bank_name ? (
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-muted-foreground">{vi ? "Ngân hàng" : "Bank"}</span>
-                        <span className="font-medium text-foreground">{activeOrder.bank_name}</span>
+                        <span className="font-medium text-foreground">
+                          {resolvedOrder.bank_name}
+                        </span>
                       </div>
                     ) : null}
 
-                    {activeOrder.bank_account ? (
+                    {resolvedOrder.bank_account ? (
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-muted-foreground">
                           {vi ? "Số tài khoản" : "Account"}
                         </span>
                         <button
                           type="button"
-                          onClick={() => copyText("account", activeOrder.bank_account!)}
-                          className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-foreground hover:text-primary"
+                          onClick={() => copyText("account", resolvedOrder.bank_account!)}
+                          className="touch-expand inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-foreground hover:text-primary"
                         >
-                          <span>{activeOrder.bank_account}</span>
+                          <span translate="no">{resolvedOrder.bank_account}</span>
                           {copiedKey === "account" ? (
-                            <Check className="h-3.5 w-3.5 text-success" />
+                            <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
                           ) : (
-                            <Copy className="h-3.5 w-3.5 text-muted-foreground" />
+                            <Copy
+                              className="h-3.5 w-3.5 text-muted-foreground"
+                              aria-hidden="true"
+                            />
                           )}
                         </button>
                       </div>
@@ -1020,14 +1124,14 @@ function PricingPage() {
                       </span>
                       <button
                         type="button"
-                        onClick={() => copyText("memo", activeOrder.transfer_memo)}
-                        className="inline-flex items-center gap-1.5 rounded-md bg-primary/12 px-2.5 py-1 font-mono text-xs font-bold text-primary transition-colors hover:bg-primary/20"
+                        onClick={() => copyText("memo", resolvedOrder.transfer_memo)}
+                        className="touch-expand inline-flex items-center gap-1.5 rounded-md bg-primary/12 px-2.5 py-1 font-mono text-xs font-bold text-primary transition-colors hover:bg-primary/20"
                       >
-                        <span>{activeOrder.transfer_memo}</span>
+                        <span translate="no">{resolvedOrder.transfer_memo}</span>
                         {copiedKey === "memo" ? (
-                          <Check className="h-3.5 w-3.5 text-success" />
+                          <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
                         ) : (
-                          <Copy className="h-3.5 w-3.5" />
+                          <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                         )}
                       </button>
                     </div>
@@ -1035,12 +1139,13 @@ function PricingPage() {
 
                   <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                     <span className="inline-flex items-center gap-1.5">
-                      <Clock className="h-3.5 w-3.5 animate-pulse text-primary" />
+                      <Clock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                       <span>
                         {vi ? "Hết hạn sau" : "Expires in"}{" "}
-                        <strong className="font-mono font-semibold text-foreground tabular-nums">
-                          {formatCountdown(remainingSeconds)}
-                        </strong>
+                        <CheckoutCountdown
+                          expiresAt={resolvedOrder.expires_at}
+                          onExpired={() => setExpiredOrderCode(resolvedOrder.order_code)}
+                        />
                       </span>
                     </span>
                     <Button

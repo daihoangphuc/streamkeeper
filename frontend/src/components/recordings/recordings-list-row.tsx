@@ -63,13 +63,15 @@ export function RecordingsListTable({
           return (
             <div
               key={row.recording.id}
-              className="px-4 py-3 transition hover:bg-surface-2/40 sm:px-5"
+              style={{ contentVisibility: "auto", containIntrinsicSize: "auto 68px" }}
+              className="px-4 py-3 transition-colors hover:bg-surface-2/40 sm:px-5"
             >
               <div className={gridClass}>
                 <Checkbox
                   checked={selected.has(row.recording.id)}
                   onCheckedChange={() => onToggle(row.recording.id)}
-                  aria-label="Chọn bản ghi"
+                  aria-label={vi ? `Chọn ${title}` : `Select ${title}`}
+                  className="touch-expand"
                 />
                 <Link
                   to="/recordings/$id"
@@ -81,9 +83,11 @@ export function RecordingsListTable({
                   <div className="truncate text-sm font-medium hover:text-primary">{title}</div>
                   <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
                     {row.target ? <PlatformDot platform={row.target.platform} /> : null}
-                    {row.target
-                      ? row.target.display_name || `@${row.target.username}`
-                      : tr("recordings.targetUnknown")}
+                    <span className="min-w-0 truncate">
+                      {row.target
+                        ? row.target.display_name || `@${row.target.username}`
+                        : tr("recordings.targetUnknown")}
+                    </span>
                   </div>
                 </Link>
                 <div className={LIST_CELL}>
@@ -113,12 +117,7 @@ export function RecordingsListTable({
                   </span>
                 </div>
               </div>
-              {progress ? (
-                <DeleteProgressBar
-                  progress={{ ...progress, recording_id: row.recording.id, at: Date.now() }}
-                  className="mt-2"
-                />
-              ) : null}
+              {progress ? <DeleteProgressBar progress={progress} className="mt-2" /> : null}
             </div>
           );
         })}

@@ -18,7 +18,9 @@ export function ApiHealthChip() {
   if (health.status === "loading" && !health.healthz) {
     return (
       <div className="hidden items-center gap-2 rounded-md border border-border bg-surface px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground md:flex">
-        <Loader2 className="h-3 w-3 animate-spin" />
+        <span className="sk-spinner inline-flex" aria-hidden="true">
+          <Loader2 className="h-3 w-3" aria-hidden="true" />
+        </span>
         api · checking…
       </div>
     );
@@ -43,6 +45,7 @@ export function ApiHealthChip() {
   return (
     <div className="hidden items-center gap-2 rounded-md border border-border bg-surface px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground md:flex">
       <span
+        aria-hidden="true"
         className={`pulse-live h-1.5 w-1.5 rounded-full ${health.status === "degraded" ? "bg-primary" : "bg-success"}`}
       />
       api · {latency !== undefined ? `${latency}ms` : "—"}

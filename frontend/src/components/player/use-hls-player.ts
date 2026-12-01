@@ -30,7 +30,7 @@ import {
   saveWatchProgress,
   shouldDispatchHoverWarm,
 } from "@/lib/player-prefs";
-import { recordingsRepository } from "@/lib/repositories";
+import { recordingsRepository } from "@/lib/repositories/recordings";
 
 let hlsModulePromise: Promise<typeof import("hls.js")> | null = null;
 function getHlsModule(): Promise<typeof import("hls.js")> {
@@ -56,6 +56,7 @@ export function useHlsPlayer({
   playLabel,
   replayLabel,
   pauseLabel,
+  controlsShown = true,
 }: Pick<
   RecordingPlayerProps,
   | "recordingId"
@@ -71,8 +72,11 @@ export function useHlsPlayer({
   playLabel: string;
   replayLabel: string;
   pauseLabel: string;
+  controlsShown?: boolean;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const controlsShownRef = useRef(controlsShown);
+  controlsShownRef.current = controlsShown;
   const timeDisplayRef = useRef<HTMLSpanElement | null>(null);
   const currentTimeRef = useRef(0);
   const loadStartRef = useRef<number>(0);
@@ -230,16 +234,21 @@ export function useHlsPlayer({
       }
 
       if (initialSource?.url) {
+        if (initialSource.format === "hls" || initialSource.url.includes(".m3u8")) {
+          void getHlsModule().catch(() => {});
+        }
         hasLoadedSourceRef.current = true;
         setSource({ url: apiUrl(initialSource.url), format: initialSource.format ?? "mp4" });
         setLoading(false);
         return;
       }
 
+      // Warm the hls.js chunk in parallel with GET /playback to eliminate the 3-step waterfall.
+      void getHlsModule().catch(() => {});
       try {
         const res = await api.get<PlaybackSource>(`/api/v1/recordings/${recordingId}/playback`);
         if (cancelled) return;
-        if (!res.data?.url) throw new Error("backend khong tra ve url");
+        if (!res.data?.url) throw new Error("Playback URL missing from backend response");
         hasLoadedSourceRef.current = true;
         setSource({ url: apiUrl(res.data.url), format: res.data.format ?? "mp4" });
       } catch (err) {
@@ -529,8 +538,9 @@ export function useHlsPlayer({
       setIsBuffering(false);
       setIsPlaying(false);
     };
-    const updateBufferBar = () => {
+    const updateBufferBar = (force = false) => {
       try {
+        if (!force && !controlsShownRef.current && !isScrubbingRef.current) return;
         const dur = video.duration;
         if (!dur || !Number.isFinite(dur) || dur <= 0) return;
         const played = Math.min(100, (video.currentTime / dur) * 100);
@@ -678,7 +688,9 @@ export function useHlsPlayer({
             setError("Trình duyệt này không hỗ trợ phát HLS.");
             return;
           }
+          let fragLoadingSince = 0;
           const mountHls = (mountStartPos: number, resumeAfterMount: boolean) => {
+            fragLoadingSince = 0;
             pendingResumeAfterSwitch = resumeAfterMount;
             const instance = new Hls({
               manifestLoadPolicy: {
@@ -699,10 +711,10 @@ export function useHlsPlayer({
               },
               fragLoadPolicy: {
                 default: {
-                  maxTimeToFirstByteMs: 10_000,
+                  maxTimeToFirstByteMs: 15_000,
                   maxLoadTimeMs: 60_000,
-                  timeoutRetry: { maxNumRetry: 3, retryDelayMs: 300, maxRetryDelayMs: 1_000 },
-                  errorRetry: { maxNumRetry: 5, retryDelayMs: 500, maxRetryDelayMs: 4_000 },
+                  timeoutRetry: { maxNumRetry: 2, retryDelayMs: 400, maxRetryDelayMs: 1_500 },
+                  errorRetry: { maxNumRetry: 2, retryDelayMs: 500, maxRetryDelayMs: 2_000 },
                 },
               },
               enableWorker: true,
@@ -838,12 +850,18 @@ export function useHlsPlayer({
                 }
               },
             );
+            instance.on(Hls.Events.FRAG_LOADING, () => {
+              if (instance !== hls) return;
+              fragLoadingSince = performance.now();
+            });
             instance.on(Hls.Events.FRAG_LOADED, () => {
+              fragLoadingSince = 0;
               netErrors = 0;
               mediaErrors = 0;
             });
             instance.on(Hls.Events.ERROR, (_evt: unknown, data: HlsErrorPayload) => {
               if (instance !== hls) return;
+              fragLoadingSince = 0;
               console.error("[HLS Error]", data);
               if (data.type === Hls.ErrorTypes.MEDIA_ERROR && data.frag) {
                 const fragMode = detectFragTrackMode(data.frag.elementaryStreams);
@@ -860,7 +878,7 @@ export function useHlsPlayer({
               if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
                 netErrors++;
                 const status = data.response?.code;
-                if (status === 403 || status === 404 || netErrors > 3) {
+                if (status === 403 || status === 404 || netErrors > 1) {
                   resumeAfterRecoveryRef.current = resumeAfterRecoveryRef.current || !video.paused;
                   const reason =
                     status !== 403 && status !== 404
@@ -883,7 +901,7 @@ export function useHlsPlayer({
                     fatalRetryTimer = null;
                     if (!destroyed && hls === instance) instance.startLoad(retryAt);
                   },
-                  Math.min(3000, 500 * 2 ** (netErrors - 1)),
+                  Math.min(2000, 500 * 2 ** (netErrors - 1)),
                 );
               } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
                 mediaErrors++;
@@ -988,8 +1006,14 @@ export function useHlsPlayer({
               return;
             }
             const now = performance.now();
+            // Do not abort an active cold-Telegram fragment transfer mid-flight;
+            // fragLoadPolicy enforces its own 15s TTFB / retry budget.
+            if (fragLoadingSince > 0 && now - fragLoadingSince < 16_000) {
+              stallSince = 0;
+              return;
+            }
             if (!stallSince) stallSince = now;
-            if (now - stallSince >= 4000) {
+            if (now - stallSince >= 8_000) {
               stallSince = 0;
               try {
                 hls?.startLoad(video.currentTime);

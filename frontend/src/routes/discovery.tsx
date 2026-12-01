@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, ExternalLink, Loader2, Plus, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { Topbar } from "@/components/app-shell";
@@ -9,7 +9,8 @@ import { LoadError } from "@/components/load-error";
 import { describeApiError } from "@/lib/api-client";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { API_LIMITS, type ProfileSearchOut, type ProfileSuggestionOut } from "@/lib/api-types";
-import { discoveryRepository, targetsRepository } from "@/lib/repositories";
+import { discoveryRepository } from "@/lib/repositories/discovery";
+import { targetsRepository } from "@/lib/repositories/targets";
 import { usePlatforms, useTargets } from "@/lib/queries";
 import { fmtNumber } from "@/lib/format";
 import { Input } from "@/components/ui/input";
@@ -24,7 +25,18 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
+type DiscoverySearch = {
+  q?: string;
+  platform?: string;
+};
+
 export const Route = createFileRoute("/discovery")({
+  validateSearch: (search: Record<string, unknown>): DiscoverySearch => {
+    const out: DiscoverySearch = {};
+    if (typeof search.q === "string" && search.q) out.q = search.q;
+    if (typeof search.platform === "string" && search.platform) out.platform = search.platform;
+    return out;
+  },
   head: () => ({
     meta: [
       { title: "Discovery — StreamKeeper" },
@@ -39,20 +51,24 @@ export const Route = createFileRoute("/discovery")({
       },
     ],
   }),
-  component: Discovery,
+  component: DiscoveryPage,
 });
 
 // Giới hạn 5 kết quả giống nhất để tối ưu tốc độ realtime typeahead
 const SEARCH_LIMIT = 5;
 
-function Discovery() {
+function DiscoveryPage() {
   const tr = useT();
   const lang = useLang();
   const vi = lang === "vi";
+  const initialSearch = Route.useSearch();
+  const navigate = Route.useNavigate();
   const { isAdmin } = useCurrentUser();
-  const [q, setQ] = useState("");
-  const [debouncedQ, setDebouncedQ] = useState("");
-  const [platform, setPlatform] = useState("tiktok");
+  const [q, setQ] = useState(initialSearch.q ?? "");
+  const [debouncedQ, setDebouncedQ] = useState(
+    (initialSearch.q ?? "").trim().slice(0, API_LIMITS.discoveryQueryMaxLength),
+  );
+  const [platform, setPlatform] = useState(initialSearch.platform ?? "tiktok");
 
   const platformsState = usePlatforms();
   const targetsState = useTargets();
@@ -65,6 +81,13 @@ function Discovery() {
     }, 250);
     return () => clearTimeout(timer);
   }, [q]);
+
+  useEffect(() => {
+    const nextSearch: DiscoverySearch = {};
+    if (debouncedQ) nextSearch.q = debouncedQ;
+    if (platform !== "tiktok") nextSearch.platform = platform;
+    void navigate({ search: nextSearch, replace: true });
+  }, [navigate, debouncedQ, platform]);
 
   const activeQuery = debouncedQ.length >= 2 ? debouncedQ : "";
 
@@ -96,7 +119,10 @@ function Discovery() {
 
   const result = searchState.data;
   const enabledPlatforms = (platformsState.data ?? []).filter((p) => p.is_enabled);
-  const tracked = new Set((targetsState.data ?? []).map((t) => `${t.platform}:${t.username}`));
+  const tracked = useMemo(
+    () => new Set((targetsState.data ?? []).map((t) => `${t.platform}:${t.username}`)),
+    [targetsState.data],
+  );
 
   function runSearch() {
     const trimmed = q.trim().slice(0, API_LIMITS.discoveryQueryMaxLength);
@@ -110,11 +136,11 @@ function Discovery() {
 
       <div className="page-container">
         <section className="panel grid-lines relative overflow-hidden">
-          <div className="absolute inset-0 bg-gradient-to-br from-primary/5 via-transparent to-live/5" />
+          <div className="absolute inset-0 bg-gradient-to-br from-primary/5 via-transparent to-signal/5" />
           <div className="relative p-5 sm:p-8">
             <div className="mx-auto max-w-2xl">
               <div className="mb-3 flex items-center gap-2 data-label">
-                <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden="true" />
                 {vi ? "Tìm kiếm kênh trực tuyến" : "Creator search"}
               </div>
               <h2 className="text-3xl font-bold tracking-tight">{tr("page.discovery.heading")}</h2>
@@ -123,7 +149,10 @@ function Discovery() {
               </p>
               <div className="mt-5 flex flex-col gap-2 sm:flex-row">
                 <Select value={platform} onValueChange={setPlatform}>
-                  <SelectTrigger className="w-full bg-surface sm:w-[140px]">
+                  <SelectTrigger
+                    aria-label={vi ? "Nền tảng" : "Platform"}
+                    className="w-full bg-surface sm:w-[140px]"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -138,8 +167,15 @@ function Discovery() {
                   </SelectContent>
                 </Select>
                 <div className="relative flex-1">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                  <Search
+                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                    aria-hidden="true"
+                  />
                   <Input
+                    type="search"
+                    name="q"
+                    autoComplete="off"
+                    spellCheck={false}
                     value={q}
                     maxLength={API_LIMITS.discoveryQueryMaxLength}
                     onChange={(e) => setQ(e.target.value)}
@@ -147,11 +183,14 @@ function Discovery() {
                       if (e.key === "Enter") runSearch();
                     }}
                     placeholder={tr("page.discovery.inputPlaceholder")}
-                    className="h-10 bg-surface pl-9 pr-9 font-mono"
-                    aria-label="Discovery query"
+                    className="h-10 bg-surface pl-9 pr-10 font-mono"
+                    aria-label={vi ? "Tìm kiếm kênh" : "Discovery query"}
                   />
                   {searchState.loading ? (
-                    <Loader2 className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-primary" />
+                    <Loader2
+                      className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-primary"
+                      aria-hidden="true"
+                    />
                   ) : q ? (
                     <button
                       type="button"
@@ -159,31 +198,34 @@ function Discovery() {
                         setQ("");
                         setDebouncedQ("");
                       }}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                      aria-label="Clear query"
+                      className="touch-44 absolute right-1 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded text-muted-foreground hover:text-foreground"
+                      aria-label={vi ? "Xoá từ khoá" : "Clear query"}
                     >
-                      <X className="h-4 w-4" />
+                      <X className="h-4 w-4" aria-hidden="true" />
                     </button>
                   ) : null}
                 </div>
                 <Button
+                  type="button"
                   size="lg"
                   className="h-10 w-full sm:w-auto"
                   onClick={runSearch}
                   disabled={searchState.loading || !q.trim()}
                 >
                   {searchState.loading ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                   ) : (
-                    <Search className="h-4 w-4" />
+                    <Search className="h-4 w-4" aria-hidden="true" />
                   )}
                   {tr("page.discovery.search")}
                 </Button>
               </div>
               {result ? (
-                <div className="mt-2 flex items-center justify-between font-mono text-[10px]">
+                <div className="mt-2 flex items-center justify-between font-mono text-[10px] tabular-nums">
                   <span className="text-muted-foreground">
-                    {result.results?.length ?? 0} kết quả gợi ý
+                    {vi
+                      ? `${result.results?.length ?? 0} kết quả gợi ý`
+                      : `${result.results?.length ?? 0} suggestions`}
                   </span>
                   <div>
                     {isAdmin && result.degraded ? (
@@ -207,13 +249,15 @@ function Discovery() {
         {!activeQuery ? (
           <div className="panel p-14 text-center text-sm text-muted-foreground">
             {q.trim().length === 1
-              ? "Nhập tối thiểu 2 ký tự để tìm kiếm..."
+              ? vi
+                ? "Nhập tối thiểu 2 ký tự để tìm kiếm…"
+                : "Enter at least 2 characters to search…"
               : tr("page.discovery.empty")}
           </div>
         ) : searchState.loading && !result ? (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="panel h-[188px] animate-pulse bg-surface-2/40" />
+              <div key={i} className="panel sk-shimmer h-[188px] bg-surface-2/40" />
             ))}
           </div>
         ) : searchState.error ? (
@@ -224,7 +268,7 @@ function Discovery() {
           result?.degraded ? (
             <div className="panel flex flex-col items-center gap-3 p-14 text-center">
               <p className="text-sm text-warn">{tr("page.discovery.degradedHint")}</p>
-              <Button variant="outline" size="sm" onClick={searchState.refetch}>
+              <Button type="button" variant="outline" size="sm" onClick={searchState.refetch}>
                 {tr("common.retry")}
               </Button>
             </div>
@@ -237,8 +281,17 @@ function Discovery() {
           <div className="space-y-4">
             <div className="flex items-center justify-between text-xs text-muted-foreground">
               <span>
-                Tìm thấy <strong className="text-foreground">{result.results.length}</strong> kết
-                quả cho "{activeQuery}"
+                {vi ? (
+                  <>
+                    Tìm thấy <strong className="text-foreground">{result.results.length}</strong>{" "}
+                    kết quả cho “{activeQuery}”
+                  </>
+                ) : (
+                  <>
+                    Found <strong className="text-foreground">{result.results.length}</strong>{" "}
+                    results for “{activeQuery}”
+                  </>
+                )}
               </span>
             </div>
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
@@ -267,6 +320,7 @@ function SuggestionCard({
   tracked: boolean;
   onTracked: () => void;
 }) {
+  const vi = useLang() !== "en";
   const navigate = useNavigate();
   const [state, setState] = useState<"idle" | "adding" | "added">("idle");
   const [error, setError] = useState<unknown>(null);
@@ -283,14 +337,17 @@ function SuggestionCard({
         display_name: p.display_name,
       });
       setState("added");
-      toast.success(`Đã thêm @${p.username} vào danh sách theo dõi`, {
-        action: {
-          label: "Xem Targets",
-          onClick: () => {
-            void navigate({ to: "/targets" });
+      toast.success(
+        vi ? `Đã thêm @${p.username} vào danh sách theo dõi` : `Added @${p.username} to watchlist`,
+        {
+          action: {
+            label: vi ? "Xem Targets" : "View Targets",
+            onClick: () => {
+              void navigate({ to: "/targets" });
+            },
           },
         },
-      });
+      );
       onTracked();
     } catch (err) {
       setError(err);
@@ -299,7 +356,7 @@ function SuggestionCard({
   }
 
   return (
-    <div className="panel flex flex-col gap-3 p-4 transition hover:border-primary/40">
+    <div className="panel flex flex-col gap-3 p-4 transition-colors hover:border-primary/40">
       <div className="flex items-center gap-3">
         <TargetAvatar
           username={p.username}
@@ -312,7 +369,10 @@ function SuggestionCard({
           <div className="flex items-center gap-1.5">
             <span className="truncate text-sm font-semibold">{p.display_name ?? p.username}</span>
             {p.verified && (
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 fill-signal text-background" />
+              <CheckCircle2
+                className="h-3.5 w-3.5 shrink-0 fill-signal text-background"
+                aria-hidden="true"
+              />
             )}
           </div>
           <div className="flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
@@ -338,7 +398,9 @@ function SuggestionCard({
       </div>
 
       {error ? (
-        <div className="text-[11px] text-destructive">{describeApiError(error).message}</div>
+        <div role="alert" className="text-[11px] text-destructive">
+          {describeApiError(error).message}
+        </div>
       ) : null}
 
       <div className="flex gap-2">
@@ -346,32 +408,39 @@ function SuggestionCard({
           <a
             href={p.profile_url}
             target="_blank"
-            rel="noreferrer"
-            aria-label={`Mở profile của @${p.username}`}
-            className="grid h-8 w-8 place-items-center rounded-md border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
+            rel="noopener noreferrer"
+            aria-label={vi ? `Mở profile của @${p.username}` : `Open @${p.username} profile`}
+            className="touch-expand grid h-8 w-8 place-items-center rounded-md border border-border text-muted-foreground hover:bg-accent hover:text-foreground"
           >
-            <ExternalLink className="h-3.5 w-3.5" />
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
           </a>
         ) : (
           <span
-            title="profile_url = null"
+            aria-hidden="true"
             className="grid h-8 w-8 place-items-center rounded-md border border-border text-muted-foreground/40"
           >
             <ExternalLink className="h-3.5 w-3.5" />
           </span>
         )}
         {isTracked ? (
-          <Button size="sm" variant="secondary" className="flex-1" disabled>
-            <CheckCircle2 className="h-3.5 w-3.5" /> Tracked
+          <Button type="button" size="sm" variant="secondary" className="flex-1" disabled>
+            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />{" "}
+            {vi ? "Đang theo dõi" : "Tracked"}
           </Button>
         ) : (
-          <Button size="sm" className="flex-1" onClick={track} disabled={state === "adding"}>
+          <Button
+            type="button"
+            size="sm"
+            className="flex-1"
+            onClick={track}
+            disabled={state === "adding"}
+          >
             {state === "adding" ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
             ) : (
-              <Plus className="h-3.5 w-3.5" />
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             )}{" "}
-            Track
+            {vi ? "Theo dõi" : "Track"}
           </Button>
         )}
       </div>

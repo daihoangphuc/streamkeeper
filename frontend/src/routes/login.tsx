@@ -38,6 +38,29 @@ function sanitizeRedirect(raw: string | null): string {
   return trimmed;
 }
 
+function formatCallbackError(raw: string | null, vi: boolean): string | null {
+  if (!raw) return null;
+  const code = raw.toLowerCase();
+  if (code.includes("access_denied") || code.includes("cancelled")) {
+    return vi
+      ? "Bạn đã huỷ bước xác thực. Vui lòng thử đăng nhập lại."
+      : "Authentication was cancelled. Please try signing in again.";
+  }
+  if (code.includes("unauthorized") || code.includes("forbidden")) {
+    return vi
+      ? "Tài khoản chưa được cấp quyền truy cập hệ thống."
+      : "Your account is not authorized to access this workspace.";
+  }
+  if (code.includes("state") || code.includes("expired")) {
+    return vi
+      ? "Phiên xác thực đã hết hạn. Vui lòng thử lại."
+      : "The login session expired. Please try again.";
+  }
+  return vi
+    ? `Đăng nhập không thành công (${raw}). Vui lòng thử lại.`
+    : `Sign-in failed (${raw}). Please try again.`;
+}
+
 function Login() {
   const tr = useT();
   const lang = useLang();
@@ -60,7 +83,7 @@ function Login() {
   const params = useMemo(() => new URLSearchParams(searchStr), [searchStr]);
   const isRegister = params.get("mode") === "register";
   const reason = params?.get("reason");
-  const callbackError = params?.get("error");
+  const callbackError = formatCallbackError(params?.get("error") ?? null, vi);
   const redirect = sanitizeRedirect(params?.get("redirect") ?? null);
 
   useEffect(() => {
@@ -84,6 +107,7 @@ function Login() {
     const key = apiKey.trim();
     if (!key) {
       setError(tr("page.login.apiKeyRequired"));
+      apiKeyInputRef.current?.focus();
       return;
     }
     setError("");
@@ -105,7 +129,7 @@ function Login() {
   }
 
   return (
-    <div className="grid-lines relative min-app-frame flex w-full items-center justify-center overflow-y-auto bg-background px-4 py-10">
+    <div className="grid-lines min-app-frame relative flex w-full items-center justify-center overflow-y-auto bg-background px-4 py-10">
       <div className="absolute right-4 top-4 flex items-center gap-2">
         <LangToggle />
         <ThemeToggle />
@@ -143,19 +167,28 @@ function Login() {
           </div>
 
           {reason === "unauthorized" ? (
-            <div className="rounded-md border border-warn/40 bg-warn/10 px-3.5 py-2.5 text-xs text-muted-foreground">
+            <div
+              role="status"
+              className="rounded-md border border-warn/40 bg-warn/10 px-3.5 py-2.5 text-xs text-muted-foreground"
+            >
               {tr("page.login.reason")}
             </div>
           ) : null}
 
           {callbackError ? (
-            <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3.5 py-2.5 text-xs text-destructive">
+            <div
+              role="alert"
+              className="rounded-md border border-destructive/40 bg-destructive/5 px-3.5 py-2.5 text-xs text-destructive"
+            >
               {callbackError}
             </div>
           ) : null}
 
           {!isApiBaseUrlConfigured() ? (
-            <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3.5 py-2.5 text-xs text-muted-foreground">
+            <div
+              role="alert"
+              className="rounded-md border border-destructive/40 bg-destructive/5 px-3.5 py-2.5 text-xs text-muted-foreground"
+            >
               {tr("page.login.missingEnv")}
             </div>
           ) : null}
@@ -174,11 +207,11 @@ function Login() {
                     d="M21.35 11.1h-9.18v2.92h5.27c-.23 1.48-1.69 4.35-5.27 4.35-3.17 0-5.76-2.63-5.76-5.87s2.59-5.87 5.76-5.87c1.81 0 3.02.77 3.71 1.43l2.53-2.44C16.79 4.1 14.69 3.2 12.17 3.2 7.12 3.2 3.04 7.28 3.04 12.5s4.08 9.3 9.13 9.3c5.27 0 8.77-3.7 8.77-8.92 0-.6-.06-1.06-.15-1.78z"
                   />
                 </svg>
-                Tiếp tục với Google
+                {vi ? "Tiếp tục với Google" : "Continue with Google"}
               </Button>
               <div className="flex items-center justify-center gap-2 data-label">
                 <span className="h-px flex-1 bg-border/60" />
-                hoặc
+                {vi ? "hoặc" : "or"}
                 <span className="h-px flex-1 bg-border/60" />
               </div>
             </>
@@ -207,28 +240,35 @@ function Login() {
                           setShowApiKeyForm(false);
                           setError("");
                         }}
-                        className="text-[11px] text-muted-foreground hover:text-foreground"
+                        className="touch-expand rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
-                        Ẩn
+                        {vi ? "Ẩn" : "Hide"}
                       </button>
                     ) : null}
                   </div>
                   <input
                     ref={apiKeyInputRef}
                     id="api-key"
+                    name="apiKey"
                     type="password"
                     tabIndex={!showGoogleButton || showApiKeyForm ? 0 : -1}
                     autoComplete="current-password"
                     spellCheck={false}
+                    aria-invalid={Boolean(error) || undefined}
+                    aria-describedby={error ? "api-key-error" : undefined}
                     value={apiKey}
                     onChange={(event) => {
                       setApiKey(event.target.value);
                       if (error) setError("");
                     }}
                     placeholder={tr("page.login.placeholder")}
-                    className="w-full rounded-md border border-border bg-background px-3 py-2.5 font-mono text-sm outline-none transition-colors placeholder:text-muted-foreground/60 focus:border-live"
+                    className="w-full rounded-md border border-input bg-background px-3 py-2.5 font-mono text-sm transition-colors placeholder:text-muted-foreground/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   />
-                  {error ? <p className="text-xs text-destructive">{error}</p> : null}
+                  {error ? (
+                    <p id="api-key-error" role="alert" className="text-xs text-destructive">
+                      {error}
+                    </p>
+                  ) : null}
                 </div>
               </div>
             </div>
@@ -269,7 +309,7 @@ function Login() {
             <>
               <div className="flex items-center justify-center gap-2 data-label">
                 <span className="h-px flex-1 bg-border/60" />
-                hoặc
+                {vi ? "hoặc" : "or"}
                 <span className="h-px flex-1 bg-border/60" />
               </div>
               <Button
@@ -290,11 +330,11 @@ function Login() {
                 className="flex w-full items-center justify-center gap-2.5 py-3 text-sm font-medium transition-colors"
               >
                 {auth0Loading ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                 ) : (
-                  <ShieldCheck className="h-4 w-4" />
+                  <ShieldCheck className="h-4 w-4" aria-hidden="true" />
                 )}
-                Đăng nhập với SSO
+                {vi ? "Đăng nhập với SSO" : "Sign in with SSO"}
               </Button>
             </>
           ) : null}
@@ -302,16 +342,16 @@ function Login() {
 
         <div className="mt-5 flex flex-wrap items-center justify-center gap-4 text-xs text-muted-foreground">
           <Link to="/" className="hover:text-foreground hover:underline">
-            Trang chủ
+            {vi ? "Trang chủ" : "Home"}
           </Link>
           <Link to="/pricing" className="hover:text-foreground hover:underline">
-            Bảng giá
+            {vi ? "Bảng giá" : "Pricing"}
           </Link>
           <Link to="/privacy" className="hover:text-foreground hover:underline">
-            Bảo mật
+            {vi ? "Bảo mật" : "Privacy"}
           </Link>
           <Link to="/terms" className="hover:text-foreground hover:underline">
-            Điều khoản
+            {vi ? "Điều khoản" : "Terms"}
           </Link>
         </div>
       </div>

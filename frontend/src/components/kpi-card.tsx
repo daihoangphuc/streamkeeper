@@ -25,8 +25,9 @@ export function KpiCard({ icon, label, value, note, accent = "signal", className
     <div className={cn("panel relative min-w-0 overflow-hidden p-4", className)}>
       <div className="flex items-center justify-between gap-2">
         <span className="metric-label truncate">{label}</span>
-        {icon && (
+        {icon != null && icon !== false ? (
           <span
+            aria-hidden="true"
             className={cn(
               "grid h-7 w-7 shrink-0 place-items-center rounded-md text-sm",
               ACCENT_CLASS[accent],
@@ -34,12 +35,14 @@ export function KpiCard({ icon, label, value, note, accent = "signal", className
           >
             {icon}
           </span>
-        )}
+        ) : null}
       </div>
       <div className="mt-2 flex items-baseline gap-1">
         <span className="metric-value truncate">{value}</span>
       </div>
-      {note && <div className="metric-note mt-1 truncate">{note}</div>}
+      {note != null && note !== false ? (
+        <div className="metric-note mt-1 truncate">{note}</div>
+      ) : null}
     </div>
   );
 }

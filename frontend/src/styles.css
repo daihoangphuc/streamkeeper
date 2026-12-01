@@ -15,6 +15,25 @@
  * Nothing decorative uses those hues.
  */
 
+/* Metric-matched local font fallbacks to eliminate CLS during swap */
+@font-face {
+  font-family: "IBM Plex Sans Fallback";
+  src: local("Segoe UI"), local("Arial");
+  size-adjust: 100%;
+  ascent-override: 102%;
+  descent-override: 27%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "Chakra Petch Fallback";
+  src: local("Segoe UI"), local("Arial");
+  size-adjust: 102%;
+  ascent-override: 98%;
+  descent-override: 26%;
+  line-gap-override: 0%;
+}
+
 @theme inline {
   /* Unified fast exponential ease-out curve for crisp, zero-lag transitions. */
   --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
@@ -30,9 +49,10 @@
   --radius-2xl: calc(var(--radius) + 8px);
 
   --font-sans:
-    "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Roboto,
-    "Helvetica Neue", Arial, sans-serif;
-  --font-display: "Chakra Petch", "IBM Plex Sans", system-ui, sans-serif;
+    "IBM Plex Sans", "IBM Plex Sans Fallback", "Segoe UI", system-ui, -apple-system,
+    BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-display:
+    "Chakra Petch", "Chakra Petch Fallback", "IBM Plex Sans", system-ui, sans-serif;
   --font-mono:
     "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
     "Courier New", monospace;
@@ -103,46 +123,53 @@
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.22 0.015 255);
 
-  --primary: oklch(0.62 0.15 62);
+  --primary: oklch(0.53 0.14 55);
   --primary-foreground: oklch(0.99 0.005 60);
   --secondary: oklch(0.94 0.008 255);
   --secondary-foreground: oklch(0.24 0.015 255);
   --muted: oklch(0.95 0.006 255);
-  --muted-foreground: oklch(0.48 0.015 255);
+  --muted-foreground: oklch(0.46 0.015 255);
   --accent: oklch(0.93 0.01 255);
   --accent-foreground: oklch(0.22 0.015 255);
-  --destructive: oklch(0.55 0.21 25);
+  --destructive: oklch(0.52 0.21 25);
   --destructive-foreground: oklch(0.99 0.005 255);
 
-  --border: oklch(0.89 0.008 255);
-  --input: oklch(0.89 0.008 255);
-  --ring: oklch(0.62 0.15 62);
+  --border: oklch(0.87 0.009 255);
+  --input: oklch(0.8 0.01 255);
+  --ring: oklch(0.53 0.14 55);
 
-  --live: oklch(0.58 0.22 27);
+  --live: oklch(0.54 0.21 27);
   --live-foreground: oklch(0.99 0.01 30);
-  --record: oklch(0.68 0.15 68);
-  --record-foreground: oklch(0.2 0.02 68);
-  --signal: oklch(0.58 0.13 220);
-  --signal-foreground: oklch(0.15 0.02 240);
-  --success: oklch(0.58 0.14 155);
-  --success-foreground: oklch(0.15 0.02 155);
-  --warn: oklch(0.68 0.14 88);
-  --warn-foreground: oklch(0.2 0.02 88);
+  --record: oklch(0.53 0.14 62);
+  --record-foreground: oklch(0.99 0.005 68);
+  --signal: oklch(0.5 0.125 220);
+  --signal-foreground: oklch(0.99 0.005 240);
+  --success: oklch(0.5 0.135 155);
+  --success-foreground: oklch(0.99 0.005 155);
+  --warn: oklch(0.52 0.13 85);
+  --warn-foreground: oklch(0.99 0.005 88);
 
-  --chart-1: oklch(0.58 0.22 27);
-  --chart-2: oklch(0.68 0.15 68);
-  --chart-3: oklch(0.58 0.13 220);
-  --chart-4: oklch(0.58 0.14 155);
-  --chart-5: oklch(0.56 0.17 300);
+  --chart-1: oklch(0.54 0.21 27);
+  --chart-2: oklch(0.53 0.14 62);
+  --chart-3: oklch(0.5 0.125 220);
+  --chart-4: oklch(0.5 0.135 155);
+  --chart-5: oklch(0.52 0.17 300);
 
   --sidebar: oklch(0.97 0.004 255);
   --sidebar-foreground: oklch(0.28 0.015 255);
-  --sidebar-primary: oklch(0.62 0.15 62);
+  --sidebar-primary: oklch(0.53 0.14 55);
   --sidebar-primary-foreground: oklch(0.99 0.005 60);
   --sidebar-accent: oklch(0.93 0.01 255);
   --sidebar-accent-foreground: oklch(0.22 0.015 255);
-  --sidebar-border: oklch(0.89 0.008 255);
-  --sidebar-ring: oklch(0.62 0.15 62);
+  --sidebar-border: oklch(0.87 0.009 255);
+  --sidebar-ring: oklch(0.53 0.14 55);
+
+  --brand-tiktok-bg: #010101;
+  --brand-tiktok-fg: #ffffff;
+  --brand-tiktok-icon: #25f4ee;
+  --brand-tiktok-glow: #fe2c55;
+  --brand-dark-bg: #0f1116;
+  --brand-dark-fg: #ffffff;
 }
 
 /* Broadcast graphite palette — active when <html class="dark">. */
@@ -162,19 +189,19 @@
   --secondary: oklch(0.24 0.016 255);
   --secondary-foreground: oklch(0.94 0.006 255);
   --muted: oklch(0.22 0.014 255);
-  --muted-foreground: oklch(0.66 0.016 255);
+  --muted-foreground: oklch(0.68 0.016 255);
   --accent: oklch(0.26 0.018 255);
   --accent-foreground: oklch(0.94 0.006 255);
-  --destructive: oklch(0.62 0.22 25);
-  --destructive-foreground: oklch(0.98 0.005 255);
+  --destructive: oklch(0.735 0.17 25);
+  --destructive-foreground: oklch(0.13 0.02 25);
 
   --border: oklch(0.27 0.015 255);
-  --input: oklch(0.27 0.015 255);
+  --input: oklch(0.34 0.016 255);
   --ring: oklch(0.79 0.14 68);
 
   /* status signals — reserved for status only */
-  --live: oklch(0.63 0.22 27);
-  --live-foreground: oklch(0.98 0.01 30);
+  --live: oklch(0.735 0.17 27);
+  --live-foreground: oklch(0.13 0.02 27);
   --record: oklch(0.79 0.15 70);
   --record-foreground: oklch(0.16 0.02 70);
   --signal: oklch(0.76 0.13 220);
@@ -184,7 +211,7 @@
   --warn: oklch(0.8 0.14 92);
   --warn-foreground: oklch(0.16 0.02 92);
 
-  --chart-1: oklch(0.63 0.22 27);
+  --chart-1: oklch(0.735 0.17 27);
   --chart-2: oklch(0.79 0.15 70);
   --chart-3: oklch(0.76 0.13 220);
   --chart-4: oklch(0.73 0.15 155);
@@ -198,6 +225,13 @@
   --sidebar-accent-foreground: oklch(0.95 0.006 255);
   --sidebar-border: oklch(0.23 0.013 255);
   --sidebar-ring: oklch(0.79 0.14 68);
+
+  --brand-tiktok-bg: #161823;
+  --brand-tiktok-fg: #ffffff;
+  --brand-tiktok-icon: #25f4ee;
+  --brand-tiktok-glow: #fe2c55;
+  --brand-dark-bg: #0f1116;
+  --brand-dark-fg: #ffffff;
 
   color-scheme: dark;
 }
@@ -247,6 +281,14 @@
     font-variation-settings: inherit;
   }
 
+  /* Native <select> options need explicit background & color on Windows Dark Mode. */
+  select,
+  select option,
+  select optgroup {
+    background-color: var(--color-popover);
+    color: var(--color-popover-foreground);
+  }
+
   .font-display,
   h1,
   h2,
@@ -280,7 +322,7 @@
     color: var(--color-foreground);
   }
 
-  /* Con trỏ bàn tay cho mọi control tương tác. */
+  /* Con trỏ bàn tay + touch-action: manipulation cho mọi control tương tác. */
   button:not(:disabled),
   [role="button"]:not([aria-disabled="true"]),
   [role="tab"]:not([aria-disabled="true"]),
@@ -300,6 +342,7 @@
   summary,
   .cursor-pointer {
     cursor: pointer;
+    touch-action: manipulation;
   }
 
   button:disabled,
@@ -323,7 +366,8 @@
       transition-duration: 0.01ms !important;
       scroll-behavior: auto !important;
     }
-    .sk-spinner {
+    .sk-spinner,
+    .animate-spin {
       animation-duration: 1.2s !important;
       animation-iteration-count: infinite !important;
     }
@@ -346,24 +390,34 @@
   transform: translateZ(0);
 }
 
-@keyframes sk-shimmer {
+@keyframes sk-shimmer-sweep {
   0% {
-    background-position: 200% 0;
+    transform: translateX(-100%);
   }
   100% {
-    background-position: -200% 0;
+    transform: translateX(100%);
   }
 }
 
 @utility sk-shimmer {
-  background-image: linear-gradient(
-    90deg,
-    var(--color-surface-2) 20%,
-    color-mix(in oklab, var(--color-foreground) 5%, var(--color-surface-2)) 50%,
-    var(--color-surface-2) 80%
-  );
-  background-size: 200% 100%;
-  animation: sk-shimmer 1.8s ease-in-out infinite;
+  position: relative;
+  overflow: hidden;
+  background-color: var(--color-surface-2);
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      color-mix(in oklab, var(--color-foreground) 7%, transparent) 50%,
+      transparent 100%
+    );
+    animation: sk-shimmer-sweep 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    will-change: transform;
+    pointer-events: none;
+  }
 }
 
 @keyframes sk-route-sweep {
@@ -471,19 +525,44 @@ html.theme-transitioning *:not(video):not(.sk-spinner):not(.sk-route-bar) {
 }
 
 @utility pulse-live {
-  animation: pulse-live 1.6s ease-in-out infinite;
+  position: relative;
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background-color: var(--color-live);
+    animation: pulse-live-ring 1.6s ease-out infinite;
+    will-change: transform, opacity;
+    pointer-events: none;
+  }
 }
 
-@keyframes pulse-live {
-  0%,
+@keyframes pulse-live-ring {
+  0% {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  70%,
   100% {
-    box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-live) 60%, transparent);
-    opacity: 1;
+    transform: scale(2.4);
+    opacity: 0;
   }
-  50% {
-    box-shadow: 0 0 0 6px color-mix(in oklab, var(--color-live) 0%, transparent);
-    opacity: 0.85;
-  }
+}
+
+@utility platform-tiktok {
+  background-color: var(--brand-tiktok-bg);
+  color: var(--brand-tiktok-fg);
+}
+
+@utility platform-tiktok-icon {
+  color: var(--brand-tiktok-icon);
+  filter: drop-shadow(0 0 2px var(--brand-tiktok-glow));
+}
+
+@utility platform-dark {
+  background-color: var(--brand-dark-bg);
+  color: var(--brand-dark-fg);
 }
 
 @utility scanline {

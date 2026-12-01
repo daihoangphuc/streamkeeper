@@ -9,12 +9,22 @@ import {
   ShieldAlert,
   UserCheck,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { PublicPageShell } from "@/components/public-page-shell";
 import { Button } from "@/components/ui/button";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+
+const TERMS_IDS = new Set([
+  "scope",
+  "account-security",
+  "user-responsibility",
+  "plans-billing",
+  "fair-use",
+  "availability",
+  "enforcement",
+]);
 
 export const Route = createFileRoute("/terms")({
   head: () => ({
@@ -22,6 +32,11 @@ export const Route = createFileRoute("/terms")({
       { title: "Terms of Service — StreamKeeper" },
       {
         name: "description",
+        content: "Terms of service and fair use guidelines for StreamKeeper.",
+      },
+      { property: "og:title", content: "Terms of Service — StreamKeeper" },
+      {
+        property: "og:description",
         content: "Terms of service and fair use guidelines for StreamKeeper.",
       },
     ],
@@ -40,31 +55,58 @@ interface TermsSection {
 function TermsOfService() {
   const lang = useLang();
   const vi = lang === "vi";
-  const [activeId, setActiveId] = useState("scope");
+  const [activeId, setActiveId] = useState(() => {
+    if (typeof window === "undefined") return "scope";
+    const hash = window.location.hash.slice(1);
+    return TERMS_IDS.has(hash) ? hash : "scope";
+  });
 
-  const highlights = [
-    {
-      icon: UserCheck,
-      title: vi ? "Lưu trữ cá nhân & Creator" : "Personal & creator backups",
-      desc: vi
-        ? "Công cụ tự động sao lưu các buổi phát sóng công khai phục vụ quản lý nội dung."
-        : "Automated archiving of public broadcasts for personal and creator workflows.",
-    },
-    {
-      icon: CreditCard,
-      title: vi ? "Gói dịch vụ minh bạch" : "Clear plan limits",
-      desc: vi
-        ? "Hạn mức kênh và quyền xuất MP4 áp dụng rõ ràng theo gói Free, Pro, Unlimited."
-        : "Channel quotas and MP4 export access clearly follow Free, Pro, and Unlimited tiers.",
-    },
-    {
-      icon: Scale,
-      title: vi ? "Tôn trọng bản quyền" : "Respect for copyright",
-      desc: vi
-        ? "Người dùng chịu trách nhiệm đảm bảo quyền hợp pháp với nội dung mình lưu trữ."
-        : "Users remain responsible for legal rights over archived streams.",
-    },
-  ];
+  useEffect(() => {
+    if (typeof IntersectionObserver === "undefined") return;
+    const elements = Array.from(TERMS_IDS)
+      .map((id) => document.getElementById(id))
+      .filter((el): el is HTMLElement => el !== null);
+    if (elements.length === 0) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries.find((entry) => entry.isIntersecting);
+        if (visible?.target.id) {
+          setActiveId(visible.target.id);
+        }
+      },
+      { rootMargin: "-20% 0px -65% 0px", threshold: 0 },
+    );
+    for (const el of elements) observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const highlights = useMemo(
+    () => [
+      {
+        icon: UserCheck,
+        title: vi ? "Lưu trữ cá nhân & Creator" : "Personal & creator backups",
+        desc: vi
+          ? "Công cụ tự động sao lưu các buổi phát sóng công khai phục vụ quản lý nội dung."
+          : "Automated archiving of public broadcasts for personal and creator workflows.",
+      },
+      {
+        icon: CreditCard,
+        title: vi ? "Gói dịch vụ minh bạch" : "Clear plan limits",
+        desc: vi
+          ? "Hạn mức kênh và quyền xuất MP4 áp dụng rõ ràng theo gói Free, Pro, Unlimited."
+          : "Channel quotas and MP4 export access clearly follow Free, Pro, and Unlimited tiers.",
+      },
+      {
+        icon: Scale,
+        title: vi ? "Tôn trọng bản quyền" : "Respect for copyright",
+        desc: vi
+          ? "Người dùng chịu trách nhiệm đảm bảo quyền hợp pháp với nội dung mình lưu trữ."
+          : "Users remain responsible for legal rights over archived streams.",
+      },
+    ],
+    [vi],
+  );
 
   const sections: TermsSection[] = vi
     ? [
@@ -234,7 +276,7 @@ function TermsOfService() {
               <p className="text-xs font-medium text-primary">
                 {vi ? "Quy định sử dụng công bằng" : "Service terms and fair use"}
               </p>
-              <h1 className="text-2xl font-bold tracking-tight sm:text-3xl lg:text-4xl">
+              <h1 className="text-balance text-2xl font-bold tracking-tight sm:text-3xl lg:text-4xl">
                 {vi ? "Điều khoản Dịch vụ" : "Terms of Service"}
               </h1>
               <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground sm:text-base">
@@ -249,7 +291,7 @@ function TermsOfService() {
                 <div className="text-[11px] text-muted-foreground">
                   {vi ? "Áp dụng cho" : "Applies to"}
                 </div>
-                <div className="mt-0.5 font-mono font-semibold text-foreground">
+                <div translate="no" className="mt-0.5 font-mono font-semibold text-foreground">
                   streamkeeper.phucndh.tech
                 </div>
               </div>
@@ -257,7 +299,7 @@ function TermsOfService() {
                 <div className="text-[11px] text-muted-foreground">
                   {vi ? "Phiên bản hiệu lực" : "Effective version"}
                 </div>
-                <div className="mt-0.5 font-mono text-foreground tabular-nums">v2.1 (2026)</div>
+                <div className="mt-0.5 font-mono tabular-nums text-foreground">v2.1 (2026)</div>
               </div>
               <div>
                 <div className="text-[11px] text-muted-foreground">
@@ -293,7 +335,7 @@ function TermsOfService() {
         {/* Mobile TOC strip */}
         <nav
           aria-label={vi ? "Mục lục nhanh" : "Quick table of contents"}
-          className="flex items-center gap-2 overflow-x-auto pb-1 lg:hidden"
+          className="scroll-x flex items-center gap-2 pb-1 lg:hidden"
         >
           {sections.map((sec) => {
             const isActive = activeId === sec.id;
@@ -301,9 +343,10 @@ function TermsOfService() {
               <a
                 key={sec.id}
                 href={`#${sec.id}`}
+                aria-current={isActive ? "location" : undefined}
                 onClick={() => setActiveId(sec.id)}
                 className={cn(
-                  "shrink-0 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors",
+                  "flex min-h-[40px] shrink-0 items-center rounded-md border px-3 py-1.5 text-xs font-medium transition-colors",
                   isActive
                     ? "border-primary bg-primary text-primary-foreground"
                     : "border-border bg-surface text-muted-foreground hover:border-primary/40 hover:text-foreground",
@@ -330,6 +373,7 @@ function TermsOfService() {
                     <a
                       key={sec.id}
                       href={`#${sec.id}`}
+                      aria-current={isActive ? "location" : undefined}
                       onClick={() => setActiveId(sec.id)}
                       className={cn(
                         "block rounded-md px-2.5 py-2 text-xs font-medium transition-colors",
@@ -360,7 +404,7 @@ function TermsOfService() {
                       {sec.title}
                     </h2>
                   </div>
-                  <div className="mt-4 space-y-3 text-sm leading-relaxed text-muted-foreground">
+                  <div className="mt-4 max-w-prose space-y-3 text-sm leading-relaxed text-muted-foreground">
                     {sec.paragraphs.map((paragraph) => (
                       <p key={paragraph}>{paragraph}</p>
                     ))}

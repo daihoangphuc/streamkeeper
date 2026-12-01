@@ -8,6 +8,209 @@ import { useCurrentUser } from "@/lib/use-current-user";
 import { usePublicAuthState } from "@/lib/use-public-auth";
 import { cn } from "@/lib/utils";
 
+const LANDING_COPY = {
+  vi: {
+    pipelineStages: [
+      {
+        title: "Phát hiện tín hiệu",
+        subtitle: "Tự động kiểm tra trạng thái phát sóng",
+        badge: "AUTO",
+        badgeClass: "bg-live/15 text-live",
+        metric: "24/7",
+      },
+      {
+        title: "Ghi hình phân tán",
+        subtitle: "Cụm Edge Worker ghi luồng gốc",
+        badge: "REC",
+        badgeClass: "bg-record/15 text-record",
+        metric: "1080p60",
+      },
+      {
+        title: "Phát lại trực tuyến",
+        subtitle: "Phân phối phân đoạn qua CDN",
+        badge: "HLS",
+        badgeClass: "bg-signal/15 text-signal",
+        metric: "Adaptive",
+      },
+      {
+        title: "Xuất tệp bản gốc",
+        subtitle: "Ghép luồng không nén lại",
+        badge: "MP4",
+        badgeClass: "bg-success/15 text-success",
+        metric: "Pro+",
+      },
+    ],
+    steps: [
+      {
+        num: "01",
+        title: "Thêm kênh theo dõi",
+        desc: "Nhập @username hoặc tìm nhanh trong mục Khám phá để hệ thống đưa kênh vào danh sách giám sát.",
+      },
+      {
+        num: "02",
+        title: "Tự động phát hiện và ghi hình",
+        desc: "Cụm Edge Worker theo dõi tín hiệu 24/7 và bắt luồng chất lượng gốc ngay khi kênh bắt đầu phát sóng.",
+      },
+      {
+        num: "03",
+        title: "Xem lại trực tuyến và tải MP4",
+        desc: "Phát lại video HLS mượt mà qua CDN trên mọi thiết bị, hoặc xuất file MP4 một chạm ở gói Pro.",
+      },
+    ],
+    capabilities: [
+      {
+        icon: Film,
+        title: "Ghi hình chất lượng gốc 1080p60",
+        desc: "Ưu tiên luồng có độ phân giải và bitrate cao nhất từ nền tảng phát sóng, giữ nguyên chất lượng âm thanh và hình ảnh.",
+      },
+      {
+        icon: Cloud,
+        title: "Lưu trữ đám mây tự động, không cần tự cấu hình",
+        desc: "Mọi bản ghi được lưu và lập chỉ mục tự động ở phía máy chủ. Không cần tự cài VPS, bot hay tạo kênh lưu trữ thủ công.",
+      },
+      {
+        icon: Lock,
+        title: "Cách ly tài khoản & bảo mật tại biên mạng",
+        desc: "Danh sách kênh và kho bản ghi tách biệt theo từng tài khoản; phiên Google được mã hoá HttpOnly tại Cloudflare Edge.",
+      },
+      {
+        icon: Smartphone,
+        title: "Đồng bộ hoàn hảo trên máy tính và điện thoại",
+        desc: "Bảng điều khiển và trình phát HLS thích ứng linh hoạt với mọi kích thước màn hình, hỗ trợ cả giao diện tối và sáng.",
+      },
+    ],
+    planPreviews: [
+      {
+        id: "free",
+        name: "Free",
+        price: "0đ",
+        period: "Mãi mãi",
+        highlight: false,
+        summary: "2 kênh theo dõi tự động",
+        bullets: ["Ghi hình 24/7 chất lượng gốc", "Xem lại HLS trực tuyến qua CDN"],
+      },
+      {
+        id: "pro",
+        name: "Pro",
+        price: "79.000đ",
+        period: "/ tháng",
+        highlight: true,
+        summary: "10 kênh + Xuất MP4 không giới hạn",
+        bullets: ["Tải file MP4 tốc độ cao", "Ưu tiên cụm Edge Worker 1080p60"],
+      },
+      {
+        id: "unlimited",
+        name: "Unlimited",
+        price: "249.000đ",
+        period: "/ tháng",
+        highlight: false,
+        summary: "Không giới hạn số kênh",
+        bullets: ["Dành cho Agency và Team biên tập", "Toàn bộ quyền lợi gói Pro + hỗ trợ ưu tiên"],
+      },
+    ],
+  },
+  en: {
+    pipelineStages: [
+      {
+        title: "Live Detection",
+        subtitle: "Automated broadcast polling",
+        badge: "AUTO",
+        badgeClass: "bg-live/15 text-live",
+        metric: "24/7",
+      },
+      {
+        title: "Distributed Capture",
+        subtitle: "Edge Worker source stream capture",
+        badge: "REC",
+        badgeClass: "bg-record/15 text-record",
+        metric: "1080p60",
+      },
+      {
+        title: "Online Playback",
+        subtitle: "CDN-accelerated HLS playback",
+        badge: "HLS",
+        badgeClass: "bg-signal/15 text-signal",
+        metric: "Adaptive",
+      },
+      {
+        title: "Direct Export",
+        subtitle: "Lossless remux download",
+        badge: "MP4",
+        badgeClass: "bg-success/15 text-success",
+        metric: "Pro+",
+      },
+    ],
+    steps: [
+      {
+        num: "01",
+        title: "Add channels to monitor",
+        desc: "Enter a handle or pick creators from Discovery to enqueue continuous live checks.",
+      },
+      {
+        num: "02",
+        title: "Detect and record automatically",
+        desc: "Distributed Edge Workers watch broadcast status 24/7 and capture the source stream on start.",
+      },
+      {
+        num: "03",
+        title: "Watch online or download MP4",
+        desc: "Stream smooth HLS playback via CDN on desktop or mobile, and export MP4 with one click on Pro.",
+      },
+    ],
+    capabilities: [
+      {
+        icon: Film,
+        title: "Source-quality 1080p60 capture",
+        desc: "Selects the highest available source rendition without unnecessary transcoding loss.",
+      },
+      {
+        icon: Cloud,
+        title: "Automatic server-side cloud storage",
+        desc: "Recordings are uploaded and indexed automatically with zero server or storage setup required.",
+      },
+      {
+        icon: Lock,
+        title: "Per-account isolation and edge security",
+        desc: "Channels and recordings are isolated per user, backed by encrypted HttpOnly sessions at the edge.",
+      },
+      {
+        icon: Smartphone,
+        title: "Built for desktop and mobile",
+        desc: "Both console controls and the HLS video player adapt cleanly across mobile and desktop screens.",
+      },
+    ],
+    planPreviews: [
+      {
+        id: "free",
+        name: "Free",
+        price: "0đ",
+        period: "Forever",
+        highlight: false,
+        summary: "Up to 2 monitored channels",
+        bullets: ["24/7 source capture", "Online HLS playback via CDN"],
+      },
+      {
+        id: "pro",
+        name: "Pro",
+        price: "79.000đ",
+        period: "/ month",
+        highlight: true,
+        summary: "10 channels + Unlimited MP4 export",
+        bullets: ["Unlimited MP4 remux download", "Priority 1080p60 Edge Worker slots"],
+      },
+      {
+        id: "unlimited",
+        name: "Unlimited",
+        price: "249.000đ",
+        period: "/ month",
+        highlight: false,
+        summary: "Unlimited channels",
+        bullets: ["Built for Agencies and editors", "Full Pro suite with priority support"],
+      },
+    ],
+  },
+} as const;
+
 export function LandingPage() {
   const lang = useLang();
   const vi = lang === "vi";
@@ -21,175 +224,7 @@ export function LandingPage() {
     : vi
       ? "Quản lý kênh theo dõi"
       : "Manage channels";
-
-  const pipelineStages = vi
-    ? [
-        {
-          title: "Phát hiện tín hiệu",
-          subtitle: "Tự động kiểm tra trạng thái phát sóng",
-          badge: "AUTO",
-          badgeClass: "bg-live/15 text-live",
-          metric: "24/7",
-        },
-        {
-          title: "Ghi hình phân tán",
-          subtitle: "Cụm Edge Worker ghi luồng gốc",
-          badge: "REC",
-          badgeClass: "bg-record/15 text-record",
-          metric: "1080p60",
-        },
-        {
-          title: "Phát lại trực tuyến",
-          subtitle: "Phân phối phân đoạn qua CDN",
-          badge: "HLS",
-          badgeClass: "bg-signal/15 text-signal",
-          metric: "Adaptive",
-        },
-        {
-          title: "Xuất tệp bản gốc",
-          subtitle: "Ghép luồng không nén lại",
-          badge: "MP4",
-          badgeClass: "bg-success/15 text-success",
-          metric: "Pro+",
-        },
-      ]
-    : [
-        {
-          title: "Live Detection",
-          subtitle: "Automated broadcast polling",
-          badge: "AUTO",
-          badgeClass: "bg-live/15 text-live",
-          metric: "24/7",
-        },
-        {
-          title: "Distributed Capture",
-          subtitle: "Edge Worker source stream capture",
-          badge: "REC",
-          badgeClass: "bg-record/15 text-record",
-          metric: "1080p60",
-        },
-        {
-          title: "Online Playback",
-          subtitle: "CDN-accelerated HLS playback",
-          badge: "HLS",
-          badgeClass: "bg-signal/15 text-signal",
-          metric: "Adaptive",
-        },
-        {
-          title: "Direct Export",
-          subtitle: "Lossless remux download",
-          badge: "MP4",
-          badgeClass: "bg-success/15 text-success",
-          metric: "Pro+",
-        },
-      ];
-
-  const steps = vi
-    ? [
-        {
-          num: "01",
-          title: "Thêm kênh theo dõi",
-          desc: "Nhập @username hoặc tìm nhanh trong mục Khám phá để hệ thống đưa kênh vào danh sách giám sát.",
-        },
-        {
-          num: "02",
-          title: "Tự động phát hiện và ghi hình",
-          desc: "Cụm Edge Worker theo dõi tín hiệu 24/7 và bắt luồng chất lượng gốc ngay khi kênh bắt đầu phát sóng.",
-        },
-        {
-          num: "03",
-          title: "Xem lại trực tuyến và tải MP4",
-          desc: "Phát lại video HLS mượt mà qua CDN trên mọi thiết bị, hoặc xuất file MP4 một chạm ở gói Pro.",
-        },
-      ]
-    : [
-        {
-          num: "01",
-          title: "Add channels to monitor",
-          desc: "Enter a handle or pick creators from Discovery to enqueue continuous live checks.",
-        },
-        {
-          num: "02",
-          title: "Detect and record automatically",
-          desc: "Distributed Edge Workers watch broadcast status 24/7 and capture the source stream on start.",
-        },
-        {
-          num: "03",
-          title: "Watch online or download MP4",
-          desc: "Stream smooth HLS playback via CDN on desktop or mobile, and export MP4 with one click on Pro.",
-        },
-      ];
-
-  const capabilities = [
-    {
-      icon: Film,
-      title: vi ? "Ghi hình chất lượng gốc 1080p60" : "Source-quality 1080p60 capture",
-      desc: vi
-        ? "Ưu tiên luồng có độ phân giải và bitrate cao nhất từ nền tảng phát sóng, giữ nguyên chất lượng âm thanh và hình ảnh."
-        : "Selects the highest available source rendition without unnecessary transcoding loss.",
-    },
-    {
-      icon: Cloud,
-      title: vi
-        ? "Lưu trữ đám mây tự động, không cần tự cấu hình"
-        : "Automatic server-side cloud storage",
-      desc: vi
-        ? "Mọi bản ghi được lưu và lập chỉ mục tự động ở phía máy chủ. Không cần tự cài VPS, bot hay tạo kênh lưu trữ thủ công."
-        : "Recordings are uploaded and indexed automatically with zero server or storage setup required.",
-    },
-    {
-      icon: Lock,
-      title: vi
-        ? "Cách ly tài khoản & bảo mật tại biên mạng"
-        : "Per-account isolation and edge security",
-      desc: vi
-        ? "Danh sách kênh và kho bản ghi tách biệt theo từng tài khoản; phiên Google được mã hoá HttpOnly tại Cloudflare Edge."
-        : "Channels and recordings are isolated per user, backed by encrypted HttpOnly sessions at the edge.",
-    },
-    {
-      icon: Smartphone,
-      title: vi ? "Đồng bộ hoàn hảo trên máy tính và điện thoại" : "Built for desktop and mobile",
-      desc: vi
-        ? "Bảng điều khiển và trình phát HLS thích ứng linh hoạt với mọi kích thước màn hình, hỗ trợ cả giao diện tối và sáng."
-        : "Both console controls and the HLS video player adapt cleanly across mobile and desktop screens.",
-    },
-  ];
-
-  const planPreviews = [
-    {
-      id: "free",
-      name: "Free",
-      price: "0đ",
-      period: vi ? "Mãi mãi" : "Forever",
-      highlight: false,
-      summary: vi ? "2 kênh theo dõi tự động" : "Up to 2 monitored channels",
-      bullets: vi
-        ? ["Ghi hình 24/7 chất lượng gốc", "Xem lại HLS trực tuyến qua CDN"]
-        : ["24/7 source capture", "Online HLS playback via CDN"],
-    },
-    {
-      id: "pro",
-      name: "Pro",
-      price: "79.000đ",
-      period: vi ? "/ tháng" : "/ month",
-      highlight: true,
-      summary: vi ? "10 kênh + Xuất MP4 không giới hạn" : "10 channels + Unlimited MP4 export",
-      bullets: vi
-        ? ["Tải file MP4 tốc độ cao", "Ưu tiên cụm Edge Worker 1080p60"]
-        : ["Unlimited MP4 remux download", "Priority 1080p60 Edge Worker slots"],
-    },
-    {
-      id: "unlimited",
-      name: "Unlimited",
-      price: "249.000đ",
-      period: vi ? "/ tháng" : "/ month",
-      highlight: false,
-      summary: vi ? "Không giới hạn số kênh" : "Unlimited channels",
-      bullets: vi
-        ? ["Dành cho Agency và Team biên tập", "Toàn bộ quyền lợi gói Pro + hỗ trợ ưu tiên"]
-        : ["Built for Agencies and editors", "Full Pro suite with priority support"],
-    },
-  ] as const;
+  const { pipelineStages, steps, capabilities, planPreviews } = LANDING_COPY[vi ? "vi" : "en"];
 
   return (
     <PublicPageShell>
@@ -201,7 +236,7 @@ export function LandingPage() {
               <p className="text-xs font-medium text-primary">
                 {vi ? "Ghi hình livestream tự động" : "Automated broadcast archiving"}
               </p>
-              <h1 className="text-3xl font-bold leading-[1.1] tracking-tight text-foreground sm:text-4xl lg:text-5xl">
+              <h1 className="text-balance text-3xl font-bold leading-[1.1] tracking-tight text-foreground sm:text-4xl lg:text-5xl">
                 {vi
                   ? "Tự động ghi hình mọi buổi livestream, không bỏ lỡ khung hình nào."
                   : "Record every livestream automatically, without missing a frame."}
@@ -230,25 +265,25 @@ export function LandingPage() {
               </Button>
             </div>
 
-            <div className="grid grid-cols-3 gap-4 border-t border-border pt-5">
-              <div>
-                <div className="font-display text-lg font-bold tracking-tight tabular-nums sm:text-xl">
+            <div className="grid grid-cols-1 gap-4 border-t border-border pt-5 min-[380px]:grid-cols-3">
+              <div className="min-w-0">
+                <div className="font-display text-base font-bold tracking-tight tabular-nums sm:text-xl">
                   1080p60
                 </div>
                 <div className="mt-0.5 text-xs text-muted-foreground">
                   {vi ? "Chất lượng gốc Source" : "Original Source quality"}
                 </div>
               </div>
-              <div>
-                <div className="font-display text-lg font-bold tracking-tight sm:text-xl">
+              <div className="min-w-0">
+                <div className="font-display text-base font-bold tracking-tight sm:text-xl">
                   HLS & MP4
                 </div>
                 <div className="mt-0.5 text-xs text-muted-foreground">
                   {vi ? "Xem trực tuyến và tải về" : "Stream live or download"}
                 </div>
               </div>
-              <div>
-                <div className="font-display text-lg font-bold tracking-tight tabular-nums sm:text-xl">
+              <div className="min-w-0">
+                <div className="font-display text-base font-bold tracking-tight tabular-nums sm:text-xl">
                   24/7
                 </div>
                 <div className="mt-0.5 text-xs text-muted-foreground">
@@ -273,28 +308,28 @@ export function LandingPage() {
               <span className="font-mono text-xs text-success">24/7 Architecture</span>
             </div>
 
-            <div className="grid grid-cols-3 gap-2.5 border-b border-border p-4">
-              <div className="rounded-md border border-border border-t-2 border-t-live bg-background/60 p-3">
+            <div className="grid grid-cols-1 gap-2.5 border-b border-border p-4 min-[380px]:grid-cols-3">
+              <div className="min-w-0 rounded-md border border-border border-t-2 border-t-live bg-background/60 p-3">
                 <div className="text-[11px] text-muted-foreground">
                   {vi ? "Nền tảng" : "Platform"}
                 </div>
-                <div className="mt-1 font-display text-lg font-bold leading-none sm:text-xl">
+                <div className="mt-1 truncate font-display text-base font-bold leading-none sm:text-xl">
                   TikTok Live
                 </div>
               </div>
-              <div className="rounded-md border border-border border-t-2 border-t-primary bg-background/60 p-3">
+              <div className="min-w-0 rounded-md border border-border border-t-2 border-t-primary bg-background/60 p-3">
                 <div className="text-[11px] text-muted-foreground">
                   {vi ? "Độ phân giải" : "Resolution"}
                 </div>
-                <div className="mt-1 font-display text-lg font-bold leading-none sm:text-xl">
+                <div className="mt-1 truncate font-display text-base font-bold leading-none sm:text-xl">
                   Source
                 </div>
               </div>
-              <div className="rounded-md border border-border border-t-2 border-t-signal bg-background/60 p-3">
+              <div className="min-w-0 rounded-md border border-border border-t-2 border-t-signal bg-background/60 p-3">
                 <div className="text-[11px] text-muted-foreground">
                   {vi ? "Định dạng" : "Formats"}
                 </div>
-                <div className="mt-1 font-display text-lg font-bold leading-none sm:text-xl">
+                <div className="mt-1 truncate font-display text-base font-bold leading-none sm:text-xl">
                   HLS / MP4
                 </div>
               </div>

@@ -3,6 +3,10 @@ import { type RefObject, useEffect } from "react";
 import type { PlayerLabels } from "@/components/player/player-types";
 import { PLAYER_PLAYBACK_RATES } from "@/lib/player-prefs";
 
+const DIGIT_CODE_RE = /^Digit([0-9])$/;
+const INTERACTIVE_OUTSIDE_SELECTOR =
+  'a[href], button, [role="button"], [role="checkbox"], [role="combobox"], [role="slider"], [role="tab"], [role="menuitem"], summary';
+
 export function usePlayerShortcuts({
   playerRef,
   videoRef,
@@ -41,7 +45,14 @@ export function usePlayerShortcuts({
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      const activeEl = document.activeElement;
+      if (
+        document.querySelector(
+          '[role="dialog"], [role="alertdialog"], [role="listbox"], [role="menu"]',
+        )
+      ) {
+        return;
+      }
+      const activeEl = document.activeElement as HTMLElement | null;
       const targetEl = e.target as HTMLElement | null;
       const activeTag = activeEl?.tagName;
       const targetTag = targetEl?.tagName;
@@ -49,17 +60,23 @@ export function usePlayerShortcuts({
         activeTag === "INPUT" ||
         activeTag === "TEXTAREA" ||
         activeTag === "SELECT" ||
-        (activeEl as HTMLElement | null)?.isContentEditable ||
+        activeEl?.isContentEditable ||
         targetTag === "INPUT" ||
         targetTag === "TEXTAREA" ||
         targetTag === "SELECT" ||
         targetEl?.isContentEditable;
       if (isFormTarget) return;
 
-      const isButtonOutsidePlayer =
-        (activeEl instanceof HTMLButtonElement && !playerRef.current?.contains(activeEl)) ||
-        (targetEl instanceof HTMLButtonElement && !playerRef.current?.contains(targetEl));
-      if (e.code === "Space" && isButtonOutsidePlayer) return;
+      const focusInsidePlayer = Boolean(activeEl && playerRef.current?.contains(activeEl));
+      const interactiveOutside =
+        !focusInsidePlayer &&
+        Boolean(
+          activeEl?.closest(INTERACTIVE_OUTSIDE_SELECTOR) ||
+          (targetEl &&
+            !playerRef.current?.contains(targetEl) &&
+            targetEl.closest(INTERACTIVE_OUTSIDE_SELECTOR)),
+        );
+      if (interactiveOutside) return;
 
       const video = videoRef.current;
       if (!video) return;
@@ -87,6 +104,7 @@ export function usePlayerShortcuts({
           seekBy(10);
           break;
         case "ArrowUp": {
+          if (!focusInsidePlayer && !document.fullscreenElement) break;
           e.preventDefault();
           const nextVol = Math.min(1, Number((volumeRef.current + 0.05).toFixed(2)));
           applyVolume(nextVol);
@@ -95,6 +113,7 @@ export function usePlayerShortcuts({
           break;
         }
         case "ArrowDown": {
+          if (!focusInsidePlayer && !document.fullscreenElement) break;
           e.preventDefault();
           const nextVol = Math.max(0, Number((volumeRef.current - 0.05).toFixed(2)));
           applyVolume(nextVol);
@@ -142,7 +161,7 @@ export function usePlayerShortcuts({
         }
         default: {
           if (e.shiftKey) break;
-          const m = e.code.match(/^Digit([0-9])$/);
+          const m = e.code.match(DIGIT_CODE_RE);
           if (m && Number.isFinite(video.duration) && video.duration > 0) {
             e.preventDefault();
             const digit = Number(m[1]);

@@ -19,14 +19,16 @@ import { apiUrl, describeApiError } from "@/lib/api-client";
 import type { ExportJobOut, RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
 import { fmtAgo, fmtBytes, fmtDuration } from "@/lib/format";
 import { useLang, useT } from "@/lib/i18n";
-import { qk, useRepoQuery } from "@/lib/queries";
+import { qk, getGlobalQueryClient, useRepoQuery } from "@/lib/queries";
 import {
   deleteProgressPercent,
   formatRecordingTitle,
   isDeleting,
   isSegmented,
 } from "@/lib/recording-display";
-import { recordingsRepository, sessionsRepository, targetsRepository } from "@/lib/repositories";
+import { recordingsRepository } from "@/lib/repositories/recordings";
+import { sessionsRepository } from "@/lib/repositories/sessions";
+import { targetsRepository } from "@/lib/repositories/targets";
 import { useCurrentUser } from "@/lib/use-current-user";
 
 export const Route = createFileRoute("/recordings/$id")({
@@ -86,16 +88,22 @@ function RecordingDetail() {
   const sessionQuery = useQuery<SessionOut | null>({
     queryKey: ["session-detail", sessionId],
     queryFn: () => (sessionId ? sessionsRepository.get(sessionId).catch(() => null) : null),
-    enabled: Boolean(sessionId),
+    enabled: Boolean(sessionId && (isAdmin || !recording?.target_id)),
     staleTime: 60_000,
     refetchOnWindowFocus: false,
   });
   const session = sessionQuery.data ?? null;
 
-  const targetId = session?.target_id ?? null;
+  const targetId = recording?.target_id ?? session?.target_id ?? null;
   const targetQuery = useQuery<TargetOut | null>({
     queryKey: qk.target(targetId ?? ""),
     queryFn: () => (targetId ? targetsRepository.get(targetId).catch(() => null) : null),
+    initialData: () => {
+      if (!targetId) return undefined;
+      return getGlobalQueryClient()
+        ?.getQueryData<TargetOut[]>(qk.targets())
+        ?.find((t) => t.id === targetId);
+    },
     enabled: Boolean(targetId),
     staleTime: 60_000,
     refetchOnWindowFocus: false,
@@ -401,7 +409,7 @@ function RecordingDetail() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Link
             to="/recordings"
-            className="inline-flex min-h-9 items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground lg:min-h-7"
+            className="touch-44 inline-flex min-h-[44px] items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground lg:min-h-7"
           >
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> {tr("page.recording.all")}
           </Link>
@@ -411,11 +419,12 @@ function RecordingDetail() {
                 type="button"
                 size="xs"
                 variant="outline"
+                className="touch-44"
                 onClick={startExport}
                 disabled={busy !== null}
                 title={
                   !canExportMp4
-                    ? lang === "vi"
+                    ? vi
                       ? "Yêu cầu gói Pro trở lên"
                       : "Requires Pro plan or higher"
                     : undefined
@@ -440,11 +449,12 @@ function RecordingDetail() {
                 type="button"
                 size="xs"
                 variant="outline"
+                className="touch-44"
                 onClick={() => void startDirectDownload()}
                 disabled={busy !== null}
                 title={
                   !canExportMp4
-                    ? lang === "vi"
+                    ? vi
                       ? "Yêu cầu gói Pro trở lên"
                       : "Requires Pro plan or higher"
                     : undefined
@@ -457,7 +467,7 @@ function RecordingDetail() {
                 ) : (
                   <Download className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
-                <span>Download</span>
+                <span>{vi ? "Tải xuống" : "Download"}</span>
                 {!canExportMp4 ? (
                   <span className="rounded bg-warn/15 px-1 py-0.5 font-mono text-[9px] font-semibold text-warn">
                     PRO
@@ -469,7 +479,7 @@ function RecordingDetail() {
               type="button"
               size="xs"
               variant="outline"
-              className="border-destructive/40 text-destructive hover:bg-destructive/10"
+              className="touch-44 border-destructive/40 text-destructive hover:bg-destructive/10"
               onClick={() => setConfirmOpen(true)}
               disabled={busy !== null}
             >
@@ -484,7 +494,10 @@ function RecordingDetail() {
         </div>
 
         {actionErrorInfo ? (
-          <div className="rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3">
+          <div
+            role="alert"
+            className="rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3"
+          >
             <div className="text-xs font-medium text-destructive">{actionErrorInfo.title}</div>
             <div className="mt-0.5 text-[11px] text-muted-foreground">
               {actionErrorInfo.message}
@@ -505,15 +518,30 @@ function RecordingDetail() {
         ) : null}
 
         {deleting ? (
-          <div className="rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3">
-            <div className="font-mono text-[11px] font-medium text-destructive">deleting</div>
-            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-background">
+          <div
+            role="status"
+            aria-live="polite"
+            className="rounded-md border border-destructive/30 bg-destructive/5 px-4 py-3"
+          >
+            <div className="font-mono text-[11px] font-medium text-destructive">
+              {vi ? "Đang xoá bản ghi…" : "Deleting recording…"}
+            </div>
+            <div
+              role="progressbar"
+              aria-label={vi ? "Tiến trình xoá bản ghi" : "Recording delete progress"}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(deleteProgressPercent(recording))}
+              className="mt-2 h-1.5 overflow-hidden rounded-full bg-background"
+            >
               <div
-                className="h-full bg-destructive"
-                style={{ width: `${deleteProgressPercent(recording)}%` }}
+                className="h-full origin-left bg-destructive transition-transform duration-300"
+                style={{
+                  transform: `scaleX(${Math.min(1, Math.max(0, deleteProgressPercent(recording) / 100))})`,
+                }}
               />
             </div>
-            <div className="mt-1 font-mono text-[11px] text-muted-foreground">
+            <div className="mt-1 font-mono text-[11px] tabular-nums text-muted-foreground">
               {recording.delete_progress_done}/{recording.delete_progress_total}
               {recording.delete_error ? ` · ${recording.delete_error}` : ""}
             </div>
@@ -543,9 +571,9 @@ function RecordingDetail() {
             />
             <div className="space-y-4 border-t border-border p-4 sm:p-5">
               <div className="min-w-0">
-                <h1 className="break-words text-base font-semibold leading-snug sm:text-lg">
+                <h2 className="break-words text-base font-semibold leading-snug sm:text-lg">
                   {displayTitle}
-                </h1>
+                </h2>
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums text-muted-foreground">
                   <span>{fmtAgo(recording.created_at)}</span>
                   <span aria-hidden="true">·</span>

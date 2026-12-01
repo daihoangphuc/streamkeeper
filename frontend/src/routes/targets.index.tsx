@@ -34,8 +34,14 @@ import type { TargetOut } from "@/lib/api-types";
 import { fmtAgo } from "@/lib/format";
 import { useLang, useT } from "@/lib/i18n";
 import { qk, usePlatforms, useTargets } from "@/lib/queries";
-import { targetsRepository } from "@/lib/repositories";
+import { targetsRepository } from "@/lib/repositories/targets";
 import { useCurrentUser } from "@/lib/use-current-user";
+
+type TargetsSearch = {
+  q?: string;
+  status?: string;
+  page?: number;
+};
 
 /**
  * Danh sach target.
@@ -45,6 +51,20 @@ import { useCurrentUser } from "@/lib/use-current-user";
  * gio hien ra. Bay gio hai trang la anh em ngang hang.
  */
 export const Route = createFileRoute("/targets/")({
+  validateSearch: (search: Record<string, unknown>): TargetsSearch => {
+    const out: TargetsSearch = {};
+    if (typeof search.q === "string" && search.q) out.q = search.q;
+    if (
+      typeof search.status === "string" &&
+      ["all", "active", "paused", "live", "offline"].includes(search.status) &&
+      search.status !== "all"
+    ) {
+      out.status = search.status;
+    }
+    const p = Number(search.page);
+    if (Number.isInteger(p) && p > 1) out.page = p;
+    return out;
+  },
   head: () => ({
     meta: [
       { title: "Targets — StreamKeeper" },
@@ -53,7 +73,7 @@ export const Route = createFileRoute("/targets/")({
       { property: "og:description", content: "Watchlist of creators monitored for live streams." },
     ],
   }),
-  component: Targets,
+  component: TargetsPage,
 });
 
 // Mobile/tablet (<lg): mỗi hàng là card xếp dọc; desktop (lg:) Admin giữ đủ 6 cột kỹ thuật,
@@ -66,17 +86,19 @@ const CELL = "col-span-2 flex items-center justify-between gap-3 lg:col-span-1 l
 const LABEL = "data-label lg:hidden";
 const PAGE_SIZES = [5, 10, 15, 20, 50, 100] as const;
 
-function Targets() {
+function TargetsPage() {
   const tr = useT();
   const lang = useLang();
   const vi = lang === "vi";
+  const initialSearch = Route.useSearch();
+  const navigate = Route.useNavigate();
   const queryClient = useQueryClient();
   const { planTier, maxTargets, isAdmin } = useCurrentUser();
   const gridClass = isAdmin ? ADMIN_GRID : USER_GRID;
-  const [query, setQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [query, setQuery] = useState(initialSearch.q ?? "");
+  const [statusFilter, setStatusFilter] = useState<string>(initialSearch.status ?? "all");
   const [pageSize, setPageSize] = useState<number>(10);
-  const [page, setPage] = useState(0);
+  const [page, setPage] = useState(Math.max(0, (initialSearch.page ?? 1) - 1));
   const targetsState = useTargets();
   const platformsState = usePlatforms();
 
@@ -111,17 +133,24 @@ function Targets() {
   const from = safePage * pageSize;
   const paged = filtered.slice(from, from + pageSize);
 
-  // Doi tu khoa, bo loc hoac doi so dong/trang thi ve trang dau, tranh trang trong.
   useEffect(() => {
-    setPage(0);
-  }, [needle, statusFilter, pageSize]);
+    const nextSearch: TargetsSearch = {};
+    if (query.trim()) nextSearch.q = query.trim();
+    if (statusFilter !== "all") nextSearch.status = statusFilter;
+    if (safePage > 0) nextSearch.page = safePage + 1;
+    void navigate({ search: nextSearch, replace: true });
+  }, [navigate, query, statusFilter, safePage]);
 
   const atQuotaLimit = maxTargets > 0 && targets.length >= maxTargets;
   const liveCount = targets.filter((t) => t.is_live).length;
   const subtitle = targetsState.initialLoading
-    ? "Loading targets…"
+    ? vi
+      ? "Đang tải targets…"
+      : "Loading targets…"
     : targetsState.error
-      ? "Could not load targets"
+      ? vi
+        ? "Không tải được danh sách targets"
+        : "Could not load targets"
       : tr("targets.subtitlePage")
           .replace("{total}", String(targets.length))
           .replace("{live}", String(liveCount))
@@ -136,12 +165,16 @@ function Targets() {
         actions={
           <div className="flex items-center gap-2">
             <Button
+              type="button"
               size="sm"
               variant="ghost"
               onClick={refreshTargetsAndQuota}
               disabled={targetsState.loading}
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${targetsState.loading ? "animate-spin" : ""}`} />{" "}
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${targetsState.loading ? "animate-spin" : ""}`}
+                aria-hidden="true"
+              />{" "}
               {tr("common.refresh")}
             </Button>
             <BulkAddTargetDialog
@@ -170,15 +203,28 @@ function Targets() {
               aria-hidden="true"
             />
             <Input
+              type="search"
+              name="q"
+              autoComplete="off"
+              spellCheck={false}
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setPage(0);
+              }}
               placeholder={tr("page.targets.filterPlaceholder")}
               aria-label={tr("page.targets.filterPlaceholder")}
               className="bg-surface pl-9 font-mono"
             />
           </div>
           <div className="flex w-full items-center gap-2 sm:w-auto">
-            <Select value={statusFilter} onValueChange={setStatusFilter}>
+            <Select
+              value={statusFilter}
+              onValueChange={(v) => {
+                setStatusFilter(v);
+                setPage(0);
+              }}
+            >
               <SelectTrigger
                 aria-label={tr("page.targets.statusFilter")}
                 className="h-10 w-full bg-surface sm:h-9 sm:min-w-[150px]"
@@ -196,8 +242,17 @@ function Targets() {
           </div>
           <div className="flex items-center gap-2">
             <span className="data-label">{tr("page.targets.page")}</span>
-            <Select value={String(pageSize)} onValueChange={(v) => setPageSize(Number(v))}>
-              <SelectTrigger className="h-9 w-[88px] bg-surface">
+            <Select
+              value={String(pageSize)}
+              onValueChange={(v) => {
+                setPageSize(Number(v));
+                setPage(0);
+              }}
+            >
+              <SelectTrigger
+                aria-label={tr("page.targets.page")}
+                className="h-9 w-[88px] bg-surface"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -277,7 +332,7 @@ function Targets() {
         {/* Phan trang client-side: dong bo cach hien thi voi trang /recordings. */}
         {!targetsState.initialLoading && !targetsState.error && filtered.length > 0 ? (
           <div className="flex items-center justify-between">
-            <span className="font-mono text-[11px] text-muted-foreground">
+            <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
               {tr("page.targets.pageLabel")
                 .replace("{from}", String(from + 1))
                 .replace("{to}", String(from + paged.length))
@@ -285,23 +340,25 @@ function Targets() {
             </span>
             <div className="flex items-center gap-2">
               <Button
+                type="button"
                 size="sm"
                 variant="outline"
                 disabled={safePage === 0}
                 onClick={() => setPage(safePage - 1)}
               >
-                <ChevronLeft className="h-3.5 w-3.5" /> {tr("common.previous")}
+                <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" /> {tr("common.previous")}
               </Button>
-              <span className="font-mono text-[11px] text-muted-foreground">
+              <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
                 {safePage + 1}/{pageCount}
               </span>
               <Button
+                type="button"
                 size="sm"
                 variant="outline"
                 disabled={safePage >= pageCount - 1}
                 onClick={() => setPage(safePage + 1)}
               >
-                {tr("common.next")} <ChevronRight className="h-3.5 w-3.5" />
+                {tr("common.next")} <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
             </div>
           </div>
@@ -370,7 +427,10 @@ function TargetRow({
   }
 
   return (
-    <div className="px-5 py-3 transition hover:bg-surface-2/40">
+    <div
+      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 64px" }}
+      className="px-5 py-3 transition-colors hover:bg-surface-2/40"
+    >
       <div className={gridClass}>
         <ConfirmDialog
           open={confirmOpen}
@@ -396,7 +456,7 @@ function TargetRow({
             <Link
               to="/targets/$id"
               params={{ id: target.id }}
-              className="truncate text-sm font-medium hover:text-primary"
+              className="block truncate text-sm font-medium hover:text-primary"
             >
               {target.display_name ? (
                 <>
@@ -414,7 +474,7 @@ function TargetRow({
               <LiveBadge live={live} />
             </div>
             {error ? (
-              <div className="mt-1 text-[11px] text-destructive">
+              <div role="alert" className="mt-1 text-[11px] text-destructive">
                 {describeApiError(error).message}
               </div>
             ) : null}
@@ -433,7 +493,7 @@ function TargetRow({
             </div>
             <div className={CELL}>
               <span className={LABEL}>interval</span>
-              <span className="font-mono text-xs text-muted-foreground">
+              <span className="font-mono text-xs tabular-nums text-muted-foreground">
                 {target.check_interval_seconds}s
               </span>
             </div>
@@ -466,9 +526,33 @@ function TargetRow({
             size="iconSm"
             onClick={toggleEnabled}
             disabled={busy !== null}
-            aria-label={paused ? "Resume target" : isError ? "Retry target" : "Pause target"}
-            title={paused ? "Tiếp tục theo dõi" : isError ? "Thử lại target (xoá lỗi)" : "Tạm dừng"}
-            className="text-muted-foreground"
+            aria-label={
+              paused
+                ? vi
+                  ? `Tiếp tục theo dõi @${target.username}`
+                  : `Resume @${target.username}`
+                : isError
+                  ? vi
+                    ? `Thử lại @${target.username}`
+                    : `Retry @${target.username}`
+                  : vi
+                    ? `Tạm dừng @${target.username}`
+                    : `Pause @${target.username}`
+            }
+            title={
+              paused
+                ? vi
+                  ? "Tiếp tục theo dõi"
+                  : "Resume"
+                : isError
+                  ? vi
+                    ? "Thử lại target (xoá lỗi)"
+                    : "Retry target"
+                  : vi
+                    ? "Tạm dừng"
+                    : "Pause"
+            }
+            className="touch-expand text-muted-foreground"
           >
             {busy === "toggle" ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -486,8 +570,8 @@ function TargetRow({
             size="iconSm"
             onClick={() => setConfirmOpen(true)}
             disabled={busy !== null}
-            aria-label="Delete target"
-            className="text-muted-foreground hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
+            aria-label={vi ? `Xoá @${target.username}` : `Delete @${target.username}`}
+            className="touch-expand text-muted-foreground hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
           >
             {busy === "delete" ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -511,18 +595,18 @@ function TargetRowsSkeleton({ isAdmin, gridClass }: { isAdmin: boolean; gridClas
       {Array.from({ length: 6 }).map((_, i) => (
         <div key={i} className={`${gridClass} px-5 py-3`}>
           <div className="flex items-center gap-3">
-            <div className="h-9 w-9 shrink-0 animate-pulse rounded-full bg-surface-2" />
-            <div className="h-4 w-40 animate-pulse rounded bg-surface-2" />
+            <div className="sk-shimmer h-9 w-9 shrink-0 rounded-full bg-surface-2" />
+            <div className="sk-shimmer h-4 w-40 rounded bg-surface-2" />
           </div>
-          <div className="h-4 w-16 animate-pulse rounded bg-surface-2" />
+          <div className="sk-shimmer h-4 w-16 rounded bg-surface-2" />
           {isAdmin ? (
             <>
-              <div className="h-4 w-14 animate-pulse rounded bg-surface-2" />
-              <div className="h-4 w-12 animate-pulse rounded bg-surface-2" />
+              <div className="sk-shimmer h-4 w-14 rounded bg-surface-2" />
+              <div className="sk-shimmer h-4 w-12 rounded bg-surface-2" />
             </>
           ) : null}
-          <div className="h-4 w-20 animate-pulse rounded bg-surface-2" />
-          <div className="ml-auto h-7 w-16 animate-pulse rounded bg-surface-2" />
+          <div className="sk-shimmer h-4 w-20 rounded bg-surface-2" />
+          <div className="sk-shimmer ml-auto h-7 w-16 rounded bg-surface-2" />
         </div>
       ))}
     </div>

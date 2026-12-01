@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 
 import type { HoverPreview, PlayerLabels } from "@/components/player/player-types";
 import { formatPlayerTime, storyCueForTime, type StoryData } from "@/components/video-storyboard";
@@ -86,8 +86,6 @@ export function PlayerTimeline({
   isScrubbing,
   setIsScrubbing,
   setScrubPct,
-  hoverPreview,
-  setHoverPreview,
   story,
   posterUrl,
   seekBy,
@@ -110,17 +108,38 @@ export function PlayerTimeline({
   isScrubbing: boolean;
   setIsScrubbing: (v: boolean) => void;
   setScrubPct: (v: number | null) => void;
-  hoverPreview: HoverPreview | null;
-  setHoverPreview: (v: HoverPreview | null) => void;
   story: StoryData | null;
   posterUrl: string | null;
   seekBy: (deltaSec: number) => void;
   revealControls: () => void;
   labels: PlayerLabels;
 }) {
+  const [hoverPreview, setHoverPreview] = useState<HoverPreview | null>(null);
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const rectRef = useRef<DOMRect | null>(null);
+
+  useEffect(() => {
+    const invalidateRect = () => {
+      rectRef.current = null;
+    };
+    window.addEventListener("resize", invalidateRect, { passive: true });
+    return () => window.removeEventListener("resize", invalidateRect);
+  }, []);
+
+  const getTrackRatio = (clientX: number, el: HTMLDivElement): number => {
+    let rect = rectRef.current;
+    if (!rect || rect.width <= 0) {
+      rect = el.getBoundingClientRect();
+      rectRef.current = rect;
+    }
+    if (rect.width <= 0) return 0;
+    return Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+  };
+
   return (
     <div
-      className="group/scrub relative flex h-5 w-full touch-none cursor-pointer items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+      ref={trackRef}
+      className="group/scrub relative flex h-6 w-full touch-none cursor-pointer items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:h-5"
       role="slider"
       tabIndex={0}
       aria-label={labels.timelineAria}
@@ -153,15 +172,11 @@ export function PlayerTimeline({
           revealControls();
         }
       }}
-      onMouseMove={(e) => {
-        const rect = e.currentTarget.getBoundingClientRect();
-        const xPct = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-        const dur = videoRef.current?.duration;
-        if (dur && Number.isFinite(dur) && dur > 0) {
-          setHoverPreview({ time: xPct * dur, xPct: xPct * 100 });
-        }
+      onPointerEnter={(e) => {
+        rectRef.current = e.currentTarget.getBoundingClientRect();
       }}
-      onMouseLeave={() => {
+      onPointerLeave={() => {
+        rectRef.current = null;
         cancelHoverSeekHintRef.current();
         if (!isScrubbing) setHoverPreview(null);
       }}
@@ -169,8 +184,8 @@ export function PlayerTimeline({
         const video = videoRef.current;
         if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);
-        const rect = e.currentTarget.getBoundingClientRect();
-        const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+        rectRef.current = e.currentTarget.getBoundingClientRect();
+        const ratio = getTrackRatio(e.clientX, e.currentTarget);
         const target = ratio * video.duration;
         cancelHoverSeekHintRef.current();
         pendingSeekRef.current = target;
@@ -187,8 +202,7 @@ export function PlayerTimeline({
       onPointerMove={(e) => {
         const video = videoRef.current;
         if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return;
-        const rect = e.currentTarget.getBoundingClientRect();
-        const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+        const ratio = getTrackRatio(e.clientX, e.currentTarget);
         const target = ratio * video.duration;
         setHoverPreview({ time: target, xPct: ratio * 100 });
         if (!isScrubbing && e.buttons === 0) {
@@ -210,10 +224,9 @@ export function PlayerTimeline({
       }}
       onPointerUp={(e) => {
         const video = videoRef.current;
-        const rect = e.currentTarget.getBoundingClientRect();
+        const ratio = getTrackRatio(e.clientX, e.currentTarget);
         isScrubbingRef.current = false;
         if (video && Number.isFinite(video.duration) && video.duration > 0) {
-          const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
           const target = pendingSeekRef.current ?? ratio * video.duration;
           seekToSecondsRef.current(target);
         }
@@ -226,6 +239,7 @@ export function PlayerTimeline({
         revealControls();
       }}
       onPointerCancel={(e) => {
+        rectRef.current = null;
         cancelHoverSeekHintRef.current();
         isScrubbingRef.current = false;
         pendingSeekRef.current = null;

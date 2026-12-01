@@ -5,7 +5,7 @@ import { toast } from "sonner";
 
 import { InlineApiError } from "@/components/load-error";
 import { API_LIMITS, type PlatformOut, type QualityPref } from "@/lib/api-types";
-import { targetsRepository } from "@/lib/repositories";
+import { targetsRepository } from "@/lib/repositories/targets";
 import { useLang, useT } from "@/lib/i18n";
 import { useCurrentUser } from "@/lib/use-current-user";
 import { Button } from "@/components/ui/button";
@@ -54,7 +54,7 @@ export function AddTargetDialog({
   const atQuotaLimit = maxTargets > 0 && targetsCount >= maxTargets;
 
   async function submit() {
-    if (submitting || atQuotaLimit) return;
+    if (submitting || atQuotaLimit || !username.trim()) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -83,49 +83,71 @@ export function AddTargetDialog({
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button size="sm">
-          <Plus className="h-3.5 w-3.5" /> Add target
+        <Button type="button" size="sm">
+          <Plus className="h-3.5 w-3.5" aria-hidden="true" /> {vi ? "Thêm target" : "Add target"}
         </Button>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Add target</DialogTitle>
+          <DialogTitle>{vi ? "Thêm target mới" : "Add target"}</DialogTitle>
           <DialogDescription>
-            Nhập trực tiếp username của streamer để thêm ngay vào danh sách theo dõi.
+            {vi
+              ? "Nhập trực tiếp username của streamer để thêm ngay vào danh sách theo dõi."
+              : "Enter the streamer's handle directly to start monitoring."}
           </DialogDescription>
         </DialogHeader>
-        <div className="rounded-md border border-primary/20 bg-primary/5 p-2.5 text-[11px] text-muted-foreground flex items-center justify-between gap-2">
-          <span>Chưa biết username chính xác? Bạn có thể tìm kiếm theo từ khóa.</span>
+        <div className="flex items-center justify-between gap-2 rounded-md border border-primary/20 bg-primary/5 p-2.5 text-[11px] text-muted-foreground">
+          <span>
+            {vi
+              ? "Chưa biết username chính xác? Bạn có thể tìm kiếm theo từ khóa."
+              : "Unsure of the exact handle? Search by keyword instead."}
+          </span>
           <Link
             to="/discovery"
-            className="text-primary hover:underline font-medium shrink-0 flex items-center gap-1"
+            className="flex shrink-0 items-center gap-1 font-medium text-primary hover:underline"
             onClick={() => setOpen(false)}
           >
-            <span>Sang Discovery</span>
-            <Compass className="h-3 w-3" />
+            <span>{vi ? "Sang Khám phá" : "Open Discovery"}</span>
+            <Compass className="h-3 w-3" aria-hidden="true" />
           </Link>
         </div>
         {atQuotaLimit ? (
           <div className="flex items-center justify-between gap-2 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-warn">
             <span>
-              Đã đạt giới hạn {targetsCount}/{maxTargets} targets của gói{" "}
-              <span className="font-mono font-semibold uppercase">{planTier}</span>. Hãy xoá bớt
-              target hoặc nâng cấp gói để thêm mới.
+              {vi ? (
+                <>
+                  Đã đạt giới hạn {targetsCount}/{maxTargets} targets của gói{" "}
+                  <span className="font-mono font-semibold uppercase">{planTier}</span>. Hãy xoá bớt
+                  target hoặc nâng cấp gói để thêm mới.
+                </>
+              ) : (
+                <>
+                  Reached limit of {targetsCount}/{maxTargets} targets on the{" "}
+                  <span className="font-mono font-semibold uppercase">{planTier}</span> plan. Remove
+                  a target or upgrade to add more.
+                </>
+              )}
             </span>
             <Link
               to="/pricing"
               onClick={() => setOpen(false)}
               className="shrink-0 font-semibold underline underline-offset-2 hover:opacity-80"
             >
-              Xem bảng giá
+              {vi ? "Xem bảng giá" : "View pricing"}
             </Link>
           </div>
         ) : null}
-        <div className="space-y-3">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+          className="space-y-3"
+        >
           <div className="space-y-1.5">
-            <Label>Platform</Label>
+            <Label htmlFor="add-target-platform">{vi ? "Nền tảng" : "Platform"}</Label>
             <Select value={platform} onValueChange={setPlatform}>
-              <SelectTrigger>
+              <SelectTrigger id="add-target-platform">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -144,14 +166,11 @@ export function AddTargetDialog({
             <Label htmlFor="add-target-username">Username</Label>
             <Input
               id="add-target-username"
-              autoFocus
+              name="username"
               autoComplete="off"
               spellCheck={false}
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && username.trim() && !submitting) void submit();
-              }}
               placeholder="luna.streams"
               className="font-mono"
             />
@@ -164,9 +183,9 @@ export function AddTargetDialog({
           {isAdmin ? (
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label>Quality</Label>
+                <Label htmlFor="add-target-quality">Quality</Label>
                 <Select value={quality} onValueChange={(v) => setQuality(v as QualityPref)}>
-                  <SelectTrigger>
+                  <SelectTrigger id="add-target-quality">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -178,22 +197,22 @@ export function AddTargetDialog({
                 </Select>
               </div>
               <div className="space-y-1.5">
-                <Label>Check interval</Label>
+                <Label htmlFor="add-target-interval">Check interval</Label>
                 <Select value={interval} onValueChange={setIntervalValue}>
-                  <SelectTrigger>
+                  <SelectTrigger id="add-target-interval">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value={String(API_LIMITS.checkIntervalSeconds.min)}>
-                      {API_LIMITS.checkIntervalSeconds.min}s (tối thiểu)
+                      {API_LIMITS.checkIntervalSeconds.min}s ({vi ? "tối thiểu" : "min"})
                     </SelectItem>
                     <SelectItem value="10">10s</SelectItem>
                     <SelectItem value="30">30s</SelectItem>
                     <SelectItem value="60">60s</SelectItem>
-                    <SelectItem value="300">5 phút</SelectItem>
-                    <SelectItem value="900">15 phút</SelectItem>
+                    <SelectItem value="300">{vi ? "5 phút" : "5m"}</SelectItem>
+                    <SelectItem value="900">{vi ? "15 phút" : "15m"}</SelectItem>
                     <SelectItem value={String(API_LIMITS.checkIntervalSeconds.max)}>
-                      1 giờ (tối đa)
+                      {vi ? "1 giờ (tối đa)" : "1h (max)"}
                     </SelectItem>
                   </SelectContent>
                 </Select>
@@ -201,15 +220,23 @@ export function AddTargetDialog({
             </div>
           ) : null}
           <InlineApiError error={error} />
-        </div>
-        <DialogFooter>
-          <Button variant="ghost" onClick={() => setOpen(false)} disabled={submitting}>
-            Cancel
-          </Button>
-          <Button onClick={submit} disabled={submitting || !username.trim() || atQuotaLimit}>
-            {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null} Add target
-          </Button>
-        </DialogFooter>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setOpen(false)}
+              disabled={submitting}
+            >
+              {vi ? "Huỷ" : "Cancel"}
+            </Button>
+            <Button type="submit" disabled={submitting || !username.trim() || atQuotaLimit}>
+              {submitting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : null}{" "}
+              {vi ? "Thêm target" : "Add target"}
+            </Button>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   );
@@ -289,8 +316,8 @@ export function BulkAddTargetDialog({
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button size="sm" variant="outline">
-          <ListPlus className="h-3.5 w-3.5" /> {tr("targets.bulkButton")}
+        <Button type="button" size="sm" variant="outline">
+          <ListPlus className="h-3.5 w-3.5" aria-hidden="true" /> {tr("targets.bulkButton")}
         </Button>
       </DialogTrigger>
       <DialogContent className="max-w-lg">
@@ -298,11 +325,17 @@ export function BulkAddTargetDialog({
           <DialogTitle>{tr("targets.bulkTitle")}</DialogTitle>
           <DialogDescription>{tr("targets.bulkDescription")}</DialogDescription>
         </DialogHeader>
-        <div className="space-y-3">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+          className="space-y-3"
+        >
           <div className="space-y-1.5">
-            <Label>Platform</Label>
+            <Label htmlFor="bulk-target-platform">Platform</Label>
             <Select value={platform} onValueChange={setPlatform}>
-              <SelectTrigger>
+              <SelectTrigger id="bulk-target-platform">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -321,15 +354,15 @@ export function BulkAddTargetDialog({
             <Label htmlFor="bulk-target-usernames">Handles / URLs</Label>
             <textarea
               id="bulk-target-usernames"
+              name="handles"
               rows={6}
-              autoFocus
               spellCheck={false}
               value={rawText}
               onChange={(e) => setRawText(e.target.value)}
               placeholder={tr("targets.bulkPlaceholder")}
-              className="w-full rounded-md border border-border bg-surface px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              className="w-full rounded-md border border-border bg-surface px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
-            <p className="font-mono text-[11px] text-muted-foreground">
+            <p className="font-mono text-[11px] tabular-nums text-muted-foreground">
               {tr("targets.bulkCount").replace("{n}", String(parsedHandles.length))}
               {remainingSlots !== null
                 ? ` · Còn ${remainingSlots}/${maxTargets} slot (gói ${planTier.toUpperCase()})`
@@ -345,9 +378,9 @@ export function BulkAddTargetDialog({
           {isAdmin ? (
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label>Quality</Label>
+                <Label htmlFor="bulk-target-quality">Quality</Label>
                 <Select value={quality} onValueChange={(v) => setQuality(v as QualityPref)}>
-                  <SelectTrigger>
+                  <SelectTrigger id="bulk-target-quality">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -359,9 +392,9 @@ export function BulkAddTargetDialog({
                 </Select>
               </div>
               <div className="space-y-1.5">
-                <Label>Check interval</Label>
+                <Label htmlFor="bulk-target-interval">Check interval</Label>
                 <Select value={interval} onValueChange={setIntervalValue}>
-                  <SelectTrigger>
+                  <SelectTrigger id="bulk-target-interval">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -375,19 +408,26 @@ export function BulkAddTargetDialog({
             </div>
           ) : null}
           <InlineApiError error={error} />
-        </div>
-        <DialogFooter>
-          <Button variant="ghost" onClick={() => setOpen(false)} disabled={submitting}>
-            {tr("common.cancel")}
-          </Button>
-          <Button
-            onClick={submit}
-            disabled={submitting || parsedHandles.length === 0 || atQuotaLimit}
-          >
-            {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-            {tr("targets.bulkSubmit").replace("{n}", String(parsedHandles.length))}
-          </Button>
-        </DialogFooter>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setOpen(false)}
+              disabled={submitting}
+            >
+              {tr("common.cancel")}
+            </Button>
+            <Button
+              type="submit"
+              disabled={submitting || parsedHandles.length === 0 || atQuotaLimit}
+            >
+              {submitting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : null}
+              {tr("targets.bulkSubmit").replace("{n}", String(parsedHandles.length))}
+            </Button>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   );

@@ -21,7 +21,9 @@ import {
   purgeGlobalQueryCache,
   setGlobalQueryClient,
 } from "@/lib/query-client";
-import { platformsRepository, targetsRepository, webhooksRepository } from "@/lib/repositories";
+import { platformsRepository } from "@/lib/repositories/platforms";
+import { targetsRepository } from "@/lib/repositories/targets";
+import { webhooksRepository } from "@/lib/repositories/webhooks";
 
 export { getGlobalQueryClient, invalidateLiveQueries, purgeGlobalQueryCache, setGlobalQueryClient };
 

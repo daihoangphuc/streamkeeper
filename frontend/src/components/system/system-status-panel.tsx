@@ -60,12 +60,15 @@ function StatCard({
   return (
     <div className="panel p-4">
       <div className="flex items-center gap-2">
-        <span className={cn("grid h-7 w-7 place-items-center rounded-md bg-surface-2", toneClass)}>
+        <span
+          aria-hidden="true"
+          className={cn("grid h-7 w-7 place-items-center rounded-md bg-surface-2", toneClass)}
+        >
           {icon}
         </span>
         <span className="data-label">{label}</span>
       </div>
-      <div className="mt-3 text-2xl font-semibold tabular-nums">{value}</div>
+      <div className="mt-3 truncate text-xl font-semibold tabular-nums sm:text-2xl">{value}</div>
       {hint ? <div className="mt-1 truncate text-xs text-muted-foreground">{hint}</div> : null}
     </div>
   );
@@ -76,6 +79,7 @@ export function SystemStatusPanel() {
     queryKey: qk.systemStatus(),
     queryFn: ({ signal }) => fetchSystemStatus(signal),
     refetchInterval: 10_000,
+    refetchIntervalInBackground: false,
     staleTime: 5_000,
     retry: 1,
   });
@@ -103,10 +107,16 @@ export function SystemStatusPanel() {
             <div className="data-label" title="Server cache 5s · FE tự refresh mỗi 10s">
               Realtime · cache 5s · poll 10s
             </div>
-            <div className="text-sm font-semibold">Trạng thái Server / System status</div>
+            <h2 className="text-sm font-semibold">Trạng thái Server / System status</h2>
           </div>
         </div>
-        <Button variant="ghost" size="sm" onClick={() => void refetch()} disabled={isFetching}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => void refetch()}
+          disabled={isFetching}
+        >
           <RefreshCw className={cn("h-4 w-4", isFetching && "animate-spin")} aria-hidden="true" />
           <span className="sr-only">Refresh</span>
         </Button>
@@ -114,7 +124,10 @@ export function SystemStatusPanel() {
 
       <div className="p-4 sm:p-5">
         {error ? (
-          <div className="mb-4 flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          <div
+            role="alert"
+            className="mb-4 flex items-center gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          >
             <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
             {errorText(error)}
           </div>
@@ -176,7 +189,9 @@ export function SystemStatusPanel() {
                   </span>
                 </div>
                 {data.database.error ? (
-                  <p className="mt-1 text-xs text-destructive">{data.database.error}</p>
+                  <p role="alert" className="mt-1 text-xs text-destructive">
+                    {data.database.error}
+                  </p>
                 ) : null}
               </div>
               <div className="rounded-md border border-border bg-surface-2/40 p-3">
@@ -210,28 +225,38 @@ export function SystemStatusPanel() {
 
             {data.disks.length > 0 ? (
               <div className="mt-4 space-y-2">
-                {data.disks.map((d) => (
-                  <div
-                    key={d.path}
-                    className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:flex-nowrap"
-                  >
-                    <span
-                      className="min-w-0 flex-1 truncate font-mono text-muted-foreground sm:w-40 sm:flex-none"
-                      title={d.path}
+                {data.disks.map((d) => {
+                  const ratio = Math.min(1, Math.max(0, d.percent / 100));
+                  return (
+                    <div
+                      key={d.path}
+                      className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:flex-nowrap"
                     >
-                      {d.path}
-                    </span>
-                    <div className="order-last h-1.5 w-full overflow-hidden rounded-full bg-surface-2 sm:order-none sm:flex-1">
+                      <span
+                        className="min-w-0 flex-1 truncate font-mono text-muted-foreground sm:w-40 sm:flex-none"
+                        title={d.path}
+                      >
+                        {d.path}
+                      </span>
                       <div
-                        className="h-full rounded-full bg-primary"
-                        style={{ width: `${d.percent}%` }}
-                      />
+                        role="progressbar"
+                        aria-label={d.path}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={Math.round(d.percent)}
+                        className="order-last h-1.5 w-full overflow-hidden rounded-full bg-surface-2 sm:order-none sm:flex-1"
+                      >
+                        <div
+                          className="h-full origin-left rounded-full bg-primary transition-transform duration-300"
+                          style={{ transform: `scaleX(${ratio})` }}
+                        />
+                      </div>
+                      <span className="shrink-0 text-right tabular-nums sm:w-28">
+                        {formatMb(d.used_mb)} / {formatMb(d.total_mb)}
+                      </span>
                     </div>
-                    <span className="shrink-0 text-right tabular-nums sm:w-28">
-                      {formatMb(d.used_mb)} / {formatMb(d.total_mb)}
-                    </span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             ) : null}
           </>

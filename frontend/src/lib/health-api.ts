@@ -40,23 +40,25 @@ function toProbeResult(name: ProbeName, res: ApiResponse<unknown>): ProbeResult 
   };
 }
 
-/** GET /healthz — liveness. Public route, but we still send the key (doc §2). */
+/** GET /healthz — liveness (public route). */
 export async function fetchHealthz(signal?: AbortSignal): Promise<ProbeResult> {
   const res = await apiRequest<unknown>("/healthz", {
     parse: "auto",
     timeoutMs: 8000,
     signal,
+    skipAuth: true,
     suppressUnauthorizedRedirect: true,
   });
   return toProbeResult("healthz", res);
 }
 
-/** GET /readyz — readiness (dependencies reachable). */
+/** GET /readyz — readiness (dependencies reachable, public route). */
 export async function fetchReadyz(signal?: AbortSignal): Promise<ProbeResult> {
   const res = await apiRequest<unknown>("/readyz", {
     parse: "auto",
     timeoutMs: 8000,
     signal,
+    skipAuth: true,
     suppressUnauthorizedRedirect: true,
   });
   return toProbeResult("readyz", res);

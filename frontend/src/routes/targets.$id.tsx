@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowLeft, Loader2, Pause, Play, Square, Trash2 } from "lucide-react";
 import { Topbar } from "@/components/app-shell";
 import { LiveBadge, PlatformDot, StatusPill } from "@/components/badges";
@@ -11,8 +11,9 @@ import { fmtAgo, fmtBytes, fmtDuration, fmtTime } from "@/lib/format";
 import { describeApiError } from "@/lib/api-client";
 import type { SessionOut } from "@/lib/api-types";
 import { useQuery } from "@tanstack/react-query";
-import { recordingsRepository, targetsRepository } from "@/lib/repositories";
 import { qk, useRepoQuery } from "@/lib/queries";
+import { recordingsRepository } from "@/lib/repositories/recordings";
+import { targetsRepository } from "@/lib/repositories/targets";
 import { useIsLive, useUploadProgress } from "@/hooks/use-live-events";
 import { TargetAvatar } from "@/components/target-avatar";
 import { UploadProgressBar } from "@/components/upload-progress";
@@ -25,10 +26,26 @@ export const Route = createFileRoute("/targets/$id")({
   head: () => ({
     meta: [{ title: "Target — StreamKeeper" }, { name: "robots", content: "noindex" }],
   }),
-  component: TargetDetail,
+  component: TargetDetailPage,
 });
 
-function TargetDetail() {
+function LiveElapsed({ startedAt }: { startedAt: string | null | undefined }) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!startedAt) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible") setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [startedAt]);
+
+  if (!startedAt) return <>—</>;
+  const secs = Math.max(0, (nowMs - new Date(startedAt).getTime()) / 1000);
+  return <>{fmtDuration(secs)}</>;
+}
+
+function TargetDetailPage() {
   const tr = useT();
   const lang = useLang();
   const vi = lang === "vi";
@@ -75,6 +92,7 @@ function TargetDetail() {
   const upload = useUploadProgress(id);
   const [busy, setBusy] = useState<"toggle" | "stop" | "delete" | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [confirmStopOpen, setConfirmStopOpen] = useState(false);
   const [actionError, setActionError] = useState<unknown>(null);
 
   async function run(kind: "toggle" | "stop" | "delete") {
@@ -87,6 +105,7 @@ function TargetDetail() {
         targetState.refetch();
       } else if (kind === "stop") {
         await targetsRepository.stop(target.id);
+        setConfirmStopOpen(false);
         sessionsState.refetch();
       } else {
         const result = await targetsRepository.remove(target.id);
@@ -117,8 +136,14 @@ function TargetDetail() {
       <>
         <Topbar title={tr("page.target.title")} subtitle={tr("page.target.loading")} />
         <div className="page-container">
-          <div className="panel h-32 animate-pulse bg-surface-2/40" />
-          <div className="panel h-64 animate-pulse bg-surface-2/40" />
+          <Link
+            to="/targets"
+            className="touch-44 inline-flex min-h-[44px] items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground sm:min-h-7"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> {tr("page.target.all")}
+          </Link>
+          <div className="panel sk-shimmer h-32 bg-surface-2/40" />
+          <div className="panel sk-shimmer h-64 bg-surface-2/40" />
         </div>
       </>
     );
@@ -129,6 +154,12 @@ function TargetDetail() {
       <>
         <Topbar title={tr("page.target.title")} subtitle={tr("target.infoSubtitle")} />
         <div className="page-container">
+          <Link
+            to="/targets"
+            className="touch-44 inline-flex min-h-[44px] items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground sm:min-h-7"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> {tr("page.target.all")}
+          </Link>
           <div className="panel">
             <LoadError error={targetState.error} onRetry={targetState.refetch} />
           </div>
@@ -149,6 +180,20 @@ function TargetDetail() {
         loading={busy === "delete"}
         onConfirm={() => void run("delete")}
       />
+      <ConfirmDialog
+        open={confirmStopOpen}
+        onOpenChange={setConfirmStopOpen}
+        title={vi ? `Dừng phiên ghi @${target.username}?` : `Stop recording @${target.username}?`}
+        description={
+          vi
+            ? "Phiên ghi hình hiện tại sẽ kết thúc và tải đoạn video đã ghi lên lưu trữ."
+            : "The current recording session will stop and upload captured footage."
+        }
+        confirmLabel={tr("common.stop")}
+        destructive
+        loading={busy === "stop"}
+        onConfirm={() => void run("stop")}
+      />
       <Topbar
         title={isAdmin ? `@${target.username}` : target.display_name || `@${target.username}`}
         subtitle={
@@ -159,6 +204,7 @@ function TargetDetail() {
           // giữ topbar gọn, tránh phải xuống dòng nhiều lần.
           <div className="flex items-center gap-1.5 sm:gap-2">
             <Button
+              type="button"
               size="sm"
               variant="ghost"
               onClick={() => run("toggle")}
@@ -168,11 +214,11 @@ function TargetDetail() {
               className="touch-44"
             >
               {busy === "toggle" ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
               ) : target.status === "paused" ? (
-                <Play className="h-3.5 w-3.5" />
+                <Play className="h-3.5 w-3.5" aria-hidden="true" />
               ) : (
-                <Pause className="h-3.5 w-3.5" />
+                <Pause className="h-3.5 w-3.5" aria-hidden="true" />
               )}
               <span className="hidden sm:inline">
                 {target.status === "paused" ? tr("common.resume") : tr("common.pause")}
@@ -180,23 +226,25 @@ function TargetDetail() {
             </Button>
             {isAdmin ? (
               <Button
+                type="button"
                 size="sm"
                 variant="outline"
-                onClick={() => run("stop")}
+                onClick={() => setConfirmStopOpen(true)}
                 disabled={busy !== null || !liveSession}
                 aria-label={tr("common.stop")}
                 title={tr("common.stop")}
                 className="touch-44"
               >
                 {busy === "stop" ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                 ) : (
-                  <Square className="h-3.5 w-3.5" />
+                  <Square className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
                 <span className="hidden sm:inline">{tr("common.stop")}</span>
               </Button>
             ) : null}
             <Button
+              type="button"
               size="sm"
               variant="ghost"
               onClick={() => setConfirmOpen(true)}
@@ -206,9 +254,9 @@ function TargetDetail() {
               className="touch-44"
             >
               {busy === "delete" ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
               ) : (
-                <Trash2 className="h-3.5 w-3.5" />
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
               )}
               <span className="hidden sm:inline">{tr("common.delete")}</span>
             </Button>
@@ -219,9 +267,9 @@ function TargetDetail() {
       <div className="page-container">
         <Link
           to="/targets"
-          className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+          className="touch-44 inline-flex min-h-[44px] items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground sm:min-h-7"
         >
-          <ArrowLeft className="h-3.5 w-3.5" /> {tr("page.target.all")}
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> {tr("page.target.all")}
         </Link>
 
         {actionError ? <InlineError error={actionError} /> : null}
@@ -319,20 +367,13 @@ function TargetDetail() {
             <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <Stat label="status" value={liveSession.status} />
               <Stat label="quality" value={liveSession.quality ?? "—"} />
-              <Stat
-                label="elapsed"
-                value={
-                  liveSession.started_at
-                    ? fmtDuration((Date.now() - new Date(liveSession.started_at).getTime()) / 1000)
-                    : "—"
-                }
-              />
+              <Stat label="elapsed" value={<LiveElapsed startedAt={liveSession.started_at} />} />
               <Stat
                 label="heartbeat_at"
                 value={liveSession.heartbeat_at ? fmtTime(liveSession.heartbeat_at) : "—"}
               />
             </div>
-            <p className="mt-3 font-mono text-[11px] text-muted-foreground">
+            <p className="mt-3 font-mono text-[11px] tabular-nums text-muted-foreground">
               worker {liveSession.worker_id ?? "—"} · room {liveSession.room_external_id ?? "—"}
             </p>
           </section>
@@ -359,12 +400,12 @@ function TargetDetail() {
                       <StatusPill status={s.status} />
                       <div className="min-w-0 flex-1">
                         <div className="truncate font-mono text-xs">{s.title || s.id}</div>
-                        <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                        <div className="mt-0.5 font-mono text-[11px] tabular-nums text-muted-foreground">
                           {s.started_at ? fmtAgo(s.started_at) : tr("target.notStarted")}
                           {s.ended_at ? ` → ${fmtTime(s.ended_at)}` : ""} · {s.quality ?? "—"}
                         </div>
                         {s.error_message ? (
-                          <div className="mt-1 font-mono text-[11px] text-destructive">
+                          <div role="alert" className="mt-1 font-mono text-[11px] text-destructive">
                             {s.error_message}
                           </div>
                         ) : null}
@@ -394,7 +435,7 @@ function TargetDetail() {
                       key={r.id}
                       to="/recordings/$id"
                       params={{ id: r.id }}
-                      className="flex items-center gap-3 px-5 py-3 transition hover:bg-surface-2/40"
+                      className="flex items-center gap-3 px-5 py-3 transition-colors hover:bg-surface-2/40"
                     >
                       <div className="h-10 w-16 shrink-0 overflow-hidden rounded bg-black">
                         <RecordingThumb
@@ -413,7 +454,7 @@ function TargetDetail() {
                             includeCreator: false,
                           })}
                         </div>
-                        <div className="font-mono text-[11px] text-muted-foreground">
+                        <div className="font-mono text-[11px] tabular-nums text-muted-foreground">
                           {fmtDuration(r.duration_seconds)} · {fmtBytes(r.file_size_bytes)} ·{" "}
                           {r.format}
                         </div>
@@ -469,10 +510,10 @@ function TargetDetail() {
                     key={r.id}
                     to="/recordings/$id"
                     params={{ id: r.id }}
-                    className="panel group overflow-hidden transition hover:border-primary/40"
+                    className="panel group overflow-hidden transition-colors hover:border-primary/40"
                   >
                     <div className="relative aspect-video overflow-hidden bg-black">
-                      <div className="h-full w-full transition duration-500 group-hover:scale-105">
+                      <div className="h-full w-full transition-transform duration-500 group-hover:scale-105">
                         <RecordingThumb
                           recordingId={r.id}
                           thumbnailKey={r.thumbnail_key}
@@ -493,7 +534,7 @@ function TargetDetail() {
                           includeCreator: false,
                         })}
                       </div>
-                      <div className="text-xs text-muted-foreground">
+                      <div className="text-xs tabular-nums text-muted-foreground">
                         {fmtAgo(r.created_at)} · {fmtBytes(r.file_size_bytes)}
                         {r.resolution ? ` · ${r.resolution}` : ""}
                       </div>
@@ -509,11 +550,11 @@ function TargetDetail() {
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+function Stat({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div>
       <div className="data-label">{label}</div>
-      <div className="mt-0.5 truncate text-sm font-semibold">{value}</div>
+      <div className="mt-0.5 truncate text-sm font-semibold tabular-nums">{value}</div>
     </div>
   );
 }
@@ -522,7 +563,7 @@ function PanelHeader({ kicker, title }: { kicker: string; title: string }) {
   return (
     <div>
       <div className="data-label">{kicker}</div>
-      <div className="truncate text-sm font-semibold">{title}</div>
+      <h2 className="truncate text-sm font-semibold">{title}</h2>
     </div>
   );
 }
@@ -531,7 +572,7 @@ function RowSkeleton({ rows }: { rows: number }) {
   return (
     <div className="space-y-3 p-5">
       {Array.from({ length: rows }).map((_, i) => (
-        <div key={i} className="h-12 animate-pulse rounded bg-surface-2" />
+        <div key={i} className="sk-shimmer h-12 rounded bg-surface-2" />
       ))}
     </div>
   );
@@ -540,7 +581,10 @@ function RowSkeleton({ rows }: { rows: number }) {
 function InlineError({ error }: { error: unknown }) {
   const described = describeApiError(error);
   return (
-    <div className="rounded-md border border-destructive/40 bg-destructive/5 px-4 py-3">
+    <div
+      role="alert"
+      className="rounded-md border border-destructive/40 bg-destructive/5 px-4 py-3"
+    >
       <div className="text-xs font-medium text-destructive">{described.title}</div>
       <div className="mt-0.5 text-[11px] text-muted-foreground">{described.message}</div>
     </div>

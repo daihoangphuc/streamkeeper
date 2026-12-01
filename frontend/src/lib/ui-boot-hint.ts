@@ -18,34 +18,67 @@ export interface UiBootHint {
 
 const STORAGE_KEY = "streamkeeper.ui_boot_hint.v1";
 
+let cachedStorageRef: Storage | null = null;
+let cachedHint: UiBootHint | null | undefined = undefined;
+let storageListenerAttached = false;
+
 function canUseStorage(): boolean {
   return typeof window !== "undefined" && typeof window.localStorage !== "undefined";
 }
 
+function syncStorageRef(): Storage | null {
+  if (!canUseStorage()) {
+    cachedStorageRef = null;
+    cachedHint = undefined;
+    return null;
+  }
+  if (!storageListenerAttached && typeof window.addEventListener === "function") {
+    storageListenerAttached = true;
+    window.addEventListener("storage", (e) => {
+      if (e.key === STORAGE_KEY || e.key === null) cachedHint = undefined;
+    });
+  }
+  const storage = window.localStorage;
+  if (storage !== cachedStorageRef) {
+    cachedStorageRef = storage;
+    cachedHint = undefined;
+  }
+  return storage;
+}
+
 export function readUiBootHint(): UiBootHint | null {
-  if (!canUseStorage()) return null;
+  const storage = syncStorageRef();
+  if (!storage) return null;
+  if (cachedHint !== undefined) return cachedHint;
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
+    const raw = storage.getItem(STORAGE_KEY);
+    if (!raw) {
+      cachedHint = null;
+      return null;
+    }
     const parsed = JSON.parse(raw) as Partial<UiBootHint> | null;
     if (!parsed || typeof parsed !== "object" || parsed.authenticated !== true) {
+      cachedHint = null;
       return null;
     }
     const planTier: UiBootPlanTier =
       parsed.planTier === "pro" || parsed.planTier === "unlimited" ? parsed.planTier : "free";
-    return {
+    cachedHint = {
       authenticated: true,
       isAdmin: Boolean(parsed.isAdmin),
       planTier,
       email: typeof parsed.email === "string" ? parsed.email.toLowerCase().trim() : undefined,
     };
+    return cachedHint;
   } catch {
+    cachedHint = null;
     return null;
   }
 }
 
 export function writeUiBootHint(hint: UiBootHint): void {
-  if (!canUseStorage()) return;
+  const storage = syncStorageRef();
+  if (!storage) return;
   try {
     const payload: UiBootHint = {
       authenticated: Boolean(hint.authenticated),
@@ -53,16 +86,19 @@ export function writeUiBootHint(hint: UiBootHint): void {
       planTier: hint.planTier === "pro" || hint.planTier === "unlimited" ? hint.planTier : "free",
       ...(hint.email ? { email: hint.email.toLowerCase().trim() } : {}),
     };
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    cachedHint = payload.authenticated ? payload : null;
+    storage.setItem(STORAGE_KEY, JSON.stringify(payload));
   } catch {
     /* private mode / quota */
   }
 }
 
 export function clearUiBootHint(): void {
-  if (!canUseStorage()) return;
+  const storage = syncStorageRef();
+  cachedHint = null;
+  if (!storage) return;
   try {
-    window.localStorage.removeItem(STORAGE_KEY);
+    storage.removeItem(STORAGE_KEY);
   } catch {
     /* ignore */
   }

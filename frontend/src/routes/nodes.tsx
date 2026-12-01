@@ -1,33 +1,46 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { Activity, Cpu, Globe, Plus, RefreshCw, Server } from "lucide-react";
-import { useCallback, useState } from "react";
+import { Suspense, lazy, useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import { AdminGuard } from "@/components/admin-guard";
 import { Topbar } from "@/components/app-shell";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { KpiCard } from "@/components/kpi-card";
-import { NodeDetailModal } from "@/components/node-detail-modal";
+import { LoadError } from "@/components/load-error";
 import { NodeCard } from "@/components/nodes/node-card";
-import { NodeSetupModal } from "@/components/nodes/node-setup-modal";
 import { useNodeProvisioning } from "@/components/nodes/use-node-provisioning";
 import { Button } from "@/components/ui/button";
 import { describeApiError } from "@/lib/api-client";
 import type { WorkerNodeWithInfo } from "@/lib/api-types";
 import { useLang } from "@/lib/i18n";
 import { qk } from "@/lib/queries";
-import { nodesRepository } from "@/lib/repositories";
+import { nodesRepository } from "@/lib/repositories/nodes";
+
+const NodeDetailModal = lazy(() =>
+  import("@/components/node-detail-modal").then((m) => ({ default: m.NodeDetailModal })),
+);
+const NodeSetupModal = lazy(() =>
+  import("@/components/nodes/node-setup-modal").then((m) => ({ default: m.NodeSetupModal })),
+);
+
+function NodesGuard() {
+  return (
+    <AdminGuard>
+      <NodesPage />
+    </AdminGuard>
+  );
+}
 
 export const Route = createFileRoute("/nodes")({
-  component: () => (
-    <AdminGuard>
-      <NodesRoute />
-    </AdminGuard>
-  ),
+  head: () => ({
+    meta: [{ title: "Edge Nodes — StreamKeeper" }, { name: "robots", content: "noindex" }],
+  }),
+  component: NodesGuard,
 });
 
-function NodesRoute() {
+function NodesPage() {
   const lang = useLang();
   const queryClient = useQueryClient();
   const [showSetupModal, setShowSetupModal] = useState(false);
@@ -40,15 +53,16 @@ function NodesRoute() {
   const {
     data: nodes = [],
     isLoading,
+    error,
     refetch,
     isFetching,
   } = useQuery<WorkerNodeWithInfo[]>({
     queryKey: qk.workerNodes(),
     queryFn: () => nodesRepository.list(),
-    refetchInterval: 15000,
+    refetchInterval: 15_000,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: false,
-    staleTime: 10000,
+    staleTime: 10_000,
   });
 
   const updateNodeMutation = useMutation({
@@ -91,22 +105,31 @@ function NodesRoute() {
     },
   });
 
+  const { mutate: mutateNode } = updateNodeMutation;
   const handleUpdateNode = useCallback(
     (patch: { id: string; status?: string; max_slots?: number }) => {
-      updateNodeMutation.mutate(patch);
+      mutateNode(patch);
     },
-    [updateNodeMutation],
+    [mutateNode],
   );
 
-  const onlineNodes = nodes.filter((n) => n.is_online);
-  const totalSlots = nodes.reduce((acc, n) => acc + (n.is_online ? n.max_slots : 0), 0);
-  const activeSlots = nodes.reduce((acc, n) => acc + (n.is_online ? n.active_slots : 0), 0);
-  const avgCpu =
-    onlineNodes.length > 0
-      ? (
-          onlineNodes.reduce((acc, n) => acc + (n.cpu_usage_pct ?? 0), 0) / onlineNodes.length
-        ).toFixed(1)
-      : "0";
+  const { onlineNodes, totalSlots, activeSlots, avgCpu, regionCount } = useMemo(() => {
+    const online = nodes.filter((n) => n.is_online);
+    const total = nodes.reduce((acc, n) => acc + (n.is_online ? n.max_slots : 0), 0);
+    const active = nodes.reduce((acc, n) => acc + (n.is_online ? n.active_slots : 0), 0);
+    const cpu =
+      online.length > 0
+        ? (online.reduce((acc, n) => acc + (n.cpu_usage_pct ?? 0), 0) / online.length).toFixed(1)
+        : "0";
+    const regions = new Set(nodes.map((n) => n.region)).size;
+    return {
+      onlineNodes: online,
+      totalSlots: total,
+      activeSlots: active,
+      avgCpu: cpu,
+      regionCount: regions,
+    };
+  }, [nodes]);
 
   return (
     <>
@@ -115,14 +138,20 @@ function NodesRoute() {
         subtitle={`${nodes.length} nodes · ${onlineNodes.length} online · ${activeSlots}/${totalSlots} slots`}
         actions={
           <div className="flex items-center gap-2">
-            <Button size="sm" variant="ghost" onClick={() => void refetch()} disabled={isFetching}>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => void refetch()}
+              disabled={isFetching}
+            >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`}
                 aria-hidden="true"
               />{" "}
               {lang === "vi" ? "Làm mới" : "Refresh"}
             </Button>
-            <Button size="sm" onClick={() => setShowSetupModal(true)}>
+            <Button type="button" size="sm" onClick={() => setShowSetupModal(true)}>
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               {lang === "vi" ? "Kết nối Node" : "Add Node"}
             </Button>
@@ -156,7 +185,7 @@ function NodesRoute() {
           <KpiCard
             label={lang === "vi" ? "Khu Vực Phủ Sóng" : "Active Regions"}
             icon={<Globe className="h-4 w-4" />}
-            value={new Set(nodes.map((n) => n.region)).size}
+            value={regionCount}
             note={lang === "vi" ? "khu vực địa lý" : "geographic regions"}
             accent="signal"
           />
@@ -167,7 +196,11 @@ function NodesRoute() {
             {lang === "vi" ? "Danh sách Edge Nodes" : "Connected Worker Fleet"}
           </h2>
 
-          {isLoading ? (
+          {error ? (
+            <div className="panel">
+              <LoadError error={error} onRetry={() => void refetch()} />
+            </div>
+          ) : isLoading ? (
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               {Array.from({ length: 2 }).map((_, i) => (
                 <div key={i} className="panel space-y-4 p-5">
@@ -225,23 +258,37 @@ function NodesRoute() {
           )}
         </div>
 
-        <NodeSetupModal
-          open={showSetupModal}
-          onClose={() => setShowSetupModal(false)}
-          lang={lang}
-          workerAuthToken={provisioning.workerAuthToken}
-          setWorkerAuthToken={provisioning.setWorkerAuthToken}
-          issuedNodeName={provisioning.issuedNodeName}
-          provisionedOnce={provisioning.provisionedOnce}
-          isProvisioningNode={provisioning.isProvisioningNode}
-          customNodeName={provisioning.customNodeName}
-          setCustomNodeName={provisioning.setCustomNodeName}
-          customNodeRegion={provisioning.customNodeRegion}
-          setCustomNodeRegion={provisioning.setCustomNodeRegion}
-          customMaxSlots={provisioning.customMaxSlots}
-          setCustomMaxSlots={provisioning.setCustomMaxSlots}
-          onIssueToken={() => void provisioning.issueNodeToken()}
-        />
+        <Suspense fallback={null}>
+          {showSetupModal ? (
+            <NodeSetupModal
+              open={showSetupModal}
+              onClose={() => setShowSetupModal(false)}
+              lang={lang}
+              workerAuthToken={provisioning.workerAuthToken}
+              setWorkerAuthToken={provisioning.setWorkerAuthToken}
+              issuedNodeName={provisioning.issuedNodeName}
+              provisionedOnce={provisioning.provisionedOnce}
+              isProvisioningNode={provisioning.isProvisioningNode}
+              customNodeName={provisioning.customNodeName}
+              setCustomNodeName={provisioning.setCustomNodeName}
+              customNodeRegion={provisioning.customNodeRegion}
+              setCustomNodeRegion={provisioning.setCustomNodeRegion}
+              customMaxSlots={provisioning.customMaxSlots}
+              setCustomMaxSlots={provisioning.setCustomMaxSlots}
+              onIssueToken={(overrides) => void provisioning.issueNodeToken(false, overrides)}
+            />
+          ) : null}
+
+          {selectedDetailNode !== null ? (
+            <NodeDetailModal
+              nodeId={selectedDetailNode.id}
+              initialNode={selectedDetailNode}
+              isOpen
+              onClose={() => setSelectedDetailNode(null)}
+              workerAuthToken={provisioning.workerAuthToken}
+            />
+          ) : null}
+        </Suspense>
 
         <ConfirmDialog
           open={provisioning.confirmReplaceToken}
@@ -285,14 +332,6 @@ function NodesRoute() {
               onSettled: () => setNodeToDelete(null),
             });
           }}
-        />
-
-        <NodeDetailModal
-          nodeId={selectedDetailNode?.id ?? null}
-          initialNode={selectedDetailNode}
-          isOpen={selectedDetailNode !== null}
-          onClose={() => setSelectedDetailNode(null)}
-          workerAuthToken={provisioning.workerAuthToken}
         />
       </div>
     </>

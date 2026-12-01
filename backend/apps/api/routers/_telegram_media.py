@@ -8,7 +8,9 @@ import re
 import shutil
 import time
 import uuid
+from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 import httpx
 from fastapi import HTTPException, Request
@@ -24,13 +26,14 @@ from packages.core.hls import (
     sanitize_vod_manifest,
     total_hls_duration_seconds,
 )
-from packages.core.logging import get_logger
+from packages.core.logging import _mask_string, get_logger
 from packages.core.settings import Settings
 from packages.db.models import RecordingFile, RecordingSession, TelegramObject
 from packages.db.session import session_scope
+from packages.db.storage_routing import get_session_storage_credentials
 from packages.storage import cache_accounting
 from packages.storage.telegram import TelegramStorage
-from packages.storage.telegram_client import TelegramClient
+from packages.storage.telegram_client import TelegramClient, TelegramFileTooBigError
 
 log = get_logger(__name__)
 
@@ -44,11 +47,30 @@ _EVICTION_MIN_INTERVAL_SECONDS = 60.0
 _last_evict_at = 0.0
 _PREFETCH_TASKS: set[asyncio.Task] = set()
 _PLAYBACK_WARM_TASKS: dict[str, asyncio.Task] = {}
+_SEEK_WARM_TASKS: dict[str, asyncio.Task] = {}
 _PREFETCH_RE = re.compile(r"^seg_(\d{5})(?:_p(\d{2}))?\.ts$")
+
+_FILE_PATH_MEM_CACHE_MAX = 4096
+# Maps (api_base, file_id) -> (resolved_file_path, expires_at_utc).
+# Serves concurrent warm/seek/playback/prefetch without slamming SQLite writes.
+_FILE_PATH_MEM_CACHE: OrderedDict[tuple[str, str], tuple[str, datetime]] = OrderedDict()
+_SESSION_TOKEN_MEM_CACHE_MAX = 512
+_SESSION_TOKEN_MEM_CACHE_TTL_SEC = 300.0
+_SESSION_TOKEN_MEM_CACHE: OrderedDict[uuid.UUID, tuple[str | None, float]] = OrderedDict()
+
+
+class _FilePathResolveError(RuntimeError):
+    """Wrap resolution errors inside segment materialization so HTTP detail stays distinct."""
+
+    def __init__(self, orig: Exception) -> None:
+        super().__init__(str(orig))
+        self.orig = orig
 
 
 _prefetch_key_locks: dict[str, tuple[asyncio.Lock, int]] = {}
 _prefetch_key_locks_guard = asyncio.Lock()
+_file_id_locks: dict[str, tuple[asyncio.Lock, int]] = {}
+_file_id_locks_guard = asyncio.Lock()
 
 
 class _KeyLock:
@@ -222,6 +244,85 @@ async def _evict_cache_if_needed(cache_dir: str, max_gb: float):
         await asyncio.to_thread(_evict_cache_sync, cache_dir, max_gb)
 
 
+class _FileIdLock:
+    """Singleflight lock per Telegram file_id so concurrent seek/prefetch/play
+    requests share one getFile RPC instead of stampeding Bot API & SQLite."""
+
+    def __init__(self, key: str) -> None:
+        self._key = key
+        self._lock: asyncio.Lock | None = None
+
+    async def __aenter__(self) -> None:
+        async with _file_id_locks_guard:
+            lock, refs = _file_id_locks.get(self._key, (asyncio.Lock(), 0))
+            _file_id_locks[self._key] = (lock, refs + 1)
+            self._lock = lock
+        await lock.acquire()
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        if self._lock is None:
+            return
+        self._lock.release()
+        async with _file_id_locks_guard:
+            entry = _file_id_locks.get(self._key)
+            if entry is None:
+                return
+            lock, refs = entry
+            if refs <= 1:
+                del _file_id_locks[self._key]
+            else:
+                _file_id_locks[self._key] = (lock, refs - 1)
+
+
+def _get_mem_file_path(api_base: str, file_id: str | None, now: datetime) -> str | None:
+    if not file_id:
+        return None
+    cache_key = (api_base, file_id)
+    entry = _FILE_PATH_MEM_CACHE.get(cache_key)
+    if not entry:
+        return None
+    path, exp = entry
+    if exp <= now:
+        _FILE_PATH_MEM_CACHE.pop(cache_key, None)
+        return None
+    _FILE_PATH_MEM_CACHE.move_to_end(cache_key)
+    return path
+
+
+def _set_mem_file_path(api_base: str, file_id: str | None, path: str, exp: datetime) -> None:
+    if not file_id or not path:
+        return
+    cache_key = (api_base, file_id)
+    _FILE_PATH_MEM_CACHE[cache_key] = (path, exp)
+    _FILE_PATH_MEM_CACHE.move_to_end(cache_key)
+    while len(_FILE_PATH_MEM_CACHE) > _FILE_PATH_MEM_CACHE_MAX:
+        _FILE_PATH_MEM_CACHE.popitem(last=False)
+
+
+async def _resolve_session_bot_token(storage_key: str) -> str | None:
+    sid = _session_uuid_from_key(storage_key)
+    if sid is None:
+        return None
+    now_mono = time.monotonic()
+    cached = _SESSION_TOKEN_MEM_CACHE.get(sid)
+    if cached is not None:
+        tok, exp_mono = cached
+        if exp_mono > now_mono:
+            _SESSION_TOKEN_MEM_CACHE.move_to_end(sid)
+            return tok
+        _SESSION_TOKEN_MEM_CACHE.pop(sid, None)
+    try:
+        async with session_scope() as session:
+            _, tok = await get_session_storage_credentials(session, sid)
+    except Exception:  # noqa: BLE001
+        return None
+    _SESSION_TOKEN_MEM_CACHE[sid] = (tok, now_mono + _SESSION_TOKEN_MEM_CACHE_TTL_SEC)
+    _SESSION_TOKEN_MEM_CACHE.move_to_end(sid)
+    while len(_SESSION_TOKEN_MEM_CACHE) > _SESSION_TOKEN_MEM_CACHE_MAX:
+        _SESSION_TOKEN_MEM_CACHE.popitem(last=False)
+    return tok
+
+
 async def get_or_refresh_file_path(
     obj: TelegramObject,
     client: TelegramClient,
@@ -230,49 +331,78 @@ async def get_or_refresh_file_path(
     force_refresh: bool = False,
 ) -> str:
     now = _utc_now()
+    api_base = getattr(settings, "telegram_api_base", "") or ""
     # SQLite tra ve datetime KHONG co tzinfo, Postgres thi CO. So sanh truc tiep
     # se nem TypeError: can't compare offset-naive and offset-aware datetimes,
-    # bi khoi except o duoi bien thanh HTTP 500. Lan dau moi segment khong dinh
-    # vi file_path_cache con None, nhung prefetch da ghi san gia tri cho cac
-    # segment ke tiep -> seg_00001 tro di deu 500.
+    # bi khoi except o duoi bien thanh HTTP 500.
     cached_exp = obj.file_path_expires_at
     if cached_exp is not None and cached_exp.tzinfo is None:
         cached_exp = cached_exp.replace(tzinfo=timezone.utc)
     # Rows cached before path normalization may hold a bot-api-relative path;
     # map them onto the shared volume before deciding whether the TTL matters.
     cached_path = _to_local_path(settings, obj.file_path_cache) if obj.file_path_cache else ""
-    # An absolute path is a permanent file on the shared bot-api volume
-    # (TELEGRAM_LOCAL=true), not a short-lived remote download URL. Reuse it
-    # forever; the 2400s TTL is only meaningful for relative/remote paths.
-    # `startswith("/")` matters as well as os.path.isabs(): production runs
-    # Linux, but the same code is imported/tested on Windows where a POSIX
-    # path like /var/lib/telegram-bot-api/... is NOT os.path.isabs().
-    is_local_path = bool(cached_path) and (
-        os.path.isabs(cached_path) or cached_path.startswith("/")
+    exists_locally = bool(cached_path) and os.path.isabs(cached_path) and await asyncio.to_thread(os.path.exists, cached_path)
+    # Legacy un-expiring rows (or tests setting file_path_expires_at=None on a
+    # relative Bot API path) still honour POSIX/Windows absolute hints unless
+    # an explicit expiry timestamp says the remote URL already expired.
+    legacy_local_hint = (
+        bool(cached_path)
+        and cached_exp is None
+        and (os.path.isabs(cached_path) or cached_path.startswith("/"))
     )
     if not force_refresh and cached_path and (
-        is_local_path or (cached_exp and cached_exp > now)
+        exists_locally or legacy_local_hint or (cached_exp is not None and cached_exp > now)
     ):
+        if cached_exp is not None and cached_exp > now and obj.file_id:
+            _set_mem_file_path(api_base, obj.file_id, cached_path, cached_exp)
         return cached_path
 
-    file_path = await client.get_file_path(obj.file_id)
-    # Resolve onto the shared volume BEFORE caching: with TELEGRAM_LOCAL=true
-    # bot-api returns a path relative to its data dir, and the same volume is
-    # mounted here -- reading those bytes from disk skips an entire HTTP hop
-    # (bot-api -> Python) for every single segment and thumbnail.
-    file_path = _to_local_path(settings, file_path)
-    expires_at = now + timedelta(seconds=settings.telegram_file_path_ttl_seconds)
+    if not force_refresh:
+        mem_path = _get_mem_file_path(api_base, obj.file_id, now)
+        if mem_path:
+            return mem_path
 
-    async with session_scope() as session:
-        stmt = select(TelegramObject).where(TelegramObject.id == obj.id)
-        res = await session.execute(stmt)
-        db_obj = res.scalar_one_or_none()
-        if db_obj:
-            db_obj.file_path_cache = file_path
-            db_obj.file_path_expires_at = expires_at
-            session.add(db_obj)
+    lock_key = obj.file_id or obj.storage_key
+    async with _FileIdLock(lock_key):
+        now = _utc_now()
+        if not force_refresh:
+            mem_path = _get_mem_file_path(api_base, obj.file_id, now)
+            if mem_path:
+                return mem_path
 
-    return file_path
+        preferred_token = await _resolve_session_bot_token(obj.storage_key)
+        if preferred_token and hasattr(client, "note_candidate_token"):
+            client.note_candidate_token(preferred_token, file_id=obj.file_id)
+
+        file_path = await client.get_file_path(obj.file_id)
+        # Resolve onto the shared volume BEFORE caching: with TELEGRAM_LOCAL=true
+        # bot-api returns a path relative to its data dir, and the same volume is
+        # mounted here -- reading those bytes from disk skips an entire HTTP hop.
+        file_path = _to_local_path(settings, file_path)
+        expires_at = now + timedelta(seconds=settings.telegram_file_path_ttl_seconds)
+        _set_mem_file_path(api_base, obj.file_id, file_path, expires_at)
+        obj.file_path_cache = file_path
+        obj.file_path_expires_at = expires_at
+
+        # Best-effort DB write: transient SQLite write contention must never turn
+        # an already-resolved Telegram file_path into an HTTP 500 for the viewer.
+        try:
+            async with session_scope() as session:
+                stmt = select(TelegramObject).where(TelegramObject.id == obj.id)
+                res = await session.execute(stmt)
+                db_obj = res.scalar_one_or_none()
+                if db_obj:
+                    db_obj.file_path_cache = file_path
+                    db_obj.file_path_expires_at = expires_at
+                    session.add(db_obj)
+        except Exception as db_exc:  # noqa: BLE001
+            log.warning(
+                "telegram.file_path_cache_persist_failed",
+                key=obj.storage_key,
+                error_type=type(db_exc).__name__,
+            )
+
+        return file_path
 
 
 def _to_local_path(settings: Settings, file_path: str) -> str:
@@ -325,12 +455,23 @@ def _schedule_cache_copy(key: str, file_path: str, store: TelegramStorage) -> No
 
 
 async def _write_source_to_partial(
-    store: TelegramStorage, file_path: str, partial_path: str
+    store: TelegramStorage,
+    file_path: str,
+    partial_path: str,
+    *,
+    storage_key: str | None = None,
+    file_id: str | None = None,
 ) -> str:
     """Copy a Bot API volume file or stream via HTTP into `partial_path`, returning source label."""
     if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path):
         await asyncio.to_thread(shutil.copyfile, file_path, partial_path)
         return "local_bot_api"
+    if storage_key and hasattr(store.client, "note_candidate_token"):
+        preferred_token = await _resolve_session_bot_token(storage_key)
+        if preferred_token:
+            store.client.note_candidate_token(
+                preferred_token, file_id=file_id, file_path=file_path
+            )
     fh = await asyncio.to_thread(open, partial_path, "wb")
     try:
         async for chunk in store.client.stream_file(file_path):
@@ -382,10 +523,16 @@ async def _prefetch_next(key: str, n: int, store: TelegramStorage, settings: Set
                     file_path = await get_or_refresh_file_path(obj, store.client, settings)
                     await asyncio.to_thread(os.makedirs, os.path.dirname(target_c_path), exist_ok=True)
                     partial_path = target_c_path + ".partial"
-                    await _write_source_to_partial(store, file_path, partial_path)
+                    await _write_source_to_partial(
+                        store,
+                        file_path,
+                        partial_path,
+                        storage_key=target_key,
+                        file_id=obj.file_id,
+                    )
                     await _finalize_cache_file(partial_path, target_c_path, store, settings)
                 except Exception as ex:
-                    log.warning("telegram.prefetch_failed", key=target_key, error=str(ex))
+                    log.warning("telegram.prefetch_failed", key=target_key, error=_mask_string(str(ex)))
                     if partial_path and await asyncio.to_thread(os.path.exists, partial_path):
                         try:
                             await asyncio.to_thread(os.remove, partial_path)
@@ -425,13 +572,22 @@ async def _download_key_to_cache(
                 ).scalar_one_or_none()
         if not obj or not obj.file_id:
             return
-        file_path = await get_or_refresh_file_path(
-            obj, store.client, settings, force_refresh=refresh_file_path
-        )
+        try:
+            file_path = await get_or_refresh_file_path(
+                obj, store.client, settings, force_refresh=refresh_file_path
+            )
+        except Exception as exc:
+            raise _FilePathResolveError(exc) from exc
         await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
         partial_path = cache_path + ".partial"
         try:
-            source = await _write_source_to_partial(store, file_path, partial_path)
+            source = await _write_source_to_partial(
+                store,
+                file_path,
+                partial_path,
+                storage_key=key,
+                file_id=obj.file_id,
+            )
             await _finalize_cache_file(partial_path, cache_path, store, settings)
         except BaseException:
             if await asyncio.to_thread(os.path.exists, partial_path):
@@ -455,21 +611,8 @@ async def warm_playback_cache(
     settings: Settings,
     max_segments: int | None = None,
 ) -> None:
-    """Warm the VOD's segments so Caddy serves them straight from disk.
-
-    The old default warmed only three segments. That was fine for a 10-minute
-    recording (~36-45 segments, covered by warm + look-ahead prefetch) but
-    broke a 1-hour VOD (~218 segments): 90% of the playlist stayed uncached, so
-    each later .ts request fell through to Python, re-resolved its Telegram
-    file path (40min TTL expires on old recordings) and copied 2-3MB from the
-    bot-api volume -- 1-8s per segment observed in production. hls.js could not
-    refill its buffer fast enough and the player spun forever.
-
-    Warm every uploaded segment up to a fraction of the configured cache
-    budget so all requests become Caddy ``file_server`` hits (~0ms). The first
-    segment is still warmed alone so the first frame is never starved. An
-    explicit ``max_segments`` keeps bounded-window callers/tests working.
-    """
+    """Warm the VOD's opening window so Caddy serves initial playback straight
+    from disk while leaving seek/cold segments free from background contention."""
     prefix = store.prefix_of(manifest_key)
     existing = _PLAYBACK_WARM_TASKS.get(prefix)
     if existing and not existing.done():
@@ -497,13 +640,12 @@ async def warm_playback_cache(
                 selected = objects[:max_segments]
                 selected_bytes = sum(o.size_bytes or 0 for o in selected)
             else:
-                # Warm the whole VOD, but never exceed ~60% of the disk cache
-                # budget in one pass so eviction cannot thrash. A 1h VOD is
-                # ~500MB and fits comfortably in the default 2GB budget.
+                # Warm up to 60 opening segments (~15-20 min) without exhausting
+                # 60% of disk or contending with user seeks into later hours.
                 budget = int(settings.telegram_cache_max_gb * (1024 ** 3) * 0.6)
                 selected = []
                 selected_bytes = 0
-                for obj in objects:
+                for obj in objects[:60]:
                     size = obj.size_bytes or 0
                     if selected and selected_bytes + size > budget:
                         break
@@ -513,16 +655,19 @@ async def warm_playback_cache(
             if not selected:
                 return
 
-            slots = asyncio.Semaphore(3)
+            slots = asyncio.Semaphore(3 if max_segments is not None else 2)
 
             async def one(target_obj: TelegramObject) -> None:
+                if max_segments is None:
+                    while _SEEK_WARM_TASKS:
+                        await asyncio.sleep(0.25)
                 async with slots:
                     try:
                         await _download_key_to_cache(
                             store, target_obj.storage_key, settings, prefetched_obj=target_obj
                         )
                     except Exception as exc:  # noqa: BLE001
-                        log.debug("playback.warm_one_failed", key=target_obj.storage_key, error=str(exc))
+                        log.debug("playback.warm_one_failed", key=target_obj.storage_key, error=_mask_string(str(exc)))
 
             # Warm the first segment alone before spending bandwidth on the
             # following segments. The player may request it as soon as the
@@ -538,15 +683,12 @@ async def warm_playback_cache(
                 bytes=selected_bytes,
             )
         except Exception as exc:  # noqa: BLE001
-            log.warning("playback.warm_failed", prefix=prefix, error=str(exc))
+            log.warning("playback.warm_failed", prefix=prefix, error=_mask_string(str(exc)))
         finally:
             _PLAYBACK_WARM_TASKS.pop(prefix, None)
 
     task = asyncio.create_task(_runner())
     _PLAYBACK_WARM_TASKS[prefix] = task
-
-
-_SEEK_WARM_TASKS: dict[str, asyncio.Task] = {}
 
 
 async def warm_seek_cache(
@@ -1037,40 +1179,34 @@ async def serve_media_telegram(
         if not obj or not obj.file_id:
             raise HTTPException(status_code=404, detail="File not found")
 
-    try:
-        file_path = await get_or_refresh_file_path(obj, store.client, settings)
-    except Exception as e:
-        log.error(
-            "telegram.file_path_resolve_failed",
-            key=key,
-            error_type=type(e).__name__,
-            upstream_status=e.response.status_code if isinstance(e, httpx.HTTPStatusError) else None,
-        )
-        raise HTTPException(status_code=500, detail="Unable to resolve media file") from None
-
-    # Neu file co san tren local disk (tu volume telegram-bot-api), phuc vu truc tiep
-    if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path):
-        headers = {"Accept-Ranges": "bytes", "Cache-Control": "public, max-age=604800, stale-while-revalidate=86400, immutable"}
-        if dl:
-            headers["Content-Disposition"] = f'attachment; filename="{os.path.basename(key)}"'
-        if ext == ".ts":
-            task = asyncio.create_task(_prefetch_next(key, settings.telegram_prefetch_segments, store, settings))
-            _PREFETCH_TASKS.add(task)
-            task.add_done_callback(_PREFETCH_TASKS.discard)
-        # Park file in tg_cache so Caddy's file_server can serve it directly on next request (0ms, 0% Python CPU)
-        _schedule_cache_copy(key, file_path, store)
-        headers["X-StreamKeeper-Media-Source"] = "local-bot-api"
-        return FileResponse(file_path, headers=headers, media_type=media_type)
-
-    # HLS segments that miss both shared volumes must be downloaded to disk
-    # before the response starts. Streaming a remote Telegram body directly can
-    # fail after response headers have been sent; Cloudflare then reports an
-    # opaque 520 and hls.js cannot distinguish it from a broken connection. A
-    # completed FileResponse gives the browser a real 200/206, and later seeks
-    # are served from Caddy's shared file cache. Local Bot API files took the
-    # fast FileResponse path above, so they are unaffected.
     range_header = ((request.headers.get("range") if request is not None else "") or "").strip()
     if ext == ".ts" or (range_header and ext == ".mp4"):
+        # Fast-path when the shared bot-api volume already holds this file locally.
+        cached_local = _to_local_path(settings, obj.file_path_cache) if obj.file_path_cache else ""
+        if (
+            cached_local
+            and os.path.isabs(cached_local)
+            and await asyncio.to_thread(os.path.exists, cached_local)
+        ):
+            headers = {
+                "Accept-Ranges": "bytes",
+                "Cache-Control": "public, max-age=604800, stale-while-revalidate=86400, immutable",
+            }
+            if dl:
+                headers["Content-Disposition"] = f'attachment; filename="{os.path.basename(key)}"'
+            if ext == ".ts":
+                task = asyncio.create_task(
+                    _prefetch_next(key, settings.telegram_prefetch_segments, store, settings)
+                )
+                _PREFETCH_TASKS.add(task)
+                task.add_done_callback(_PREFETCH_TASKS.discard)
+            _schedule_cache_copy(key, cached_local, store)
+            headers["X-StreamKeeper-Media-Source"] = "local-bot-api"
+            return FileResponse(cached_local, headers=headers, media_type=media_type)
+
+        # HLS segments and ranged MP4 requests materialize inside _KeyLock(key)
+        # with retries covering both Telegram getFile and byte transfer, so a
+        # transient getFile glitch never turns into an unretried 500 error.
         last_error: Exception | None = None
         refresh_file_path = False
         file_path_refresh_used = False
@@ -1099,31 +1235,39 @@ async def serve_media_telegram(
                 break
             except Exception as exc:  # noqa: BLE001
                 last_error = exc
+                is_resolve_err = isinstance(exc, _FilePathResolveError)
+                raw_exc = exc.orig if is_resolve_err else exc
                 upstream_status = (
-                    exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                    raw_exc.response.status_code
+                    if isinstance(raw_exc, httpx.HTTPStatusError)
+                    else None
                 )
                 # A Telegram file URL can go stale before our getFile cache TTL.
                 # Resolve it again once on 403/404 and retry the same HLS segment.
-                if upstream_status in (403, 404) and not file_path_refresh_used:
+                if upstream_status in (403, 404) and not file_path_refresh_used and not is_resolve_err:
                     refresh_file_path = True
                     file_path_refresh_used = True
                 retryable = (
-                    upstream_status in (403, 404, 408, 425, 429, 500, 502, 503, 504)
-                    or isinstance(exc, (httpx.TransportError, OSError, TimeoutError, RuntimeError))
+                    not isinstance(raw_exc, TelegramFileTooBigError)
+                    and (
+                        upstream_status in (403, 404, 408, 425, 429, 500, 502, 503, 504)
+                        or isinstance(
+                            raw_exc, (httpx.TransportError, OSError, TimeoutError, RuntimeError)
+                        )
+                    )
                 )
                 retry_delay = min(0.5 * (2**attempt), 2.0)
                 log.warning(
                     "telegram.segment_materialize_retry",
                     key=key,
                     attempt=attempt + 1,
+                    stage="resolve" if is_resolve_err else "download",
                     upstream_status=upstream_status,
                     force_refreshed_path=force_refresh_this_attempt,
                     refresh_path_next_attempt=refresh_file_path,
                     retryable=retryable,
                     retry_delay_seconds=retry_delay if retryable and attempt < 2 else 0,
-                    # HTTPX exceptions include request URLs containing the bot
-                    # token. Keep diagnostics useful without logging secrets.
-                    error_type=type(exc).__name__,
+                    error_type=type(raw_exc).__name__,
                 )
                 if attempt < 2 and retryable:
                     await asyncio.sleep(retry_delay)
@@ -1146,22 +1290,74 @@ async def serve_media_telegram(
             return FileResponse(cache_path, headers=headers, media_type=media_type)
 
         if ext == ".ts":
+            raw_last = last_error.orig if isinstance(last_error, _FilePathResolveError) else last_error
+            if isinstance(last_error, _FilePathResolveError):
+                log.error(
+                    "telegram.file_path_resolve_failed",
+                    key=key,
+                    error_type=type(raw_last).__name__,
+                    upstream_status=(
+                        raw_last.response.status_code
+                        if isinstance(raw_last, httpx.HTTPStatusError)
+                        else None
+                    ),
+                    error=_mask_string(str(raw_last)),
+                )
+                raise HTTPException(
+                    status_code=502,
+                    detail="Unable to resolve media file",
+                    headers={"Retry-After": "1"},
+                ) from None
             log.error(
                 "telegram.segment_materialize_failed",
                 key=key,
-                error_type=type(last_error).__name__ if last_error else "FileNotFoundError",
+                error_type=type(raw_last).__name__ if raw_last else "FileNotFoundError",
                 upstream_status=(
-                    last_error.response.status_code
-                    if isinstance(last_error, httpx.HTTPStatusError)
+                    raw_last.response.status_code
+                    if isinstance(raw_last, httpx.HTTPStatusError)
                     else None
                 ),
+                error=_mask_string(str(raw_last)) if raw_last else None,
             )
-            raise HTTPException(status_code=502, detail="Unable to load media segment") from None
+            raise HTTPException(
+                status_code=502,
+                detail="Unable to load media segment",
+                headers={"Retry-After": "1"},
+            ) from None
 
-        # MP4 Range request materialization failed. Keep the previous streaming
-        # fallback for compatibility, though it cannot satisfy this Range.
+        # MP4 Range request materialization failed. Fall through to streaming fallback.
         if last_error:
-            log.warning("telegram.range_materialize_failed", key=key, error=str(last_error))
+            log.warning(
+                "telegram.range_materialize_failed",
+                key=key,
+                error=_mask_string(str(last_error)),
+            )
+
+    try:
+        file_path = await get_or_refresh_file_path(obj, store.client, settings)
+    except Exception as e:
+        log.error(
+            "telegram.file_path_resolve_failed",
+            key=key,
+            error_type=type(e).__name__,
+            upstream_status=e.response.status_code if isinstance(e, httpx.HTTPStatusError) else None,
+            error=_mask_string(str(e)),
+        )
+        raise HTTPException(status_code=500, detail="Unable to resolve media file") from None
+
+    # Neu file co san tren local disk (tu volume telegram-bot-api), phuc vu truc tiep
+    if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path):
+        headers = {"Accept-Ranges": "bytes", "Cache-Control": "public, max-age=604800, stale-while-revalidate=86400, immutable"}
+        if dl:
+            headers["Content-Disposition"] = f'attachment; filename="{os.path.basename(key)}"'
+        if ext == ".ts":
+            task = asyncio.create_task(_prefetch_next(key, settings.telegram_prefetch_segments, store, settings))
+            _PREFETCH_TASKS.add(task)
+            task.add_done_callback(_PREFETCH_TASKS.discard)
+        # Park file in tg_cache so Caddy's file_server can serve it directly on next request (0ms, 0% Python CPU)
+        _schedule_cache_copy(key, file_path, store)
+        headers["X-StreamKeeper-Media-Source"] = "local-bot-api"
+        return FileResponse(file_path, headers=headers, media_type=media_type)
 
     async def response_generator():
         # Kích hoạt prefetch NGAY khi bắt đầu stream segment hiện tại, để trong suốt
@@ -1201,6 +1397,12 @@ async def serve_media_telegram(
                 write_failed = True
 
             try:
+                if hasattr(store.client, "note_candidate_token"):
+                    preferred_token = await _resolve_session_bot_token(key)
+                    if preferred_token:
+                        store.client.note_candidate_token(
+                            preferred_token, file_id=obj.file_id, file_path=file_path
+                        )
                 async for chunk in store.client.stream_file(file_path):
                     yield chunk
                     if not write_failed and f:

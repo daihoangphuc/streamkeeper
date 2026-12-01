@@ -37,8 +37,11 @@ export function formatPlayerTime(value: number): string {
     : `${minutes}:${remainder}`;
 }
 
+const VTT_TIME_RE = /^(?:(\d+):)?([0-5]?\d):([0-5]?\d(?:\.\d+)?)$/;
+const STORYBOARD_SHEET_RE = /# storyboard-sheet:\s*(\d+)x(\d+)\s+tile=(\d+)x(\d+)\s+cols=(\d+)/;
+
 export function parseVttTime(s: string): number | null {
-  const m = s.trim().match(/^(?:(\d+):)?([0-5]?\d):([0-5]?\d(?:\.\d+)?)$/);
+  const m = s.trim().match(VTT_TIME_RE);
   if (!m) return null;
   const h = m[1] ? parseInt(m[1], 10) : 0;
   return h * 3600 + parseInt(m[2], 10) * 60 + parseFloat(m[3]);
@@ -48,10 +51,7 @@ export function parseStoryboardVtt(text: string): StoryData | null {
   const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
   if (lines[0]?.trim() !== "WEBVTT") return null;
   let sheet: StorySheet | null = null;
-  const sheetM = lines
-    .slice(0, 5)
-    .join("\n")
-    .match(/# storyboard-sheet:\s*(\d+)x(\d+)\s+tile=(\d+)x(\d+)\s+cols=(\d+)/);
+  const sheetM = lines.slice(0, 5).join("\n").match(STORYBOARD_SHEET_RE);
   if (sheetM) {
     sheet = {
       width: parseInt(sheetM[1], 10),

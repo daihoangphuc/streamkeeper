@@ -66,6 +66,12 @@ export function PublicPageShell({
   return (
     <UserShellContext.Provider value={true}>
       <div className="min-app-frame flex w-full flex-col overflow-y-auto bg-background text-foreground">
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+        >
+          {vi ? "Bỏ qua tới nội dung chính" : "Skip to main content"}
+        </a>
         <header className="sticky top-0 z-30 border-b border-border bg-background/85 backdrop-blur">
           <div
             className={cn(
@@ -84,6 +90,8 @@ export function PublicPageShell({
                   alt="StreamKeeper"
                   width={160}
                   height={40}
+                  fetchPriority="high"
+                  decoding="async"
                   className="h-8 w-auto sm:h-10"
                 />
               </Link>
@@ -150,7 +158,7 @@ export function PublicPageShell({
           <div className="border-t border-border bg-surface/60 lg:hidden">
             <nav
               aria-label={vi ? "Điều hướng di động" : "Mobile navigation"}
-              className="mx-auto flex items-center gap-1 overflow-x-auto px-4 py-1.5 sm:px-6"
+              className="scroll-x mx-auto flex items-center gap-1 px-4 py-1.5 sm:px-6"
             >
               {navLinks.map((item) => {
                 const active = isActiveLink(item);
@@ -160,7 +168,7 @@ export function PublicPageShell({
                     to={item.to}
                     aria-current={active ? "page" : undefined}
                     className={cn(
-                      "shrink-0 rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
+                      "inline-flex min-h-9 shrink-0 items-center rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
                       active
                         ? "bg-primary text-primary-foreground"
                         : "text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -174,7 +182,12 @@ export function PublicPageShell({
           </div>
         </header>
 
-        <main className="flex-1" data-user-shell={workspace ? "true" : undefined}>
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="flex-1 focus:outline-none"
+          data-user-shell={workspace ? "true" : undefined}
+        >
           <div
             className={cn(
               "mx-auto w-full px-4 sm:px-6",
@@ -199,6 +212,8 @@ export function PublicPageShell({
                 alt="StreamKeeper"
                 width={128}
                 height={32}
+                loading="lazy"
+                decoding="async"
                 className="h-7 w-auto"
               />
               <span>

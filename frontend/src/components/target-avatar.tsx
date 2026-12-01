@@ -40,7 +40,10 @@ export function TargetAvatar({
         <img
           src={avatarUrl as string}
           alt={`@${username}`}
+          width={size}
+          height={size}
           loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           onError={() => setFailed(true)}
           className="h-full w-full rounded-full border border-border object-cover"
@@ -51,7 +54,10 @@ export function TargetAvatar({
         </div>
       )}
       {live ? (
-        <span className="pulse-live absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-surface bg-live" />
+        <span
+          aria-hidden="true"
+          className="pulse-live absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-surface bg-live"
+        />
       ) : null}
     </div>
   );

@@ -52,7 +52,7 @@ export function PlayerControls({
       <button
         type="button"
         onClick={(event) => {
-          event.currentTarget.blur();
+          if (event.detail > 0) event.currentTarget.blur();
           onTogglePlay();
         }}
         aria-label={isPlaying ? labels.pause : labels.play}
@@ -72,7 +72,7 @@ export function PlayerControls({
         <button
           type="button"
           onClick={(event) => {
-            event.currentTarget.blur();
+            if (event.detail > 0) event.currentTarget.blur();
             onApplyMuted(!mutedRef.current);
             onRevealControls();
           }}
@@ -97,7 +97,7 @@ export function PlayerControls({
             onApplyVolume(Number(event.currentTarget.value));
             onRevealControls();
           }}
-          className="hidden h-1 w-16 cursor-pointer accent-primary sm:block"
+          className="hidden h-1 w-16 cursor-pointer rounded accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:block"
         />
         <select
           aria-label={labels.speed}
@@ -105,13 +105,12 @@ export function PlayerControls({
           value={playbackRate}
           onChange={(event) => {
             onApplyPlaybackRate(Number(event.currentTarget.value));
-            event.currentTarget.blur();
             onRevealControls();
           }}
           className="h-7 shrink-0 rounded bg-white/15 px-1.5 font-mono text-[11px] tabular-nums text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:h-8 sm:text-xs"
         >
           {PLAYER_PLAYBACK_RATES.map((rate) => (
-            <option key={rate} value={rate} className="bg-black text-white">
+            <option key={rate} value={rate} className="bg-popover text-popover-foreground">
               {`${rate}×`}
             </option>
           ))}
@@ -120,7 +119,7 @@ export function PlayerControls({
           <button
             type="button"
             onClick={(event) => {
-              event.currentTarget.blur();
+              if (event.detail > 0) event.currentTarget.blur();
               onTogglePip();
             }}
             aria-label={isPip ? labels.pipExit : labels.pipEnter}
@@ -136,7 +135,7 @@ export function PlayerControls({
         <button
           type="button"
           onClick={(event) => {
-            event.currentTarget.blur();
+            if (event.detail > 0) event.currentTarget.blur();
             onToggleFullscreen();
           }}
           aria-label={isFullscreen ? labels.fullscreenExit : labels.fullscreenEnter}

@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { Grid2X2, List, RefreshCw, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { Topbar } from "@/components/app-shell";
@@ -21,14 +21,26 @@ import type { SessionOut, TargetOut } from "@/lib/api-types";
 import { useLang, useT } from "@/lib/i18n";
 import {
   loadRecordingsUiPrefs,
+  RECORDINGS_PAGE_SIZES,
   type RecordingsPageSize,
   saveRecordingsUiPrefs,
 } from "@/lib/player-prefs";
 import { getGlobalQueryClient, qk } from "@/lib/queries";
 import { formatRecordingTitle } from "@/lib/recording-display";
-import { recordingsRepository, sessionsRepository, targetsRepository } from "@/lib/repositories";
+import { recordingsRepository } from "@/lib/repositories/recordings";
+import { sessionsRepository } from "@/lib/repositories/sessions";
+import { targetsRepository } from "@/lib/repositories/targets";
 import { useCurrentUser } from "@/lib/use-current-user";
 import { cn } from "@/lib/utils";
+
+type RecordingsSearch = {
+  q?: string;
+  target?: string;
+  from?: string;
+  to?: string;
+  page?: number;
+  limit?: number;
+};
 
 /**
  * Danh sach ban ghi.
@@ -41,6 +53,18 @@ import { cn } from "@/lib/utils";
  * chi tiet tro thanh anh em ngang hang.
  */
 export const Route = createFileRoute("/recordings/")({
+  validateSearch: (search: Record<string, unknown>): RecordingsSearch => {
+    const out: RecordingsSearch = {};
+    if (typeof search.q === "string" && search.q) out.q = search.q;
+    if (typeof search.target === "string" && search.target) out.target = search.target;
+    if (typeof search.from === "string" && search.from) out.from = search.from;
+    if (typeof search.to === "string" && search.to) out.to = search.to;
+    const p = Number(search.page);
+    if (Number.isInteger(p) && p > 1) out.page = p;
+    const l = Number(search.limit);
+    if ((RECORDINGS_PAGE_SIZES as readonly number[]).includes(l)) out.limit = l;
+    return out;
+  },
   head: () => ({
     meta: [
       { title: "Recordings — StreamKeeper" },
@@ -49,8 +73,16 @@ export const Route = createFileRoute("/recordings/")({
       { property: "og:description", content: "Archive of captured live sessions." },
     ],
   }),
-  component: Recordings,
+  component: RecordingsPage,
 });
+
+function scrollToTopAccessible() {
+  if (typeof window === "undefined") return;
+  const reduced =
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  window.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });
+}
 
 const SESSION_CACHE_MAX = 500;
 
@@ -164,31 +196,54 @@ function useRecordingsPage(params: {
   };
 }
 
-function Recordings() {
+function RecordingsPage() {
   const tr = useT();
   const lang = useLang();
   const vi = lang === "vi";
+  const initialSearch = Route.useSearch();
+  const navigate = Route.useNavigate();
   const { isAdmin } = useCurrentUser();
   const [uiPrefs] = useState(() => loadRecordingsUiPrefs());
-  const [limit, setLimit] = useState<number>(uiPrefs.limit);
-  const [offset, setOffset] = useState(0);
+  const [limit, setLimit] = useState<number>(initialSearch.limit ?? uiPrefs.limit);
+  const [offset, setOffset] = useState<number>(
+    ((initialSearch.page ?? 1) - 1) * (initialSearch.limit ?? uiPrefs.limit),
+  );
   const [view, setView] = useState<"grid" | "list">(uiPrefs.view);
-  const [query, setQuery] = useState("");
-  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [query, setQuery] = useState(initialSearch.q ?? "");
+  const [debouncedQuery, setDebouncedQuery] = useState((initialSearch.q ?? "").trim());
+
+  const [targetId, setTargetId] = useState<string | null>(initialSearch.target ?? null);
+  const [from, setFrom] = useState(initialSearch.from ?? "");
+  const [to, setTo] = useState(initialSearch.to ?? "");
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
+    const trimmed = query.trim();
     const timer = window.setTimeout(() => {
-      setDebouncedQuery(query);
+      setDebouncedQuery((prev) => {
+        if (prev !== trimmed) {
+          setOffset(0);
+          setSelected(new Set());
+        }
+        return trimmed;
+      });
     }, 300);
     return () => window.clearTimeout(timer);
   }, [query]);
 
-  const [targetId, setTargetId] = useState<string | null>(null);
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  useEffect(() => {
+    const nextSearch: RecordingsSearch = {};
+    const pageNum = Math.floor(offset / limit) + 1;
+    if (debouncedQuery) nextSearch.q = debouncedQuery;
+    if (targetId) nextSearch.target = targetId;
+    if (from) nextSearch.from = from;
+    if (to) nextSearch.to = to;
+    if (pageNum > 1) nextSearch.page = pageNum;
+    if (limit !== uiPrefs.limit) nextSearch.limit = limit;
+    void navigate({ search: nextSearch, replace: true });
+  }, [navigate, debouncedQuery, targetId, from, to, offset, limit, uiPrefs.limit]);
 
   const state = useRecordingsPage({ limit, offset, targetId, q: debouncedQuery, from, to });
   const deleteProgress = useDeleteProgressMap();
@@ -214,23 +269,18 @@ function Recordings() {
     });
   };
 
-  useEffect(() => {
-    setOffset(0);
-    setSelected(new Set());
-  }, [debouncedQuery]);
-
   const filtersActive = !!query.trim() || !!from || !!to || !!targetId;
   const visibleIds = rows.map((r) => r.recording.id);
   const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selected.has(id));
 
-  function toggle(id: string) {
+  const toggle = useCallback((id: string) => {
     setSelected((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
-  }
+  }, []);
 
   function toggleAll() {
     setSelected((prev) => {
@@ -324,7 +374,13 @@ function Recordings() {
         }
         actions={
           <div className="flex items-center gap-2">
-            <Button size="sm" variant="ghost" onClick={state.refetch} disabled={state.loading}>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={state.refetch}
+              disabled={state.loading}
+            >
               <RefreshCw
                 className={cn("h-3.5 w-3.5", state.loading && "animate-spin")}
                 aria-hidden="true"
@@ -339,7 +395,7 @@ function Recordings() {
                   setView("grid");
                   saveRecordingsUiPrefs({ view: "grid" });
                 }}
-                aria-label="Grid view"
+                aria-label={vi ? "Xem dạng lưới" : "Grid view"}
                 className={cn(
                   "touch-44 grid h-9 w-9 place-items-center transition-colors lg:h-8 lg:w-8",
                   view === "grid"
@@ -356,7 +412,7 @@ function Recordings() {
                   setView("list");
                   saveRecordingsUiPrefs({ view: "list" });
                 }}
-                aria-label="List view"
+                aria-label={vi ? "Xem dạng danh sách" : "List view"}
                 className={cn(
                   "touch-44 grid h-9 w-9 place-items-center transition-colors lg:h-8 lg:w-8",
                   view === "list"
@@ -402,19 +458,35 @@ function Recordings() {
         />
 
         {state.initialLoading ? (
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            {Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className="panel overflow-hidden">
-                <div className="sk-shimmer aspect-video w-full" />
-                <div className="space-y-2 p-4">
-                  <div className="sk-shimmer h-4 w-4/5 rounded" />
-                  <div className="sk-shimmer h-3 w-1/3 rounded" />
-                  <div className="sk-shimmer h-3 w-2/3 rounded" />
-                  <div className="sk-shimmer h-3 w-1/4 rounded" />
+          view === "list" ? (
+            <section className="panel divide-y divide-border overflow-hidden">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} className="flex items-center gap-4 px-5 py-3.5">
+                  <div className="sk-shimmer h-4 w-4 shrink-0 rounded" />
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="sk-shimmer h-4 w-56 max-w-full rounded" />
+                    <div className="sk-shimmer h-3 w-28 rounded" />
+                  </div>
+                  <div className="sk-shimmer hidden h-3 w-16 rounded sm:block" />
+                  <div className="sk-shimmer hidden h-3 w-14 rounded sm:block" />
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </section>
+          ) : (
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} className="panel overflow-hidden">
+                  <div className="sk-shimmer aspect-video w-full" />
+                  <div className="space-y-2 p-4">
+                    <div className="sk-shimmer h-4 w-4/5 rounded" />
+                    <div className="sk-shimmer h-3 w-1/3 rounded" />
+                    <div className="sk-shimmer h-3 w-2/3 rounded" />
+                    <div className="sk-shimmer h-3 w-1/4 rounded" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )
         ) : state.error ? (
           <div className="panel sk-fade-in">
             <LoadError error={state.error} onRetry={state.refetch} />
@@ -423,7 +495,7 @@ function Recordings() {
           <div className="panel sk-fade-in space-y-3 p-14 text-center text-sm text-muted-foreground">
             <p>{filtersActive ? tr("recordings.emptyFiltered") : tr("recordings.emptyPage")}</p>
             {filtersActive ? (
-              <Button size="sm" variant="outline" onClick={clearFilters}>
+              <Button type="button" size="sm" variant="outline" onClick={clearFilters}>
                 <X className="h-3.5 w-3.5" aria-hidden="true" /> {tr("recordings.clearFilters")}
               </Button>
             ) : null}
@@ -437,7 +509,7 @@ function Recordings() {
                 eager={i < 6}
                 isAdmin={isAdmin}
                 selected={selected.has(row.recording.id)}
-                onToggle={() => toggle(row.recording.id)}
+                onToggle={toggle}
                 progress={deleteProgress[row.recording.id] ?? null}
               />
             ))}
@@ -463,12 +535,12 @@ function Recordings() {
           onPrev={() => {
             setOffset(Math.max(0, offset - limit));
             setSelected(new Set());
-            window.scrollTo({ top: 0, behavior: "smooth" });
+            scrollToTopAccessible();
           }}
           onNext={() => {
             setOffset(offset + limit);
             setSelected(new Set());
-            window.scrollTo({ top: 0, behavior: "smooth" });
+            scrollToTopAccessible();
           }}
         />
       </div>

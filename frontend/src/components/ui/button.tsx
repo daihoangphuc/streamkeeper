@@ -34,24 +34,15 @@ const buttonVariants = cva(
   },
 );
 
-export interface ButtonProps
-  extends React.ButtonHTMLAttributes<HTMLButtonElement>, VariantProps<typeof buttonVariants> {
-  asChild?: boolean;
-}
+export type ButtonProps = React.ComponentProps<"button"> &
+  VariantProps<typeof buttonVariants> & {
+    asChild?: boolean;
+  };
 
-const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant, size, asChild = false, type, ...props }, ref) => {
-    const Comp = asChild ? Slot : "button";
-    const resolvedProps = asChild ? props : { type: type ?? "button", ...props };
-    return (
-      <Comp
-        className={cn(buttonVariants({ variant, size, className }))}
-        ref={ref}
-        {...resolvedProps}
-      />
-    );
-  },
-);
-Button.displayName = "Button";
+function Button({ className, variant, size, asChild = false, type, ...props }: ButtonProps) {
+  const Comp = asChild ? Slot : "button";
+  const resolvedProps = asChild ? props : { type: type ?? "button", ...props };
+  return <Comp className={cn(buttonVariants({ variant, size, className }))} {...resolvedProps} />;
+}
 
 export { Button, buttonVariants };

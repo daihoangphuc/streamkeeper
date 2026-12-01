@@ -10,6 +10,14 @@ import { describeApiError } from "@/lib/api-client";
 import { useT } from "@/lib/i18n";
 import { buildLogStreamUrl, fetchLogTicket, type SystemLogEvent } from "@/lib/system-api";
 
+function SystemGuard() {
+  return (
+    <AdminGuard>
+      <SystemPage />
+    </AdminGuard>
+  );
+}
+
 export const Route = createFileRoute("/system")({
   head: () => ({
     meta: [
@@ -20,11 +28,7 @@ export const Route = createFileRoute("/system")({
       },
     ],
   }),
-  component: () => (
-    <AdminGuard>
-      <SystemPage />
-    </AdminGuard>
-  ),
+  component: SystemGuard,
 });
 
 function SystemPage() {
@@ -100,6 +104,8 @@ function LogPanel() {
   const [error, setError] = useState<string | null>(null);
   const [autoScroll, setAutoScroll] = useState(true);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const pendingEventsRef = useRef<SystemLogEvent[]>([]);
+  const rafIdRef = useRef<number | null>(null);
 
   useEffect(() => {
     const id = window.setTimeout(() => setQueryDebounced(queryInput.trim()), 400);
@@ -120,6 +126,19 @@ function LogPanel() {
     let retry: number | undefined;
     let cancelled = false;
 
+    const flush = () => {
+      rafIdRef.current = null;
+      const batch = pendingEventsRef.current;
+      if (batch.length === 0) return;
+      pendingEventsRef.current = [];
+      setEvents((prev) => {
+        const next = prev.length + batch.length;
+        return next <= 500
+          ? [...prev, ...batch]
+          : [...prev.slice(-(500 - batch.length)), ...batch].slice(-500);
+      });
+    };
+
     const connect = async () => {
       try {
         const ticket = await fetchLogTicket();
@@ -133,7 +152,10 @@ function LogPanel() {
           try {
             const payload = JSON.parse(message.data) as SystemLogEvent & { type?: string };
             if (payload.type === "hello") return;
-            setEvents((prev) => [...prev.slice(-499), payload]);
+            pendingEventsRef.current.push(payload);
+            if (rafIdRef.current === null) {
+              rafIdRef.current = window.requestAnimationFrame(flush);
+            }
           } catch {
             /* ignore malformed frame */
           }
@@ -160,6 +182,11 @@ function LogPanel() {
     return () => {
       cancelled = true;
       if (retry) window.clearTimeout(retry);
+      if (rafIdRef.current !== null) {
+        window.cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+      pendingEventsRef.current = [];
       source?.close();
       setConnected(false);
     };

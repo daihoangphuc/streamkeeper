@@ -14,7 +14,7 @@ export function TikTokIcon({ className }: { className?: string }) {
  * union tied to mock data.
  */
 const PLATFORM_STYLES: Record<string, { label: string; color: string }> = {
-  tiktok: { label: "TikTok", color: "bg-black text-white border-border" },
+  tiktok: { label: "TikTok", color: "platform-dark border-border" },
   dummy: { label: "DM", color: "bg-muted-foreground text-background" },
 };
 
@@ -25,12 +25,12 @@ export function PlatformDot({ platform, className }: { platform: string; classNa
       <span
         title="TikTok"
         className={cn(
-          "inline-flex h-4 items-center gap-1 rounded bg-[#010101] dark:bg-[#161823] px-1.5 font-mono text-[9px] font-semibold tracking-wider text-white border border-border/50",
+          "platform-tiktok inline-flex h-4 items-center gap-1 rounded border border-border/50 px-1.5 font-mono text-[10px] font-semibold tracking-wider",
           className,
         )}
       >
-        <TikTokIcon className="h-2.5 w-2.5 shrink-0 fill-current text-[#25F4EE] drop-shadow-[0_0_2px_#FE2C55]" />
-        <span className="font-sans text-[10px] font-semibold text-white">TikTok</span>
+        <TikTokIcon className="platform-tiktok-icon h-2.5 w-2.5 shrink-0 fill-current" />
+        <span className="font-sans text-[10px] font-semibold">TikTok</span>
       </span>
     );
   }
@@ -43,7 +43,7 @@ export function PlatformDot({ platform, className }: { platform: string; classNa
     <span
       title={platform}
       className={cn(
-        "inline-flex h-4 items-center rounded px-1 font-mono text-[9px] font-bold tracking-tight",
+        "inline-flex h-4 items-center rounded px-1 font-mono text-[10px] font-bold tracking-tight",
         style.color,
         className,
       )}

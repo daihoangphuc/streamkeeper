@@ -6,6 +6,7 @@ import io
 import os
 import random
 import zlib
+from collections import OrderedDict
 from collections.abc import AsyncIterator
 
 import httpx
@@ -74,8 +75,9 @@ class TelegramClient:
         self._max_retries = settings.telegram_max_retries
         self._request_timeout = settings.telegram_request_timeout
 
-        limits = httpx.Limits(max_connections=16, max_keepalive_connections=8)
-        self._client = httpx.AsyncClient(timeout=self._request_timeout, limits=limits)
+        limits = httpx.Limits(max_connections=32, max_keepalive_connections=16)
+        timeout = httpx.Timeout(self._request_timeout, connect=15.0, pool=15.0)
+        self._client = httpx.AsyncClient(timeout=timeout, limits=limits)
 
         self._rate_limiter = asyncio.Lock()
         self._last_upload_time = 0.0
@@ -89,6 +91,108 @@ class TelegramClient:
 
         self._delete_messages_supported = True
         self._delete_messages_warned = False
+
+        # Remember per-session custom tokens and winning pool tokens per file_id /
+        # file_path so getFile + download use the exact bot that uploaded the chunk.
+        self._extra_tokens: list[str] = []
+        self._file_id_tokens: OrderedDict[str, str] = OrderedDict()
+        self._file_path_tokens: OrderedDict[str, str] = OrderedDict()
+        self._max_token_cache = 4096
+
+    @staticmethod
+    def _remember_lru(cache: OrderedDict[str, str], key: str, value: str, max_len: int) -> None:
+        if not key or not value:
+            return
+        cache[key] = value
+        cache.move_to_end(key)
+        while len(cache) > max_len:
+            cache.popitem(last=False)
+
+    def note_candidate_token(
+        self,
+        token: str | None,
+        *,
+        file_id: str | None = None,
+        file_path: str | None = None,
+    ) -> None:
+        clean = (token or "").strip()
+        if not clean:
+            return
+        if clean != self._token and clean not in self._tokens:
+            if clean in self._extra_tokens:
+                self._extra_tokens.remove(clean)
+            self._extra_tokens.insert(0, clean)
+            if len(self._extra_tokens) > 32:
+                self._extra_tokens.pop()
+        if file_id:
+            self._remember_lru(self._file_id_tokens, file_id, clean, self._max_token_cache)
+        if file_path:
+            for variant in self._file_path_candidates(file_path):
+                self._remember_lru(self._file_path_tokens, variant, clean, self._max_token_cache)
+            self._remember_lru(self._file_path_tokens, file_path, clean, self._max_token_cache)
+
+    def _candidate_tokens_for_file_id(self, file_id: str) -> list[str]:
+        ordered: list[str] = []
+        remembered = self._file_id_tokens.get(file_id)
+        for tok in (remembered, self._token, *self._tokens, *self._extra_tokens):
+            clean = (tok or "").strip()
+            if clean and clean not in ordered:
+                ordered.append(clean)
+        return ordered or ([self._token] if self._token else [""])
+
+    def _file_path_candidates(self, file_path: str) -> list[str]:
+        normalized = file_path.replace("\\", "/")
+        candidates: list[str] = []
+        data_dir = self._bot_api_data_dir.replace("\\", "/").rstrip("/")
+        if normalized.startswith("/") and data_dir:
+            prefix = data_dir + "/"
+            if normalized.startswith(prefix):
+                rest = normalized[len(prefix):].lstrip("/")
+                parts = rest.split("/", 1)
+                if len(parts) == 2 and parts[0]:
+                    if parts[0].isdigit():
+                        candidates.append(parts[1].lstrip("/"))
+                        candidates.append(rest)
+                    else:
+                        candidates.append(rest)
+                        candidates.append(parts[1].lstrip("/"))
+                elif rest:
+                    candidates.append(rest)
+        candidates.append(normalized.lstrip("/"))
+        return list(dict.fromkeys(candidates))
+
+    def _candidate_tokens_for_file_path(self, file_path: str, path_candidates: list[str]) -> list[str]:
+        normalized = file_path.replace("\\", "/")
+        ordered: list[str] = []
+        remembered = self._file_path_tokens.get(file_path) or self._file_path_tokens.get(normalized)
+        if remembered:
+            ordered.append(remembered)
+        for cand in path_candidates:
+            tok = self._file_path_tokens.get(cand)
+            if tok and tok not in ordered:
+                ordered.append(tok)
+
+        all_known = [
+            tok.strip()
+            for tok in (self._token, *self._tokens, *self._extra_tokens)
+            if tok and tok.strip()
+        ]
+        # Local Bot API paths follow "<data_dir>/<bot_id>/documents/...";
+        # match <bot_id> directly to the token whose numeric prefix matches.
+        data_dir = self._bot_api_data_dir.replace("\\", "/").rstrip("/")
+        if normalized.startswith("/") and data_dir:
+            prefix = data_dir + "/"
+            if normalized.startswith(prefix):
+                bot_dir = normalized[len(prefix):].split("/", 1)[0]
+                if bot_dir:
+                    for tok in all_known:
+                        if tok.split(":", 1)[0] == bot_dir and tok not in ordered:
+                            ordered.append(tok)
+
+        for tok in all_known:
+            if tok not in ordered:
+                ordered.append(tok)
+        return ordered or ([self._token] if self._token else [""])
 
     def _next_token(self) -> str:
         if not self._tokens:
@@ -337,15 +441,46 @@ class TelegramClient:
         raise last_exc or RuntimeError(f"sendDocument exhausted retries for {filename}")
 
     async def get_file_path(self, file_id: str) -> str:
-        response = await self._request_with_retry(
-            "POST",
-            f"/bot{self._token}/getFile",
-            json={"file_id": file_id},
-        )
-        result = response.json()
-        if not result.get("ok"):
-            raise ValueError(f"Telegram getFile failed: {result.get('description')}")
-        return result["result"]["file_path"]
+        candidates = self._candidate_tokens_for_file_id(file_id)
+        last_exc: Exception | None = None
+        for idx, token in enumerate(candidates):
+            try:
+                response = await self._request_with_retry(
+                    "POST",
+                    f"/bot{token}/getFile",
+                    json={"file_id": file_id},
+                )
+                result = response.json()
+                if not result.get("ok"):
+                    raise ValueError(f"Telegram getFile failed: {result.get('description')}")
+                file_path = result["result"]["file_path"]
+                self._remember_lru(self._file_id_tokens, file_id, token, self._max_token_cache)
+                for variant in self._file_path_candidates(file_path):
+                    self._remember_lru(self._file_path_tokens, variant, token, self._max_token_cache)
+                self._remember_lru(self._file_path_tokens, file_path, token, self._max_token_cache)
+                if idx > 0:
+                    log.info("telegram.get_file_pool_resolved", pool_index=idx)
+                return file_path
+            except TelegramFileTooBigError:
+                raise
+            except httpx.HTTPStatusError as exc:
+                last_exc = exc
+                if exc.response.status_code in (400, 401, 403, 404) and idx + 1 < len(candidates):
+                    log.debug(
+                        "telegram.get_file_token_miss",
+                        pool_index=idx,
+                        status_code=exc.response.status_code,
+                    )
+                    continue
+                raise
+            except ValueError as exc:
+                last_exc = exc
+                if idx + 1 < len(candidates):
+                    log.debug("telegram.get_file_token_miss", pool_index=idx, error=str(exc))
+                    continue
+                raise
+        assert last_exc is not None
+        raise last_exc
 
     async def stream_file(self, file_path: str, chunk_size: int = 65536) -> AsyncIterator[bytes]:
         if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path):
@@ -360,21 +495,13 @@ class TelegramClient:
                 await asyncio.to_thread(f.close)
             return
 
-        candidates: list[str] = []
-        if file_path.startswith("/") and self._bot_api_data_dir:
-            prefix = self._bot_api_data_dir + "/"
-            if file_path.startswith(prefix):
-                rest = file_path[len(prefix):]
-                parts = rest.split("/", 1)
-                if len(parts) == 2 and parts[0]:
-                    candidates.append(parts[1].lstrip("/"))
-                candidates.append(rest.lstrip("/"))
-        candidates.append(file_path.lstrip("/"))
-        candidates = list(dict.fromkeys(candidates))
+        path_candidates = self._file_path_candidates(file_path)
+        token_candidates = self._candidate_tokens_for_file_path(file_path, path_candidates)
+        attempts = [(tok, clean_path) for tok in token_candidates for clean_path in path_candidates]
 
         last_exc: Exception | None = None
-        for clean_path in candidates:
-            url = f"{self._api_base}/file/bot{self._token}/{clean_path}"
+        for idx, (tok, clean_path) in enumerate(attempts):
+            url = f"{self._api_base}/file/bot{tok}/{clean_path}"
             masked_url = self._redact_url(url)
             try:
                 async with self._client.stream("GET", url) as r:
@@ -384,8 +511,8 @@ class TelegramClient:
                 return
             except httpx.HTTPStatusError as e:
                 last_exc = e
-                if e.response.status_code == 404 and len(candidates) > 1:
-                    log.debug("telegram.download_path_miss", url=masked_url, status_code=404)
+                if e.response.status_code in (400, 401, 404) and idx + 1 < len(attempts):
+                    log.debug("telegram.download_path_miss", url=masked_url, status_code=e.response.status_code)
                     continue
                 log.error("telegram.download_failed", url=masked_url, status_code=e.response.status_code)
                 raise

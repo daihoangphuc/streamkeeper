@@ -59,7 +59,7 @@ export function useHealth(pollMs: number = DEFAULT_POLL_MS) {
     const controller = new AbortController();
     inflight.current = controller;
 
-    setState((prev) => ({ ...prev, status: "loading" }));
+    setState((prev) => (prev.healthz ? prev : { ...prev, status: "loading" }));
 
     const [healthz] = await Promise.allSettled([fetchHealthz(controller.signal)]);
 
@@ -87,11 +87,15 @@ export function useHealth(pollMs: number = DEFAULT_POLL_MS) {
   useEffect(() => {
     if (suspended) return;
     let intervalId: ReturnType<typeof setInterval> | null = null;
+    const pollIfVisible = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void refresh();
+    };
     // Delay lần gọi đầu tiên 2.5 giây để nhường toàn bộ băng thông mạng cho dữ liệu chính của trang.
     const initialTimer = setTimeout(() => {
-      void refresh();
+      pollIfVisible();
       if (pollMs) {
-        intervalId = setInterval(() => void refresh(), pollMs);
+        intervalId = setInterval(pollIfVisible, pollMs);
       }
     }, 2500);
 

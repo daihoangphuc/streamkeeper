@@ -39,16 +39,20 @@ export function UploadProgressBar({
   const failed = progress.phase === "failed";
   const done = progress.phase === "done" || progress.percent >= 100;
   const label = PHASE_LABEL[progress.phase] ?? progress.phase;
+  const pct = Math.min(100, Math.max(2, progress.percent ?? 0));
 
   return (
-    <div className={cn("w-full", className)}>
+    <div className={cn("w-full", className)} aria-live="polite">
       <div className="flex items-center gap-2 font-mono text-[11px] text-muted-foreground">
         {done || failed ? (
           <UploadCloud
+            aria-hidden="true"
             className={cn("h-3.5 w-3.5", failed ? "text-destructive" : "text-success")}
           />
         ) : (
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+          <span className="sk-spinner inline-flex text-primary" aria-hidden="true">
+            <Loader2 className="h-3.5 w-3.5" aria-hidden="true" />
+          </span>
         )}
         <span className={cn(failed && "text-destructive")}>{label}</span>
         <span className="tabular-nums">{(progress.percent ?? 0).toFixed(0)}%</span>
@@ -64,17 +68,26 @@ export function UploadProgressBar({
                 {fmtBytes(progress.bytes_done)} / {fmtBytes(progress.bytes_total)}
               </span>
             ) : null}
-            {!done && !failed ? <span>ETA {fmtEta(progress.eta_seconds)}</span> : null}
+            {!done && !failed ? (
+              <span className="tabular-nums">ETA {fmtEta(progress.eta_seconds)}</span>
+            ) : null}
           </>
         ) : null}
       </div>
-      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-surface-2">
+      <div
+        role="progressbar"
+        aria-label={label}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(progress.percent ?? 0)}
+        className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-surface-2"
+      >
         <div
           className={cn(
-            "h-full transition-[width] duration-500",
+            "h-full w-full origin-left transition-transform duration-500 ease-smooth",
             failed ? "bg-destructive" : done ? "bg-success" : "bg-primary",
           )}
-          style={{ width: `${Math.min(100, Math.max(2, progress.percent))}%` }}
+          style={{ transform: `scaleX(${pct / 100})` }}
         />
       </div>
     </div>
@@ -86,25 +99,28 @@ export function DeleteProgressBar({
   progress,
   className,
 }: {
-  progress: DeleteProgress;
+  progress: Pick<DeleteProgress, "percent" | "done" | "total" | "state" | "error">;
   className?: string;
 }) {
   const failed = progress.state === "active" && !!progress.error;
+  const pct = Math.min(100, Math.max(2, progress.percent ?? 0));
+  const statusText = failed
+    ? `Xoá thất bại: ${progress.error}`
+    : progress.state === "deleted"
+      ? "Đã xoá xong"
+      : "Đang xoá trên storage";
+
   return (
-    <div className={cn("w-full", className)}>
+    <div className={cn("w-full", className)} aria-live="polite">
       <div className="flex items-center gap-2 font-mono text-[11px] text-muted-foreground">
         {progress.state === "deleted" ? (
-          <Trash2 className="h-3.5 w-3.5 text-success" />
+          <Trash2 className="h-3.5 w-3.5 text-success" aria-hidden="true" />
         ) : (
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-destructive" />
+          <span className="sk-spinner inline-flex text-destructive" aria-hidden="true">
+            <Loader2 className="h-3.5 w-3.5" aria-hidden="true" />
+          </span>
         )}
-        <span className={cn(failed && "text-destructive")}>
-          {failed
-            ? `Xoá thất bại: ${progress.error}`
-            : progress.state === "deleted"
-              ? "Đã xoá xong"
-              : "Đang xoá trên storage"}
-        </span>
+        <span className={cn(failed && "text-destructive")}>{statusText}</span>
         <span className="tabular-nums">{(progress.percent ?? 0).toFixed(0)}%</span>
         {progress.total > 0 ? (
           <span className="tabular-nums">
@@ -112,17 +128,24 @@ export function DeleteProgressBar({
           </span>
         ) : null}
       </div>
-      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-surface-2">
+      <div
+        role="progressbar"
+        aria-label={statusText}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(progress.percent ?? 0)}
+        className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-surface-2"
+      >
         <div
           className={cn(
-            "h-full transition-[width] duration-500",
+            "h-full w-full origin-left transition-transform duration-500 ease-smooth",
             failed
               ? "bg-destructive"
               : progress.state === "deleted"
                 ? "bg-success"
                 : "bg-destructive",
           )}
-          style={{ width: `${Math.min(100, Math.max(2, progress.percent))}%` }}
+          style={{ transform: `scaleX(${pct / 100})` }}
         />
       </div>
     </div>

@@ -13,10 +13,18 @@ import { Topbar } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
 import { describeApiError, getApiBaseUrl, isApiBaseUrlConfigured } from "@/lib/api-client";
 import { fetchHealthz, fetchMetrics, fetchReadyz, type ProbeResult } from "@/lib/health-api";
-import { useT } from "@/lib/i18n";
+import { useLang, useT } from "@/lib/i18n";
 import { AdminGuard } from "@/components/admin-guard";
 import { useBffSession } from "@/lib/bff-auth";
 import { useCurrentUser } from "@/lib/use-current-user";
+
+function SettingsGuard() {
+  return (
+    <AdminGuard>
+      <SettingsPage />
+    </AdminGuard>
+  );
+}
 
 export const Route = createFileRoute("/settings")({
   head: () => ({
@@ -33,15 +41,12 @@ export const Route = createFileRoute("/settings")({
       },
     ],
   }),
-  component: () => (
-    <AdminGuard>
-      <Settings />
-    </AdminGuard>
-  ),
+  component: SettingsGuard,
 });
 
-function Settings() {
+function SettingsPage() {
   const tr = useT();
+  const vi = useLang() !== "en";
   return (
     <>
       <Topbar title={tr("page.settings.title")} subtitle={tr("page.settings.subtitle")} />
@@ -49,18 +54,18 @@ function Settings() {
       <div className="page-container mx-auto w-full max-w-4xl">
         <Section
           eyebrow="Security & account"
-          title="Tài khoản Quản trị & Xác thực"
-          icon={<ShieldCheck className="h-4 w-4" />}
+          title={vi ? "Tài khoản Quản trị & Xác thực" : "Admin Account & Authentication"}
+          icon={<ShieldCheck className="h-4 w-4" aria-hidden="true" />}
         >
-          <AdminAccountPanel />
+          <AdminAccountPanel vi={vi} />
         </Section>
 
         <Section
           eyebrow="Diagnostics"
-          title="Kết nối & Kiểm tra Backend"
-          icon={<Server className="h-4 w-4" />}
+          title={vi ? "Kết nối & Kiểm tra Backend" : "Backend Diagnostics & Probes"}
+          icon={<Server className="h-4 w-4" aria-hidden="true" />}
         >
-          <BackendDiagnosticsPanel />
+          <BackendDiagnosticsPanel vi={vi} />
         </Section>
       </div>
     </>
@@ -81,12 +86,15 @@ function Section({
   return (
     <section className="panel">
       <div className="flex items-center gap-3 border-b border-border px-5 py-3">
-        <span className="grid h-7 w-7 place-items-center rounded-md bg-surface-2 text-primary">
+        <span
+          aria-hidden="true"
+          className="grid h-7 w-7 place-items-center rounded-md bg-surface-2 text-primary"
+        >
           {icon}
         </span>
         <div>
           <div className="data-label">{eyebrow}</div>
-          <div className="text-sm font-semibold">{title}</div>
+          <h2 className="text-sm font-semibold">{title}</h2>
         </div>
       </div>
       <div className="p-5">{children}</div>
@@ -98,65 +106,88 @@ function Section({
 /* Admin Account Panel                                                         */
 /* -------------------------------------------------------------------------- */
 
-function AdminAccountPanel() {
+function AdminAccountPanel({ vi }: { vi: boolean }) {
   const { email, role, planTier, maxTargets, targetsUsed, canExportMp4, isLoading } =
     useCurrentUser();
   const bff = useBffSession();
+  const loadingText = vi ? "Đang tải…" : "Loading…";
 
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
-        Hệ thống StreamKeeper hiện được bảo vệ toàn diện bằng cơ chế{" "}
-        <span className="font-semibold text-foreground">Google OAuth 2.0 (OIDC) & Edge BFF</span>.
-        Toàn bộ phiên làm việc được quản lý tự động, an toàn và phân quyền theo mô hình Role-Based
-        Access Control (RBAC).
+        {vi ? (
+          <>
+            Hệ thống StreamKeeper hiện được bảo vệ toàn diện bằng cơ chế{" "}
+            <span className="font-semibold text-foreground">
+              Google OAuth 2.0 (OIDC) & Edge BFF
+            </span>
+            . Toàn bộ phiên làm việc được quản lý tự động, an toàn và phân quyền theo mô hình
+            Role-Based Access Control (RBAC).
+          </>
+        ) : (
+          <>
+            StreamKeeper is protected end-to-end by{" "}
+            <span className="font-semibold text-foreground">
+              Google OAuth 2.0 (OIDC) & Edge BFF
+            </span>
+            . Sessions are managed automatically with Role-Based Access Control (RBAC).
+          </>
+        )}
       </p>
 
       <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
         <div className="rounded-md border border-border bg-surface-2/40 p-3">
           <div className="data-label flex items-center gap-1.5">
-            <User className="h-3 w-3 text-primary" />
-            Email Quản trị
+            <User className="h-3 w-3 text-primary" aria-hidden="true" />
+            {vi ? "Email Quản trị" : "Admin Email"}
           </div>
           <div className="mt-1 truncate font-mono text-sm font-semibold text-foreground">
-            {isLoading ? "Đang tải…" : email || "—"}
+            {isLoading ? loadingText : email || "—"}
           </div>
         </div>
 
         <div className="rounded-md border border-border bg-surface-2/40 p-3">
           <div className="data-label flex items-center gap-1.5">
-            <ShieldCheck className="h-3 w-3 text-primary" />
-            Vai trò (Role)
+            <ShieldCheck className="h-3 w-3 text-primary" aria-hidden="true" />
+            {vi ? "Vai trò (Role)" : "Role"}
           </div>
           <div className="mt-1 font-mono text-sm font-semibold uppercase text-primary">
-            {isLoading ? "Đang tải…" : role || "OWNER / SUPER ADMIN"}
+            {isLoading ? loadingText : role || "OWNER / SUPER ADMIN"}
           </div>
         </div>
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="rounded-md border border-border bg-surface-2/40 p-3">
-          <div className="data-label">Gói dịch vụ (Plan)</div>
+          <div className="data-label">{vi ? "Gói dịch vụ (Plan)" : "Plan Tier"}</div>
           <div className="mt-1 font-mono text-sm font-semibold uppercase text-foreground">
-            {isLoading ? "Đang tải…" : planTier}
+            {isLoading ? loadingText : planTier}
           </div>
         </div>
         <div className="rounded-md border border-border bg-surface-2/40 p-3">
-          <div className="data-label">Hạn mức Targets</div>
+          <div className="data-label">{vi ? "Hạn mức Targets" : "Targets Quota"}</div>
           <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-foreground">
-            {isLoading ? "Đang tải…" : `${targetsUsed} / ${maxTargets === 0 ? "∞" : maxTargets}`}
+            {isLoading ? loadingText : `${targetsUsed} / ${maxTargets === 0 ? "∞" : maxTargets}`}
           </div>
         </div>
         <div className="rounded-md border border-border bg-surface-2/40 p-3">
-          <div className="data-label">Xuất / Tải MP4</div>
+          <div className="data-label">{vi ? "Xuất / Tải MP4" : "MP4 Export"}</div>
           <div className="mt-1 font-mono text-sm font-semibold text-foreground">
-            {isLoading ? "Đang tải…" : canExportMp4 ? "Đã mở khoá" : "Khoá (Pro+)"}
+            {isLoading
+              ? loadingText
+              : canExportMp4
+                ? vi
+                  ? "Đã mở khoá"
+                  : "Unlocked"
+                : vi
+                  ? "Khoá (Pro+)"
+                  : "Locked (Pro+)"}
           </div>
         </div>
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/80 bg-surface-2/20 p-3 text-xs text-muted-foreground">
-        <span>Phương thức lưu trữ Token:</span>
+        <span>{vi ? "Phương thức lưu trữ Token:" : "Token Storage:"}</span>
         <span className="font-mono font-medium text-foreground">
           {bff.enabled
             ? "Edge BFF HttpOnly Cookie (AES-256-GCM · Zero Client Token)"
@@ -178,7 +209,7 @@ type TestState =
   | { phase: "partial"; probes: ProbeResult[]; title: string; message: string; hint?: string }
   | { phase: "error"; title: string; message: string; hint?: string };
 
-function BackendDiagnosticsPanel() {
+function BackendDiagnosticsPanel({ vi }: { vi: boolean }) {
   const [test, setTest] = useState<TestState>({ phase: "idle" });
 
   const baseUrl = getApiBaseUrl();
@@ -186,24 +217,27 @@ function BackendDiagnosticsPanel() {
 
   const runTest = useCallback(async () => {
     setTest({ phase: "testing" });
-    try {
-      const healthz = await fetchHealthz();
-      const rest = await Promise.allSettled([fetchReadyz(), fetchMetrics()]);
-      const probes: ProbeResult[] = [healthz];
-      let failure: unknown;
-      for (const r of rest) {
-        if (r.status === "fulfilled") probes.push(r.value);
-        else failure ??= r.reason;
-      }
-      if (failure) {
-        const d = describeApiError(failure);
-        setTest({ phase: "partial", probes, title: d.title, message: d.message, hint: d.hint });
-      } else {
-        setTest({ phase: "ok", probes });
-      }
-    } catch (error) {
-      const d = describeApiError(error);
+    const [healthzRes, readyzRes, metricsRes] = await Promise.allSettled([
+      fetchHealthz(),
+      fetchReadyz(),
+      fetchMetrics(),
+    ]);
+    if (healthzRes.status === "rejected") {
+      const d = describeApiError(healthzRes.reason);
       setTest({ phase: "error", title: d.title, message: d.message, hint: d.hint });
+      return;
+    }
+    const probes: ProbeResult[] = [healthzRes.value];
+    let failure: unknown;
+    for (const r of [readyzRes, metricsRes]) {
+      if (r.status === "fulfilled") probes.push(r.value);
+      else failure ??= r.reason;
+    }
+    if (failure) {
+      const d = describeApiError(failure);
+      setTest({ phase: "partial", probes, title: d.title, message: d.message, hint: d.hint });
+    } else {
+      setTest({ phase: "ok", probes });
     }
   }, []);
 
@@ -219,8 +253,10 @@ function BackendDiagnosticsPanel() {
             className={`truncate font-mono text-sm ${configured ? "text-foreground" : "text-destructive"}`}
           >
             {configured
-              ? baseUrl || "(cùng domain / reverse proxy)"
-              : "VITE_API_BASE_URL chưa được khai báo"}
+              ? baseUrl || (vi ? "(cùng domain / reverse proxy)" : "(same origin / reverse proxy)")
+              : vi
+                ? "VITE_API_BASE_URL chưa được khai báo"
+                : "VITE_API_BASE_URL is not configured"}
           </span>
         </div>
       </div>
@@ -234,21 +270,30 @@ function BackendDiagnosticsPanel() {
           className="gap-2"
         >
           {testing ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
           ) : (
-            <PlugZap className="h-3.5 w-3.5 text-primary" />
+            <PlugZap className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
           )}
-          {testing ? "Đang kiểm tra kết nối…" : "Kiểm tra kết nối backend"}
+          {testing
+            ? vi
+              ? "Đang kiểm tra kết nối…"
+              : "Checking connection…"
+            : vi
+              ? "Kiểm tra kết nối backend"
+              : "Check backend connection"}
         </Button>
       </div>
 
       {test.phase === "ok" && (
-        <div className="space-y-2 rounded-md border border-success/30 bg-success/5 p-3">
+        <div
+          role="status"
+          className="space-y-2 rounded-md border border-success/30 bg-success/5 p-3"
+        >
           <div className="flex items-center gap-2 text-xs font-semibold text-success">
-            <CheckCircle2 className="h-4 w-4" />
-            Backend đang trực tuyến và phản hồi tốt
+            <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+            {vi ? "Backend đang trực tuyến và phản hồi tốt" : "Backend is online and healthy"}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 font-mono text-xs">
+          <div className="grid grid-cols-1 gap-2 pt-1 font-mono text-xs tabular-nums sm:grid-cols-3">
             {test.probes.map((p) => (
               <div key={p.name} className="rounded border border-border/60 bg-background/50 p-2">
                 <div className="data-label">/{p.name}</div>
@@ -262,13 +307,13 @@ function BackendDiagnosticsPanel() {
       )}
 
       {test.phase === "partial" && (
-        <div className="space-y-2 rounded-md border border-warn/40 bg-warn/5 p-3">
+        <div role="status" className="space-y-2 rounded-md border border-warn/40 bg-warn/5 p-3">
           <div className="flex items-center gap-2 text-xs font-semibold text-warn">
-            <AlertTriangle className="h-4 w-4" />
+            <AlertTriangle className="h-4 w-4" aria-hidden="true" />
             {test.title}
           </div>
           <p className="mt-1 text-xs text-muted-foreground">{test.message}</p>
-          <div className="grid grid-cols-1 gap-2 pt-1 font-mono text-xs sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-2 pt-1 font-mono text-xs tabular-nums sm:grid-cols-3">
             {test.probes.map((p) => (
               <div key={p.name} className="rounded border border-border/60 bg-background/50 p-2">
                 <div className="data-label">/{p.name}</div>
@@ -285,9 +330,9 @@ function BackendDiagnosticsPanel() {
       )}
 
       {test.phase === "error" && (
-        <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3">
+        <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 p-3">
           <div className="flex items-center gap-2 text-xs font-semibold text-destructive">
-            <AlertTriangle className="h-4 w-4" />
+            <AlertTriangle className="h-4 w-4" aria-hidden="true" />
             {test.title}
           </div>
           <p className="mt-1 text-xs text-muted-foreground">{test.message}</p>

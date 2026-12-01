@@ -1,9 +1,8 @@
-import { useState, useSyncExternalStore } from "react";
+import { Suspense, lazy, useState, useSyncExternalStore } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { Languages, LogOut, Moon, Sun } from "lucide-react";
 import { toast } from "sonner";
 import { purgeGlobalQueryCache } from "@/lib/queries";
-import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { themeStore, toggleThemeWithTransition } from "@/lib/theme";
 import { setLang, useLang, useT } from "@/lib/i18n";
@@ -11,6 +10,10 @@ import { useAuth0 } from "@/lib/auth0";
 import { setApiKeyCredential } from "@/lib/auth-token";
 import { logoutBff, useBffSession } from "@/lib/bff-auth";
 import { cn } from "@/lib/utils";
+
+const LazyConfirmDialog = lazy(() =>
+  import("@/components/confirm-dialog").then((m) => ({ default: m.ConfirmDialog })),
+);
 
 /** Nút đổi ngôn ngữ VI/EN cho console (persist localStorage). */
 export function LangToggle({ className }: { className?: string }) {
@@ -58,18 +61,22 @@ export function ThemeToggle({ className }: { className?: string }) {
       className={cn("touch-44 h-9 w-9 shrink-0 text-muted-foreground", className)}
     >
       <span className="relative grid h-4 w-4 place-items-center" aria-hidden="true">
-        <Sun
+        <span
           className={cn(
-            "h-4 w-4 transition-[transform,opacity] duration-250 ease-smooth",
+            "inline-flex transition-[transform,opacity] duration-250 ease-smooth",
             dark ? "rotate-0 scale-100 opacity-100" : "-rotate-90 scale-0 opacity-0",
           )}
-        />
-        <Moon
+        >
+          <Sun className="h-4 w-4" aria-hidden="true" />
+        </span>
+        <span
           className={cn(
-            "absolute h-4 w-4 transition-[transform,opacity] duration-250 ease-smooth",
+            "absolute inline-flex transition-[transform,opacity] duration-250 ease-smooth",
             dark ? "rotate-90 scale-0 opacity-0" : "rotate-0 scale-100 opacity-100",
           )}
-        />
+        >
+          <Moon className="h-4 w-4" aria-hidden="true" />
+        </span>
       </span>
     </Button>
   );
@@ -114,42 +121,46 @@ export function SidebarLogout({ className }: { className?: string }) {
         <LogOut className="h-4 w-4" aria-hidden="true" />
       </Button>
 
-      <ConfirmDialog
-        open={confirming}
-        onOpenChange={setConfirming}
-        title={tr("shell.logoutTitle")}
-        description={tr("shell.logoutDesc")}
-        confirmLabel={tr("shell.logoutConfirm")}
-        cancelLabel={tr("shell.logoutStay")}
-        destructive
-        onConfirm={() => {
-          setConfirming(false);
-          // Xoá cả API key trong localStorage (chế độ 1 user) lẫn cookie/token.
-          setApiKeyCredential(null);
-          purgeGlobalQueryCache();
-          if (bff.enabled) {
-            void logoutBff().then(({ logoutUrl }) => {
+      {confirming ? (
+        <Suspense fallback={null}>
+          <LazyConfirmDialog
+            open={confirming}
+            onOpenChange={setConfirming}
+            title={tr("shell.logoutTitle")}
+            description={tr("shell.logoutDesc")}
+            confirmLabel={tr("shell.logoutConfirm")}
+            cancelLabel={tr("shell.logoutStay")}
+            destructive
+            onConfirm={() => {
+              setConfirming(false);
+              // Xoá cả API key trong localStorage (chế độ 1 user) lẫn cookie/token.
+              setApiKeyCredential(null);
+              purgeGlobalQueryCache();
+              if (bff.enabled) {
+                void logoutBff().then(({ logoutUrl }) => {
+                  toast.success(tr("shell.logoutSuccess"), {
+                    description: tr("shell.logoutSuccessDesc"),
+                  });
+                  if (logoutUrl) {
+                    window.location.assign(logoutUrl);
+                  } else {
+                    void navigate({ to: "/login" });
+                  }
+                });
+                return;
+              }
               toast.success(tr("shell.logoutSuccess"), {
                 description: tr("shell.logoutSuccessDesc"),
               });
-              if (logoutUrl) {
-                window.location.assign(logoutUrl);
+              if (auth0Authenticated && auth0Logout) {
+                auth0Logout();
               } else {
                 void navigate({ to: "/login" });
               }
-            });
-            return;
-          }
-          toast.success(tr("shell.logoutSuccess"), {
-            description: tr("shell.logoutSuccessDesc"),
-          });
-          if (auth0Authenticated && auth0Logout) {
-            auth0Logout();
-          } else {
-            void navigate({ to: "/login" });
-          }
-        }}
-      />
+            }}
+          />
+        </Suspense>
+      ) : null}
     </>
   );
 }

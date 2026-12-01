@@ -2,6 +2,7 @@
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { fmtBytes, fmtDuration } from "@/lib/format";
+import { useLang } from "@/lib/i18n";
 import type { ArchiveDayOut } from "@/lib/api-types";
 import { TrendStat } from "./kpi";
 
@@ -33,16 +34,17 @@ export function buildDayBuckets(raw: ArchiveDayOut[]): DayBucket[] {
   });
 }
 
-export function TrendLegend() {
+export function TrendLegend({ lang = "vi" }: { lang?: "vi" | "en" }) {
+  const vi = lang !== "en";
   return (
     <div className="flex items-center gap-3 data-label">
       <span className="flex items-center gap-1.5">
         <span className="h-2.5 w-2.5 rounded-sm bg-gradient-to-t from-primary/40 to-primary" />
-        dung lượng
+        {vi ? "dung lượng" : "storage"}
       </span>
       <span className="flex items-center gap-1.5">
         <span className="h-1.5 w-1.5 rounded-full bg-signal" />
-        số bản ghi
+        {vi ? "số bản ghi" : "recordings"}
       </span>
     </div>
   );
@@ -55,6 +57,8 @@ type TooltipState = {
 } | null;
 
 export function ArchiveTrend({ days: rawDays }: { days: ArchiveDayOut[] }) {
+  const lang = useLang();
+  const vi = lang !== "en";
   const [tooltip, setTooltip] = useState<TooltipState>(null);
 
   // Overview re-renders on every SSE frame. All chart derivations are pure and
@@ -101,10 +105,23 @@ export function ArchiveTrend({ days: rawDays }: { days: ArchiveDayOut[] }) {
     };
   }, [rawDays]);
 
+  function openDayTooltip(el: HTMLButtonElement, day: DayBucket) {
+    const rect = el.getBoundingClientRect();
+    const rawX = rect.left + rect.width / 2;
+    const maxW = typeof window !== "undefined" ? Math.max(96, window.innerWidth - 96) : rawX;
+    setTooltip({
+      day,
+      x: Math.max(96, Math.min(maxW, rawX)),
+      y: Math.max(100, rect.top),
+    });
+  }
+
   if (totalCount === 0) {
     return (
       <div className="py-12 text-center text-xs text-muted-foreground">
-        Chưa có bản ghi nào trong {TREND_DAYS} ngày gần đây.
+        {vi
+          ? `Chưa có bản ghi nào trong ${TREND_DAYS} ngày gần đây.`
+          : `No recordings in the last ${TREND_DAYS} days.`}
       </div>
     );
   }
@@ -115,27 +132,37 @@ export function ArchiveTrend({ days: rawDays }: { days: ArchiveDayOut[] }) {
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <TrendStat label="Tổng dung lượng (14 ngày)" value={fmtBytes(totalBytes)} />
         <TrendStat
-          label="Bản ghi"
-          value={`${totalCount}`}
-          note={`${activeDays}/${TREND_DAYS} ngày có hoạt động`}
+          label={vi ? "Tổng dung lượng (14 ngày)" : "Total storage (14d)"}
+          value={fmtBytes(totalBytes)}
         />
-        <TrendStat label="Tổng thời lượng" value={fmtDuration(totalDuration)} />
         <TrendStat
-          label={hoveredDay ? "Đang chọn" : "Ngày cao nhất"}
+          label={vi ? "Bản ghi" : "Recordings"}
+          value={`${totalCount}`}
+          note={
+            vi
+              ? `${activeDays}/${TREND_DAYS} ngày có hoạt động`
+              : `${activeDays}/${TREND_DAYS} active days`
+          }
+        />
+        <TrendStat
+          label={vi ? "Tổng thời lượng" : "Total duration"}
+          value={fmtDuration(totalDuration)}
+        />
+        <TrendStat
+          label={hoveredDay ? (vi ? "Đang chọn" : "Selected") : vi ? "Ngày cao nhất" : "Peak day"}
           value={activeInfo.label}
           note={
             activeInfo.bytes > 0
-              ? `${fmtBytes(activeInfo.bytes)} · ${activeInfo.count} bản ghi`
-              : "0 B · 0 bản ghi"
+              ? `${fmtBytes(activeInfo.bytes)} · ${activeInfo.count} ${vi ? "bản ghi" : "recs"}`
+              : `0 B · 0 ${vi ? "bản ghi" : "recs"}`
           }
         />
       </div>
 
       <div className="relative pl-12 sm:pl-14">
         {/* Nhãn trục dung lượng */}
-        <div className="absolute left-0 top-0 flex h-44 w-12 flex-col justify-between text-right font-mono text-[10px] text-muted-foreground">
+        <div className="absolute left-0 top-0 flex h-44 w-12 flex-col justify-between text-right font-mono text-[10px] tabular-nums text-muted-foreground">
           <span>{fmtBytes(maxBytes)}</span>
           <span>{fmtBytes(maxBytes / 2)}</span>
           <span>0</span>
@@ -155,21 +182,22 @@ export function ArchiveTrend({ days: rawDays }: { days: ArchiveDayOut[] }) {
               const pct = d.bytes > 0 ? Math.max(3, (d.bytes / maxBytes) * 100) : 0;
               const isHovered = hoveredDay?.key === d.key;
               return (
-                <div
+                <button
                   key={d.key}
-                  className="group relative flex h-full min-w-0 flex-1 cursor-pointer items-end"
-                  onMouseEnter={(e) => {
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    setTooltip({
-                      day: d,
-                      x: rect.left + rect.width / 2,
-                      y: rect.top,
-                    });
-                  }}
-                  onMouseMove={(e) => {
-                    setTooltip((prev) => (prev ? { ...prev, x: e.clientX, y: e.clientY } : prev));
-                  }}
+                  type="button"
+                  aria-label={`${d.dateStr}: ${fmtBytes(d.bytes)}, ${d.count} ${vi ? "bản ghi" : "recordings"}`}
+                  className="group relative flex h-full min-w-0 flex-1 cursor-pointer items-end rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  onMouseEnter={(e) => openDayTooltip(e.currentTarget, d)}
                   onMouseLeave={() => setTooltip(null)}
+                  onFocus={(e) => openDayTooltip(e.currentTarget, d)}
+                  onBlur={() => setTooltip(null)}
+                  onClick={(e) => {
+                    if (hoveredDay?.key === d.key) {
+                      setTooltip(null);
+                    } else {
+                      openDayTooltip(e.currentTarget, d);
+                    }
+                  }}
                 >
                   {d.bytes > 0 ? (
                     <div
@@ -187,7 +215,7 @@ export function ArchiveTrend({ days: rawDays }: { days: ArchiveDayOut[] }) {
                       }`}
                     />
                   )}
-                </div>
+                </button>
               );
             })}
           </div>
@@ -197,7 +225,7 @@ export function ArchiveTrend({ days: rawDays }: { days: ArchiveDayOut[] }) {
             className="pointer-events-none absolute inset-0 h-full w-full"
             viewBox="0 0 100 100"
             preserveAspectRatio="none"
-            aria-hidden
+            aria-hidden="true"
           >
             <path
               d={linePath}
@@ -226,7 +254,7 @@ export function ArchiveTrend({ days: rawDays }: { days: ArchiveDayOut[] }) {
           {days.map((d, i) => (
             <div
               key={d.key}
-              className={`min-w-0 flex-1 text-center font-mono text-[9px] leading-tight transition-colors ${
+              className={`min-w-0 flex-1 text-center font-mono text-[10px] leading-tight tabular-nums transition-colors ${
                 hoveredDay?.key === d.key ? "font-bold text-primary" : "text-muted-foreground"
               }`}
             >
@@ -236,9 +264,10 @@ export function ArchiveTrend({ days: rawDays }: { days: ArchiveDayOut[] }) {
         </div>
       </div>
 
-      <p className="font-mono text-[10px] text-muted-foreground">
-        Tính từ {totalCount} bản ghi trong {TREND_DAYS} ngày · trục phụ tối đa {maxCount} bản
-        ghi/ngày
+      <p className="font-mono text-[10px] tabular-nums text-muted-foreground">
+        {vi
+          ? `Tính từ ${totalCount} bản ghi trong ${TREND_DAYS} ngày · trục phụ tối đa ${maxCount} bản ghi/ngày`
+          : `Calculated from ${totalCount} recordings across ${TREND_DAYS} days · peak ${maxCount}/day`}
       </p>
 
       {/* Floating tooltip — render via React Portal vào document.body để tuyệt đối không ảnh hưởng layout / height của component cha */}
@@ -246,21 +275,23 @@ export function ArchiveTrend({ days: rawDays }: { days: ArchiveDayOut[] }) {
         tooltip &&
         createPortal(
           <div
+            role="tooltip"
             className="pointer-events-none fixed z-[9999] -translate-x-1/2 -translate-y-full"
             style={{ left: tooltip.x, top: tooltip.y - 8 }}
           >
-            <div className="rounded-md border border-primary/30 bg-popover px-3 py-2 font-mono text-xs shadow-xl ring-1 ring-border">
+            <div className="rounded-md border border-primary/30 bg-popover px-3 py-2 font-mono text-xs tabular-nums shadow-xl ring-1 ring-border">
               <div className="mb-1 font-semibold text-foreground">{tooltip.day.dateStr}</div>
               <div className="space-y-0.5 text-muted-foreground">
                 <div>
-                  Dung lượng:{" "}
+                  {vi ? "Dung lượng" : "Storage"}:{" "}
                   <strong className="text-primary">{fmtBytes(tooltip.day.bytes)}</strong>
                 </div>
                 <div>
-                  Bản ghi: <strong className="text-signal">{tooltip.day.count}</strong>
+                  {vi ? "Bản ghi" : "Recordings"}:{" "}
+                  <strong className="text-signal">{tooltip.day.count}</strong>
                 </div>
                 <div>
-                  Thời lượng:{" "}
+                  {vi ? "Thời lượng" : "Duration"}:{" "}
                   <strong className="text-foreground">{fmtDuration(tooltip.day.duration)}</strong>
                 </div>
               </div>

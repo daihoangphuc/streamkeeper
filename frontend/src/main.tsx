@@ -5,14 +5,16 @@ import { createRoot } from "react-dom/client";
 import "./styles/fonts.css";
 import "./styles.css";
 import { initBffSession } from "./lib/bff-auth";
+import { preloadActiveLang } from "./lib/i18n";
 import { getRouter } from "./router";
 
 // SPA entry point. The app used to be a TanStack Start (SSR/nitro) build; on the
 // VPS it is served as pure static files by the same Caddy container that
 // reverse-proxies /api and /media, so no Node runtime is needed at all.
-// Fire /bff/session probe immediately on module load (parallel with router/React
-// initialization) so cold-reload auth resolution never waits for useEffect commit.
+// Fire /bff/session probe and EN dictionary preload (when saved lang === "en")
+// in parallel before React renders to avoid auth waterfalls and VI -> EN text flash.
 void initBffSession();
+const langReady = preloadActiveLang();
 const router = getRouter();
 
 const rootElement = document.getElementById("root");
@@ -36,8 +38,14 @@ window.addEventListener("vite:preloadError", (event) => {
   window.location.reload();
 });
 
-createRoot(rootElement).render(
-  <StrictMode>
-    <RouterProvider router={router} />
-  </StrictMode>,
-);
+const container: HTMLElement = rootElement;
+
+function mountApp() {
+  createRoot(container).render(
+    <StrictMode>
+      <RouterProvider router={router} />
+    </StrictMode>,
+  );
+}
+
+void langReady.finally(mountApp);

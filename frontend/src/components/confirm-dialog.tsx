@@ -62,7 +62,11 @@ export function ConfirmDialog({
               destructive && "bg-destructive text-destructive-foreground hover:bg-destructive/90",
             )}
           >
-            {loading ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : null}
+            {loading ? (
+              <span className="sk-spinner mr-1.5 inline-flex" aria-hidden="true">
+                <Loader2 className="h-3.5 w-3.5" aria-hidden="true" />
+              </span>
+            ) : null}
             {confirmLabel}
           </AlertDialogAction>
         </AlertDialogFooter>

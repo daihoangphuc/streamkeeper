@@ -7,15 +7,24 @@ import {
   useRouter,
   useRouterState,
 } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 
 import { AppSidebar, MobileNavDrawer } from "@/components/app-shell";
 import { RouteProgressBar, WorkspaceBootSkeleton } from "@/components/page-skeleton";
 import { PublicPageShell } from "@/components/public-page-shell";
 import { Button } from "@/components/ui/button";
-import { Toaster } from "@/components/ui/sonner";
 import { useDocumentTitle } from "@/hooks/use-document-title";
+import { useEnsureLiveEvents } from "@/hooks/use-live-events";
+import { Auth0ProviderWrapper, getAuth0Config, useAuth0 } from "@/lib/auth0";
+import { hasAnyAuthCredential, hasApiKeyCredential, setExplicitAuth0Token } from "@/lib/auth-token";
+import { useBffSession } from "@/lib/bff-auth";
 import { useT } from "@/lib/i18n";
+import { readUiBootHint } from "@/lib/ui-boot-hint";
+import { useCurrentUser } from "@/lib/use-current-user";
+
+const LazyToaster = lazy(() =>
+  import("@/components/ui/sonner").then((m) => ({ default: m.Toaster })),
+);
 
 // SPA root route. Document <head>, <html> and <body> now live in index.html
 // (the previous version used TanStack Start's shellComponent/HeadContent/
@@ -73,12 +82,6 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
  * - /login render trần, không có sidebar.
  * - Khung app: `h-screen overflow-hidden` để SIDEBAR ĐỨNG YÊN, chỉ <main> cuộn.
  */
-import { Auth0ProviderWrapper, getAuth0Config, useAuth0 } from "@/lib/auth0";
-import { hasAnyAuthCredential, hasApiKeyCredential, setExplicitAuth0Token } from "@/lib/auth-token";
-import { useBffSession } from "@/lib/bff-auth";
-import { readUiBootHint } from "@/lib/ui-boot-hint";
-import { useCurrentUser } from "@/lib/use-current-user";
-
 function RootContent() {
   const tr = useT();
   useDocumentTitle();
@@ -196,6 +199,8 @@ function RootContent() {
     roleKnown &&
     !(!currentUser.isAdmin && pathname === "/dashboard");
 
+  useEnsureLiveEvents(!isPublicRoute && readyToRenderWorkspace);
+
   return (
     <>
       <RouteProgressBar />
@@ -228,7 +233,9 @@ function RootContent() {
           <Outlet />
         </PublicPageShell>
       )}
-      <Toaster position="bottom-right" closeButton richColors />
+      <Suspense fallback={null}>
+        <LazyToaster position="bottom-right" closeButton richColors />
+      </Suspense>
     </>
   );
 }

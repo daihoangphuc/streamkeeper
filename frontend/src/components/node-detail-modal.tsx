@@ -10,12 +10,14 @@ import {
 } from "@/components/nodes/node-detail-tabs";
 import { getRegionBadge } from "@/components/nodes/region-badge";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { describeApiError, getNodeApiOrigin } from "@/lib/api-client";
 import type { WorkerNodeDetailWithInfo, WorkerNodeWithInfo } from "@/lib/api-types";
 import { fmtAgo } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
 import { qk } from "@/lib/queries";
-import { nodesRepository } from "@/lib/repositories";
+import { nodesRepository } from "@/lib/repositories/nodes";
 
 type WorkerNode = WorkerNodeWithInfo;
 type WorkerNodeDetail = WorkerNodeDetailWithInfo;
@@ -114,16 +116,7 @@ export function NodeDetailModal({
     }, 2000);
   };
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isOpen, onClose]);
-
-  if (!isOpen || !node) return null;
+  if (!node) return null;
 
   const activeSessions = nodeDetail?.active_sessions || [];
   const sysInfo = nodeDetail?.system_info || node?.system_info;
@@ -147,72 +140,66 @@ docker run -d --name streamkeeper-edge \
   python -m apps.edge_worker.main`;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="node-detail-modal-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+    <Dialog
+      open={isOpen}
+      onOpenChange={(next) => {
+        if (!next) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-4 backdrop-blur-md animate-in fade-in duration-200"
     >
-      <div className="safe-bottom flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden overscroll-contain rounded-2xl border border-border bg-surface shadow-2xl">
+      <DialogContent className="safe-bottom flex max-h-[92dvh] w-[calc(100vw-1.5rem)] max-w-4xl flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-surface p-0 shadow-2xl [&>button:last-child]:hidden">
         <div className="flex items-center justify-between gap-3 border-b border-border bg-surface-2/50 px-4 py-3 sm:px-5 sm:py-4">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary border border-primary/25">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-primary/25 bg-primary/10 text-primary">
               <Server className="h-6 w-6" aria-hidden="true" />
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h3
-                  id="node-detail-modal-title"
-                  className="text-base sm:text-lg font-bold text-foreground font-mono truncate"
-                >
+              <div className="flex flex-wrap items-center gap-2">
+                <DialogTitle className="truncate font-mono text-base font-bold text-foreground sm:text-lg">
                   {node.node_name}
-                </h3>
+                </DialogTitle>
                 <span
                   className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                     node.is_online
-                      ? "bg-success/15 text-success border border-success/25"
-                      : "bg-destructive/15 text-destructive border border-destructive/25"
+                      ? "border border-success/25 bg-success/15 text-success"
+                      : "border border-destructive/25 bg-destructive/15 text-destructive"
                   }`}
                 >
                   {node.is_online ? (
                     <>
-                      <span className="relative flex h-2 w-2">
-                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-success opacity-75"></span>
-                        <span className="relative inline-flex rounded-full h-2 w-2 bg-success"></span>
+                      <span className="relative flex h-2 w-2" aria-hidden="true">
+                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-75" />
+                        <span className="relative inline-flex h-2 w-2 rounded-full bg-success" />
                       </span>
                       {isVi ? "Trực tuyến (Online)" : "Online"}
                     </>
                   ) : (
                     <>
-                      <span className="h-2 w-2 rounded-full bg-destructive" />
+                      <span className="h-2 w-2 rounded-full bg-destructive" aria-hidden="true" />
                       {isVi ? "Ngoại tuyến (Offline)" : "Offline"}
                     </>
                   )}
                 </span>
-                <span className="inline-flex items-center gap-1 rounded bg-accent px-2 py-0.5 text-[11px] font-mono font-bold uppercase text-accent-foreground border border-border/50">
-                  <span>{regBadge.flag}</span>
+                <span className="inline-flex items-center gap-1 rounded border border-border/50 bg-accent px-2 py-0.5 font-mono text-[11px] font-bold uppercase text-accent-foreground">
+                  <span aria-hidden="true">{regBadge.flag}</span>
                   <span>{regBadge.label}</span>
                 </span>
-                {os?.cloud_provider && (
-                  <span className="rounded bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary border border-primary/20">
+                {os?.cloud_provider ? (
+                  <span className="rounded border border-primary/20 bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">
                     {os.cloud_provider}
                   </span>
-                )}
+                ) : null}
               </div>
-              <p className="text-xs text-muted-foreground flex items-center gap-2 mt-0.5 flex-wrap">
+              <DialogDescription className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 <span>{node.hostname || "unknown-host"}</span>
-                {node.ip_address && (
+                {node.ip_address ? (
                   <>
-                    <span>&bull;</span>
+                    <span aria-hidden="true">&bull;</span>
                     <span className="font-mono">{node.ip_address}</span>
                   </>
-                )}
-                <span>&bull;</span>
+                ) : null}
+                <span aria-hidden="true">&bull;</span>
                 <span className="font-mono text-[11px]">Agent v{node.version || "1.0.0"}</span>
-              </p>
+              </DialogDescription>
             </div>
           </div>
 
@@ -227,10 +214,12 @@ docker run -d --name streamkeeper-edge \
               className="h-8 text-xs text-muted-foreground hover:text-foreground"
               title={isVi ? "Làm mới dữ liệu phần cứng" : "Refresh hardware specs"}
             >
-              <RefreshCw
-                className={`h-3.5 w-3.5 mr-1 ${isFetching ? "animate-spin" : ""}`}
+              <span
+                className={isFetching ? "sk-spinner mr-1 inline-flex" : "mr-1 inline-flex"}
                 aria-hidden="true"
-              />
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              </span>
               <span className="hidden sm:inline">{isVi ? "Làm mới" : "Refresh"}</span>
             </Button>
             <Button
@@ -246,83 +235,81 @@ docker run -d --name streamkeeper-edge \
           </div>
         </div>
 
-        <div
-          role="tablist"
-          aria-label={isVi ? "Chi tiết node" : "Node details"}
-          className="scroll-x flex gap-1 border-b border-border bg-background/50 px-4 sm:px-5"
+        <Tabs
+          value={activeTab}
+          onValueChange={(v) => setActiveTab(v as "system" | "workloads" | "settings")}
+          className="flex min-h-0 flex-1 flex-col"
         >
-          {[
-            {
-              id: "system",
-              label: isVi ? "🖥️ Cấu hình Hệ thống & Phần cứng" : "🖥️ System & Hardware Specs",
-            },
-            {
-              id: "workloads",
-              label: `${isVi ? "🎬 Tác vụ đang ghi" : "🎬 Active Workloads"} (${activeSessions.length})`,
-            },
-            {
-              id: "settings",
-              label: isVi ? "⚙️ Vận hành & Lệnh Deploy" : "⚙️ Operations & Deployment",
-            },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={activeTab === tab.id}
-              onClick={() => setActiveTab(tab.id as "system" | "workloads" | "settings")}
-              className={`touch-44 border-b-2 px-3.5 py-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
-                activeTab === tab.id
-                  ? "border-primary text-primary font-semibold"
-                  : "border-transparent text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+          <TabsList
+            aria-label={isVi ? "Chi tiết node" : "Node details"}
+            className="scroll-x flex h-auto w-full shrink-0 justify-start gap-1 rounded-none border-b border-border bg-background/50 px-4 py-0 sm:px-5"
+          >
+            {[
+              {
+                id: "system",
+                label: isVi ? "🖥️ Cấu hình Hệ thống & Phần cứng" : "🖥️ System & Hardware Specs",
+              },
+              {
+                id: "workloads",
+                label: `${isVi ? "🎬 Tác vụ đang ghi" : "🎬 Active Workloads"} (${activeSessions.length})`,
+              },
+              {
+                id: "settings",
+                label: isVi ? "⚙️ Vận hành & Lệnh Deploy" : "⚙️ Operations & Deployment",
+              },
+            ].map((tab) => (
+              <TabsTrigger
+                key={tab.id}
+                value={tab.id}
+                className="touch-44 whitespace-nowrap rounded-none border-b-2 border-transparent px-3.5 py-2.5 text-xs font-medium text-muted-foreground hover:text-foreground data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:font-semibold data-[state=active]:text-primary"
+              >
+                {tab.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
-          {activeTab === "system" && (
-            <NodeSystemTab node={node} nodeDetail={nodeDetail} isVi={isVi} regBadge={regBadge} />
-          )}
-          {activeTab === "workloads" && (
-            <NodeWorkloadsTab
-              activeSessions={activeSessions}
-              isVi={isVi}
-              copiedKey={copiedKey}
-              onCopy={handleCopy}
-            />
-          )}
-          {activeTab === "settings" && (
-            <NodeSettingsTab
-              isVi={isVi}
-              editStatus={editStatus}
-              setEditStatus={setEditStatus}
-              editRegion={editRegion}
-              setEditRegion={setEditRegion}
-              editMaxSlots={editMaxSlots}
-              setEditMaxSlots={setEditMaxSlots}
-              isFormDirty={isFormDirty}
-              setIsFormDirty={setIsFormDirty}
-              isSaving={updateNodeMutation.isPending}
-              onSave={() => {
-                updateNodeMutation.mutate({
-                  status: editStatus,
-                  region: editRegion,
-                  max_slots: editMaxSlots,
-                });
-              }}
-              dockerCmd={dockerCmd}
-              copiedKey={copiedKey}
-              onCopy={handleCopy}
-            />
-          )}
-        </div>
+          <div className="flex-1 overflow-y-auto p-5">
+            <TabsContent value="system" className="mt-0">
+              <NodeSystemTab node={node} nodeDetail={nodeDetail} isVi={isVi} regBadge={regBadge} />
+            </TabsContent>
+            <TabsContent value="workloads" className="mt-0">
+              <NodeWorkloadsTab
+                activeSessions={activeSessions}
+                isVi={isVi}
+                copiedKey={copiedKey}
+                onCopy={handleCopy}
+              />
+            </TabsContent>
+            <TabsContent value="settings" className="mt-0">
+              <NodeSettingsTab
+                isVi={isVi}
+                editStatus={editStatus}
+                setEditStatus={setEditStatus}
+                editRegion={editRegion}
+                setEditRegion={setEditRegion}
+                editMaxSlots={editMaxSlots}
+                setEditMaxSlots={setEditMaxSlots}
+                isFormDirty={isFormDirty}
+                setIsFormDirty={setIsFormDirty}
+                isSaving={updateNodeMutation.isPending}
+                onSave={() => {
+                  updateNodeMutation.mutate({
+                    status: editStatus,
+                    region: editRegion,
+                    max_slots: editMaxSlots,
+                  });
+                }}
+                dockerCmd={dockerCmd}
+                copiedKey={copiedKey}
+                onCopy={handleCopy}
+              />
+            </TabsContent>
+          </div>
+        </Tabs>
 
         <div className="flex items-center justify-between border-t border-border bg-surface-2/40 px-5 py-3">
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <Clock className="h-3.5 w-3.5" />
+            <Clock className="h-3.5 w-3.5" aria-hidden="true" />
             <span>
               {isVi ? "Cập nhật lần cuối:" : "Last updated:"}{" "}
               {node.updated_at
@@ -337,7 +324,7 @@ docker run -d --name streamkeeper-edge \
             {isVi ? "Đóng" : "Close"}
           </Button>
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

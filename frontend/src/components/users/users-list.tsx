@@ -1,4 +1,4 @@
-import { format } from "date-fns";
+import { useState } from "react";
 import {
   Calendar,
   CheckCircle2,
@@ -9,6 +9,19 @@ import {
   Trash2,
   Users as UsersIcon,
 } from "lucide-react";
+
+const DATE_FMT = new Intl.DateTimeFormat("en-GB", {
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+});
+
+function fmtShortDate(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return DATE_FMT.format(d);
+}
 
 import { LoadError } from "@/components/load-error";
 import { Badge } from "@/components/ui/badge";
@@ -74,8 +87,9 @@ function PlanBadge({ u, lang }: { u: UserAdminItem; lang: Lang }) {
 }
 
 function UserAvatar({ u }: { u: UserAdminItem }) {
+  const [broken, setBroken] = useState(false);
   const initials = (u.name || u.email).substring(0, 2).toUpperCase();
-  if (u.picture) {
+  if (u.picture && !broken) {
     return (
       <img
         src={u.picture}
@@ -84,12 +98,17 @@ function UserAvatar({ u }: { u: UserAdminItem }) {
         height={36}
         loading="lazy"
         decoding="async"
+        referrerPolicy="no-referrer"
+        onError={() => setBroken(true)}
         className="h-9 w-9 shrink-0 rounded-full border border-border object-cover"
       />
     );
   }
   return (
-    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-primary/20 bg-primary/10 text-xs font-medium text-primary">
+    <div
+      aria-hidden="true"
+      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-primary/20 bg-primary/10 text-xs font-medium text-primary"
+    >
       {initials}
     </div>
   );
@@ -160,7 +179,7 @@ export function UsersList({
       {isLoading ? (
         <div className="space-y-3 p-6">
           {Array.from({ length: 5 }).map((_, i) => (
-            <div key={i} className="h-12 animate-pulse rounded bg-muted/40" />
+            <div key={i} className="sk-shimmer h-12 rounded bg-muted/40" />
           ))}
         </div>
       ) : error ? (
@@ -213,7 +232,7 @@ export function UsersList({
                         size="iconSm"
                         variant="ghost"
                         onClick={() => onEdit(u)}
-                        aria-label={lang === "vi" ? "Chỉnh sửa người dùng" : "Edit user"}
+                        aria-label={lang === "vi" ? `Chỉnh sửa ${u.email}` : `Edit ${u.email}`}
                       >
                         <Edit2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
                       </Button>
@@ -223,7 +242,7 @@ export function UsersList({
                         variant="ghost"
                         className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                         disabled={isSelf}
-                        aria-label={lang === "vi" ? "Xóa người dùng" : "Delete user"}
+                        aria-label={lang === "vi" ? `Xóa ${u.email}` : `Delete ${u.email}`}
                         title={
                           isSelf
                             ? lang === "vi"
@@ -264,8 +283,7 @@ export function UsersList({
                         Telegram / {lang === "vi" ? "Tạo" : "Joined"}
                       </div>
                       <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
-                        {u.telegram_chat_id ||
-                          (u.created_at ? format(new Date(u.created_at), "dd/MM/yyyy") : "—")}
+                        {u.telegram_chat_id || fmtShortDate(u.created_at)}
                       </div>
                     </div>
                   </div>
@@ -306,9 +324,9 @@ export function UsersList({
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-3">
                           <UserAvatar u={u} />
-                          <div>
+                          <div className="min-w-0">
                             <div className="flex items-center gap-2">
-                              <span className="font-medium text-foreground">
+                              <span className="truncate font-medium text-foreground">
                                 {u.name || u.email.split("@")[0]}
                               </span>
                               {isSelf ? (
@@ -342,7 +360,7 @@ export function UsersList({
                           {u.plan_expires_at ? (
                             <span className="block font-mono text-[10px] text-muted-foreground">
                               {lang === "vi" ? "HSD: " : "Exp: "}
-                              {format(new Date(u.plan_expires_at), "dd/MM/yyyy")}
+                              {fmtShortDate(u.plan_expires_at)}
                             </span>
                           ) : null}
                         </div>
@@ -378,7 +396,7 @@ export function UsersList({
                       <td className="px-4 py-3 text-xs text-muted-foreground">
                         <span className="inline-flex items-center gap-1">
                           <Calendar className="h-3 w-3" aria-hidden="true" />
-                          {u.created_at ? format(new Date(u.created_at), "dd/MM/yyyy") : "—"}
+                          {fmtShortDate(u.created_at)}
                         </span>
                       </td>
 
@@ -390,7 +408,7 @@ export function UsersList({
                             variant="ghost"
                             className="h-8 px-2.5"
                             onClick={() => onEdit(u)}
-                            aria-label={lang === "vi" ? "Chỉnh sửa người dùng" : "Edit user"}
+                            aria-label={lang === "vi" ? `Chỉnh sửa ${u.email}` : `Edit ${u.email}`}
                           >
                             <Edit2
                               className="h-3.5 w-3.5 text-muted-foreground"
@@ -404,7 +422,7 @@ export function UsersList({
                             variant="ghost"
                             className="h-8 px-2.5 text-destructive hover:bg-destructive/10 hover:text-destructive"
                             disabled={isSelf}
-                            aria-label={lang === "vi" ? "Xóa người dùng" : "Delete user"}
+                            aria-label={lang === "vi" ? `Xóa ${u.email}` : `Delete ${u.email}`}
                             title={
                               isSelf
                                 ? lang === "vi"

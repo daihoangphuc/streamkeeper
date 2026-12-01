@@ -1,7 +1,7 @@
 /* Lightweight, always-loaded part of the Auth0 integration.
  * The heavy @auth0/auth0-react library lives in auth0-heavy.tsx and is only
  * fetched when VITE_AUTH0_* config is actually present. */
-import { createContext, useContext } from "react";
+import { createContext, use } from "react";
 import type { User as Auth0User } from "@auth0/auth0-react";
 
 export interface Auth0Config {
@@ -61,5 +61,5 @@ export const defaultAuthContext: AppAuthContextValue = {
 export const AppAuthContext = createContext<AppAuthContextValue>(defaultAuthContext);
 
 export function useAuth0(): AppAuthContextValue {
-  return useContext(AppAuthContext);
+  return use(AppAuthContext);
 }

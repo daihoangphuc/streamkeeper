@@ -144,6 +144,8 @@ export function AppSidebar() {
               alt="StreamKeeper"
               width={36}
               height={36}
+              fetchPriority="high"
+              decoding="async"
               className="h-9 w-9"
             />
           ) : (
@@ -152,6 +154,8 @@ export function AppSidebar() {
               alt="StreamKeeper"
               width={160}
               height={40}
+              fetchPriority="high"
+              decoding="async"
               className="h-10 w-auto max-w-[200px]"
             />
           )}
@@ -237,6 +241,8 @@ export function MobileNavDrawer() {
             alt="StreamKeeper"
             width={160}
             height={40}
+            loading="lazy"
+            decoding="async"
             className="h-9 w-auto max-w-[180px]"
           />
         </div>

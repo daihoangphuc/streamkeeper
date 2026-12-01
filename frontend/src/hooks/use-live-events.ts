@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { TargetOut } from "@/lib/api-types";
-import { targetsRepository } from "@/lib/repositories";
+import { targetsRepository } from "@/lib/repositories/targets";
 import { openEventStream, type EventStreamStatus } from "@/lib/events-stream";
 import { hasAnyAuthCredential, subscribeAuthChange } from "@/lib/auth-token";
 import { qk } from "@/lib/queries";
@@ -41,41 +41,70 @@ export type DeleteProgress = {
   at: number;
 };
 
-type State = {
+type FeedState = {
   events: LiveEvent[];
   liveOverrides: Record<string, boolean>;
   paused: boolean;
   status: EventStreamStatus;
   error: string | null;
+};
+
+type ProgressState = {
   uploadProgressByTarget: Record<string, UploadProgress>;
   uploadProgressBySession: Record<string, UploadProgress>;
   deleteProgressByRecording: Record<string, DeleteProgress>;
 };
 
-const INITIAL_STATE: State = {
+const INITIAL_FEED_STATE: FeedState = {
   events: [],
   liveOverrides: {},
   paused: false,
   status: "connecting",
   error: null,
+};
+
+const INITIAL_PROGRESS_STATE: ProgressState = {
   uploadProgressByTarget: {},
   uploadProgressBySession: {},
   deleteProgressByRecording: {},
 };
 
-let state: State = { ...INITIAL_STATE };
+let feedState: FeedState = { ...INITIAL_FEED_STATE };
+let progressState: ProgressState = { ...INITIAL_PROGRESS_STATE };
 
-const listeners = new Set<() => void>();
-const subscribe = (cb: () => void) => {
-  listeners.add(cb);
+const feedListeners = new Set<() => void>();
+const progressListeners = new Set<() => void>();
+
+const subscribeFeed = (cb: () => void) => {
+  feedListeners.add(cb);
   return () => {
-    listeners.delete(cb);
+    feedListeners.delete(cb);
   };
 };
-const set = (patch: Partial<State>) => {
-  state = { ...state, ...patch };
-  listeners.forEach((l) => l());
+
+const subscribeProgress = (cb: () => void) => {
+  progressListeners.add(cb);
+  return () => {
+    progressListeners.delete(cb);
+  };
 };
+
+const setFeed = (patch: Partial<FeedState>) => {
+  feedState = { ...feedState, ...patch };
+  feedListeners.forEach((l) => l());
+};
+
+const setProgress = (patch: Partial<ProgressState>) => {
+  progressState = { ...progressState, ...patch };
+  progressListeners.forEach((l) => l());
+};
+
+const getFeedSnapshot = () => feedState;
+const getLiveOverridesSnapshot = () => feedState.liveOverrides;
+const getDeleteProgressMapSnapshot = () => progressState.deleteProgressByRecording;
+
+const togglePaused = () => setFeed({ paused: !feedState.paused });
+const clearEvents = () => setFeed({ events: [] });
 
 let counter = 0;
 let closeStream: (() => void) | null = null;
@@ -109,25 +138,30 @@ registerCachePurger(() => {
   teardown();
   knownTargets = [];
   counter = 0;
-  set({
-    ...INITIAL_STATE,
+  setFeed({
+    ...INITIAL_FEED_STATE,
     status: "disabled",
   });
+  setProgress({ ...INITIAL_PROGRESS_STATE });
 });
 
 function push(event: LiveEvent, live?: boolean) {
-  const overrides = { ...state.liveOverrides };
-  if (event.target) {
-    if (live === true) overrides[event.target.id] = true;
-    if (live === false) overrides[event.target.id] = false;
+  let nextOverrides = feedState.liveOverrides;
+  if (event.target && live !== undefined && feedState.liveOverrides[event.target.id] !== live) {
+    nextOverrides = { ...feedState.liveOverrides, [event.target.id]: live };
   }
-  set({ events: [event, ...state.events].slice(0, 60), liveOverrides: overrides });
+  setFeed({
+    events: [event, ...feedState.events].slice(0, 60),
+    liveOverrides: nextOverrides,
+  });
 }
 
 function frameToEvent(frame: Record<string, unknown>): LiveEvent {
   const type = typeof frame.type === "string" ? frame.type : "event";
   const targetId = typeof frame.target_id === "string" ? frame.target_id : null;
-  const known = targetId ? knownTargets.find((t) => t.id === targetId) : undefined;
+  const liveTargets = getGlobalQueryClient()?.getQueryData<TargetOut[]>(qk.targets());
+  const sourceTargets = liveTargets && liveTargets.length > 0 ? liveTargets : knownTargets;
+  const known = targetId ? sourceTargets.find((t) => t.id === targetId) : undefined;
   const status = typeof frame.status === "string" ? frame.status : null;
   return {
     id: `sse_${Date.now()}_${++counter}`,
@@ -173,16 +207,17 @@ function applyProgressFrame(frame: Record<string, unknown>): boolean {
           : null,
       at: Date.now(),
     };
-    const bySession = { ...state.uploadProgressBySession, [sessionId]: entry };
-    const byTarget = { ...state.uploadProgressByTarget };
-    if (entry.target_id) byTarget[entry.target_id] = entry;
-    set({ uploadProgressBySession: bySession, uploadProgressByTarget: byTarget });
+    const bySession = { ...progressState.uploadProgressBySession, [sessionId]: entry };
+    const byTarget = entry.target_id
+      ? { ...progressState.uploadProgressByTarget, [entry.target_id]: entry }
+      : progressState.uploadProgressByTarget;
+    setProgress({ uploadProgressBySession: bySession, uploadProgressByTarget: byTarget });
     return true;
   }
 
   if (type === "session.completed" || type === "session.failed") {
     const sessionId = str(frame.session_id);
-    const existing = sessionId ? state.uploadProgressBySession[sessionId] : undefined;
+    const existing = sessionId ? progressState.uploadProgressBySession[sessionId] : undefined;
     if (existing) {
       const finished: UploadProgress = {
         ...existing,
@@ -191,18 +226,20 @@ function applyProgressFrame(frame: Record<string, unknown>): boolean {
         eta_seconds: 0,
         at: Date.now(),
       };
-      const bySession = { ...state.uploadProgressBySession, [sessionId]: finished };
-      const byTarget = { ...state.uploadProgressByTarget };
-      if (finished.target_id) byTarget[finished.target_id] = finished;
-      set({ uploadProgressBySession: bySession, uploadProgressByTarget: byTarget });
+      const bySession = { ...progressState.uploadProgressBySession, [sessionId]: finished };
+      const byTarget = finished.target_id
+        ? { ...progressState.uploadProgressByTarget, [finished.target_id]: finished }
+        : progressState.uploadProgressByTarget;
+      setProgress({ uploadProgressBySession: bySession, uploadProgressByTarget: byTarget });
       safeSetTimeout(() => {
-        const nextSession = { ...state.uploadProgressBySession };
+        const nextSession = { ...progressState.uploadProgressBySession };
         delete nextSession[sessionId];
-        const nextTarget = { ...state.uploadProgressByTarget };
+        let nextTarget = progressState.uploadProgressByTarget;
         if (finished.target_id && nextTarget[finished.target_id]?.session_id === sessionId) {
+          nextTarget = { ...nextTarget };
           delete nextTarget[finished.target_id];
         }
-        set({ uploadProgressBySession: nextSession, uploadProgressByTarget: nextTarget });
+        setProgress({ uploadProgressBySession: nextSession, uploadProgressByTarget: nextTarget });
       }, 8000);
     }
     return false;
@@ -222,14 +259,17 @@ function applyProgressFrame(frame: Record<string, unknown>): boolean {
       error: typeof frame.error === "string" ? frame.error : null,
       at: Date.now(),
     };
-    set({
-      deleteProgressByRecording: { ...state.deleteProgressByRecording, [recordingId]: entry },
+    setProgress({
+      deleteProgressByRecording: {
+        ...progressState.deleteProgressByRecording,
+        [recordingId]: entry,
+      },
     });
     if (entry.state === "deleted") {
       safeSetTimeout(() => {
-        const next = { ...state.deleteProgressByRecording };
+        const next = { ...progressState.deleteProgressByRecording };
         delete next[recordingId];
-        set({ deleteProgressByRecording: next });
+        setProgress({ deleteProgressByRecording: next });
       }, 5000);
     }
     return true;
@@ -242,19 +282,32 @@ async function start() {
   if (typeof window === "undefined") return;
   if (!hasAnyAuthCredential()) {
     teardown();
-    set({ status: "disabled", error: null });
+    setFeed({ status: "disabled", error: null });
     return;
   }
   if (activeStream) return;
 
   teardown();
   activeStream = true;
-  set({ events: [], status: "connecting", error: null });
+  setFeed({ events: [], status: "connecting", error: null });
 
   const qc = getGlobalQueryClient();
   const cached = qc?.getQueryData<TargetOut[]>(qk.targets());
   if (cached && cached.length > 0) {
     knownTargets = cached;
+  } else if (qc) {
+    void qc
+      .ensureQueryData({
+        queryKey: qk.targets(),
+        queryFn: () => targetsRepository.list(),
+        staleTime: 30_000,
+      })
+      .then((res) => {
+        knownTargets = res;
+      })
+      .catch(() => {
+        knownTargets = [];
+      });
   } else {
     void targetsRepository
       .list()
@@ -267,7 +320,7 @@ async function start() {
   }
 
   closeStream = openEventStream({
-    onOpen: () => set({ status: "open", error: null }),
+    onOpen: () => setFeed({ status: "open", error: null }),
     onSnapshot: (snapshot) => {
       invalidateLiveQueries();
       push({
@@ -308,40 +361,61 @@ async function start() {
         }
       }
 
-      if (state.paused) return;
+      const fTargetId = typeof frame.target_id === "string" ? frame.target_id : null;
+      const liveUpdate =
+        fType === "target.went_live" ? true : fType === "target.went_offline" ? false : undefined;
+
+      if (feedState.paused) {
+        if (
+          fTargetId &&
+          liveUpdate !== undefined &&
+          feedState.liveOverrides[fTargetId] !== liveUpdate
+        ) {
+          setFeed({
+            liveOverrides: { ...feedState.liveOverrides, [fTargetId]: liveUpdate },
+          });
+        }
+        return;
+      }
       const event = frameToEvent(frame);
-      const live =
-        event.type === "target.went_live"
-          ? true
-          : event.type === "target.went_offline"
-            ? false
-            : undefined;
-      push(event, live);
+      push(event, liveUpdate);
     },
     onError: (info) =>
-      set({ status: "error", error: info.hint ? `${info.message} ${info.hint}` : info.message }),
+      setFeed({
+        status: "error",
+        error: info.hint ? `${info.message} ${info.hint}` : info.message,
+      }),
   });
 
   if (!closeStream) {
     activeStream = false;
-    set({ status: "disabled" });
+    setFeed({ status: "disabled" });
   }
 }
 
-export function useLiveEvents() {
-  const snap = useSyncExternalStore(
-    subscribe,
-    () => state,
-    () => state,
-  );
+/**
+ * Ensures the global SSE connection stays open for the authenticated workspace
+ * without subscribing callers to the live event feed array.
+ */
+export function useEnsureLiveEvents(enabled = true): void {
   const hasAuth = useSyncExternalStore(
     subscribeAuthChange,
     hasAnyAuthCredential,
     hasAnyAuthCredential,
   );
   useEffect(() => {
+    if (!enabled) return;
     void start();
-  }, [hasAuth]);
+  }, [enabled, hasAuth]);
+}
+
+export function useLiveOverrides(): Record<string, boolean> {
+  return useSyncExternalStore(subscribeFeed, getLiveOverridesSnapshot, getLiveOverridesSnapshot);
+}
+
+export function useLiveEvents() {
+  const snap = useSyncExternalStore(subscribeFeed, getFeedSnapshot, getFeedSnapshot);
+  useEnsureLiveEvents(true);
 
   return {
     events: snap.events,
@@ -349,34 +423,37 @@ export function useLiveEvents() {
     liveOverrides: snap.liveOverrides,
     status: snap.status,
     error: snap.error,
-    togglePaused: () => set({ paused: !state.paused }),
-    clear: () => set({ events: [] }),
+    togglePaused,
+    clear: clearEvents,
   };
 }
 
 export function useUploadProgress(targetId: string | null | undefined): UploadProgress | null {
   const getSlice = useCallback(
-    () => (targetId ? (state.uploadProgressByTarget[targetId] ?? null) : null),
+    () => (targetId ? (progressState.uploadProgressByTarget[targetId] ?? null) : null),
     [targetId],
   );
-  return useSyncExternalStore(subscribe, getSlice, getSlice);
+  return useSyncExternalStore(subscribeProgress, getSlice, getSlice);
 }
 
 export function useDeleteProgress(recordingId: string | null | undefined): DeleteProgress | null {
   const getSlice = useCallback(
-    () => (recordingId ? (state.deleteProgressByRecording[recordingId] ?? null) : null),
+    () => (recordingId ? (progressState.deleteProgressByRecording[recordingId] ?? null) : null),
     [recordingId],
   );
-  return useSyncExternalStore(subscribe, getSlice, getSlice);
+  return useSyncExternalStore(subscribeProgress, getSlice, getSlice);
 }
 
 export function useDeleteProgressMap(): Record<string, DeleteProgress> {
-  const getSlice = useCallback(() => state.deleteProgressByRecording, []);
-  return useSyncExternalStore(subscribe, getSlice, getSlice);
+  return useSyncExternalStore(
+    subscribeProgress,
+    getDeleteProgressMapSnapshot,
+    getDeleteProgressMapSnapshot,
+  );
 }
 
 export function useIsLive(t: { id: string; is_live: boolean }) {
   const { id, is_live } = t;
-  const getSlice = useCallback(() => state.liveOverrides[id] ?? is_live, [id, is_live]);
-  return useSyncExternalStore(subscribe, getSlice, getSlice);
+  const getSlice = useCallback(() => feedState.liveOverrides[id] ?? is_live, [id, is_live]);
+  return useSyncExternalStore(subscribeFeed, getSlice, getSlice);
 }

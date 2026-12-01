@@ -60,7 +60,7 @@ export function PlayerOverlays({
         <button
           type="button"
           onClick={(event) => {
-            event.currentTarget.blur();
+            if (event.detail > 0) event.currentTarget.blur();
             onTogglePlay();
           }}
           aria-label={labels.play}
@@ -82,7 +82,7 @@ export function PlayerOverlays({
         <button
           type="button"
           onClick={(event) => {
-            event.currentTarget.blur();
+            if (event.detail > 0) event.currentTarget.blur();
             onTogglePlay();
           }}
           aria-label={labels.replay}
@@ -145,10 +145,10 @@ export function PlayerOverlays({
           <button
             type="button"
             onClick={(event) => {
-              event.currentTarget.blur();
+              if (event.detail > 0) event.currentTarget.blur();
               onRestartFromZero();
             }}
-            className="rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-medium hover:bg-white/25"
+            className="rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-medium hover:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
             {labels.watchFromStart}
           </button>
@@ -156,7 +156,7 @@ export function PlayerOverlays({
             type="button"
             onClick={onDismissResume}
             aria-label={labels.dismissResume}
-            className="ml-auto px-1.5 text-white/70 hover:text-white sm:ml-0"
+            className="touch-expand ml-auto rounded-full px-1.5 text-white/75 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:ml-0"
           >
             ×
           </button>
@@ -164,7 +164,11 @@ export function PlayerOverlays({
       ) : null}
 
       {error ? (
-        <div className="absolute inset-0 z-40 grid place-items-center bg-black/80 px-4 text-center sm:px-6">
+        <div
+          role="alert"
+          aria-live="polite"
+          className="absolute inset-0 z-40 grid place-items-center bg-black/80 px-4 text-center sm:px-6"
+        >
           <div className="max-w-md">
             <AlertTriangle className="mx-auto h-5 w-5 text-destructive" aria-hidden="true" />
             <div className="mt-2 text-xs text-destructive">{error}</div>
@@ -176,7 +180,7 @@ export function PlayerOverlays({
                 type="button"
                 disabled={retrying}
                 onClick={onRetry}
-                className="touch-44 rounded-full bg-primary px-4 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                className="touch-44 rounded-full bg-primary px-4 py-1.5 text-xs font-semibold text-primary-foreground hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {retrying ? labels.retrying : labels.retry}
               </button>
@@ -185,7 +189,7 @@ export function PlayerOverlays({
                   type="button"
                   disabled={retrying}
                   onClick={onSkipFailedSegment}
-                  className="touch-44 rounded-full border border-white/30 px-4 py-1.5 text-xs font-semibold text-white hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="touch-44 rounded-full border border-white/30 px-4 py-1.5 text-xs font-semibold text-white hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {labels.skipFailedSegment}
                 </button>

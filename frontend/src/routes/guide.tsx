@@ -27,7 +27,25 @@ import { useLang } from "@/lib/i18n";
 import { getNodeApiOrigin } from "@/lib/api-client";
 import { AdminGuard } from "@/components/admin-guard";
 
+type GuideTab = "nodes" | "proxies" | "webhooks" | "workflow";
+
+const GUIDE_TABS: readonly GuideTab[] = ["nodes", "proxies", "webhooks", "workflow"];
+
+function GuideGuard() {
+  return (
+    <AdminGuard>
+      <GuidePage />
+    </AdminGuard>
+  );
+}
+
 export const Route = createFileRoute("/guide")({
+  validateSearch: (search: Record<string, unknown>): { tab?: GuideTab } => {
+    if (typeof search.tab === "string" && (GUIDE_TABS as readonly string[]).includes(search.tab)) {
+      return { tab: search.tab as GuideTab };
+    }
+    return {};
+  },
   head: () => ({
     meta: [
       { title: "User Guide — StreamKeeper" },
@@ -37,11 +55,7 @@ export const Route = createFileRoute("/guide")({
       },
     ],
   }),
-  component: () => (
-    <AdminGuard>
-      <GuidePage />
-    </AdminGuard>
-  ),
+  component: GuideGuard,
 });
 
 const content = {
@@ -108,10 +122,10 @@ const content = {
       whatIsDesc:
         "Khi một kênh bắt đầu phát live hoặc hoàn thành bản ghi hình, StreamKeeper sẽ tự động gửi một gói thông điệp HTTP POST JSON tới URL Webhook mà bạn cài đặt.",
       eventsTitle: "Các sự kiện Webhook hỗ trợ:",
-      evLiveStarted: "Phát ra ngay khi hệ thống phát hiện Streamer bắt đầu phát trực tiếp.",
-      evRecCompleted: "Phát ra khi buổi live kết thúc & video đã được upload an toàn lên Telegram.",
+      evLiveStarted: "Phát ra ngay khi hệ thống bắt đầu ghi hình phiên phát trực tiếp.",
+      evRecCompleted: "Phát ra khi buổi live kết thúc & video đã được lưu trữ an toàn.",
       evRecFailed: "Báo động khi buổi ghi hình gặp sự cố gián đoạn hoặc lỗi mạng.",
-      evStatusChanged: "Thay đổi trạng thái của Target (Active / Paused).",
+      evStatusChanged: "Cảnh báo khi target gặp lỗi kiểm tra trạng thái hoặc bị chặn bởi nền tảng.",
       hmacTitle: "Chữ ký Bảo mật HMAC Signature",
       hmacDesc:
         "Mỗi request Webhook đi kèm header X-StreamKeeper-Signature mã hóa SHA256 bằng secret key để đảm bảo request thực sự đến từ StreamKeeper của bạn.",
@@ -206,10 +220,10 @@ const content = {
       whatIsDesc:
         "When a target starts streaming or a recording completes, StreamKeeper automatically posts an HTTP POST JSON payload to your configured webhook endpoints.",
       eventsTitle: "Supported Webhook Events:",
-      evLiveStarted: "Fired immediately when a tracked streamer starts broadcasting live.",
-      evRecCompleted: "Fired when the livestream ends and video is safely uploaded to Telegram.",
+      evLiveStarted: "Fired immediately when the system starts capturing a livestream.",
+      evRecCompleted: "Fired when the livestream ends and video is safely archived.",
       evRecFailed: "Alerts when a recording encounters an unexpected network disruption.",
-      evStatusChanged: "Triggered whenever a target status changes between Active and Paused.",
+      evStatusChanged: "Alert triggered when target polling encounters an error or platform block.",
       hmacTitle: "HMAC Security Signature",
       hmacDesc:
         "Every webhook request includes an X-StreamKeeper-Signature SHA256 header signed with your secret key to guarantee authenticity.",
@@ -246,7 +260,15 @@ const content = {
 function GuidePage() {
   const lang = useLang();
   const t = content[lang] || content.vi;
-  const [activeTab, setActiveTab] = useState("nodes");
+  const search = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const [activeTab, setActiveTab] = useState<GuideTab>(search.tab ?? "nodes");
+
+  function handleTabChange(next: string) {
+    const tab = (GUIDE_TABS as readonly string[]).includes(next) ? (next as GuideTab) : "nodes";
+    setActiveTab(tab);
+    void navigate({ search: tab === "nodes" ? {} : { tab }, replace: true });
+  }
 
   return (
     <>
@@ -257,34 +279,34 @@ function GuidePage() {
         <section className="panel grid-lines relative overflow-hidden p-4 sm:p-8">
           <div className="absolute inset-0 bg-gradient-to-br from-primary/10 via-transparent to-accent/10" />
           <div className="relative z-10 space-y-4">
-            <div className="inline-flex items-center gap-2 rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-xs font-mono text-primary">
-              <BookOpen className="h-3.5 w-3.5" />
+            <div className="inline-flex items-center gap-2 rounded-full border border-primary/30 bg-primary/10 px-3 py-1 font-mono text-xs text-primary">
+              <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{t.docBadge}</span>
             </div>
-            <h2 className="text-xl sm:text-3xl font-bold tracking-tight">{t.welcomeTitle}</h2>
-            <p className="text-muted-foreground text-xs sm:text-base leading-relaxed max-w-3xl">
+            <h2 className="text-xl font-bold tracking-tight sm:text-3xl">{t.welcomeTitle}</h2>
+            <p className="max-w-3xl text-xs leading-relaxed text-muted-foreground sm:text-base">
               {t.welcomeDesc}
             </p>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 pt-1 sm:pt-2">
+            <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-3 sm:gap-4 sm:pt-2">
               <div className="flex items-start gap-3 rounded-lg border border-border/60 bg-surface/50 p-3">
-                <Activity className="h-5 w-5 text-primary shrink-0 mt-0.5" aria-hidden="true" />
+                <Activity className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
                 <div>
-                  <h4 className="text-xs font-semibold text-foreground">{t.feat1Title}</h4>
+                  <h3 className="text-xs font-semibold text-foreground">{t.feat1Title}</h3>
                   <p className="text-xs text-muted-foreground">{t.feat1Desc}</p>
                 </div>
               </div>
               <div className="flex items-start gap-3 rounded-lg border border-border/60 bg-surface/50 p-3">
-                <Globe className="h-5 w-5 text-success shrink-0 mt-0.5" aria-hidden="true" />
+                <Globe className="mt-0.5 h-5 w-5 shrink-0 text-success" aria-hidden="true" />
                 <div>
-                  <h4 className="text-xs font-semibold text-foreground">{t.feat2Title}</h4>
+                  <h3 className="text-xs font-semibold text-foreground">{t.feat2Title}</h3>
                   <p className="text-xs text-muted-foreground">{t.feat2Desc}</p>
                 </div>
               </div>
               <div className="flex items-start gap-3 rounded-lg border border-border/60 bg-surface/50 p-3">
-                <Cpu className="h-5 w-5 text-signal shrink-0 mt-0.5" aria-hidden="true" />
+                <Cpu className="mt-0.5 h-5 w-5 shrink-0 text-signal" aria-hidden="true" />
                 <div>
-                  <h4 className="text-xs font-semibold text-foreground">{t.feat3Title}</h4>
+                  <h3 className="text-xs font-semibold text-foreground">{t.feat3Title}</h3>
                   <p className="text-xs text-muted-foreground">{t.feat3Desc}</p>
                 </div>
               </div>
@@ -293,34 +315,34 @@ function GuidePage() {
         </section>
 
         {/* Tabs Điều Hướng */}
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4 sm:space-y-6">
-          <TabsList className="grid grid-cols-2 sm:grid-cols-4 w-full h-auto p-1 bg-surface border border-border gap-1">
+        <Tabs value={activeTab} onValueChange={handleTabChange} className="space-y-4 sm:space-y-6">
+          <TabsList className="grid h-auto w-full grid-cols-2 gap-1 border border-border bg-surface p-1 sm:grid-cols-4">
             <TabsTrigger
               value="nodes"
-              className="py-2 sm:py-2.5 px-2 text-xs sm:text-sm flex items-center justify-center gap-1.5"
+              className="flex items-center justify-center gap-1.5 px-2 py-2 text-xs sm:py-2.5 sm:text-sm"
             >
-              <Server className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+              <Server className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true" />
               <span className="truncate">{t.tabs.nodes}</span>
             </TabsTrigger>
             <TabsTrigger
               value="proxies"
-              className="py-2 sm:py-2.5 px-2 text-xs sm:text-sm flex items-center justify-center gap-1.5"
+              className="flex items-center justify-center gap-1.5 px-2 py-2 text-xs sm:py-2.5 sm:text-sm"
             >
-              <ShieldCheck className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true" />
               <span className="truncate">{t.tabs.proxies}</span>
             </TabsTrigger>
             <TabsTrigger
               value="webhooks"
-              className="py-2 sm:py-2.5 px-2 text-xs sm:text-sm flex items-center justify-center gap-1.5"
+              className="flex items-center justify-center gap-1.5 px-2 py-2 text-xs sm:py-2.5 sm:text-sm"
             >
-              <WebhookIcon className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+              <WebhookIcon className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true" />
               <span className="truncate">{t.tabs.webhooks}</span>
             </TabsTrigger>
             <TabsTrigger
               value="workflow"
-              className="py-2 sm:py-2.5 px-2 text-xs sm:text-sm flex items-center justify-center gap-1.5"
+              className="flex items-center justify-center gap-1.5 px-2 py-2 text-xs sm:py-2.5 sm:text-sm"
             >
-              <Compass className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+              <Compass className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true" />
               <span className="truncate">{t.tabs.workflow}</span>
             </TabsTrigger>
           </TabsList>
@@ -328,10 +350,10 @@ function GuidePage() {
           {/* TAB 1: EDGE NODES */}
           <TabsContent value="nodes" className="space-y-6">
             <Card className="border-border">
-              <CardHeader className="p-4 sm:p-6 pb-2 sm:pb-4">
+              <CardHeader className="p-4 pb-2 sm:p-6 sm:pb-4">
                 <div className="flex items-center gap-3">
-                  <div className="p-2 sm:p-2.5 rounded-lg bg-primary/10 text-primary">
-                    <Server className="h-5 w-5 sm:h-6 sm:w-6" />
+                  <div className="rounded-lg bg-primary/10 p-2 text-primary sm:p-2.5">
+                    <Server className="h-5 w-5 sm:h-6 sm:w-6" aria-hidden="true" />
                   </div>
                   <div>
                     <CardTitle className="text-lg sm:text-xl">{t.nodes.title}</CardTitle>
@@ -339,42 +361,43 @@ function GuidePage() {
                   </div>
                 </div>
               </CardHeader>
-              <CardContent className="p-4 sm:p-6 pt-0 sm:pt-0 space-y-5 sm:space-y-6 text-xs sm:text-sm">
+              <CardContent className="space-y-5 p-4 pt-0 text-xs sm:space-y-6 sm:p-6 sm:pt-0 sm:text-sm">
                 <div className="space-y-2 sm:space-y-3">
-                  <h3 className="font-semibold text-sm sm:text-base flex items-center gap-2 text-foreground">
-                    <Zap className="h-4 w-4 text-warn" /> {t.nodes.whatIs}
+                  <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground sm:text-base">
+                    <Zap className="h-4 w-4 text-warn" aria-hidden="true" /> {t.nodes.whatIs}
                   </h3>
-                  <p className="text-muted-foreground leading-relaxed">{t.nodes.whatIsDesc}</p>
+                  <p className="leading-relaxed text-muted-foreground">{t.nodes.whatIsDesc}</p>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
-                  <div className="rounded-lg border border-border bg-surface/30 p-3 sm:p-4 space-y-2">
-                    <h4 className="font-medium text-foreground flex items-center gap-2 text-xs sm:text-sm">
-                      <CheckCircle2 className="h-4 w-4 text-success shrink-0" />{" "}
+                <div className="grid grid-cols-1 gap-3 sm:gap-4 md:grid-cols-2">
+                  <div className="space-y-2 rounded-lg border border-border bg-surface/30 p-3 sm:p-4">
+                    <h4 className="flex items-center gap-2 text-xs font-medium text-foreground sm:text-sm">
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-success" aria-hidden="true" />{" "}
                       {t.nodes.allocTitle}
                     </h4>
-                    <p className="text-xs text-muted-foreground leading-relaxed">
+                    <p className="text-xs leading-relaxed text-muted-foreground">
                       {t.nodes.allocDesc}
                     </p>
                   </div>
 
-                  <div className="rounded-lg border border-border bg-surface/30 p-3 sm:p-4 space-y-2">
-                    <h4 className="font-medium text-foreground flex items-center gap-2 text-xs sm:text-sm">
-                      <RefreshCw className="h-4 w-4 text-signal shrink-0" />{" "}
+                  <div className="space-y-2 rounded-lg border border-border bg-surface/30 p-3 sm:p-4">
+                    <h4 className="flex items-center gap-2 text-xs font-medium text-foreground sm:text-sm">
+                      <RefreshCw className="h-4 w-4 shrink-0 text-signal" aria-hidden="true" />{" "}
                       {t.nodes.heartbeatTitle}
                     </h4>
-                    <p className="text-xs text-muted-foreground leading-relaxed">
+                    <p className="text-xs leading-relaxed text-muted-foreground">
                       {t.nodes.heartbeatDesc}
                     </p>
                   </div>
                 </div>
 
-                <div className="space-y-2 sm:space-y-3 pt-1 sm:pt-2">
-                  <h3 className="font-semibold text-sm sm:text-base flex items-center gap-2 text-foreground">
-                    <Terminal className="h-4 w-4 text-primary" /> {t.nodes.dockerTitle}
+                <div className="space-y-2 pt-1 sm:space-y-3 sm:pt-2">
+                  <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground sm:text-base">
+                    <Terminal className="h-4 w-4 text-primary" aria-hidden="true" />{" "}
+                    {t.nodes.dockerTitle}
                   </h3>
                   <p className="text-xs text-muted-foreground">{t.nodes.dockerDesc}</p>
-                  <pre className="terminal p-3 sm:p-4 text-[11px] sm:text-xs text-success overflow-x-auto leading-relaxed whitespace-pre">
+                  <pre className="terminal overflow-x-auto whitespace-pre p-3 text-[11px] leading-relaxed text-success sm:p-4 sm:text-xs">
                     {`services:
   edge-worker:
     image: ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest
@@ -399,12 +422,12 @@ function GuidePage() {
                 </div>
 
                 <div className="flex justify-end pt-1 sm:pt-2">
-                  <Link to="/nodes" className="w-full sm:w-auto">
-                    <Button className="w-full sm:w-auto gap-2">
+                  <Button asChild className="w-full gap-2 sm:w-auto">
+                    <Link to="/nodes">
                       <span>{t.nodes.btnManage}</span>
-                      <ArrowRight className="h-4 w-4" />
-                    </Button>
-                  </Link>
+                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                    </Link>
+                  </Button>
                 </div>
               </CardContent>
             </Card>
@@ -413,10 +436,10 @@ function GuidePage() {
           {/* TAB 2: PROXIES & ANTI-BOT */}
           <TabsContent value="proxies" className="space-y-6">
             <Card className="border-border">
-              <CardHeader className="p-4 sm:p-6 pb-2 sm:pb-4">
+              <CardHeader className="p-4 pb-2 sm:p-6 sm:pb-4">
                 <div className="flex items-center gap-3">
-                  <div className="p-2 sm:p-2.5 rounded-lg bg-success/10 text-success">
-                    <ShieldCheck className="h-5 w-5 sm:h-6 sm:w-6" />
+                  <div className="rounded-lg bg-success/10 p-2 text-success sm:p-2.5">
+                    <ShieldCheck className="h-5 w-5 sm:h-6 sm:w-6" aria-hidden="true" />
                   </div>
                   <div>
                     <CardTitle className="text-lg sm:text-xl">{t.proxies.title}</CardTitle>
@@ -426,52 +449,53 @@ function GuidePage() {
                   </div>
                 </div>
               </CardHeader>
-              <CardContent className="p-4 sm:p-6 pt-0 sm:pt-0 space-y-5 sm:space-y-6 text-xs sm:text-sm">
+              <CardContent className="space-y-5 p-4 pt-0 text-xs sm:space-y-6 sm:p-6 sm:pt-0 sm:text-sm">
                 <div className="space-y-2 sm:space-y-3">
-                  <h3 className="font-semibold text-sm sm:text-base flex items-center gap-2 text-foreground">
-                    <Globe className="h-4 w-4 text-success" /> {t.proxies.whatIs}
+                  <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground sm:text-base">
+                    <Globe className="h-4 w-4 text-success" aria-hidden="true" /> {t.proxies.whatIs}
                   </h3>
-                  <p className="text-muted-foreground leading-relaxed">{t.proxies.whatIsDesc}</p>
+                  <p className="leading-relaxed text-muted-foreground">{t.proxies.whatIsDesc}</p>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4">
-                  <div className="rounded-lg border border-border bg-surface/30 p-3 sm:p-4 space-y-1 sm:space-y-2">
-                    <h4 className="font-semibold text-foreground text-xs">{t.proxies.p1Title}</h4>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 md:grid-cols-3">
+                  <div className="space-y-1 rounded-lg border border-border bg-surface/30 p-3 sm:space-y-2 sm:p-4">
+                    <h4 className="text-xs font-semibold text-foreground">{t.proxies.p1Title}</h4>
                     <p className="text-xs text-muted-foreground">{t.proxies.p1Desc}</p>
                   </div>
 
-                  <div className="rounded-lg border border-border bg-surface/30 p-3 sm:p-4 space-y-1 sm:space-y-2">
-                    <h4 className="font-semibold text-foreground text-xs">{t.proxies.p2Title}</h4>
+                  <div className="space-y-1 rounded-lg border border-border bg-surface/30 p-3 sm:space-y-2 sm:p-4">
+                    <h4 className="text-xs font-semibold text-foreground">{t.proxies.p2Title}</h4>
                     <p className="text-xs text-muted-foreground">{t.proxies.p2Desc}</p>
                   </div>
 
-                  <div className="rounded-lg border border-border bg-surface/30 p-3 sm:p-4 space-y-1 sm:space-y-2">
-                    <h4 className="font-semibold text-foreground text-xs">{t.proxies.p3Title}</h4>
+                  <div className="space-y-1 rounded-lg border border-border bg-surface/30 p-3 sm:space-y-2 sm:p-4">
+                    <h4 className="text-xs font-semibold text-foreground">{t.proxies.p3Title}</h4>
                     <p className="text-xs text-muted-foreground">{t.proxies.p3Desc}</p>
                   </div>
                 </div>
 
-                <div className="space-y-2 sm:space-y-3 pt-1 sm:pt-2">
-                  <h3 className="font-semibold text-sm sm:text-base flex items-center gap-2 text-foreground">
-                    <Info className="h-4 w-4 text-signal" /> {t.proxies.formatTitle}
+                <div className="space-y-2 pt-1 sm:space-y-3 sm:pt-2">
+                  <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground sm:text-base">
+                    <Info className="h-4 w-4 text-signal" aria-hidden="true" />{" "}
+                    {t.proxies.formatTitle}
                   </h3>
-                  <div className="rounded-lg border border-border bg-surface p-3 sm:p-4 space-y-2 font-mono text-xs overflow-x-auto">
+                  <div className="space-y-2 overflow-x-auto rounded-lg border border-border bg-surface p-3 font-mono text-xs sm:p-4">
                     <p className="text-muted-foreground">{t.proxies.formatDesc1}</p>
-                    <p className="text-success break-all">
+                    <p className="break-all text-success">
                       http://username:password@103.1.2.3:8080
                     </p>
-                    <p className="text-muted-foreground pt-1">{t.proxies.formatDesc2}</p>
-                    <p className="text-success break-all">socks5://103.1.2.3:1080</p>
+                    <p className="pt-1 text-muted-foreground">{t.proxies.formatDesc2}</p>
+                    <p className="break-all text-success">socks5://103.1.2.3:1080</p>
                   </div>
                 </div>
 
                 <div className="flex justify-end pt-1 sm:pt-2">
-                  <Link to="/proxies" className="w-full sm:w-auto">
-                    <Button className="w-full sm:w-auto gap-2">
+                  <Button asChild className="w-full gap-2 sm:w-auto">
+                    <Link to="/proxies">
                       <span>{t.proxies.btnManage}</span>
-                      <ArrowRight className="h-4 w-4" />
-                    </Button>
-                  </Link>
+                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                    </Link>
+                  </Button>
                 </div>
               </CardContent>
             </Card>
@@ -480,10 +504,10 @@ function GuidePage() {
           {/* TAB 3: WEBHOOKS */}
           <TabsContent value="webhooks" className="space-y-6">
             <Card className="border-border">
-              <CardHeader className="p-4 sm:p-6 pb-2 sm:pb-4">
+              <CardHeader className="p-4 pb-2 sm:p-6 sm:pb-4">
                 <div className="flex items-center gap-3">
-                  <div className="p-2 sm:p-2.5 rounded-lg bg-signal/10 text-signal">
-                    <WebhookIcon className="h-5 w-5 sm:h-6 sm:w-6" />
+                  <div className="rounded-lg bg-signal/10 p-2 text-signal sm:p-2.5">
+                    <WebhookIcon className="h-5 w-5 sm:h-6 sm:w-6" aria-hidden="true" />
                   </div>
                   <div>
                     <CardTitle className="text-lg sm:text-xl">{t.webhooks.title}</CardTitle>
@@ -493,70 +517,71 @@ function GuidePage() {
                   </div>
                 </div>
               </CardHeader>
-              <CardContent className="p-4 sm:p-6 pt-0 sm:pt-0 space-y-5 sm:space-y-6 text-xs sm:text-sm">
+              <CardContent className="space-y-5 p-4 pt-0 text-xs sm:space-y-6 sm:p-6 sm:pt-0 sm:text-sm">
                 <div className="space-y-2 sm:space-y-3">
-                  <h3 className="font-semibold text-sm sm:text-base flex items-center gap-2 text-foreground">
-                    <Zap className="h-4 w-4 text-signal" /> {t.webhooks.whatIs}
+                  <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground sm:text-base">
+                    <Zap className="h-4 w-4 text-signal" aria-hidden="true" /> {t.webhooks.whatIs}
                   </h3>
-                  <p className="text-muted-foreground leading-relaxed">{t.webhooks.whatIsDesc}</p>
+                  <p className="leading-relaxed text-muted-foreground">{t.webhooks.whatIsDesc}</p>
                 </div>
 
                 <div className="space-y-2 sm:space-y-3">
                   <h4 className="font-medium text-foreground">{t.webhooks.eventsTitle}</h4>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
-                    <div className="p-3 rounded-lg border border-border bg-surface/40">
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-3">
+                    <div className="rounded-lg border border-border bg-surface/40 p-3">
                       <Badge
                         variant="outline"
-                        className="mb-1 font-mono text-[10px] text-success border-success/30"
+                        className="mb-1 border-success/30 font-mono text-[10px] text-success"
                       >
-                        live.started
+                        recording.started
                       </Badge>
                       <p className="text-xs text-muted-foreground">{t.webhooks.evLiveStarted}</p>
                     </div>
-                    <div className="p-3 rounded-lg border border-border bg-surface/40">
+                    <div className="rounded-lg border border-border bg-surface/40 p-3">
                       <Badge
                         variant="outline"
-                        className="mb-1 font-mono text-[10px] text-signal border-signal/30"
+                        className="mb-1 border-signal/30 font-mono text-[10px] text-signal"
                       >
-                        recording.completed
+                        recording.finished
                       </Badge>
                       <p className="text-xs text-muted-foreground">{t.webhooks.evRecCompleted}</p>
                     </div>
-                    <div className="p-3 rounded-lg border border-border bg-surface/40">
+                    <div className="rounded-lg border border-border bg-surface/40 p-3">
                       <Badge
                         variant="outline"
-                        className="mb-1 font-mono text-[10px] text-destructive border-destructive/30"
+                        className="mb-1 border-destructive/30 font-mono text-[10px] text-destructive"
                       >
                         recording.failed
                       </Badge>
                       <p className="text-xs text-muted-foreground">{t.webhooks.evRecFailed}</p>
                     </div>
-                    <div className="p-3 rounded-lg border border-border bg-surface/40">
+                    <div className="rounded-lg border border-border bg-surface/40 p-3">
                       <Badge
                         variant="outline"
-                        className="mb-1 font-mono text-[10px] text-signal border-signal/30"
+                        className="mb-1 border-warn/30 font-mono text-[10px] text-warn"
                       >
-                        target.status_changed
+                        target.error
                       </Badge>
                       <p className="text-xs text-muted-foreground">{t.webhooks.evStatusChanged}</p>
                     </div>
                   </div>
                 </div>
 
-                <div className="space-y-2 sm:space-y-3 pt-1 sm:pt-2">
-                  <h3 className="font-semibold text-sm sm:text-base flex items-center gap-2 text-foreground">
-                    <Lock className="h-4 w-4 text-success" /> {t.webhooks.hmacTitle}
+                <div className="space-y-2 pt-1 sm:space-y-3 sm:pt-2">
+                  <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground sm:text-base">
+                    <Lock className="h-4 w-4 text-success" aria-hidden="true" />{" "}
+                    {t.webhooks.hmacTitle}
                   </h3>
                   <p className="text-xs text-muted-foreground">{t.webhooks.hmacDesc}</p>
                 </div>
 
                 <div className="flex justify-end pt-1 sm:pt-2">
-                  <Link to="/webhooks" className="w-full sm:w-auto">
-                    <Button className="w-full sm:w-auto gap-2">
+                  <Button asChild className="w-full gap-2 sm:w-auto">
+                    <Link to="/webhooks">
                       <span>{t.webhooks.btnManage}</span>
-                      <ArrowRight className="h-4 w-4" />
-                    </Button>
-                  </Link>
+                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                    </Link>
+                  </Button>
                 </div>
               </CardContent>
             </Card>
@@ -565,10 +590,10 @@ function GuidePage() {
           {/* TAB 4: WORKFLOW DISCOVERY VS TARGETS */}
           <TabsContent value="workflow" className="space-y-6">
             <Card className="border-border">
-              <CardHeader className="p-4 sm:p-6 pb-2 sm:pb-4">
+              <CardHeader className="p-4 pb-2 sm:p-6 sm:pb-4">
                 <div className="flex items-center gap-3">
-                  <div className="p-2 sm:p-2.5 rounded-lg bg-signal/10 text-signal">
-                    <Compass className="h-5 w-5 sm:h-6 sm:w-6" />
+                  <div className="rounded-lg bg-signal/10 p-2 text-signal sm:p-2.5">
+                    <Compass className="h-5 w-5 sm:h-6 sm:w-6" aria-hidden="true" />
                   </div>
                   <div>
                     <CardTitle className="text-lg sm:text-xl">{t.workflow.title}</CardTitle>
@@ -578,55 +603,62 @@ function GuidePage() {
                   </div>
                 </div>
               </CardHeader>
-              <CardContent className="p-4 sm:p-6 pt-0 sm:pt-0 space-y-5 sm:space-y-6 text-xs sm:text-sm">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
+              <CardContent className="space-y-5 p-4 pt-0 text-xs sm:space-y-6 sm:p-6 sm:pt-0 sm:text-sm">
+                <div className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2">
                   {/* Cột Discovery */}
-                  <div className="rounded-xl border border-border bg-surface/50 p-4 sm:p-5 space-y-3 sm:space-y-4">
-                    <div className="flex items-center gap-2 text-primary font-bold text-base sm:text-lg">
-                      <Compass className="h-4 w-4 sm:h-5 sm:w-5" />
+                  <div className="space-y-3 rounded-xl border border-border bg-surface/50 p-4 sm:space-y-4 sm:p-5">
+                    <div className="flex items-center gap-2 text-base font-bold text-primary sm:text-lg">
+                      <Compass className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
                       <span>{t.workflow.discoveryTitle}</span>
                     </div>
                     <Badge variant="secondary" className="font-normal">
                       {t.workflow.discoveryPurpose}
                     </Badge>
-                    <ul className="space-y-2 text-xs text-muted-foreground leading-relaxed list-disc list-inside">
+                    <ul className="list-inside list-disc space-y-2 text-xs leading-relaxed text-muted-foreground">
                       <li>{t.workflow.discoveryWhen}</li>
                       <li>{t.workflow.discoveryFunc}</li>
                       <li>{t.workflow.discoveryAction}</li>
                     </ul>
-                    <Link to="/discovery" className="block pt-1 sm:pt-2">
-                      <Button variant="outline" className="w-full gap-2">
-                        <span>{t.workflow.discoveryBtn}</span>
-                        <ArrowRight className="h-4 w-4" />
+                    <div className="pt-1 sm:pt-2">
+                      <Button asChild variant="outline" className="w-full gap-2">
+                        <Link to="/discovery">
+                          <span>{t.workflow.discoveryBtn}</span>
+                          <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                        </Link>
                       </Button>
-                    </Link>
+                    </div>
                   </div>
 
                   {/* Cột Targets */}
-                  <div className="rounded-xl border border-border bg-surface/50 p-4 sm:p-5 space-y-3 sm:space-y-4">
-                    <div className="flex items-center gap-2 text-success font-bold text-base sm:text-lg">
-                      <Radio className="h-4 w-4 sm:h-5 sm:w-5" />
+                  <div className="space-y-3 rounded-xl border border-border bg-surface/50 p-4 sm:space-y-4 sm:p-5">
+                    <div className="flex items-center gap-2 text-base font-bold text-success sm:text-lg">
+                      <Radio className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
                       <span>{t.workflow.targetsTitle}</span>
                     </div>
                     <Badge variant="secondary" className="font-normal">
                       {t.workflow.targetsPurpose}
                     </Badge>
-                    <ul className="space-y-2 text-xs text-muted-foreground leading-relaxed list-disc list-inside">
+                    <ul className="list-inside list-disc space-y-2 text-xs leading-relaxed text-muted-foreground">
                       <li>{t.workflow.targetsWhen}</li>
                       <li>{t.workflow.targetsFunc}</li>
                       <li>{t.workflow.targetsAction}</li>
                     </ul>
-                    <Link to="/targets" className="block pt-1 sm:pt-2">
-                      <Button variant="outline" className="w-full gap-2">
-                        <span>{t.workflow.targetsBtn}</span>
-                        <ArrowRight className="h-4 w-4" />
+                    <div className="pt-1 sm:pt-2">
+                      <Button asChild variant="outline" className="w-full gap-2">
+                        <Link to="/targets">
+                          <span>{t.workflow.targetsBtn}</span>
+                          <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                        </Link>
                       </Button>
-                    </Link>
+                    </div>
                   </div>
                 </div>
 
-                <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 sm:p-4 flex items-start gap-3 text-xs text-muted-foreground">
-                  <Info className="h-4 w-4 sm:h-5 sm:w-5 text-primary shrink-0 mt-0.5" />
+                <div className="flex items-start gap-3 rounded-lg border border-primary/20 bg-primary/5 p-3 text-xs text-muted-foreground sm:p-4">
+                  <Info
+                    className="mt-0.5 h-4 w-4 shrink-0 text-primary sm:h-5 sm:w-5"
+                    aria-hidden="true"
+                  />
                   <div>
                     <span className="font-semibold text-foreground">{t.workflow.tipTitle}</span>
                     <p className="mt-0.5 leading-relaxed">{t.workflow.tipDesc}</p>

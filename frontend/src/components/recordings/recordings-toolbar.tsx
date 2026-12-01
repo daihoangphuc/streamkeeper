@@ -10,7 +10,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { TargetOut } from "@/lib/api-types";
-import { useT } from "@/lib/i18n";
+import { useLang, useT } from "@/lib/i18n";
 import { RECORDINGS_PAGE_SIZES, type RecordingsPageSize } from "@/lib/player-prefs";
 
 const ALL = "__all__";
@@ -45,12 +45,13 @@ export function RecordingsToolbar({
   onClearFilters: () => void;
 }) {
   const tr = useT();
+  const vi = useLang() !== "en";
 
   return (
     <section className="panel grid grid-cols-1 gap-3 p-4 sm:flex sm:flex-wrap sm:items-end">
       <div className="relative w-full sm:min-w-[220px] sm:flex-1">
         <label htmlFor="rec-filter-query" className="mb-1 block data-label">
-          tìm kiếm
+          {vi ? "tìm kiếm" : "search"}
         </label>
         <Search
           className="pointer-events-none absolute left-3 top-[30px] h-4 w-4 text-muted-foreground"
@@ -58,6 +59,10 @@ export function RecordingsToolbar({
         />
         <Input
           id="rec-filter-query"
+          type="search"
+          name="q"
+          autoComplete="off"
+          spellCheck={false}
           value={query}
           onChange={(e) => onQueryChange(e.target.value)}
           placeholder={tr("page.recordings.filterPlaceholder")}
@@ -66,9 +71,11 @@ export function RecordingsToolbar({
       </div>
 
       <div className="w-full sm:w-auto sm:min-w-[180px]">
-        <label className="mb-1 block data-label">target</label>
+        <label htmlFor="rec-filter-target" className="mb-1 block data-label">
+          target
+        </label>
         <Select value={targetId ?? ALL} onValueChange={(v) => onTargetChange(v === ALL ? null : v)}>
-          <SelectTrigger aria-label="Target" className="bg-surface">
+          <SelectTrigger id="rec-filter-target" aria-label="Target" className="bg-surface">
             <SelectValue placeholder={tr("page.recordings.allTargets")} />
           </SelectTrigger>
           <SelectContent>
@@ -113,18 +120,24 @@ export function RecordingsToolbar({
       </div>
 
       <div className="w-full sm:w-[120px]">
-        <label className="mb-1 block data-label">{tr("recordings.perPage")}</label>
+        <label htmlFor="rec-filter-limit" className="mb-1 block data-label">
+          {tr("recordings.perPage")}
+        </label>
         <Select
           value={String(limit)}
           onValueChange={(v) => onLimitChange(Number(v) as RecordingsPageSize)}
         >
-          <SelectTrigger aria-label={tr("recordings.perPage")} className="bg-surface">
+          <SelectTrigger
+            id="rec-filter-limit"
+            aria-label={tr("recordings.perPage")}
+            className="bg-surface"
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             {RECORDINGS_PAGE_SIZES.map((n) => (
               <SelectItem key={n} value={String(n)}>
-                {n} / trang
+                {n} / {vi ? "trang" : "page"}
               </SelectItem>
             ))}
           </SelectContent>

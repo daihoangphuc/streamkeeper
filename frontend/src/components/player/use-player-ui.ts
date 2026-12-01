@@ -1,7 +1,5 @@
 import { type PointerEvent, type RefObject, useCallback, useEffect, useRef, useState } from "react";
 
-import type { HoverPreview } from "@/components/player/player-types";
-
 type WebkitVideoElement = HTMLVideoElement & {
   webkitEnterFullscreen?: () => void;
   webkitExitFullscreen?: () => void;
@@ -37,6 +35,7 @@ export function usePlayerUi({
   onSeekBy: (deltaSec: number) => void;
 }) {
   const hideTimerRef = useRef<number | null>(null);
+  const lastRevealAtRef = useRef(0);
   const clickTimerRef = useRef<number | null>(null);
   const seekTimerRef = useRef<number | null>(null);
   const canAutoHideRef = useRef(false);
@@ -50,7 +49,6 @@ export function usePlayerUi({
   const [controlsVisible, setControlsVisible] = useState(true);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [scrubPct, setScrubPct] = useState<number | null>(null);
-  const [hoverPreview, setHoverPreview] = useState<HoverPreview | null>(null);
   const [seekFeedback, setSeekFeedback] = useState<string | null>(null);
 
   useEffect(() => {
@@ -77,9 +75,14 @@ export function usePlayerUi({
   }, []);
 
   const revealControls = useCallback(() => {
-    setControlsVisible(true);
+    const now = performance.now();
+    if (controlsVisible && now - lastRevealAtRef.current < 250) {
+      return;
+    }
+    lastRevealAtRef.current = now;
+    if (!controlsVisible) setControlsVisible(true);
     scheduleControlsHide();
-  }, [scheduleControlsHide]);
+  }, [controlsVisible, scheduleControlsHide]);
 
   const showSeekFeedback = useCallback((text: string) => {
     if (seekTimerRef.current !== null) window.clearTimeout(seekTimerRef.current);
@@ -294,8 +297,6 @@ export function usePlayerUi({
     setIsScrubbing,
     scrubPct,
     setScrubPct,
-    hoverPreview,
-    setHoverPreview,
     seekFeedback,
     revealControls,
     showSeekFeedback,

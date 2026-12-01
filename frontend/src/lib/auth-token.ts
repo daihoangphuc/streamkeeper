@@ -133,10 +133,26 @@ export function hasAnyAuthCredential(): boolean {
  */
 const API_KEY_STORAGE_KEY = "streamkeeper.api_key";
 
+let persistedApiKeyHydrated = false;
+let cachedPersistedApiKey: string | null = null;
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("storage", (e) => {
+    if (e.key === API_KEY_STORAGE_KEY || e.key === null) {
+      persistedApiKeyHydrated = false;
+      cachedPersistedApiKey = null;
+      hydrateApiKeyCredential();
+    }
+  });
+}
+
 function readPersistedApiKey(): string | null {
   if (typeof window === "undefined") return null;
+  if (persistedApiKeyHydrated) return cachedPersistedApiKey;
   try {
-    return window.localStorage.getItem(API_KEY_STORAGE_KEY);
+    cachedPersistedApiKey = window.localStorage.getItem(API_KEY_STORAGE_KEY);
+    persistedApiKeyHydrated = true;
+    return cachedPersistedApiKey;
   } catch {
     return null;
   }
@@ -156,8 +172,14 @@ export function hydrateApiKeyCredential(): string | null {
 export function setApiKeyCredential(key: string | null): void {
   if (typeof window !== "undefined") {
     try {
-      if (key && !isBffEnabled()) window.localStorage.setItem(API_KEY_STORAGE_KEY, key);
-      else window.localStorage.removeItem(API_KEY_STORAGE_KEY);
+      if (key && !isBffEnabled()) {
+        window.localStorage.setItem(API_KEY_STORAGE_KEY, key);
+        cachedPersistedApiKey = key;
+      } else {
+        window.localStorage.removeItem(API_KEY_STORAGE_KEY);
+        cachedPersistedApiKey = null;
+      }
+      persistedApiKeyHydrated = true;
     } catch {
       /* localStorage blocked: key still lives in memory for this tab */
     }

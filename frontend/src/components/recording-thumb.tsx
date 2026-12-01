@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Film } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { recordingsRepository } from "@/lib/repositories";
+import { recordingsRepository } from "@/lib/repositories/recordings";
 import { apiUrl } from "@/lib/api-client";
 
 /**
@@ -72,15 +72,15 @@ export function RecordingThumb({
         className,
       )}
     >
-      {canLoad && !isLoaded && !failed && (
-        <div className="absolute inset-0 animate-pulse bg-gradient-to-r from-muted/20 via-muted/40 to-muted/20" />
-      )}
+      {canLoad && !isLoaded && !failed ? <div className="sk-shimmer absolute inset-0" /> : null}
 
       {canLoad && src && !failed ? (
         <img
           ref={imgRef}
           src={src}
           alt=""
+          width={640}
+          height={360}
           loading={eager ? "eager" : "lazy"}
           fetchPriority={eager ? "high" : "low"}
           decoding="async"
@@ -98,7 +98,7 @@ export function RecordingThumb({
         />
       ) : null}
 
-      {(!canLoad || failed) && (
+      {!canLoad || failed ? (
         <div
           className="flex h-full w-full flex-col items-center justify-center gap-1 text-muted-foreground"
           title={
@@ -111,10 +111,10 @@ export function RecordingThumb({
         >
           <Film className="h-4 w-4 opacity-60" aria-hidden="true" />
           <span className="font-mono text-[10px] text-muted-foreground">
-            {thumbnailKey ? (failed ? label : "loading") : label}
+            {thumbnailKey ? (failed ? label : "loading…") : label}
           </span>
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

@@ -8,11 +8,9 @@ import { cn } from "@/lib/utils";
  * Kết hợp trạng thái pending của TanStack Router + hiệu ứng lướt ngắn khi đổi pathname.
  */
 export function RouteProgressBar() {
-  const { pathname, isPending } = useRouterState({
-    select: (s) => ({
-      pathname: s.location.pathname,
-      isPending: s.isLoading || s.status === "pending",
-    }),
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const isPending = useRouterState({
+    select: (s) => s.isLoading || s.status === "pending",
   });
   const prevPathRef = useRef(pathname);
   const [navPulse, setNavPulse] = useState(false);
@@ -45,7 +43,12 @@ export function RouteProgressBar() {
  */
 export function RoutePageSkeleton({ label }: { label?: string }) {
   return (
-    <div className="sk-fade-in flex min-w-0 flex-1 flex-col" role="status" aria-busy="true">
+    <div
+      className="sk-fade-in flex min-w-0 flex-1 flex-col"
+      role="status"
+      aria-busy="true"
+      aria-label={label ?? "Loading…"}
+    >
       <div className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-border bg-background/85 px-4 sm:px-8 lg:h-20">
         <div className="flex items-center gap-3">
           <div className="sk-shimmer h-9 w-9 rounded-md lg:hidden" />
@@ -84,7 +87,12 @@ export function RoutePageSkeleton({ label }: { label?: string }) {
  */
 export function AppShellSkeleton({ label }: { label?: string }) {
   return (
-    <div className="app-frame flex w-full overflow-hidden bg-background">
+    <div
+      className="app-frame flex w-full overflow-hidden bg-background"
+      role="status"
+      aria-busy="true"
+      aria-label={label ?? "Loading…"}
+    >
       <aside
         aria-hidden="true"
         className="hidden h-full w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar lg:flex"
@@ -116,7 +124,12 @@ export function AppShellSkeleton({ label }: { label?: string }) {
  */
 export function WorkspaceBootSkeleton({ label }: { label?: string }) {
   return (
-    <div className="min-app-frame flex w-full flex-col bg-background">
+    <div
+      className="min-app-frame flex w-full flex-col bg-background"
+      role="status"
+      aria-busy="true"
+      aria-label={label ?? "Loading…"}
+    >
       <header aria-hidden="true" className="border-b border-border bg-background/85">
         <div className="mx-auto flex h-16 w-full max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:h-20">
           <div className="flex items-center gap-6">

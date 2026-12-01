@@ -2,9 +2,37 @@ import type { ExportJobOut, RecordingListQuery, RecordingOut } from "@/lib/api-t
 import { api, apiUrl } from "@/lib/api-client";
 import { registerCachePurger } from "@/lib/query-client";
 
-/** Cache URL thumbnail da ky theo recording id (tranh goi lai moi lan render). */
-const thumbnailUrlCache = new Map<string, string | null>();
+/** Cache URL thumbnail da ky theo recording id (co TTL & gioi han kich thuoc). */
+type ThumbCacheEntry = { url: string | null; expiresAt: number };
+const THUMB_TTL_MS = 10 * 60_000;
+const THUMB_NULL_TTL_MS = 15_000;
+const THUMB_CACHE_MAX = 500;
+
+const thumbnailUrlCache = new Map<string, ThumbCacheEntry>();
 const inflightThumbnails = new Map<string, Promise<string | null>>();
+
+function getCachedThumb(id: string): string | null | undefined {
+  const entry = thumbnailUrlCache.get(id);
+  if (!entry) return undefined;
+  if (Date.now() > entry.expiresAt) {
+    thumbnailUrlCache.delete(id);
+    return undefined;
+  }
+  return entry.url;
+}
+
+function setCachedThumb(id: string, url: string | null): void {
+  if (thumbnailUrlCache.has(id)) {
+    thumbnailUrlCache.delete(id);
+  } else if (thumbnailUrlCache.size >= THUMB_CACHE_MAX) {
+    const oldest = thumbnailUrlCache.keys().next().value;
+    if (oldest !== undefined) thumbnailUrlCache.delete(oldest);
+  }
+  thumbnailUrlCache.set(id, {
+    url,
+    expiresAt: Date.now() + (url ? THUMB_TTL_MS : THUMB_NULL_TTL_MS),
+  });
+}
 
 registerCachePurger(() => {
   thumbnailUrlCache.clear();
@@ -47,7 +75,7 @@ export const recordingsRepository = {
     const result = res.data;
     for (const r of result) {
       if (r.thumbnail_url) {
-        thumbnailUrlCache.set(r.id, apiUrl(r.thumbnail_url));
+        setCachedThumb(r.id, apiUrl(r.thumbnail_url));
       }
     }
     const header = res.headers?.get("x-has-more");
@@ -59,7 +87,7 @@ export const recordingsRepository = {
   async get(id: string): Promise<RecordingOut> {
     const item = (await api.get<RecordingOut>(`/api/v1/recordings/${id}`)).data;
     if (item.thumbnail_url) {
-      thumbnailUrlCache.set(item.id, apiUrl(item.thumbnail_url));
+      setCachedThumb(item.id, apiUrl(item.thumbnail_url));
     }
     return item;
   },
@@ -106,7 +134,7 @@ export const recordingsRepository = {
   },
 
   async thumbnailUrl(id: string): Promise<string | null> {
-    const cached = thumbnailUrlCache.get(id);
+    const cached = getCachedThumb(id);
     if (cached !== undefined) return cached;
 
     const pending = inflightThumbnails.get(id);
@@ -119,10 +147,10 @@ export const recordingsRepository = {
           suppressUnauthorizedRedirect: true,
         });
         const url = typeof res.data?.url === "string" ? apiUrl(res.data.url) : null;
-        thumbnailUrlCache.set(id, url);
+        setCachedThumb(id, url);
         return url;
       } catch {
-        thumbnailUrlCache.set(id, null);
+        setCachedThumb(id, null);
         return null;
       } finally {
         inflightThumbnails.delete(id);

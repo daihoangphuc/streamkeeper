@@ -1,6 +1,5 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Edit2, Info, Loader2, UserPlus } from "lucide-react";
-import { toast } from "sonner";
 
 import type { UserAdminItem, UserCreateIn, UserUpdateIn } from "@/lib/repositories/users";
 import { Button } from "@/components/ui/button";
@@ -40,18 +39,19 @@ function parsePlanInputs(
   overrideStr: string,
   expiresDate: string,
   lang: string,
-): { ok: true; override: number | null; expiresIso: string | null } | { ok: false } {
+): { ok: true; override: number | null; expiresIso: string | null } | { ok: false; error: string } {
   let override: number | null = null;
   const trimmedOverride = overrideStr.trim();
   if (trimmedOverride) {
     const num = Number(trimmedOverride);
     if (!Number.isInteger(num) || num < 0 || num > 10000) {
-      toast.error(
-        lang === "vi"
-          ? "Giới hạn target tùy chỉnh phải là số nguyên từ 0 đến 10000."
-          : "Target override must be an integer between 0 and 10000.",
-      );
-      return { ok: false };
+      return {
+        ok: false,
+        error:
+          lang === "vi"
+            ? "Giới hạn target tùy chỉnh phải là số nguyên từ 0 đến 10000."
+            : "Target override must be an integer between 0 and 10000.",
+      };
     }
     override = num;
   }
@@ -79,19 +79,29 @@ export function CreateUserDialog({
   const [overrideStr, setOverrideStr] = useState("");
   const [expiresDate, setExpiresDate] = useState("");
   const [telegramChatId, setTelegramChatId] = useState("");
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const emailRef = useRef<HTMLInputElement>(null);
+  const overrideRef = useRef<HTMLInputElement>(null);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
     if (!email.trim() || !email.includes("@")) {
-      toast.error(
+      setFormError(
         lang === "vi"
           ? "Vui lòng nhập địa chỉ email hợp lệ."
           : "Please enter a valid email address.",
       );
+      emailRef.current?.focus();
       return;
     }
     const parsed = parsePlanInputs(overrideStr, expiresDate, lang);
-    if (!parsed.ok) return;
+    if (!parsed.ok) {
+      setFormError(parsed.error);
+      overrideRef.current?.focus();
+      return;
+    }
     onSubmit({
       email: email.trim(),
       name: name.trim() ? name.trim() : null,
@@ -108,7 +118,7 @@ export function CreateUserDialog({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <UserPlus className="h-5 w-5 text-primary" />
+            <UserPlus className="h-5 w-5 text-primary" aria-hidden="true" />
             {lang === "vi" ? "Thêm người dùng mới" : "Add New User"}
           </DialogTitle>
           <DialogDescription>
@@ -118,18 +128,25 @@ export function CreateUserDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-4 py-2">
+        <form noValidate onSubmit={handleSubmit} className="space-y-4 py-2">
           <div className="space-y-1.5">
             <Label htmlFor="create-email">
               Email <span className="text-destructive">*</span>
             </Label>
             <Input
+              ref={emailRef}
               id="create-email"
+              name="email"
               type="email"
+              autoComplete="off"
+              spellCheck={false}
               required
-              placeholder="user@example.com"
+              placeholder="user@example.com…"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                if (formError) setFormError(null);
+              }}
             />
             <p className="text-[11px] text-muted-foreground">
               {lang === "vi"
@@ -144,7 +161,9 @@ export function CreateUserDialog({
             </Label>
             <Input
               id="create-name"
-              placeholder={lang === "vi" ? "Nguyễn Văn A" : "John Doe"}
+              name="name"
+              autoComplete="off"
+              placeholder={lang === "vi" ? "Nguyễn Văn A…" : "John Doe…"}
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
@@ -194,13 +213,19 @@ export function CreateUserDialog({
                 {lang === "vi" ? "Target tuỳ chỉnh" : "Max Targets Override"}
               </Label>
               <Input
+                ref={overrideRef}
                 id="create-override"
+                name="maxTargetsOverride"
                 type="number"
+                inputMode="numeric"
                 min={0}
                 max={10000}
                 placeholder={lang === "vi" ? "Theo gói mặc định" : "Default by plan"}
                 value={overrideStr}
-                onChange={(e) => setOverrideStr(e.target.value)}
+                onChange={(e) => {
+                  setOverrideStr(e.target.value);
+                  if (formError) setFormError(null);
+                }}
               />
             </div>
 
@@ -209,6 +234,7 @@ export function CreateUserDialog({
               <div className="flex items-center gap-1.5">
                 <Input
                   id="create-expires"
+                  name="planExpiresAt"
                   type="date"
                   value={expiresDate}
                   onChange={(e) => setExpiresDate(e.target.value)}
@@ -230,14 +256,27 @@ export function CreateUserDialog({
             <Label htmlFor="create-telegram">Telegram Chat ID</Label>
             <Input
               id="create-telegram"
-              placeholder="12345678"
+              name="telegramChatId"
+              inputMode="numeric"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="12345678…"
               value={telegramChatId}
               onChange={(e) => setTelegramChatId(e.target.value)}
             />
           </div>
 
-          <div className="rounded-md border border-signal/20 bg-signal/5 p-3 flex items-start gap-2.5 text-xs text-muted-foreground">
-            <Info className="h-4 w-4 text-signal shrink-0 mt-0.5" />
+          {formError ? (
+            <div
+              role="alert"
+              className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+            >
+              {formError}
+            </div>
+          ) : null}
+
+          <div className="flex items-start gap-2.5 rounded-md border border-signal/20 bg-signal/5 p-3 text-xs text-muted-foreground">
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-signal" aria-hidden="true" />
             <span>
               {lang === "vi"
                 ? "Tài khoản sau khi tạo sẽ ở trạng thái 'Chờ đăng nhập'. Khi người dùng đăng nhập tại /login lần đầu, hệ thống sẽ tự động liên kết tài khoản."
@@ -255,7 +294,7 @@ export function CreateUserDialog({
               {lang === "vi" ? "Hủy" : "Cancel"}
             </Button>
             <Button type="submit" disabled={loading}>
-              {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}
               {lang === "vi" ? "Thêm người dùng" : "Add User"}
             </Button>
           </DialogFooter>
@@ -292,11 +331,32 @@ export function EditUserDialog({
   );
   const [expiresDate, setExpiresDate] = useState(toDateInputValue(user.plan_expires_at));
   const [telegramChatId, setTelegramChatId] = useState(user.telegram_chat_id || "");
+  const [formError, setFormError] = useState<string | null>(null);
+  const overrideRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setName(user.name || "");
+    setRole(user.role || "member");
+    setPlanTier(user.configured_plan_tier || user.plan_tier || "free");
+    setOverrideStr(
+      user.max_targets_override !== null && user.max_targets_override !== undefined
+        ? String(user.max_targets_override)
+        : "",
+    );
+    setExpiresDate(toDateInputValue(user.plan_expires_at));
+    setTelegramChatId(user.telegram_chat_id || "");
+    setFormError(null);
+  }, [user, open]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
     const parsed = parsePlanInputs(overrideStr, expiresDate, lang);
-    if (!parsed.ok) return;
+    if (!parsed.ok) {
+      setFormError(parsed.error);
+      overrideRef.current?.focus();
+      return;
+    }
     onSubmit({
       name: name.trim() ? name.trim() : null,
       role,
@@ -312,18 +372,20 @@ export function EditUserDialog({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Edit2 className="h-5 w-5 text-primary" />
+            <Edit2 className="h-5 w-5 text-primary" aria-hidden="true" />
             {lang === "vi" ? "Chỉnh sửa người dùng" : "Edit User"}
           </DialogTitle>
           <DialogDescription className="truncate">{user.email}</DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-4 py-2">
+        <form noValidate onSubmit={handleSubmit} className="space-y-4 py-2">
           <div className="space-y-1.5">
             <Label htmlFor="edit-name">{lang === "vi" ? "Họ và tên" : "Full Name"}</Label>
             <Input
               id="edit-name"
-              placeholder={lang === "vi" ? "Nguyễn Văn A" : "John Doe"}
+              name="name"
+              autoComplete="off"
+              placeholder={lang === "vi" ? "Nguyễn Văn A…" : "John Doe…"}
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
@@ -374,13 +436,19 @@ export function EditUserDialog({
                 {lang === "vi" ? "Target tuỳ chỉnh (0 = ∞)" : "Max Targets Override"}
               </Label>
               <Input
+                ref={overrideRef}
                 id="edit-override"
+                name="maxTargetsOverride"
                 type="number"
+                inputMode="numeric"
                 min={0}
                 max={10000}
                 placeholder={lang === "vi" ? "Theo gói mặc định" : "Default by plan"}
                 value={overrideStr}
-                onChange={(e) => setOverrideStr(e.target.value)}
+                onChange={(e) => {
+                  setOverrideStr(e.target.value);
+                  if (formError) setFormError(null);
+                }}
               />
             </div>
 
@@ -389,6 +457,7 @@ export function EditUserDialog({
               <div className="flex items-center gap-1.5">
                 <Input
                   id="edit-expires"
+                  name="planExpiresAt"
                   type="date"
                   value={expiresDate}
                   onChange={(e) => setExpiresDate(e.target.value)}
@@ -420,11 +489,24 @@ export function EditUserDialog({
             <Label htmlFor="edit-telegram">Telegram Chat ID</Label>
             <Input
               id="edit-telegram"
-              placeholder="12345678"
+              name="telegramChatId"
+              inputMode="numeric"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="12345678…"
               value={telegramChatId}
               onChange={(e) => setTelegramChatId(e.target.value)}
             />
           </div>
+
+          {formError ? (
+            <div
+              role="alert"
+              className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+            >
+              {formError}
+            </div>
+          ) : null}
 
           <DialogFooter className="pt-2">
             <Button
@@ -436,7 +518,7 @@ export function EditUserDialog({
               {lang === "vi" ? "Hủy" : "Cancel"}
             </Button>
             <Button type="submit" disabled={loading}>
-              {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}
               {lang === "vi" ? "Lưu thay đổi" : "Save Changes"}
             </Button>
           </DialogFooter>

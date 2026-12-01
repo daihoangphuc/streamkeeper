@@ -1,7 +1,7 @@
 /**
  * i18n tối giản cho StreamKeeper console (không dependency, mặc định VI + lazy-load EN).
  */
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
 export type Lang = "vi" | "en";
 
@@ -11,6 +11,17 @@ const listeners = new Set<() => void>();
 let cached: Lang | null = null;
 let hydrated = false;
 let dictVersion = 0;
+let snapshotToken = "vi:0";
+
+function updateSnapshotToken() {
+  snapshotToken = `${cached ?? "vi"}:${dictVersion}`;
+}
+
+function syncHtmlLang(lang: Lang) {
+  if (typeof document !== "undefined") {
+    document.documentElement.lang = lang;
+  }
+}
 
 function read(): Lang {
   try {
@@ -22,27 +33,52 @@ function read(): Lang {
   return "vi";
 }
 
+if (typeof window !== "undefined") {
+  cached = read();
+  hydrated = true;
+  updateSnapshotToken();
+  syncHtmlLang(cached);
+  window.addEventListener("storage", (e) => {
+    if (e.key !== STORAGE_KEY) return;
+    const next = read();
+    if (next === cached) return;
+    cached = next;
+    syncHtmlLang(next);
+    if (next === "en") void ensureEn();
+    updateSnapshotToken();
+    listeners.forEach((l) => l());
+  });
+}
+
 export function getLang(): Lang {
   if (typeof window === "undefined") return "vi";
   if (!hydrated) {
     cached = read();
     hydrated = true;
-    // Tự động nạp dictionary tiếng Anh ngay nếu phiên trước (sau F5) đang dùng EN.
-    if (cached === "en") void ensureEn();
+    updateSnapshotToken();
   }
   return cached as Lang;
 }
 
 export function setLang(lang: Lang) {
   cached = lang;
-  if (lang === "en") void ensureEn();
   hydrated = true;
+  syncHtmlLang(lang);
+  if (lang === "en") void ensureEn();
   try {
     localStorage.setItem(STORAGE_KEY, lang);
   } catch {
     /* keep in-memory */
   }
+  updateSnapshotToken();
   listeners.forEach((l) => l());
+}
+
+export function preloadActiveLang(): Promise<void> {
+  if (getLang() === "en") {
+    return ensureEn();
+  }
+  return Promise.resolve();
 }
 
 function subscribe(cb: () => void) {
@@ -57,11 +93,16 @@ export function useLang(): Lang {
 export function useT(): (key: I18nKey) => string {
   const snapshot = useSyncExternalStore(
     subscribe,
-    () => `${getLang()}:${dictVersion}`,
+    () => snapshotToken,
     () => "vi:0",
   );
-  const lang: Lang = snapshot.startsWith("en:") ? "en" : "vi";
-  return (key) => translate(key, lang);
+  return useCallback(
+    (key: I18nKey) => {
+      const lang: Lang = snapshot.startsWith("en:") ? "en" : "vi";
+      return translate(key, lang);
+    },
+    [snapshot],
+  );
 }
 
 export type I18nKey = keyof typeof vi;
@@ -115,7 +156,7 @@ const vi = {
   "page.discovery.heading": "Tìm creator để ghi hình.",
   "page.discovery.description":
     "Tìm theo handle trên các adapter đã bật. Kết quả được cache và đánh dấu cache tag.",
-  "page.discovery.inputPlaceholder": "Nhập username hoặc từ khoá tìm kiếm...",
+  "page.discovery.inputPlaceholder": "Nhập username hoặc từ khoá tìm kiếm…",
   "page.discovery.empty": "Nhập từ khoá rồi nhấn Tìm kiếm để gọi endpoint discovery.",
   "page.discovery.notFound": "Không tìm thấy profile nào cho “{q}”.",
   "page.discovery.search": "Tìm kiếm",
@@ -176,7 +217,7 @@ const vi = {
     "Phiên làm việc đã hết hạn hoặc không có quyền truy cập. Vui lòng đăng nhập lại.",
   "page.login.missingEnv": "Chưa khai báo VITE_API_BASE_URL, FE chưa biết gọi backend ở đâu.",
   "page.login.apiKey": "API Key",
-  "page.login.placeholder": "sk_...",
+  "page.login.placeholder": "sk_…",
   "page.login.apiKeyRequired": "Vui lòng nhập API key.",
   "page.login.help": "API key được lưu trong trình duyệt này",
   "page.login.submit": "Đăng nhập bằng API Key",
@@ -270,6 +311,7 @@ function ensureEn(): Promise<void> {
       .then((m) => {
         dict.en = m.default as unknown as Partial<ViDict>;
         dictVersion += 1;
+        updateSnapshotToken();
         listeners.forEach((l) => l());
       })
       .catch((error: unknown) => {

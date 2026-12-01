@@ -36,6 +36,40 @@ const DEFAULT_RECORDINGS_UI_PREFS: RecordingsUiPrefs = {
   limit: 24,
 };
 
+let cachedStorageRef: ReadableStorage | null = null;
+let cachedPlayerPrefs: PlayerPrefs | null = null;
+let cachedRecordingsUiPrefs: RecordingsUiPrefs | null = null;
+let cachedWatchMap: Record<string, WatchProgressEntry> | null = null;
+let storageListenerAttached = false;
+
+function ensureStorageCacheSync(target: ReadableStorage | null): boolean {
+  if (typeof window === "undefined") return false;
+  let browserStorage: ReadableStorage | null = null;
+  try {
+    browserStorage = window.localStorage;
+  } catch {
+    return false;
+  }
+  if (!browserStorage || target !== browserStorage) return false;
+
+  if (!storageListenerAttached && typeof window.addEventListener === "function") {
+    storageListenerAttached = true;
+    window.addEventListener("storage", (e) => {
+      if (e.key === PLAYER_PREFS_KEY || e.key === null) cachedPlayerPrefs = null;
+      if (e.key === RECORDINGS_UI_PREFS_KEY || e.key === null) cachedRecordingsUiPrefs = null;
+      if (e.key === WATCH_PROGRESS_KEY || e.key === null) cachedWatchMap = null;
+    });
+  }
+
+  if (cachedStorageRef !== browserStorage) {
+    cachedStorageRef = browserStorage;
+    cachedPlayerPrefs = null;
+    cachedRecordingsUiPrefs = null;
+    cachedWatchMap = null;
+  }
+  return true;
+}
+
 function resolveReadableStorage(storage?: ReadableStorage | null): ReadableStorage | null {
   if (storage !== undefined) return storage;
   try {
@@ -84,11 +118,19 @@ function normalizeRecordingsUiPrefs(
 export function loadPlayerPrefs(storage?: ReadableStorage | null): PlayerPrefs {
   const target = resolveReadableStorage(storage);
   if (!target) return { ...DEFAULT_PLAYER_PREFS };
+  const useCache = ensureStorageCacheSync(target);
+  if (useCache && cachedPlayerPrefs) return { ...cachedPlayerPrefs };
   try {
     const text = target.getItem(PLAYER_PREFS_KEY);
-    if (!text) return { ...DEFAULT_PLAYER_PREFS };
+    if (!text) {
+      const def = { ...DEFAULT_PLAYER_PREFS };
+      if (useCache) cachedPlayerPrefs = def;
+      return { ...def };
+    }
     const parsed = JSON.parse(text) as Partial<PlayerPrefs>;
-    return normalizePlayerPrefs(parsed);
+    const normalized = normalizePlayerPrefs(parsed);
+    if (useCache) cachedPlayerPrefs = normalized;
+    return { ...normalized };
   } catch {
     return { ...DEFAULT_PLAYER_PREFS };
   }
@@ -101,6 +143,9 @@ export function savePlayerPrefs(
   const target = resolveWritableStorage(storage);
   const current = loadPlayerPrefs(target);
   const next = normalizePlayerPrefs({ ...current, ...patch });
+  if (ensureStorageCacheSync(target)) {
+    cachedPlayerPrefs = next;
+  }
   if (target) {
     try {
       target.setItem(PLAYER_PREFS_KEY, JSON.stringify(next));
@@ -108,17 +153,25 @@ export function savePlayerPrefs(
       /* ignore storage quota / privacy errors */
     }
   }
-  return next;
+  return { ...next };
 }
 
 export function loadRecordingsUiPrefs(storage?: ReadableStorage | null): RecordingsUiPrefs {
   const target = resolveReadableStorage(storage);
   if (!target) return { ...DEFAULT_RECORDINGS_UI_PREFS };
+  const useCache = ensureStorageCacheSync(target);
+  if (useCache && cachedRecordingsUiPrefs) return { ...cachedRecordingsUiPrefs };
   try {
     const text = target.getItem(RECORDINGS_UI_PREFS_KEY);
-    if (!text) return { ...DEFAULT_RECORDINGS_UI_PREFS };
+    if (!text) {
+      const def = { ...DEFAULT_RECORDINGS_UI_PREFS };
+      if (useCache) cachedRecordingsUiPrefs = def;
+      return { ...def };
+    }
     const parsed = JSON.parse(text) as Partial<RecordingsUiPrefs>;
-    return normalizeRecordingsUiPrefs(parsed);
+    const normalized = normalizeRecordingsUiPrefs(parsed);
+    if (useCache) cachedRecordingsUiPrefs = normalized;
+    return { ...normalized };
   } catch {
     return { ...DEFAULT_RECORDINGS_UI_PREFS };
   }
@@ -131,6 +184,9 @@ export function saveRecordingsUiPrefs(
   const target = resolveWritableStorage(storage);
   const current = loadRecordingsUiPrefs(target);
   const next = normalizeRecordingsUiPrefs({ ...current, ...patch });
+  if (ensureStorageCacheSync(target)) {
+    cachedRecordingsUiPrefs = next;
+  }
   if (target) {
     try {
       target.setItem(RECORDINGS_UI_PREFS_KEY, JSON.stringify(next));
@@ -138,7 +194,7 @@ export function saveRecordingsUiPrefs(
       /* ignore storage quota / privacy errors */
     }
   }
-  return next;
+  return { ...next };
 }
 
 export function clampTooltipPct(rawPct: number, marginPct = 7): number {
@@ -177,11 +233,19 @@ export function loadWatchProgressMap(
 ): Record<string, WatchProgressEntry> {
   const target = resolveReadableStorage(storage);
   if (!target) return {};
+  const useCache = ensureStorageCacheSync(target);
+  if (useCache && cachedWatchMap) return { ...cachedWatchMap };
   try {
     const raw = target.getItem(WATCH_PROGRESS_KEY);
-    if (!raw) return {};
+    if (!raw) {
+      if (useCache) cachedWatchMap = {};
+      return {};
+    }
     const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      if (useCache) cachedWatchMap = {};
+      return {};
+    }
     const out: Record<string, WatchProgressEntry> = {};
     for (const [id, entry] of Object.entries(parsed)) {
       if (id && isValidWatchEntry(entry)) {
@@ -192,7 +256,8 @@ export function loadWatchProgressMap(
         };
       }
     }
-    return out;
+    if (useCache) cachedWatchMap = out;
+    return useCache ? { ...out } : out;
   } catch {
     return {};
   }
@@ -203,7 +268,12 @@ export function getWatchProgress(
   storage?: ReadableStorage | null,
 ): WatchProgressEntry | null {
   if (!recordingId) return null;
-  const map = loadWatchProgressMap(storage);
+  const target = resolveReadableStorage(storage);
+  if (!target) return null;
+  if (ensureStorageCacheSync(target) && cachedWatchMap) {
+    return cachedWatchMap[recordingId] ?? null;
+  }
+  const map = loadWatchProgressMap(target);
   return map[recordingId] ?? null;
 }
 
@@ -276,6 +346,9 @@ export function saveWatchProgress(
     }
   }
 
+  if (ensureStorageCacheSync(target)) {
+    cachedWatchMap = { ...map };
+  }
   try {
     target.setItem(WATCH_PROGRESS_KEY, JSON.stringify(map));
   } catch {
@@ -290,6 +363,9 @@ export function clearWatchProgress(recordingId: string, storage?: WritableStorag
   const map = loadWatchProgressMap(target);
   if (!(recordingId in map)) return;
   delete map[recordingId];
+  if (ensureStorageCacheSync(target)) {
+    cachedWatchMap = { ...map };
+  }
   try {
     target.setItem(WATCH_PROGRESS_KEY, JSON.stringify(map));
   } catch {

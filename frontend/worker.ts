@@ -133,6 +133,11 @@ export default {
     for (const h of HOP_BY_HOP_HEADERS) {
       headers.delete(h);
     }
+    if (url.pathname.startsWith("/media/") && !headers.has("authorization")) {
+      // Signed /media/* requests authenticate via query HMAC (exp/sig), never cookies.
+      // Removing residual browser cookies allows Cloudflare Edge Cache & Tunnel reuse.
+      headers.delete("cookie");
+    }
 
     // Pingora tin cf-connecting-ip / x-forwarded-for khi TRUST_PROXY_HEADERS=true.
     // Trong same-zone subrequest toi Cloudflare Tunnel, Cloudflare edge tu dich

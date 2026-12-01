@@ -39,6 +39,8 @@ export function RecordingPlayer({
   const stableReveal = useCallback(() => revealRef.current(), []);
   const stableFeedback = useCallback((t: string) => feedbackRef.current(t), []);
 
+  const controlsShownStateRef = useRef(true);
+
   const player = useHlsPlayer({
     recordingId,
     poster,
@@ -52,6 +54,7 @@ export function RecordingPlayer({
     playLabel: labels.playShort,
     replayLabel: labels.replay,
     pauseLabel: labels.pause,
+    controlsShown: controlsShownStateRef.current,
   });
 
   const ui = usePlayerUi({
@@ -64,6 +67,7 @@ export function RecordingPlayer({
     onTogglePlay: player.togglePlay,
     onSeekBy: player.seekBy,
   });
+  controlsShownStateRef.current = ui.showControls;
 
   useEffect(() => {
     revealRef.current = ui.revealControls;
@@ -175,8 +179,6 @@ export function RecordingPlayer({
               isScrubbing={ui.isScrubbing}
               setIsScrubbing={ui.setIsScrubbing}
               setScrubPct={ui.setScrubPct}
-              hoverPreview={ui.hoverPreview}
-              setHoverPreview={ui.setHoverPreview}
               story={player.story}
               posterUrl={player.posterUrl}
               seekBy={player.seekBy}

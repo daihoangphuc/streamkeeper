@@ -6,7 +6,13 @@ import { describeApiError } from "@/lib/api-client";
 import type { WorkerNodeWithInfo } from "@/lib/api-types";
 import type { Lang } from "@/lib/i18n";
 import { qk } from "@/lib/queries";
-import { nodesRepository } from "@/lib/repositories";
+import { nodesRepository } from "@/lib/repositories/nodes";
+
+export type IssueTokenOverrides = {
+  nodeName?: string;
+  region?: string;
+  maxSlots?: number;
+};
 
 export function useNodeProvisioning(lang: Lang, onOpenSetupModal: () => void) {
   const queryClient = useQueryClient();
@@ -19,21 +25,38 @@ export function useNodeProvisioning(lang: Lang, onOpenSetupModal: () => void) {
   const [customNodeName, setCustomNodeName] = useState("");
   const [customNodeRegion, setCustomNodeRegion] = useState("");
   const [customMaxSlots, setCustomMaxSlots] = useState(10);
+  const pendingOverridesRef = useState<{ current: IssueTokenOverrides | undefined }>({
+    current: undefined,
+  })[0];
 
   const issueNodeToken = useCallback(
-    async (replaceDisplayedToken = false) => {
+    async (replaceDisplayedToken = false, overrides?: IssueTokenOverrides) => {
+      if (overrides) {
+        pendingOverridesRef.current = overrides;
+      }
+      const eff = overrides ?? pendingOverridesRef.current;
+      const effName = (eff?.nodeName ?? customNodeName).trim();
+      const effRegion = (eff?.region ?? customNodeRegion).trim();
+      const effSlots = eff?.maxSlots ?? customMaxSlots;
+
       if (provisionedOnce && workerAuthToken.trim() && !replaceDisplayedToken) {
         setConfirmReplaceToken(true);
         return;
       }
-      const nodeName = customNodeName.trim() || `edge-${crypto.randomUUID().slice(0, 8)}`;
+      if (eff) {
+        if (eff.nodeName !== undefined) setCustomNodeName(eff.nodeName);
+        if (eff.region !== undefined) setCustomNodeRegion(eff.region);
+        if (eff.maxSlots !== undefined) setCustomMaxSlots(eff.maxSlots);
+      }
+      const nodeName = effName || `edge-${crypto.randomUUID().slice(0, 8)}`;
       setIsProvisioningNode(true);
       try {
         const result = await nodesRepository.provision({
           node_name: nodeName,
-          region: customNodeRegion.trim() || "default",
-          max_slots: Math.max(1, Math.min(100, customMaxSlots || 5)),
+          region: effRegion || "default",
+          max_slots: Math.max(1, Math.min(100, effSlots || 5)),
         });
+        pendingOverridesRef.current = undefined;
         setIssuedNodeName(result.node_name);
         setCustomNodeName("");
         setWorkerAuthToken(result.worker_token);
@@ -55,6 +78,7 @@ export function useNodeProvisioning(lang: Lang, onOpenSetupModal: () => void) {
       customNodeName,
       customNodeRegion,
       lang,
+      pendingOverridesRef,
       provisionedOnce,
       queryClient,
       workerAuthToken,
@@ -66,6 +90,7 @@ export function useNodeProvisioning(lang: Lang, onOpenSetupModal: () => void) {
       setRevokingNodeId(id);
       try {
         await nodesRepository.revoke(id);
+        await queryClient.invalidateQueries({ queryKey: qk.workerNodes() });
         toast.success(lang === "vi" ? "Đã thu hồi token node" : "Node token revoked");
       } catch (err) {
         toast.error(describeApiError(err).message);
@@ -73,7 +98,7 @@ export function useNodeProvisioning(lang: Lang, onOpenSetupModal: () => void) {
         setRevokingNodeId(null);
       }
     },
-    [lang],
+    [lang, queryClient],
   );
 
   const rotateNode = useCallback(
