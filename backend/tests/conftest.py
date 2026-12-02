@@ -46,3 +46,13 @@ def _cleanup_temp_database():
     yield
     if _TMP_DB_DIR:
         shutil.rmtree(_TMP_DB_DIR, ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
+def _reset_api_rate_limiter():
+    """Ensure rate-limit buckets start clean for every test case."""
+    from apps.api.middleware import reset_rate_limit_state
+
+    reset_rate_limit_state()
+    yield
+    reset_rate_limit_state()

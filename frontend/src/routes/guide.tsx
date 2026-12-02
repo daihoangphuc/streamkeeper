@@ -65,11 +65,11 @@ const content = {
     docBadge: "Tài liệu hướng dẫn v2.0",
     welcomeTitle: "Chào mừng bạn đến với tài liệu StreamKeeper",
     welcomeDesc:
-      "StreamKeeper là hệ thống tự động theo dõi, ghi hình bài phát trực tiếp (Live Stream) từ TikTok và lưu trữ đám mây không giới hạn dung lượng qua Telegram Storage Bot. Hệ thống chạy hoàn toàn tự động 24/7.",
+      "StreamKeeper là hệ thống tự động theo dõi, ghi hình bài phát trực tiếp (Live Stream) từ TikTok và lưu trữ đám mây phân tán (Cloud Archive). Hệ thống chạy hoàn toàn tự động 24/7.",
     feat1Title: "Tự động 24/7",
     feat1Desc: "Tự động quét status & ghi hình HLS không làm rớt segment.",
     feat2Title: "Không tốn Disk",
-    feat2Desc: "Đẩy trực tiếp video lên Telegram Bot Storage theo thời gian thực.",
+    feat2Desc: "Đồng bộ trực tiếp phân đoạn video lên Cloud Archive theo thời gian thực.",
     feat3Title: "Phân tán & Anti-Bot",
     feat3Desc: "Hỗ trợ Edge Nodes chia tải & Proxy Pool chống bị chặn IP.",
     tabs: {
@@ -117,7 +117,7 @@ const content = {
     },
     webhooks: {
       title: "Webhooks (Thông báo Sự Kiện Real-Time)",
-      desc: "Nhận thông báo tức thì tới Server / Bot Discord / Telegram của bạn qua HTTP POST",
+      desc: "Nhận thông báo tức thì tới Server / Discord / Slack của bạn qua HTTP POST",
       whatIs: "Tích hợp Hệ thống Bên ngoài qua Webhook",
       whatIsDesc:
         "Khi một kênh bắt đầu phát live hoặc hoàn thành bản ghi hình, StreamKeeper sẽ tự động gửi một gói thông điệp HTTP POST JSON tới URL Webhook mà bạn cài đặt.",
@@ -163,11 +163,11 @@ const content = {
     docBadge: "Documentation v2.0",
     welcomeTitle: "Welcome to StreamKeeper Documentation",
     welcomeDesc:
-      "StreamKeeper is an automated 24/7 system for monitoring and capturing TikTok Live Streams with unlimited cloud storage backed by Telegram Storage Bot.",
+      "StreamKeeper is an automated 24/7 system for monitoring and capturing TikTok Live Streams with distributed cloud archiving (Cloud Archive).",
     feat1Title: "24/7 Automated",
     feat1Desc: "Automatic status polling & seamless HLS recording without dropped segments.",
     feat2Title: "Zero Disk Overhead",
-    feat2Desc: "Streams video segments directly to Telegram Bot Storage in real-time.",
+    feat2Desc: "Streams video segments directly to Cloud Archive in real-time.",
     feat3Title: "Distributed & Anti-Bot",
     feat3Desc: "Edge Nodes load distribution & Proxy Pool to bypass IP rate limits.",
     tabs: {
@@ -215,7 +215,7 @@ const content = {
     },
     webhooks: {
       title: "Webhooks (Real-Time Event Notifications)",
-      desc: "Receive instant notifications to your Server / Discord / Telegram bots via HTTP POST",
+      desc: "Receive instant notifications to your Server / Discord / Slack webhooks via HTTP POST",
       whatIs: "External Integration via Webhooks",
       whatIsDesc:
         "When a target starts streaming or a recording completes, StreamKeeper automatically posts an HTTP POST JSON payload to your configured webhook endpoints.",

@@ -1067,7 +1067,7 @@ export function useHlsPlayer({
               return;
             }
             const now = performance.now();
-            // Do not abort an active cold-Telegram fragment transfer mid-flight;
+            // Do not abort an active cold-origin fragment transfer mid-flight;
             // fragLoadPolicy enforces its own 15s TTFB / retry budget.
             if (fragLoadingSince > 0 && now - fragLoadingSince < 16_000) {
               stallSince = 0;

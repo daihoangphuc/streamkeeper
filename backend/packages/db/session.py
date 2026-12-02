@@ -131,6 +131,16 @@ async def ensure_schema_compatibility() -> None:
                     sync_conn.execute(
                         sqlalchemy.text("ALTER TABLE users ADD COLUMN plan_expires_at TIMESTAMP")
                     )
+                if "is_suspended" not in u_cols:
+                    sync_conn.execute(
+                        sqlalchemy.text(
+                            "ALTER TABLE users ADD COLUMN is_suspended BOOLEAN NOT NULL DEFAULT FALSE"
+                        )
+                    )
+                if "suspended_reason" not in u_cols:
+                    sync_conn.execute(
+                        sqlalchemy.text("ALTER TABLE users ADD COLUMN suspended_reason TEXT")
+                    )
             from packages.db.models import (
                 AuditLog,
                 Organization,
@@ -160,6 +170,26 @@ async def ensure_schema_compatibility() -> None:
                     sync_conn.execute(
                         sqlalchemy.text("ALTER TABLE payment_orders ADD COLUMN checkout_url TEXT")
                     )
+                if "polar_subscription_id" not in po_cols:
+                    sync_conn.execute(
+                        sqlalchemy.text(
+                            "ALTER TABLE payment_orders ADD COLUMN polar_subscription_id TEXT"
+                        )
+                    )
+                if "refunded_at" not in po_cols:
+                    sync_conn.execute(
+                        sqlalchemy.text("ALTER TABLE payment_orders ADD COLUMN refunded_at TIMESTAMP")
+                    )
+                if "refund_reason" not in po_cols:
+                    sync_conn.execute(
+                        sqlalchemy.text("ALTER TABLE payment_orders ADD COLUMN refund_reason TEXT")
+                    )
+            sync_conn.execute(
+                sqlalchemy.text(
+                    "CREATE INDEX IF NOT EXISTS ix_payment_orders_polar_subscription_id"
+                    " ON payment_orders(polar_subscription_id)"
+                )
+            )
             sync_conn.execute(
                 sqlalchemy.text(
                     "CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_orders_provider_tx_id"

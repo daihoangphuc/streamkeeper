@@ -339,10 +339,48 @@ assert.match(
   /createBillingPortalSession[\s\S]*cancelBillingOrder[\s\S]*hasActivePolarSubscription/,
   "routes/pricing.tsx must route active Polar subscribers to Customer Portal and support cancelling pending orders",
 );
+assert.match(
+  pricingRouteSrc,
+  /isAdminAccount[\s\S]*Included in Admin/,
+  "routes/pricing.tsx must disable paid plan purchase actions for Admin Unlimited accounts",
+);
 assert.doesNotMatch(
   pricingRouteSrc,
   /VietQR|img\.vietqr\.io/i,
   "routes/pricing.tsx must not render legacy VietQR bank transfer UI",
+);
+
+const dashboardRouteSrc = fs.readFileSync(path.resolve(srcDir, "routes/dashboard.tsx"), "utf8");
+assert.match(
+  dashboardRouteSrc,
+  /getAdminBillingSummary[\s\S]*AdminRefundDialog/,
+  "routes/dashboard.tsx must display Admin billing revenue KPIs and refund/revoke dialog",
+);
+
+// Zero-Telegram OPSEC check across all handwritten frontend runtime source files
+function walkTsFiles(dir) {
+  const results = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...walkTsFiles(full));
+    } else if (/\.(ts|tsx)$/.test(entry.name) && entry.name !== "api-schema.gen.ts") {
+      results.push(full);
+    }
+  }
+  return results;
+}
+const telegramLeaks = [];
+for (const file of walkTsFiles(srcDir)) {
+  const txt = fs.readFileSync(file, "utf8");
+  if (/telegram/i.test(txt)) {
+    telegramLeaks.push(path.relative(srcDir, file));
+  }
+}
+assert.deepEqual(
+  telegramLeaks,
+  [],
+  `frontend/src must not leak Telegram storage references in client code: ${telegramLeaks.join(", ")}`,
 );
 
 const billingRepoSrc = fs.readFileSync(path.resolve(srcDir, "lib/repositories/billing.ts"), "utf8");

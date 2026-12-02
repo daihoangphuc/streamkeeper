@@ -1,6 +1,7 @@
 """Pydantic v2 request/response schemas for the v1 API."""
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Annotated
 from uuid import UUID
@@ -13,6 +14,34 @@ from packages.core.timeutil import as_utc
 # Use this instead of a bare `datetime` on any response field, so SQLite naive
 # timestamps always serialize with an explicit UTC offset.
 UtcDatetime = Annotated[datetime, BeforeValidator(as_utc)]
+
+_PUBLIC_STORAGE_REDACT_RE = re.compile(
+    r"https?://api\.telegram\.org\S*"
+    r"|https?://t\.me/\S*"
+    r"|/var/lib/telegram\S*"
+    r"|bot\d+:[A-Za-z0-9_-]+"
+    r"|telegram[-_ ]?bot[-_ ]?api"
+    r"|local[-_ ]?bot[-_ ]?api"
+    r"|bot[-_ ]?api"
+    r"|telegram|telethon|pyrogram|mtproto|tg_cache"
+    r"|FloodWait(?:Error)?|sendDocument|getFile",
+    re.IGNORECASE,
+)
+
+
+def public_storage_tier(backend: str | None) -> str:
+    """Expose opaque storage tier labels to API clients without revealing backend vendor."""
+    clean = (backend or "").strip().lower()
+    if clean == "local":
+        return "local"
+    return "cloud"
+
+
+def sanitize_public_error_text(text: str | None) -> str | None:
+    """Scrub upstream storage vendor tokens/names from client-facing error messages."""
+    if not text:
+        return text
+    return _PUBLIC_STORAGE_REDACT_RE.sub("cloud storage", text)
 
 
 class TargetCreate(BaseModel):
@@ -114,7 +143,7 @@ class SessionOut(BaseModel):
             ended_at=s.ended_at,
             heartbeat_at=s.heartbeat_at,
             quality=s.quality,
-            error_message=s.error_message,
+            error_message=sanitize_public_error_text(s.error_message),
             created_at=s.created_at,
         )
 
@@ -166,11 +195,11 @@ class RecordingOut(BaseModel):
             video_codec=f.video_codec,
             audio_codec=f.audio_codec,
             format=f.format,
-            storage_tier=get_settings().storage_backend,
+            storage_tier=public_storage_tier(get_settings().storage_backend),
             state=getattr(f, "state", "active"),
             delete_progress_done=getattr(f, "delete_progress_done", 0),
             delete_progress_total=getattr(f, "delete_progress_total", 0),
-            delete_error=getattr(f, "delete_error", None),
+            delete_error=sanitize_public_error_text(getattr(f, "delete_error", None)),
             created_at=f.created_at,
         )
 

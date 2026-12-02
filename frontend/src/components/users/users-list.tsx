@@ -1,13 +1,14 @@
 import { useState } from "react";
 import {
+  Ban,
   Calendar,
   CheckCircle2,
   Clock,
+  Database,
   Edit2,
   GitMerge,
   KeyRound,
   Radio,
-  Send,
   Trash2,
   Users as UsersIcon,
 } from "lucide-react";
@@ -95,6 +96,32 @@ function PlanBadge({ u, lang }: { u: UserAdminItem; lang: Lang }) {
           {lang === "vi" ? "Hết hạn" : "Expired"}
         </Badge>
       ) : null}
+      {u.is_suspended ? (
+        <Badge
+          variant="outline"
+          title={u.suspended_reason || undefined}
+          className="border-destructive/40 bg-destructive/10 text-[10px] font-normal text-destructive"
+        >
+          {lang === "vi" ? "Đã khóa" : "Suspended"}
+        </Badge>
+      ) : null}
+      {(u.risk_flags ?? [])
+        .filter((flag) => flag !== "suspended")
+        .map((flag) => (
+          <Badge
+            key={flag}
+            variant="outline"
+            className="border-warn/40 bg-warn/10 text-[10px] font-normal text-warn"
+          >
+            {flag === "multiple_refunds"
+              ? lang === "vi"
+                ? "Nhiều hoàn tiền"
+                : "Multi-refund"
+              : lang === "vi"
+                ? "Spam đơn"
+                : "Checkout spam"}
+          </Badge>
+        ))}
     </div>
   );
 }
@@ -197,6 +224,7 @@ export function UsersList({
   onRetry,
   onPageChange,
   onEdit,
+  onRevokePlan,
   onMerge,
   onDelete,
 }: {
@@ -214,6 +242,7 @@ export function UsersList({
   onRetry: () => void;
   onPageChange: (nextPage: number) => void;
   onEdit: (user: UserAdminItem) => void;
+  onRevokePlan?: (user: UserAdminItem) => void;
   onMerge: (user: UserAdminItem) => void;
   onDelete: (user: UserAdminItem) => void;
 }) {
@@ -319,6 +348,27 @@ export function UsersList({
                       >
                         <Edit2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
                       </Button>
+                      {onRevokePlan && !u.is_admin && !u.is_env_admin && !isSelf ? (
+                        <Button
+                          type="button"
+                          size="iconSm"
+                          variant="ghost"
+                          className="text-warn hover:bg-warn/10 hover:text-warn"
+                          title={
+                            lang === "vi"
+                              ? `Thu hồi gói / Hoàn tiền / Khóa ${u.email}`
+                              : `Revoke plan / Refund / Suspend ${u.email}`
+                          }
+                          aria-label={
+                            lang === "vi"
+                              ? `Thu hồi gói và hoàn tiền ${u.email}`
+                              : `Revoke and refund ${u.email}`
+                          }
+                          onClick={() => onRevokePlan(u)}
+                        >
+                          <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+                        </Button>
+                      ) : null}
                       <Button
                         type="button"
                         size="iconSm"
@@ -368,10 +418,10 @@ export function UsersList({
                     </div>
                     <div>
                       <div className="data-label">
-                        Telegram / {lang === "vi" ? "Tạo" : "Joined"}
+                        {lang === "vi" ? "Lưu trữ / Tạo" : "Storage / Joined"}
                       </div>
                       <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
-                        {u.telegram_chat_id || fmtShortDate(u.created_at)}
+                        {u.storage_channel_id || fmtShortDate(u.created_at)}
                       </div>
                     </div>
                   </div>
@@ -392,7 +442,7 @@ export function UsersList({
                   <th className="px-4 py-3">
                     {lang === "vi" ? "Targets & Bản ghi" : "Targets & Recs"}
                   </th>
-                  <th className="px-4 py-3">Telegram ID</th>
+                  <th className="px-4 py-3">{lang === "vi" ? "Kênh lưu trữ" : "Storage ID"}</th>
                   <th className="px-4 py-3">{lang === "vi" ? "Ngày tạo" : "Joined"}</th>
                   <th className="px-4 py-3 text-right">{lang === "vi" ? "Thao tác" : "Actions"}</th>
                 </tr>
@@ -461,10 +511,10 @@ export function UsersList({
                       </td>
 
                       <td className="px-4 py-3 font-mono text-xs text-muted-foreground">
-                        {u.telegram_chat_id ? (
+                        {u.storage_channel_id ? (
                           <span className="inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-[11px]">
-                            <Send className="h-3 w-3 text-signal" aria-hidden="true" />
-                            {u.telegram_chat_id}
+                            <Database className="h-3 w-3 text-signal" aria-hidden="true" />
+                            {u.storage_channel_id}
                           </span>
                         ) : (
                           <span className="text-muted-foreground/60">—</span>
@@ -496,6 +546,28 @@ export function UsersList({
                             />
                             <span className="sr-only">Edit</span>
                           </Button>
+                          {onRevokePlan && !u.is_admin && !u.is_env_admin && !isSelf ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              className="h-8 px-2.5 text-warn hover:bg-warn/10 hover:text-warn"
+                              title={
+                                lang === "vi"
+                                  ? `Thu hồi gói / Hoàn tiền / Khóa ${u.email}`
+                                  : `Revoke plan / Refund / Suspend ${u.email}`
+                              }
+                              aria-label={
+                                lang === "vi"
+                                  ? `Thu hồi gói và hoàn tiền ${u.email}`
+                                  : `Revoke and refund ${u.email}`
+                              }
+                              onClick={() => onRevokePlan(u)}
+                            >
+                              <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span className="sr-only">Revoke</span>
+                            </Button>
+                          ) : null}
                           <Button
                             type="button"
                             size="sm"

@@ -23,6 +23,8 @@ export interface UserProfile {
   max_targets?: number;
   targets_used?: number;
   can_export_mp4?: boolean;
+  is_suspended?: boolean;
+  suspended_reason?: string | null;
 }
 
 export function useCurrentUser(options?: { enabled?: boolean }) {
@@ -112,5 +114,7 @@ export function useCurrentUser(options?: { enabled?: boolean }) {
     maxTargets,
     targetsUsed,
     canExportMp4,
+    isSuspended: Boolean(query.data?.is_suspended),
+    suspendedReason: query.data?.suspended_reason ?? null,
   };
 }

@@ -8,14 +8,19 @@ export interface UserAdminItem {
   role: string;
   is_admin: boolean;
   is_env_admin?: boolean;
+  is_suspended?: boolean;
+  suspended_reason?: string | null;
   auth_subject: string | null;
   is_linked_auth0: boolean;
   has_api_key?: boolean;
   auth_provider?: "google" | "auth0" | "api_key" | "pending" | string;
-  telegram_chat_id: string | null;
+  storage_channel_id: string | null;
   created_at: string;
   targets_count: number;
   recordings_count: number;
+  paid_orders_count?: number;
+  refunded_orders_count?: number;
+  risk_flags?: string[];
   plan_tier: string;
   configured_plan_tier: string;
   is_plan_expired: boolean;
@@ -36,7 +41,7 @@ export interface UserCreateIn {
   email: string;
   name?: string | null;
   role?: string;
-  telegram_chat_id?: string | null;
+  storage_channel_id?: string | null;
   plan_tier?: string | null;
   max_targets_override?: number | null;
   plan_expires_at?: string | null;
@@ -45,10 +50,12 @@ export interface UserCreateIn {
 export interface UserUpdateIn {
   name?: string | null;
   role?: string | null;
-  telegram_chat_id?: string | null;
+  storage_channel_id?: string | null;
   plan_tier?: string | null;
   max_targets_override?: number | null;
   plan_expires_at?: string | null;
+  is_suspended?: boolean | null;
+  suspended_reason?: string | null;
 }
 
 export interface UserMergeOut {

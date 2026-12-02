@@ -11,6 +11,7 @@ from sqlalchemy import literal, select
 
 from apps.api.auth import is_admin_user
 from apps.api.export_jobs import export_jobs
+from apps.api.schemas import sanitize_public_error_text
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
 from packages.core.timeutil import as_utc, utc_now
@@ -433,7 +434,7 @@ class SSEBroadcaster:
                                 "type": "session.failed",
                                 "session_id": str(sid),
                                 "target_id": str(tid),
-                                "error": err or "",
+                                "error": sanitize_public_error_text(err) or "",
                             }
                         )
 
@@ -488,7 +489,9 @@ class SSEBroadcaster:
                         "total": 0,
                         "percent": 100.0 if final_st == "deleted" else 0.0,
                         "state": final_st,
-                        "error": err_msg if final_st == "active" else None,
+                        "error": (
+                            sanitize_public_error_text(err_msg) if final_st == "active" else None
+                        ),
                     }
                 )
 
@@ -519,7 +522,7 @@ class SSEBroadcaster:
                         "phase": job.phase,
                         "percent": job.percent,
                         "queue_position": qpos,
-                        "error": job.error,
+                        "error": sanitize_public_error_text(job.error),
                     }
                 )
 

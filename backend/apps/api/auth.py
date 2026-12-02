@@ -46,6 +46,7 @@ _API_KEY_CACHE_LOCK = threading.Lock()
 _API_KEY_SNAPSHOT_FIELDS = (
     "id", "email", "name", "picture", "api_key_hash", "role",
     "plan_tier", "max_targets_override", "plan_expires_at",
+    "is_suspended", "suspended_reason",
     "telegram_chat_id", "telegram_bot_token", "auth_subject",
 )
 
@@ -226,8 +227,23 @@ def is_admin_user(user: User) -> bool:
     return is_configured_super_admin(user)
 
 
+def ensure_not_suspended(user: User, lang: str = "en") -> User:
+    """Reject actions for suspended accounts while never locking out ADMIN_EMAILS owners."""
+    if bool(getattr(user, "is_suspended", False)) and not is_configured_super_admin(user):
+        reason = (getattr(user, "suspended_reason", None) or "").strip()
+        base_msg = (
+            "Tài khoản của bạn đã bị tạm ngưng do vi phạm điều khoản sử dụng."
+            if lang == "vi"
+            else "Your account has been suspended due to a policy violation."
+        )
+        detail = f"{base_msg} ({reason})" if reason else base_msg
+        raise HTTPException(status_code=403, detail=detail)
+    return user
+
+
 def ensure_writer(user: User) -> User:
-    """Reject mutations from read-only viewer accounts unless explicitly admin-exempted."""
+    """Reject mutations from suspended or read-only viewer accounts."""
+    ensure_not_suspended(user)
     role = (getattr(user, "role", None) or "").strip().lower()
     if role == "viewer" and not is_admin_user(user):
         raise HTTPException(status_code=403, detail="Forbidden: read-only viewer role")

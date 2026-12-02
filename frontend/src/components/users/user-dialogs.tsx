@@ -3,6 +3,7 @@ import { AlertTriangle, Edit2, GitMerge, Info, Loader2, UserPlus } from "lucide-
 
 import type { UserAdminItem, UserCreateIn, UserUpdateIn } from "@/lib/repositories/users";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -78,7 +79,7 @@ export function CreateUserDialog({
   const [planTier, setPlanTier] = useState("free");
   const [overrideStr, setOverrideStr] = useState("");
   const [expiresDate, setExpiresDate] = useState("");
-  const [telegramChatId, setTelegramChatId] = useState("");
+  const [storageChannelId, setStorageChannelId] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
 
   const emailRef = useRef<HTMLInputElement>(null);
@@ -109,7 +110,7 @@ export function CreateUserDialog({
       plan_tier: planTier,
       max_targets_override: parsed.override,
       plan_expires_at: parsed.expiresIso,
-      telegram_chat_id: telegramChatId.trim() ? telegramChatId.trim() : null,
+      storage_channel_id: storageChannelId.trim() ? storageChannelId.trim() : null,
     });
   };
 
@@ -251,16 +252,18 @@ export function CreateUserDialog({
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="create-telegram">Telegram Chat ID</Label>
+            <Label htmlFor="create-storage-channel">
+              {lang === "vi" ? "Mã kênh lưu trữ riêng (tuỳ chọn)" : "Storage Channel ID (optional)"}
+            </Label>
             <Input
-              id="create-telegram"
-              name="telegramChatId"
+              id="create-storage-channel"
+              name="storageChannelId"
               inputMode="numeric"
               autoComplete="off"
               spellCheck={false}
-              placeholder="12345678…"
-              value={telegramChatId}
-              onChange={(e) => setTelegramChatId(e.target.value)}
+              placeholder="-100…"
+              value={storageChannelId}
+              onChange={(e) => setStorageChannelId(e.target.value)}
             />
           </div>
 
@@ -340,7 +343,9 @@ export function EditUserDialog({
       : "",
   );
   const [expiresDate, setExpiresDate] = useState(toDateInputValue(user.plan_expires_at));
-  const [telegramChatId, setTelegramChatId] = useState(user.telegram_chat_id || "");
+  const [storageChannelId, setStorageChannelId] = useState(user.storage_channel_id || "");
+  const [isSuspended, setIsSuspended] = useState(Boolean(user.is_suspended));
+  const [suspendedReason, setSuspendedReason] = useState(user.suspended_reason || "");
   const [formError, setFormError] = useState<string | null>(null);
   const overrideRef = useRef<HTMLInputElement>(null);
 
@@ -354,7 +359,9 @@ export function EditUserDialog({
         : "",
     );
     setExpiresDate(toDateInputValue(user.plan_expires_at));
-    setTelegramChatId(user.telegram_chat_id || "");
+    setStorageChannelId(user.storage_channel_id || "");
+    setIsSuspended(Boolean(user.is_suspended));
+    setSuspendedReason(user.suspended_reason || "");
     setFormError(null);
   }, [user, open]);
 
@@ -372,8 +379,13 @@ export function EditUserDialog({
       plan_tier: planTier,
       max_targets_override: parsed.override,
       plan_expires_at: parsed.expiresIso,
-      telegram_chat_id: telegramChatId.trim() ? telegramChatId.trim() : null,
+      storage_channel_id: storageChannelId.trim() ? storageChannelId.trim() : null,
     };
+    if (!roleLocked) {
+      payload.is_suspended = isSuspended;
+      payload.suspended_reason =
+        isSuspended && suspendedReason.trim() ? suspendedReason.trim() : null;
+    }
     if (role !== initialUiRole) {
       payload.role = role;
     }
@@ -509,18 +521,43 @@ export function EditUserDialog({
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="edit-telegram">Telegram Chat ID</Label>
+            <Label htmlFor="edit-storage-channel">
+              {lang === "vi" ? "Mã kênh lưu trữ riêng" : "Storage Channel ID"}
+            </Label>
             <Input
-              id="edit-telegram"
-              name="telegramChatId"
+              id="edit-storage-channel"
+              name="storageChannelId"
               inputMode="numeric"
               autoComplete="off"
               spellCheck={false}
-              placeholder="12345678…"
-              value={telegramChatId}
-              onChange={(e) => setTelegramChatId(e.target.value)}
+              placeholder="-100…"
+              value={storageChannelId}
+              onChange={(e) => setStorageChannelId(e.target.value)}
             />
           </div>
+
+          {!roleLocked ? (
+            <div className="space-y-2 rounded-md border border-destructive/25 bg-destructive/5 p-3">
+              <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-destructive">
+                <Checkbox
+                  checked={isSuspended}
+                  onCheckedChange={(v) => setIsSuspended(Boolean(v))}
+                  disabled={loading}
+                />
+                {lang === "vi" ? "Tạm khóa tài khoản này (Suspend)" : "Suspend this account"}
+              </label>
+              {isSuspended ? (
+                <Input
+                  placeholder={
+                    lang === "vi" ? "Lý do tạm khóa (tuỳ chọn)…" : "Suspension reason (optional)…"
+                  }
+                  value={suspendedReason}
+                  onChange={(e) => setSuspendedReason(e.target.value)}
+                  disabled={loading}
+                />
+              ) : null}
+            </div>
+          ) : null}
 
           {formError ? (
             <div
@@ -633,8 +670,8 @@ export function MergeUserDialog({
             <Info className="mt-0.5 h-4 w-4 shrink-0 text-signal" aria-hidden="true" />
             <span>
               {lang === "vi"
-                ? "Toàn bộ target đang theo dõi, bản ghi video, webhook, lịch sử thanh toán và cấu hình Telegram lưu trữ (nếu tài khoản đích chưa có) sẽ được chuyển nguyên vẹn sang tài khoản đích."
-                : "All watched targets, video recordings, webhooks, billing history, and Telegram storage fallback (if destination has none) will be transferred intact to the destination account."}
+                ? "Toàn bộ target đang theo dõi, bản ghi video, webhook, lịch sử thanh toán và cấu hình kênh lưu trữ riêng (nếu tài khoản đích chưa có) sẽ được chuyển nguyên vẹn sang tài khoản đích."
+                : "All watched targets, video recordings, webhooks, billing history, and cloud storage channel config (if destination has none) will be transferred intact to the destination account."}
             </span>
           </div>
 

@@ -55,6 +55,85 @@ export interface BillingPortalResponse {
   portal_url: string;
 }
 
+export type RefundReason =
+  | "fraudulent"
+  | "customer_request"
+  | "duplicate"
+  | "service_disruption"
+  | "satisfaction_guarantee"
+  | "other";
+
+export interface AdminRefundPayload {
+  issue_gateway_refund: boolean;
+  cancel_subscription: boolean;
+  suspend_user: boolean;
+  reason: RefundReason;
+  comment?: string | null;
+}
+
+export interface AdminRevokeActionResponse {
+  ok: boolean;
+  user_id: string;
+  order_code: string | null;
+  refunded: boolean;
+  refund_id: string | null;
+  subscription_cancelled: boolean;
+  user_suspended: boolean;
+  paused_targets_count: number;
+  message: string;
+}
+
+export interface AdminBillingUsersSummary {
+  total_users: number;
+  admin_users: number;
+  free_users: number;
+  pro_users: number;
+  studio_users: number;
+  suspended_users: number;
+  flagged_users: number;
+}
+
+export interface AdminBillingOrderDto {
+  id: string;
+  order_code: string;
+  user_id: string;
+  user_email: string;
+  user_name: string | null;
+  user_plan_tier: string;
+  user_is_suspended: boolean;
+  plan_tier: string;
+  billing_cycle: string;
+  amount_cents: number;
+  amount_vnd: number;
+  currency: string;
+  duration_days: number;
+  status: string;
+  provider: string;
+  provider_tx_id: string | null;
+  polar_subscription_id: string | null;
+  note: string | null;
+  paid_at: string | null;
+  refunded_at: string | null;
+  refund_reason: string | null;
+  created_at: string;
+  risk_flags: string[];
+}
+
+export interface AdminBillingSummaryResponse {
+  currency: string;
+  net_revenue_usd_cents: number;
+  gross_revenue_usd_cents: number;
+  refunded_usd_cents: number;
+  revenue_30d_usd_cents: number;
+  mrr_estimate_usd_cents: number;
+  paid_orders_count: number;
+  pending_orders_count: number;
+  refunded_orders_count: number;
+  cancelled_orders_count: number;
+  users: AdminBillingUsersSummary;
+  recent_orders: AdminBillingOrderDto[];
+}
+
 export async function getBillingPlans(signal?: AbortSignal): Promise<BillingPlansResponse> {
   const res = await apiRequest<BillingPlansResponse>("/api/v1/billing/plans", {
     skipAuth: true,
@@ -106,5 +185,42 @@ export async function createBillingPortalSession(): Promise<BillingPortalRespons
   const res = await apiRequest<BillingPortalResponse>("/api/v1/billing/portal", {
     method: "POST",
   });
+  return res.data;
+}
+
+export async function getAdminBillingSummary(
+  signal?: AbortSignal,
+): Promise<AdminBillingSummaryResponse> {
+  const res = await apiRequest<AdminBillingSummaryResponse>("/api/v1/billing/admin/summary", {
+    signal,
+  });
+  return res.data;
+}
+
+export async function refundAdminBillingOrder(
+  orderCode: string,
+  payload: AdminRefundPayload,
+): Promise<AdminRevokeActionResponse> {
+  const res = await apiRequest<AdminRevokeActionResponse>(
+    `/api/v1/billing/orders/${encodeURIComponent(orderCode)}/refund`,
+    {
+      method: "POST",
+      body: payload,
+    },
+  );
+  return res.data;
+}
+
+export async function revokeUserSubscription(
+  userId: string,
+  payload: AdminRefundPayload,
+): Promise<AdminRevokeActionResponse> {
+  const res = await apiRequest<AdminRevokeActionResponse>(
+    `/api/v1/billing/users/${encodeURIComponent(userId)}/revoke`,
+    {
+      method: "POST",
+      body: payload,
+    },
+  );
   return res.data;
 }

@@ -80,6 +80,8 @@ class WebhookVerificationResult:
     billing_reason: str | None = None
     period_end: str | None = None
     subscription_status: str | None = None
+    subscription_id: str | None = None
+    discount_amount: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -501,6 +503,215 @@ class PolarProvider(PaymentProvider):
             )
         return portal_url
 
+    async def find_active_subscription_ids(
+        self,
+        external_customer_id: str,
+        settings: Settings,
+    ) -> list[str]:
+        """List active Polar subscription UUIDs for ``external_customer_id``."""
+        token = (settings.polar_access_token or "").strip()
+        if not token:
+            raise PaymentGatewayError(
+                503,
+                "Polar.sh API is not configured yet (missing POLAR_ACCESS_TOKEN).",
+            )
+        base_url = (
+            "https://sandbox-api.polar.sh" if settings.polar_sandbox else "https://api.polar.sh"
+        )
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.get(
+                    f"{base_url}/v1/subscriptions/",
+                    params={
+                        "external_customer_id": external_customer_id,
+                        "active": "true",
+                        "limit": 20,
+                    },
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "Accept": "application/json",
+                    },
+                )
+        except httpx.HTTPError as exc:
+            raise PaymentGatewayError(
+                502,
+                f"Could not reach Polar.sh subscriptions API: {exc}",
+            ) from exc
+
+        if resp.status_code in (401, 403):
+            raise PaymentGatewayError(
+                502,
+                "Polar access token lacks subscriptions:read scope or is invalid.",
+            )
+        if resp.status_code == 404:
+            return []
+        if resp.status_code not in (200, 201):
+            raise PaymentGatewayError(
+                502,
+                f"Polar.sh subscriptions lookup failed ({resp.status_code}).",
+            )
+        try:
+            data = resp.json()
+        except Exception:
+            return []
+        items = data.get("items") if isinstance(data, dict) else []
+        if not isinstance(items, list):
+            return []
+        ids: list[str] = []
+        for item in items:
+            if isinstance(item, dict):
+                sid = str(item.get("id") or "").strip()
+                if sid:
+                    ids.append(sid)
+        return ids
+
+    async def revoke_subscription(
+        self,
+        subscription_id: str,
+        settings: Settings,
+    ) -> bool:
+        """Immediately cancel and revoke a Polar subscription (`DELETE /v1/subscriptions/{id}`)."""
+        token = (settings.polar_access_token or "").strip()
+        if not token:
+            raise PaymentGatewayError(
+                503,
+                "Polar.sh API is not configured yet (missing POLAR_ACCESS_TOKEN).",
+            )
+        clean_id = (subscription_id or "").strip()
+        if not clean_id:
+            return False
+        base_url = (
+            "https://sandbox-api.polar.sh" if settings.polar_sandbox else "https://api.polar.sh"
+        )
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.delete(
+                    f"{base_url}/v1/subscriptions/{quote(clean_id)}",
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "Accept": "application/json",
+                    },
+                )
+        except httpx.HTTPError as exc:
+            raise PaymentGatewayError(
+                502,
+                f"Could not reach Polar.sh revoke API: {exc}",
+            ) from exc
+
+        if resp.status_code in (401, 403):
+            raise PaymentGatewayError(
+                502,
+                "Polar access token lacks subscriptions:write scope or is invalid.",
+            )
+        if resp.status_code in (200, 202, 204):
+            return True
+        if resp.status_code == 404:
+            return False
+        if resp.status_code in (409, 422):
+            # Already revoked / already canceled on Polar.
+            return False
+        detail = f"Polar.sh subscription revoke failed ({resp.status_code})."
+        try:
+            err_json = resp.json()
+            err_msg = err_json.get("detail") or err_json.get("error")
+            if err_msg:
+                detail = f"Polar.sh revoke error ({resp.status_code}): {err_msg}"
+        except Exception:
+            pass
+        raise PaymentGatewayError(502, detail)
+
+    async def refund_order(
+        self,
+        polar_order_id: str,
+        settings: Settings,
+        *,
+        reason: str = "fraudulent",
+        amount_cents: int | None = None,
+        comment: str | None = None,
+        revoke_benefits: bool = True,
+    ) -> str | None:
+        """Issue a refund for a paid Polar order (`POST /v1/refunds/`)."""
+        token = (settings.polar_access_token or "").strip()
+        if not token:
+            raise PaymentGatewayError(
+                503,
+                "Polar.sh API is not configured yet (missing POLAR_ACCESS_TOKEN).",
+            )
+        clean_order_id = (polar_order_id or "").strip()
+        if clean_order_id.startswith("polar:"):
+            clean_order_id = clean_order_id[len("polar:"):].strip()
+        if not clean_order_id:
+            raise PaymentGatewayError(400, "Missing Polar order ID for refund.")
+
+        allowed_reasons = {
+            "duplicate",
+            "fraudulent",
+            "customer_request",
+            "service_disruption",
+            "satisfaction_guarantee",
+            "other",
+        }
+        clean_reason = reason.strip().lower() if reason else "other"
+        if clean_reason not in allowed_reasons:
+            clean_reason = "other"
+
+        if amount_cents is None or int(amount_cents) <= 0:
+            raise PaymentGatewayError(
+                400,
+                "Missing positive refundable amount (in USD cents) required by Polar refunds API.",
+            )
+
+        base_url = (
+            "https://sandbox-api.polar.sh" if settings.polar_sandbox else "https://api.polar.sh"
+        )
+        body: dict[str, Any] = {
+            "order_id": clean_order_id,
+            "amount": int(amount_cents),
+            "reason": clean_reason,
+            "revoke_benefits": bool(revoke_benefits),
+        }
+        if comment and comment.strip():
+            body["comment"] = comment.strip()[:255]
+
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.post(
+                    f"{base_url}/v1/refunds/",
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "Content-Type": "application/json",
+                        "Accept": "application/json",
+                    },
+                    json=body,
+                )
+        except httpx.HTTPError as exc:
+            raise PaymentGatewayError(
+                502,
+                f"Could not reach Polar.sh refunds API: {exc}",
+            ) from exc
+
+        if resp.status_code in (401, 403):
+            raise PaymentGatewayError(
+                502,
+                "Polar access token lacks refunds:write scope or is invalid.",
+            )
+        if resp.status_code not in (200, 201):
+            detail = f"Polar.sh refund failed ({resp.status_code})."
+            try:
+                err_json = resp.json()
+                err_msg = err_json.get("detail") or err_json.get("error")
+                if err_msg:
+                    detail = f"Polar.sh refund error ({resp.status_code}): {err_msg}"
+            except Exception:
+                pass
+            raise PaymentGatewayError(502, detail)
+
+        try:
+            data = resp.json()
+            return str(data.get("id") or "").strip() or None
+        except Exception:
+            return None
+
     def verify_webhook(
         self,
         headers: Mapping[str, str],
@@ -573,7 +784,7 @@ class PolarProvider(PaymentProvider):
         provider_tx_id = f"polar:{raw_id}"[:128] if raw_id else (f"polar:{webhook_id}"[:128] if webhook_id else None)
 
         paid_amount: int | None = None
-        for amount_key in ("subtotal_amount", "amount", "total_amount", "net_amount"):
+        for amount_key in ("net_amount", "subtotal_amount", "amount", "total_amount"):
             val = data.get(amount_key)
             if val is not None:
                 try:
@@ -606,8 +817,20 @@ class PolarProvider(PaymentProvider):
         )
         if event_type and event_type.startswith("subscription."):
             subscription_status = str(data.get("status") or "").strip().lower() or None
+            subscription_id = str(data.get("id") or "").strip() or None
         else:
             subscription_status = str(subscription.get("status") or "").strip().lower() or None
+            subscription_id = (
+                str(subscription.get("id") or data.get("subscription_id") or "").strip() or None
+            )
+
+        discount_amount = 0
+        raw_discount = data.get("discount_amount")
+        if raw_discount is not None:
+            try:
+                discount_amount = max(0, int(round(float(raw_discount))))
+            except (TypeError, ValueError):
+                discount_amount = 0
 
         return WebhookVerificationResult(
             verified=True,
@@ -624,6 +847,8 @@ class PolarProvider(PaymentProvider):
             billing_reason=billing_reason,
             period_end=period_end,
             subscription_status=subscription_status,
+            subscription_id=subscription_id,
+            discount_amount=discount_amount,
         )
 
 

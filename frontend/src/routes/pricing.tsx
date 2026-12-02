@@ -276,9 +276,14 @@ function PricingPage() {
   }
 
   const activePlanTier = isAuthenticated ? currentUser.planTier : null;
+  const isAdminAccount = Boolean(
+    isAuthenticated && (currentUser.isAdmin || currentUser.planTier === "unlimited"),
+  );
+  const isSuspendedAccount = Boolean(isAuthenticated && currentUser.isSuspended && !isAdminAccount);
   const polarConfigured = plansQuery.data ? plansQuery.data.polar_configured : true;
   const isPaidPlanActive = Boolean(
     isAuthenticated &&
+    !isAdminAccount &&
     (currentUser.planTier === "pro" || currentUser.planTier === "studio") &&
     (!currentUser.planExpiresAt || new Date(currentUser.planExpiresAt).getTime() > Date.now()),
   );
@@ -288,6 +293,20 @@ function PricingPage() {
   const hasActivePolarSubscription = isPaidPlanActive && hasPaidPolarOrder;
 
   function handleSelectPlan(planId: BillingPlanId) {
+    if (isAdminAccount) {
+      if (planId === "free") {
+        void navigate({ to: "/dashboard" });
+      }
+      return;
+    }
+    if (isSuspendedAccount) {
+      toast.error(
+        vi
+          ? "Tài khoản của bạn đang bị tạm ngưng nên không thể mua hoặc nâng cấp gói."
+          : "Your account is currently suspended and cannot purchase or upgrade plans.",
+      );
+      return;
+    }
     if (planId === "free") {
       void navigate({ to: isAuthenticated ? "/targets" : "/login" });
       return;
@@ -685,7 +704,20 @@ function PricingPage() {
                 </div>
               </div>
             </div>
-            {hasActivePolarSubscription ? (
+            {isAdminAccount ? (
+              <div className="shrink-0">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void navigate({ to: "/dashboard" })}
+                  className="w-full lg:w-auto"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                  {vi ? "Bảng điều khiển Admin" : "Admin Console"}
+                </Button>
+              </div>
+            ) : hasActivePolarSubscription ? (
               <div className="shrink-0">
                 <Button
                   type="button"
@@ -704,6 +736,17 @@ function PricingPage() {
                 </Button>
               </div>
             ) : null}
+          </section>
+        ) : null}
+
+        {isSuspendedAccount ? (
+          <section
+            role="alert"
+            className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-xs text-destructive"
+          >
+            {vi
+              ? `Tài khoản của bạn đang bị tạm ngưng${currentUser.suspendedReason ? ` (${currentUser.suspendedReason})` : ""}. Chức năng nâng cấp gói tạm thời bị vô hiệu hóa.`
+              : `Your account is suspended${currentUser.suspendedReason ? ` (${currentUser.suspendedReason})` : ""}. Plan upgrades are disabled.`}
           </section>
         ) : null}
 
@@ -802,9 +845,13 @@ function PricingPage() {
                   <div className="mt-6 pt-2">
                     <Button
                       type="button"
-                      variant={tier.highlight ? "default" : "outline"}
+                      variant={tier.highlight && !isAdminAccount ? "default" : "outline"}
                       className="h-10 w-full font-semibold"
-                      disabled={isCreating}
+                      disabled={
+                        isCreating ||
+                        (isAdminAccount && tier.id !== "free") ||
+                        (isSuspendedAccount && tier.id !== "free")
+                      }
                       onClick={() => handleSelectPlan(tier.id)}
                     >
                       {isCreating ? (
@@ -818,6 +865,19 @@ function PricingPage() {
                               ? "Đang chuyển đến Polar…"
                               : "Opening Polar checkout…"}
                         </>
+                      ) : isAdminAccount ? (
+                        tier.id === "free" ? (
+                          vi ? (
+                            "Vào Bảng điều khiển Admin"
+                          ) : (
+                            "Open Admin Console"
+                          )
+                        ) : (
+                          <>
+                            <ShieldCheck className="h-4 w-4 text-primary" aria-hidden="true" />
+                            {vi ? "Đã bao gồm (Quyền Admin)" : "Included in Admin"}
+                          </>
+                        )
                       ) : tier.id === "free" ? (
                         isAuthenticated ? (
                           vi ? (
@@ -970,7 +1030,10 @@ function PricingPage() {
                         <td className="px-4 py-3 text-right">
                           {order.status === "pending" ? (
                             <div className="inline-flex items-center justify-end gap-2">
-                              {!hasActivePolarSubscription && order.checkout_url ? (
+                              {!isAdminAccount &&
+                              !isSuspendedAccount &&
+                              !hasActivePolarSubscription &&
+                              order.checkout_url ? (
                                 <Button
                                   type="button"
                                   variant="outline"

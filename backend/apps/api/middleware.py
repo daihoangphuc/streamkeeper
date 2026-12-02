@@ -12,9 +12,11 @@ slowed every JSON endpoint sharing the same event loop. Starlette stores
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import time
 import uuid
+from collections import deque
 from typing import ClassVar
 from urllib.parse import parse_qs
 
@@ -124,12 +126,38 @@ class ContextMiddleware:
             clear_context()
 
 
+_ACTIVE_RATE_LIMITERS: list["RateLimitMiddleware"] = []
+
+
+def reset_rate_limit_state() -> None:
+    """Clear all in-memory rate-limit counters (used between isolated test cases)."""
+    for limiter in _ACTIVE_RATE_LIMITERS:
+        limiter.reset()
+
+
 class RateLimitMiddleware:
-    """Sliding-window rate limiter per client (IP/Token) to protect 1GB VPS."""
+    """Multi-tier sliding-window rate limiter per client (IP/Token) & route sensitivity.
+
+    Protects the VPS, Auth layer, and Polar.sh payment gateway against brute-force
+    and abuse floods while keeping memory strictly bounded via O(1) deques and an
+    explicit key cardinality cap.
+    """
+
+    _MAX_TRACKED_KEYS: ClassVar[int] = 8192
+    _WINDOW_SECONDS: ClassVar[float] = 60.0
 
     def __init__(self, app) -> None:
         self.app = app
-        self._requests: dict[str, list[float]] = {}
+        self._requests: dict[str, deque[float]] = {}
+        self._auth_failures: dict[str, deque[float]] = {}
+        self._warned_at: dict[str, float] = {}
+        self._cleanup_counter = 0
+        _ACTIVE_RATE_LIMITERS.append(self)
+
+    def reset(self) -> None:
+        self._requests.clear()
+        self._auth_failures.clear()
+        self._warned_at.clear()
         self._cleanup_counter = 0
 
     def _get_client_key(self, scope, header_map: dict[str, str]) -> str:
@@ -160,11 +188,114 @@ class RateLimitMiddleware:
             ip = peer_ip or "unknown"
         return f"ip:{ip}"
 
+    @staticmethod
+    def _prune_deque(store: dict[str, deque[float]], key: str, cutoff: float) -> deque[float]:
+        dq = store.get(key)
+        if dq is None:
+            return deque()
+        while dq and dq[0] < cutoff:
+            dq.popleft()
+        if not dq:
+            store.pop(key, None)
+        return dq
+
+    def _record_hit(self, store: dict[str, deque[float]], key: str, now: float, cutoff: float) -> None:
+        dq = store.get(key)
+        if dq is None:
+            if len(store) >= self._MAX_TRACKED_KEYS:
+                self._cleanup_store(store, cutoff)
+                while len(store) >= self._MAX_TRACKED_KEYS:
+                    store.pop(next(iter(store)), None)
+            dq = deque()
+            store[key] = dq
+        else:
+            while dq and dq[0] < cutoff:
+                dq.popleft()
+        dq.append(now)
+
+    @staticmethod
+    def _cleanup_store(store: dict[str, deque[float]], cutoff: float) -> None:
+        stale_keys = [k for k, dq in store.items() if not dq or dq[-1] < cutoff]
+        for k in stale_keys:
+            store.pop(k, None)
+
     def _cleanup_stale(self, now: float, window: float) -> None:
         cutoff = now - window
-        stale_keys = [k for k, ts_list in self._requests.items() if not ts_list or ts_list[-1] < cutoff]
-        for k in stale_keys:
-            self._requests.pop(k, None)
+        self._cleanup_store(self._requests, cutoff)
+        self._cleanup_store(self._auth_failures, cutoff)
+        stale_warn = [k for k, ts in self._warned_at.items() if ts < cutoff]
+        for k in stale_warn:
+            self._warned_at.pop(k, None)
+
+    @staticmethod
+    def _classify_route(
+        method: str,
+        path: str,
+        header_map: dict[str, str],
+        settings,  # noqa: ANN001
+        general_limit: int,
+    ) -> tuple[str, int, int]:
+        """Return (tier_name, per_client_limit, per_ip_limit) for the request."""
+        ip_general = max(general_limit, min(general_limit * 5, 900))
+
+        if method == "POST" and path.startswith("/api/v1/billing/webhook/"):
+            relay_secret = (getattr(settings, "billing_queue_relay_secret", "") or "").strip()
+            provided_relay = (header_map.get("x-sk-queue-relay-secret") or "").strip()
+            is_trusted_relay = bool(
+                relay_secret and provided_relay and hmac.compare_digest(provided_relay, relay_secret)
+            )
+            base_wh = max(1, int(getattr(settings, "rate_limit_billing_webhook_per_minute", 45) or 45))
+            wh_limit = max(300, base_wh * 6) if is_trusted_relay else base_wh
+            return ("billing_webhook", wh_limit, wh_limit)
+
+        if method == "POST" and (
+            path == "/api/v1/billing/orders"
+            or path == "/api/v1/billing/portal"
+            or (path.startswith("/api/v1/billing/orders/") and path.endswith("/cancel"))
+        ):
+            bw = int(getattr(settings, "rate_limit_billing_write_per_minute", 10) or 10)
+            if bw > 0:
+                per_client = min(general_limit, bw)
+                per_ip = min(ip_general, max(bw * 2, 20))
+                return ("billing_write", per_client, per_ip)
+
+        is_heavy = (
+            (method == "GET" and path.startswith("/api/v1/discovery"))
+            or (
+                method == "POST"
+                and (
+                    path in ("/api/v1/targets", "/api/v1/targets/bulk")
+                    or (path.startswith("/api/v1/recordings/") and "/export" in path)
+                )
+            )
+        )
+        if is_heavy:
+            hw = int(getattr(settings, "rate_limit_heavy_requests_per_minute", 30) or 30)
+            if hw > 0:
+                per_client = min(general_limit, hw)
+                per_ip = min(ip_general, max(hw * 3, 60))
+                return ("heavy_api", per_client, per_ip)
+
+        return ("api_general", general_limit, ip_general)
+
+    @staticmethod
+    async def _send_429(send, detail: str, limit: int, retry_after: int) -> None:  # noqa: ANN001
+        retry_clamped = max(1, retry_after)
+        reset_epoch = int(time.time()) + retry_clamped
+        response_body = json.dumps({"detail": detail}).encode("utf-8")
+        await send({
+            "type": "http.response.start",
+            "status": 429,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"retry-after", str(retry_clamped).encode("latin-1")),
+                (b"x-ratelimit-limit", str(limit).encode("latin-1")),
+                (b"x-ratelimit-remaining", b"0"),
+                (b"x-ratelimit-reset", str(reset_epoch).encode("latin-1")),
+                (b"content-length", str(len(response_body)).encode("latin-1")),
+            ],
+        })
+        await send({"type": "http.response.body", "body": response_body})
 
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] != "http":
@@ -172,9 +303,12 @@ class RateLimitMiddleware:
             return
 
         path = scope.get("path", "")
-        # Skip non-API routes, SSE streams, and scoped edge-node endpoints
+        # Skip non-API routes, health checks, signed media playback, SSE streams, and scoped edge nodes
         if (
             not path.startswith("/api/")
+            or path == "/api/healthz"
+            or path.startswith("/api/media/")
+            or path.startswith("/api/v1/media/")
             or path.startswith("/api/v1/events/stream")
             or path.startswith("/api/v1/system/logs/stream")
             or path.startswith("/api/v1/nodes")
@@ -188,11 +322,17 @@ class RateLimitMiddleware:
             await self.app(scope, receive, send)
             return
 
+        method = (scope.get("method") or "GET").upper()
+        if method == "OPTIONS":
+            await self.app(scope, receive, send)
+            return
+
         header_map = _decode_header_map(scope)
         client_key = self._get_client_key(scope, header_map)
+        ip_key = self._get_ip_key(scope, header_map)
 
         now = time.monotonic()
-        window = 60.0
+        window = self._WINDOW_SECONDS
         cutoff = now - window
 
         self._cleanup_counter += 1
@@ -200,37 +340,98 @@ class RateLimitMiddleware:
             self._cleanup_counter = 0
             self._cleanup_stale(now, window)
 
-        ip_key = self._get_ip_key(scope, header_map)
-        # The per-token bucket preserves account fairness. A separate, more
-        # generous per-IP bucket prevents rotating invalid bearer strings to
-        # evade throttling and bound attacker-controlled limiter cardinality.
-        buckets = [(client_key, limit)]
-        if ip_key != client_key:
-            buckets.append((ip_key, max(limit, min(limit * 5, 900))))
+        tier_name, per_client_limit, per_ip_limit = self._classify_route(
+            method, path, header_map, settings, limit
+        )
+
+        # Build bucket checks: always enforce tier bucket + general API bucket.
+        if tier_name == "billing_webhook":
+            buckets = [(f"{tier_name}:{ip_key}", per_ip_limit)]
+        elif tier_name == "api_general":
+            buckets = [(client_key, per_client_limit)]
+            if ip_key != client_key:
+                buckets.append((ip_key, per_ip_limit))
+        else:
+            buckets = [(f"{tier_name}:{client_key}", per_client_limit)]
+            if ip_key != client_key:
+                buckets.append((f"{tier_name}:{ip_key}", per_ip_limit))
+            buckets.append((client_key, limit))
+            if ip_key != client_key:
+                buckets.append((ip_key, max(limit, min(limit * 5, 900))))
+
+        min_remaining: int | None = None
+        primary_limit = per_client_limit
+        earliest_ts = now
 
         for key, bucket_limit in buckets:
-            history = [ts for ts in self._requests.get(key, []) if ts >= cutoff]
-            self._requests[key] = history
-            if len(history) >= bucket_limit:
-                retry_after = int(window - (now - history[0])) if history else 60
-                response_body = json.dumps({
-                    "detail": f"Rate limit exceeded. Maximum {bucket_limit} requests per minute. Please retry after {retry_after}s."
-                }).encode("utf-8")
-                await send({
-                    "type": "http.response.start",
-                    "status": 429,
-                    "headers": [
-                        (b"content-type", b"application/json"),
-                        (b"retry-after", str(max(1, retry_after)).encode("latin-1")),
-                        (b"content-length", str(len(response_body)).encode("latin-1")),
-                    ],
-                })
-                await send({"type": "http.response.body", "body": response_body})
+            dq = self._prune_deque(self._requests, key, cutoff)
+            if len(dq) >= bucket_limit:
+                retry_after = int(window - (now - dq[0])) if dq else 60
+                if now - self._warned_at.get(key, 0.0) >= 15.0:
+                    if len(self._warned_at) >= self._MAX_TRACKED_KEYS:
+                        self._warned_at.pop(next(iter(self._warned_at)), None)
+                    self._warned_at[key] = now
+                    log.warning(
+                        "security.rate_limit_exceeded",
+                        tier=tier_name,
+                        path=path,
+                        method=method,
+                        limit=bucket_limit,
+                        retry_after=max(1, retry_after),
+                    )
+                detail = (
+                    f"Rate limit exceeded. Maximum {bucket_limit} requests per minute. "
+                    f"Please retry after {max(1, retry_after)}s."
+                )
+                await self._send_429(send, detail, bucket_limit, retry_after)
+                return
+            rem = max(0, bucket_limit - len(dq) - 1)
+            if min_remaining is None or rem < min_remaining:
+                min_remaining = rem
+                primary_limit = bucket_limit
+                earliest_ts = dq[0] if dq else now
+
+        # Auth-failure brute-force lockout per IP (triggers on repeated 401 responses)
+        auth_fail_limit = int(getattr(settings, "rate_limit_auth_failures_per_minute", 30) or 0)
+        if auth_fail_limit > 0 and tier_name != "billing_webhook":
+            fail_dq = self._prune_deque(self._auth_failures, ip_key, cutoff)
+            if len(fail_dq) >= auth_fail_limit:
+                retry_after = int(window - (now - fail_dq[0])) if fail_dq else 60
+                if now - self._warned_at.get(f"auth:{ip_key}", 0.0) >= 15.0:
+                    if len(self._warned_at) >= self._MAX_TRACKED_KEYS:
+                        self._warned_at.pop(next(iter(self._warned_at)), None)
+                    self._warned_at[f"auth:{ip_key}"] = now
+                    log.warning(
+                        "security.auth_bruteforce_throttled",
+                        path=path,
+                        limit=auth_fail_limit,
+                        retry_after=max(1, retry_after),
+                    )
+                detail = (
+                    f"Rate limit exceeded. Too many failed authentication attempts "
+                    f"(maximum {auth_fail_limit} per minute). Please retry after {max(1, retry_after)}s."
+                )
+                await self._send_429(send, detail, auth_fail_limit, retry_after)
                 return
 
         for key, _bucket_limit in buckets:
-            self._requests[key].append(now)
-        await self.app(scope, receive, send)
+            self._record_hit(self._requests, key, now, cutoff)
+
+        remaining_val = 0 if min_remaining is None else min_remaining
+        reset_epoch = int(time.time() + max(1.0, window - (now - earliest_ts)))
+
+        async def send_with_ratelimit(message) -> None:  # noqa: ANN001
+            if message["type"] == "http.response.start":
+                status_code = int(message.get("status", 200))
+                if status_code == 401 and auth_fail_limit > 0 and tier_name != "billing_webhook":
+                    self._record_hit(self._auth_failures, ip_key, time.monotonic(), time.monotonic() - window)
+                headers = MutableHeaders(scope=message)
+                headers["x-ratelimit-limit"] = str(primary_limit)
+                headers["x-ratelimit-remaining"] = str(remaining_val)
+                headers["x-ratelimit-reset"] = str(reset_epoch)
+            await send(message)
+
+        await self.app(scope, receive, send_with_ratelimit)
 
 
 class NodeUploadLimitMiddleware:

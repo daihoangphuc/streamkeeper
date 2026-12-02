@@ -50,6 +50,49 @@ export interface BillingQueueEnv {
 
 const MAX_WEBHOOK_BODY_BYTES = 65_536;
 const EDGE_TIMESTAMP_TOLERANCE_SEC = 300;
+const BAD_SIG_WINDOW_MS = 60_000;
+const BAD_SIG_MAX_PER_IP = 60;
+const BAD_SIG_MAX_TRACKED_IPS = 1024;
+const badWebhookSigHits = new Map<string, number[]>();
+
+export function resetBillingQueueRateLimits(): void {
+  badWebhookSigHits.clear();
+}
+
+function getWebhookClientIp(request: Request): string {
+  return (
+    request.headers.get("cf-connecting-ip")?.trim() ||
+    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    "unknown"
+  );
+}
+
+function checkBadSignatureThrottle(ip: string): number | null {
+  const now = Date.now();
+  const cutoff = now - BAD_SIG_WINDOW_MS;
+  const hits = (badWebhookSigHits.get(ip) ?? []).filter((ts) => ts >= cutoff);
+  if (hits.length === 0) {
+    badWebhookSigHits.delete(ip);
+    return null;
+  }
+  badWebhookSigHits.set(ip, hits);
+  if (hits.length >= BAD_SIG_MAX_PER_IP) {
+    return Math.max(1, Math.ceil((BAD_SIG_WINDOW_MS - (now - hits[0]!)) / 1000));
+  }
+  return null;
+}
+
+function recordBadSignatureHit(ip: string): void {
+  const now = Date.now();
+  const cutoff = now - BAD_SIG_WINDOW_MS;
+  const hits = (badWebhookSigHits.get(ip) ?? []).filter((ts) => ts >= cutoff);
+  hits.push(now);
+  if (badWebhookSigHits.size >= BAD_SIG_MAX_TRACKED_IPS && !badWebhookSigHits.has(ip)) {
+    const oldest = badWebhookSigHits.keys().next().value;
+    if (oldest !== undefined) badWebhookSigHits.delete(oldest);
+  }
+  badWebhookSigHits.set(ip, hits);
+}
 const BILLING_WEBHOOK_RE = /^\/api\/v1\/billing\/webhook\/([a-z0-9_-]+)$/i;
 const FORWARDED_WEBHOOK_HEADERS = [
   "content-type",
@@ -237,24 +280,53 @@ export async function handleEdgeBillingWebhook(
     return jsonResponse(413, { detail: "Webhook payload too large" });
   }
 
+  const clientIp = getWebhookClientIp(request);
+  const throttledRetry = checkBadSignatureThrottle(clientIp);
+  if (throttledRetry !== null) {
+    return new Response(
+      JSON.stringify({
+        detail: `Too many invalid webhook requests. Please retry after ${throttledRetry}s.`,
+      }),
+      {
+        status: 429,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store",
+          "Retry-After": String(throttledRetry),
+          "X-RateLimit-Limit": String(BAD_SIG_MAX_PER_IP),
+          "X-RateLimit-Remaining": "0",
+        },
+      },
+    );
+  }
+
   // Verify authenticity at the Edge BEFORE enqueueing so unauthenticated spam
   // cannot exhaust the 10,000 operations/day Cloudflare Queues Free quota.
+  // Fail-closed: only allowlisted providers with a configured secret and valid
+  // signature may enqueue into Cloudflare Queues.
   if (provider === "polar") {
     const polarSecret = (env.POLAR_WEBHOOK_SECRET ?? "").trim();
-    if (polarSecret) {
-      const check = await verifyPolarWebhookSignatureEdge(rawBody, request.headers, polarSecret);
-      if (!check.ok) {
-        return jsonResponse(401, { detail: check.reason ?? "Invalid Polar webhook signature" });
-      }
+    if (!polarSecret) {
+      return jsonResponse(503, { detail: "Polar webhook secret is not configured at Edge" });
+    }
+    const check = await verifyPolarWebhookSignatureEdge(rawBody, request.headers, polarSecret);
+    if (!check.ok) {
+      recordBadSignatureHit(clientIp);
+      return jsonResponse(401, { detail: check.reason ?? "Invalid Polar webhook signature" });
     }
   } else if (provider === "vietqr" || provider === "sepay") {
     const sharedSecret = (env.BILLING_WEBHOOK_SECRET ?? "").trim();
-    if (sharedSecret) {
-      const provided = extractLegacySharedSecret(request.headers);
-      if (!provided || !timingSafeEqualStr(provided, sharedSecret)) {
-        return jsonResponse(401, { detail: "Invalid webhook secret" });
-      }
+    if (!sharedSecret) {
+      return jsonResponse(503, { detail: "Billing webhook secret is not configured at Edge" });
     }
+    const provided = extractLegacySharedSecret(request.headers);
+    if (!provided || !timingSafeEqualStr(provided, sharedSecret)) {
+      recordBadSignatureHit(clientIp);
+      return jsonResponse(401, { detail: "Invalid webhook secret" });
+    }
+  } else {
+    recordBadSignatureHit(clientIp);
+    return jsonResponse(404, { detail: "Unsupported billing webhook provider" });
   }
 
   const forwardedHeaders: Record<string, string> = {};

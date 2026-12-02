@@ -15,6 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from apps.api.auth import is_admin_user
 from packages.core.i18n import t
 from packages.core.logging import get_logger
+from packages.core.plans import resolve_user_entitlements
+from packages.core.settings import get_settings
 from packages.core.timeutil import utc_now
 from packages.db.models import (
     Platform,
@@ -225,6 +227,70 @@ async def detach_target(session: AsyncSession, target: Target) -> tuple[bool, bo
     target.external_user_id = None
     target.metadata_json = clean_metadata(target)
     return False, True
+
+
+async def enforce_user_target_cap(session: AsyncSession, user: User) -> int:
+    """Pause active targets exceeding the user's current plan quota (or all if suspended).
+
+    Deterministic abuse safeguard: when a subscription is refunded, revoked,
+    downgraded, or an account is suspended, excess channels are paused immediately
+    and orphan live capture sessions are stopped cleanly without deleting archives.
+    """
+    is_suspended = bool(getattr(user, "is_suspended", False))
+    if is_admin_user(user) and not is_suspended:
+        return 0
+
+    if is_suspended and not is_admin_user(user):
+        allowed_cap: int | None = 0
+    else:
+        entitlements = resolve_user_entitlements(user, get_settings())
+        if entitlements.max_targets <= 0:
+            return 0
+        allowed_cap = entitlements.max_targets
+
+    active_rows = (
+        await session.execute(
+            select(UserTarget)
+            .where(UserTarget.user_id == user.id, UserTarget.status == "active")
+            .order_by(UserTarget.added_at.asc(), UserTarget.target_id.asc())
+        )
+    ).scalars().all()
+
+    if len(active_rows) <= allowed_cap:
+        return 0
+
+    excess_rows = active_rows[allowed_cap:]
+    paused_target_ids: list[UUID] = []
+    for ut in excess_rows:
+        ut.status = "paused"
+        paused_target_ids.append(ut.target_id)
+    await session.flush()
+
+    for tid in paused_target_ids:
+        remaining_active = int(
+            (
+                await session.execute(
+                    select(func.count())
+                    .select_from(UserTarget)
+                    .where(UserTarget.target_id == tid, UserTarget.status == "active")
+                )
+            ).scalar_one()
+            or 0
+        )
+        if remaining_active == 0:
+            tgt = await session.get(Target, tid)
+            if tgt is not None and tgt.status != "archived":
+                tgt.status = "paused"
+            await request_stop(session, tid)
+
+    log.info(
+        "targets.enforced_cap",
+        user_id=str(user.id),
+        allowed_cap=allowed_cap,
+        paused_count=len(paused_target_ids),
+        suspended=is_suspended,
+    )
+    return len(paused_target_ids)
 
 
 async def purge_recordings(session: AsyncSession, target_id: UUID) -> list[str]:

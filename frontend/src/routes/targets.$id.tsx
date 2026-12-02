@@ -88,7 +88,7 @@ function TargetDetailPage() {
 
   // Hook must run unconditionally, before any early return below.
   const liveOverride = useIsLive({ id, is_live: target?.is_live ?? false });
-  // Tien trinh upload len Telegram sau khi bam Stop (SSE session.upload_progress).
+  // Tien trinh upload len Cloud Archive sau khi bam Stop (SSE session.upload_progress).
   const upload = useUploadProgress(id);
   const [busy, setBusy] = useState<"toggle" | "stop" | "delete" | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);

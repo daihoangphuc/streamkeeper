@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     max_targets_per_user: int = 200
     require_byos_storage_for_free: bool = False
     rate_limit_api_requests_per_minute: int = 180
+    rate_limit_billing_write_per_minute: int = 10
+    rate_limit_billing_webhook_per_minute: int = 45
+    rate_limit_heavy_requests_per_minute: int = 30
+    rate_limit_auth_failures_per_minute: int = 30
     admin_emails: str = ""
     # API-key authentication cache. The key itself is NEVER stored: only its
     # SHA-256 digest (already computed for the DB lookup) maps to a user snapshot.

@@ -19,7 +19,7 @@ export function storageKeyLabel(storageKey: string): string {
   return meaningful.length > 0 ? meaningful.join(" · ") : storageKeyFilename(storageKey);
 }
 
-/** True when a derived label only contains raw UUIDs (e.g. Telegram segment keys "<uuid>/index.m3u8"). */
+/** True when a derived label only contains raw UUIDs (e.g. cloud segment keys "<uuid>/index.m3u8"). */
 export function isUuidLikeLabel(value: string): boolean {
   const trimmed = value.trim();
   if (!trimmed) return false;

@@ -1505,7 +1505,7 @@ async def serve_media_telegram(
                     if ext == ".ts":
                         _spawn_prefetch_next(key, store, settings)
                     _schedule_cache_copy(key, cached_local, store)
-                    headers = _build_media_headers(key, dl, "local-bot-api")
+                    headers = _build_media_headers(key, dl, "origin-volume")
                     return FileResponse(cached_local, headers=headers, media_type=media_type)
 
             # Resolve file_path first: if the file lives on the shared local Bot API volume,
@@ -1541,7 +1541,7 @@ async def serve_media_telegram(
                         if ext == ".ts":
                             _spawn_prefetch_next(key, store, settings)
                         _schedule_cache_copy(key, resolved_path, store)
-                        headers = _build_media_headers(key, dl, "local-bot-api")
+                        headers = _build_media_headers(key, dl, "origin-volume")
                         return FileResponse(resolved_path, headers=headers, media_type=media_type)
 
                     await _download_key_to_cache(
@@ -1607,7 +1607,7 @@ async def serve_media_telegram(
             if await asyncio.to_thread(os.path.exists, cache_path):
                 if ext == ".ts":
                     _spawn_prefetch_next(key, store, settings)
-                headers = _build_media_headers(key, dl, "telegram-cache-fill")
+                headers = _build_media_headers(key, dl, "origin-fetch")
                 return FileResponse(cache_path, headers=headers, media_type=media_type)
 
             if ext == ".ts":
@@ -1692,7 +1692,7 @@ async def serve_media_telegram(
             _spawn_prefetch_next(key, store, settings)
         # Park file in tg_cache so Caddy's file_server can serve it directly on next request (0ms, 0% Python CPU)
         _schedule_cache_copy(key, file_path, store)
-        headers = _build_media_headers(key, dl, "local-bot-api")
+        headers = _build_media_headers(key, dl, "origin-volume")
         return FileResponse(file_path, headers=headers, media_type=media_type)
 
     async def response_generator():

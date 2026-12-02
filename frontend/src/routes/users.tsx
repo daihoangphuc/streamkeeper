@@ -6,6 +6,10 @@ import { toast } from "sonner";
 
 import { AdminGuard } from "@/components/admin-guard";
 import { Topbar } from "@/components/app-shell";
+import {
+  AdminRefundDialog,
+  type AdminRefundTarget,
+} from "@/components/billing/admin-refund-dialog";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,6 +30,7 @@ import { UsersList } from "@/components/users/users-list";
 import { describeApiError } from "@/lib/api-client";
 import { useLang } from "@/lib/i18n";
 import { qk } from "@/lib/queries";
+import { revokeUserSubscription, type AdminRefundPayload } from "@/lib/repositories/billing";
 import {
   usersRepository,
   type UserAdminItem,
@@ -87,6 +92,7 @@ function UsersPage() {
 
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserAdminItem | null>(null);
+  const [revokingUser, setRevokingUser] = useState<UserAdminItem | null>(null);
   const [mergingUser, setMergingUser] = useState<UserAdminItem | null>(null);
   const [deletingUser, setDeletingUser] = useState<UserAdminItem | null>(null);
 
@@ -173,6 +179,21 @@ function UsersPage() {
       void queryClient.invalidateQueries({ queryKey: ["overview"] });
       void queryClient.invalidateQueries({ queryKey: qk.webhooks() });
       setMergingUser(null);
+      toast.success(res.message);
+    },
+    onError: (err) => {
+      toast.error(describeApiError(err).message);
+    },
+  });
+
+  const revokeMutation = useMutation({
+    mutationFn: ({ userId, payload }: { userId: string; payload: AdminRefundPayload }) =>
+      revokeUserSubscription(userId, payload),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: qk.users() });
+      void queryClient.invalidateQueries({ queryKey: qk.targets() });
+      void queryClient.invalidateQueries({ queryKey: ["overview"] });
+      setRevokingUser(null);
       toast.success(res.message);
     },
     onError: (err) => {
@@ -354,6 +375,7 @@ function UsersPage() {
           onRetry={() => void refetch()}
           onPageChange={setPage}
           onEdit={setEditingUser}
+          onRevokePlan={setRevokingUser}
           onMerge={setMergingUser}
           onDelete={setDeletingUser}
         />
@@ -380,6 +402,23 @@ function UsersPage() {
           )}
           loading={updateMutation.isPending}
           onSubmit={(payload) => updateMutation.mutate({ id: editingUser.id, payload })}
+        />
+      ) : null}
+
+      {revokingUser ? (
+        <AdminRefundDialog
+          target={
+            {
+              userEmail: revokingUser.email,
+              planTier: revokingUser.plan_tier,
+              hasPaidOrder: Boolean((revokingUser.paid_orders_count ?? 0) > 0),
+            } satisfies AdminRefundTarget
+          }
+          open={Boolean(revokingUser)}
+          onOpenChange={(open) => !open && setRevokingUser(null)}
+          lang={lang}
+          loading={revokeMutation.isPending}
+          onSubmit={(payload) => revokeMutation.mutate({ userId: revokingUser.id, payload })}
         />
       ) : null}
 

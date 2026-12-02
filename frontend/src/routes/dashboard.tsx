@@ -1,9 +1,25 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { Activity, Film, HardDrive, Radio } from "lucide-react";
-import { useMemo } from "react";
+import {
+  Activity,
+  Ban,
+  CreditCard,
+  DollarSign,
+  Film,
+  HardDrive,
+  Radio,
+  TrendingUp,
+  Users as UsersIcon,
+} from "lucide-react";
+import { useMemo, useState } from "react";
+import { toast } from "sonner";
 
 import { Topbar } from "@/components/app-shell";
 import { AdminGuard } from "@/components/admin-guard";
+import {
+  AdminRefundDialog,
+  type AdminRefundTarget,
+} from "@/components/billing/admin-refund-dialog";
 import { ApiHealthChip } from "@/components/health-status";
 import { LoadError } from "@/components/load-error";
 import { ArchiveTrend, TREND_DAYS, TrendLegend } from "@/components/overview/archive-trend";
@@ -11,14 +27,22 @@ import { ByTarget } from "@/components/overview/by-target";
 import { Kpi, PanelHeader } from "@/components/overview/kpi";
 import { OverviewLatestRecordings } from "@/components/overview/overview-latest-recordings";
 import { OverviewLivePanels } from "@/components/overview/overview-live-panels";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useLiveOverrides } from "@/hooks/use-live-events";
-import { api } from "@/lib/api-client";
+import { api, describeApiError } from "@/lib/api-client";
 import type { ArchiveStorageOut, RecordingOut, SessionOut, TargetOut } from "@/lib/api-types";
 import { fmtBytes, fmtDuration } from "@/lib/format";
 import { useLang, useT } from "@/lib/i18n";
 import { getGlobalQueryClient, qk, useRepoQuery } from "@/lib/queries";
 import { indexBy } from "@/lib/recording-display";
+import {
+  getAdminBillingSummary,
+  refundAdminBillingOrder,
+  type AdminBillingOrderDto,
+  type AdminBillingSummaryResponse,
+  type AdminRefundPayload,
+} from "@/lib/repositories/billing";
 import { recordingsRepository } from "@/lib/repositories/recordings";
 import { sessionsRepository } from "@/lib/repositories/sessions";
 import { targetsRepository } from "@/lib/repositories/targets";
@@ -65,11 +89,28 @@ function viewerDayOffsets(days: number): number[] {
   return offsets;
 }
 
+function fmtUsdCents(cents: number): string {
+  const dollars = (cents || 0) / 100;
+  return `$${dollars.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function fmtOrderShortDate(iso: string | null | undefined, vi: boolean): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return new Intl.DateTimeFormat(vi ? "vi-VN" : "en-US", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).format(d);
+}
+
 type OverviewData = {
   targets: TargetOut[];
   sessions: SessionOut[];
   recordings: RecordingOut[];
   storageStats: ArchiveStorageOut | null;
+  billingSummary: AdminBillingSummaryResponse | null;
   liveCount: number;
   recordingCount: number;
   targetByRecording: Map<string, TargetOut>;
@@ -78,34 +119,39 @@ type OverviewData = {
 function DashboardPage() {
   const tr = useT();
   const lang = useLang();
+  const vi = lang !== "en";
   const liveOverrides = useLiveOverrides();
+  const queryClient = useQueryClient();
+  const [refundOrder, setRefundOrder] = useState<AdminBillingOrderDto | null>(null);
 
   const state = useRepoQuery<OverviewData>(qk.overview(OVERVIEW_RECORDINGS_LIMIT), async () => {
     const qc = getGlobalQueryClient();
     const cachedTargets = qc?.getQueryData<TargetOut[]>(qk.targets());
 
-    const [targets, recordings, recentSessions, snapshot, storageStats] = await Promise.all([
-      cachedTargets && cachedTargets.length > 0
-        ? Promise.resolve(cachedTargets)
-        : targetsRepository.list(),
-      recordingsRepository.list({ limit: OVERVIEW_RECORDINGS_LIMIT }),
-      api
-        .get<SessionOut[]>("/api/v1/sessions", { query: { limit: 50 } })
-        .then((res) => res.data)
-        .catch(() => [] as SessionOut[]),
-      api
-        .get<{ live_count: number; recording_count: number }>("/api/v1/overview/snapshot")
-        .then((res) => res.data),
-      api
-        .get<ArchiveStorageOut>("/api/v1/overview/storage", {
-          query: {
-            days: TREND_DAYS,
-            tz_offsets_minutes: viewerDayOffsets(TREND_DAYS),
-          },
-        })
-        .then((res) => res.data)
-        .catch(() => null),
-    ]);
+    const [targets, recordings, recentSessions, snapshot, storageStats, billingSummary] =
+      await Promise.all([
+        cachedTargets && cachedTargets.length > 0
+          ? Promise.resolve(cachedTargets)
+          : targetsRepository.list(),
+        recordingsRepository.list({ limit: OVERVIEW_RECORDINGS_LIMIT }),
+        api
+          .get<SessionOut[]>("/api/v1/sessions", { query: { limit: 50 } })
+          .then((res) => res.data)
+          .catch(() => [] as SessionOut[]),
+        api
+          .get<{ live_count: number; recording_count: number }>("/api/v1/overview/snapshot")
+          .then((res) => res.data),
+        api
+          .get<ArchiveStorageOut>("/api/v1/overview/storage", {
+            query: {
+              days: TREND_DAYS,
+              tz_offsets_minutes: viewerDayOffsets(TREND_DAYS),
+            },
+          })
+          .then((res) => res.data)
+          .catch(() => null),
+        getAdminBillingSummary().catch(() => null),
+      ]);
 
     if (qc && (!cachedTargets || cachedTargets.length === 0)) {
       qc.setQueryData(qk.targets(), targets);
@@ -142,16 +188,33 @@ function DashboardPage() {
       sessions,
       recordings,
       storageStats,
+      billingSummary,
       targetByRecording,
       liveCount: snapshot.live_count,
       recordingCount: snapshot.recording_count,
     };
   });
 
+  const refundMutation = useMutation({
+    mutationFn: ({ orderCode, payload }: { orderCode: string; payload: AdminRefundPayload }) =>
+      refundAdminBillingOrder(orderCode, payload),
+    onSuccess: (res) => {
+      setRefundOrder(null);
+      toast.success(res.message);
+      void queryClient.invalidateQueries({ queryKey: qk.overview(OVERVIEW_RECORDINGS_LIMIT) });
+      void queryClient.invalidateQueries({ queryKey: qk.users() });
+      void queryClient.invalidateQueries({ queryKey: qk.targets() });
+    },
+    onError: (err) => {
+      toast.error(describeApiError(err).message);
+    },
+  });
+
   const {
     targets,
     recordings,
     storageStats,
+    billingSummary,
     targetByRecording,
     liveTargets,
     activeSessions,
@@ -165,6 +228,7 @@ function DashboardPage() {
     const nextSessions = state.data?.sessions ?? [];
     const nextRecordings = state.data?.recordings ?? [];
     const nextStorageStats = state.data?.storageStats ?? null;
+    const nextBillingSummary = state.data?.billingSummary ?? null;
     const nextTargetByRecording = state.data?.targetByRecording ?? new Map<string, TargetOut>();
     const nextLiveTargets = nextTargets.filter((t) => liveOverrides[t.id] ?? t.is_live);
     const nextActiveSessions = nextSessions.filter(
@@ -181,6 +245,7 @@ function DashboardPage() {
       targets: nextTargets,
       recordings: nextRecordings,
       storageStats: nextStorageStats,
+      billingSummary: nextBillingSummary,
       targetByRecording: nextTargetByRecording,
       liveTargets: nextLiveTargets,
       activeSessions: nextActiveSessions,
@@ -191,6 +256,19 @@ function DashboardPage() {
       targetById: nextTargetById,
     };
   }, [state.data, liveOverrides]);
+
+  const refundTarget: AdminRefundTarget | null = refundOrder
+    ? {
+        userEmail: refundOrder.user_email,
+        orderCode: refundOrder.order_code,
+        planTier: refundOrder.plan_tier,
+        amountLabel:
+          (refundOrder.currency || "").toUpperCase() === "USD"
+            ? fmtUsdCents(refundOrder.amount_cents || refundOrder.amount_vnd)
+            : `${refundOrder.amount_vnd.toLocaleString("vi-VN")}đ`,
+        hasPaidOrder: refundOrder.status === "paid",
+      }
+    : null;
 
   return (
     <>
@@ -260,6 +338,59 @@ function DashboardPage() {
           />
         </section>
 
+        {/* Revenue, Subscriptions & User Metrics (Admin) */}
+        {billingSummary ? (
+          <section
+            aria-label={vi ? "Doanh thu và gói đăng ký" : "Revenue and subscriptions"}
+            className="grid grid-cols-2 gap-3 lg:grid-cols-4"
+          >
+            <Kpi
+              icon={<DollarSign className="h-4 w-4" aria-hidden="true" />}
+              label={vi ? "Doanh thu ròng (USD)" : "Net Revenue (USD)"}
+              value={fmtUsdCents(billingSummary.net_revenue_usd_cents)}
+              accent="success"
+              note={
+                vi
+                  ? `30 ngày: ${fmtUsdCents(billingSummary.revenue_30d_usd_cents)} · Hoàn: ${fmtUsdCents(billingSummary.refunded_usd_cents)}`
+                  : `30d: ${fmtUsdCents(billingSummary.revenue_30d_usd_cents)} · Refunded: ${fmtUsdCents(billingSummary.refunded_usd_cents)}`
+              }
+            />
+            <Kpi
+              icon={<TrendingUp className="h-4 w-4" aria-hidden="true" />}
+              label={vi ? "MRR ước tính" : "Estimated MRR"}
+              value={`${fmtUsdCents(billingSummary.mrr_estimate_usd_cents)}/mo`}
+              accent="signal"
+              note={
+                vi
+                  ? `${billingSummary.users.pro_users} Pro · ${billingSummary.users.studio_users} Studio đang hoạt động`
+                  : `${billingSummary.users.pro_users} Pro · ${billingSummary.users.studio_users} active Studio`
+              }
+            />
+            <Kpi
+              icon={<UsersIcon className="h-4 w-4" aria-hidden="true" />}
+              label={vi ? "Người dùng hệ thống" : "Total Users"}
+              value={String(billingSummary.users.total_users)}
+              accent="live"
+              note={
+                vi
+                  ? `${billingSummary.users.free_users} Free · ${billingSummary.users.pro_users + billingSummary.users.studio_users} Trả phí · ${billingSummary.users.admin_users} Admin${billingSummary.users.suspended_users > 0 ? ` · ${billingSummary.users.suspended_users} Khoá` : ""}`
+                  : `${billingSummary.users.free_users} Free · ${billingSummary.users.pro_users + billingSummary.users.studio_users} Paid · ${billingSummary.users.admin_users} Admin`
+              }
+            />
+            <Kpi
+              icon={<CreditCard className="h-4 w-4" aria-hidden="true" />}
+              label={vi ? "Đơn thanh toán" : "Payment Orders"}
+              value={String(billingSummary.paid_orders_count)}
+              accent="record"
+              note={
+                vi
+                  ? `${billingSummary.pending_orders_count} chờ · ${billingSummary.refunded_orders_count} hoàn tiền · ${billingSummary.cancelled_orders_count} huỷ`
+                  : `${billingSummary.pending_orders_count} pending · ${billingSummary.refunded_orders_count} refunded · ${billingSummary.cancelled_orders_count} cancelled`
+              }
+            />
+          </section>
+        ) : null}
+
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
           <section className="panel lg:col-span-2">
             <PanelHeader
@@ -282,8 +413,11 @@ function DashboardPage() {
 
           <section className="panel">
             <PanelHeader
-              eyebrow="Computed"
-              title={tr("overview.trend.byTarget").replace("{n}", String(recordings.length))}
+              eyebrow={vi ? "Toàn hệ thống" : "All-time"}
+              title={tr("overview.trend.byTarget").replace(
+                "{n}",
+                String(storageStats?.storage_count ?? recordings.length),
+              )}
             />
             <div className="space-y-3 p-4 sm:p-5">
               {state.initialLoading ? (
@@ -291,11 +425,146 @@ function DashboardPage() {
                   <div key={i} className="sk-shimmer h-8 rounded bg-surface-2" />
                 ))
               ) : (
-                <ByTarget recordings={recordings} targetByRecording={targetByRecording} />
+                <ByTarget
+                  recordings={recordings}
+                  targetByRecording={targetByRecording}
+                  topTargets={storageStats?.top_targets}
+                />
               )}
             </div>
           </section>
         </div>
+
+        {/* Recent Billing Transactions & Refund Controls */}
+        {billingSummary && billingSummary.recent_orders.length > 0 ? (
+          <section className="panel overflow-hidden">
+            <PanelHeader
+              eyebrow={vi ? "Cổng Polar.sh" : "Polar.sh Billing"}
+              title={
+                vi
+                  ? `Giao dịch gần đây (${billingSummary.recent_orders.length})`
+                  : `Recent Transactions (${billingSummary.recent_orders.length})`
+              }
+              action={
+                <Button asChild size="xs" variant="outline">
+                  <Link to="/users">{vi ? "Quản lý người dùng" : "Manage users"}</Link>
+                </Button>
+              }
+            />
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[680px] text-left text-xs">
+                <thead>
+                  <tr className="border-b border-border bg-surface-2/50 text-[11px] text-muted-foreground">
+                    <th className="px-4 py-2.5 font-semibold">{vi ? "Mã đơn" : "Order"}</th>
+                    <th className="px-4 py-2.5 font-semibold">{vi ? "Khách hàng" : "Customer"}</th>
+                    <th className="px-4 py-2.5 font-semibold">{vi ? "Gói" : "Plan"}</th>
+                    <th className="px-4 py-2.5 font-semibold">{vi ? "Số tiền" : "Amount"}</th>
+                    <th className="px-4 py-2.5 font-semibold">{vi ? "Trạng thái" : "Status"}</th>
+                    <th className="px-4 py-2.5 font-semibold">{vi ? "Ngày" : "Date"}</th>
+                    <th className="px-4 py-2.5 text-right font-semibold">
+                      {vi ? "Kiểm soát" : "Action"}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/70">
+                  {billingSummary.recent_orders.slice(0, 10).map((ord) => (
+                    <tr key={ord.id} className="hover:bg-muted/30">
+                      <td className="px-4 py-2.5 font-mono font-semibold text-foreground">
+                        {ord.order_code}
+                      </td>
+                      <td className="px-4 py-2.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="max-w-[200px] truncate text-foreground">
+                            {ord.user_email}
+                          </span>
+                          {ord.risk_flags.map((flag) => (
+                            <Badge
+                              key={flag}
+                              variant="outline"
+                              className="border-destructive/40 bg-destructive/10 px-1.5 py-0 text-[10px] text-destructive"
+                            >
+                              {flag === "suspended"
+                                ? vi
+                                  ? "Đã khóa"
+                                  : "Suspended"
+                                : flag === "multiple_refunds"
+                                  ? vi
+                                    ? "Nhiều hoàn tiền"
+                                    : "Multi-refund"
+                                  : vi
+                                    ? "Spam đơn"
+                                    : "Checkout spam"}
+                            </Badge>
+                          ))}
+                        </div>
+                      </td>
+                      <td className="px-4 py-2.5 font-mono uppercase text-muted-foreground">
+                        {ord.plan_tier} ({ord.duration_days}d)
+                      </td>
+                      <td className="px-4 py-2.5 font-mono font-semibold tabular-nums text-foreground">
+                        {(ord.currency || "").toUpperCase() === "USD"
+                          ? fmtUsdCents(ord.amount_cents || ord.amount_vnd)
+                          : `${ord.amount_vnd.toLocaleString("vi-VN")}đ`}
+                      </td>
+                      <td className="px-4 py-2.5">
+                        <span
+                          className={
+                            ord.status === "paid"
+                              ? "inline-flex rounded bg-success/15 px-2 py-0.5 font-semibold text-success"
+                              : ord.status === "refunded"
+                                ? "inline-flex rounded bg-destructive/15 px-2 py-0.5 font-semibold text-destructive"
+                                : ord.status === "pending"
+                                  ? "inline-flex rounded bg-warn/15 px-2 py-0.5 font-semibold text-warn"
+                                  : "inline-flex rounded bg-muted px-2 py-0.5 text-muted-foreground"
+                          }
+                        >
+                          {ord.status === "paid"
+                            ? vi
+                              ? "Đã thanh toán"
+                              : "Paid"
+                            : ord.status === "refunded"
+                              ? vi
+                                ? "Đã hoàn tiền"
+                                : "Refunded"
+                              : ord.status === "pending"
+                                ? vi
+                                  ? "Chờ thanh toán"
+                                  : "Pending"
+                                : ord.status === "cancelled"
+                                  ? vi
+                                    ? "Đã huỷ"
+                                    : "Cancelled"
+                                  : vi
+                                    ? "Hết hạn"
+                                    : "Expired"}
+                        </span>
+                      </td>
+                      <td className="px-4 py-2.5 font-mono tabular-nums text-muted-foreground">
+                        {fmtOrderShortDate(ord.paid_at || ord.created_at, vi)}
+                      </td>
+                      <td className="px-4 py-2.5 text-right">
+                        {ord.status === "paid" ? (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            className="border-destructive/35 text-destructive hover:bg-destructive/10"
+                            onClick={() => setRefundOrder(ord)}
+                          >
+                            <Ban className="h-3 w-3" aria-hidden="true" />
+                            {vi ? "Hoàn tiền / Thu hồi" : "Refund / Revoke"}
+                          </Button>
+                        ) : (
+                          <span className="text-muted-foreground/60">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        ) : null}
 
         <OverviewLivePanels
           initialLoading={state.initialLoading}
@@ -311,6 +580,18 @@ function DashboardPage() {
           targetByRecording={targetByRecording}
         />
       </div>
+
+      <AdminRefundDialog
+        target={refundTarget}
+        open={Boolean(refundOrder)}
+        onOpenChange={(open) => !open && setRefundOrder(null)}
+        lang={lang}
+        loading={refundMutation.isPending}
+        onSubmit={(payload) => {
+          if (!refundOrder) return;
+          refundMutation.mutate({ orderCode: refundOrder.order_code, payload });
+        }}
+      />
     </>
   );
 }

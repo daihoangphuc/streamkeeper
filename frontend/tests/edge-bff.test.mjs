@@ -617,6 +617,24 @@ try {
     assert.equal(badRes.status, 401);
     assert.equal(queuedMessages.length, 0);
 
+    // Unsupported provider & unconfigured secret MUST fail-closed (zero queue ops)
+    const unknownUrl = new URL("https://streamkeeper.phucndh.tech/api/v1/billing/webhook/unknown");
+    const unknownRes = await bq.handleEdgeBillingWebhook(
+      new Request(unknownUrl, { method: "POST", body: sampleBody }),
+      unknownUrl,
+      queueEnv,
+    );
+    assert.equal(unknownRes.status, 404);
+    assert.equal(queuedMessages.length, 0);
+
+    const noSecretRes = await bq.handleEdgeBillingWebhook(
+      new Request(webhookUrl, { method: "POST", body: sampleBody }),
+      webhookUrl,
+      { BILLING_WEBHOOK_QUEUE: queueEnv.BILLING_WEBHOOK_QUEUE },
+    );
+    assert.equal(noSecretRes.status, 503);
+    assert.equal(queuedMessages.length, 0);
+
     // Valid signed webhook enqueues immediately and replies 200 without contacting origin
     const goodReq = new Request(webhookUrl, {
       method: "POST",
@@ -674,6 +692,71 @@ try {
     assert.equal(bq.computeRetryDelaySeconds(1), 15);
     assert.equal(bq.computeRetryDelaySeconds(3), 60);
     assert.equal(bq.computeRetryDelaySeconds(8), 300);
+
+    // 10) Edge Rate Limiting on BFF login & invalid webhook signature flood
+    bff.resetBffRateLimits();
+    bq.resetBillingQueueRateLimits();
+
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify({ detail: "Unauthorized" }), { status: 401 });
+    for (let i = 0; i < 15; i += 1) {
+      const loginReq = new Request("https://streamkeeper.phucndh.tech/bff/login/key", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "https://streamkeeper.phucndh.tech",
+          "X-Requested-With": "StreamKeeper",
+          "CF-Connecting-IP": "198.51.100.77",
+        },
+        body: JSON.stringify({ apiKey: `sk_bad_${i}` }),
+      });
+      const r = await bff.handleBffRequest(loginReq, BASE_ENV, ORIGIN);
+      assert.equal(r.status, 401);
+    }
+    const throttledLogin = await bff.handleBffRequest(
+      new Request("https://streamkeeper.phucndh.tech/bff/login/key", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "https://streamkeeper.phucndh.tech",
+          "X-Requested-With": "StreamKeeper",
+          "CF-Connecting-IP": "198.51.100.77",
+        },
+        body: JSON.stringify({ apiKey: "sk_bad_overflow" }),
+      }),
+      BASE_ENV,
+      ORIGIN,
+    );
+    assert.equal(throttledLogin.status, 429);
+    assert.ok(Number(throttledLogin.headers.get("retry-after")) >= 1);
+    bff.resetBffRateLimits();
+
+    for (let i = 0; i < 60; i += 1) {
+      const spamReq = new Request(webhookUrl, {
+        method: "POST",
+        headers: {
+          ...signPolar(sampleBody, "wrong-secret"),
+          "CF-Connecting-IP": "198.51.100.88",
+        },
+        body: sampleBody,
+      });
+      const r = await bq.handleEdgeBillingWebhook(spamReq, webhookUrl, queueEnv);
+      assert.equal(r.status, 401);
+    }
+    const throttledWh = await bq.handleEdgeBillingWebhook(
+      new Request(webhookUrl, {
+        method: "POST",
+        headers: {
+          ...signPolar(sampleBody, "wrong-secret"),
+          "CF-Connecting-IP": "198.51.100.88",
+        },
+        body: sampleBody,
+      }),
+      webhookUrl,
+      queueEnv,
+    );
+    assert.equal(throttledWh.status, 429);
+    bq.resetBillingQueueRateLimits();
   }
 } finally {
   globalThis.fetch = origFetch;

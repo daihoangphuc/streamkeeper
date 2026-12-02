@@ -4,8 +4,8 @@ from __future__ import annotations
 from datetime import datetime, time, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
-from sqlalchemy import case, distinct, func, select, union
+from pydantic import BaseModel, Field
+from sqlalchemy import case, desc, distinct, func, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import get_current_user, is_admin_user
@@ -27,13 +27,23 @@ class ArchiveDayOut(BaseModel):
     duration: int
 
 
+class TargetStorageOut(BaseModel):
+    """Per-target all-time archive storage breakdown."""
+
+    username: str
+    display_name: str | None = None
+    bytes: int
+    count: int
+
+
 class ArchiveStorageOut(BaseModel):
-    """All-time totals plus the per-day window, from one ownership scope."""
+    """All-time totals plus the per-day window and top targets, from one ownership scope."""
 
     storage_bytes: int
     storage_count: int
     storage_duration_seconds: int
     days: list[ArchiveDayOut]
+    top_targets: list[TargetStorageOut] = Field(default_factory=list)
 
 
 def _visible_target_scope(user: User):
@@ -210,6 +220,24 @@ async def overview_storage(
         bucket["count"] += int(count or 0)
         bucket["duration"] += int(duration or 0)
 
+    top_target_rows = (
+        await db.execute(
+            select(
+                Target.external_username.label("username"),
+                Target.display_name.label("display_name"),
+                func.coalesce(func.sum(scoped.c.file_size_bytes), 0).label("bytes"),
+                func.count(scoped.c.id).label("count"),
+            )
+            .select_from(scoped)
+            .join(RecordingSession, RecordingSession.id == scoped.c.session_id)
+            .join(Target, Target.id == RecordingSession.target_id)
+            .where(scoped.c.file_size_bytes > 0)
+            .group_by(Target.id, Target.external_username, Target.display_name)
+            .order_by(desc(func.coalesce(func.sum(scoped.c.file_size_bytes), 0)))
+            .limit(8)
+        )
+    ).all()
+
     result = ArchiveStorageOut(
         storage_bytes=int(totals.bytes or 0),
         storage_count=int(totals.count or 0),
@@ -222,6 +250,15 @@ async def overview_storage(
                 duration=int(b["duration"]),
             )
             for b in buckets.values()
+        ],
+        top_targets=[
+            TargetStorageOut(
+                username=str(row.username),
+                display_name=row.display_name,
+                bytes=int(row.bytes or 0),
+                count=int(row.count or 0),
+            )
+            for row in top_target_rows
         ],
     )
     log.info(

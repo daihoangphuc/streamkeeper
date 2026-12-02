@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel
-from sqlalchemy import and_, delete, func, or_, select, update
+from pydantic import BaseModel, Field
+from sqlalchemy import and_, delete, distinct, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import (
@@ -19,7 +20,7 @@ from apps.api.auth import (
     require_role,
 )
 from apps.api.schemas import UtcDatetime
-from apps.api.target_service import detach_target
+from apps.api.target_service import detach_target, enforce_user_target_cap
 from packages.core.logging import get_logger
 from packages.core.plans import (
     ALLOWED_PLAN_TIERS,
@@ -28,10 +29,12 @@ from packages.core.plans import (
     resolve_user_entitlements,
 )
 from packages.core.settings import get_settings
+from packages.core.timeutil import as_utc, utc_now
 from packages.db.models import (
     AuditLog,
     OrganizationMember,
     PaymentOrder,
+    RecordingFile,
     RecordingSession,
     Target,
     User,
@@ -63,6 +66,8 @@ class UserProfileOut(BaseModel):
     max_targets: int = 2
     targets_used: int = 0
     can_export_mp4: bool = False
+    is_suspended: bool = False
+    suspended_reason: str | None = None
 
 
 class UserStorageSettingsOut(BaseModel):
@@ -118,6 +123,8 @@ async def get_current_user_profile(
         max_targets=entitlements.max_targets,
         targets_used=targets_used,
         can_export_mp4=entitlements.can_export_mp4,
+        is_suspended=bool(getattr(user, "is_suspended", False)) and not is_configured_super_admin(user),
+        suspended_reason=getattr(user, "suspended_reason", None),
     )
 
 
@@ -131,7 +138,7 @@ TestStorageIn = UserStorageUpdateIn
 
 @router.get("/me/storage", response_model=UserStorageSettingsOut)
 async def get_storage_settings(
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_role(["admin", "owner"])),
 ) -> UserStorageSettingsOut:
     return _build_storage_settings_out(user)
 
@@ -141,7 +148,7 @@ async def get_storage_settings(
 @router.post("/me/storage", response_model=UserStorageSettingsOut)
 async def update_storage_settings(
     payload: UserStorageUpdateIn,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_role(["admin", "owner"])),
     db: AsyncSession = Depends(get_session),
 ) -> UserStorageSettingsOut:
     ensure_writer(user)
@@ -163,7 +170,7 @@ async def update_storage_settings(
 @router.post("/me/storage/test", response_model=dict[str, Any])
 async def test_storage_connection(
     payload: TestStorageIn | None = None,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_role(["admin", "owner"])),
 ) -> dict[str, Any]:
     ensure_writer(user)
     chat_id = payload.telegram_chat_id if payload and payload.telegram_chat_id else user.telegram_chat_id
@@ -172,21 +179,21 @@ async def test_storage_connection(
     if not chat_id or not str(chat_id).strip():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Vui lòng nhập Telegram Chat/Channel ID để kiểm tra.",
+            detail="Vui lòng nhập Storage Channel ID để kiểm tra.",
         )
 
     res = await verify_channel_access(chat_id=str(chat_id).strip(), bot_token=bot_token)
     if not res.get("ok"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Kiểm tra kết nối thất bại: {res.get('error', 'Không thể gửi tin nhắn đến kênh')}",
+            detail=f"Kiểm tra kết nối thất bại: {res.get('error', 'Không thể kết nối kênh lưu trữ')}",
         )
     return res
 
 
 @router.post("/me/storage/auto-create", response_model=dict[str, Any])
 async def auto_create_channel(
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_role(["admin", "owner"])),
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     ensure_writer(user)
@@ -235,14 +242,20 @@ class UserAdminOut(BaseModel):
     role: str
     is_admin: bool = False
     is_env_admin: bool = False
+    is_suspended: bool = False
+    suspended_reason: str | None = None
     auth_subject: str | None = None
     is_linked_auth0: bool = False
     has_api_key: bool = False
     auth_provider: str = "pending"
     telegram_chat_id: str | None = None
+    storage_channel_id: str | None = None
     created_at: UtcDatetime
     targets_count: int = 0
     recordings_count: int = 0
+    paid_orders_count: int = 0
+    refunded_orders_count: int = 0
+    risk_flags: list[str] = Field(default_factory=list)
     plan_tier: str = PLAN_FREE
     configured_plan_tier: str = PLAN_FREE
     is_plan_expired: bool = False
@@ -264,6 +277,7 @@ class UserCreateIn(BaseModel):
     name: str | None = None
     role: str = "member"
     telegram_chat_id: str | None = None
+    storage_channel_id: str | None = None
     plan_tier: str | None = None
     max_targets_override: int | None = None
     plan_expires_at: UtcDatetime | None = None
@@ -273,9 +287,12 @@ class UserUpdateIn(BaseModel):
     name: str | None = None
     role: str | None = None
     telegram_chat_id: str | None = None
+    storage_channel_id: str | None = None
     plan_tier: str | None = None
     max_targets_override: int | None = None
     plan_expires_at: UtcDatetime | None = None
+    is_suspended: bool | None = None
+    suspended_reason: str | None = None
 
 
 class UserMergeIn(BaseModel):
@@ -325,17 +342,92 @@ def _user_counts_subqueries(user_ref: Any):
         .where(UserTarget.user_id == user_ref)
         .scalar_subquery()
     )
+    has_user_rec = (
+        select(literal(1))
+        .select_from(UserRecording)
+        .where(UserRecording.recording_file_id == RecordingFile.id)
+        .correlate(RecordingFile)
+        .exists()
+    )
     recs_sub = (
-        select(func.count(RecordingSession.id))
+        select(func.count(distinct(RecordingFile.id)))
+        .select_from(RecordingFile)
+        .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
         .join(UserTarget, UserTarget.target_id == RecordingSession.target_id)
-        .where(UserTarget.user_id == user_ref)
+        .outerjoin(
+            UserRecording,
+            (UserRecording.recording_file_id == RecordingFile.id)
+            & (UserRecording.user_id == user_ref),
+        )
+        .where(
+            UserTarget.user_id == user_ref,
+            RecordingFile.state != "deleted",
+            or_(RecordingFile.file_size_bytes.is_(None), RecordingFile.file_size_bytes > 0),
+            or_(UserRecording.user_id.isnot(None), ~has_user_rec),
+        )
         .scalar_subquery()
     )
     return targets_sub, recs_sub
 
 
-def _to_user_admin_out(u: User, targets_count: int = 0, recordings_count: int = 0) -> UserAdminOut:
+async def _load_user_order_stats(
+    db: AsyncSession,
+    user_ids: list[uuid.UUID],
+) -> dict[uuid.UUID, tuple[int, int, int]]:
+    """Return {user_id: (paid_count, refunded_count, abandoned_24h_count)} in 1 query."""
+    if not user_ids:
+        return {}
+    now = utc_now()
+    cutoff_24h = now - timedelta(hours=24)
+    rows = (
+        await db.execute(
+            select(
+                PaymentOrder.user_id,
+                PaymentOrder.status,
+                PaymentOrder.expires_at,
+                PaymentOrder.created_at,
+            ).where(PaymentOrder.user_id.in_(user_ids))
+        )
+    ).all()
+    stats: dict[uuid.UUID, list[int]] = {uid: [0, 0, 0] for uid in user_ids}
+    for uid, st, exp_at, created_at in rows:
+        bucket = stats.get(uid)
+        if bucket is None:
+            continue
+        eff = st
+        if eff == "pending":
+            exp = as_utc(exp_at)
+            if exp is not None and exp <= now:
+                eff = "expired"
+        if eff == "paid":
+            bucket[0] += 1
+        elif eff == "refunded":
+            bucket[1] += 1
+        elif eff in ("cancelled", "expired"):
+            c_ts = as_utc(created_at)
+            if c_ts is not None and c_ts >= cutoff_24h:
+                bucket[2] += 1
+    return {uid: (vals[0], vals[1], vals[2]) for uid, vals in stats.items()}
+
+
+def _to_user_admin_out(
+    u: User,
+    targets_count: int = 0,
+    recordings_count: int = 0,
+    *,
+    paid_orders_count: int = 0,
+    refunded_orders_count: int = 0,
+    abandoned_24h_count: int = 0,
+) -> UserAdminOut:
     entitlements = resolve_user_entitlements(u)
+    is_susp = bool(getattr(u, "is_suspended", False)) and not is_configured_super_admin(u)
+    risk_flags: list[str] = []
+    if is_susp:
+        risk_flags.append("suspended")
+    if refunded_orders_count >= 2:
+        risk_flags.append("multiple_refunds")
+    if abandoned_24h_count >= 4:
+        risk_flags.append("checkout_spam")
     return UserAdminOut(
         id=str(u.id),
         email=u.email,
@@ -344,14 +436,20 @@ def _to_user_admin_out(u: User, targets_count: int = 0, recordings_count: int = 
         role=u.role,
         is_admin=is_admin_user(u),
         is_env_admin=is_configured_super_admin(u),
+        is_suspended=is_susp,
+        suspended_reason=getattr(u, "suspended_reason", None),
         auth_subject=u.auth_subject,
         is_linked_auth0=bool(u.auth_subject),
         has_api_key=bool(u.api_key_hash),
         auth_provider=_resolve_auth_provider(u),
         telegram_chat_id=u.telegram_chat_id,
+        storage_channel_id=u.telegram_chat_id,
         created_at=u.created_at,
         targets_count=int(targets_count or 0),
         recordings_count=int(recordings_count or 0),
+        paid_orders_count=int(paid_orders_count or 0),
+        refunded_orders_count=int(refunded_orders_count or 0),
+        risk_flags=risk_flags,
         plan_tier=entitlements.plan_tier,
         configured_plan_tier=entitlements.configured_plan_tier,
         is_plan_expired=entitlements.is_plan_expired,
@@ -434,7 +532,18 @@ async def list_users(
         query = query.where(*base_filter)
 
     rows = (await db.execute(query)).all()
-    items = [_to_user_admin_out(u, t_cnt, r_cnt) for u, t_cnt, r_cnt in rows]
+    order_stats = await _load_user_order_stats(db, [u.id for u, _, _ in rows])
+    items = [
+        _to_user_admin_out(
+            u,
+            t_cnt,
+            r_cnt,
+            paid_orders_count=order_stats.get(u.id, (0, 0, 0))[0],
+            refunded_orders_count=order_stats.get(u.id, (0, 0, 0))[1],
+            abandoned_24h_count=order_stats.get(u.id, (0, 0, 0))[2],
+        )
+        for u, t_cnt, r_cnt in rows
+    ]
     return UserListResponse(items=items, total=total, page=page, page_size=page_size)
 
 
@@ -483,6 +592,11 @@ async def create_user(
     else:
         resolved_plan = clean_plan or (PLAN_UNLIMITED if clean_role in ("owner", "admin") else PLAN_FREE)
 
+    raw_storage_chan = (
+        payload.storage_channel_id
+        if payload.storage_channel_id is not None
+        else payload.telegram_chat_id
+    )
     new_user = User(
         email=clean_email,
         name=payload.name.strip() if payload.name and payload.name.strip() else None,
@@ -490,7 +604,7 @@ async def create_user(
         plan_tier=resolved_plan,
         max_targets_override=clean_override,
         plan_expires_at=payload.plan_expires_at,
-        telegram_chat_id=payload.telegram_chat_id.strip() if payload.telegram_chat_id and payload.telegram_chat_id.strip() else None,
+        telegram_chat_id=raw_storage_chan.strip() if raw_storage_chan and raw_storage_chan.strip() else None,
         api_key_hash=None,
     )
     db.add(new_user)
@@ -517,7 +631,16 @@ async def get_user_detail(
     ).first()
     if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Người dùng không tồn tại.")
-    return _to_user_admin_out(row[0], row[1], row[2])
+    order_stats = await _load_user_order_stats(db, [uid])
+    paid_c, ref_c, ab_c = order_stats.get(uid, (0, 0, 0))
+    return _to_user_admin_out(
+        row[0],
+        row[1],
+        row[2],
+        paid_orders_count=paid_c,
+        refunded_orders_count=ref_c,
+        abandoned_24h_count=ab_c,
+    )
 
 
 @router.patch("/{user_id}", response_model=UserAdminOut)
@@ -569,19 +692,46 @@ async def update_user(
     if payload.name is not None:
         target_user.name = payload.name.strip() if payload.name.strip() else None
 
-    if payload.telegram_chat_id is not None:
+    fields_set = payload.model_fields_set
+    if "storage_channel_id" in fields_set:
+        val = payload.storage_channel_id
+        target_user.telegram_chat_id = val.strip() if val and val.strip() else None
+    elif payload.telegram_chat_id is not None:
         target_user.telegram_chat_id = payload.telegram_chat_id.strip() if payload.telegram_chat_id.strip() else None
 
-    fields_set = payload.model_fields_set
+    cap_changed = False
     if "plan_tier" in fields_set and payload.plan_tier is not None:
         clean_plan, _ = _validate_plan_fields(payload.plan_tier, None)
         target_user.plan_tier = clean_plan
+        cap_changed = True
     if "max_targets_override" in fields_set:
         if payload.max_targets_override is not None:
             _validate_plan_fields(None, payload.max_targets_override)
         target_user.max_targets_override = payload.max_targets_override
+        cap_changed = True
     if "plan_expires_at" in fields_set:
         target_user.plan_expires_at = payload.plan_expires_at
+        cap_changed = True
+    if "is_suspended" in fields_set and payload.is_suspended is not None:
+        if payload.is_suspended and (
+            is_configured_super_admin(target_user)
+            or target_user.id == current_user.id
+            or (is_admin_user(target_user) and not is_owner_privileged(current_user))
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Không thể tạm khóa tài khoản quản trị viên này.",
+            )
+        target_user.is_suspended = bool(payload.is_suspended)
+        if not target_user.is_suspended:
+            target_user.suspended_reason = None
+        cap_changed = True
+    if "suspended_reason" in fields_set:
+        reason_val = payload.suspended_reason
+        target_user.suspended_reason = reason_val.strip()[:255] if reason_val and reason_val.strip() else None
+
+    if cap_changed:
+        await enforce_user_target_cap(db, target_user)
 
     await db.commit()
     await db.refresh(target_user)
@@ -589,7 +739,16 @@ async def update_user(
 
     targets_sub, recs_sub = _user_counts_subqueries(uid)
     t_cnt, r_cnt = (await db.execute(select(targets_sub, recs_sub))).one()
-    return _to_user_admin_out(target_user, t_cnt, r_cnt)
+    order_stats = await _load_user_order_stats(db, [uid])
+    paid_c, ref_c, ab_c = order_stats.get(uid, (0, 0, 0))
+    return _to_user_admin_out(
+        target_user,
+        t_cnt,
+        r_cnt,
+        paid_orders_count=paid_c,
+        refunded_orders_count=ref_c,
+        abandoned_24h_count=ab_c,
+    )
 
 
 async def merge_user_into(

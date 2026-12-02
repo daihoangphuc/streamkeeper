@@ -109,7 +109,7 @@ async def test_serve_media_telegram_range_materializes_uncached_segment():
 
         assert isinstance(response, FileResponse)
         assert response.headers.get("Accept-Ranges") == "bytes"
-        assert response.headers.get("X-StreamKeeper-Media-Source") == "telegram-cache-fill"
+        assert response.headers.get("X-StreamKeeper-Media-Source") == "origin-fetch"
         cache_path = store._get_cache_path(key)
         assert os.path.exists(cache_path)
         with open(cache_path, "rb") as fh:
@@ -1109,7 +1109,7 @@ async def test_cold_ts_with_null_cache_serves_local_bot_api_without_sync_copy(tm
         resp = await serve_media_telegram(storage, key, "999", "sig", dl=0, p=1)
         assert isinstance(resp, FileResponse)
         assert os.path.normpath(resp.path) == os.path.normpath(str(local_ts))
-        assert resp.headers.get("X-StreamKeeper-Media-Source") == "local-bot-api"
+        assert resp.headers.get("X-StreamKeeper-Media-Source") == "origin-volume"
         assert [os.path.normpath(x) for x in scheduled_copies] == [
             os.path.normpath(f"{key}:{local_ts}")
         ]

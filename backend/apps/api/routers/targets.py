@@ -66,7 +66,7 @@ _stop_lock = stop_lock
 
 
 def _ensure_free_byos_configured(user: User, entitlements, settings, lang: str) -> None:
-    """Optionally require Free-plan users to link a personal Telegram storage channel."""
+    """Optionally require Free-plan users to link a personal cloud storage channel."""
     if (
         settings.require_byos_storage_for_free
         and entitlements.plan_tier == "free"
@@ -75,9 +75,9 @@ def _ensure_free_byos_configured(user: User, entitlements, settings, lang: str) 
         raise HTTPException(
             status_code=400,
             detail=(
-                "Gói Free yêu cầu liên kết kênh Telegram lưu trữ cá nhân trước khi thêm target."
+                "Gói Free yêu cầu liên kết kênh lưu trữ đám mây cá nhân trước khi thêm target."
                 if lang == "vi"
-                else "Free plan requires linking a personal Telegram storage channel before adding targets."
+                else "Free plan requires linking a personal cloud storage channel before adding targets."
             ),
         )
 
@@ -135,18 +135,49 @@ async def create_targets_bulk(
     new_links_needed = sum(
         1 for u in usernames if u not in existing_by_name or existing_by_name[u].id not in existing_links_set
     )
-    if new_links_needed > 0:
+    reactivations_needed = sum(
+        1
+        for u in usernames
+        if u in existing_by_name
+        and existing_by_name[u].id in existing_links_by_tid
+        and existing_links_by_tid[existing_by_name[u].id].status != "active"
+    )
+    if new_links_needed > 0 or reactivations_needed > 0:
         _ensure_free_byos_configured(user, entitlements, settings, lang)
-    if quota_limit > 0 and new_links_needed > 0:
-        current_count = (
-            await session.execute(
-                select(func.count()).select_from(UserTarget).where(UserTarget.user_id == user.id)
+    if quota_limit > 0 and (new_links_needed > 0 or reactivations_needed > 0):
+        if new_links_needed > 0:
+            current_count = int(
+                (
+                    await session.execute(
+                        select(func.count())
+                        .select_from(UserTarget)
+                        .where(UserTarget.user_id == user.id)
+                    )
+                ).scalar_one()
+                or 0
             )
-        ).scalar_one()
-        if current_count + new_links_needed > quota_limit:
+            if current_count + new_links_needed > quota_limit:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Target quota exceeded ({entitlements.plan_tier} plan: max {quota_limit} targets per user)",
+                )
+        active_count = int(
+            (
+                await session.execute(
+                    select(func.count())
+                    .select_from(UserTarget)
+                    .where(UserTarget.user_id == user.id, UserTarget.status == "active")
+                )
+            ).scalar_one()
+            or 0
+        )
+        if active_count + new_links_needed + reactivations_needed > quota_limit:
             raise HTTPException(
                 status_code=400,
-                detail=f"Target quota exceeded ({entitlements.plan_tier} plan: max {quota_limit} targets per user)",
+                detail=(
+                    f"Target quota exceeded ({entitlements.plan_tier} plan: "
+                    f"max {quota_limit} active targets per user)"
+                ),
             )
 
     quality_val = body.quality_pref.value if body.quality_pref else "source"
@@ -272,6 +303,32 @@ async def create_target(
         )
         session.add(link)
     else:
+        if link.status != "active":
+            settings = get_settings()
+            entitlements = resolve_user_entitlements(user, settings)
+            _ensure_free_byos_configured(user, entitlements, settings, lang)
+            if entitlements.max_targets > 0:
+                active_count = int(
+                    (
+                        await session.execute(
+                            select(func.count())
+                            .select_from(UserTarget)
+                            .where(
+                                UserTarget.user_id == user.id,
+                                UserTarget.status == "active",
+                            )
+                        )
+                    ).scalar_one()
+                    or 0
+                )
+                if active_count >= entitlements.max_targets:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            f"Target quota exceeded ({entitlements.plan_tier} plan: "
+                            f"max {entitlements.max_targets} active targets per user)"
+                        ),
+                    )
         link.status = "active"
         if body.quality_pref is not None:
             link.quality_pref = body.quality_pref.value
@@ -373,6 +430,32 @@ async def update_target(
         await session.flush()
 
     if body.enabled is not None:
+        if body.enabled and user_target.status != "active":
+            settings = get_settings()
+            entitlements = resolve_user_entitlements(user, settings)
+            _ensure_free_byos_configured(user, entitlements, settings, lang)
+            if entitlements.max_targets > 0:
+                user_active_count = int(
+                    (
+                        await session.execute(
+                            select(func.count())
+                            .select_from(UserTarget)
+                            .where(
+                                UserTarget.user_id == user.id,
+                                UserTarget.status == "active",
+                            )
+                        )
+                    ).scalar_one()
+                    or 0
+                )
+                if user_active_count >= entitlements.max_targets:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            f"Target quota exceeded ({entitlements.plan_tier} plan: "
+                            f"max {entitlements.max_targets} active targets per user)"
+                        ),
+                    )
         user_target.status = "active" if body.enabled else "paused"
         await session.flush()
         if not body.enabled:

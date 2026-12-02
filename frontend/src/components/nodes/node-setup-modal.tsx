@@ -142,8 +142,8 @@ export function NodeSetupModal({
             <TabsContent value="docker" className="mt-0 space-y-3">
               <p className="text-xs text-muted-foreground">
                 {lang === "vi"
-                  ? "Chạy container Docker chính thức trên bất kỳ máy chủ VPS (Codespaces, DigitalOcean, Oracle, PC ở nhà). Tự động ghi hình và đẩy thẳng về Telegram Storage."
-                  : "Run this lightweight Docker container on any remote host. Recorded streams are sliced and uploaded directly to Telegram."}
+                  ? "Chạy container Docker chính thức trên bất kỳ máy chủ VPS (Codespaces, DigitalOcean, Oracle, PC ở nhà). Tự động ghi hình và đồng bộ thẳng về Cloud Archive."
+                  : "Run this lightweight Docker container on any remote host. Recorded streams are sliced and synced directly to Cloud Archive."}
               </p>
 
               <div className="space-y-2 rounded-xl border border-warn/30 bg-warn/5 p-3">

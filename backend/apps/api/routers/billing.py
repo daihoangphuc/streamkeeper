@@ -7,8 +7,10 @@ renewal handling, and subscription revocation in the core.
 """
 from __future__ import annotations
 
+import asyncio
 import secrets
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from typing import Literal
 from urllib.parse import urlsplit
@@ -24,9 +26,11 @@ from apps.api.auth import (
     get_current_user,
     invalidate_api_key_cache,
     is_admin_user,
+    is_configured_super_admin,
     require_role,
 )
 from apps.api.schemas import UtcDatetime
+from apps.api.target_service import enforce_user_target_cap
 from packages.billing import (
     PaymentGatewayError,
     PolarProvider,
@@ -51,10 +55,11 @@ from packages.core.plans import (
     STUDIO_MAX_TARGETS,
     resolve_plan_price,
     resolve_plan_price_usd_cents,
+    resolve_user_entitlements,
 )
 from packages.core.settings import Settings, get_settings
 from packages.core.timeutil import as_utc, utc_now
-from packages.db.models import PaymentOrder, User
+from packages.db.models import AuditLog, PaymentOrder, User
 from packages.db.session import get_session
 
 router = APIRouter(prefix="/api/v1/billing", tags=["billing"])
@@ -63,6 +68,27 @@ log = get_logger("api.billing")
 _MAX_WEBHOOK_BODY_BYTES = 65_536
 _MAX_PENDING_ORDERS_PER_USER = 5
 _POLAR_ORDER_MIN_TTL_SECONDS = 1800
+
+_refund_locks: dict[str, asyncio.Lock] = {}
+_refund_waiters: dict[str, int] = {}
+
+
+@asynccontextmanager
+async def _order_refund_lock(key: str):
+    """Serialize concurrent admin refund requests for the same order to prevent double-refunds."""
+    lock = _refund_locks.setdefault(key, asyncio.Lock())
+    _refund_waiters[key] = _refund_waiters.get(key, 0) + 1
+    try:
+        async with lock:
+            yield
+    finally:
+        remaining = _refund_waiters.get(key, 1) - 1
+        if remaining <= 0:
+            _refund_waiters.pop(key, None)
+            if not lock.locked():
+                _refund_locks.pop(key, None)
+        else:
+            _refund_waiters[key] = remaining
 
 
 async def _read_bounded_body(
@@ -128,8 +154,11 @@ class PaymentOrderOut(BaseModel):
     status: str
     provider: str
     provider_tx_id: str | None = None
+    polar_subscription_id: str | None = None
     note: str | None = None
     paid_at: UtcDatetime | None = None
+    refunded_at: UtcDatetime | None = None
+    refund_reason: str | None = None
     expires_at: UtcDatetime
     created_at: UtcDatetime
     transfer_memo: str
@@ -153,6 +182,87 @@ class WebhookResultOut(BaseModel):
 
 class BillingPortalOut(BaseModel):
     portal_url: str
+
+
+RefundReasonLiteral = Literal[
+    "fraudulent",
+    "customer_request",
+    "duplicate",
+    "service_disruption",
+    "satisfaction_guarantee",
+    "other",
+]
+
+
+class AdminRefundIn(BaseModel):
+    issue_gateway_refund: bool = True
+    cancel_subscription: bool = True
+    suspend_user: bool = False
+    reason: RefundReasonLiteral = "fraudulent"
+    comment: str | None = Field(default=None, max_length=255)
+
+
+class AdminRevokeActionOut(BaseModel):
+    ok: bool = True
+    user_id: str
+    order_code: str | None = None
+    refunded: bool = False
+    refund_id: str | None = None
+    subscription_cancelled: bool = False
+    user_suspended: bool = False
+    paused_targets_count: int = 0
+    message: str
+
+
+class AdminBillingUsersSummaryOut(BaseModel):
+    total_users: int = 0
+    admin_users: int = 0
+    free_users: int = 0
+    pro_users: int = 0
+    studio_users: int = 0
+    suspended_users: int = 0
+    flagged_users: int = 0
+
+
+class AdminBillingOrderOut(BaseModel):
+    id: str
+    order_code: str
+    user_id: str
+    user_email: str
+    user_name: str | None = None
+    user_plan_tier: str = PLAN_FREE
+    user_is_suspended: bool = False
+    plan_tier: str
+    billing_cycle: str
+    amount_cents: int = 0
+    amount_vnd: int = 0
+    currency: str = "USD"
+    duration_days: int = 30
+    status: str
+    provider: str
+    provider_tx_id: str | None = None
+    polar_subscription_id: str | None = None
+    note: str | None = None
+    paid_at: UtcDatetime | None = None
+    refunded_at: UtcDatetime | None = None
+    refund_reason: str | None = None
+    created_at: UtcDatetime
+    risk_flags: list[str] = Field(default_factory=list)
+
+
+class AdminBillingSummaryOut(BaseModel):
+    currency: str = "USD"
+    net_revenue_usd_cents: int = 0
+    gross_revenue_usd_cents: int = 0
+    refunded_usd_cents: int = 0
+    revenue_30d_usd_cents: int = 0
+    mrr_estimate_usd_cents: int = 0
+    paid_orders_count: int = 0
+    pending_orders_count: int = 0
+    refunded_orders_count: int = 0
+    cancelled_orders_count: int = 0
+    users: AdminBillingUsersSummaryOut
+    recent_orders: list[AdminBillingOrderOut] = Field(default_factory=list)
 
 
 def _mask_account(account: str) -> str | None:
@@ -275,8 +385,11 @@ def _serialize_order(order: PaymentOrder, settings: Settings) -> PaymentOrderOut
         status=status_info.status,
         provider=order.provider,
         provider_tx_id=order.provider_tx_id,
+        polar_subscription_id=getattr(order, "polar_subscription_id", None),
         note=order.note,
         paid_at=order.paid_at,
+        refunded_at=getattr(order, "refunded_at", None),
+        refund_reason=getattr(order, "refund_reason", None),
         expires_at=order.expires_at,
         created_at=order.created_at,
         transfer_memo=link.transfer_memo,
@@ -294,10 +407,12 @@ async def _fulfill_order(
     *,
     provider: str | None = None,
     provider_tx_id: str | None = None,
+    polar_subscription_id: str | None = None,
     note: str | None = None,
     allow_expired: bool = False,
     period_end: datetime | None = None,
     exact_period_end: bool = False,
+    net_amount_cents: int | None = None,
 ) -> Literal["paid", "already_paid", "duplicate_tx", "expired"]:
     """Atomically & idempotently mark an order paid and upgrade/extend the user's plan.
 
@@ -343,6 +458,10 @@ async def _fulfill_order(
         update_values["provider"] = provider.strip().lower()[:32]
     if clean_tx_id:
         update_values["provider_tx_id"] = clean_tx_id
+    if polar_subscription_id and polar_subscription_id.strip():
+        update_values["polar_subscription_id"] = polar_subscription_id.strip()[:128]
+    if net_amount_cents is not None and net_amount_cents > 0 and (order.currency or "").upper() == "USD":
+        update_values["amount_vnd"] = int(net_amount_cents)
     if note:
         update_values["note"] = note.strip()[:255]
 
@@ -384,7 +503,36 @@ async def _fulfill_order(
         else:
             next_exp = computed_exp
 
-        if not is_admin_user(user):
+        is_suspended = bool(getattr(user, "is_suspended", False)) and not is_configured_super_admin(
+            user
+        )
+        if is_suspended:
+            user.plan_tier = PLAN_FREE
+            user.plan_expires_at = None
+            await enforce_user_target_cap(db, user)
+            db.add(
+                AuditLog(
+                    user_id=user.id,
+                    action="billing.suspended_user_payment_received",
+                    resource_type="payment_order",
+                    resource_id=order.order_code,
+                    payload_json={
+                        "user_id": str(user.id),
+                        "email": user.email,
+                        "order_code": order.order_code,
+                        "provider": provider or order.provider,
+                        "provider_tx_id": clean_tx_id,
+                        "plan_tier": order.plan_tier,
+                    },
+                )
+            )
+            log.warning(
+                "billing.suspended_user_payment_received",
+                order_code=order.order_code,
+                user_id=str(user.id),
+                email=user.email,
+            )
+        elif not is_admin_user(user):
             user.plan_tier = order.plan_tier
             user.plan_expires_at = next_exp
 
@@ -489,6 +637,11 @@ async def create_billing_order(
 ) -> PaymentOrderOut:
     """Create a pending upgrade order and (for Polar) open a real hosted checkout session."""
     ensure_writer(user)
+    if is_admin_user(user):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Admin accounts already hold permanent Unlimited access and do not require paid subscriptions.",
+        )
     settings = get_settings()
     adapter = get_payment_provider(body.provider)
 
@@ -645,6 +798,11 @@ async def create_billing_portal_session(
     or cancel renewal without hitting duplicate-subscription checkout errors.
     """
     ensure_writer(user)
+    if is_admin_user(user):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Admin accounts already hold permanent Unlimited access and do not use the customer billing portal.",
+        )
     settings = get_settings()
     adapter = get_payment_provider("polar")
     if not isinstance(adapter, PolarProvider):
@@ -709,6 +867,11 @@ async def confirm_billing_order(
     ).scalar_one_or_none()
     if order is None:
         raise HTTPException(status_code=404, detail="Order not found")
+    if order.status in ("refunded", "cancelled"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Cannot confirm order in '{order.status}' state.",
+        )
 
     note = body.note if body and body.note else f"Confirmed by {admin.email}"
     tx_id = body.provider_tx_id if body else None
@@ -724,7 +887,483 @@ async def confirm_billing_order(
             status_code=status.HTTP_409_CONFLICT,
             detail="Transaction ID already used by another order",
         )
+    if outcome == "paid":
+        db.add(
+            AuditLog(
+                user_id=admin.id,
+                action="billing.admin_manual_confirm",
+                resource_type="payment_order",
+                resource_id=order.order_code,
+                payload_json={
+                    "target_user_id": str(order.user_id),
+                    "order_code": order.order_code,
+                    "provider_tx_id": order.provider_tx_id,
+                    "note": note,
+                },
+            )
+        )
+        await db.commit()
     return _serialize_order(order, settings)
+
+
+def _monthly_equivalent_cents(plan_tier: str, billing_cycle: str) -> int:
+    tier = (plan_tier or "").strip().lower()
+    cycle = (billing_cycle or "monthly").strip().lower()
+    prices = PLAN_PRICES_USD_CENTS.get(tier)
+    if not prices:
+        return 0
+    total = int(prices.get(cycle, prices.get("monthly", 0)))
+    if cycle == "quarterly":
+        return int(round(total / 3))
+    if cycle == "yearly":
+        return int(round(total / 12))
+    return total
+
+
+def _compute_risk_flags(
+    *,
+    is_suspended: bool,
+    refunded_count: int,
+    abandoned_24h_count: int,
+) -> list[str]:
+    flags: list[str] = []
+    if is_suspended:
+        flags.append("suspended")
+    if refunded_count >= 2:
+        flags.append("multiple_refunds")
+    if abandoned_24h_count >= 4:
+        flags.append("checkout_spam")
+    return flags
+
+
+@router.get("/admin/summary", response_model=AdminBillingSummaryOut)
+async def get_admin_billing_summary(
+    _admin: User = Depends(require_role(["admin", "owner"])),
+    db: AsyncSession = Depends(get_session),
+) -> AdminBillingSummaryOut:
+    """Admin-only revenue, MRR, user-tier distribution, risk signals, and recent orders."""
+    now = utc_now()
+    cutoff_30d = now - timedelta(days=30)
+    cutoff_24h = now - timedelta(hours=24)
+
+    all_orders = (
+        await db.execute(select(PaymentOrder).order_by(desc(PaymentOrder.created_at)))
+    ).scalars().all()
+    all_users = (await db.execute(select(User))).scalars().all()
+    users_by_id = {u.id: u for u in all_users}
+
+    net_revenue_usd_cents = 0
+    refunded_usd_cents = 0
+    revenue_30d_usd_cents = 0
+    paid_orders_count = 0
+    pending_orders_count = 0
+    refunded_orders_count = 0
+    cancelled_orders_count = 0
+
+    latest_paid_cycle_by_user: dict[uuid.UUID, str] = {}
+    refunded_count_by_user: dict[uuid.UUID, int] = {}
+    abandoned_24h_by_user: dict[uuid.UUID, int] = {}
+
+    for o in all_orders:
+        is_usd = (o.currency or "").upper() == "USD"
+        amt = int(o.amount_vnd or 0)
+        eff_status = o.status
+        if eff_status == "pending":
+            exp = as_utc(o.expires_at)
+            if exp is not None and exp <= now:
+                eff_status = "expired"
+
+        if eff_status == "paid":
+            paid_orders_count += 1
+            if o.user_id not in latest_paid_cycle_by_user:
+                latest_paid_cycle_by_user[o.user_id] = o.billing_cycle or "monthly"
+            if is_usd:
+                net_revenue_usd_cents += amt
+                paid_ts = as_utc(o.paid_at) or as_utc(o.created_at)
+                if paid_ts is not None and paid_ts >= cutoff_30d:
+                    revenue_30d_usd_cents += amt
+        elif eff_status == "pending":
+            pending_orders_count += 1
+        elif eff_status == "refunded":
+            refunded_orders_count += 1
+            refunded_count_by_user[o.user_id] = refunded_count_by_user.get(o.user_id, 0) + 1
+            if is_usd:
+                refunded_usd_cents += amt
+        elif eff_status in ("cancelled", "expired"):
+            if eff_status == "cancelled":
+                cancelled_orders_count += 1
+            created_ts = as_utc(o.created_at)
+            if created_ts is not None and created_ts >= cutoff_24h:
+                abandoned_24h_by_user[o.user_id] = abandoned_24h_by_user.get(o.user_id, 0) + 1
+
+    gross_revenue_usd_cents = net_revenue_usd_cents + refunded_usd_cents
+
+    settings = get_settings()
+    admin_users = 0
+    free_users = 0
+    pro_users = 0
+    studio_users = 0
+    suspended_users = 0
+    flagged_users = 0
+    mrr_estimate_usd_cents = 0
+
+    for u in all_users:
+        ent = resolve_user_entitlements(u, settings)
+        is_susp = bool(getattr(u, "is_suspended", False)) and not is_configured_super_admin(u)
+        if is_susp:
+            suspended_users += 1
+        flags = _compute_risk_flags(
+            is_suspended=is_susp,
+            refunded_count=refunded_count_by_user.get(u.id, 0),
+            abandoned_24h_count=abandoned_24h_by_user.get(u.id, 0),
+        )
+        if flags:
+            flagged_users += 1
+
+        if is_admin_user(u):
+            admin_users += 1
+        elif ent.plan_tier == PLAN_PRO:
+            pro_users += 1
+            if not is_susp:
+                cycle = latest_paid_cycle_by_user.get(u.id, "monthly")
+                mrr_estimate_usd_cents += _monthly_equivalent_cents(PLAN_PRO, cycle)
+        elif ent.plan_tier == PLAN_STUDIO:
+            studio_users += 1
+            if not is_susp:
+                cycle = latest_paid_cycle_by_user.get(u.id, "monthly")
+                mrr_estimate_usd_cents += _monthly_equivalent_cents(PLAN_STUDIO, cycle)
+        else:
+            free_users += 1
+
+    recent_out: list[AdminBillingOrderOut] = []
+    for o in all_orders[:20]:
+        owner = users_by_id.get(o.user_id)
+        is_usd = (o.currency or "").upper() == "USD"
+        owner_susp = bool(getattr(owner, "is_suspended", False)) if owner else False
+        eff_status = o.status
+        if eff_status == "pending":
+            exp = as_utc(o.expires_at)
+            if exp is not None and exp <= now:
+                eff_status = "expired"
+        recent_out.append(
+            AdminBillingOrderOut(
+                id=str(o.id),
+                order_code=o.order_code,
+                user_id=str(o.user_id),
+                user_email=owner.email if owner else "unknown",
+                user_name=owner.name if owner else None,
+                user_plan_tier=(
+                    resolve_user_entitlements(owner, settings).plan_tier if owner else PLAN_FREE
+                ),
+                user_is_suspended=owner_susp,
+                plan_tier=o.plan_tier,
+                billing_cycle=o.billing_cycle,
+                amount_cents=int(o.amount_vnd) if is_usd else 0,
+                amount_vnd=int(o.amount_vnd),
+                currency=o.currency,
+                duration_days=int(o.duration_days),
+                status=eff_status,
+                provider=o.provider,
+                provider_tx_id=o.provider_tx_id,
+                polar_subscription_id=getattr(o, "polar_subscription_id", None),
+                note=o.note,
+                paid_at=o.paid_at,
+                refunded_at=getattr(o, "refunded_at", None),
+                refund_reason=getattr(o, "refund_reason", None),
+                created_at=o.created_at,
+                risk_flags=_compute_risk_flags(
+                    is_suspended=owner_susp,
+                    refunded_count=refunded_count_by_user.get(o.user_id, 0),
+                    abandoned_24h_count=abandoned_24h_by_user.get(o.user_id, 0),
+                ),
+            )
+        )
+
+    return AdminBillingSummaryOut(
+        currency="USD",
+        net_revenue_usd_cents=net_revenue_usd_cents,
+        gross_revenue_usd_cents=gross_revenue_usd_cents,
+        refunded_usd_cents=refunded_usd_cents,
+        revenue_30d_usd_cents=revenue_30d_usd_cents,
+        mrr_estimate_usd_cents=mrr_estimate_usd_cents,
+        paid_orders_count=paid_orders_count,
+        pending_orders_count=pending_orders_count,
+        refunded_orders_count=refunded_orders_count,
+        cancelled_orders_count=cancelled_orders_count,
+        users=AdminBillingUsersSummaryOut(
+            total_users=len(all_users),
+            admin_users=admin_users,
+            free_users=free_users,
+            pro_users=pro_users,
+            studio_users=studio_users,
+            suspended_users=suspended_users,
+            flagged_users=flagged_users,
+        ),
+        recent_orders=recent_out,
+    )
+
+
+async def _execute_admin_revoke_and_refund(
+    db: AsyncSession,
+    *,
+    admin: User,
+    target_user: User,
+    order: PaymentOrder | None,
+    body: AdminRefundIn,
+    client_ip: str | None = None,
+) -> AdminRevokeActionOut:
+    if (
+        is_admin_user(target_user)
+        or is_configured_super_admin(target_user)
+        or target_user.id == admin.id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Không thể thu hồi gói hoặc khóa tài khoản quản trị viên này.",
+        )
+
+    lock_key = order.order_code if order is not None else f"user:{target_user.id}"
+    async with _order_refund_lock(lock_key):
+        if order is not None:
+            await db.refresh(order)
+            if body.issue_gateway_refund and order.status != "paid":
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Only paid orders can be refunded (current status: {order.status}).",
+                )
+
+        settings = get_settings()
+        adapter = get_payment_provider("polar")
+        polar_token = (settings.polar_access_token or "").strip()
+        refunded = False
+        refund_id: str | None = None
+        subscription_cancelled = False
+        revoke_warning: str | None = None
+
+        wants_polar_refund = bool(
+            body.issue_gateway_refund
+            and order is not None
+            and order.provider == "polar"
+            and order.status == "paid"
+        )
+        if wants_polar_refund:
+            if not isinstance(adapter, PolarProvider) or not polar_token:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Polar.sh API is not configured (missing POLAR_ACCESS_TOKEN).",
+                )
+            if not order.provider_tx_id:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Order is missing Polar transaction ID and cannot be refunded via gateway.",
+                )
+            refundable_cents = int(order.amount_vnd or 0)
+            if refundable_cents <= 0:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Order has no positive refundable amount.",
+                )
+            try:
+                refund_id = await adapter.refund_order(
+                    order.provider_tx_id,
+                    settings,
+                    reason=body.reason,
+                    amount_cents=refundable_cents,
+                    comment=body.comment,
+                    revoke_benefits=True,
+                )
+                refunded = True
+            except PaymentGatewayError as exc:
+                raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+        if isinstance(adapter, PolarProvider) and polar_token and body.cancel_subscription:
+            sub_ids: list[str] = []
+            if order is not None and getattr(order, "polar_subscription_id", None):
+                sub_ids.append(str(order.polar_subscription_id))
+            else:
+                try:
+                    sub_ids.extend(
+                        await adapter.find_active_subscription_ids(str(target_user.id), settings)
+                    )
+                except PaymentGatewayError as exc:
+                    if refunded:
+                        revoke_warning = exc.detail
+                    log.warning(
+                        "billing.admin_revoke_sub_lookup_failed",
+                        user_id=str(target_user.id),
+                        error=exc.detail,
+                    )
+            for sid in dict.fromkeys(sub_ids):
+                try:
+                    if await adapter.revoke_subscription(sid, settings):
+                        subscription_cancelled = True
+                except PaymentGatewayError as exc:
+                    if refunded:
+                        # Refund already succeeded on Polar — NEVER rollback DB refund state.
+                        revoke_warning = exc.detail
+                        log.error(
+                            "billing.admin_revoke_sub_failed_after_refund",
+                            user_id=str(target_user.id),
+                            subscription_id=sid,
+                            refund_id=refund_id,
+                            error=exc.detail,
+                        )
+                    else:
+                        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+        now = utc_now()
+        if order is not None and order.status == "paid":
+            if refunded or (body.issue_gateway_refund and order.provider != "polar"):
+                order.status = "refunded"
+                order.refunded_at = now
+                order.refund_reason = body.reason
+                refunded = True
+            note_parts = [f"Admin {admin.email} ({body.reason})"]
+            if body.comment and body.comment.strip():
+                note_parts.append(body.comment.strip())
+            order.note = " — ".join(note_parts)[:255]
+
+        target_user.plan_tier = PLAN_FREE
+        target_user.plan_expires_at = None
+        if body.suspend_user:
+            target_user.is_suspended = True
+            target_user.suspended_reason = (
+                body.comment.strip()[:255]
+                if body.comment and body.comment.strip()
+                else f"Policy violation ({body.reason})"
+            )
+
+        paused_targets_count = await enforce_user_target_cap(db, target_user)
+
+        db.add(
+            AuditLog(
+                user_id=admin.id,
+                action="billing.admin_refund_and_revoke",
+                resource_type="payment_order" if order is not None else "user",
+                resource_id=order.order_code if order is not None else str(target_user.id),
+                payload_json={
+                    "target_user_id": str(target_user.id),
+                    "target_email": target_user.email,
+                    "order_code": order.order_code if order is not None else None,
+                    "issue_gateway_refund": body.issue_gateway_refund,
+                    "refunded": refunded,
+                    "refund_id": refund_id,
+                    "cancel_subscription": body.cancel_subscription,
+                    "subscription_cancelled": subscription_cancelled,
+                    "revoke_warning": revoke_warning,
+                    "suspend_user": body.suspend_user,
+                    "reason": body.reason,
+                    "comment": body.comment,
+                    "paused_targets_count": paused_targets_count,
+                },
+                ip_address=client_ip,
+            )
+        )
+        await db.commit()
+        invalidate_api_key_cache(target_user.id)
+
+        log.info(
+            "billing.admin_revoke_completed",
+            admin_email=admin.email,
+            target_user_id=str(target_user.id),
+            order_code=order.order_code if order is not None else None,
+            refunded=refunded,
+            subscription_cancelled=subscription_cancelled,
+            suspended=bool(target_user.is_suspended),
+            paused_targets=paused_targets_count,
+            revoke_warning=revoke_warning,
+        )
+        action_label = "Đã hoàn tiền & thu hồi gói" if refunded else "Đã thu hồi gói"
+        if body.suspend_user:
+            action_label += " + tạm khóa tài khoản"
+        msg = (
+            f"{action_label} cho {target_user.email} "
+            f"(đã tạm dừng {paused_targets_count} kênh vượt hạn mức)."
+        )
+        if revoke_warning:
+            msg += f" Lưu ý hủy gia hạn Polar: {revoke_warning}"
+        return AdminRevokeActionOut(
+            ok=True,
+            user_id=str(target_user.id),
+            order_code=order.order_code if order is not None else None,
+            refunded=refunded,
+            refund_id=refund_id,
+            subscription_cancelled=subscription_cancelled,
+            user_suspended=bool(target_user.is_suspended),
+            paused_targets_count=paused_targets_count,
+            message=msg,
+        )
+
+
+@router.post("/orders/{order_code}/refund", response_model=AdminRevokeActionOut)
+async def refund_billing_order(
+    order_code: str,
+    body: AdminRefundIn,
+    request: Request = None,  # type: ignore[assignment]
+    admin: User = Depends(require_role(["admin", "owner"])),
+    db: AsyncSession = Depends(get_session),
+) -> AdminRevokeActionOut:
+    """Admin-only: refund a paid order via Polar, cancel subscription, downgrade, and enforce cap."""
+    code = order_code.strip().upper()
+    order = (
+        await db.execute(select(PaymentOrder).where(PaymentOrder.order_code == code))
+    ).scalar_one_or_none()
+    if order is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if order.status != "paid":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Only paid orders can be refunded (current status: {order.status}).",
+        )
+    target_user = await db.get(User, order.user_id)
+    if target_user is None:
+        raise HTTPException(status_code=404, detail="Order owner not found")
+    client_ip = request.client.host if request is not None and request.client else None
+    return await _execute_admin_revoke_and_refund(
+        db,
+        admin=admin,
+        target_user=target_user,
+        order=order,
+        body=body,
+        client_ip=client_ip,
+    )
+
+
+@router.post("/users/{user_id}/revoke", response_model=AdminRevokeActionOut)
+async def revoke_user_subscription(
+    user_id: str,
+    body: AdminRefundIn,
+    request: Request = None,  # type: ignore[assignment]
+    admin: User = Depends(require_role(["admin", "owner"])),
+    db: AsyncSession = Depends(get_session),
+) -> AdminRevokeActionOut:
+    """Admin-only: revoke a user's active plan, optionally refund latest paid order, and suspend."""
+    try:
+        uid = uuid.UUID(user_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="User not found")
+    target_user = await db.get(User, uid)
+    if target_user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    latest_paid = (
+        await db.execute(
+            select(PaymentOrder)
+            .where(PaymentOrder.user_id == uid, PaymentOrder.status == "paid")
+            .order_by(desc(PaymentOrder.paid_at), desc(PaymentOrder.created_at))
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+    client_ip = request.client.host if request is not None and request.client else None
+    return await _execute_admin_revoke_and_refund(
+        db,
+        admin=admin,
+        target_user=target_user,
+        order=latest_paid,
+        body=body,
+        client_ip=client_ip,
+    )
 
 
 async def _handle_polar_webhook(
@@ -775,18 +1414,70 @@ async def _handle_polar_webhook(
                     order_code=order.order_code,
                 )
 
+            if (verification.currency or "USD").upper() != "USD":
+                log.warning(
+                    "billing.polar_currency_mismatch",
+                    order_code=order.order_code,
+                    currency=verification.currency,
+                )
+                return WebhookResultOut(
+                    ok=True,
+                    status="currency_mismatch",
+                    order_code=order.order_code,
+                )
+
+            if (
+                (order.currency or "").upper() == "USD"
+                and verification.paid_amount is not None
+                and verification.discount_amount == 0
+                and verification.paid_amount < int(order.amount_vnd)
+            ):
+                log.warning(
+                    "billing.polar_underpaid",
+                    order_code=order.order_code,
+                    expected_cents=int(order.amount_vnd),
+                    received_cents=verification.paid_amount,
+                )
+                return WebhookResultOut(
+                    ok=True,
+                    status="underpaid",
+                    order_code=order.order_code,
+                )
+
             outcome = await _fulfill_order(
                 db,
                 order,
                 provider="polar",
                 provider_tx_id=tx_id,
+                polar_subscription_id=verification.subscription_id,
                 note="Verified via Polar.sh webhook",
                 allow_expired=True,
                 period_end=period_end,
+                net_amount_cents=(
+                    verification.paid_amount
+                    if (
+                        verification.discount_amount > 0
+                        and verification.paid_amount is not None
+                        and verification.paid_amount > 0
+                    )
+                    else None
+                ),
             )
             return WebhookResultOut(ok=True, status=outcome, order_code=order.order_code)
 
         # 2. Recurring subscription renewal (`subscription_cycle`) or direct Polar purchase
+        if (verification.currency or "USD").upper() != "USD":
+            log.warning(
+                "billing.polar_currency_mismatch",
+                order_code=verification.order_code,
+                currency=verification.currency,
+            )
+            return WebhookResultOut(
+                ok=True,
+                status="currency_mismatch",
+                order_code=verification.order_code,
+            )
+
         target_user = await _resolve_user_from_webhook(db, verification)
         if target_user is None:
             log.warning(
@@ -842,6 +1533,7 @@ async def _handle_polar_webhook(
             renewal_order,
             provider="polar",
             provider_tx_id=tx_id,
+            polar_subscription_id=verification.subscription_id,
             note=f"Polar.sh {verification.billing_reason or 'order.paid'}",
             allow_expired=True,
             period_end=period_end,
@@ -867,10 +1559,29 @@ async def _handle_polar_webhook(
         if is_admin_user(target_user):
             return WebhookResultOut(ok=True, status="ignored", order_code=verification.order_code)
 
+        if bool(getattr(target_user, "is_suspended", False)) and not is_configured_super_admin(
+            target_user
+        ):
+            target_user.plan_tier = PLAN_FREE
+            target_user.plan_expires_at = None
+            await enforce_user_target_cap(db, target_user)
+            await db.commit()
+            invalidate_api_key_cache(target_user.id)
+            log.warning(
+                "billing.polar_suspended_user_subscription_ignored",
+                event_type=event_type,
+                user_id=str(target_user.id),
+                email=target_user.email,
+            )
+            return WebhookResultOut(
+                ok=True, status="suspended_ignored", order_code=verification.order_code
+            )
+
         sub_status = (verification.subscription_status or "").lower()
         if sub_status == "revoked":
             target_user.plan_tier = PLAN_FREE
             target_user.plan_expires_at = None
+            paused_count = await enforce_user_target_cap(db, target_user)
             await db.commit()
             invalidate_api_key_cache(target_user.id)
             log.info(
@@ -878,6 +1589,7 @@ async def _handle_polar_webhook(
                 event_type=event_type,
                 user_id=str(target_user.id),
                 email=target_user.email,
+                paused_targets=paused_count,
             )
             return WebhookResultOut(ok=True, status="revoked", order_code=verification.order_code)
 
@@ -904,6 +1616,7 @@ async def _handle_polar_webhook(
                 days = BILLING_CYCLE_DAYS.get(billing_cycle or "monthly", 30)
                 target_user.plan_expires_at = utc_now() + timedelta(days=days)
 
+            paused_count = await enforce_user_target_cap(db, target_user)
             await db.commit()
             invalidate_api_key_cache(target_user.id)
             log.info(
@@ -913,6 +1626,7 @@ async def _handle_polar_webhook(
                 plan_tier=plan_tier,
                 product_id=verification.product_id,
                 subscription_status=sub_status,
+                paused_targets=paused_count,
             )
             return WebhookResultOut(ok=True, status="synced", order_code=verification.order_code)
 
@@ -929,8 +1643,11 @@ async def _handle_polar_webhook(
                 )
             ).scalar_one_or_none()
             if refunded_order is not None:
-                refunded_order.status = "refunded"
-                refunded_order.note = "Refunded via Polar.sh"
+                if refunded_order.status != "refunded":
+                    refunded_order.status = "refunded"
+                    refunded_order.refunded_at = refunded_order.refunded_at or utc_now()
+                    if not (refunded_order.note or "").startswith("Admin "):
+                        refunded_order.note = "Refunded via Polar.sh"
                 matched_user_id = refunded_order.user_id
 
         target_user = await _resolve_user_from_webhook(db, verification)
@@ -940,6 +1657,7 @@ async def _handle_polar_webhook(
         if target_user is not None and not is_admin_user(target_user):
             target_user.plan_tier = PLAN_FREE
             target_user.plan_expires_at = None
+            paused_count = await enforce_user_target_cap(db, target_user)
             await db.commit()
             invalidate_api_key_cache(target_user.id)
             log.info(
@@ -947,6 +1665,7 @@ async def _handle_polar_webhook(
                 event_type=event_type,
                 user_id=str(target_user.id),
                 email=target_user.email,
+                paused_targets=paused_count,
             )
         else:
             await db.commit()

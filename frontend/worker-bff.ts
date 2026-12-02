@@ -46,6 +46,58 @@ const PKCE_COOKIE_TTL_SEC = 300;
 const BFF_COOKIE_NAME_RE = /^(?:__Host-)?sk_(?:session|pkce)(?:\.\d+)?$/;
 
 const derivedKeyCache = new Map<string, Promise<CryptoKey>>();
+const EDGE_AUTH_RATE_WINDOW_MS = 60_000;
+const EDGE_AUTH_RATE_MAX_KEYS = 2048;
+const edgeAuthRateStore = new Map<string, number[]>();
+
+export function resetBffRateLimits(): void {
+  edgeAuthRateStore.clear();
+}
+
+function getEdgeClientIp(request: Request): string {
+  return (
+    request.headers.get("cf-connecting-ip")?.trim() ||
+    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    "unknown"
+  );
+}
+
+function checkEdgeAuthRateLimit(
+  request: Request,
+  bucket: string,
+  maxRequests: number,
+): Response | null {
+  const ip = getEdgeClientIp(request);
+  const key = `${bucket}:${ip}`;
+  const now = Date.now();
+  const cutoff = now - EDGE_AUTH_RATE_WINDOW_MS;
+  const existing = (edgeAuthRateStore.get(key) ?? []).filter((ts) => ts >= cutoff);
+
+  if (existing.length >= maxRequests) {
+    const retryAfter = Math.max(
+      1,
+      Math.ceil((EDGE_AUTH_RATE_WINDOW_MS - (now - existing[0]!)) / 1000),
+    );
+    edgeAuthRateStore.set(key, existing);
+    return jsonResponse(
+      429,
+      { detail: `Too many authentication requests. Please retry after ${retryAfter}s.` },
+      {
+        "Retry-After": String(retryAfter),
+        "X-RateLimit-Limit": String(maxRequests),
+        "X-RateLimit-Remaining": "0",
+      },
+    );
+  }
+
+  existing.push(now);
+  if (edgeAuthRateStore.size >= EDGE_AUTH_RATE_MAX_KEYS && !edgeAuthRateStore.has(key)) {
+    const firstKey = edgeAuthRateStore.keys().next().value;
+    if (firstKey !== undefined) edgeAuthRateStore.delete(firstKey);
+  }
+  edgeAuthRateStore.set(key, existing);
+  return null;
+}
 
 function nowSec(): number {
   return Math.floor(Date.now() / 1000);
@@ -967,12 +1019,18 @@ export async function handleBffRequest(
     return handleGetSession(request, url, env, origin);
   }
   if (url.pathname === "/bff/login/key" && method === "POST") {
+    const limited = checkEdgeAuthRateLimit(request, "bff_login_key", 15);
+    if (limited) return limited;
     return handleLoginWithKey(request, url, env, origin);
   }
   if (url.pathname === "/bff/login/google" && method === "GET") {
+    const limited = checkEdgeAuthRateLimit(request, "bff_oauth", 30);
+    if (limited) return limited;
     return handleLoginGoogle(request, url, env);
   }
   if (url.pathname === "/bff/login/auth0" && method === "GET") {
+    const limited = checkEdgeAuthRateLimit(request, "bff_oauth", 30);
+    if (limited) return limited;
     return handleLoginAuth0(request, url, env);
   }
   if (url.pathname === "/bff/callback" && method === "GET") {

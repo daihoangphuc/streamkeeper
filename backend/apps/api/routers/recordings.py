@@ -13,6 +13,7 @@ from sqlalchemy import delete, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import (
+    ensure_not_suspended,
     ensure_writer,
     get_current_user,
     is_admin_user,
@@ -46,6 +47,7 @@ from apps.api.schemas import (
     PlaybackOut,
     RecordingDeleteOut,
     RecordingOut,
+    sanitize_public_error_text,
 )
 from packages.core.hls import (
     local_ts_segment_sizes,
@@ -335,13 +337,14 @@ async def playback_recording(
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
+    ensure_not_suspended(user, request.state.lang)
     row = await _owned_recording(session, user, recording_id, request.state.lang)
     storage = get_storage()
     if row.format == "hls":
         if not hasattr(storage, "presign_prefix"):
             raise HTTPException(
                 status_code=501,
-                detail="HLS playback requires the local or telegram storage backend",
+                detail="HLS playback is not supported by the active storage backend",
             )
         url = await storage.presign_prefix(row.storage_key)
         if getattr(storage, "cache_dir", None):
@@ -461,6 +464,7 @@ async def download_recording(
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
+    ensure_not_suspended(user, request.state.lang)
     _ensure_export_allowed(user, request.state.lang)
     row = await _owned_recording(session, user, recording_id, request.state.lang)
     if row.format == "hls":
@@ -558,6 +562,7 @@ async def create_export_job(
     user: User = Depends(get_current_user),
 ):
     ensure_writer(user)
+    ensure_not_suspended(user, request.state.lang)
     _ensure_export_allowed(user, request.state.lang)
     row = await _owned_recording(session, user, recording_id, request.state.lang)
     if row.format != "hls":
@@ -626,7 +631,7 @@ async def get_export_job(
         "download_total": job.download_total,
         "out_time_seconds": job.out_time_seconds,
         "duration_seconds": job.duration_seconds,
-        "error": job.error,
+        "error": sanitize_public_error_text(job.error),
         "download_url": download_url,
     }
 
