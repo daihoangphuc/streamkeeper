@@ -18,15 +18,15 @@
   "triggers": {
     "crons": ["*/5 * * * *"],
   },
-  // Optional Cloudflare R2 binding (Free tier: 10 GB storage, $0 egress):
-  // Uncomment after running: npx wrangler r2 bucket create streamkeeper-assets
-  // and setting MEDIA_SIGNING_SECRET (= VPS SECRET_KEY) via `wrangler secret put`.
-  // "r2_buckets": [
-  //   {
-  //     "binding": "R2_ASSETS",
-  //     "bucket_name": "streamkeeper-assets",
-  //   },
-  // ],
+  // Cloudflare R2 binding (Free tier: 10 GB storage, $0 egress):
+  // Serves signed /media/* thumbnails & storyboards straight from Cloudflare Edge
+  // when MEDIA_SIGNING_SECRET (= VPS SECRET_KEY) is set on the Worker.
+  "r2_buckets": [
+    {
+      "binding": "R2_ASSETS",
+      "bucket_name": "streamkeeper-assets",
+    },
+  ],
   // Cloudflare Queues (Free tier: 10,000 ops/day, 24h retention) dung de hung
   // webhook Polar.sh tai Edge va tu retry khi VPS dang restart/deploy.
   // Truoc khi deploy lan dau, tao 2 queue tren Cloudflare:

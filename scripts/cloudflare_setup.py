@@ -28,7 +28,7 @@ MANAGED_RULE_PREFIX = "[StreamKeeper] "
 
 
 def build_waf_custom_rules(prod_host: str) -> list[dict[str, Any]]:
-    """Return exactly 5 Cloudflare Free-Tier WAF Custom Rules."""
+    """Return exactly 5 Cloudflare Free-Tier WAF Custom Rules (Wirefilter syntax)."""
     return [
         {
             "description": f"{MANAGED_RULE_PREFIX}Block public metrics and OpenAPI docs",
@@ -36,8 +36,8 @@ def build_waf_custom_rules(prod_host: str) -> list[dict[str, Any]]:
                 f'(http.host eq "{prod_host}") and ('
                 'http.request.uri.path eq "/metrics" or '
                 'http.request.uri.path eq "/openapi.json" or '
-                'http.request.uri.path starts_with "/docs" or '
-                'http.request.uri.path starts_with "/redoc"'
+                'starts_with(http.request.uri.path, "/docs") or '
+                'starts_with(http.request.uri.path, "/redoc")'
                 ")"
             ),
             "action": "block",
@@ -49,9 +49,9 @@ def build_waf_custom_rules(prod_host: str) -> list[dict[str, Any]]:
                 '(http.request.uri.path contains "/.env") or '
                 '(http.request.uri.path contains "/.git") or '
                 '(http.request.uri.path contains "..") or '
-                '(http.request.uri.path starts_with "/wp-admin") or '
-                '(http.request.uri.path starts_with "/wp-login") or '
-                '(http.request.uri.path starts_with "/phpmyadmin")'
+                'starts_with(http.request.uri.path, "/wp-admin") or '
+                'starts_with(http.request.uri.path, "/wp-login") or '
+                'starts_with(http.request.uri.path, "/phpmyadmin")'
             ),
             "action": "block",
             "enabled": True,
@@ -59,7 +59,7 @@ def build_waf_custom_rules(prod_host: str) -> list[dict[str, Any]]:
         {
             "description": f"{MANAGED_RULE_PREFIX}Allow POST only on billing webhooks",
             "expression": (
-                '(http.request.uri.path starts_with "/api/v1/billing/webhook/") and '
+                'starts_with(http.request.uri.path, "/api/v1/billing/webhook/") and '
                 '(http.request.method ne "POST")'
             ),
             "action": "block",
@@ -68,8 +68,8 @@ def build_waf_custom_rules(prod_host: str) -> list[dict[str, Any]]:
         {
             "description": f"{MANAGED_RULE_PREFIX}Challenge suspicious BFF login requests",
             "expression": (
-                '(http.request.uri.path starts_with "/bff/login") and '
-                '(cf.threat_score gt 5 or not http.user_agent contains "Mozilla")'
+                'starts_with(http.request.uri.path, "/bff/login") and '
+                '(cf.threat_score gt 5 or not (http.user_agent contains "Mozilla"))'
             ),
             "action": "managed_challenge",
             "enabled": True,
@@ -78,9 +78,9 @@ def build_waf_custom_rules(prod_host: str) -> list[dict[str, Any]]:
             "description": f"{MANAGED_RULE_PREFIX}Block empty User-Agent on API and BFF routes",
             "expression": (
                 '(http.user_agent eq "") and '
-                '(http.request.uri.path starts_with "/api/" or http.request.uri.path starts_with "/bff/") and '
-                'not (http.request.uri.path starts_with "/api/v1/billing/webhook/") and '
-                'not (http.request.uri.path starts_with "/api/v1/nodes/")'
+                '(starts_with(http.request.uri.path, "/api/") or starts_with(http.request.uri.path, "/bff/")) and '
+                'not starts_with(http.request.uri.path, "/api/v1/billing/webhook/") and '
+                'not starts_with(http.request.uri.path, "/api/v1/nodes/")'
             ),
             "action": "block",
             "enabled": True,
@@ -94,7 +94,7 @@ def build_edge_rate_limit_rules() -> list[dict[str, Any]]:
         {
             "description": f"{MANAGED_RULE_PREFIX}Rate limit BFF login and checkout order creation",
             "expression": (
-                '(http.request.uri.path starts_with "/bff/login") or '
+                'starts_with(http.request.uri.path, "/bff/login") or '
                 '(http.request.uri.path eq "/api/v1/billing/orders" and http.request.method eq "POST")'
             ),
             "action": "block",
@@ -334,26 +334,41 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
-    print("1/6 Applying WAF Custom Rules (5/5 Free Tier)...")
-    _upsert_phase_ruleset(zone_id, "http_request_firewall_custom", waf_rules, token)
-    print("    OK")
-
-    print("2/6 Applying Edge Rate Limiting Rule (1/1 Free Tier)...")
-    _upsert_phase_ruleset(zone_id, "http_ratelimit", rl_rules, token)
-    print("    OK")
-
-    print("3/6 Ensuring Cloudflare Zero Trust Access for Staging...")
-    print("   ", _ensure_zero_trust_staging(account_id, args.staging_host, admin_emails, token))
-
-    print("4/6 Ensuring Cloudflare Web Analytics RUM site...")
-    print("   ", _ensure_web_analytics(account_id, zone_id, args.prod_host, token))
-
-    print("5/6 Ensuring Cloudflare R2 bucket...")
-    print("   ", _ensure_r2_bucket(account_id, args.r2_bucket, token))
-
-    print("6/6 Ensuring Cloudflare Turnstile widget...")
-    print("   ", _ensure_turnstile_widget(account_id, args.prod_host, token))
-    return 0
+    had_error = False
+    steps: list[tuple[str, Any]] = [
+        (
+            "1/6 Applying WAF Custom Rules (5/5 Free Tier)...",
+            lambda: (_upsert_phase_ruleset(zone_id, "http_request_firewall_custom", waf_rules, token), "OK")[1],
+        ),
+        (
+            "2/6 Applying Edge Rate Limiting Rule (1/1 Free Tier)...",
+            lambda: (_upsert_phase_ruleset(zone_id, "http_ratelimit", rl_rules, token), "OK")[1],
+        ),
+        (
+            "3/6 Ensuring Cloudflare Zero Trust Access for Staging...",
+            lambda: _ensure_zero_trust_staging(account_id, args.staging_host, admin_emails, token),
+        ),
+        (
+            "4/6 Ensuring Cloudflare Web Analytics RUM site...",
+            lambda: _ensure_web_analytics(account_id, zone_id, args.prod_host, token),
+        ),
+        (
+            "5/6 Ensuring Cloudflare R2 bucket...",
+            lambda: _ensure_r2_bucket(account_id, args.r2_bucket, token),
+        ),
+        (
+            "6/6 Ensuring Cloudflare Turnstile widget...",
+            lambda: _ensure_turnstile_widget(account_id, args.prod_host, token),
+        ),
+    ]
+    for label, action in steps:
+        print(label)
+        try:
+            print("   ", action())
+        except RuntimeError as exc:
+            had_error = True
+            print(f"    ERROR: {exc}")
+    return 1 if had_error else 0
 
 
 if __name__ == "__main__":

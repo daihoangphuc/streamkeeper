@@ -157,10 +157,15 @@ def test_cloudflare_setup_script_free_tier_limits_and_dry_run(capsys):
 
     waf_rules = mod.build_waf_custom_rules("streamkeeper.phucndh.tech")
     assert len(waf_rules) == 5, "Cloudflare Free tier allows at most 5 WAF custom rules"
+    for rule in waf_rules:
+        assert " starts_with " not in rule["expression"], (
+            "Cloudflare Wirefilter requires starts_with(field, prefix) function call syntax"
+        )
 
     rl_rules = mod.build_edge_rate_limit_rules()
     assert len(rl_rules) == 1, "Cloudflare Free tier allows at most 1 rate limiting rule"
     assert rl_rules[0]["ratelimit"]["period"] == 10
+    assert " starts_with " not in rl_rules[0]["expression"]
 
     zt = mod.build_zero_trust_staging_app("staging.streamkeeper.phucndh.tech", ["admin@example.com"])
     assert zt["application"]["http_only_cookie_attribute"] is True
