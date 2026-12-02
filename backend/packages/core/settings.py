@@ -526,8 +526,14 @@ class Settings(BaseSettings):
         chats: list[str] = []
         if self.telegram_archive_chat_ids:
             chats.extend([c.strip() for c in self.telegram_archive_chat_ids.split(",") if c.strip()])
-        if self.telegram_chat_id and self.telegram_chat_id not in chats:
-            chats.insert(0, self.telegram_chat_id)
+        primary = (self.telegram_chat_id or "").strip()
+        if primary and primary not in chats:
+            # Do not mix a positive personal DM chat_id into an explicit pool of
+            # group/channel archive chats (-100...): extra pool bots cannot DM a
+            # user who has not /start'd them and will fail with 400 chat not found.
+            has_channel_pool = any(c.startswith("-") for c in chats)
+            if not (has_channel_pool and not primary.startswith("-")):
+                chats.insert(0, primary)
         return chats
 
     @property

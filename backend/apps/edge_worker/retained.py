@@ -50,12 +50,25 @@ async def _post_segment(
             )
         finally:
             await asyncio.to_thread(fh.close)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        log.warning(
+            "upload_segment_request_error",
+            session_id=session_id,
+            seg=seg_filename,
+            error=str(exc)[:200],
+        )
         return "fail", 0.0
     if res.status_code == 200:
         return "ok", 0.0
     if res.status_code == 429:
         return "flood", parse_retry_after(res, default_pause=FLOOD_DEFAULT_PAUSE_SECONDS)
+    log.warning(
+        "upload_segment_rejected",
+        session_id=session_id,
+        seg=seg_filename,
+        status=res.status_code,
+        detail=(res.text or "")[:200],
+    )
     return "fail", 0.0
 
 
@@ -174,11 +187,18 @@ async def _flush_retained_dir(
                 data={"session_id": session_id, "manifest_content": manifest_content},
                 timeout=60.0,
             )
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            log.warning("retained_manifest_error", session_id=session_id, error=str(exc)[:200])
             return False, 0.0
         if res.status_code == 429:
             return False, parse_retry_after(res)
         if res.status_code != 200:
+            log.warning(
+                "retained_manifest_rejected",
+                session_id=session_id,
+                status=res.status_code,
+                detail=(res.text or "")[:200],
+            )
             return False, 0.0
         marker["manifest_uploaded"] = True
         _write_retained_marker(
@@ -221,6 +241,12 @@ async def _flush_retained_dir(
             size_bytes=total_bytes,
         )
         return True, 0.0
+    log.warning(
+        "retained_finish_job_rejected",
+        session_id=session_id,
+        status=res.status_code,
+        detail=(res.text or "")[:200],
+    )
     return False, 0.0
 
 

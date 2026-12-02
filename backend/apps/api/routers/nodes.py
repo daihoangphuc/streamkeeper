@@ -66,7 +66,7 @@ from packages.db.models import (
     WorkerNode,
 )
 from packages.db.session import get_session
-from packages.storage.telegram_client import TelegramFloodWaitError
+from packages.storage.telegram_client import TelegramAPIError, TelegramFloodWaitError
 
 log = get_logger("api.nodes")
 router = APIRouter(prefix="/api/v1/nodes", tags=["nodes"])
@@ -616,6 +616,18 @@ async def upload_segment(
             status_code=429,
             detail={"status": "flood_wait", "retry_after": int(exc.retry_after)},
         )
+    except TelegramAPIError as exc:
+        log.error(
+            "upload_segment.telegram_error",
+            session_id=session_id,
+            filename=filename,
+            status_code=exc.status_code,
+            description=exc.description,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Telegram storage error ({exc.status_code}): {exc.description or 'upstream rejected'}",
+        )
     finally:
         if await asyncio.to_thread(os.path.exists, tmp_path):
             await asyncio.to_thread(os.unlink, tmp_path)
@@ -639,6 +651,11 @@ async def upload_manifest(
         len(manifest_content.encode("utf-8")) > 2 * 1024 * 1024
         or not validate_safe_hls_manifest(manifest_content)
     ):
+        log.warning(
+            "upload_manifest.invalid_manifest",
+            session_id=session_id,
+            size_bytes=len(manifest_content.encode("utf-8")),
+        )
         raise HTTPException(status_code=415, detail="Invalid HLS manifest")
 
     storage_key = f"{session_id}/index.m3u8"
@@ -689,6 +706,17 @@ async def upload_manifest(
         raise HTTPException(
             status_code=429,
             detail={"status": "flood_wait", "retry_after": int(exc.retry_after)},
+        )
+    except TelegramAPIError as exc:
+        log.error(
+            "upload_manifest.telegram_error",
+            session_id=session_id,
+            status_code=exc.status_code,
+            description=exc.description,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Telegram storage error ({exc.status_code}): {exc.description or 'upstream rejected'}",
         )
     finally:
         if await asyncio.to_thread(os.path.exists, tmp_path):

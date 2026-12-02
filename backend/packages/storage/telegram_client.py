@@ -39,6 +39,62 @@ class TelegramFileTooBigError(Exception):
     """Raised when Telegram Bot API getFile returns a 'file is too big' error."""
 
 
+class TelegramAPIError(httpx.HTTPStatusError):
+    """Sanitized Telegram Bot API HTTP error that never leaks raw bot tokens."""
+
+    def __init__(
+        self,
+        response: httpx.Response,
+        *,
+        masked_url: str,
+        description: str = "",
+        method: str = "POST",
+    ) -> None:
+        self.status_code = int(getattr(response, "status_code", 0) or 0)
+        self.description = _mask_string(description.strip())
+        self.masked_url = _mask_string(masked_url)
+        safe_url = self.masked_url or "https://api.telegram.org/bot[REDACTED]"
+        safe_req = httpx.Request(method, safe_url)
+        msg = f"Telegram API {self.status_code} for '{safe_url}'"
+        if self.description:
+            msg = f"{msg}: {self.description}"
+        super().__init__(msg, request=safe_req, response=response)
+
+
+_BOT_FAILOVER_400_HINTS = (
+    "chat not found",
+    "need administrator rights",
+    "bot was kicked",
+    "bot is not a member",
+    "have no rights",
+    "not enough rights",
+    "forbidden",
+    "user is deactivated",
+    "bot was blocked",
+    "chat_write_forbidden",
+    "peer_id_invalid",
+)
+
+
+def _extract_telegram_description(response: httpx.Response) -> str:
+    try:
+        data = response.json()
+        if isinstance(data, dict):
+            return str(data.get("description") or "").strip()
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
+def _is_bot_failover_error(status_code: int, description: str) -> bool:
+    if status_code in (401, 403):
+        return True
+    if status_code == 400:
+        low = description.lower()
+        return any(hint in low for hint in _BOT_FAILOVER_400_HINTS)
+    return False
+
+
 class TelegramFloodWaitError(Exception):
     """Raised when sendDocument exhausts retries while Telegram keeps answering 429."""
 
@@ -61,11 +117,11 @@ class TelegramClient:
             [settings.telegram_bot_token] if getattr(settings, "telegram_bot_token", None) else []
         )
         self._token_index = 0
-        self._chat_id = settings.telegram_chat_id
         self._archive_chats: list[str] = list(
             getattr(settings, "archive_chat_ids_pool", None)
             or ([settings.telegram_chat_id] if getattr(settings, "telegram_chat_id", None) else [])
         )
+        self._chat_id = self._archive_chats[0] if self._archive_chats else settings.telegram_chat_id
         self._api_base = settings.telegram_api_base.rstrip("/")
         self._bot_api_data_dir = (
             getattr(settings, "telegram_bot_api_data_dir", "") or ""
@@ -235,6 +291,19 @@ class TelegramClient:
     def _redact_url(self, url: str) -> str:
         return _mask_string(url)
 
+    @staticmethod
+    def _raise_for_status(
+        response: httpx.Response, masked_url: str, *, method: str = "POST"
+    ) -> None:
+        if int(getattr(response, "status_code", 200) or 200) >= 400:
+            desc = _extract_telegram_description(response)
+            raise TelegramAPIError(
+                response,
+                masked_url=masked_url,
+                description=desc,
+                method=method,
+            )
+
     async def close(self):
         await self._client.aclose()
 
@@ -286,11 +355,11 @@ class TelegramClient:
                     await asyncio.sleep(min(retry_after, 60.0))
                     if attempts < max_attempts:
                         continue
-                    response.raise_for_status()
+                    self._raise_for_status(response, masked_url, method=method)
 
                 elif response.status_code == 413:
                     log.error("telegram.payload_too_large", url=masked_url, status_code=413)
-                    response.raise_for_status()
+                    self._raise_for_status(response, masked_url, method=method)
 
                 elif response.status_code >= 500:
                     log.warning(
@@ -302,20 +371,15 @@ class TelegramClient:
                     if attempts < max_attempts:
                         await asyncio.sleep(_retry_backoff_delay(attempts, backoff))
                         continue
-                    response.raise_for_status()
+                    self._raise_for_status(response, masked_url, method=method)
 
                 else:
                     if response.status_code == 400:
-                        try:
-                            resp_json = response.json()
-                            if not resp_json.get("ok"):
-                                description = resp_json.get("description", "")
-                                if "file is too big" in description.lower() or "too big" in description.lower():
-                                    raise TelegramFileTooBigError(f"Telegram file too big: {description}")
-                        except ValueError:
-                            pass
+                        description = _extract_telegram_description(response)
+                        if "too big" in description.lower():
+                            raise TelegramFileTooBigError(f"Telegram file too big: {description}")
 
-                    response.raise_for_status()
+                    self._raise_for_status(response, masked_url, method=method)
                     return response
 
             except httpx.TransportError as e:
@@ -330,6 +394,187 @@ class TelegramClient:
                     continue
                 raise
 
+    def _candidate_upload_tokens(self, explicit_token: str | None) -> list[str]:
+        if explicit_token:
+            return [explicit_token]
+        primary = self._next_token()
+        ordered = [primary] if primary else []
+        for tok in self._tokens:
+            if tok and tok not in ordered:
+                ordered.append(tok)
+        return ordered or ([self._token] if self._token else [""])
+
+    def _parse_send_document_response(
+        self,
+        response: httpx.Response,
+        *,
+        expected_size: int,
+        filename: str,
+        chosen_token: str,
+        chosen_chat_id: str,
+    ) -> dict:
+        result = response.json()
+        if not result.get("ok"):
+            raise ValueError(f"Telegram upload failed: {result.get('description')}")
+
+        doc = result["result"].get("document")
+        if not doc:
+            raise ValueError(
+                "Telegram response has no 'document': the file was probably"
+                " re-encoded as video/photo. Send .ts/.m3u8 as documents only."
+            )
+
+        actual = int(doc.get("file_size") or 0)
+        if actual != expected_size:
+            raise ValueError(
+                f"Telegram stored {actual} bytes but the local file is"
+                f" {expected_size} bytes ({filename}); treating as a failed upload"
+            )
+
+        self.note_candidate_token(chosen_token, file_id=doc["file_id"])
+        self._note_upload_ok()
+        return {
+            "file_id": doc["file_id"],
+            "message_id": result["result"]["message_id"],
+            "chat_id": str(chosen_chat_id),
+            "file_size": actual,
+        }
+
+    def _classify_send_document_4xx(
+        self,
+        response: httpx.Response,
+        *,
+        masked_url: str,
+        chosen_chat_id: str,
+        can_failover: bool,
+        bot_attempt: int,
+        total_bots: int,
+    ) -> TelegramAPIError:
+        desc = _extract_telegram_description(response)
+        if response.status_code == 400 and "too big" in desc.lower():
+            raise TelegramFileTooBigError(f"Telegram file too big: {desc}")
+        api_err = TelegramAPIError(
+            response,
+            masked_url=masked_url,
+            description=desc,
+            method="POST",
+        )
+        if can_failover and _is_bot_failover_error(response.status_code, desc):
+            log.warning(
+                "telegram.send_document_bot_failover",
+                url=masked_url,
+                chat_id=str(chosen_chat_id),
+                status_code=response.status_code,
+                description=api_err.description,
+                bot_attempt=bot_attempt,
+                total_bots=total_bots,
+            )
+            return api_err
+        log.error(
+            "telegram.send_document_rejected",
+            url=masked_url,
+            chat_id=str(chosen_chat_id),
+            status_code=response.status_code,
+            description=api_err.description,
+        )
+        raise api_err
+
+    async def _send_document_with_token(
+        self,
+        chosen_token: str,
+        *,
+        file_bytes: bytes,
+        filename: str,
+        content_type: str,
+        chosen_chat_id: str,
+        can_failover: bool,
+        bot_attempt: int,
+        total_bots: int,
+    ) -> tuple[dict | None, Exception | None, float | None, bool]:
+        url = f"{self._api_base}/bot{chosen_token}/sendDocument"
+        masked_url = self._redact_url(url)
+        expected_size = len(file_bytes)
+        last_exc: Exception | None = None
+        last_retry_after: float | None = None
+
+        for attempt in range(1, self._max_retries + 1):
+            await self._wait_for_rate_limit(is_heavy=True)
+            try:
+                response = await self._client.post(
+                    url,
+                    files={"document": (filename, io.BytesIO(file_bytes), content_type)},
+                    data={
+                        "chat_id": chosen_chat_id,
+                        "disable_notification": "true",
+                        "disable_content_type_detection": "true",
+                    },
+                )
+            except httpx.TransportError as exc:
+                log.warning(
+                    "telegram.transport_error", url=masked_url, error=str(exc), attempt=attempt
+                )
+                last_exc = exc
+                await asyncio.sleep(_retry_backoff_delay(attempt, _RETRY_BACKOFF))
+                continue
+
+            if response.status_code == 429:
+                retry_after = 1.0
+                try:
+                    retry_after = float(
+                        response.json().get("parameters", {}).get("retry_after", 1.0)
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+                last_retry_after = retry_after
+                log.warning(
+                    "telegram.rate_limit",
+                    url=masked_url,
+                    retry_after=retry_after,
+                    attempt=attempt,
+                )
+                self._note_rate_limited(retry_after)
+                if retry_after > 60.0:
+                    raise TelegramFloodWaitError(
+                        f"sendDocument flood-limited (retry_after={retry_after:.0f}s)",
+                        retry_after=retry_after,
+                    )
+                await asyncio.sleep(min(retry_after, 60.0))
+                last_exc = RuntimeError(f"429 rate limited (retry_after={retry_after})")
+                continue
+
+            if response.status_code >= 500:
+                log.warning(
+                    "telegram.server_error",
+                    url=masked_url,
+                    status_code=response.status_code,
+                    attempt=attempt,
+                )
+                await asyncio.sleep(_retry_backoff_delay(attempt, _RETRY_BACKOFF))
+                last_exc = RuntimeError(f"telegram {response.status_code}")
+                continue
+
+            if response.status_code >= 400:
+                failover_err = self._classify_send_document_4xx(
+                    response,
+                    masked_url=masked_url,
+                    chosen_chat_id=chosen_chat_id,
+                    can_failover=can_failover,
+                    bot_attempt=bot_attempt,
+                    total_bots=total_bots,
+                )
+                return None, failover_err, last_retry_after, True
+
+            parsed = self._parse_send_document_response(
+                response,
+                expected_size=expected_size,
+                filename=filename,
+                chosen_token=chosen_token,
+                chosen_chat_id=chosen_chat_id,
+            )
+            return parsed, None, None, False
+
+        return None, last_exc, last_retry_after, False
+
     async def send_document(
         self,
         file_path: str,
@@ -338,100 +583,32 @@ class TelegramClient:
         chat_id: str | None = None,
         bot_token: str | None = None,
     ) -> dict:
-        """Upload one file as a Telegram document."""
-        chosen_token = bot_token or self._next_token()
+        """Upload one file as a Telegram document, failing over across bot pool on auth/chat errors."""
+        candidate_tokens = self._candidate_upload_tokens(bot_token)
         chosen_chat_id = chat_id or self._chat_id
-        url = f"{self._api_base}/bot{chosen_token}/sendDocument"
-        masked_url = self._redact_url(url)
-        backoff = _RETRY_BACKOFF
         file_bytes = await asyncio.to_thread(_read_bytes_sync, file_path)
-        expected_size = len(file_bytes)
 
         last_exc: Exception | None = None
         last_retry_after: float | None = None
         async with self._upload_slots:
-            for attempt in range(1, self._max_retries + 1):
-                await self._wait_for_rate_limit(is_heavy=True)
-                try:
-                    response = await self._client.post(
-                        url,
-                        files={"document": (filename, io.BytesIO(file_bytes), content_type)},
-                        data={
-                            "chat_id": chosen_chat_id,
-                            "disable_notification": "true",
-                            "disable_content_type_detection": "true",
-                        },
-                    )
-
-                    if response.status_code == 429:
-                        retry_after = 1.0
-                        try:
-                            retry_after = float(
-                                response.json().get("parameters", {}).get("retry_after", 1.0)
-                            )
-                        except Exception:
-                            pass
-                        last_retry_after = retry_after
-                        log.warning(
-                            "telegram.rate_limit",
-                            url=masked_url,
-                            retry_after=retry_after,
-                            attempt=attempt,
-                        )
-                        self._note_rate_limited(retry_after)
-                        if retry_after > 60.0:
-                            raise TelegramFloodWaitError(
-                                f"sendDocument flood-limited (retry_after={retry_after:.0f}s)",
-                                retry_after=retry_after,
-                            )
-                        await asyncio.sleep(min(retry_after, 60.0))
-                        last_exc = RuntimeError(f"429 rate limited (retry_after={retry_after})")
-                        continue
-
-                    if response.status_code >= 500:
-                        log.warning(
-                            "telegram.server_error",
-                            url=masked_url,
-                            status_code=response.status_code,
-                            attempt=attempt,
-                        )
-                        await asyncio.sleep(_retry_backoff_delay(attempt, backoff))
-                        last_exc = RuntimeError(f"telegram {response.status_code}")
-                        continue
-
-                    response.raise_for_status()
-                    result = response.json()
-                    if not result.get("ok"):
-                        raise ValueError(f"Telegram upload failed: {result.get('description')}")
-
-                    doc = result["result"].get("document")
-                    if not doc:
-                        raise ValueError(
-                            "Telegram response has no 'document': the file was probably"
-                            " re-encoded as video/photo. Send .ts/.m3u8 as documents only."
-                        )
-
-                    actual = int(doc.get("file_size") or 0)
-                    if actual != expected_size:
-                        raise ValueError(
-                            f"Telegram stored {actual} bytes but the local file is"
-                            f" {expected_size} bytes ({filename}); treating as a failed upload"
-                        )
-
-                    self._note_upload_ok()
-                    return {
-                        "file_id": doc["file_id"],
-                        "message_id": result["result"]["message_id"],
-                        "chat_id": str(chosen_chat_id),
-                        "file_size": actual,
-                    }
-
-                except httpx.TransportError as exc:
-                    log.warning(
-                        "telegram.transport_error", url=masked_url, error=str(exc), attempt=attempt
-                    )
-                    last_exc = exc
-                    await asyncio.sleep(_retry_backoff_delay(attempt, backoff))
+            for token_idx, chosen_token in enumerate(candidate_tokens):
+                res, err, retry_after, should_failover = await self._send_document_with_token(
+                    chosen_token,
+                    file_bytes=file_bytes,
+                    filename=filename,
+                    content_type=content_type,
+                    chosen_chat_id=chosen_chat_id,
+                    can_failover=(token_idx + 1 < len(candidate_tokens)),
+                    bot_attempt=token_idx + 1,
+                    total_bots=len(candidate_tokens),
+                )
+                if res is not None:
+                    return res
+                last_exc = err or last_exc
+                if retry_after is not None:
+                    last_retry_after = retry_after
+                if not should_failover:
+                    break
 
         if last_retry_after is not None:
             raise TelegramFloodWaitError(
@@ -505,7 +682,14 @@ class TelegramClient:
             masked_url = self._redact_url(url)
             try:
                 async with self._client.stream("GET", url) as r:
-                    r.raise_for_status()
+                    if int(getattr(r, "status_code", 200) or 200) >= 400:
+                        desc = ""
+                        try:
+                            await r.aread()
+                            desc = _extract_telegram_description(r)
+                        except Exception:  # noqa: BLE001
+                            pass
+                        raise TelegramAPIError(r, masked_url=masked_url, description=desc, method="GET")
                     async for chunk in r.aiter_bytes(chunk_size):
                         yield chunk
                 return

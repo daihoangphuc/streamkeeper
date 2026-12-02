@@ -10,7 +10,7 @@ from typing import Any, NamedTuple
 
 from sqlalchemy import func, select
 
-from packages.core.logging import get_logger
+from packages.core.logging import _mask_string, get_logger
 from packages.core.settings import Settings
 from packages.db.models import TelegramObject
 from packages.db.session import session_scope
@@ -218,7 +218,7 @@ class TelegramStorage(SignedUrlMixin):
                 if obj:
                     obj.state = "failed"
                     obj.attempts += 1
-                    obj.last_error = str(e)
+                    obj.last_error = _mask_string(str(e))[:500]
                     session.add(obj)
             raise
 

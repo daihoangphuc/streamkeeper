@@ -297,18 +297,39 @@ async def _upload_manifest_to_master(
         return False, 0.0
     try:
         manifest_content = await asyncio.to_thread(_read_text_file, out_m3u8)
-        res = await client.post(
-            "/api/v1/nodes/upload-manifest",
-            data={"session_id": session_id, "manifest_content": manifest_content},
-            timeout=60.0,
-        )
-        if res.status_code == 200:
-            return True, 0.0
-        if res.status_code == 429:
-            return False, parse_retry_after(res)
-        log.warning("upload_manifest_rejected", session_id=session_id, status=res.status_code)
     except Exception as exc:  # noqa: BLE001
-        log.warning("upload_manifest_error", session_id=session_id, error=str(exc))
+        log.warning("upload_manifest_read_error", session_id=session_id, error=str(exc))
+        return False, 0.0
+
+    for attempt in range(1, 4):
+        try:
+            res = await client.post(
+                "/api/v1/nodes/upload-manifest",
+                data={"session_id": session_id, "manifest_content": manifest_content},
+                timeout=60.0,
+            )
+            if res.status_code == 200:
+                return True, 0.0
+            if res.status_code == 429:
+                return False, parse_retry_after(res)
+            log.warning(
+                "upload_manifest_rejected",
+                session_id=session_id,
+                status=res.status_code,
+                detail=(res.text or "")[:200],
+                attempt=attempt,
+            )
+            if res.status_code < 500:
+                return False, 0.0
+        except Exception as exc:  # noqa: BLE001
+            log.warning(
+                "upload_manifest_error",
+                session_id=session_id,
+                error=str(exc)[:200],
+                attempt=attempt,
+            )
+        if attempt < 3:
+            await asyncio.sleep(float(attempt))
     return False, 0.0
 
 

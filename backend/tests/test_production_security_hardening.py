@@ -279,7 +279,11 @@ async def test_f01_missing_amount_and_bogus_discount_rejected(monkeypatch):
 
 
 def test_f02_hls_manifest_validator_blocks_lfi_and_ssrf():
-    safe = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:20\n#EXTINF:10.0,\nseg_00001.ts\n#EXT-X-ENDLIST\n"
+    safe = (
+        "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:20\n"
+        "#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-INDEPENDENT-SEGMENTS\n"
+        "#EXTINF:10.0,\nseg_00001.ts\n#EXT-X-ENDLIST\n"
+    )
     assert validate_safe_hls_manifest(safe) is True
     assert validate_safe_hls_manifest(safe.replace("seg_00001.ts", "seg_00001_p00.ts")) is True
 
@@ -290,6 +294,7 @@ def test_f02_hls_manifest_validator_blocks_lfi_and_ssrf():
         "#EXTM3U\n#EXTINF:10.0,\n/etc/shadow\n",
         '#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="http://127.0.0.1:8000/metrics"\n#EXTINF:10.0,\nseg_00001.ts\n',
         '#EXTM3U\n#EXT-X-MAP:URI="file:///data/streamkeeper/streamkeeper.db"\n#EXTINF:10.0,\nseg_00001.ts\n',
+        '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="en",URI="http://evil/a.m3u8"\n#EXTINF:10.0,\nseg_00001.ts\n',
         "NOT_A_MANIFEST\nseg_00001.ts\n",
     ]
     for payload in evil_cases:

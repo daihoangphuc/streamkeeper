@@ -16,9 +16,11 @@ FORBIDDEN_HLS_TAG_PREFIXES = (
     "#EXT-X-SESSION-KEY",
     "#EXT-X-SESSION-DATA",
     "#EXT-X-PART",
+    "#EXT-X-PART-INF",
     "#EXT-X-PRELOAD-HINT",
     "#EXT-X-RENDITION-REPORT",
 )
+_FORBIDDEN_HLS_TAGS = frozenset(FORBIDDEN_HLS_TAG_PREFIXES)
 EXTINF_RE = re.compile(r"^#EXTINF:([0-9.]+)")
 TARGETDURATION_RE = re.compile(r"^#EXT-X-TARGETDURATION:([0-9]+)")
 
@@ -38,7 +40,9 @@ def validate_safe_hls_manifest(body: str, *, allow_query: bool = False) -> bool:
     for line in lines[1:]:
         if line.startswith("#"):
             upper = line.upper()
-            if upper.startswith(FORBIDDEN_HLS_TAG_PREFIXES) or "URI=" in upper:
+            tag_parts = upper.split(":", 1)[0].split()
+            tag_name = tag_parts[0] if tag_parts else ""
+            if tag_name in _FORBIDDEN_HLS_TAGS or "URI=" in upper:
                 return False
             continue
         candidate = line.split("?", 1)[0].split("#", 1)[0] if allow_query else line
