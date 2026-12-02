@@ -25,6 +25,20 @@ const queueJs = ts.transpileModule(fs.readFileSync(queueSrcPath, "utf8"), {
 const queueProbeFile = path.resolve(root, "__worker_billing_queue_probe.mjs");
 fs.writeFileSync(queueProbeFile, queueJs);
 
+const uptimeSrcPath = path.resolve(root, "worker-uptime.ts");
+const uptimeJs = ts.transpileModule(fs.readFileSync(uptimeSrcPath, "utf8"), {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+const uptimeProbeFile = path.resolve(root, "__worker_uptime_probe.mjs");
+fs.writeFileSync(uptimeProbeFile, uptimeJs);
+
+const r2SrcPath = path.resolve(root, "worker-r2.ts");
+const r2Js = ts.transpileModule(fs.readFileSync(r2SrcPath, "utf8"), {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+const r2ProbeFile = path.resolve(root, "__worker_r2_probe.mjs");
+fs.writeFileSync(r2ProbeFile, r2Js);
+
 function getSetCookies(res) {
   if (typeof res.headers.getSetCookie === "function") {
     return res.headers.getSetCookie();
@@ -885,10 +899,216 @@ try {
     assert.equal(gLogout.status, 200);
     assert.equal(revokedToken, "1//revoke_me_rt");
   }
+
+  // 12) Cloudflare Free-Tier Upgrades: Turnstile, Web Analytics, Cron Uptime, and R2 Edge Serve
+  {
+    const TURNSTILE_ENV = {
+      ...BASE_ENV,
+      TURNSTILE_SITE_KEY: "0x4AAAAAAA_test_site_key",
+      TURNSTILE_SECRET_KEY: "0x4AAAAAAA_test_secret_key",
+      CF_WEB_ANALYTICS_TOKEN: "0123456789abcdef0123456789abcdef",
+    };
+
+    // GET /bff/session surfaces turnstileSiteKey and valid 32-hex webAnalyticsToken
+    const capRes = await bff.handleBffRequest(
+      new Request("https://streamkeeper.phucndh.tech/bff/session"),
+      TURNSTILE_ENV,
+      ORIGIN,
+    );
+    const capJson = await capRes.json();
+    assert.equal(capJson.turnstileSiteKey, "0x4AAAAAAA_test_site_key");
+    assert.equal(capJson.webAnalyticsToken, "0123456789abcdef0123456789abcdef");
+
+    // Malformed webAnalyticsToken is omitted
+    const badTokenRes = await bff.handleBffRequest(
+      new Request("https://streamkeeper.phucndh.tech/bff/session"),
+      { ...BASE_ENV, CF_WEB_ANALYTICS_TOKEN: "not-a-valid-hex-token!" },
+      ORIGIN,
+    );
+    assert.equal("webAnalyticsToken" in (await badTokenRes.json()), false);
+
+    // POST /bff/login/key rejects missing turnstileToken (400) before contacting VPS
+    let originCalled = false;
+    globalThis.fetch = async () => {
+      originCalled = true;
+      return new Response("{}", { status: 200 });
+    };
+    const noTsRes = await bff.handleBffRequest(
+      new Request("https://streamkeeper.phucndh.tech/bff/login/key", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "https://streamkeeper.phucndh.tech",
+          "X-Requested-With": "StreamKeeper",
+        },
+        body: JSON.stringify({ apiKey: "sk_live_1" }),
+      }),
+      TURNSTILE_ENV,
+      ORIGIN,
+    );
+    assert.equal(noTsRes.status, 400);
+    assert.equal(originCalled, false);
+
+    // Wrong hostname from Turnstile siteverify is rejected (403) before contacting VPS
+    globalThis.fetch = async (url) => {
+      if (String(url).includes("challenges.cloudflare.com")) {
+        return new Response(JSON.stringify({ success: true, hostname: "evil.example.com" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      originCalled = true;
+      return new Response("{}", { status: 200 });
+    };
+    const badHostTsRes = await bff.handleBffRequest(
+      new Request("https://streamkeeper.phucndh.tech/bff/login/key", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "https://streamkeeper.phucndh.tech",
+          "X-Requested-With": "StreamKeeper",
+        },
+        body: JSON.stringify({ apiKey: "sk_live_1", turnstileToken: "ts_tok_wrong_host" }),
+      }),
+      TURNSTILE_ENV,
+      ORIGIN,
+    );
+    assert.equal(badHostTsRes.status, 403);
+    assert.equal(originCalled, false);
+
+    // Valid Turnstile verification passes through to VPS /api/v1/users/me
+    globalThis.fetch = async (url) => {
+      if (String(url).includes("challenges.cloudflare.com")) {
+        return new Response(
+          JSON.stringify({ success: true, hostname: "streamkeeper.phucndh.tech" }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ email: "ops@example.com" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    };
+    const okTsRes = await bff.handleBffRequest(
+      new Request("https://streamkeeper.phucndh.tech/bff/login/key", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "https://streamkeeper.phucndh.tech",
+          "X-Requested-With": "StreamKeeper",
+        },
+        body: JSON.stringify({ apiKey: "sk_live_1", turnstileToken: "ts_tok_ok" }),
+      }),
+      TURNSTILE_ENV,
+      ORIGIN,
+    );
+    assert.equal(okTsRes.status, 200);
+    bff.resetBffRateLimits();
+
+    // Cloudflare Cron Uptime Monitor: healthy -> down alert -> cooldown dedup -> recovery alert
+    const uptime = await import(pathToFileURL(uptimeProbeFile).href);
+    uptime.resetUptimeMonitorState();
+    const sentMessages = [];
+    let simulateDown = false;
+    globalThis.fetch = async (url, init) => {
+      const target = String(url);
+      if (target.includes("api.telegram.org")) {
+        sentMessages.push(JSON.parse(String(init?.body)));
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (simulateDown && target.endsWith("/readyz")) {
+        return new Response(JSON.stringify({ status: "not_ready" }), { status: 503 });
+      }
+      return new Response(JSON.stringify({ status: target.endsWith("/readyz") ? "ready" : "ok" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    };
+    const uptimeEnv = {
+      ORIGIN_URL: ORIGIN.toString(),
+      UPTIME_TELEGRAM_BOT_TOKEN: "123:test_bot_token",
+      UPTIME_TELEGRAM_CHAT_ID: "-100999",
+      UPTIME_ALERT_COOLDOWN_SECONDS: "900",
+    };
+    const t0 = 1_700_000_000_000;
+    const rUp = await uptime.runEdgeUptimeCheck(uptimeEnv, ORIGIN, t0);
+    assert.equal(rUp.healthy, true);
+    assert.equal(rUp.alertSent, false);
+
+    simulateDown = true;
+    const rDown1 = await uptime.runEdgeUptimeCheck(uptimeEnv, ORIGIN, t0 + 300_000);
+    assert.equal(rDown1.healthy, false);
+    assert.equal(rDown1.alertSent, true);
+    assert.equal(rDown1.alertKind, "down");
+
+    // Within 900s cooldown -> deduplicated
+    const rDown2 = await uptime.runEdgeUptimeCheck(uptimeEnv, ORIGIN, t0 + 600_000);
+    assert.equal(rDown2.healthy, false);
+    assert.equal(rDown2.alertSent, false);
+
+    // Recovered -> sends recovery notice
+    simulateDown = false;
+    const rRec = await uptime.runEdgeUptimeCheck(uptimeEnv, ORIGIN, t0 + 900_000);
+    assert.equal(rRec.healthy, true);
+    assert.equal(rRec.alertSent, true);
+    assert.equal(rRec.alertKind, "recovered");
+    assert.equal(sentMessages.length, 2);
+
+    // Cloudflare R2 Edge Direct Serve: HMAC-SHA256 verification + direct R2 hit + 403 bad sig
+    const r2 = await import(pathToFileURL(r2ProbeFile).href);
+    const mediaSecret = "edge-r2-signing-secret-32-bytes!";
+    const futureExp = Math.floor(Date.now() / 1000) + 3600;
+    const key = "sess-abc/thumb.webp";
+    const goodSig = crypto
+      .createHmac("sha256", mediaSecret)
+      .update(`${key}:${futureExp}:0`)
+      .digest("hex");
+    const r2Env = {
+      MEDIA_SIGNING_SECRET: mediaSecret,
+      R2_ASSETS: {
+        async get(k) {
+          if (k !== key) return null;
+          return {
+            body: new ReadableStream({
+              start(controller) {
+                controller.enqueue(new Uint8Array([82, 73, 70, 70]));
+                controller.close();
+              },
+            }),
+            httpEtag: '"etag-thumb-1"',
+            size: 4,
+            httpMetadata: { contentType: "image/webp" },
+          };
+        },
+      },
+    };
+    const goodMediaUrl = new URL(
+      `https://streamkeeper.phucndh.tech/media/${key}?exp=${futureExp}&sig=${goodSig}`,
+    );
+    const r2Hit = await r2.tryServeSignedR2Asset(new Request(goodMediaUrl), goodMediaUrl, r2Env);
+    assert.equal(r2Hit?.status, 200);
+    assert.equal(r2Hit?.headers.get("x-streamkeeper-media-source"), "r2-edge");
+    assert.equal(r2Hit?.headers.get("content-type"), "image/webp");
+
+    // Tampered signature must return 403 immediately at Edge
+    const badMediaUrl = new URL(
+      `https://streamkeeper.phucndh.tech/media/${key}?exp=${futureExp}&sig=${"0".repeat(64)}`,
+    );
+    const r2Denied = await r2.tryServeSignedR2Asset(new Request(badMediaUrl), badMediaUrl, r2Env);
+    assert.equal(r2Denied?.status, 403);
+
+    // Non-thumbnail .ts segment skips R2 and returns null (falls back to origin)
+    const segUrl = new URL(
+      `https://streamkeeper.phucndh.tech/media/sess-abc/seg_00001.ts?exp=${futureExp}&sig=${goodSig}`,
+    );
+    assert.equal(await r2.tryServeSignedR2Asset(new Request(segUrl), segUrl, r2Env), null);
+  }
 } finally {
   globalThis.fetch = origFetch;
   fs.rmSync(probeFile, { force: true });
   fs.rmSync(queueProbeFile, { force: true });
+  fs.rmSync(uptimeProbeFile, { force: true });
+  fs.rmSync(r2ProbeFile, { force: true });
 }
 
 console.log("edge BFF session, chunking, PKCE, CSRF & proxy regressions: OK");

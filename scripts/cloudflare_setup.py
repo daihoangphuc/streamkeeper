@@ -1,0 +1,360 @@
+#!/usr/bin/env python3
+"""Idempotent Cloudflare Free-Tier Security & Edge Provisioning Script for StreamKeeper.
+
+Provisions all Cloudflare Control-Plane upgrades that live outside `wrangler.jsonc`:
+  1. WAF Custom Rules (5/5 Free Tier rules on `http_request_firewall_custom`)
+  2. Edge Rate Limiting Rule (1/1 Free Tier rule on `http_ratelimit`: 10 req / 10s)
+  3. Cloudflare Zero Trust Access Application + Allow Policy for Staging (Free <= 50 users)
+  4. Cloudflare Web Analytics RUM site (prints `CF_WEB_ANALYTICS_TOKEN`)
+  5. Cloudflare R2 bucket (`streamkeeper-assets`, Free 10 GB / $0 egress)
+  6. Cloudflare Turnstile Managed Widget (Free unlimited, prints `TURNSTILE_SITE_KEY`)
+
+Defaults to `--dry-run` (prints exact planned API payloads, performs ZERO writes).
+Pass `--apply` with `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_ZONE_ID`
+in the environment to apply idempotently. Zero third-party dependencies (Python stdlib only).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+from typing import Any
+
+CF_API_BASE = "https://api.cloudflare.com/client/v4"
+MANAGED_RULE_PREFIX = "[StreamKeeper] "
+
+
+def build_waf_custom_rules(prod_host: str) -> list[dict[str, Any]]:
+    """Return exactly 5 Cloudflare Free-Tier WAF Custom Rules."""
+    return [
+        {
+            "description": f"{MANAGED_RULE_PREFIX}Block public metrics and OpenAPI docs",
+            "expression": (
+                f'(http.host eq "{prod_host}") and ('
+                'http.request.uri.path eq "/metrics" or '
+                'http.request.uri.path eq "/openapi.json" or '
+                'http.request.uri.path starts_with "/docs" or '
+                'http.request.uri.path starts_with "/redoc"'
+                ")"
+            ),
+            "action": "block",
+            "enabled": True,
+        },
+        {
+            "description": f"{MANAGED_RULE_PREFIX}Block dotfile probes and path traversal",
+            "expression": (
+                '(http.request.uri.path contains "/.env") or '
+                '(http.request.uri.path contains "/.git") or '
+                '(http.request.uri.path contains "..") or '
+                '(http.request.uri.path starts_with "/wp-admin") or '
+                '(http.request.uri.path starts_with "/wp-login") or '
+                '(http.request.uri.path starts_with "/phpmyadmin")'
+            ),
+            "action": "block",
+            "enabled": True,
+        },
+        {
+            "description": f"{MANAGED_RULE_PREFIX}Allow POST only on billing webhooks",
+            "expression": (
+                '(http.request.uri.path starts_with "/api/v1/billing/webhook/") and '
+                '(http.request.method ne "POST")'
+            ),
+            "action": "block",
+            "enabled": True,
+        },
+        {
+            "description": f"{MANAGED_RULE_PREFIX}Challenge suspicious BFF login requests",
+            "expression": (
+                '(http.request.uri.path starts_with "/bff/login") and '
+                '(cf.threat_score gt 5 or not http.user_agent contains "Mozilla")'
+            ),
+            "action": "managed_challenge",
+            "enabled": True,
+        },
+        {
+            "description": f"{MANAGED_RULE_PREFIX}Block empty User-Agent on API and BFF routes",
+            "expression": (
+                '(http.user_agent eq "") and '
+                '(http.request.uri.path starts_with "/api/" or http.request.uri.path starts_with "/bff/") and '
+                'not (http.request.uri.path starts_with "/api/v1/billing/webhook/") and '
+                'not (http.request.uri.path starts_with "/api/v1/nodes/")'
+            ),
+            "action": "block",
+            "enabled": True,
+        },
+    ]
+
+
+def build_edge_rate_limit_rules() -> list[dict[str, Any]]:
+    """Return 1/1 Cloudflare Free-Tier Edge Rate Limiting Rule (10 req / 10s per IP)."""
+    return [
+        {
+            "description": f"{MANAGED_RULE_PREFIX}Rate limit BFF login and checkout order creation",
+            "expression": (
+                '(http.request.uri.path starts_with "/bff/login") or '
+                '(http.request.uri.path eq "/api/v1/billing/orders" and http.request.method eq "POST")'
+            ),
+            "action": "block",
+            "enabled": True,
+            "ratelimit": {
+                "characteristics": ["cf.colo.id", "ip.src"],
+                "period": 10,
+                "requests_per_period": 10,
+                "mitigation_timeout": 10,
+            },
+        }
+    ]
+
+
+def build_zero_trust_staging_app(staging_host: str, admin_emails: list[str]) -> dict[str, Any]:
+    """Build Cloudflare Zero Trust Access App + Allow Policy payload for Staging."""
+    include_rules = [{"email": {"email": e.strip().lower()}} for e in admin_emails if e.strip()]
+    return {
+        "application": {
+            "name": "StreamKeeper Staging",
+            "domain": staging_host,
+            "type": "self_hosted",
+            "session_duration": "24h",
+            "auto_redirect_to_identity": False,
+            "http_only_cookie_attribute": True,
+            "same_site_cookie_attribute": "lax",
+        },
+        "policy": {
+            "name": "Allow StreamKeeper Admins",
+            "decision": "allow",
+            "precedence": 1,
+            "include": include_rules,
+        },
+    }
+
+
+def _cf_request(
+    method: str,
+    path: str,
+    token: str,
+    payload: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    url = f"{CF_API_BASE}{path}"
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    req = urllib.request.Request(
+        url,
+        data=data,
+        method=method.upper(),
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20.0) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"Cloudflare API {method} {path} -> HTTP {exc.code}: {body}") from exc
+
+
+def _upsert_phase_ruleset(
+    zone_id: str,
+    phase: str,
+    managed_rules: list[dict[str, Any]],
+    token: str,
+) -> dict[str, Any]:
+    existing_rules: list[dict[str, Any]] = []
+    try:
+        current = _cf_request("GET", f"/zones/{zone_id}/rulesets/phases/{phase}/entrypoint", token)
+        existing_rules = current.get("result", {}).get("rules", []) or []
+    except RuntimeError:
+        existing_rules = []
+
+    preserved = [
+        r
+        for r in existing_rules
+        if not str(r.get("description", "")).startswith(MANAGED_RULE_PREFIX)
+    ]
+    merged = preserved + managed_rules
+    return _cf_request(
+        "PUT",
+        f"/zones/{zone_id}/rulesets/phases/{phase}/entrypoint",
+        token,
+        {"rules": merged},
+    )
+
+
+def _ensure_zero_trust_staging(
+    account_id: str,
+    staging_host: str,
+    admin_emails: list[str],
+    token: str,
+) -> str:
+    if not admin_emails:
+        return "skipped (pass --admin-emails to create Zero Trust Access policy)"
+    spec = build_zero_trust_staging_app(staging_host, admin_emails)
+    apps_resp = _cf_request("GET", f"/accounts/{account_id}/access/apps", token)
+    existing = next(
+        (a for a in (apps_resp.get("result") or []) if a.get("domain") == staging_host),
+        None,
+    )
+    if existing:
+        app_id = existing["id"]
+        _cf_request("PUT", f"/accounts/{account_id}/access/apps/{app_id}", token, spec["application"])
+        action = f"updated app {app_id}"
+    else:
+        created = _cf_request("POST", f"/accounts/{account_id}/access/apps", token, spec["application"])
+        app_id = created["result"]["id"]
+        action = f"created app {app_id}"
+
+    policies_resp = _cf_request("GET", f"/accounts/{account_id}/access/apps/{app_id}/policies", token)
+    existing_pol = next(
+        (p for p in (policies_resp.get("result") or []) if p.get("name") == spec["policy"]["name"]),
+        None,
+    )
+    if existing_pol:
+        _cf_request(
+            "PUT",
+            f"/accounts/{account_id}/access/apps/{app_id}/policies/{existing_pol['id']}",
+            token,
+            spec["policy"],
+        )
+    else:
+        _cf_request(
+            "POST",
+            f"/accounts/{account_id}/access/apps/{app_id}/policies",
+            token,
+            spec["policy"],
+        )
+    return f"{action} for {staging_host} ({len(admin_emails)} admin email(s))"
+
+
+def _ensure_web_analytics(account_id: str, zone_id: str, prod_host: str, token: str) -> str:
+    sites_resp = _cf_request("GET", f"/accounts/{account_id}/rum/site_info/list", token)
+    for site in sites_resp.get("result") or []:
+        if site.get("host") == prod_host:
+            return f"existing site_tag={site.get('site_tag')} (set CF_WEB_ANALYTICS_TOKEN to this value)"
+    created = _cf_request(
+        "POST",
+        f"/accounts/{account_id}/rum/site_info",
+        token,
+        {"host": prod_host, "zone_tag": zone_id, "auto_install": False},
+    )
+    tag = created.get("result", {}).get("site_tag")
+    return f"created site_tag={tag} (set CF_WEB_ANALYTICS_TOKEN to this value)"
+
+
+def _ensure_r2_bucket(account_id: str, bucket_name: str, token: str) -> str:
+    try:
+        buckets_resp = _cf_request("GET", f"/accounts/{account_id}/r2/buckets", token)
+        buckets = buckets_resp.get("result", {}).get("buckets") or []
+        if any(b.get("name") == bucket_name for b in buckets):
+            return f"already exists: {bucket_name}"
+        _cf_request("POST", f"/accounts/{account_id}/r2/buckets", token, {"name": bucket_name})
+        return f"created bucket: {bucket_name}"
+    except RuntimeError as exc:
+        return f"skipped/error (activate R2 Free Tier in Dashboard first if needed): {exc}"
+
+
+def _ensure_turnstile_widget(account_id: str, prod_host: str, token: str) -> str:
+    widgets_resp = _cf_request("GET", f"/accounts/{account_id}/challenges/widgets", token)
+    for w in widgets_resp.get("result") or []:
+        if prod_host in (w.get("domains") or []):
+            return f"existing widget sitekey={w.get('sitekey')} (retrieve secret in Cloudflare Dashboard -> Turnstile)"
+    created = _cf_request(
+        "POST",
+        f"/accounts/{account_id}/challenges/widgets",
+        token,
+        {
+            "name": "StreamKeeper Login",
+            "domains": [prod_host],
+            "mode": "managed",
+            "bot_fight_mode": False,
+        },
+    )
+    res = created.get("result") or {}
+    return (
+        f"created widget sitekey={res.get('sitekey')} "
+        "(copy secret from Cloudflare Dashboard -> Turnstile into `wrangler secret put TURNSTILE_SECRET_KEY`)"
+    )
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Provision StreamKeeper Cloudflare Free-Tier WAF, Rate Limit, Zero Trust, R2, Turnstile, and Web Analytics."
+    )
+    parser.add_argument("--prod-host", default="streamkeeper.phucndh.tech")
+    parser.add_argument("--staging-host", default="staging.streamkeeper.phucndh.tech")
+    parser.add_argument("--r2-bucket", default="streamkeeper-assets")
+    parser.add_argument(
+        "--admin-emails",
+        default="",
+        help="Comma-separated admin emails allowed through Zero Trust Staging Access",
+    )
+    parser.add_argument(
+        "--apply",
+        action="store_true",
+        help="Execute Cloudflare API changes (omit for safe --dry-run preview)",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    admin_emails = [e.strip() for e in args.admin_emails.split(",") if e.strip()]
+    waf_rules = build_waf_custom_rules(args.prod_host)
+    rl_rules = build_edge_rate_limit_rules()
+    zt_spec = build_zero_trust_staging_app(args.staging_host, admin_emails)
+
+    if not args.apply:
+        print("=== DRY RUN (pass --apply with CLOUDFLARE_API_TOKEN/ACCOUNT_ID/ZONE_ID to apply) ===")
+        print(
+            json.dumps(
+                {
+                    "waf_custom_rules_count": len(waf_rules),
+                    "waf_custom_rules": waf_rules,
+                    "edge_rate_limit_rules": rl_rules,
+                    "zero_trust_staging": zt_spec,
+                    "web_analytics_host": args.prod_host,
+                    "r2_bucket": args.r2_bucket,
+                    "turnstile_host": args.prod_host,
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
+    account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+    zone_id = os.environ.get("CLOUDFLARE_ZONE_ID", "").strip()
+    if not token or not account_id or not zone_id:
+        print(
+            "ERROR: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, and CLOUDFLARE_ZONE_ID are required for --apply.",
+            file=sys.stderr,
+        )
+        return 2
+
+    print("1/6 Applying WAF Custom Rules (5/5 Free Tier)...")
+    _upsert_phase_ruleset(zone_id, "http_request_firewall_custom", waf_rules, token)
+    print("    OK")
+
+    print("2/6 Applying Edge Rate Limiting Rule (1/1 Free Tier)...")
+    _upsert_phase_ruleset(zone_id, "http_ratelimit", rl_rules, token)
+    print("    OK")
+
+    print("3/6 Ensuring Cloudflare Zero Trust Access for Staging...")
+    print("   ", _ensure_zero_trust_staging(account_id, args.staging_host, admin_emails, token))
+
+    print("4/6 Ensuring Cloudflare Web Analytics RUM site...")
+    print("   ", _ensure_web_analytics(account_id, zone_id, args.prod_host, token))
+
+    print("5/6 Ensuring Cloudflare R2 bucket...")
+    print("   ", _ensure_r2_bucket(account_id, args.r2_bucket, token))
+
+    print("6/6 Ensuring Cloudflare Turnstile widget...")
+    print("   ", _ensure_turnstile_widget(account_id, args.prod_host, token))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -33,6 +33,7 @@ from packages.db.models import RecordingFile, RecordingSession, TelegramObject
 from packages.db.session import session_scope
 from packages.db.storage_routing import get_session_storage_credentials
 from packages.storage import cache_accounting
+from packages.storage.r2_offload import fetch_r2_thumbnail_to_file, is_r2_thumbnail_key
 from packages.storage.telegram import TelegramStorage
 from packages.storage.telegram_client import TelegramClient, TelegramFileTooBigError
 
@@ -637,6 +638,22 @@ async def _download_key_to_cache(
         if await asyncio.to_thread(os.path.exists, cache_path):
             log.debug("playback.cache_fill_skipped", key=key, outcome="filled_by_concurrent_request")
             return
+        if is_r2_thumbnail_key(key):
+            await asyncio.to_thread(os.makedirs, os.path.dirname(cache_path), exist_ok=True)
+            r2_partial = cache_path + ".r2.partial"
+            try:
+                if await fetch_r2_thumbnail_to_file(settings, key, r2_partial):
+                    await _finalize_cache_file(r2_partial, cache_path, store, settings)
+                    log.info("playback.cache_fill_r2_hit", key=key)
+                    return
+            except Exception as exc:  # noqa: BLE001
+                log.debug("playback.cache_fill_r2_fallback", key=key, err=str(exc))
+            finally:
+                if await asyncio.to_thread(os.path.exists, r2_partial):
+                    try:
+                        await asyncio.to_thread(os.remove, r2_partial)
+                    except OSError:
+                        pass
         obj = prefetched_obj
         if obj is None:
             async with session_scope() as session:

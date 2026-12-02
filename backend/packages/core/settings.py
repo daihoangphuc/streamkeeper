@@ -93,6 +93,17 @@ class Settings(BaseSettings):
     s3_bucket: str = "recordings"
     s3_presign_expiry_seconds: int = 3600
 
+    # Optional Cloudflare R2 Free-Tier Offload (10 GB storage, $0 egress):
+    # Mirrors thumbnails/storyboards & SQLite backups alongside Telegram storage.
+    # Leave blank to disable completely with zero runtime overhead.
+    r2_account_id: str = ""
+    r2_endpoint_url: str = ""
+    r2_access_key_id: str = ""
+    r2_secret_access_key: str = ""
+    r2_bucket: str = ""
+    r2_offload_thumbnails: bool = True
+    r2_offload_backups: bool = True
+
     # Storage backend: "local" (default -- save to a mounted folder, no external
     # deps), "s3" (Garage / R2 / B2), or "telegram" (private channel as the cold
     # archive tier -- see README section "Telegram storage").

@@ -12,6 +12,8 @@ export type BffSessionState = {
   authenticated: boolean;
   googleEnabled: boolean;
   auth0Enabled: boolean;
+  turnstileSiteKey?: string;
+  webAnalyticsToken?: string;
   mode?: "api_key" | "auth0" | "google";
   email?: string;
 };
@@ -130,6 +132,10 @@ export async function initBffSession(force = false): Promise<BffSessionState> {
         });
       }
       const data = await parseJsonSafe(res);
+      const webAnalyticsToken =
+        typeof data?.webAnalyticsToken === "string" && data.webAnalyticsToken.trim()
+          ? data.webAnalyticsToken.trim()
+          : undefined;
       if (!res.ok || !data || data.enabled !== true) {
         setState({
           checked: true,
@@ -137,6 +143,7 @@ export async function initBffSession(force = false): Promise<BffSessionState> {
           authenticated: false,
           googleEnabled: false,
           auth0Enabled: false,
+          ...(webAnalyticsToken ? { webAnalyticsToken } : {}),
         });
         return state;
       }
@@ -149,6 +156,10 @@ export async function initBffSession(force = false): Promise<BffSessionState> {
       let email = typeof data.email === "string" ? data.email : undefined;
       const googleEnabled = Boolean(data.googleEnabled);
       const auth0Enabled = Boolean(data.auth0Enabled);
+      const turnstileSiteKey =
+        typeof data.turnstileSiteKey === "string" && data.turnstileSiteKey.trim()
+          ? data.turnstileSiteKey.trim()
+          : undefined;
 
       if (authenticated) {
         clearLegacyApiKey();
@@ -166,8 +177,8 @@ export async function initBffSession(force = false): Promise<BffSessionState> {
         }
       } else {
         // Transparent one-time migration for operators who had an API key in localStorage
-        // before Edge BFF was enabled.
-        const legacyKey = readAndClearLegacyApiKey(false);
+        // before Edge BFF was enabled (skip when Turnstile interactive challenge is required).
+        const legacyKey = turnstileSiteKey ? null : readAndClearLegacyApiKey(false);
         if (legacyKey && legacyKey.trim()) {
           try {
             const upgrade = await fetch("/bff/login/key", {
@@ -204,6 +215,8 @@ export async function initBffSession(force = false): Promise<BffSessionState> {
         authenticated,
         googleEnabled,
         auth0Enabled,
+        ...(turnstileSiteKey ? { turnstileSiteKey } : {}),
+        ...(webAnalyticsToken ? { webAnalyticsToken } : {}),
         ...(authenticated ? { mode, email } : {}),
       });
       return state;
@@ -224,7 +237,14 @@ export async function initBffSession(force = false): Promise<BffSessionState> {
   return initPromise;
 }
 
-export async function loginBffWithApiKey(apiKey: string): Promise<BffSessionState> {
+export async function loginBffWithApiKey(
+  apiKey: string,
+  turnstileToken?: string,
+): Promise<BffSessionState> {
+  const payload: Record<string, string> = { apiKey };
+  if (turnstileToken && turnstileToken.trim()) {
+    payload.turnstileToken = turnstileToken.trim();
+  }
   const res = await fetch("/bff/login/key", {
     method: "POST",
     credentials: "same-origin",
@@ -233,7 +253,7 @@ export async function loginBffWithApiKey(apiKey: string): Promise<BffSessionStat
       Accept: "application/json",
       "X-Requested-With": "StreamKeeper",
     },
-    body: JSON.stringify({ apiKey }),
+    body: JSON.stringify(payload),
   });
 
   const data = await parseJsonSafe(res);
@@ -247,6 +267,7 @@ export async function loginBffWithApiKey(apiKey: string): Promise<BffSessionStat
 
   clearLegacyApiKey();
   setState({
+    ...state,
     checked: true,
     enabled: true,
     authenticated: true,

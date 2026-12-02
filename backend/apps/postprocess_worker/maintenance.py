@@ -20,6 +20,7 @@ from packages.core.logging import get_logger
 from packages.core.settings import Settings, get_settings
 from packages.core.timeutil import as_utc
 from packages.storage import get_storage
+from packages.storage.r2_offload import delete_r2_objects_best_effort, mirror_backup_to_r2
 
 log = get_logger("postprocess")
 
@@ -197,6 +198,7 @@ async def _run_one_backup(settings: Settings, db_path: str) -> None:
         backup_key = f"backups/streamkeeper-{dt_str}.db.gz"
 
         await storage.upload_file(compressed_path, backup_key, "application/gzip")
+        await mirror_backup_to_r2(settings, compressed_path, backup_key)
         log.info(
             "backup.success",
             key=backup_key,
@@ -248,6 +250,7 @@ async def prune_old_backups(settings: Settings) -> None:
     for key in expired:
         try:
             await storage.delete(key)
+            await delete_r2_objects_best_effort(settings, key)
             log.info("backup.pruned", key=key)
         except Exception as exc:  # noqa: BLE001 - best-effort cleanup
             log.warning("backup.prune_failed", key=key, err=str(exc))

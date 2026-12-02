@@ -42,12 +42,14 @@ _SECURITY_HEADERS = (
 )
 _STRICT_CSP = (
     "default-src 'self'; "
-    "script-src 'self' 'sha256-g5ilR/Fo01cQ4hCcETeHUmEYApEGTuaOa11fDLb4eKs='; "
+    "script-src 'self' 'sha256-g5ilR/Fo01cQ4hCcETeHUmEYApEGTuaOa11fDLb4eKs=' "
+    "https://challenges.cloudflare.com https://static.cloudflareinsights.com; "
     "style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data: blob: https:; "
     "media-src 'self' blob:; "
-    "connect-src 'self' https://*.auth0.com; "
+    "connect-src 'self' https://*.auth0.com https://cloudflareinsights.com; "
     "font-src 'self' data:; "
+    "frame-src 'self' https://challenges.cloudflare.com; "
     "frame-ancestors 'none'; "
     "base-uri 'self'; "
     "form-action 'self'"

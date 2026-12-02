@@ -6,6 +6,7 @@ import "./styles/fonts.css";
 import "./styles.css";
 import { initBffSession } from "./lib/bff-auth";
 import { preloadActiveLang } from "./lib/i18n";
+import { initCloudflareWebAnalytics } from "./lib/web-analytics";
 import { getRouter } from "./router";
 
 // SPA entry point. The app used to be a TanStack Start (SSR/nitro) build; on the
@@ -13,7 +14,15 @@ import { getRouter } from "./router";
 // reverse-proxies /api and /media, so no Node runtime is needed at all.
 // Fire /bff/session probe and EN dictionary preload (when saved lang === "en")
 // in parallel before React renders to avoid auth waterfalls and VI -> EN text flash.
-void initBffSession();
+const buildTimeAnalyticsToken = import.meta.env.VITE_CF_WEB_ANALYTICS_TOKEN as string | undefined;
+if (buildTimeAnalyticsToken) {
+  initCloudflareWebAnalytics(buildTimeAnalyticsToken);
+}
+void initBffSession().then((session) => {
+  if (session.webAnalyticsToken) {
+    initCloudflareWebAnalytics(session.webAnalyticsToken);
+  }
+});
 const langReady = preloadActiveLang();
 const router = getRouter();
 

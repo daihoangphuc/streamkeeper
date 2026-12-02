@@ -2,6 +2,7 @@ import { createFileRoute, Link, useNavigate, useRouterState } from "@tanstack/re
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { KeyRound, Loader2, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { TurnstileWidget } from "@/components/turnstile-widget";
 import { LangToggle, ThemeToggle } from "@/components/user-menu";
 import { isApiBaseUrlConfigured } from "@/lib/api-client";
 import { useAuth0 } from "@/lib/auth0";
@@ -72,6 +73,8 @@ function Login() {
   const auth0Authenticated = auth0.isAuthenticated;
 
   const [apiKey, setApiKey] = useState("");
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
   const apiKeyInputRef = useRef<HTMLInputElement | null>(null);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -120,11 +123,23 @@ function Login() {
     purgeGlobalQueryCache();
     const currentBff = bff.checked ? bff : await initBffSession();
     if (currentBff.enabled) {
+      if (currentBff.turnstileSiteKey && !turnstileToken) {
+        setError(
+          vi
+            ? "Vui lòng hoàn thành bước xác minh bảo mật trước khi đăng nhập."
+            : "Please complete the security verification before signing in.",
+        );
+        setSubmitting(false);
+        return;
+      }
       try {
-        await loginBffWithApiKey(key);
+        await loginBffWithApiKey(key, turnstileToken ?? undefined);
         void navigate({ to: redirect, replace: true });
       } catch (err) {
         setError(err instanceof Error ? err.message : tr("page.login.reason"));
+        if (currentBff.turnstileSiteKey) {
+          setTurnstileResetNonce((n) => n + 1);
+        }
         setSubmitting(false);
       }
       return;
@@ -255,11 +270,22 @@ function Login() {
                 ) : null}
               </div>
 
+              {bff.enabled && bff.turnstileSiteKey ? (
+                <TurnstileWidget
+                  siteKey={bff.turnstileSiteKey}
+                  lang={lang}
+                  resetNonce={turnstileResetNonce}
+                  onToken={setTurnstileToken}
+                />
+              ) : null}
+
               <Button
                 type="submit"
                 size="lg"
                 variant={showGoogleButton ? "outline" : "default"}
-                disabled={submitting}
+                disabled={
+                  submitting || (Boolean(bff.enabled && bff.turnstileSiteKey) && !turnstileToken)
+                }
                 className="flex w-full items-center justify-center gap-2.5 py-3 text-sm font-medium transition-colors"
               >
                 {submitting ? (

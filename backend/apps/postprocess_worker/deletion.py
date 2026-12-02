@@ -19,6 +19,7 @@ from packages.core.settings import get_settings
 from packages.db.models import RecordingFile, RecordingSession, Target, TelegramObject, UserTarget
 from packages.db.session import session_scope
 from packages.storage import get_storage
+from packages.storage.r2_offload import delete_r2_objects_best_effort
 
 log = get_logger("postprocess")
 
@@ -72,6 +73,7 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
 
             storage_key = row.storage_key
             thumbnail_key = row.thumbnail_key
+            storyboard_key = row.storyboard_key
             rec_format = row.format
 
             prefix = storage_key.rsplit("/", 1)[0] if rec_format == "hls" and "/" in storage_key else None
@@ -226,6 +228,8 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
                     r.deleted_at = datetime.now(UTC)
                     session.add(r)
                     log.info("delete_recording.complete", recording_id=str(rec_uuid))
+            if failed_count == 0 and first_error is None:
+                await delete_r2_objects_best_effort(settings, thumbnail_key, storyboard_key)
 
     except Exception as exc:  # noqa: BLE001
         log.error("delete_recording.failed", recording_id=str(rec_uuid), err=str(exc))

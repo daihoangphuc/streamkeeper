@@ -229,7 +229,7 @@ pub fn apply_security_headers(header: &mut ResponseHeader, strict_csp: bool) -> 
     if strict_csp {
         header.insert_header(
             "Content-Security-Policy",
-            "default-src 'self'; script-src 'self' 'sha256-g5ilR/Fo01cQ4hCcETeHUmEYApEGTuaOa11fDLb4eKs='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' https://*.auth0.com; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+            "default-src 'self'; script-src 'self' 'sha256-g5ilR/Fo01cQ4hCcETeHUmEYApEGTuaOa11fDLb4eKs=' https://challenges.cloudflare.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' https://*.auth0.com https://cloudflareinsights.com; font-src 'self' data:; frame-src 'self' https://challenges.cloudflare.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
         )?;
     }
     header.insert_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")?;

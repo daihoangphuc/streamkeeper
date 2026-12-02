@@ -18,11 +18,18 @@ import {
   handleEdgeBillingWebhook,
   matchBillingWebhookProvider,
 } from "./worker-billing-queue";
+import { type R2AssetsEnv, tryServeSignedR2Asset } from "./worker-r2";
+import { type UptimeEnv, runEdgeUptimeCheck } from "./worker-uptime";
 
-type WorkerEnv = BffEnv & BillingQueueEnv;
+type WorkerEnv = BffEnv & BillingQueueEnv & UptimeEnv & R2AssetsEnv;
 
 interface ExecutionContextLike {
   waitUntil(promise: Promise<unknown>): void;
+}
+
+interface ScheduledControllerLike {
+  cron: string;
+  scheduledTime: number;
 }
 
 const PROXY_PATH =
@@ -150,6 +157,17 @@ export default {
       }
     }
 
+    const r2Response = await tryServeSignedR2Asset(request, url, env);
+    if (r2Response) {
+      if (cacheableImmutableMedia && r2Response.status === 200 && edgeCache && cacheKey) {
+        const putPromise = edgeCache.put(cacheKey, r2Response.clone()).catch(() => {});
+        if (ctx?.waitUntil) {
+          ctx.waitUntil(putPromise);
+        }
+      }
+      return r2Response;
+    }
+
     const proxyAuth = await prepareBffApiProxy(request, url, env);
     if (proxyAuth.errorResponse) {
       return proxyAuth.errorResponse;
@@ -244,5 +262,32 @@ export default {
       }
     }
     await consumeBillingWebhookBatch(batch, env, origin);
+  },
+
+  async scheduled(
+    _controller: ScheduledControllerLike,
+    env: WorkerEnv,
+    ctx?: ExecutionContextLike,
+  ): Promise<void> {
+    const rawOrigin = env.ORIGIN_URL?.trim();
+    let origin: URL | null = null;
+    if (rawOrigin) {
+      try {
+        const parsed = new URL(rawOrigin);
+        if (
+          (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+          parsed.hostname.toLowerCase() !== "origin.example.com"
+        ) {
+          origin = parsed;
+        }
+      } catch {
+        origin = null;
+      }
+    }
+    const task = runEdgeUptimeCheck(env, origin);
+    if (ctx?.waitUntil) {
+      ctx.waitUntil(task);
+    }
+    await task;
   },
 };

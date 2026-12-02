@@ -52,6 +52,7 @@ from packages.db.models import (
 )
 from packages.db.session import session_scope
 from packages.storage import get_storage
+from packages.storage.r2_offload import mirror_thumbnail_to_r2
 from packages.storage.telegram_client import TelegramFloodWaitError
 
 log = get_logger("postprocess")
@@ -82,6 +83,7 @@ async def _upload_thumbnail_safely(
     except Exception as exc:  # noqa: BLE001
         log.warning("finalize.thumbnail_upload_failed", err=str(exc), session_id=str(session_id))
         return False
+    await mirror_thumbnail_to_r2(get_settings(), thumb, thumb_key, thumb_type)
     return True
 
 
@@ -632,6 +634,7 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             if sb_ok:
                 try:
                     await storage.upload_file(sb_path, sb_key, "image/jpeg", **sb_upload_kwargs)
+                    await mirror_thumbnail_to_r2(settings, sb_path, sb_key, "image/jpeg")
                     storyboard_key = sb_key
                 except Exception as exc:  # noqa: BLE001
                     log.warning(

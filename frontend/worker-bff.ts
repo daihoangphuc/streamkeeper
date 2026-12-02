@@ -19,6 +19,9 @@ export interface BffEnv {
   AUTH0_CLIENT_ID?: string;
   AUTH0_CLIENT_SECRET?: string;
   AUTH0_AUDIENCE?: string;
+  TURNSTILE_SITE_KEY?: string;
+  TURNSTILE_SECRET_KEY?: string;
+  CF_WEB_ANALYTICS_TOKEN?: string;
 }
 
 export type BffSessionMode = "api_key" | "auth0" | "google";
@@ -128,6 +131,65 @@ export function isAuth0BffConfigured(
   env: Pick<BffEnv, "AUTH0_DOMAIN" | "AUTH0_CLIENT_ID">,
 ): boolean {
   return Boolean(normalizeAuth0Domain(env.AUTH0_DOMAIN) && env.AUTH0_CLIENT_ID?.trim());
+}
+
+const CF_WEB_ANALYTICS_TOKEN_RE = /^[0-9a-f]{32}$/i;
+
+export function getTurnstileSiteKey(
+  env: Pick<BffEnv, "TURNSTILE_SITE_KEY" | "TURNSTILE_SECRET_KEY">,
+): string | null {
+  const siteKey = env.TURNSTILE_SITE_KEY?.trim();
+  const secretKey = env.TURNSTILE_SECRET_KEY?.trim();
+  if (!siteKey || !secretKey) return null;
+  return siteKey;
+}
+
+export function getWebAnalyticsToken(env: Pick<BffEnv, "CF_WEB_ANALYTICS_TOKEN">): string | null {
+  const token = env.CF_WEB_ANALYTICS_TOKEN?.trim();
+  if (!token || !CF_WEB_ANALYTICS_TOKEN_RE.test(token)) return null;
+  return token;
+}
+
+export async function verifyTurnstileToken(
+  token: string,
+  secret: string,
+  opts: { remoteIp?: string; expectedHostname?: string } = {},
+): Promise<boolean> {
+  const cleanToken = token.trim();
+  if (!cleanToken || cleanToken.length > 2048) return false;
+  try {
+    const form = new URLSearchParams({
+      secret: secret.trim(),
+      response: cleanToken,
+    });
+    if (opts.remoteIp && opts.remoteIp !== "unknown") {
+      form.set("remoteip", opts.remoteIp);
+    }
+    const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Accept: "application/json",
+      },
+      body: form.toString(),
+    });
+    if (!res.ok) return false;
+    const data = (await res.json()) as { success?: unknown; hostname?: unknown };
+    if (data?.success !== true) return false;
+    if (
+      typeof data.hostname === "string" &&
+      data.hostname.trim() &&
+      opts.expectedHostname &&
+      opts.expectedHostname !== "localhost" &&
+      opts.expectedHostname !== "127.0.0.1" &&
+      data.hostname.trim().toLowerCase() !== opts.expectedHostname.toLowerCase()
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 const BFF_SECURITY_HEADERS: Record<string, string> = {
@@ -643,15 +705,18 @@ export async function prepareBffApiProxy(
 }
 
 async function handleGetSession(request: Request, url: URL, env: BffEnv, origin: URL | null) {
+  const webAnalyticsToken = getWebAnalyticsToken(env);
   if (!isBffConfigured(env) || !origin) {
     return jsonResponse(200, {
       enabled: false,
       authenticated: false,
       googleEnabled: false,
       auth0Enabled: false,
+      ...(webAnalyticsToken ? { webAnalyticsToken } : {}),
     });
   }
 
+  const turnstileSiteKey = getTurnstileSiteKey(env);
   const { session, setCookies } = await readAndRefreshSession(request, url, env);
   return jsonResponse(
     200,
@@ -660,6 +725,8 @@ async function handleGetSession(request: Request, url: URL, env: BffEnv, origin:
       authenticated: Boolean(session),
       googleEnabled: isGoogleBffConfigured(env),
       auth0Enabled: isAuth0BffConfigured(env),
+      ...(turnstileSiteKey ? { turnstileSiteKey } : {}),
+      ...(webAnalyticsToken ? { webAnalyticsToken } : {}),
       ...(session ? { mode: session.mode, email: session.email } : {}),
     },
     undefined,
@@ -674,9 +741,9 @@ async function handleLoginWithKey(request: Request, url: URL, env: BffEnv, origi
   const csrfError = verifyCsrf(request, url);
   if (csrfError) return csrfError;
 
-  let body: { apiKey?: unknown } | null = null;
+  let body: { apiKey?: unknown; turnstileToken?: unknown } | null = null;
   try {
-    body = (await request.json()) as { apiKey?: unknown };
+    body = (await request.json()) as { apiKey?: unknown; turnstileToken?: unknown };
   } catch {
     return jsonResponse(400, { detail: "Invalid JSON body" });
   }
@@ -684,6 +751,21 @@ async function handleLoginWithKey(request: Request, url: URL, env: BffEnv, origi
   const apiKey = typeof body?.apiKey === "string" ? body.apiKey.trim() : "";
   if (!apiKey) {
     return jsonResponse(400, { detail: "API key is required" });
+  }
+
+  if (getTurnstileSiteKey(env)) {
+    const turnstileToken =
+      typeof body?.turnstileToken === "string" ? body.turnstileToken.trim() : "";
+    if (!turnstileToken) {
+      return jsonResponse(400, { detail: "Turnstile verification is required" });
+    }
+    const verified = await verifyTurnstileToken(turnstileToken, env.TURNSTILE_SECRET_KEY!, {
+      remoteIp: getEdgeClientIp(request),
+      expectedHostname: url.hostname,
+    });
+    if (!verified) {
+      return jsonResponse(403, { detail: "Turnstile verification failed. Please retry." });
+    }
   }
 
   let upstream: Response;
