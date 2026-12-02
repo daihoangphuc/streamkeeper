@@ -117,23 +117,14 @@ def detect_geo(region: str) -> dict[str, Any]:
         pass
 
     endpoints = (
-        ("http://ip-api.com/json/?fields=status,country,countryCode,city,query,org", "ip-api"),
         ("https://ifconfig.co/json", "ifconfig"),
+        ("https://ipwho.is/", "ipwho"),
     )
     for ep, ep_type in endpoints:
         try:
             req = urllib.request.Request(ep, headers={"User-Agent": "curl/7.81.0"})
             with urllib.request.urlopen(req, timeout=2.5) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
-            if ep_type == "ip-api" and data.get("status") == "success":
-                _GEO_CACHE = {
-                    "country": data.get("country"),
-                    "country_code": data.get("countryCode"),
-                    "city": data.get("city"),
-                    "ip": data.get("query"),
-                    "isp": data.get("org") or "Cloud VPS",
-                }
-                return dict(_GEO_CACHE)
             if ep_type == "ifconfig" and "country_iso" in data:
                 _GEO_CACHE = {
                     "country": data.get("country"),
@@ -141,6 +132,16 @@ def detect_geo(region: str) -> dict[str, Any]:
                     "city": data.get("city"),
                     "ip": data.get("ip"),
                     "isp": data.get("asn_org") or "Cloud VPS",
+                }
+                return dict(_GEO_CACHE)
+            if ep_type == "ipwho" and data.get("success") is True:
+                conn_info = data.get("connection") or {}
+                _GEO_CACHE = {
+                    "country": data.get("country"),
+                    "country_code": data.get("country_code"),
+                    "city": data.get("city"),
+                    "ip": data.get("ip"),
+                    "isp": conn_info.get("isp") or conn_info.get("org") or "Cloud VPS",
                 }
                 return dict(_GEO_CACHE)
         except Exception:  # noqa: BLE001

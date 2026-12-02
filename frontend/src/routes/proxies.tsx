@@ -524,7 +524,7 @@ function ProxiesPage() {
                 }}
                 spellCheck={false}
                 placeholder={
-                  "http://user:pass@192.168.1.1:8080\nsocks5://10.0.0.1:1080\nhttp://proxy.example.com:3128…"
+                  "https://user:pass@203.0.113.10:8080\nsocks5://198.51.100.20:1080\nhttps://proxy.example.com:3128…"
                 }
                 rows={6}
                 className="w-full rounded-lg border border-border bg-surface-2 p-3 font-mono text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
