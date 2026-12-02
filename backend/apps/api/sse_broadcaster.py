@@ -4,8 +4,14 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
+
+try:
+    import orjson as _orjson
+except ImportError:  # pragma: no cover - fallback when optional orjson is absent
+    _orjson = None
 
 from sqlalchemy import literal, select
 
@@ -32,7 +38,131 @@ DROPPABLE_EVENT_TYPES = frozenset({
 
 
 def format_sse(payload: dict) -> str:
+    if _orjson is not None:
+        return f"data: {_orjson.dumps(payload).decode('utf-8')}\n\n"
     return f"data: {json.dumps(payload)}\n\n"
+
+
+@dataclass(slots=True)
+class SharedPollSnapshot:
+    """Single-transaction global snapshot shared across all connected SSE users."""
+
+    admin_user_ids: set[UUID]
+    user_targets: dict[UUID, set[UUID]]
+    all_sessions: list[tuple[Any, ...]]
+    live_targets: set[UUID]
+    deleting_files: list[tuple[UUID, int, int, str, str | None, UUID]]
+
+
+async def fetch_shared_poll_snapshot(active_users: set[UUID]) -> SharedPollSnapshot:
+    """Fetch SSE poll data for ALL connected users in ONE DB transaction (O(1) queries)."""
+    session_cols = (
+        RecordingSession.id,
+        RecordingSession.status,
+        RecordingSession.target_id,
+        RecordingSession.started_at,
+        RecordingSession.error_message,
+        RecordingSession.phase,
+        RecordingSession.progress_done,
+        RecordingSession.progress_total,
+        RecordingSession.progress_bytes_done,
+        RecordingSession.progress_bytes_total,
+        RecordingSession.progress_updated_at,
+    )
+    async with session_scope() as session:
+        user_ids = list(active_users)
+        users = (
+            await session.execute(select(User).where(User.id.in_(user_ids)))
+        ).scalars().all()
+        admin_user_ids = {u.id for u in users if is_admin_user(u)}
+
+        non_admin_ids = [uid for uid in user_ids if uid not in admin_user_ids]
+        user_targets: dict[UUID, set[UUID]] = {uid: set() for uid in non_admin_ids}
+        if non_admin_ids:
+            ut_rows = (
+                await session.execute(
+                    select(UserTarget.user_id, UserTarget.target_id).where(
+                        UserTarget.user_id.in_(non_admin_ids)
+                    )
+                )
+            ).all()
+            for uid, tid in ut_rows:
+                user_targets.setdefault(uid, set()).add(tid)
+
+        recent_rows = (
+            await session.execute(
+                select(*session_cols)
+                .order_by(RecordingSession.created_at.desc())
+                .limit(RECENT_SESSION_LIMIT)
+            )
+        ).all()
+        active_rows = (
+            await session.execute(
+                select(*session_cols).where(RecordingSession.status.in_(ACTIVE_STATES))
+            )
+        ).all()
+        seen_sids: set[UUID] = set()
+        merged_sessions: list[tuple[Any, ...]] = []
+        for row in (*active_rows, *recent_rows):
+            sid = row[0]
+            if sid not in seen_sids:
+                seen_sids.add(sid)
+                merged_sessions.append(tuple(row))
+
+        live_targets = set(
+            (await session.execute(select(Target.id).where(Target.is_live.is_(True))))
+            .scalars()
+            .all()
+        )
+        deleting_files = [
+            tuple(r)
+            for r in (
+                await session.execute(
+                    select(
+                        RecordingFile.id,
+                        RecordingFile.delete_progress_done,
+                        RecordingFile.delete_progress_total,
+                        RecordingFile.state,
+                        RecordingFile.delete_error,
+                        RecordingSession.target_id,
+                    )
+                    .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+                    .where(RecordingFile.state == "deleting")
+                )
+            ).all()
+        ]
+
+    return SharedPollSnapshot(
+        admin_user_ids=admin_user_ids,
+        user_targets=user_targets,
+        all_sessions=merged_sessions,
+        live_targets=live_targets,
+        deleting_files=deleting_files,
+    )
+
+
+def slice_snapshot_for_user(
+    shared: SharedPollSnapshot,
+    user_id: UUID,
+) -> tuple[list[tuple[Any, ...]], set[UUID], list[tuple[Any, ...]]]:
+    """Project a SharedPollSnapshot onto a single user's tenant scope in memory."""
+    if user_id in shared.admin_user_ids:
+        deleting_rows = [row[:5] for row in shared.deleting_files]
+        has_deleting = bool(deleting_rows)
+        rows = [(*row, has_deleting) for row in shared.all_sessions[:RECENT_SESSION_LIMIT]]
+        return rows, set(shared.live_targets), deleting_rows
+
+    owned = shared.user_targets.get(user_id, set())
+    if not owned:
+        return [], set(), []
+    deleting_rows = [row[:5] for row in shared.deleting_files if row[5] in owned]
+    has_deleting = bool(deleting_rows)
+    rows = [
+        (*row, has_deleting)
+        for row in shared.all_sessions
+        if row[2] in owned
+    ][:RECENT_SESSION_LIMIT]
+    return rows, shared.live_targets & owned, deleting_rows
 
 
 async def _is_admin_in_session(session, user_id: UUID) -> bool:
@@ -328,12 +458,17 @@ class SSEBroadcaster:
         self,
         user_id: UUID,
         active_sessions: set[UUID],
+        shared: SharedPollSnapshot | None = None,
     ) -> tuple[bool, list[tuple[str, str]]]:
-        try:
-            rows, db_live_targets, deleting_rows, snap_errors = await snapshots_for_user(user_id)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("sse.snapshot_failed", user_id=str(user_id), err=str(exc))
-            return False, []
+        if shared is not None:
+            rows, db_live_targets, deleting_rows = slice_snapshot_for_user(shared, user_id)
+            snap_errors: dict[str, str] = {}
+        else:
+            try:
+                rows, db_live_targets, deleting_rows, snap_errors = await snapshots_for_user(user_id)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("sse.snapshot_failed", user_id=str(user_id), err=str(exc))
+                return False, []
 
         if "snapshot" in snap_errors:
             log.warning("sse.snapshot_failed", user_id=str(user_id), err=snap_errors["snapshot"])
@@ -555,15 +690,29 @@ class SSEBroadcaster:
                 active_users = set(self._subscribers.values())
                 active_sessions: set[UUID] = set()
 
-                for user_id in active_users:
-                    user_active, events_to_send = await self._process_user(user_id, active_sessions)
-                    if user_active:
-                        active_any = True
-                    if events_to_send:
-                        for q, uid in list(self._subscribers.items()):
-                            if uid == user_id:
+                shared: SharedPollSnapshot | None = None
+                if active_users:
+                    try:
+                        shared = await fetch_shared_poll_snapshot(active_users)
+                    except Exception as exc:  # noqa: BLE001
+                        log.warning("sse.shared_snapshot_failed", err=str(exc))
+
+                if shared is not None:
+                    # Build user -> subscriber queues map once per tick (O(S) instead of O(U * S)).
+                    queues_by_user: dict[UUID, list[asyncio.Queue]] = {}
+                    for q, uid in list(self._subscribers.items()):
+                        queues_by_user.setdefault(uid, []).append(q)
+
+                    for user_id in active_users:
+                        user_active, events_to_send = await self._process_user(
+                            user_id, active_sessions, shared=shared
+                        )
+                        if user_active:
+                            active_any = True
+                        if events_to_send:
+                            for q in queues_by_user.get(user_id, ()):
                                 for etype, ev in events_to_send:
-                                    self._enqueue(q, ev, etype, uid)
+                                    self._enqueue(q, ev, etype, user_id)
 
                 # Preserve UploadStartTimes class on re-build so fallback SID lookups keep working.
                 self._upload_start_times = UploadStartTimes(

@@ -12,7 +12,15 @@ async def test_every_connection_gets_the_required_pragmas():
     async with engine.begin() as conn:
         pragmas = {
             name: (await conn.execute(text(f"PRAGMA {name}"))).scalar()
-            for name in ("journal_mode", "synchronous", "busy_timeout", "foreign_keys", "temp_store", "cache_size")
+            for name in (
+                "journal_mode",
+                "synchronous",
+                "busy_timeout",
+                "foreign_keys",
+                "temp_store",
+                "cache_size",
+                "mmap_size",
+            )
         }
     assert pragmas["journal_mode"] == "wal"
     assert pragmas["synchronous"] == 1          # NORMAL
@@ -20,3 +28,4 @@ async def test_every_connection_gets_the_required_pragmas():
     assert pragmas["foreign_keys"] == 1
     assert pragmas["temp_store"] == 2           # MEMORY
     assert pragmas["cache_size"] == -4096
+    assert pragmas["mmap_size"] == 32 * 1024 * 1024

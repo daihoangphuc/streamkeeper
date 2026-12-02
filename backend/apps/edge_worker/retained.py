@@ -39,13 +39,16 @@ async def _post_segment(
 ) -> tuple[str, float]:
     """Upload one segment to master. Returns ``("ok" | "flood" | "fail", retry_after)``."""
     try:
-        with open(seg_path, "rb") as fh:
+        fh = await asyncio.to_thread(open, seg_path, "rb")
+        try:
             res = await client.post(
                 "/api/v1/nodes/upload-segment",
                 data={"session_id": session_id, "filename": seg_filename},
                 files={"file": (seg_filename, fh, "video/mp2t")},
                 timeout=60.0,
             )
+        finally:
+            await asyncio.to_thread(fh.close)
     except Exception:  # noqa: BLE001
         return "fail", 0.0
     if res.status_code == 200:

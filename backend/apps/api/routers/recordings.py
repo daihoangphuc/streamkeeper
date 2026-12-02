@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import os
 import time
+import weakref
 from datetime import datetime, timedelta
 from uuid import UUID
 
@@ -72,6 +73,31 @@ from packages.storage import get_storage
 
 router = APIRouter(prefix="/api/v1/recordings", tags=["recordings"])
 log = get_logger("api.recordings")
+
+_THUMB_PREWARM_SEMS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
+    weakref.WeakKeyDictionary()
+)
+_THUMB_PREWARM_INFLIGHT: set[str] = set()
+_THUMB_PREWARM_CONCURRENCY = 4
+
+
+def _get_thumb_prewarm_semaphore() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    sem = _THUMB_PREWARM_SEMS.get(loop)
+    if sem is None:
+        sem = asyncio.Semaphore(_THUMB_PREWARM_CONCURRENCY)
+        _THUMB_PREWARM_SEMS[loop] = sem
+    return sem
+
+
+def _collect_missing_thumb_keys(candidates: list[tuple[str, str]], limit: int = 8) -> list[str]:
+    missing: list[str] = []
+    for key, c_path in candidates:
+        if not os.path.exists(c_path):
+            missing.append(key)
+            if len(missing) >= limit:
+                break
+    return missing
 
 # Re-exported engine symbols for tests.
 _EXPORT_TTL_SECONDS = EXPORT_TTL_SECONDS
@@ -254,23 +280,34 @@ async def list_recordings(
         from apps.api.routers._telegram_media import _download_key_to_cache
 
         async def _safe_prewarm(key: str) -> None:
+            sem = _get_thumb_prewarm_semaphore()
             try:
-                await _download_key_to_cache(storage, key, storage.settings)
+                async with sem:
+                    await _download_key_to_cache(storage, key, storage.settings)
             except Exception as exc:  # noqa: BLE001
                 log.debug("recordings.thumbnail_prewarm_failed", key=key, err=str(exc))
+            finally:
+                _THUMB_PREWARM_INFLIGHT.discard(key)
 
-        _warmed = 0
+        thumb_candidates: list[tuple[str, str]] = []
+        seen_thumb_keys: set[str] = set()
         for f in rows:
-            if f.thumbnail_key:
-                try:
-                    c_path = storage.cache_path_for(f.thumbnail_key)
-                except Exception:  # noqa: BLE001
-                    continue
-                if not os.path.exists(c_path):
-                    _spawn_background_task(_safe_prewarm(f.thumbnail_key))
-                    _warmed += 1
-                    if _warmed >= 8:
-                        break
+            tkey = f.thumbnail_key
+            if not tkey or tkey in seen_thumb_keys or tkey in _THUMB_PREWARM_INFLIGHT:
+                continue
+            seen_thumb_keys.add(tkey)
+            try:
+                c_path = storage.cache_path_for(tkey)
+            except Exception:  # noqa: BLE001
+                continue
+            thumb_candidates.append((tkey, c_path))
+
+        if thumb_candidates:
+            missing_keys = await asyncio.to_thread(_collect_missing_thumb_keys, thumb_candidates, 8)
+            for key in missing_keys:
+                if key not in _THUMB_PREWARM_INFLIGHT:
+                    _THUMB_PREWARM_INFLIGHT.add(key)
+                    _spawn_background_task(_safe_prewarm(key))
 
     if not rows:
         return []

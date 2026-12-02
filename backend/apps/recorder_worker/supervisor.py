@@ -303,13 +303,17 @@ async def salvage_tmp_segments(out_dir: str) -> int:
         except OSError:
             continue
         try:
-            with open(playlist_path(out_dir), "a", encoding="utf-8") as fh:
-                fh.write(f"#EXTINF:{duration:.3f},\n{name}\n")
+            await asyncio.to_thread(_append_playlist_segment, playlist_path(out_dir), name, duration)
         except OSError:
             continue
         rescued += 1
         log.info("segment.salvaged", name=name, duration=round(duration, 2))
     return rescued
+
+
+def _append_playlist_segment(path: str, name: str, duration: float) -> None:
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(f"#EXTINF:{duration:.3f},\n{name}\n")
 
 
 async def _kill_and_reap(proc: asyncio.subprocess.Process | None) -> None:
@@ -486,7 +490,7 @@ async def start_ffmpeg_hls(
     # Same reasoning as start_ffmpeg: stderr must never be an unread PIPE or a
     # long recording deadlocks. Append (not truncate) so every respawn's errors
     # accumulate in one diagnosable log.
-    err = open(os.path.join(out_dir, "ffmpeg.log"), "ab")  # noqa: SIM115
+    err = await asyncio.to_thread(open, os.path.join(out_dir, "ffmpeg.log"), "ab")
     try:
         return await asyncio.create_subprocess_exec(
             *cmd, stdin=asyncio.subprocess.DEVNULL,
@@ -494,7 +498,7 @@ async def start_ffmpeg_hls(
             env=_proxy_env(proxy),
         )
     finally:
-        err.close()
+        await asyncio.to_thread(err.close)
 
 
 def _ffmpeg_header_args(headers: dict[str, str] | None) -> list[str]:
@@ -605,7 +609,7 @@ async def start_ffmpeg(
     # DEVNULL avoids that but throws away the reason a recording captured nothing,
     # so redirect stderr to a per-segment log file on the scratch volume instead:
     # no pipe to fill (no deadlock) AND the CDN error is preserved for diagnosis.
-    err = open(f"{out_path}.log", "wb")  # noqa: SIM115 -- fd handed to the child
+    err = await asyncio.to_thread(open, f"{out_path}.log", "wb")
     try:
         return await asyncio.create_subprocess_exec(
             *cmd, stdin=asyncio.subprocess.DEVNULL,
@@ -613,7 +617,7 @@ async def start_ffmpeg(
             env=_proxy_env(proxy),
         )
     finally:
-        err.close()
+        await asyncio.to_thread(err.close)
 
 
 async def terminate(proc, timeout: float = 4.0) -> None:

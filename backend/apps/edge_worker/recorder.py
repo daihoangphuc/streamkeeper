@@ -116,16 +116,32 @@ async def _salvage_tmp_segments(sdir: str, playlist_path: str) -> int:
             continue
         if os.path.exists(playlist_path):
             try:
-                with open(playlist_path, "r+", encoding="utf-8", errors="ignore") as fh:
-                    body = fh.read()
-                    if final_name not in body:
-                        if body and not body.endswith("\n"):
-                            fh.write("\n")
-                        fh.write(f"#EXTINF:{duration:.6f},\n{final_name}\n")
+                await asyncio.to_thread(
+                    _append_salvaged_playlist_entry, playlist_path, final_name, duration
+                )
             except OSError:
                 pass
         rescued += 1
     return rescued
+
+
+def _append_salvaged_playlist_entry(playlist_path: str, final_name: str, duration: float) -> None:
+    with open(playlist_path, "r+", encoding="utf-8", errors="ignore") as fh:
+        body = fh.read()
+        if final_name not in body:
+            if body and not body.endswith("\n"):
+                fh.write("\n")
+            fh.write(f"#EXTINF:{duration:.6f},\n{final_name}\n")
+
+
+def _read_file_bytes(path: str) -> bytes:
+    with open(path, "rb") as fh:
+        return fh.read()
+
+
+def _read_text_file(path: str) -> str:
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
 
 
 def _measure_hls_duration(playlist_path: str, fallback_seconds: int) -> int:
@@ -167,13 +183,13 @@ async def _extract_and_upload_thumbnail(
                 break
 
         if os.path.exists(thumb_file) and os.path.getsize(thumb_file) > 0:
-            with open(thumb_file, "rb") as tf:
-                await client.post(
-                    "/api/v1/nodes/upload-segment",
-                    data={"session_id": session_id, "filename": "thumb.jpg"},
-                    files={"file": ("thumb.jpg", tf, "image/jpeg")},
-                    timeout=30.0,
-                )
+            thumb_bytes = await asyncio.to_thread(_read_file_bytes, thumb_file)
+            await client.post(
+                "/api/v1/nodes/upload-segment",
+                data={"session_id": session_id, "filename": "thumb.jpg"},
+                files={"file": ("thumb.jpg", thumb_bytes, "image/jpeg")},
+                timeout=30.0,
+            )
             log.info("thumbnail_extracted_and_uploaded", session_id=session_id, seg=seg_filename)
             return f"{session_id}/thumb.jpg"
     except asyncio.CancelledError:
@@ -280,8 +296,7 @@ async def _upload_manifest_to_master(
     if not os.path.exists(out_m3u8):
         return False, 0.0
     try:
-        with open(out_m3u8, encoding="utf-8") as fh:
-            manifest_content = fh.read()
+        manifest_content = await asyncio.to_thread(_read_text_file, out_m3u8)
         res = await client.post(
             "/api/v1/nodes/upload-manifest",
             data={"session_id": session_id, "manifest_content": manifest_content},

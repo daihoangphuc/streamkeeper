@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     db_pool_size: int = 1
     db_max_overflow: int = 1
     sqlite_cache_size_kb: int = 4096
+    sqlite_mmap_size_mb: int = 32
     default_language: str = "en"
 
     # Multi-tenant Quota & Rate Limiting (bảo vệ VPS 1GB; <= 0 = không giới hạn)

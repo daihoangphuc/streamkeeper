@@ -525,6 +525,11 @@ async def report_progress(
     return {"status": "ok", "should_stop": bool(sess.stop_requested)}
 
 
+def _create_upload_tempfile():
+    tmp_fh = tempfile.NamedTemporaryFile(mode="wb", delete=False, suffix=".media")
+    return tmp_fh.name, tmp_fh
+
+
 @router.post("/upload-segment", response_model=dict[str, Any])
 async def upload_segment(
     session_id: str = Form(...),
@@ -541,9 +546,7 @@ async def upload_segment(
     max_size = 64 * 1024 * 1024
     head = bytearray()
     total_len = 0
-    with tempfile.NamedTemporaryFile(delete=False, suffix=".media") as tmp_fh:
-        tmp_path = tmp_fh.name
-    fh = await asyncio.to_thread(open, tmp_path, "wb")
+    tmp_path, fh = await asyncio.to_thread(_create_upload_tempfile)
     try:
         try:
             while True:

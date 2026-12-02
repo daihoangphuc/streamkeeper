@@ -74,6 +74,12 @@ class Target(Base):
     __table_args__ = (
         UniqueConstraint("platform_id", "external_username", name="uq_target_platform_username"),
         Index("idx_targets_status", "status"),
+        Index(
+            "idx_targets_is_live",
+            "is_live",
+            postgresql_where=text("is_live IS TRUE"),
+            sqlite_where=text("is_live = 1"),
+        ),
     )
 
 
@@ -233,6 +239,7 @@ class RecordingSession(Base):
         # Hot lookups by owning worker: node detail active-session list and the
         # per-node finished count in apps/api/routers/nodes.py.
         Index("idx_recording_sessions_worker_id", "worker_id"),
+        Index("idx_recording_sessions_worker_status", "worker_id", "status"),
         # The SSE broadcaster orders by created_at DESC LIMIT 300 on every poll
         # (thousands of times/day); keep it indexed so history growth cannot
         # turn that hot query into a full scan + sort on a 1-CPU VPS.
@@ -275,6 +282,7 @@ class RecordingFile(Base):
         # (WHERE state='active') + SSE deleting snapshot.
         Index("idx_recording_files_state", "state"),
         Index("idx_recording_files_created_at", "created_at"),
+        Index("idx_recording_files_state_created_at", "state", "created_at"),
     )
 
 

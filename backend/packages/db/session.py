@@ -35,11 +35,20 @@ if _is_sqlite:
 
     @event.listens_for(engine.sync_engine, "connect")
     def _sqlite_pragmas(dbapi_connection, _connection_record):
-        cache_kb = max(512, abs(int(getattr(get_settings(), "sqlite_cache_size_kb", 4096))))
+        cfg = get_settings()
+        cache_kb = max(512, abs(int(getattr(cfg, "sqlite_cache_size_kb", 4096))))
+        mmap_mb = max(0, int(getattr(cfg, "sqlite_mmap_size_mb", 32)))
+        mmap_bytes = mmap_mb * 1024 * 1024
         cursor = dbapi_connection.cursor()
-        for pragma in ("PRAGMA journal_mode=WAL", "PRAGMA synchronous=NORMAL",
-                       "PRAGMA busy_timeout=60000", "PRAGMA foreign_keys=ON",
-                       "PRAGMA temp_store=MEMORY", f"PRAGMA cache_size=-{cache_kb}"):
+        for pragma in (
+            "PRAGMA journal_mode=WAL",
+            "PRAGMA synchronous=NORMAL",
+            "PRAGMA busy_timeout=60000",
+            "PRAGMA foreign_keys=ON",
+            "PRAGMA temp_store=MEMORY",
+            f"PRAGMA cache_size=-{cache_kb}",
+            f"PRAGMA mmap_size={mmap_bytes}",
+        ):
             cursor.execute(pragma)
         cursor.close()
 SessionFactory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
@@ -199,6 +208,12 @@ async def ensure_schema_compatibility() -> None:
             if "targets" in tables:
                 sync_conn.execute(sqlalchemy.text("UPDATE targets SET check_interval_seconds = 60 WHERE check_interval_seconds < 60"))
                 sync_conn.execute(sqlalchemy.text("CREATE INDEX IF NOT EXISTS idx_targets_status ON targets(status)"))
+                is_live_cond = "is_live = 1" if sync_conn.dialect.name == "sqlite" else "is_live IS TRUE"
+                sync_conn.execute(
+                    sqlalchemy.text(
+                        f"CREATE INDEX IF NOT EXISTS idx_targets_is_live ON targets(is_live) WHERE {is_live_cond}"
+                    )
+                )
             if "users" in tables:
                 sync_conn.execute(sqlalchemy.text("CREATE INDEX IF NOT EXISTS ix_users_api_key_hash ON users(api_key_hash)"))
             if "user_targets" in tables:
@@ -206,8 +221,18 @@ async def ensure_schema_compatibility() -> None:
             if "recording_sessions" in tables:
                 sync_conn.execute(sqlalchemy.text("CREATE INDEX IF NOT EXISTS idx_recording_sessions_target_id ON recording_sessions(target_id)"))
                 sync_conn.execute(sqlalchemy.text("CREATE INDEX IF NOT EXISTS idx_recording_sessions_status ON recording_sessions(status)"))
+                sync_conn.execute(
+                    sqlalchemy.text(
+                        "CREATE INDEX IF NOT EXISTS idx_recording_sessions_worker_status ON recording_sessions(worker_id, status)"
+                    )
+                )
             if "recording_files" in tables:
                 sync_conn.execute(sqlalchemy.text("CREATE INDEX IF NOT EXISTS idx_recording_files_created_at ON recording_files(created_at)"))
+                sync_conn.execute(
+                    sqlalchemy.text(
+                        "CREATE INDEX IF NOT EXISTS idx_recording_files_state_created_at ON recording_files(state, created_at)"
+                    )
+                )
             if "webhooks" in tables:
                 sync_conn.execute(sqlalchemy.text("CREATE INDEX IF NOT EXISTS ix_webhooks_user_id ON webhooks(user_id)"))
         await conn.run_sync(_check)

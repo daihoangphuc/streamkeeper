@@ -42,7 +42,7 @@ async def _run_ffmpeg_remux(
     """Run FFmpeg remux with stderr redirected to file (avoids 64KB PIPE deadlock)."""
     proc: asyncio.subprocess.Process | None = None
     last_report = 0.0
-    log_fh = open(log_path, "ab")  # noqa: ASYNC230, SIM115
+    log_fh = await asyncio.to_thread(open, log_path, "ab")
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd,
@@ -82,7 +82,7 @@ async def _run_ffmpeg_remux(
     finally:
         await _terminate_proc(proc)
         with contextlib.suppress(OSError):
-            log_fh.close()
+            await asyncio.to_thread(log_fh.close)
 
 
 async def run_export_job(node: Any, job_data: dict[str, Any]) -> None:
@@ -157,13 +157,16 @@ async def run_export_job(node: Any, job_data: dict[str, Any]) -> None:
         )
 
         log.info("uploading_exported_mp4_to_master", job_id=job_id, size_bytes=file_size)
-        with open(out_mp4, "rb") as fh:
+        fh = await asyncio.to_thread(open, out_mp4, "rb")
+        try:
             res = await client.post(
                 "/api/v1/nodes/upload-export-file",
                 data={"job_id": job_id},
                 files={"file": (f"{job_id}.mp4", fh, "video/mp4")},
                 timeout=600.0,
             )
+        finally:
+            await asyncio.to_thread(fh.close)
         if res.status_code != 200:
             raise RuntimeError(f"Master rejected uploaded export: {res.text}")
 
