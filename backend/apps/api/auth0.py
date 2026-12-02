@@ -14,6 +14,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.logging import get_logger
+from packages.core.plans import PLAN_FREE, PLAN_UNLIMITED, default_trial_expires_at
 from packages.core.settings import get_settings
 from packages.db.models import AuditLog, User, UserRecording, UserTarget
 
@@ -399,7 +400,8 @@ async def get_or_sync_auth0_user(
             name=name,
             picture=picture,
             role=initial_role,
-            plan_tier="unlimited" if is_admin else "free",
+            plan_tier=PLAN_UNLIMITED if is_admin else PLAN_FREE,
+            plan_expires_at=None if is_admin else default_trial_expires_at(),
             api_key_hash=None,
         )
         session.add(user)
@@ -485,8 +487,9 @@ async def get_or_sync_auth0_user(
         )
         if can_promote and user.role != "owner":
             user.role = "owner"
-            if user.plan_tier in (None, "free"):
-                user.plan_tier = "unlimited"
+            if user.plan_tier in (None, PLAN_FREE):
+                user.plan_tier = PLAN_UNLIMITED
+                user.plan_expires_at = None
             updated = True
         if name and user.name != name:
             user.name = name

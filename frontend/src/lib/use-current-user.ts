@@ -19,6 +19,10 @@ export interface UserProfile {
   plan_tier?: string;
   configured_plan_tier?: string;
   is_plan_expired?: boolean;
+  is_trial?: boolean;
+  is_unlimited?: boolean;
+  can_record?: boolean;
+  trial_days_remaining?: number | null;
   plan_expires_at?: string | null;
   max_targets?: number;
   targets_used?: number;
@@ -65,10 +69,11 @@ export function useCurrentUser(options?: { enabled?: boolean }) {
   )
     .toLowerCase()
     .trim();
-  const planTier =
-    rawPlan === "pro" || rawPlan === "studio" || rawPlan === "unlimited"
+  const planTier = (
+    rawPlan === "pro" || rawPlan === "studio" || rawPlan === "unlimited" || rawPlan === "expired"
       ? rawPlan
-      : ("free" as "free" | "pro" | "studio" | "unlimited");
+      : "free"
+  ) as "free" | "pro" | "studio" | "unlimited" | "expired";
 
   useEffect(() => {
     if (!query.data) return;
@@ -82,21 +87,39 @@ export function useCurrentUser(options?: { enabled?: boolean }) {
     });
   }, [query.data, isAdmin, planTier]);
 
+  const isPlanExpired = Boolean(query.data?.is_plan_expired) || planTier === "expired";
+  const isUnlimited =
+    typeof query.data?.is_unlimited === "boolean"
+      ? query.data.is_unlimited
+      : isAdmin || (planTier === "unlimited" && !isPlanExpired);
+  const canRecord =
+    typeof query.data?.can_record === "boolean" ? query.data.can_record : isAdmin || !isPlanExpired;
+  const isTrial =
+    typeof query.data?.is_trial === "boolean"
+      ? query.data.is_trial
+      : !isAdmin && (query.data?.configured_plan_tier ?? planTier) === "free";
+  const trialDaysRemaining =
+    typeof query.data?.trial_days_remaining === "number" ? query.data.trial_days_remaining : null;
+
   const maxTargets =
     typeof query.data?.max_targets === "number"
       ? query.data.max_targets
-      : isAdmin
+      : isUnlimited
         ? 0
-        : planTier === "studio"
-          ? 35
-          : planTier === "pro"
-            ? 10
-            : 2;
+        : isPlanExpired
+          ? 0
+          : planTier === "studio"
+            ? 35
+            : planTier === "pro"
+              ? 10
+              : 2;
   const targetsUsed = typeof query.data?.targets_used === "number" ? query.data.targets_used : 0;
   const canExportMp4 =
     typeof query.data?.can_export_mp4 === "boolean"
       ? query.data.can_export_mp4
-      : isAdmin || planTier !== "free";
+      : isAdmin ||
+        (!isPlanExpired &&
+          (planTier === "pro" || planTier === "studio" || planTier === "unlimited"));
 
   return {
     ...query,
@@ -109,7 +132,11 @@ export function useCurrentUser(options?: { enabled?: boolean }) {
     isEnvAdmin: Boolean(query.data?.is_env_admin),
     planTier,
     configuredPlanTier: query.data?.configured_plan_tier ?? planTier,
-    isPlanExpired: Boolean(query.data?.is_plan_expired),
+    isPlanExpired,
+    isTrial,
+    isUnlimited,
+    canRecord,
+    trialDaysRemaining,
     planExpiresAt: query.data?.plan_expires_at ?? null,
     maxTargets,
     targetsUsed,

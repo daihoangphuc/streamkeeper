@@ -351,7 +351,10 @@ function UsersPage() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">{lang === "vi" ? "Tất cả gói" : "All Plans"}</SelectItem>
-                <SelectItem value="free">Free</SelectItem>
+                <SelectItem value="free">
+                  {lang === "vi" ? "Dùng thử (Trial)" : "Free Trial"}
+                </SelectItem>
+                <SelectItem value="expired">{lang === "vi" ? "Đã hết hạn" : "Expired"}</SelectItem>
                 <SelectItem value="pro">Pro</SelectItem>
                 <SelectItem value="studio">Studio</SelectItem>
                 <SelectItem value="unlimited">Unlimited</SelectItem>

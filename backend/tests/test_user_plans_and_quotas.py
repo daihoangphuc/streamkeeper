@@ -16,6 +16,8 @@ from apps.api.routers import recordings, targets, users
 from apps.api.schemas import TargetBulkCreate, TargetCreate
 from packages.core.plans import (
     FREE_MAX_TARGETS,
+    FREE_TRIAL_DAYS,
+    PLAN_EXPIRED,
     PLAN_FREE,
     PLAN_PRO,
     PLAN_STUDIO,
@@ -163,7 +165,7 @@ async def test_pro_plan_allows_ten_targets_and_mp4_export():
 
 
 @pytest.mark.asyncio
-async def test_expired_pro_falls_back_to_free_and_owner_unlimited():
+async def test_expired_pro_locks_recording_and_owner_stays_unlimited():
     await _setup_db()
     expired_pro = User(
         email=f"exp_{uuid4().hex[:6]}@ex.com",
@@ -174,9 +176,11 @@ async def test_expired_pro_falls_back_to_free_and_owner_unlimited():
     )
     ent_exp = resolve_user_entitlements(expired_pro)
     assert ent_exp.configured_plan_tier == PLAN_PRO
-    assert ent_exp.plan_tier == PLAN_FREE
+    assert ent_exp.plan_tier == PLAN_EXPIRED
     assert ent_exp.is_plan_expired is True
-    assert ent_exp.max_targets == FREE_MAX_TARGETS
+    assert ent_exp.can_record is False
+    assert ent_exp.is_unlimited is False
+    assert ent_exp.max_targets == 0
     assert ent_exp.can_export_mp4 is False
 
     owner = User(
@@ -188,6 +192,8 @@ async def test_expired_pro_falls_back_to_free_and_owner_unlimited():
     ent_owner = resolve_user_entitlements(owner)
     assert ent_owner.plan_tier == PLAN_UNLIMITED
     assert ent_owner.is_plan_expired is False
+    assert ent_owner.is_unlimited is True
+    assert ent_owner.can_record is True
     assert ent_owner.max_targets == 0
     assert ent_owner.can_export_mp4 is True
 
@@ -269,6 +275,10 @@ async def test_auth0_jit_assigns_free_or_unlimited_plan(monkeypatch):
             )
             assert member_user.role == "member"
             assert member_user.plan_tier == PLAN_FREE
+            assert member_user.plan_expires_at is not None
+            ent_member = resolve_user_entitlements(member_user)
+            assert ent_member.is_trial is True
+            assert ent_member.trial_days_remaining == FREE_TRIAL_DAYS
 
             admin_user = await get_or_sync_auth0_user(
                 session,
@@ -280,6 +290,7 @@ async def test_auth0_jit_assigns_free_or_unlimited_plan(monkeypatch):
             )
             assert admin_user.role == "owner"
             assert admin_user.plan_tier == PLAN_UNLIMITED
+            assert admin_user.plan_expires_at is None
     finally:
         get_settings.cache_clear()
 

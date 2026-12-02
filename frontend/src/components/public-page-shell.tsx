@@ -12,11 +12,27 @@ import { usePublicAuthState } from "@/lib/use-public-auth";
 import { UserShellContext } from "@/lib/user-shell-context";
 import { cn } from "@/lib/utils";
 
-function formatPlanLabel(tier: string): string {
+function formatPlanLabel(
+  tier: string,
+  options: {
+    isPlanExpired: boolean;
+    isTrial: boolean;
+    trialDaysRemaining: number | null;
+    vi: boolean;
+  },
+): string {
   if (tier === "studio") return "Studio";
   if (tier === "pro") return "Pro";
   if (tier === "unlimited") return "Unlimited";
-  return "Free";
+  if (tier === "expired" || options.isPlanExpired) {
+    return options.vi ? "Hết hạn" : "Expired";
+  }
+  if (options.isTrial && options.trialDaysRemaining !== null && options.trialDaysRemaining > 0) {
+    return options.vi
+      ? `Dùng thử · ${options.trialDaysRemaining} ngày`
+      : `Trial · ${options.trialDaysRemaining}d`;
+  }
+  return options.vi ? "Dùng thử 7 ngày" : "7-day Trial";
 }
 
 interface PublicPageShellProps {
@@ -42,12 +58,26 @@ function PublicPageShellInner({
     isAdmin,
     isLoading: userLoading,
     planTier,
+    configuredPlanTier,
+    isPlanExpired,
+    isTrial,
+    canRecord,
+    trialDaysRemaining,
   } = useCurrentUser({
     enabled: effectiveAuthed,
   });
 
   const roleReady = !userLoading || Boolean(bootHint?.authenticated);
   const showUserWorkspaceNav = effectiveAuthed && roleReady && !isAdmin;
+  const showExpiredBanner =
+    showUserWorkspaceNav && !userLoading && (isPlanExpired || !canRecord || planTier === "expired");
+  const showTrialBanner =
+    showUserWorkspaceNav &&
+    !userLoading &&
+    !showExpiredBanner &&
+    isTrial &&
+    trialDaysRemaining !== null &&
+    trialDaysRemaining > 0;
 
   const navLinks: ReadonlyArray<{ to: string; label: string; matchPrefix: boolean }> =
     showUserWorkspaceNav
@@ -133,9 +163,21 @@ function PublicPageShellInner({
                 <Link
                   to="/pricing"
                   title={vi ? "Xem gói dịch vụ" : "View plan & quota"}
-                  className="hidden items-center rounded-md border border-border bg-surface-2 px-2.5 py-1.5 text-xs font-semibold text-foreground transition-colors hover:border-primary/40 md:inline-flex"
+                  className={cn(
+                    "hidden items-center rounded-md border px-2.5 py-1.5 text-xs font-semibold transition-colors md:inline-flex",
+                    isPlanExpired || planTier === "expired"
+                      ? "border-destructive/40 bg-destructive/10 text-destructive hover:border-destructive/60"
+                      : isTrial
+                        ? "border-warn/40 bg-warn/10 text-warn hover:border-warn/60"
+                        : "border-border bg-surface-2 text-foreground hover:border-primary/40",
+                  )}
                 >
-                  {formatPlanLabel(planTier)}
+                  {formatPlanLabel(planTier, {
+                    isPlanExpired,
+                    isTrial,
+                    trialDaysRemaining,
+                    vi,
+                  })}
                 </Link>
               ) : null}
               <LangToggle />
@@ -196,6 +238,54 @@ function PublicPageShellInner({
             </nav>
           </div>
         </header>
+
+        {showExpiredBanner ? (
+          <div
+            role="alert"
+            className="border-b border-destructive/35 bg-destructive/10 text-destructive"
+          >
+            <div
+              className={cn(
+                "mx-auto flex w-full flex-col justify-between gap-2 px-4 py-2.5 text-xs sm:flex-row sm:items-center sm:px-6",
+                maxWidthClass,
+              )}
+            >
+              <span>
+                {configuredPlanTier === "free"
+                  ? vi
+                    ? "Gói dùng thử 7 ngày của bạn đã hết hạn — các kênh theo dõi tự động đã tạm dừng. Bạn vẫn xem lại được bản ghi cũ; nâng cấp Pro hoặc Studio để tiếp tục ghi hình."
+                    : "Your 7-day free trial has expired — automated channel recording is paused. Existing recordings remain viewable; upgrade to Pro or Studio to resume recording."
+                  : vi
+                    ? "Gói đăng ký của bạn đã hết hạn — các kênh theo dõi tự động đã tạm dừng. Gia hạn Pro hoặc Studio để tiếp tục ghi hình."
+                    : "Your subscription has expired — automated channel recording is paused. Renew Pro or Studio to resume recording."}
+              </span>
+              <Button asChild size="sm" className="h-7 shrink-0 px-3 text-xs">
+                <Link to="/pricing">{vi ? "Nâng cấp ngay" : "Upgrade now"}</Link>
+              </Button>
+            </div>
+          </div>
+        ) : showTrialBanner ? (
+          <div role="status" className="border-b border-warn/30 bg-warn/10 text-foreground">
+            <div
+              className={cn(
+                "mx-auto flex w-full flex-col justify-between gap-2 px-4 py-2 text-xs sm:flex-row sm:items-center sm:px-6",
+                maxWidthClass,
+              )}
+            >
+              <span>
+                {vi
+                  ? `Bạn đang dùng thử miễn phí 7 ngày (còn ${trialDaysRemaining} ngày). Nâng cấp Pro hoặc Studio để tiếp tục ghi hình không gián đoạn và tải file MP4.`
+                  : `You are on a 7-day free trial (${trialDaysRemaining} ${trialDaysRemaining === 1 ? "day" : "days"} left). Upgrade to Pro or Studio for uninterrupted recording and MP4 downloads.`}
+              </span>
+              <Link
+                to="/pricing"
+                className="shrink-0 font-semibold text-primary underline underline-offset-2 hover:opacity-80"
+              >
+                {vi ? "Xem bảng giá →" : "View pricing →"}
+              </Link>
+            </div>
+          </div>
+        ) : null}
 
         <main
           id="main-content"

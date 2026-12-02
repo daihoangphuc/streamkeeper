@@ -180,8 +180,8 @@ function Login() {
             <p className="mt-1 text-xs text-muted-foreground">
               {isRegister
                 ? vi
-                  ? "Đăng nhập bằng Google để khởi tạo tài khoản StreamKeeper miễn phí ngay lập tức."
-                  : "Sign in with Google to create your free StreamKeeper account instantly."
+                  ? "Đăng nhập bằng Google để bắt đầu gói dùng thử 7 ngày miễn phí trên StreamKeeper ngay lập tức."
+                  : "Sign in with Google to start your 7-day free trial on StreamKeeper instantly."
                 : tr("page.login.subtitle")}
             </p>
           </div>

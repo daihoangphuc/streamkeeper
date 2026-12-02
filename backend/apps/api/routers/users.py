@@ -24,8 +24,10 @@ from apps.api.target_service import detach_target, enforce_user_target_cap
 from packages.core.logging import get_logger
 from packages.core.plans import (
     ALLOWED_PLAN_TIERS,
+    PLAN_EXPIRED,
     PLAN_FREE,
     PLAN_UNLIMITED,
+    default_trial_expires_at,
     resolve_user_entitlements,
 )
 from packages.core.security import decrypt_db_secret, encrypt_db_secret
@@ -63,6 +65,10 @@ class UserProfileOut(BaseModel):
     plan_tier: str = PLAN_FREE
     configured_plan_tier: str = PLAN_FREE
     is_plan_expired: bool = False
+    is_trial: bool = False
+    is_unlimited: bool = False
+    can_record: bool = True
+    trial_days_remaining: int | None = None
     plan_expires_at: UtcDatetime | None = None
     max_targets: int = 2
     targets_used: int = 0
@@ -120,6 +126,10 @@ async def get_current_user_profile(
         plan_tier=entitlements.plan_tier,
         configured_plan_tier=entitlements.configured_plan_tier,
         is_plan_expired=entitlements.is_plan_expired,
+        is_trial=entitlements.is_trial,
+        is_unlimited=entitlements.is_unlimited,
+        can_record=entitlements.can_record,
+        trial_days_remaining=entitlements.trial_days_remaining,
         plan_expires_at=entitlements.plan_expires_at,
         max_targets=entitlements.max_targets,
         targets_used=targets_used,
@@ -269,6 +279,10 @@ class UserAdminOut(BaseModel):
     plan_tier: str = PLAN_FREE
     configured_plan_tier: str = PLAN_FREE
     is_plan_expired: bool = False
+    is_trial: bool = False
+    is_unlimited: bool = False
+    can_record: bool = True
+    trial_days_remaining: int | None = None
     plan_expires_at: UtcDatetime | None = None
     max_targets: int = 2
     max_targets_override: int | None = None
@@ -463,6 +477,10 @@ def _to_user_admin_out(
         plan_tier=entitlements.plan_tier,
         configured_plan_tier=entitlements.configured_plan_tier,
         is_plan_expired=entitlements.is_plan_expired,
+        is_trial=entitlements.is_trial,
+        is_unlimited=entitlements.is_unlimited,
+        can_record=entitlements.can_record,
+        trial_days_remaining=entitlements.trial_days_remaining,
         plan_expires_at=entitlements.plan_expires_at,
         max_targets=entitlements.max_targets,
         max_targets_override=u.max_targets_override,
@@ -521,6 +539,15 @@ async def list_users(
                 or_(
                     User.plan_tier == PLAN_FREE,
                     and_(User.plan_tier.is_(None), ~is_admin_expr),
+                )
+            )
+        elif clean_plan == PLAN_EXPIRED:
+            base_filter.append(
+                and_(
+                    ~is_admin_expr,
+                    or_(User.plan_tier.is_(None), User.plan_tier != PLAN_UNLIMITED),
+                    User.plan_expires_at.is_not(None),
+                    User.plan_expires_at <= utc_now(),
                 )
             )
         else:
@@ -607,13 +634,22 @@ async def create_user(
         if payload.storage_channel_id is not None
         else payload.telegram_chat_id
     )
+    resolved_expires_at = payload.plan_expires_at
+    if (
+        resolved_plan == PLAN_FREE
+        and clean_role not in ("owner", "admin")
+        and resolved_expires_at is None
+        and "plan_expires_at" not in payload.model_fields_set
+    ):
+        resolved_expires_at = default_trial_expires_at()
+
     new_user = User(
         email=clean_email,
         name=payload.name.strip() if payload.name and payload.name.strip() else None,
         role=clean_role,
         plan_tier=resolved_plan,
         max_targets_override=clean_override,
-        plan_expires_at=payload.plan_expires_at,
+        plan_expires_at=resolved_expires_at,
         telegram_chat_id=raw_storage_chan.strip() if raw_storage_chan and raw_storage_chan.strip() else None,
         api_key_hash=None,
     )

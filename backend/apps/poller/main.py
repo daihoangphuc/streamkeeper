@@ -9,7 +9,7 @@ import random
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import case, exists, func, or_, select, update
+from sqlalchemy import and_, case, exists, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from packages.adapters.base import ResolvedTarget
@@ -19,7 +19,7 @@ from packages.core.logging import configure_logging, get_logger
 from packages.core.metrics import live_checks_total
 from packages.core.settings import get_settings
 from packages.core.timeutil import as_utc
-from packages.db.models import Platform, RecordingSession, Target, UserTarget
+from packages.db.models import Platform, RecordingSession, Target, User, UserTarget
 from packages.db.session import session_scope
 
 log = get_logger("poller")
@@ -248,20 +248,49 @@ async def _open_session(target_id, room_id: str | None, title: str | None = None
 async def poll_cycle(registry: AdapterRegistry, settings) -> None:
     now = _now()
     async with session_scope() as session:
-        # Only poll targets somebody actually watches. Without the EXISTS a
-        # target that every user removed (but which keeps recording history, so
-        # the row survives) would still be polled -- and would still open new
-        # recording sessions for a stream nobody asked for.
-        watched = exists().where(UserTarget.target_id == Target.id)
+        # Only poll targets somebody with an active, non-expired plan actually watches.
+        # Expired 7-day trials and expired paid plans immediately stop triggering
+        # live checks & recordings while keeping shared targets running for any
+        # other entitled user watching the same channel.
+        admin_emails = getattr(settings, "admin_emails_set", frozenset())
+        is_privileged_user = (
+            or_(
+                func.lower(User.role).in_(("owner", "admin")),
+                func.lower(User.email).in_(admin_emails),
+            )
+            if admin_emails
+            else func.lower(User.role).in_(("owner", "admin"))
+        )
+        entitled_user = and_(
+            or_(User.is_suspended.is_(False), is_privileged_user),
+            or_(
+                is_privileged_user,
+                func.lower(User.plan_tier) == "unlimited",
+                User.plan_expires_at.is_(None),
+                User.plan_expires_at > now,
+            ),
+        )
+        watched = exists(
+            select(1)
+            .select_from(UserTarget)
+            .join(User, User.id == UserTarget.user_id)
+            .where(UserTarget.target_id == Target.id, entitled_user)
+        )
         targets = (
             await session.execute(
                 select(Target).where(Target.status.in_(("active", "paused", "error")), watched)
             )
         ).scalars().all()
 
-        active_watcher_subq = exists().where(
-            UserTarget.target_id == Target.id,
-            or_(UserTarget.status == "active", UserTarget.status.is_(None)),
+        active_watcher_subq = exists(
+            select(1)
+            .select_from(UserTarget)
+            .join(User, User.id == UserTarget.user_id)
+            .where(
+                UserTarget.target_id == Target.id,
+                or_(UserTarget.status == "active", UserTarget.status.is_(None)),
+                entitled_user,
+            )
         )
         active_watched_target_ids = set(
             (

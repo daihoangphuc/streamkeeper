@@ -197,7 +197,9 @@ export function CreateUserDialog({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="free">Free (2 targets)</SelectItem>
+                  <SelectItem value="free">
+                    {lang === "vi" ? "Dùng thử 7 ngày (2 targets)" : "Free Trial (7d · 2 targets)"}
+                  </SelectItem>
                   <SelectItem value="pro">Pro (10 · MP4)</SelectItem>
                   <SelectItem value="studio">Studio (35 · MP4)</SelectItem>
                   <SelectItem value="unlimited">Unlimited (∞ · Admin)</SelectItem>
@@ -456,7 +458,9 @@ export function EditUserDialog({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="free">Free (2 targets)</SelectItem>
+                  <SelectItem value="free">
+                    {lang === "vi" ? "Dùng thử 7 ngày (2 targets)" : "Free Trial (7d · 2 targets)"}
+                  </SelectItem>
                   <SelectItem value="pro">Pro (10 · MP4)</SelectItem>
                   <SelectItem value="studio">Studio (35 · MP4)</SelectItem>
                   <SelectItem value="unlimited">Unlimited (∞ · Admin)</SelectItem>

@@ -65,8 +65,27 @@ _revive_target = revive_target
 _stop_lock = stop_lock
 
 
+def _ensure_active_subscription(entitlements, lang: str) -> None:
+    """Block creating or re-enabling targets once a 7-day trial or paid plan expires."""
+    if entitlements.can_record:
+        return
+    if entitlements.configured_plan_tier == "free":
+        detail = (
+            "Gói dùng thử 7 ngày của bạn đã hết hạn. Vui lòng nâng cấp lên gói Pro hoặc Studio để tiếp tục thêm và ghi hình kênh."
+            if lang == "vi"
+            else "Your 7-day free trial has expired. Please upgrade to Pro or Studio to continue adding and recording channels."
+        )
+    else:
+        detail = (
+            "Gói đăng ký của bạn đã hết hạn. Vui lòng gia hạn Pro hoặc Studio để tiếp tục ghi hình tự động."
+            if lang == "vi"
+            else "Your subscription has expired. Please renew Pro or Studio to continue automated recording."
+        )
+    raise HTTPException(status_code=403, detail=detail)
+
+
 def _ensure_free_byos_configured(user: User, entitlements, settings, lang: str) -> None:
-    """Optionally require Free-plan users to link a personal cloud storage channel."""
+    """Optionally require Free-trial users to link a personal cloud storage channel."""
     if (
         settings.require_byos_storage_for_free
         and entitlements.plan_tier == "free"
@@ -75,9 +94,9 @@ def _ensure_free_byos_configured(user: User, entitlements, settings, lang: str) 
         raise HTTPException(
             status_code=400,
             detail=(
-                "Gói Free yêu cầu liên kết kênh lưu trữ đám mây cá nhân trước khi thêm target."
+                "Gói Dùng thử 7 ngày yêu cầu liên kết kênh lưu trữ đám mây cá nhân trước khi thêm target."
                 if lang == "vi"
-                else "Free plan requires linking a personal cloud storage channel before adding targets."
+                else "7-day Free Trial requires linking a personal cloud storage channel before adding targets."
             ),
         )
 
@@ -143,8 +162,9 @@ async def create_targets_bulk(
         and existing_links_by_tid[existing_by_name[u].id].status != "active"
     )
     if new_links_needed > 0 or reactivations_needed > 0:
+        _ensure_active_subscription(entitlements, lang)
         _ensure_free_byos_configured(user, entitlements, settings, lang)
-    if quota_limit > 0 and (new_links_needed > 0 or reactivations_needed > 0):
+    if not entitlements.is_unlimited and (new_links_needed > 0 or reactivations_needed > 0):
         if new_links_needed > 0:
             current_count = int(
                 (
@@ -282,9 +302,10 @@ async def create_target(
     if link is None:
         settings = get_settings()
         entitlements = resolve_user_entitlements(user, settings)
+        _ensure_active_subscription(entitlements, lang)
         _ensure_free_byos_configured(user, entitlements, settings, lang)
         quota_limit = entitlements.max_targets
-        if quota_limit > 0:
+        if not entitlements.is_unlimited:
             count = (
                 await session.execute(
                     select(func.count()).select_from(UserTarget).where(UserTarget.user_id == user.id)
@@ -307,8 +328,9 @@ async def create_target(
         if link.status != "active":
             settings = get_settings()
             entitlements = resolve_user_entitlements(user, settings)
+            _ensure_active_subscription(entitlements, lang)
             _ensure_free_byos_configured(user, entitlements, settings, lang)
-            if entitlements.max_targets > 0:
+            if not entitlements.is_unlimited:
                 active_count = int(
                     (
                         await session.execute(
@@ -434,8 +456,9 @@ async def update_target(
         if body.enabled and user_target.status != "active":
             settings = get_settings()
             entitlements = resolve_user_entitlements(user, settings)
+            _ensure_active_subscription(entitlements, lang)
             _ensure_free_byos_configured(user, entitlements, settings, lang)
-            if entitlements.max_targets > 0:
+            if not entitlements.is_unlimited:
                 user_active_count = int(
                     (
                         await session.execute(

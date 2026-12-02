@@ -60,7 +60,8 @@ function formatPlanName(tier: string): string {
   if (norm === "studio") return "Studio";
   if (norm === "pro") return "Pro";
   if (norm === "unlimited") return "Unlimited";
-  return "Free";
+  if (norm === "expired") return "Expired";
+  return "Free Trial";
 }
 
 function formatOrderStatus(status: string, vi: boolean): string {
@@ -343,25 +344,26 @@ function PricingPage() {
   }> = [
     {
       id: "free",
-      name: "Free",
+      name: vi ? "Dùng thử 7 ngày" : "7-Day Free Trial",
       tagline: vi
-        ? "Trải nghiệm ghi hình livestream tự động 24/7 hoàn toàn miễn phí."
-        : "Try automated 24/7 livestream recording at zero cost.",
+        ? "Trải nghiệm ghi hình livestream tự động 24/7 trong 7 ngày miễn phí, không cần thẻ."
+        : "Try automated 24/7 livestream recording free for 7 days, no card required.",
+      badge: vi ? "7 ngày" : "7 days",
       icon: Zap,
       features: vi
         ? [
+            "Dùng thử đầy đủ 7 ngày kể từ khi đăng ký",
             "Tối đa 2 kênh theo dõi tự động",
             "Ghi hình 24/7 chất lượng gốc",
             "Xem lại trực tuyến mượt mà trên trình duyệt",
-            "Lưu trữ đám mây tự động, không cần cài đặt",
-            "Đăng nhập nhanh bằng Google",
+            "Đăng nhập nhanh bằng Google, không cần thẻ",
           ]
         : [
+            "Full 7-day trial starting from sign-up",
             "Up to 2 automated monitored channels",
             "24/7 original-quality recording",
             "Smooth online browser playback",
-            "Automatic cloud archiving",
-            "Fast Google sign-in",
+            "Instant Google sign-in, no card required",
           ],
     },
     {
@@ -421,6 +423,12 @@ function PricingPage() {
     studio: string | boolean;
   }> = [
     {
+      label: vi ? "Thời hạn sử dụng" : "Plan duration",
+      free: vi ? "7 ngày dùng thử" : "7-day trial",
+      pro: vi ? "Theo chu kỳ đăng ký" : "Active subscription",
+      studio: vi ? "Theo chu kỳ đăng ký" : "Active subscription",
+    },
+    {
       label: vi ? "Số kênh theo dõi tự động" : "Monitored channels",
       free: vi ? "2 kênh" : "2 channels",
       pro: vi ? "10 kênh" : "10 channels",
@@ -479,8 +487,8 @@ function PricingPage() {
           a: "Giới hạn 35 kênh giúp đảm bảo tốc độ bắt live, băng thông ghi 1080p60 và chất lượng ổn định 24/7 cho mọi người dùng mà không bị quá tải máy chủ. Nếu Agency/Team cần theo dõi trên 35 kênh, bạn có thể liên hệ để mở hạn mức riêng.",
         },
         {
-          q: "Nếu gói Pro / Studio hết hạn thì các bản ghi cũ có bị mất không?",
-          a: "Không. Tài khoản sẽ tự động chuyển về hạn mức gói Free (giới hạn 2 kênh mới và khóa nút xuất MP4), nhưng danh sách kênh và toàn bộ bản ghi hiện có vẫn được giữ nguyên để bạn xem lại.",
+          q: "Khi hết 7 ngày dùng thử hoặc gói Pro / Studio hết hạn thì sao?",
+          a: "Hệ thống tự động tạm dừng theo dõi và ghi hình mới để tiết kiệm tài nguyên, nhưng toàn bộ bản ghi đã lưu vẫn giữ nguyên để bạn xem lại trực tuyến trong thời hạn lưu trữ. Chỉ cần nâng cấp hoặc gia hạn để bật lại ghi hình ngay lập tức.",
         },
       ]
     : [
@@ -497,8 +505,8 @@ function PricingPage() {
           a: "A clear 35-channel cap guarantees consistent 24/7 live detection, 1080p60 capture throughput, and fast MP4 exports for every workspace. Agencies requiring higher volume can request a custom quota override.",
         },
         {
-          q: "What happens to my recordings if my paid plan expires?",
-          a: "Your account gracefully reverts to Free limits (2 new channels, MP4 export locked). Your existing monitored channels and recordings remain intact and viewable online.",
+          q: "What happens when my 7-day trial or paid plan expires?",
+          a: "Automated channel monitoring and new recordings pause automatically, while your existing recordings remain viewable online within the retention window. Upgrade or renew anytime to resume recording.",
         },
       ];
 
@@ -591,8 +599,8 @@ function PricingPage() {
             </h1>
             <p className="text-sm leading-relaxed text-muted-foreground sm:text-base">
               {vi
-                ? "Bắt đầu miễn phí hôm nay. Nâng cấp lên Pro hoặc Studio bất cứ lúc nào để theo dõi nhiều kênh hơn và tải video MP4 không giới hạn — thanh toán an toàn qua Polar."
-                : "Start free today. Upgrade to Pro or Studio anytime for higher channel quotas and unlimited MP4 downloads — securely billed worldwide via Polar."}
+                ? "Bắt đầu với 7 ngày dùng thử miễn phí không cần thẻ. Nâng cấp lên Pro hoặc Studio bất cứ lúc nào để ghi hình liên tục nhiều kênh hơn và tải video MP4 không giới hạn — thanh toán an toàn qua Polar."
+                : "Start with a 7-day free trial — no card required. Upgrade to Pro or Studio anytime for continuous recording, higher channel quotas, and unlimited MP4 downloads via Polar."}
             </p>
           </div>
 
@@ -655,9 +663,22 @@ function PricingPage() {
                 <div className="mt-1 flex items-center gap-2">
                   <Badge
                     variant="secondary"
-                    className="rounded px-2.5 py-0.5 text-xs font-semibold text-primary"
+                    className={cn(
+                      "rounded px-2.5 py-0.5 text-xs font-semibold",
+                      currentUser.isPlanExpired
+                        ? "bg-destructive/15 text-destructive"
+                        : "text-primary",
+                    )}
                   >
-                    {formatPlanName(currentUser.planTier)}
+                    {currentUser.isPlanExpired
+                      ? vi
+                        ? "Đã hết hạn"
+                        : "Expired"
+                      : currentUser.isTrial && currentUser.trialDaysRemaining
+                        ? vi
+                          ? `Dùng thử · còn ${currentUser.trialDaysRemaining} ngày`
+                          : `Free Trial · ${currentUser.trialDaysRemaining}d left`
+                        : formatPlanName(currentUser.planTier)}
                   </Badge>
                 </div>
               </div>
@@ -667,7 +688,7 @@ function PricingPage() {
                 </div>
                 <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-foreground">
                   {currentUser.targetsUsed} /{" "}
-                  {currentUser.maxTargets === 0 ? "∞" : currentUser.maxTargets}
+                  {currentUser.isUnlimited ? "∞" : currentUser.maxTargets}
                 </div>
               </div>
               <div>
@@ -693,14 +714,17 @@ function PricingPage() {
                 <div className="text-[11px] text-muted-foreground">
                   {vi ? "Hạn sử dụng gói" : "Plan expiration"}
                 </div>
-                <div className="mt-1 font-mono text-sm font-medium tabular-nums text-foreground">
+                <div
+                  className={cn(
+                    "mt-1 font-mono text-sm font-medium tabular-nums",
+                    currentUser.isPlanExpired ? "text-destructive" : "text-foreground",
+                  )}
+                >
                   {currentUser.planExpiresAt
                     ? fmtOrderDate(currentUser.planExpiresAt, vi)
-                    : currentUser.planTier === "free"
-                      ? vi
-                        ? "Không giới hạn thời gian"
-                        : "No expiration"
-                      : "∞"}
+                    : currentUser.isUnlimited
+                      ? "∞"
+                      : "—"}
                 </div>
               </div>
             </div>
@@ -813,13 +837,17 @@ function PricingPage() {
                       </span>
                       {totalCents > 0 ? (
                         <span className="text-sm text-muted-foreground">{cycleSuffix}</span>
-                      ) : null}
+                      ) : (
+                        <span className="text-sm text-muted-foreground">
+                          {vi ? "/ 7 ngày" : "/ 7 days"}
+                        </span>
+                      )}
                     </div>
                     <p className="mt-1.5 min-h-[1.25rem] text-xs text-muted-foreground">
                       {totalCents === 0
                         ? vi
-                          ? "Miễn phí mãi mãi, không cần thẻ"
-                          : "Free forever, no card required"
+                          ? "Dùng thử 7 ngày miễn phí, không cần thẻ"
+                          : "7-day free trial, no card required"
                         : cycle === "monthly"
                           ? vi
                             ? "Thanh toán USD linh hoạt · Hủy bất cứ lúc nào"
@@ -850,7 +878,11 @@ function PricingPage() {
                       disabled={
                         isCreating ||
                         (isAdminAccount && tier.id !== "free") ||
-                        (isSuspendedAccount && tier.id !== "free")
+                        (isSuspendedAccount && tier.id !== "free") ||
+                        (isAuthenticated &&
+                          !isAdminAccount &&
+                          currentUser.isPlanExpired &&
+                          tier.id === "free")
                       }
                       onClick={() => handleSelectPlan(tier.id)}
                     >
@@ -880,15 +912,21 @@ function PricingPage() {
                         )
                       ) : tier.id === "free" ? (
                         isAuthenticated ? (
-                          vi ? (
+                          currentUser.isPlanExpired ? (
+                            vi ? (
+                              "Đã hết 7 ngày dùng thử"
+                            ) : (
+                              "7-day trial ended"
+                            )
+                          ) : vi ? (
                             "Vào quản lý kênh"
                           ) : (
                             "Go to Channels"
                           )
                         ) : vi ? (
-                          "Bắt đầu miễn phí"
+                          "Dùng thử 7 ngày miễn phí"
                         ) : (
-                          "Start for free"
+                          "Start 7-day free trial"
                         )
                       ) : hasActivePolarSubscription ? (
                         isCurrent ? (
@@ -1101,7 +1139,9 @@ function PricingPage() {
                     <th className="px-5 py-3.5 font-semibold text-foreground">
                       {vi ? "Tính năng" : "Feature"}
                     </th>
-                    <th className="px-4 py-3.5 text-center font-semibold text-foreground">Free</th>
+                    <th className="px-4 py-3.5 text-center font-semibold text-foreground">
+                      {vi ? "Dùng thử (7 ngày)" : "Free Trial (7d)"}
+                    </th>
                     <th className="px-4 py-3.5 text-center font-semibold text-primary">Pro</th>
                     <th className="px-4 py-3.5 text-center font-semibold text-foreground">
                       Studio

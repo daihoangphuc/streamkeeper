@@ -7,10 +7,10 @@
  * vẫn được bảo vệ ở tầng Backend + Edge BFF HttpOnly cookie.
  */
 
-export type UiBootPlanTier = "free" | "pro" | "studio" | "unlimited";
+export type UiBootPlanTier = "free" | "pro" | "studio" | "unlimited" | "expired";
 
 function normalizePlanTier(raw: unknown): UiBootPlanTier {
-  if (raw === "pro" || raw === "studio" || raw === "unlimited") return raw;
+  if (raw === "pro" || raw === "studio" || raw === "unlimited" || raw === "expired") return raw;
   return "free";
 }
 

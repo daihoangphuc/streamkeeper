@@ -76,19 +76,35 @@ const PLAN_CONFIG: Record<string, { label: string; color: string }> = {
     color: "bg-signal/15 text-signal border-signal/30",
   },
   free: {
-    label: "Free",
+    label: "Trial",
     color: "bg-muted text-muted-foreground border-border",
+  },
+  expired: {
+    label: "Expired",
+    color: "bg-destructive/10 text-destructive border-destructive/35",
   },
 };
 
 function PlanBadge({ u, lang }: { u: UserAdminItem; lang: Lang }) {
   const cfg = PLAN_CONFIG[u.plan_tier] || PLAN_CONFIG.free;
+  const label =
+    u.plan_tier === "expired"
+      ? lang === "vi"
+        ? "Hết hạn"
+        : "Expired"
+      : u.plan_tier === "free" &&
+          typeof u.trial_days_remaining === "number" &&
+          u.trial_days_remaining > 0
+        ? lang === "vi"
+          ? `Dùng thử (${u.trial_days_remaining} ngày)`
+          : `Trial (${u.trial_days_remaining}d)`
+        : cfg.label;
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       <Badge variant="outline" className={`border font-mono text-xs ${cfg.color}`}>
-        {cfg.label}
+        {label}
       </Badge>
-      {u.is_plan_expired ? (
+      {u.is_plan_expired && u.plan_tier !== "expired" ? (
         <Badge
           variant="outline"
           className="border-warn/40 bg-warn/10 text-[10px] font-normal text-warn"
@@ -412,8 +428,11 @@ export function UsersList({
                         {lang === "vi" ? "Targets & Bản ghi" : "Targets & Recs"}
                       </div>
                       <div className="mt-0.5 font-medium text-foreground">
-                        {u.targets_count} / {u.max_targets === 0 ? "∞" : u.max_targets} targets ·{" "}
-                        {u.recordings_count} {lang === "vi" ? "bản ghi" : "recs"}
+                        {u.targets_count} /{" "}
+                        {u.is_unlimited || (u.plan_tier === "unlimited" && !u.is_plan_expired)
+                          ? "∞"
+                          : u.max_targets}{" "}
+                        targets · {u.recordings_count} {lang === "vi" ? "bản ghi" : "recs"}
                       </div>
                     </div>
                     <div>
@@ -502,7 +521,11 @@ export function UsersList({
                         <div className="space-y-0.5 text-xs">
                           <span className="inline-flex items-center gap-1 font-medium text-foreground">
                             <Radio className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
-                            {u.targets_count} / {u.max_targets === 0 ? "∞" : u.max_targets} targets
+                            {u.targets_count} /{" "}
+                            {u.is_unlimited || (u.plan_tier === "unlimited" && !u.is_plan_expired)
+                              ? "∞"
+                              : u.max_targets}{" "}
+                            targets
                           </span>
                           <span className="block text-[11px] text-muted-foreground">
                             {u.recordings_count} {lang === "vi" ? "bản ghi" : "recordings"}

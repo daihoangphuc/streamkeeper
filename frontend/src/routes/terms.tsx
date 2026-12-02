@@ -53,8 +53,8 @@ function TermsOfService() {
         icon: CreditCard,
         title: vi ? "Gói dịch vụ minh bạch" : "Clear plan limits",
         desc: vi
-          ? "Hạn mức kênh và quyền xuất MP4 áp dụng rõ ràng theo gói Free, Pro, Unlimited."
-          : "Channel quotas and MP4 export access clearly follow Free, Pro, and Unlimited tiers.",
+          ? "Hạn mức kênh, thời hạn dùng thử 7 ngày và quyền xuất MP4 áp dụng rõ ràng theo từng gói."
+          : "Channel quotas, 7-day free trial duration, and MP4 export access clearly follow each plan tier.",
       },
       {
         icon: Scale,
@@ -91,7 +91,7 @@ function TermsOfService() {
               ],
               bullets: [
                 "Không chia sẻ trái phép liên kết phát video riêng tư hoặc phiên đăng nhập cho bên thứ ba.",
-                "Không tự động tạo hàng loạt tài khoản để lách giới hạn kênh của gói Free hoặc chiếm dụng tài nguyên ghi hình dùng chung.",
+                "Không tự động tạo hàng loạt tài khoản để lách giới hạn dùng thử 7 ngày hoặc chiếm dụng tài nguyên ghi hình dùng chung.",
                 "Thông báo ngay cho quản trị viên nếu phát hiện tài khoản của bạn có dấu hiệu bị truy cập trái phép.",
               ],
             },
@@ -115,11 +115,11 @@ function TermsOfService() {
                 "Quyền lợi và chu kỳ thanh toán được công bố công khai trên trang Bảng giá:",
               ],
               bullets: [
-                "Gói Free ($0): tối đa 2 kênh theo dõi tự động, xem lại trực tuyến trên trình duyệt, không bao gồm xuất/tải MP4.",
+                "Gói Dùng thử 7 ngày ($0 / 7 ngày): tối đa 2 kênh theo dõi tự động trong 7 ngày đầu, xem lại trực tuyến trên trình duyệt, không bao gồm xuất/tải MP4.",
                 "Gói Pro ($5.99/tháng): tối đa 10 kênh theo dõi, mở khóa xuất & tải MP4 không giới hạn, ưu tiên chất lượng gốc 1080p60.",
                 "Gói Studio ($14.99/tháng): tối đa 35 kênh theo dõi (đảm bảo ổn định hệ thống) cùng toàn bộ quyền lợi của gói Pro và hỗ trợ ưu tiên.",
                 "Thanh toán toàn cầu: giao dịch USD được xử lý an toàn qua Polar.sh (Merchant of Record). Gói được kích hoạt tự động ngay sau khi Polar xác nhận thanh toán.",
-                "Hết hạn & gia hạn: khi gói trả phí hết hạn hoặc ngừng gia hạn, tài khoản tự động trở về hạn mức gói Free mà không xóa danh sách kênh hoặc bản ghi hiện có.",
+                "Hết hạn & gia hạn: khi gói dùng thử 7 ngày hoặc gói trả phí hết hạn/bị huỷ, các kênh theo dõi tự động sẽ tạm dừng để tiết kiệm tài nguyên nhưng toàn bộ bản ghi hiện có vẫn được giữ nguyên để xem lại trong thời hạn lưu trữ.",
               ],
             },
             {
@@ -176,7 +176,7 @@ function TermsOfService() {
               paragraphs: ["You are responsible for all activity occurring under your account:"],
               bullets: [
                 "Do not share private video playback links or active sessions with unauthorized third parties.",
-                "Do not automate mass account creation to bypass Free-tier channel limits or abuse shared recording capacity.",
+                "Do not automate mass account creation to bypass 7-day free trial limits or abuse shared recording capacity.",
                 "Notify an administrator immediately if you suspect unauthorized access to your account.",
               ],
             },
@@ -200,11 +200,11 @@ function TermsOfService() {
                 "Subscription limits and pricing are published transparently on our Pricing page:",
               ],
               bullets: [
-                "Free ($0): up to 2 monitored channels with online browser playback; MP4 download excluded.",
+                "7-Day Free Trial ($0 / 7 days): up to 2 monitored channels during your first 7 days with online browser playback; MP4 download excluded.",
                 "Pro ($5.99/mo): up to 10 monitored channels, unlimited MP4 downloads, and prioritized 1080p60 original-quality recording.",
                 "Studio ($14.99/mo): up to 35 monitored channels (stability cap) plus all Pro features, priority export queue, and priority support.",
                 "Global checkout: USD payments and tax invoices are processed securely by Polar.sh (Merchant of Record). Plan entitlements activate automatically upon verified payment confirmation.",
-                "Expiration & renewal: expired or revoked paid accounts revert to Free limits without deleting existing channels or recordings. Renewals extend your active plan period seamlessly.",
+                "Expiration & renewal: when a 7-day trial or paid plan expires or is revoked, automated channel recording pauses automatically while existing recordings remain viewable online within the retention window. Renew or upgrade anytime to resume.",
               ],
             },
             {
@@ -259,8 +259,8 @@ function TermsOfService() {
       relatedTitle={vi ? "Quan tâm đến quyền riêng tư hoặc nâng cấp gói?" : "Privacy and plans"}
       relatedDesc={
         vi
-          ? "Xem cách StreamKeeper bảo vệ phiên đăng nhập và so sánh các gói Free, Pro, Unlimited."
-          : "Learn how StreamKeeper protects your session and compare Free, Pro, and Unlimited plans."
+          ? "Xem cách StreamKeeper bảo vệ phiên đăng nhập và so sánh gói Dùng thử 7 ngày, Pro và Studio."
+          : "Learn how StreamKeeper protects your session and compare our 7-Day Free Trial, Pro, and Studio plans."
       }
     />
   );

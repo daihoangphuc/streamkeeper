@@ -241,12 +241,12 @@ async def enforce_user_target_cap(session: AsyncSession, user: User) -> int:
         return 0
 
     if is_suspended and not is_admin_user(user):
-        allowed_cap: int | None = 0
+        allowed_cap = 0
     else:
         entitlements = resolve_user_entitlements(user, get_settings())
-        if entitlements.max_targets <= 0:
+        if entitlements.is_unlimited:
             return 0
-        allowed_cap = entitlements.max_targets
+        allowed_cap = entitlements.max_targets if entitlements.can_record else 0
 
     active_rows = (
         await session.execute(

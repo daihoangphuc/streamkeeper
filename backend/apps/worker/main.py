@@ -20,6 +20,7 @@ from apps.postprocess_worker.jobs import (
     telegram_reconcile_loop,
 )
 from apps.recorder_worker.main import run as recorder_run
+from apps.worker.plan_expiry import plan_expiry_sweeper_loop
 from apps.worker.queue import finalize_queue
 from packages.core.alerts import check_operational_alerts, record_error
 from packages.core.logging import configure_logging, get_logger
@@ -103,6 +104,7 @@ async def main() -> None:
             _supervised_loop("sqlite_backup", sqlite_backup_loop),
             _supervised_loop("sqlite_maintenance", sqlite_maintenance_loop),
             _supervised_loop("botapi_gc", botapi_gc_loop),
+            _supervised_loop("plan_expiry", plan_expiry_sweeper_loop),
             _supervised_loop("heartbeat_alerts", _heartbeat_and_alerts_loop),
         )
     except asyncio.CancelledError:

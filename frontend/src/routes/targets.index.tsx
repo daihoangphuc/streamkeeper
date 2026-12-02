@@ -93,7 +93,16 @@ function TargetsPage() {
   const initialSearch = Route.useSearch();
   const navigate = Route.useNavigate();
   const queryClient = useQueryClient();
-  const { planTier, maxTargets, isAdmin } = useCurrentUser();
+  const {
+    planTier,
+    maxTargets,
+    isAdmin,
+    isUnlimited,
+    canRecord,
+    isPlanExpired,
+    isTrial,
+    trialDaysRemaining,
+  } = useCurrentUser();
   const gridClass = isAdmin ? ADMIN_GRID : USER_GRID;
   const [query, setQuery] = useState(initialSearch.q ?? "");
   const [statusFilter, setStatusFilter] = useState<string>(initialSearch.status ?? "all");
@@ -141,7 +150,8 @@ function TargetsPage() {
     void navigate({ search: nextSearch, replace: true });
   }, [navigate, query, statusFilter, safePage]);
 
-  const atQuotaLimit = maxTargets > 0 && targets.length >= maxTargets;
+  const planExpired = !canRecord || isPlanExpired || planTier === "expired";
+  const atQuotaLimit = planExpired || (!isUnlimited && targets.length >= maxTargets);
   const liveCount = targets.filter((t) => t.is_live).length;
   const showFilters = isAdmin || targets.length > 2 || Boolean(query) || statusFilter !== "all";
   const showPageSize = isAdmin || filtered.length > 10;
@@ -152,7 +162,17 @@ function TargetsPage() {
         ? "Pro"
         : planTier === "unlimited"
           ? "Unlimited"
-          : "Free";
+          : planExpired
+            ? vi
+              ? "Hết hạn"
+              : "Expired"
+            : isTrial && trialDaysRemaining
+              ? vi
+                ? `Dùng thử (${trialDaysRemaining} ngày)`
+                : `Trial (${trialDaysRemaining}d)`
+              : vi
+                ? "Dùng thử 7 ngày"
+                : "7-day Trial";
   const subtitle = targetsState.initialLoading
     ? isAdmin
       ? vi
@@ -199,7 +219,7 @@ function TargetsPage() {
               />{" "}
               {tr("common.refresh")}
             </Button>
-            {isAdmin || maxTargets === 0 || maxTargets > 2 ? (
+            {isAdmin || isUnlimited || (canRecord && maxTargets > 2) ? (
               <BulkAddTargetDialog
                 platforms={platformsState.data ?? []}
                 onCreated={refreshTargetsAndQuota}
@@ -314,7 +334,7 @@ function TargetsPage() {
             </span>
             <span>·</span>
             <span className="tabular-nums">
-              {targets.length} / {maxTargets === 0 ? "∞" : maxTargets}{" "}
+              {targets.length} / {isUnlimited ? "∞" : maxTargets}{" "}
               {isAdmin ? "targets" : vi ? "kênh" : "channels"}
             </span>
           </div>

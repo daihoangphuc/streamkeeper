@@ -481,16 +481,22 @@ async def seek_hint(
 
 
 def _ensure_export_allowed(user: User, lang: str) -> None:
-    """Enforce Pro/Unlimited plan gating for MP4 export and direct download."""
-    if not resolve_user_entitlements(user).can_export_mp4:
-        raise HTTPException(
-            status_code=403,
-            detail=(
+    """Enforce Pro/Studio/Unlimited plan gating for MP4 export and direct download."""
+    entitlements = resolve_user_entitlements(user)
+    if not entitlements.can_export_mp4:
+        if entitlements.is_plan_expired:
+            detail = (
+                "Gói của bạn đã hết hạn. Vui lòng nâng cấp lên Pro hoặc Studio để xuất và tải file MP4."
+                if lang == "vi"
+                else "Your plan has expired. Upgrade to Pro or Studio to export and download MP4 files."
+            )
+        else:
+            detail = (
                 "Tính năng Xuất/Tải MP4 chỉ dành cho gói Pro trở lên."
                 if lang == "vi"
                 else "MP4 export requires a Pro plan or higher."
-            ),
-        )
+            )
+        raise HTTPException(status_code=403, detail=detail)
 
 
 @router.get("/{recording_id}/download", response_model=MediaUrlOut)

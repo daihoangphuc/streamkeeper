@@ -82,12 +82,15 @@ const LANDING_COPY = {
     planPreviews: [
       {
         id: "free",
-        name: "Free",
+        name: "Free Trial",
         price: "$0",
-        period: "Mãi mãi",
+        period: "/ 7 ngày",
         highlight: false,
-        summary: "2 kênh theo dõi tự động",
-        bullets: ["Ghi hình 24/7 chất lượng gốc", "Xem lại trực tuyến trên mọi thiết bị"],
+        summary: "Dùng thử 7 ngày · 2 kênh",
+        bullets: [
+          "Ghi hình 24/7 chất lượng gốc trong 7 ngày",
+          "Xem lại trực tuyến trên mọi thiết bị, không cần thẻ",
+        ],
       },
       {
         id: "pro",
@@ -182,12 +185,15 @@ const LANDING_COPY = {
     planPreviews: [
       {
         id: "free",
-        name: "Free",
+        name: "Free Trial",
         price: "$0",
-        period: "Forever",
+        period: "/ 7 days",
         highlight: false,
-        summary: "Up to 2 monitored channels",
-        bullets: ["24/7 original-quality recording", "Smooth online playback on any device"],
+        summary: "7-day trial · 2 channels",
+        bullets: [
+          "24/7 original-quality recording for 7 days",
+          "Smooth online playback on any device, no card required",
+        ],
       },
       {
         id: "pro",
@@ -256,7 +262,7 @@ export function LandingPage() {
               ) : (
                 <Button asChild size="lg">
                   <Link to="/login" search={{ mode: "register" } as never}>
-                    {vi ? "Đăng ký miễn phí" : "Sign up free"}
+                    {vi ? "Dùng thử 7 ngày miễn phí" : "Start 7-day free trial"}
                   </Link>
                 </Button>
               )}
@@ -407,8 +413,8 @@ export function LandingPage() {
               </h2>
               <p className="text-sm text-muted-foreground">
                 {vi
-                  ? "Khởi đầu miễn phí với 2 kênh, nâng cấp bất cứ lúc nào khi cần thêm hạn mức và xuất MP4."
-                  : "Start with 2 free channels and upgrade anytime for higher quotas and MP4 downloads."}
+                  ? "Dùng thử miễn phí 7 ngày với 2 kênh tự động, nâng cấp Pro hoặc Studio bất cứ lúc nào để ghi tiếp và tải MP4."
+                  : "Try free for 7 days with 2 monitored channels, and upgrade to Pro or Studio anytime for continuous capture and MP4 downloads."}
               </p>
             </div>
             <Button asChild variant="outline" size="sm">
@@ -461,7 +467,7 @@ export function LandingPage() {
                         <Link to={workspaceTo}>{workspaceLabel}</Link>
                       ) : (
                         <Link to="/login" search={{ mode: "register" } as never}>
-                          {vi ? "Đăng ký miễn phí" : "Sign up free"}
+                          {vi ? "Dùng thử 7 ngày miễn phí" : "Start 7-day free trial"}
                         </Link>
                       )
                     ) : (

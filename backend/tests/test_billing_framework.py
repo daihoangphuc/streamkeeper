@@ -344,7 +344,7 @@ async def test_polar_webhook_signatures_queue_relay_renewal_and_revoke(monkeypat
         assert extended_exp is not None
         assert extended_exp >= first_exp + timedelta(days=29)
 
-        # 7. subscription.revoked downgrades non-admin user cleanly to Free
+        # 7. subscription.revoked expires non-admin user immediately (no free-forever fallback)
         revoke_payload = json.dumps(
             {
                 "type": "subscription.revoked",
@@ -364,7 +364,8 @@ async def test_polar_webhook_signatures_queue_relay_renewal_and_revoke(monkeypat
         assert res_revoke.status == "revoked"
         await session.refresh(user)
         assert user.plan_tier == PLAN_FREE
-        assert user.plan_expires_at is None
+        assert user.plan_expires_at is not None
+        assert as_utc(user.plan_expires_at) <= utc_now()
 
 
 @pytest.mark.asyncio

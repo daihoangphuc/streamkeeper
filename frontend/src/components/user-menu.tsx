@@ -226,7 +226,19 @@ export function UserAccountMenu({ className }: { className?: string }) {
   const vi = useLang() === "vi";
   const tr = useT();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const { email, name, picture, isAdmin, planTier, maxTargets, targetsUsed } = useCurrentUser();
+  const {
+    email,
+    name,
+    picture,
+    isAdmin,
+    planTier,
+    isPlanExpired,
+    isTrial,
+    isUnlimited,
+    trialDaysRemaining,
+    maxTargets,
+    targetsUsed,
+  } = useCurrentUser();
   const runLogout = useLogoutAction();
 
   const [open, setOpen] = useState(false);
@@ -268,7 +280,19 @@ export function UserAccountMenu({ className }: { className?: string }) {
   const displayName = name || (email ? email.split("@")[0] : vi ? "Tài khoản" : "Account");
   const planLabel = isAdmin
     ? "Admin · Unlimited"
-    : `${vi ? "Gói" : "Plan"} ${formatMenuPlan(planTier)}`;
+    : isPlanExpired || planTier === "expired"
+      ? vi
+        ? "Gói đã hết hạn"
+        : "Plan expired"
+      : isTrial
+        ? vi
+          ? trialDaysRemaining
+            ? `Dùng thử · còn ${trialDaysRemaining} ngày`
+            : "Dùng thử 7 ngày"
+          : trialDaysRemaining
+            ? `Trial · ${trialDaysRemaining}d left`
+            : "7-day Trial"
+        : `${vi ? "Gói" : "Plan"} ${formatMenuPlan(planTier)}`;
   const menuItems = isAdmin
     ? [
         {
@@ -308,7 +332,12 @@ export function UserAccountMenu({ className }: { className?: string }) {
           to: "/pricing",
           icon: Crown,
           label: vi ? "Bảng giá & Nâng cấp" : "Pricing & Upgrade",
-          badge: planTier === "free" ? (vi ? "Nâng cấp" : "Upgrade") : null,
+          badge:
+            planTier === "free" || planTier === "expired" || isPlanExpired
+              ? vi
+                ? "Nâng cấp"
+                : "Upgrade"
+              : null,
         },
       ];
 
@@ -378,7 +407,7 @@ export function UserAccountMenu({ className }: { className?: string }) {
             <div className="mt-2.5 flex items-center justify-between gap-2 rounded-md border border-border/70 bg-surface-2/60 px-2.5 py-1.5 text-xs">
               <span className="font-medium text-foreground">{planLabel}</span>
               <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                {targetsUsed} / {maxTargets === 0 ? "∞" : maxTargets} {vi ? "kênh" : "channels"}
+                {targetsUsed} / {isUnlimited ? "∞" : maxTargets} {vi ? "kênh" : "channels"}
               </span>
             </div>
           </div>

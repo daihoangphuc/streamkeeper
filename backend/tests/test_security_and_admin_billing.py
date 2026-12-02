@@ -170,7 +170,7 @@ async def test_refund_webhook_pauses_excess_targets_and_blocks_resume_bypass(mon
         session.add(order)
         await session.commit()
 
-        # Polar order.refunded arrives -> downgrades to Free (2 max) and auto-pauses 3 newest targets!
+        # Polar order.refunded arrives -> expires plan immediately and auto-pauses ALL 5 targets!
         refund_payload = json.dumps(
             {
                 "type": "order.refunded",
@@ -187,6 +187,7 @@ async def test_refund_webhook_pauses_excess_targets_and_blocks_resume_bypass(mon
 
         await session.refresh(member)
         assert member.plan_tier == PLAN_FREE
+        assert member.plan_expires_at is not None
 
         uts = (
             await session.execute(
@@ -195,9 +196,9 @@ async def test_refund_webhook_pauses_excess_targets_and_blocks_resume_bypass(mon
                 .order_by(UserTarget.added_at.asc())
             )
         ).scalars().all()
-        assert [ut.status for ut in uts] == ["active", "active", "paused", "paused", "paused"]
+        assert [ut.status for ut in uts] == ["paused", "paused", "paused", "paused", "paused"]
 
-        # Attempting to manually re-enable a 3rd paused target must be blocked (400)
+        # Attempting to manually re-enable any paused target after expiry must be blocked (403)
         # across PATCH, POST /targets, and POST /targets/bulk!
         req = MagicMock()
         req.state = SimpleNamespace(lang="en")
@@ -209,8 +210,8 @@ async def test_refund_webhook_pauses_excess_targets_and_blocks_resume_bypass(mon
                 session,
                 member,
             )
-        assert exc_resume.value.status_code == 400
-        assert "quota exceeded" in str(exc_resume.value.detail).lower()
+        assert exc_resume.value.status_code == 403
+        assert "expired" in str(exc_resume.value.detail).lower()
 
         with pytest.raises(HTTPException) as exc_post_reactivate:
             await targets.create_target(
@@ -219,8 +220,8 @@ async def test_refund_webhook_pauses_excess_targets_and_blocks_resume_bypass(mon
                 session,
                 member,
             )
-        assert exc_post_reactivate.value.status_code == 400
-        assert "quota exceeded" in str(exc_post_reactivate.value.detail).lower()
+        assert exc_post_reactivate.value.status_code == 403
+        assert "expired" in str(exc_post_reactivate.value.detail).lower()
 
         with pytest.raises(HTTPException) as exc_bulk_reactivate:
             await targets.create_targets_bulk(
@@ -232,8 +233,8 @@ async def test_refund_webhook_pauses_excess_targets_and_blocks_resume_bypass(mon
                 session,
                 member,
             )
-        assert exc_bulk_reactivate.value.status_code == 400
-        assert "quota exceeded" in str(exc_bulk_reactivate.value.detail).lower()
+        assert exc_bulk_reactivate.value.status_code == 403
+        assert "expired" in str(exc_bulk_reactivate.value.detail).lower()
 
 
 @pytest.mark.asyncio
@@ -696,7 +697,7 @@ async def test_suspended_user_delayed_order_paid_does_not_upgrade_and_writes_aud
         await session.refresh(pending)
         assert pending.status == "paid"
         assert susp_user.plan_tier == PLAN_FREE
-        assert susp_user.plan_expires_at is None
+        assert susp_user.plan_expires_at is not None
         assert susp_user.is_suspended is True
 
         audit_row = (

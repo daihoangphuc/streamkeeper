@@ -104,6 +104,7 @@ class User(Base):
 
     __table_args__ = (
         Index("ix_users_api_key_hash", "api_key_hash"),
+        Index("ix_users_plan_expires_at", "plan_expires_at"),
     )
 
 

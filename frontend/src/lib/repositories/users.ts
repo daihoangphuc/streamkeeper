@@ -24,6 +24,10 @@ export interface UserAdminItem {
   plan_tier: string;
   configured_plan_tier: string;
   is_plan_expired: boolean;
+  is_trial?: boolean;
+  is_unlimited?: boolean;
+  can_record?: boolean;
+  trial_days_remaining?: number | null;
   plan_expires_at: string | null;
   max_targets: number;
   max_targets_override: number | null;

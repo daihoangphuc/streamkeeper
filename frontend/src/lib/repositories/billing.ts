@@ -8,6 +8,8 @@ export interface BillingPlanDto {
   id: BillingPlanId;
   max_targets: number;
   can_export_mp4: boolean;
+  is_trial?: boolean;
+  trial_days?: number | null;
   prices_usd_cents: Record<BillingCycle, number>;
   prices_vnd: Record<BillingCycle, number>;
   cycle_days: Record<BillingCycle, number>;
@@ -16,6 +18,7 @@ export interface BillingPlanDto {
 export interface BillingPlansResponse {
   currency: string;
   primary_provider: string;
+  trial_days?: number;
   polar_configured: boolean;
   polar_sandbox?: boolean;
   vietqr_configured?: boolean;
@@ -87,6 +90,7 @@ export interface AdminBillingUsersSummary {
   total_users: number;
   admin_users: number;
   free_users: number;
+  expired_users?: number;
   pro_users: number;
   studio_users: number;
   suspended_users: number;

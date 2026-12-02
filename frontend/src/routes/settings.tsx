@@ -107,7 +107,7 @@ function Section({
 /* -------------------------------------------------------------------------- */
 
 function AdminAccountPanel({ vi }: { vi: boolean }) {
-  const { email, role, planTier, maxTargets, targetsUsed, canExportMp4, isLoading } =
+  const { email, role, planTier, maxTargets, isUnlimited, targetsUsed, canExportMp4, isLoading } =
     useCurrentUser();
   const bff = useBffSession();
   const loadingText = vi ? "Đang tải…" : "Loading…";
@@ -167,7 +167,7 @@ function AdminAccountPanel({ vi }: { vi: boolean }) {
         <div className="rounded-md border border-border bg-surface-2/40 p-3">
           <div className="data-label">{vi ? "Hạn mức Targets" : "Targets Quota"}</div>
           <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-foreground">
-            {isLoading ? loadingText : `${targetsUsed} / ${maxTargets === 0 ? "∞" : maxTargets}`}
+            {isLoading ? loadingText : `${targetsUsed} / ${isUnlimited ? "∞" : maxTargets}`}
           </div>
         </div>
         <div className="rounded-md border border-border bg-surface-2/40 p-3">

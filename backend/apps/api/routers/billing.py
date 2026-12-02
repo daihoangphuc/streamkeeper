@@ -45,7 +45,9 @@ from packages.core.logging import get_logger
 from packages.core.plans import (
     BILLING_CYCLE_DAYS,
     FREE_MAX_TARGETS,
+    FREE_TRIAL_DAYS,
     PAID_PLAN_TIERS,
+    PLAN_EXPIRED,
     PLAN_FREE,
     PLAN_PRICES_USD_CENTS,
     PLAN_PRICES_VND,
@@ -117,6 +119,8 @@ class BillingPlanOut(BaseModel):
     id: Literal["free", "pro", "studio"]
     max_targets: int
     can_export_mp4: bool
+    is_trial: bool = False
+    trial_days: int | None = None
     prices_usd_cents: dict[str, int]
     prices_vnd: dict[str, int]
     cycle_days: dict[str, int]
@@ -125,6 +129,7 @@ class BillingPlanOut(BaseModel):
 class BillingPlansOut(BaseModel):
     currency: str = "USD"
     primary_provider: str = "polar"
+    trial_days: int = FREE_TRIAL_DAYS
     polar_configured: bool = False
     polar_sandbox: bool = False
     vietqr_configured: bool = False
@@ -218,6 +223,7 @@ class AdminBillingUsersSummaryOut(BaseModel):
     total_users: int = 0
     admin_users: int = 0
     free_users: int = 0
+    expired_users: int = 0
     pro_users: int = 0
     studio_users: int = 0
     suspended_users: int = 0
@@ -592,7 +598,7 @@ async def _fulfill_order(
         )
         if is_suspended:
             user.plan_tier = PLAN_FREE
-            user.plan_expires_at = None
+            user.plan_expires_at = now
             await enforce_user_target_cap(db, user)
             db.add(
                 AuditLog(
@@ -676,6 +682,7 @@ async def get_billing_plans() -> BillingPlansOut:
     return BillingPlansOut(
         currency="USD",
         primary_provider="polar",
+        trial_days=FREE_TRIAL_DAYS,
         polar_configured=polar_ready,
         polar_sandbox=bool(settings.polar_sandbox),
         vietqr_configured=vietqr_ready,
@@ -688,6 +695,8 @@ async def get_billing_plans() -> BillingPlansOut:
                 id=PLAN_FREE,
                 max_targets=FREE_MAX_TARGETS,
                 can_export_mp4=False,
+                is_trial=True,
+                trial_days=FREE_TRIAL_DAYS,
                 prices_usd_cents=dict(PLAN_PRICES_USD_CENTS[PLAN_FREE]),
                 prices_vnd=dict(PLAN_PRICES_VND[PLAN_FREE]),
                 cycle_days=dict(BILLING_CYCLE_DAYS),
@@ -1085,6 +1094,7 @@ async def get_admin_billing_summary(
     settings = get_settings()
     admin_users = 0
     free_users = 0
+    expired_users = 0
     pro_users = 0
     studio_users = 0
     suspended_users = 0
@@ -1116,6 +1126,8 @@ async def get_admin_billing_summary(
             if not is_susp:
                 cycle = latest_paid_cycle_by_user.get(u.id, "monthly")
                 mrr_estimate_usd_cents += _monthly_equivalent_cents(PLAN_STUDIO, cycle)
+        elif ent.plan_tier == PLAN_EXPIRED:
+            expired_users += 1
         else:
             free_users += 1
 
@@ -1178,6 +1190,7 @@ async def get_admin_billing_summary(
             total_users=len(all_users),
             admin_users=admin_users,
             free_users=free_users,
+            expired_users=expired_users,
             pro_users=pro_users,
             studio_users=studio_users,
             suspended_users=suspended_users,
@@ -1308,7 +1321,7 @@ async def _execute_admin_revoke_and_refund(
             order.note = " — ".join(note_parts)[:255]
 
         target_user.plan_tier = PLAN_FREE
-        target_user.plan_expires_at = None
+        target_user.plan_expires_at = now
         if body.suspend_user:
             target_user.is_suspended = True
             target_user.suspended_reason = (
@@ -1704,7 +1717,7 @@ async def _handle_polar_webhook(
             target_user
         ):
             target_user.plan_tier = PLAN_FREE
-            target_user.plan_expires_at = None
+            target_user.plan_expires_at = utc_now()
             await enforce_user_target_cap(db, target_user)
             await db.commit()
             invalidate_api_key_cache(target_user.id)
@@ -1721,7 +1734,7 @@ async def _handle_polar_webhook(
         sub_status = (verification.subscription_status or "").lower()
         if sub_status == "revoked":
             target_user.plan_tier = PLAN_FREE
-            target_user.plan_expires_at = None
+            target_user.plan_expires_at = utc_now()
             paused_count = await enforce_user_target_cap(db, target_user)
             await db.commit()
             invalidate_api_key_cache(target_user.id)
@@ -1797,7 +1810,7 @@ async def _handle_polar_webhook(
 
         if target_user is not None and not is_admin_user(target_user):
             target_user.plan_tier = PLAN_FREE
-            target_user.plan_expires_at = None
+            target_user.plan_expires_at = utc_now()
             paused_count = await enforce_user_target_cap(db, target_user)
             await db.commit()
             invalidate_api_key_cache(target_user.id)

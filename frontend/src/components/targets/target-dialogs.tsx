@@ -42,7 +42,7 @@ export function AddTargetDialog({
   targetsCount?: number;
 }) {
   const vi = useLang() === "vi";
-  const { isAdmin } = useCurrentUser();
+  const { isAdmin, isUnlimited, canRecord, isPlanExpired } = useCurrentUser();
   const [open, setOpen] = useState(false);
   const [platform, setPlatform] = useState("tiktok");
   const [username, setUsername] = useState("");
@@ -51,7 +51,8 @@ export function AddTargetDialog({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
-  const atQuotaLimit = maxTargets > 0 && targetsCount >= maxTargets;
+  const planExpired = !canRecord || isPlanExpired || planTier === "expired";
+  const atQuotaLimit = planExpired || (!isUnlimited && targetsCount >= maxTargets);
 
   async function submit() {
     if (submitting || atQuotaLimit || !username.trim()) return;
@@ -123,17 +124,28 @@ export function AddTargetDialog({
         {atQuotaLimit ? (
           <div className="flex items-center justify-between gap-2 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-warn">
             <span>
-              {vi ? (
+              {planExpired ? (
+                vi ? (
+                  "Gói dùng thử / đăng ký của bạn đã hết hạn. Vui lòng nâng cấp lên Pro hoặc Studio để thêm kênh mới."
+                ) : (
+                  "Your trial or subscription has expired. Upgrade to Pro or Studio to add channels."
+                )
+              ) : vi ? (
                 <>
                   Đã đạt giới hạn {targetsCount}/{maxTargets} {isAdmin ? "targets" : "kênh"} của gói{" "}
-                  <span className="font-semibold uppercase">{planTier}</span>. Hãy xoá bớt{" "}
-                  {isAdmin ? "target" : "kênh"} hoặc nâng cấp gói để thêm mới.
+                  <span className="font-semibold uppercase">
+                    {planTier === "free" ? "Trial" : planTier}
+                  </span>
+                  . Hãy xoá bớt {isAdmin ? "target" : "kênh"} hoặc nâng cấp gói để thêm mới.
                 </>
               ) : (
                 <>
                   Reached limit of {targetsCount}/{maxTargets} {isAdmin ? "targets" : "channels"} on
-                  the <span className="font-semibold uppercase">{planTier}</span> plan. Remove a{" "}
-                  {isAdmin ? "target" : "channel"} or upgrade to add more.
+                  the{" "}
+                  <span className="font-semibold uppercase">
+                    {planTier === "free" ? "Trial" : planTier}
+                  </span>{" "}
+                  plan. Remove a {isAdmin ? "target" : "channel"} or upgrade to add more.
                 </>
               )}
             </span>
@@ -285,7 +297,7 @@ export function BulkAddTargetDialog({
 }) {
   const tr = useT();
   const vi = useLang() === "vi";
-  const { isAdmin } = useCurrentUser();
+  const { isAdmin, isUnlimited, canRecord, isPlanExpired } = useCurrentUser();
   const [open, setOpen] = useState(false);
   const [platform, setPlatform] = useState("tiktok");
   const [rawText, setRawText] = useState("");
@@ -296,8 +308,13 @@ export function BulkAddTargetDialog({
 
   const parsedHandles = useMemo(() => parseBulkHandles(rawText), [rawText]);
   const enabledPlatforms = platforms.filter((p) => p.is_enabled);
-  const remainingSlots = maxTargets > 0 ? Math.max(0, maxTargets - targetsCount) : null;
-  const atQuotaLimit = remainingSlots !== null && remainingSlots <= 0;
+  const planExpired = !canRecord || isPlanExpired || planTier === "expired";
+  const remainingSlots = planExpired
+    ? 0
+    : isUnlimited
+      ? null
+      : Math.max(0, maxTargets - targetsCount);
+  const atQuotaLimit = planExpired || (remainingSlots !== null && remainingSlots <= 0);
 
   async function submit() {
     if (submitting || parsedHandles.length === 0 || atQuotaLimit) return;
