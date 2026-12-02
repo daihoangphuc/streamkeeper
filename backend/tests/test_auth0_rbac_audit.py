@@ -106,6 +106,7 @@ async def test_auth0_jwt_verification_and_jit_provisioning(rsa_keys, monkeypatch
         "aud": audience,
         "sub": "auth0|test_user_12345",
         "email": "alice.streamkeeper@example.com",
+        "email_verified": True,
         "name": "Alice Tester",
         "picture": "https://example.com/alice.png",
         "exp": now + 3600,
@@ -181,6 +182,7 @@ async def test_auth0_account_linking(rsa_keys, monkeypatch):
         "aud": audience,
         "sub": "google-oauth2|998877",
         "email": email,
+        "email_verified": True,
         "name": "Bob Linked",
         "exp": int(time.time()) + 3600,
     }
@@ -286,6 +288,7 @@ async def test_dual_auth_api_key_and_jwt(rsa_keys, monkeypatch):
         "aud": audience,
         "sub": "auth0|dual_jwt_user_1",
         "email": "jwt_user@example.com",
+        "email_verified": True,
         "exp": int(time.time()) + 3600,
     }
     jwt_token = jwt.encode(

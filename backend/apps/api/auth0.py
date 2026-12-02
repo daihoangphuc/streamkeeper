@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from typing import Any
 from uuid import UUID
@@ -40,6 +41,21 @@ def set_test_jwks_override(jwks: dict[str, Any] | None) -> None:
 
 GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
 GOOGLE_ISSUERS = ("https://accounts.google.com", "accounts.google.com")
+_AUTH0_DOMAIN_RE = re.compile(
+    r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$"
+)
+
+
+def _validate_auth0_domain(domain: str) -> str:
+    clean = (domain or "").strip().rstrip("/")
+    if not clean or not _AUTH0_DOMAIN_RE.fullmatch(clean):
+        raise HTTPException(status_code=500, detail="Auth0 domain configuration is invalid")
+    return clean
+
+
+def _is_strict_email_verified(value: Any) -> bool:
+    """Return True strictly when the OIDC `email_verified` claim is boolean `True`."""
+    return type(value) is bool and value is True
 
 
 async def _fetch_jwks_url(cache_key: str, url: str) -> dict[str, Any]:
@@ -82,7 +98,10 @@ async def _fetch_jwks_url(cache_key: str, url: str) -> dict[str, Any]:
 
 
 async def _fetch_jwks(domain: str) -> dict[str, Any]:
-    return await _fetch_jwks_url(domain, f"https://{domain}/.well-known/jwks.json")
+    if _TEST_JWKS_OVERRIDE is not None:
+        return _TEST_JWKS_OVERRIDE
+    safe_domain = _validate_auth0_domain(domain)
+    return await _fetch_jwks_url(safe_domain, f"https://{safe_domain}/.well-known/jwks.json")
 
 
 def _get_rsa_public_key(cache_key: str, kid: str, jwk: dict[str, Any], error_prefix: str) -> Any:
@@ -164,6 +183,8 @@ async def verify_google_id_token(token: str) -> dict[str, Any]:
     raw_sub = str(payload.get("sub") or "").strip()
     if not raw_sub:
         raise HTTPException(status_code=401, detail="Google token missing 'sub' subject claim")
+    if payload.get("email") and not _is_strict_email_verified(payload.get("email_verified")):
+        raise HTTPException(status_code=401, detail="Google account email is not verified")
     if not raw_sub.startswith("google|"):
         payload["sub"] = f"google|{raw_sub}"
     return payload
@@ -179,6 +200,8 @@ async def _decode_and_verify_rs256(
     domain = settings.auth0_domain.strip().rstrip("/")
     if not domain and _TEST_JWKS_OVERRIDE is None:
         raise HTTPException(status_code=500, detail="Auth0 domain is not configured")
+    if domain:
+        domain = _validate_auth0_domain(domain)
 
     try:
         unverified_header = jwt.get_unverified_header(token)
@@ -257,7 +280,8 @@ async def verify_auth0_id_token(id_token: str, expected_sub: str) -> dict[str, A
 
 
 async def _fetch_userinfo(domain: str, raw_token: str) -> dict[str, Any] | None:
-    url = f"https://{domain}/userinfo"
+    safe_domain = _validate_auth0_domain(domain)
+    url = f"https://{safe_domain}/userinfo"
     async with httpx.AsyncClient(timeout=5.0) as client:
         for attempt in range(3):
             try:
@@ -298,7 +322,7 @@ async def get_or_sync_auth0_user(
         or (payload.get(f"{claim_ns}/email") if claim_ns else None)
         or payload.get("https://streamkeeper/email")
     )
-    email_verified = payload.get("email_verified") is not False if email else False
+    email_verified = _is_strict_email_verified(payload.get("email_verified")) if email else False
     name = (
         payload.get("name")
         or payload.get("nickname")
@@ -317,7 +341,7 @@ async def get_or_sync_auth0_user(
         if id_payload:
             if not email and id_payload.get("email"):
                 email = id_payload.get("email")
-                email_verified = id_payload.get("email_verified") is not False
+                email_verified = _is_strict_email_verified(id_payload.get("email_verified"))
             if not name:
                 name = id_payload.get("name") or id_payload.get("nickname")
             if not picture:
@@ -332,7 +356,7 @@ async def get_or_sync_auth0_user(
                 u_email = uinfo.get("email")
                 if u_email:
                     email = u_email
-                    email_verified = uinfo.get("email_verified") is not False
+                    email_verified = _is_strict_email_verified(uinfo.get("email_verified"))
                 if not name:
                     name = uinfo.get("name") or uinfo.get("nickname")
                 if not picture:

@@ -32,13 +32,18 @@ export function TargetAvatar({
   useEffect(() => setFailed(false), [avatarUrl]);
 
   const monogram = (displayName || username || "?").replace(/^@/, "").slice(0, 2);
-  const showImage = !!avatarUrl && !failed;
+  const safeAvatarUrl =
+    avatarUrl &&
+    (avatarUrl.startsWith("https://") || (avatarUrl.startsWith("/") && !avatarUrl.startsWith("//")))
+      ? avatarUrl
+      : null;
+  const showImage = !!safeAvatarUrl && !failed;
 
   return (
     <div className={cn("relative shrink-0", className)} style={{ width: size, height: size }}>
       {showImage ? (
         <img
-          src={avatarUrl as string}
+          src={safeAvatarUrl as string}
           alt={`@${username}`}
           width={size}
           height={size}

@@ -33,7 +33,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 env:
   REGISTRY: ghcr.io
@@ -92,7 +91,7 @@ jobs:
 
   frontend_quality:
     name: Frontend quality (audit, lint, typecheck)
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.event.inputs.rollback_tag == '')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -178,6 +177,9 @@ jobs:
     needs: [backend_quality, gateway_quality]
     # Skipped entirely on PRs or when running a rollback-only dispatch
     if: github.event_name != 'pull_request' && (github.event_name == 'push' || github.event.inputs.rollback_tag == '')
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:
@@ -247,6 +249,9 @@ jobs:
     name: Trivy scan (${{ matrix.component }})
     needs: build
     if: github.event_name != 'pull_request' && (github.event_name == 'push' || github.event.inputs.rollback_tag == '')
+    permissions:
+      contents: read
+      packages: read
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -290,6 +295,9 @@ jobs:
     needs: [build, backend_quality, gateway_quality, scan]
     # Chạy sau khi build+quality success HOẶC khi rollback-only dispatch; never on PR.
     if: always() && github.event_name != 'pull_request' && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.backend_quality.result == 'success' || needs.backend_quality.result == 'skipped') && (needs.gateway_quality.result == 'success' || needs.gateway_quality.result == 'skipped') && (needs.scan.result == 'success' || needs.scan.result == 'skipped')
+    permissions:
+      contents: read
+      packages: read
     runs-on: ubuntu-latest
     timeout-minutes: 25
     environment: ${{ github.event.inputs.environment || 'production' }}
@@ -304,16 +312,35 @@ jobs:
 
       - name: Resolve image tag to deploy
         id: resolve
+        env:
+          REPO_NAME: ${{ github.repository }}
+          INPUT_ENV: ${{ github.event.inputs.environment || 'production' }}
+          ROLLBACK_TAG: ${{ github.event.inputs.rollback_tag }}
+          BUILD_IMAGE_TAG: ${{ needs.build.outputs.image_tag }}
         run: |
-          REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
-          echo "image_repo=${{ env.REGISTRY }}/${REPO_LOWER}" >> "$GITHUB_OUTPUT"
-          TARGET_ENV="${{ github.event.inputs.environment || 'production' }}"
-          echo "target_env=${TARGET_ENV}" >> "$GITHUB_OUTPUT"
-          if [ -n "${{ github.event.inputs.rollback_tag }}" ]; then
-            echo "image_tag=${{ github.event.inputs.rollback_tag }}" >> "$GITHUB_OUTPUT"
-            echo "Manual rollback requested -> ${{ github.event.inputs.rollback_tag }}" >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          REPO_LOWER=$(printf '%s' "$REPO_NAME" | tr '[:upper:]' '[:lower:]')
+          printf 'image_repo=%s/%s\n' "$REGISTRY" "$REPO_LOWER" >> "$GITHUB_OUTPUT"
+          case "$INPUT_ENV" in
+            production|staging) TARGET_ENV="$INPUT_ENV" ;;
+            *)
+              echo "::error::Invalid target environment"
+              exit 1
+              ;;
+          esac
+          printf 'target_env=%s\n' "$TARGET_ENV" >> "$GITHUB_OUTPUT"
+          if [ -n "$ROLLBACK_TAG" ]; then
+            RESOLVED_TAG="$ROLLBACK_TAG"
           else
-            echo "image_tag=${{ needs.build.outputs.image_tag }}" >> "$GITHUB_OUTPUT"
+            RESOLVED_TAG="$BUILD_IMAGE_TAG"
+          fi
+          if ! printf '%s' "$RESOLVED_TAG" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'; then
+            echo "::error::Invalid image tag format (allowed: [A-Za-z0-9._-], max 128 chars)"
+            exit 1
+          fi
+          printf 'image_tag=%s\n' "$RESOLVED_TAG" >> "$GITHUB_OUTPUT"
+          if [ -n "$ROLLBACK_TAG" ]; then
+            printf 'Manual rollback requested -> `%s`\n' "$RESOLVED_TAG" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Copy compose files to VPS
@@ -378,9 +405,18 @@ jobs:
             PREV_TAG=""
             [ -f docker/.last_good_tag ] && PREV_TAG="$(cat docker/.last_good_tag)"
 
+            if ! printf '%s' "$IMAGE_TAG" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'; then
+              echo "ERROR: Invalid IMAGE_TAG format"
+              exit 1
+            fi
+            if ! printf '%s' "$IMAGE_REPO" | grep -Eq '^[a-z0-9][a-z0-9._/-]{1,255}$'; then
+              echo "ERROR: Invalid IMAGE_REPO format"
+              exit 1
+            fi
+
             sed -i '/^IMAGE_REPO=/d;/^IMAGE_TAG=/d' docker/.env
-            echo "IMAGE_REPO=${IMAGE_REPO}" >> docker/.env
-            echo "IMAGE_TAG=${IMAGE_TAG}"   >> docker/.env
+            printf 'IMAGE_REPO=%s\n' "$IMAGE_REPO" >> docker/.env
+            printf 'IMAGE_TAG=%s\n'  "$IMAGE_TAG"  >> docker/.env
 
             echo "Disk trước khi pull:"; df -h / | tail -1
 
@@ -522,13 +558,18 @@ jobs:
 
       - name: Deploy summary
         if: always()
+        env:
+          DEPLOY_TAG: ${{ steps.resolve.outputs.image_tag }}
+          JOB_STATUS: ${{ job.status }}
+          COMMIT_SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           {
             echo "### Deploy result"
-            echo "- Requested tag: \`${{ steps.resolve.outputs.image_tag }}\`"
-            echo "- Status: ${{ job.status }}"
-            echo "- Commit: \`${{ github.sha }}\`"
-            echo "- Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            printf -- '- Requested tag: `%s`\n' "$DEPLOY_TAG"
+            printf -- '- Status: %s\n' "$JOB_STATUS"
+            printf -- '- Commit: `%s`\n' "$COMMIT_SHA"
+            printf -- '- Run: %s\n' "$RUN_URL"
           } >> "$GITHUB_STEP_SUMMARY"
 
       # Gửi cảnh báo Telegram khi deploy fail. Dùng chính bot của dự án.
@@ -539,14 +580,18 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          DEPLOY_TAG: ${{ steps.resolve.outputs.image_tag }}
+          JOB_STATUS: ${{ job.status }}
+          COMMIT_SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [ -z "${TELEGRAM_BOT_TOKEN}" ] || [ -z "${TELEGRAM_CHAT_ID}" ]; then
             echo "Chưa cấu hình TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID — bỏ qua notify."
             exit 0
           fi
-          MSG="🔴 <b>StreamKeeper deploy FAILED</b>%0A%0ATag: <code>${{ steps.resolve.outputs.image_tag }}</code>%0ACommit: <code>${{ github.sha }}</code>%0AStatus: <b>${{ job.status }}</b>%0A%0A${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          MSG=$(printf '🔴 <b>StreamKeeper deploy FAILED</b>\n\nTag: <code>%s</code>\nCommit: <code>%s</code>\nStatus: <b>%s</b>\n\n%s' "$DEPLOY_TAG" "$COMMIT_SHA" "$JOB_STATUS" "$RUN_URL")
           curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
             -H 'Content-Type: application/json' \
-            -d "$(jq -nc --arg text "$MSG" '{chat_id: $TELEGRAM_CHAT_ID, parse_mode: "HTML", text: $text, disable_web_page_preview: true}')" \
+            -d "$(jq -nc --arg chat_id "$TELEGRAM_CHAT_ID" --arg text "$MSG" '{chat_id: $chat_id, parse_mode: "HTML", text: $text, disable_web_page_preview: true}')" \
             || echo "WARN: gửi Telegram thất bại (không ảnh hưởng deploy)"
 

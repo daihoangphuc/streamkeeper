@@ -63,9 +63,8 @@ def test_export_ffmpeg_args_fragmented_mp4_flags():
 
 
 def test_export_ffmpeg_args_playlist_path_and_extensions():
-    """Khẳng định đường dẫn playlist được truyền đúng. Khẳng định giá trị đi ngay
-    sau "-i" đúng bằng đường dẫn đó, và "-allowed_extensions" được theo sau bởi
-    "ALL".
+    """Khẳng định đường dẫn playlist được truyền đúng, chỉ mở rộng ts/m3u8
+    và thu hẹp protocol_whitelist theo loại nguồn (local vs HTTP).
     """
     playlist_path = "/path/to/some/custom_playlist.m3u8"
     argv = _export_ffmpeg_args(playlist_path, "dummy.mp4")
@@ -76,5 +75,12 @@ def test_export_ffmpeg_args_playlist_path_and_extensions():
 
     assert "-allowed_extensions" in argv
     idx_ext = argv.index("-allowed_extensions")
-    assert argv[idx_ext + 1] == "ALL"
+    assert argv[idx_ext + 1] == "ts,m3u8"
+
+    assert "-protocol_whitelist" in argv
+    idx_proto = argv.index("-protocol_whitelist")
+    assert argv[idx_proto + 1] == "file,crypto"
+
+    http_argv = _export_ffmpeg_args("http://127.0.0.1:8000/media/x/index.m3u8", "dummy.mp4")
+    assert http_argv[http_argv.index("-protocol_whitelist") + 1] == "http,https,tcp,tls,crypto"
 

@@ -288,17 +288,101 @@ def _parse_iso_datetime(raw: str | None) -> datetime | None:
         return None
 
 
-def _derive_public_origin(request: Request | None) -> str | None:
-    if request is None:
+_INTERNAL_ORIGIN_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "testserver", "api"})
+
+
+def _allowed_public_hosts(settings: Settings) -> set[str]:
+    hosts: set[str] = set()
+    for raw in (settings.trusted_hosts or "").split(","):
+        host = raw.strip().lower()
+        if not host or host == "*":
+            continue
+        bare = host[2:] if host.startswith("*.") else host
+        if bare in _INTERNAL_ORIGIN_HOSTS:
+            continue
+        hosts.add(host)
+    configured = (settings.polar_success_url or "").strip()
+    if configured:
+        parts = urlsplit(configured)
+        if parts.hostname:
+            hosts.add(parts.hostname.lower())
+    return hosts
+
+
+def _is_allowed_public_host(hostname: str, allowed_hosts: set[str]) -> bool:
+    host = hostname.strip().lower()
+    if not host or host in _INTERNAL_ORIGIN_HOSTS:
+        return False
+    for pattern in allowed_hosts:
+        if pattern.startswith("*."):
+            suffix = pattern[1:]
+            if host.endswith(suffix) and len(host) > len(suffix):
+                return True
+        elif host == pattern:
+            return True
+    return False
+
+
+def _validate_public_origin_candidate(
+    raw_origin: str,
+    allowed_hosts: set[str],
+    *,
+    require_https: bool,
+) -> str | None:
+    parts = urlsplit(raw_origin.strip())
+    if parts.scheme not in ("https", "http"):
         return None
-    origin = (request.headers.get("origin") or "").strip().rstrip("/")
-    if origin.startswith("https://") or origin.startswith("http://"):
-        return origin
-    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").strip()
-    if not host or host.startswith(("localhost", "127.0.0.1", "testserver", "api")):
+    if require_https and parts.scheme != "https":
         return None
-    proto = (request.headers.get("x-forwarded-proto") or "https").split(",")[0].strip() or "https"
-    return f"{proto}://{host}"
+    if not parts.hostname or parts.username or parts.password:
+        return None
+    try:
+        port = parts.port
+    except ValueError:
+        return None
+    if require_https and port not in (None, 443):
+        return None
+    if parts.path not in ("", "/") or parts.query or parts.fragment:
+        return None
+    if not _is_allowed_public_host(parts.hostname, allowed_hosts):
+        return None
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+def _derive_public_origin(
+    request: Request | None,
+    settings: Settings | None = None,
+) -> str | None:
+    cfg = settings or get_settings()
+    allowed_hosts = _allowed_public_hosts(cfg)
+    if request is None or not allowed_hosts:
+        return None
+    require_https = (cfg.env or "").strip().lower() == "production"
+
+    origin_hdr = (request.headers.get("origin") or "").strip().rstrip("/")
+    if origin_hdr:
+        validated = _validate_public_origin_candidate(
+            origin_hdr, allowed_hosts, require_https=require_https
+        )
+        if validated:
+            return validated
+
+    host_hdr = ""
+    if cfg.trust_proxy_headers:
+        host_hdr = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
+    if not host_hdr:
+        host_hdr = (request.headers.get("host") or "").strip()
+    if not host_hdr:
+        return None
+
+    proto = "https"
+    if not require_https and cfg.trust_proxy_headers:
+        cand_proto = (request.headers.get("x-forwarded-proto") or "https").split(",")[0].strip().lower()
+        if cand_proto in ("http", "https"):
+            proto = cand_proto
+    return _validate_public_origin_candidate(
+        f"{proto}://{host_hdr}", allowed_hosts, require_https=require_https
+    )
 
 
 def _derive_portal_return_url(settings: Settings, request: Request | None) -> str | None:
@@ -307,7 +391,7 @@ def _derive_portal_return_url(settings: Settings, request: Request | None) -> st
         parts = urlsplit(configured)
         if parts.scheme in ("http", "https") and parts.netloc:
             return f"{parts.scheme}://{parts.netloc}/pricing"
-    origin = _derive_public_origin(request)
+    origin = _derive_public_origin(request, settings)
     if origin:
         return f"{origin}/pricing"
     return None
@@ -723,7 +807,7 @@ async def create_billing_order(
                 order,
                 user,
                 settings,
-                public_origin=_derive_public_origin(request),
+                public_origin=_derive_public_origin(request, settings),
             )
         except PaymentGatewayError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
@@ -1400,6 +1484,19 @@ async def _handle_polar_webhook(
             ).scalar_one_or_none()
 
         if order is not None and order.status in ("pending", "expired"):
+            if (order.currency or "").upper() != "USD" or (order.provider or "").lower() != "polar":
+                log.warning(
+                    "billing.polar_order_provider_currency_mismatch",
+                    order_code=order.order_code,
+                    order_currency=order.currency,
+                    order_provider=order.provider,
+                )
+                return WebhookResultOut(
+                    ok=True,
+                    status="currency_mismatch",
+                    order_code=order.order_code,
+                )
+
             expected_pid = get_polar_product_id(settings, order.plan_tier, order.billing_cycle)
             if expected_pid and verification.product_id and verification.product_id != expected_pid:
                 log.warning(
@@ -1414,7 +1511,7 @@ async def _handle_polar_webhook(
                     order_code=order.order_code,
                 )
 
-            if (verification.currency or "USD").upper() != "USD":
+            if (verification.currency or "").upper() != "USD":
                 log.warning(
                     "billing.polar_currency_mismatch",
                     order_code=order.order_code,
@@ -1426,17 +1523,30 @@ async def _handle_polar_webhook(
                     order_code=order.order_code,
                 )
 
-            if (
-                (order.currency or "").upper() == "USD"
-                and verification.paid_amount is not None
-                and verification.discount_amount == 0
-                and verification.paid_amount < int(order.amount_vnd)
+            if verification.paid_amount is None:
+                log.warning(
+                    "billing.polar_missing_amount",
+                    order_code=order.order_code,
+                )
+                return WebhookResultOut(
+                    ok=True,
+                    status="missing_amount",
+                    order_code=order.order_code,
+                )
+
+            effective_paid_cents = verification.paid_amount + max(
+                0, int(verification.discount_amount or 0)
+            )
+            is_proration_update = verification.billing_reason == "subscription_update"
+            if verification.paid_amount < 0 or (
+                not is_proration_update and effective_paid_cents < int(order.amount_vnd)
             ):
                 log.warning(
                     "billing.polar_underpaid",
                     order_code=order.order_code,
                     expected_cents=int(order.amount_vnd),
                     received_cents=verification.paid_amount,
+                    discount_cents=int(verification.discount_amount or 0),
                 )
                 return WebhookResultOut(
                     ok=True,
@@ -1466,7 +1576,7 @@ async def _handle_polar_webhook(
             return WebhookResultOut(ok=True, status=outcome, order_code=order.order_code)
 
         # 2. Recurring subscription renewal (`subscription_cycle`) or direct Polar purchase
-        if (verification.currency or "USD").upper() != "USD":
+        if (verification.currency or "").upper() != "USD":
             log.warning(
                 "billing.polar_currency_mismatch",
                 order_code=verification.order_code,
@@ -1509,6 +1619,39 @@ async def _handle_polar_webhook(
             )
 
         amount_cents, duration_days = resolve_plan_price_usd_cents(plan_tier, billing_cycle)
+        if verification.paid_amount is None:
+            log.warning(
+                "billing.polar_missing_amount",
+                order_code=verification.order_code,
+                billing_reason=verification.billing_reason,
+            )
+            return WebhookResultOut(
+                ok=True,
+                status="missing_amount",
+                order_code=verification.order_code,
+            )
+
+        effective_renewal_cents = verification.paid_amount + max(
+            0, int(verification.discount_amount or 0)
+        )
+        is_proration_update = verification.billing_reason == "subscription_update"
+        if verification.paid_amount < 0 or (
+            not is_proration_update and effective_renewal_cents < amount_cents
+        ):
+            log.warning(
+                "billing.polar_underpaid",
+                order_code=verification.order_code,
+                expected_cents=amount_cents,
+                received_cents=verification.paid_amount,
+                discount_cents=int(verification.discount_amount or 0),
+                billing_reason=verification.billing_reason,
+            )
+            return WebhookResultOut(
+                ok=True,
+                status="underpaid",
+                order_code=verification.order_code,
+            )
+
         renewal_code = await _allocate_order_code(db)
         now = utc_now()
         renewal_order = PaymentOrder(
@@ -1516,9 +1659,7 @@ async def _handle_polar_webhook(
             user_id=target_user.id,
             plan_tier=plan_tier,
             billing_cycle=billing_cycle,
-            amount_vnd=verification.paid_amount
-            if verification.paid_amount is not None
-            else amount_cents,
+            amount_vnd=verification.paid_amount,
             currency="USD",
             duration_days=duration_days,
             status="pending",
@@ -1722,7 +1863,25 @@ async def billing_webhook(
     if order.status == "paid":
         return WebhookResultOut(ok=True, status="already_paid", order_code=order_code)
 
-    if verification.paid_amount is not None and verification.paid_amount < int(order.amount_vnd):
+    if (order.currency or "").upper() != "VND" or (order.provider or "").lower() == "polar":
+        log.warning(
+            "billing.webhook_currency_mismatch",
+            order_code=order_code,
+            order_currency=order.currency,
+            order_provider=order.provider,
+            webhook_provider=adapter.name,
+        )
+        return WebhookResultOut(ok=True, status="currency_mismatch", order_code=order_code)
+
+    if verification.paid_amount is None:
+        log.warning(
+            "billing.webhook_missing_amount",
+            order_code=order_code,
+            provider=adapter.name,
+        )
+        return WebhookResultOut(ok=True, status="missing_amount", order_code=order_code)
+
+    if verification.paid_amount < int(order.amount_vnd):
         log.warning(
             "billing.webhook_underpaid",
             order_code=order_code,

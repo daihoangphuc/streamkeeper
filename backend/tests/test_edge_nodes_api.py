@@ -197,7 +197,7 @@ def test_edge_node_lifecycle_and_claim_job():
             "status": "finished",
             "file_size_bytes": 1024000,
             "duration_seconds": 120,
-            "storage_key": f"edge/test-vps-sg-01/{sess_id}/index.m3u8",
+            "storage_key": f"{sess_id}/index.m3u8",
             "format": "hls",
             "segment_count": 6,
         },
@@ -210,11 +210,11 @@ def test_proxies_api_endpoints():
     client = NodeAuthTestClient(app)
     auth_headers = {"Authorization": "Bearer test-key-123"}
 
-    # 1. Add Proxies
+    # 1. Add Proxies (public IPs only — private/RFC1918 proxy targets are blocked against SSRF)
     add_resp = client.post(
         "/api/v1/proxies",
         headers=auth_headers,
-        json={"proxies": ["http://10.10.10.1:8080", "socks5://user:pass@10.10.10.2:1080"]},
+        json={"proxies": ["http://1.1.1.1:8080", "socks5://user:pass@8.8.8.8:1080"]},
     )
     assert add_resp.status_code == 200
     assert add_resp.json()["status"] == "ok"
@@ -224,7 +224,7 @@ def test_proxies_api_endpoints():
     assert list_resp.status_code == 200
     data = list_resp.json()
     assert data["total_count"] >= 2
-    assert any("10.10.10.1" in p["url"] for p in data["proxies"])
+    assert any("1.1.1.1" in p["url"] for p in data["proxies"])
 
     # 3. Test Captcha endpoint
     cap_resp = client.post("/api/v1/captcha/test", headers=auth_headers)

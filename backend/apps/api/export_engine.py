@@ -14,10 +14,12 @@ from sqlalchemy import select
 
 from apps.api.export_jobs import export_jobs
 from packages.core.hls import (
+    SAFE_HLS_SEGMENT_RE,
     local_ts_segment_sizes,
     manifest_needs_sanitization,
     parse_extinf_segments,
     sanitize_vod_manifest,
+    validate_safe_hls_manifest,
 )
 from packages.core.logging import get_logger
 from packages.core.security import sign_scoped_ticket, verify_scoped_ticket
@@ -109,6 +111,13 @@ def detect_hw_h264_encoder(settings: Any | None = None) -> str | None:
     return None
 
 
+def _ffmpeg_input_protocol_whitelist(playlist: str) -> str:
+    """Restrict FFmpeg input protocols to match local vs HTTP playlist source."""
+    if playlist.startswith(("http://", "https://")):
+        return "http,https,tcp,tls,crypto"
+    return "file,crypto"
+
+
 def export_ffmpeg_args(playlist: str, out_path: str, copy_audio: bool = True) -> list[str]:
     """Build ffmpeg argv to remux an HLS playlist into a faststart MP4 file."""
     audio_args = (
@@ -124,9 +133,9 @@ def export_ffmpeg_args(playlist: str, out_path: str, copy_audio: bool = True) ->
         "-loglevel",
         "error",
         "-allowed_extensions",
-        "ALL",
+        "ts,m3u8",
         "-protocol_whitelist",
-        "file,http,https,tcp,tls,crypto",
+        _ffmpeg_input_protocol_whitelist(playlist),
         "-i",
         playlist,
         "-c:v",
@@ -159,9 +168,9 @@ def export_reencode_args(playlist: str, out_path: str, hw_encoder: str | None = 
         "-loglevel",
         "error",
         "-allowed_extensions",
-        "ALL",
+        "ts,m3u8",
         "-protocol_whitelist",
-        "file,http,https,tcp,tls,crypto",
+        _ffmpeg_input_protocol_whitelist(playlist),
         "-i",
         playlist,
         *video_args,
@@ -246,6 +255,9 @@ async def write_cached_export_playlist(
 
     try:
         body = await tm._load_clean_manifest_body(storage, storage_key, settings)
+        if not validate_safe_hls_manifest(body, allow_query=True):
+            log.warning("export.unsafe_manifest_rejected", storage_key=storage_key)
+            return None
         prefix = storage.prefix_of(storage_key)
         rewritten: list[str] = []
         found = 0
@@ -255,6 +267,8 @@ async def write_cached_export_playlist(
                 rewritten.append(line)
                 continue
             relative = uri.split("?", 1)[0].split("#", 1)[0]
+            if not SAFE_HLS_SEGMENT_RE.fullmatch(relative):
+                return None
             key = f"{prefix}/{relative}"
             segment_path = storage.cache_path_for(key)
             if not await asyncio.to_thread(os.path.isfile, segment_path):
@@ -279,6 +293,9 @@ async def write_botapi_export_playlist(
 
     try:
         body = await tm._load_clean_manifest_body(storage, storage_key, settings)
+        if not validate_safe_hls_manifest(body, allow_query=True):
+            log.warning("export.unsafe_manifest_rejected", storage_key=storage_key)
+            return None
         prefix = storage.prefix_of(storage_key)
         entries: list[tuple[str, str]] = []
         for line in body.splitlines():
@@ -287,6 +304,8 @@ async def write_botapi_export_playlist(
                 entries.append((line, ""))
                 continue
             relative = uri.split("?", 1)[0].split("#", 1)[0]
+            if not SAFE_HLS_SEGMENT_RE.fullmatch(relative):
+                return None
             entries.append((line, f"{prefix}/{relative}"))
 
         keys = {key for _, key in entries if key}
@@ -462,11 +481,16 @@ async def run_export_job(
                     return fh.read()
 
             raw_manifest = await asyncio.to_thread(_read_local_manifest)
+            if not validate_safe_hls_manifest(raw_manifest, allow_query=True):
+                log.warning("export.unsafe_local_manifest_rejected", job_id=job_id, storage_key=storage_key)
+                export_jobs.set_failed(job_id, "invalid hls manifest")
+                return
             if manifest_needs_sanitization(raw_manifest):
                 seg_sizes = await asyncio.to_thread(local_ts_segment_sizes, local_manifest_dir)
                 cleaned_manifest = sanitize_vod_manifest(
                     raw_manifest, segment_sizes=seg_sizes or None
                 )
+                base_real = os.path.realpath(local_manifest_dir)
                 rewritten_lines: list[str] = []
                 for line in cleaned_manifest.splitlines():
                     uri = line.strip()
@@ -474,7 +498,13 @@ async def run_export_job(
                         rewritten_lines.append(line)
                         continue
                     rel = uri.split("?", 1)[0].split("#", 1)[0]
-                    abs_seg = rel if os.path.isabs(rel) else os.path.join(local_manifest_dir, rel)
+                    if not SAFE_HLS_SEGMENT_RE.fullmatch(rel):
+                        export_jobs.set_failed(job_id, "invalid hls manifest segment")
+                        return
+                    abs_seg = os.path.realpath(os.path.join(local_manifest_dir, rel))
+                    if not abs_seg.startswith(base_real + os.sep):
+                        export_jobs.set_failed(job_id, "invalid hls manifest path")
+                        return
                     rewritten_lines.append(abs_seg.replace("\\", "/"))
                 sanitized_playlist = os.path.join(tmp_dir, "export-sanitized.m3u8")
                 await asyncio.to_thread(

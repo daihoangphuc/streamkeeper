@@ -114,7 +114,8 @@ async def run_export_job(node: Any, job_data: dict[str, Any]) -> None:
         base_cmd = [
             "ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "warning",
             "-progress", "pipe:1", "-nostats",
-            "-protocol_whitelist", "file,http,https,tcp,tls,crypto",
+            "-allowed_extensions", "ts,m3u8",
+            "-protocol_whitelist", "http,https,tcp,tls,crypto",
             "-user_agent", _EXPORT_UA,
         ]
         if headers_str:

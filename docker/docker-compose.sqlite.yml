@@ -32,6 +32,14 @@ services:
     mem_reservation: 16m
     mem_limit: 64m
     pids_limit: 32
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+    security_opt:
+      - no-new-privileges:true
     logging: *default-logging
   api:
     build:
@@ -249,6 +257,8 @@ services:
     mem_reservation: ${API_MEM_RESERVATION:-64m}
     mem_limit: ${API_MEM_LIMIT:-256m}
     pids_limit: ${API_PIDS_LIMIT:-128}
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
     depends_on:
@@ -313,7 +323,6 @@ services:
       STATIC_ROOT: "/srv"
       MEDIA_CACHE_ROOT: "/srv/media"
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
-      EDGE_NODE_AUTH_SECRET: ${EDGE_NODE_AUTH_SECRET:-}
       TRUSTED_HOSTS: ${TRUSTED_HOSTS:-streamkeeper.phucndh.tech},localhost,127.0.0.1,api
       TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-false}
       RATE_LIMIT_API_REQUESTS_PER_MINUTE: ${RATE_LIMIT_API_REQUESTS_PER_MINUTE:-180}
@@ -327,6 +336,8 @@ services:
     mem_reservation: ${CADDY_MEM_RESERVATION:-16m}
     mem_limit: ${CADDY_MEM_LIMIT:-32m}
     pids_limit: ${CADDY_PIDS_LIMIT:-32}
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
     depends_on:

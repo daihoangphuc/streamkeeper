@@ -28,6 +28,7 @@ from packages.core.plans import (
     PLAN_UNLIMITED,
     resolve_user_entitlements,
 )
+from packages.core.security import decrypt_db_secret, encrypt_db_secret
 from packages.core.settings import get_settings
 from packages.core.timeutil import as_utc, utc_now
 from packages.db.models import (
@@ -159,7 +160,7 @@ async def update_storage_settings(
     db_user.telegram_chat_id = payload.telegram_chat_id.strip() if payload.telegram_chat_id else None
     if payload.telegram_bot_token is not None:
         token_clean = payload.telegram_bot_token.strip()
-        db_user.telegram_bot_token = token_clean if token_clean else None
+        db_user.telegram_bot_token = encrypt_db_secret(token_clean) if token_clean else None
 
     await db.commit()
     await db.refresh(db_user)
@@ -174,7 +175,16 @@ async def test_storage_connection(
 ) -> dict[str, Any]:
     ensure_writer(user)
     chat_id = payload.telegram_chat_id if payload and payload.telegram_chat_id else user.telegram_chat_id
-    bot_token = payload.telegram_bot_token if payload and payload.telegram_bot_token else user.telegram_bot_token
+    if payload and payload.telegram_bot_token:
+        bot_token: str | None = payload.telegram_bot_token
+    else:
+        try:
+            bot_token = decrypt_db_secret(user.telegram_bot_token)
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Token bot đã lưu không thể giải mã (có thể SECRET_KEY đã thay đổi). Vui lòng nhập lại bot token.",
+            )
 
     if not chat_id or not str(chat_id).strip():
         raise HTTPException(

@@ -43,17 +43,20 @@ def _is_internal_peer(host: str | None) -> bool:
 async def healthz():
     global _last_degraded_log_time
     global _last_no_users_log_time
+    is_prod = get_settings().env == "production"
     try:
         async with engine.connect() as conn:
             result = await conn.execute(text("SELECT COUNT(*) FROM users LIMIT 1"))
             row = result.fetchone()
             n = row[0] if row else 0
             if n >= 1:
-                return {"status": "ok", "users": n}
+                return {"status": "ok"} if is_prod else {"status": "ok", "users": n}
             now = time.time()
             if now - _last_no_users_log_time >= 30.0:
                 log.warning("healthz.no_users")
                 _last_no_users_log_time = now
+            if is_prod:
+                return {"status": "ok"}
             return {"status": "ok", "users": 0, "warning": "no users provisioned"}
     except Exception as exc:  # noqa: BLE001
         reason = str(exc)
@@ -61,7 +64,7 @@ async def healthz():
         if now - _last_degraded_log_time >= 30.0:
             log.warning("healthz.degraded", reason=reason)
             _last_degraded_log_time = now
-        public_reason = "database_unavailable" if get_settings().env == "production" else reason
+        public_reason = "database_unavailable" if is_prod else reason
         return JSONResponse({"status": "degraded", "reason": public_reason}, status_code=503)
 
 
@@ -74,6 +77,7 @@ async def healthz_via_api():
 @router.get("/readyz", include_in_schema=False)
 async def readyz():
     settings = get_settings()
+    is_prod = settings.env == "production"
     try:
         async with engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
@@ -84,29 +88,26 @@ async def readyz():
     scratch_dir = getattr(settings, "recorder_local_scratch_dir", "/data/tmp")
     disk_free_gb = await asyncio.to_thread(probe_disk_free_gb_sync, scratch_dir)
     if disk_free_gb is not None and disk_free_gb < 0.25:
-        return JSONResponse(
-            {"status": "not_ready", "reason": "low_disk_space", "disk_free_gb": disk_free_gb},
-            status_code=503,
-        )
+        err_payload: dict[str, object] = {"status": "not_ready", "reason": "low_disk_space"}
+        if not is_prod:
+            err_payload["disk_free_gb"] = disk_free_gb
+        return JSONResponse(err_payload, status_code=503)
 
     worker_age = await asyncio.to_thread(
         read_worker_heartbeat_age_sync, get_worker_heartbeat_path(settings)
     )
-    if worker_age is not None and settings.env == "production" and worker_age > 180.0:
+    if worker_age is not None and is_prod and worker_age > 180.0:
         return JSONResponse(
-            {
-                "status": "not_ready",
-                "reason": "worker_heartbeat_stale",
-                "worker_heartbeat_age_seconds": worker_age,
-            },
+            {"status": "not_ready", "reason": "worker_heartbeat_stale"},
             status_code=503,
         )
 
     payload: dict[str, object] = {"status": "ready"}
-    if disk_free_gb is not None:
-        payload["disk_free_gb"] = disk_free_gb
-    if worker_age is not None:
-        payload["worker_heartbeat_age_seconds"] = worker_age
+    if not is_prod:
+        if disk_free_gb is not None:
+            payload["disk_free_gb"] = disk_free_gb
+        if worker_age is not None:
+            payload["worker_heartbeat_age_seconds"] = worker_age
     return payload
 
 

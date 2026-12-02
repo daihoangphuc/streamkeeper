@@ -38,6 +38,11 @@ services:
     build: !reset null
     image: ${IMAGE_REPO}/streamkeeper-caddy:${IMAGE_TAG:-latest}
     cpus: ${CADDY_CPUS:-0.50}
+    environment:
+      # Caddy publishes strictly on 127.0.0.1:8080 behind host cloudflared/reverse proxy.
+      # Host->container port forwarding arrives with the Docker bridge NAT peer IP (172.x.0.1),
+      # so trusting CF-Connecting-IP / X-Forwarded-For preserves per-client rate limiting.
+      TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-true}
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:80/ || exit 1"]

@@ -229,10 +229,10 @@ pub fn apply_security_headers(header: &mut ResponseHeader, strict_csp: bool) -> 
     if strict_csp {
         header.insert_header(
             "Content-Security-Policy",
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' https://*.auth0.com; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+            "default-src 'self'; script-src 'self' 'sha256-g5ilR/Fo01cQ4hCcETeHUmEYApEGTuaOa11fDLb4eKs='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' https://*.auth0.com; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
         )?;
     }
-    header.insert_header("Strict-Transport-Security", "max-age=31536000")?;
+    header.insert_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")?;
     Ok(())
 }
 
@@ -285,19 +285,19 @@ pub async fn send_json_body(
 
 pub fn media_cache_control(path: &Path) -> &'static str {
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-        return "public, max-age=3600";
+        return "private, max-age=3600";
     };
     if ext.eq_ignore_ascii_case("mp4") {
-        "public, max-age=3600, stale-while-revalidate=86400"
+        "private, max-age=3600, stale-while-revalidate=86400"
     } else if ext.eq_ignore_ascii_case("ts")
         || ext.eq_ignore_ascii_case("webp")
         || ext.eq_ignore_ascii_case("jpg")
         || ext.eq_ignore_ascii_case("jpeg")
         || ext.eq_ignore_ascii_case("png")
     {
-        "public, max-age=604800, stale-while-revalidate=86400, immutable"
+        "private, max-age=604800, stale-while-revalidate=86400, immutable"
     } else {
-        "public, max-age=3600"
+        "private, max-age=3600"
     }
 }
 

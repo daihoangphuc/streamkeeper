@@ -107,11 +107,15 @@ export function isBffConfigured(env: Pick<BffEnv, "BFF_COOKIE_SECRET">): boolean
   return Boolean(env.BFF_COOKIE_SECRET && env.BFF_COOKIE_SECRET.trim().length >= 16);
 }
 
+const SAFE_AUTH0_HOSTNAME_RE =
+  /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
+
 function normalizeAuth0Domain(raw?: string): string | null {
   const trimmed = raw?.trim();
   if (!trimmed) return null;
   const withoutScheme = trimmed.replace(/^https?:\/\//i, "").replace(/\/+$/, "");
-  return withoutScheme || null;
+  if (!withoutScheme || !SAFE_AUTH0_HOSTNAME_RE.test(withoutScheme)) return null;
+  return withoutScheme;
 }
 
 export function isGoogleBffConfigured(
@@ -126,6 +130,16 @@ export function isAuth0BffConfigured(
   return Boolean(normalizeAuth0Domain(env.AUTH0_DOMAIN) && env.AUTH0_CLIENT_ID?.trim());
 }
 
+const BFF_SECURITY_HEADERS: Record<string, string> = {
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "Permissions-Policy": "geolocation=(), camera=(), microphone=(), payment=()",
+  "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+};
+const SESSION_SEAL_AAD = "bff-session";
+const PKCE_SEAL_AAD = "bff-pkce";
+
 function jsonResponse(
   status: number,
   body: unknown,
@@ -135,6 +149,7 @@ function jsonResponse(
   const headers = new Headers({
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
+    ...BFF_SECURITY_HEADERS,
     ...extraHeaders,
   });
   for (const c of setCookies) {
@@ -147,6 +162,7 @@ function redirectResponse(location: string, setCookies: string[] = []): Response
   const headers = new Headers({
     Location: location,
     "Cache-Control": "no-store",
+    ...BFF_SECURITY_HEADERS,
   });
   for (const c of setCookies) {
     headers.append("Set-Cookie", c);
@@ -212,33 +228,51 @@ async function getAesKey(secret: string): Promise<CryptoKey> {
   }
 }
 
-export async function sealJson(payload: unknown, secret: string): Promise<string> {
+export async function sealJson(
+  payload: unknown,
+  secret: string,
+  aad: string = SESSION_SEAL_AAD,
+): Promise<string> {
   const key = await getAesKey(secret);
   const iv = new Uint8Array(12);
   crypto.getRandomValues(iv);
   const encoded = new TextEncoder().encode(JSON.stringify(payload));
+  const additionalData = toArrayBuffer(new TextEncoder().encode(aad));
   const cipher = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv: toArrayBuffer(iv) },
+    { name: "AES-GCM", iv: toArrayBuffer(iv), additionalData },
     key,
     toArrayBuffer(encoded),
   );
-  return `v1.${toBase64Url(iv)}.${toBase64Url(new Uint8Array(cipher))}`;
+  return `v2.${toBase64Url(iv)}.${toBase64Url(new Uint8Array(cipher))}`;
 }
 
-export async function unsealJson<T>(sealed: string, secret: string): Promise<T | null> {
-  if (!sealed || !sealed.startsWith("v1.")) return null;
+export async function unsealJson<T>(
+  sealed: string,
+  secret: string,
+  aad: string = SESSION_SEAL_AAD,
+): Promise<T | null> {
+  if (!sealed) return null;
   const parts = sealed.split(".");
   if (parts.length !== 3) return null;
+  const version = parts[0];
+  if (version !== "v2" && version !== "v1") return null;
+  // Legacy v1 cookies (issued before AAD binding) are accepted only for session cookies
+  // during zero-downtime rollout; short-lived PKCE cookies strictly require v2 + AAD.
+  if (version === "v1" && aad !== SESSION_SEAL_AAD) return null;
   try {
     const iv = fromBase64Url(parts[1]);
     if (iv.byteLength !== 12) return null;
     const cipher = fromBase64Url(parts[2]);
     const key = await getAesKey(secret);
-    const plain = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: toArrayBuffer(iv) },
-      key,
-      toArrayBuffer(cipher),
-    );
+    const decryptParams: AesGcmParams =
+      version === "v2"
+        ? {
+            name: "AES-GCM",
+            iv: toArrayBuffer(iv),
+            additionalData: toArrayBuffer(new TextEncoder().encode(aad)),
+          }
+        : { name: "AES-GCM", iv: toArrayBuffer(iv) };
+    const plain = await crypto.subtle.decrypt(decryptParams, key, toArrayBuffer(cipher));
     return JSON.parse(new TextDecoder().decode(plain)) as T;
   } catch {
     return null;
@@ -569,6 +603,10 @@ export async function prepareBffApiProxy(
   env: BffEnv,
 ): Promise<BffProxyAuthResult> {
   const headers = new Headers(request.headers);
+  // Strip internal queue-relay headers so external clients can never spoof trusted relay auth.
+  headers.delete("x-sk-queue-relay");
+  headers.delete("x-sk-queue-relay-secret");
+  headers.delete("x-sk-queue-trace-id");
   const cleanedCookies = stripBffCookiesFromHeader(request.headers.get("cookie"));
   if (cleanedCookies) headers.set("cookie", cleanedCookies);
   else headers.delete("cookie");
@@ -739,6 +777,7 @@ async function handleLoginGoogle(request: Request, url: URL, env: BffEnv) {
       exp: nowSec() + PKCE_COOKIE_TTL_SEC,
     } satisfies PkceCookiePayload,
     env.BFF_COOKIE_SECRET!.trim(),
+    PKCE_SEAL_AAD,
   );
   const setCookies = buildChunkedSetCookies(pkceCookieName(isHttps), sealedPkce, {
     maxAge: PKCE_COOKIE_TTL_SEC,
@@ -783,6 +822,7 @@ async function handleLoginAuth0(request: Request, url: URL, env: BffEnv) {
       exp: nowSec() + PKCE_COOKIE_TTL_SEC,
     } satisfies PkceCookiePayload,
     env.BFF_COOKIE_SECRET!.trim(),
+    PKCE_SEAL_AAD,
   );
   const setCookies = buildChunkedSetCookies(pkceCookieName(isHttps), sealedPkce, {
     maxAge: PKCE_COOKIE_TTL_SEC,
@@ -831,7 +871,7 @@ async function handleOAuthCallback(request: Request, url: URL, env: BffEnv) {
   const state = url.searchParams.get("state")?.trim();
   const rawPkce = readChunkedCookie(existingCookies, pkceName);
   const pkce = rawPkce
-    ? await unsealJson<PkceCookiePayload>(rawPkce, env.BFF_COOKIE_SECRET!)
+    ? await unsealJson<PkceCookiePayload>(rawPkce, env.BFF_COOKIE_SECRET!, PKCE_SEAL_AAD)
     : null;
   if (!code || !state || !pkce || pkce.state !== state || pkce.exp <= nowSec()) {
     return redirectResponse(`${url.origin}/login?error=invalid_state`, clearPkceCookies);
@@ -968,11 +1008,27 @@ async function handleLogout(request: Request, url: URL, env: BffEnv) {
   const isHttps = url.protocol === "https:";
   const existingCookies = parseCookies(request.headers.get("cookie"));
   let sessionMode: BffSessionMode | null = null;
+  let googleRefreshToken: string | undefined;
   if (isBffConfigured(env)) {
     const rawSession = readChunkedCookie(existingCookies, sessionCookieName(isHttps));
     if (rawSession) {
       const parsed = await unsealJson<BffSessionPayload>(rawSession, env.BFF_COOKIE_SECRET!.trim());
       sessionMode = parsed?.mode ?? null;
+      if (parsed?.mode === "google" && parsed.refreshToken) {
+        googleRefreshToken = parsed.refreshToken;
+      }
+    }
+  }
+
+  if (googleRefreshToken) {
+    try {
+      await fetch("https://oauth2.googleapis.com/revoke", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ token: googleRefreshToken }).toString(),
+      });
+    } catch {
+      /* best-effort upstream token revocation */
     }
   }
 

@@ -13,6 +13,7 @@ from apps.api.auth import is_admin_user, require_role
 from apps.api.schemas import WebhookCreate, WebhookOut
 from packages.core.i18n import t
 from packages.core.net import is_safe_url
+from packages.core.security import encrypt_db_secret
 from packages.core.settings import get_settings
 from packages.db.models import Target, User, UserTarget, Webhook
 from packages.db.session import get_session
@@ -46,12 +47,13 @@ async def create_webhook(
             if owned is None:
                 raise HTTPException(status_code=404, detail=t("error.target_not_found", request.state.lang))
     secret = body.secret or get_settings().default_webhook_secret or secrets.token_urlsafe(24)
+    stored_secret = encrypt_db_secret(secret) or secret
     webhook = Webhook(
         user_id=user.id,
         target_id=body.target_id,
         url=url_str,
         event_types=[e.value for e in body.event_types],
-        secret=secret,
+        secret=stored_secret,
     )
     session.add(webhook)
     await session.commit()

@@ -5,9 +5,46 @@ import math
 import os
 import re
 
-SEGMENT_NAME_RE = re.compile(r"^seg_(\d{5})(?:_part\d+)?\.ts$")
+SEGMENT_NAME_RE = re.compile(r"^seg_(\d{5,8})(?:_part\d+)?\.ts$")
+SAFE_HLS_SEGMENT_RE = re.compile(r"^seg_\d{5,8}(?:_(?:part\d+|p\d+))?\.ts$")
+FORBIDDEN_HLS_TAG_PREFIXES = (
+    "#EXT-X-KEY",
+    "#EXT-X-MAP",
+    "#EXT-X-MEDIA",
+    "#EXT-X-STREAM-INF",
+    "#EXT-X-I-FRAME-STREAM-INF",
+    "#EXT-X-SESSION-KEY",
+    "#EXT-X-SESSION-DATA",
+    "#EXT-X-PART",
+    "#EXT-X-PRELOAD-HINT",
+    "#EXT-X-RENDITION-REPORT",
+)
 EXTINF_RE = re.compile(r"^#EXTINF:([0-9.]+)")
 TARGETDURATION_RE = re.compile(r"^#EXT-X-TARGETDURATION:([0-9]+)")
+
+
+def validate_safe_hls_manifest(body: str, *, allow_query: bool = False) -> bool:
+    """Validate that an HLS manifest contains only safe local TS segment entries.
+
+    Blocks FFmpeg HLS LFI/SSRF vectors such as ``#EXT-X-KEY:URI=...``,
+    ``#EXT-X-MAP:URI=...``, ``file://``/``http://``/``subfile:`` URIs, absolute
+    paths, and ``..`` path traversal segments.
+    """
+    if not body or "\x00" in body:
+        return False
+    lines = [raw.strip() for raw in body.splitlines() if raw.strip()]
+    if not lines or lines[0] != "#EXTM3U":
+        return False
+    for line in lines[1:]:
+        if line.startswith("#"):
+            upper = line.upper()
+            if upper.startswith(FORBIDDEN_HLS_TAG_PREFIXES) or "URI=" in upper:
+                return False
+            continue
+        candidate = line.split("?", 1)[0].split("#", 1)[0] if allow_query else line
+        if not SAFE_HLS_SEGMENT_RE.fullmatch(candidate):
+            return False
+    return True
 
 # Normal segments are 10-30s; >3 min indicates an upstream PTS jump.
 MAX_SANE_SEGMENT_SECONDS = 180.0

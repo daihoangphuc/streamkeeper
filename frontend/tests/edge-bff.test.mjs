@@ -74,7 +74,7 @@ try {
 
   // 1) Seal & unseal + tamper rejection
   const sealed = await bff.sealJson({ mode: "api_key", token: "sk_abc", exp: 9999999999 }, SECRET);
-  assert.ok(sealed.startsWith("v1."), "sealed cookie uses versioned prefix");
+  assert.ok(sealed.startsWith("v2."), "sealed cookie uses v2 AAD-bound prefix");
   const unsealed = await bff.unsealJson(sealed, SECRET);
   assert.deepEqual(unsealed, { mode: "api_key", token: "sk_abc", exp: 9999999999 });
   assert.equal(await bff.unsealJson(sealed.slice(0, -2) + "xx", SECRET), null);
@@ -757,6 +757,133 @@ try {
     );
     assert.equal(throttledWh.status, 429);
     bq.resetBillingQueueRateLimits();
+  }
+
+  // 11) Security hardening regressions (AAD domain separation, relay-header strip, Google revoke, security headers)
+  {
+    // AAD prevents PKCE <-> Session cookie swap even with the exact same secret
+    const pkceCipher = await bff.sealJson(
+      { provider: "google", state: "s1", codeVerifier: "v1", redirect: "/", exp: 9999999999 },
+      SECRET,
+      "bff-pkce",
+    );
+    assert.ok(pkceCipher.startsWith("v2."));
+    assert.equal(
+      await bff.unsealJson(pkceCipher, SECRET, "bff-session"),
+      null,
+      "PKCE cookie must not decrypt as a session cookie",
+    );
+    assert.equal(
+      await bff.unsealJson("v1." + pkceCipher.slice(3), SECRET, "bff-session"),
+      null,
+      "Prefix-downgrade from v2 to v1 must fail GCM tag verification",
+    );
+    assert.ok(await bff.unsealJson(pkceCipher, SECRET, "bff-pkce"));
+
+    // Legacy v1 session cookie (no AAD) still decrypts for zero-downtime rollout,
+    // while v1 is strictly rejected for PKCE cookies.
+    const legacyKey = await crypto.webcrypto.subtle.importKey(
+      "raw",
+      await crypto.webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(SECRET)),
+      { name: "AES-GCM" },
+      false,
+      ["encrypt"],
+    );
+    const legacyIv = crypto.randomBytes(12);
+    const legacyCipher = await crypto.webcrypto.subtle.encrypt(
+      { name: "AES-GCM", iv: legacyIv },
+      legacyKey,
+      new TextEncoder().encode(
+        JSON.stringify({ mode: "api_key", token: "sk_legacy", exp: 9999999999 }),
+      ),
+    );
+    const legacyV1 = `v1.${Buffer.from(legacyIv).toString("base64url")}.${Buffer.from(legacyCipher).toString("base64url")}`;
+    assert.deepEqual(await bff.unsealJson(legacyV1, SECRET, "bff-session"), {
+      mode: "api_key",
+      token: "sk_legacy",
+      exp: 9999999999,
+    });
+    assert.equal(
+      await bff.unsealJson(legacyV1, SECRET, "bff-pkce"),
+      null,
+      "Legacy v1 cookies must never be accepted for PKCE flows",
+    );
+
+    // Malformed AUTH0_DOMAIN must be rejected by strict hostname check
+    assert.equal(
+      bff.isAuth0BffConfigured({ AUTH0_DOMAIN: "evil.com/path", AUTH0_CLIENT_ID: "cid" }),
+      false,
+    );
+    assert.equal(
+      bff.isAuth0BffConfigured({ AUTH0_DOMAIN: "evil.com@good.com", AUTH0_CLIENT_ID: "cid" }),
+      false,
+    );
+    assert.equal(
+      bff.isAuth0BffConfigured({ AUTH0_DOMAIN: "localhost", AUTH0_CLIENT_ID: "cid" }),
+      false,
+    );
+
+    // External client cannot spoof X-SK-Queue-Relay headers through prepareBffApiProxy
+    const relaySpoofUrl = new URL("https://streamkeeper.phucndh.tech/api/v1/billing/webhook/polar");
+    const spoofedProxy = await bff.prepareBffApiProxy(
+      new Request(relaySpoofUrl, {
+        method: "POST",
+        headers: {
+          "x-sk-queue-relay": "1",
+          "x-sk-queue-relay-secret": "stolen-or-guessed",
+          "x-sk-queue-trace-id": "trace-spoof",
+        },
+      }),
+      relaySpoofUrl,
+      BASE_ENV,
+    );
+    assert.equal(spoofedProxy.headers.get("x-sk-queue-relay"), null);
+    assert.equal(spoofedProxy.headers.get("x-sk-queue-relay-secret"), null);
+    assert.equal(spoofedProxy.headers.get("x-sk-queue-trace-id"), null);
+
+    // BFF responses carry nosniff, DENY framing, Referrer-Policy, Permissions-Policy, and HSTS
+    const secRes = await bff.handleBffRequest(
+      new Request("https://streamkeeper.phucndh.tech/bff/session"),
+      BASE_ENV,
+      ORIGIN,
+    );
+    assert.equal(secRes.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(secRes.headers.get("x-frame-options"), "DENY");
+    assert.equal(secRes.headers.get("referrer-policy"), "strict-origin-when-cross-origin");
+    assert.match(secRes.headers.get("permissions-policy") ?? "", /camera=\(\)/);
+    assert.match(secRes.headers.get("strict-transport-security") ?? "", /includeSubDomains/);
+
+    // Google logout performs best-effort refresh_token revocation
+    const googleSession = await bff.sealJson(
+      {
+        mode: "google",
+        token: makeFakeJwt({ sub: "123", email: "g@example.com" }),
+        refreshToken: "1//revoke_me_rt",
+        email: "g@example.com",
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      },
+      SECRET,
+    );
+    let revokedToken = null;
+    globalThis.fetch = async (url, init) => {
+      assert.equal(String(url), "https://oauth2.googleapis.com/revoke");
+      revokedToken = new URLSearchParams(String(init?.body)).get("token");
+      return new Response("", { status: 200 });
+    };
+    const gLogout = await bff.handleBffRequest(
+      new Request("https://streamkeeper.phucndh.tech/bff/logout", {
+        method: "POST",
+        headers: {
+          Cookie: `__Host-sk_session=${googleSession}`,
+          Origin: "https://streamkeeper.phucndh.tech",
+          "X-Requested-With": "StreamKeeper",
+        },
+      }),
+      BASE_ENV,
+      ORIGIN,
+    );
+    assert.equal(gLogout.status, 200);
+    assert.equal(revokedToken, "1//revoke_me_rt");
   }
 } finally {
   globalThis.fetch = origFetch;

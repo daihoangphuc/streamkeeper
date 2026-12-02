@@ -4,11 +4,13 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from typing import Annotated
+from urllib.parse import urlsplit
 from uuid import UUID
 
-from pydantic import BaseModel, BeforeValidator, Field, HttpUrl
+from pydantic import BaseModel, BeforeValidator, Field, HttpUrl, field_validator
 
 from packages.core.domain import EventType, QualityPref
+from packages.core.net import is_disallowed_ip, is_internal_hostname, parse_ip_literal
 from packages.core.timeutil import as_utc
 
 # Use this instead of a bare `datetime` on any response field, so SQLite naive
@@ -49,8 +51,42 @@ class TargetCreate(BaseModel):
     username: str
     quality_pref: QualityPref | None = None
     check_interval_seconds: int | None = Field(default=None, ge=5, le=3600)
-    avatar_url: str | None = None
-    display_name: str | None = None
+    avatar_url: str | None = Field(default=None, max_length=512)
+    display_name: str | None = Field(default=None, max_length=120)
+
+    @field_validator("avatar_url")
+    @classmethod
+    def _validate_avatar_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if len(cleaned) > 512 or any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+            raise ValueError("Invalid avatar_url")
+        parts = urlsplit(cleaned)
+        try:
+            _ = parts.port
+        except ValueError as exc:
+            raise ValueError("Invalid avatar_url port") from exc
+        if parts.scheme.lower() != "https" or not parts.hostname:
+            raise ValueError("avatar_url must use https://")
+        if parts.username or parts.password:
+            raise ValueError("avatar_url must not contain credentials")
+        if is_internal_hostname(parts.hostname):
+            raise ValueError("avatar_url hostname is not allowed")
+        ip = parse_ip_literal(parts.hostname)
+        if ip is not None and is_disallowed_ip(ip):
+            raise ValueError("avatar_url IP address is not allowed")
+        return cleaned
+
+    @field_validator("display_name")
+    @classmethod
+    def _validate_display_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = "".join(ch for ch in value if ord(ch) >= 32 and ord(ch) != 127).strip()
+        return cleaned[:120] if cleaned else None
 
 
 class TargetBulkCreate(BaseModel):

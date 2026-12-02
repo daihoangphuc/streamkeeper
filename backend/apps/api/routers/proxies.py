@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import asyncio
-import ipaddress
+import socket
 from typing import Any
 from urllib.parse import urlparse
 
@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from apps.api.auth import require_role
 from packages.core.captcha_solver import get_captcha_solver
 from packages.core.logging import get_logger
-from packages.core.net import is_safe_url
+from packages.core.net import is_disallowed_ip, is_internal_hostname, is_safe_url, parse_ip_literal
 from packages.core.proxy_manager import get_proxy_pool
 from packages.db.models import User
 
@@ -53,28 +53,47 @@ async def list_proxies(
     }
 
 
-def _is_safe_proxy_entry(raw_url: str) -> bool:
-    """Reject empty, non-proxy schemes, or loopback/link-local metadata proxy hosts."""
+def _extract_proxy_host(raw_url: str) -> str | None:
     candidate = raw_url.strip()
     if not candidate:
-        return False
+        return None
     if "://" not in candidate:
         candidate = f"http://{candidate}"
     try:
         parsed = urlparse(candidate)
+        _ = parsed.port
     except Exception:  # noqa: BLE001
-        return False
+        return None
     if parsed.scheme.lower() not in ("http", "https", "socks5", "socks5h", "socks4") or not parsed.hostname:
+        return None
+    return parsed.hostname.strip().lower()
+
+
+def _is_safe_proxy_entry(raw_url: str) -> bool:
+    """Reject empty, non-proxy schemes, or private/loopback/link-local/internal proxy hosts."""
+    host = _extract_proxy_host(raw_url)
+    if not host or is_internal_hostname(host):
         return False
-    host = parsed.hostname.strip().lower()
-    if host in ("localhost", "localhost.localdomain"):
+    ip = parse_ip_literal(host)
+    if ip is not None and is_disallowed_ip(ip):
         return False
+    return True
+
+
+def _proxy_hostname_resolves_safely(host: str, *, getaddrinfo_fn=socket.getaddrinfo) -> bool:
+    """Ensure domain-based proxy URLs resolve exclusively to public, routable IP addresses."""
+    if parse_ip_literal(host) is not None:
+        return True
     try:
-        ip = ipaddress.ip_address(host)
-        if ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+        infos = getaddrinfo_fn(host, None)
+    except OSError:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        resolved = parse_ip_literal(info[4][0])
+        if resolved is None or is_disallowed_ip(resolved):
             return False
-    except ValueError:
-        pass
     return True
 
 
@@ -84,11 +103,15 @@ async def add_proxies(
     _user: User = Depends(require_role(["admin", "owner"])),
 ) -> dict[str, Any]:
     """Adds one or multiple proxies to the pool."""
-    pool = get_proxy_pool()
-    added = 0
     for raw in req.proxies:
         if not _is_safe_proxy_entry(raw):
             raise HTTPException(status_code=422, detail="Unsafe or invalid proxy URL")
+        host = _extract_proxy_host(raw)
+        if not host or not await asyncio.to_thread(_proxy_hostname_resolves_safely, host):
+            raise HTTPException(status_code=422, detail="Unsafe or unresolvable proxy host")
+    pool = get_proxy_pool()
+    added = 0
+    for raw in req.proxies:
         entry = pool.add_proxy(raw, region=req.region, tags=req.tags)
         if entry:
             added += 1

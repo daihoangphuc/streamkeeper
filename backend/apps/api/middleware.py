@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 import time
 import uuid
 from collections import deque
@@ -37,10 +38,11 @@ _SECURITY_HEADERS = (
     ("referrer-policy", "strict-origin-when-cross-origin"),
     ("permissions-policy", "geolocation=(), camera=(), microphone=(), payment=()"),
     ("x-permitted-cross-domain-policies", "none"),
+    ("strict-transport-security", "max-age=31536000; includeSubDomains"),
 )
 _STRICT_CSP = (
     "default-src 'self'; "
-    "script-src 'self'; "
+    "script-src 'self' 'sha256-g5ilR/Fo01cQ4hCcETeHUmEYApEGTuaOa11fDLb4eKs='; "
     "style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data: blob: https:; "
     "media-src 'self' blob:; "
@@ -50,6 +52,42 @@ _STRICT_CSP = (
     "base-uri 'self'; "
     "form-action 'self'"
 )
+_MULTI_SLASH_RE = re.compile(r"/{2,}")
+
+
+def _normalize_api_path(path: str) -> str:
+    return _MULTI_SLASH_RE.sub("/", path or "")
+
+
+def _has_unsafe_api_path(raw_path: str) -> bool:
+    if "\\" in raw_path or "\x00" in raw_path:
+        return True
+    lower = raw_path.lower()
+    if any(tok in lower for tok in ("%2e", "%2f", "%5c", "%00")):
+        return True
+    return any(seg in (".", "..") for seg in raw_path.split("/"))
+
+
+def _extract_raw_path(scope) -> str:  # noqa: ANN001 - ASGI scope
+    raw = scope.get("raw_path")
+    if isinstance(raw, (bytes, bytearray)) and raw:
+        return raw.decode("latin-1")
+    return scope.get("path", "") or ""
+
+
+async def _send_json_status(send, status_code: int, detail: str) -> None:  # noqa: ANN001
+    body = json.dumps({"detail": detail}).encode("utf-8")
+    await send(
+        {
+            "type": "http.response.start",
+            "status": status_code,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(body)).encode("latin-1")),
+            ],
+        }
+    )
+    await send({"type": "http.response.body", "body": body})
 
 
 def _decode_header_map(scope) -> dict[str, str]:  # noqa: ANN001 - ASGI scope
@@ -302,7 +340,13 @@ class RateLimitMiddleware:
             await self.app(scope, receive, send)
             return
 
-        path = scope.get("path", "")
+        raw_path = _extract_raw_path(scope)
+        path = _normalize_api_path(scope.get("path", ""))
+        if (path.startswith("/api/") or path.startswith("/media/")) and (
+            _has_unsafe_api_path(raw_path) or _has_unsafe_api_path(path)
+        ):
+            await _send_json_status(send, 400, "Invalid request path")
+            return
         # Skip non-API routes, health checks, signed media playback, SSE streams, and scoped edge nodes
         if (
             not path.startswith("/api/")
@@ -447,19 +491,27 @@ class NodeUploadLimitMiddleware:
         self.app = app
 
     async def __call__(self, scope, receive, send) -> None:  # noqa: ANN001
-        if scope["type"] == "http" and scope.get("path") in self._LIMITS:
-            headers = {k.lower(): v for k, v in scope.get("headers", [])}
-            raw_length = headers.get(b"content-length")
-            if raw_length:
-                try:
-                    too_large = int(raw_length) > self._LIMITS[scope["path"]]
-                except ValueError:
-                    too_large = True
-                if too_large:
-                    body = b'{"detail":"Upload too large"}'
-                    await send({"type": "http.response.start", "status": 413,
-                                "headers": [(b"content-type", b"application/json"),
-                                            (b"content-length", str(len(body)).encode())]})
-                    await send({"type": "http.response.body", "body": body})
-                    return
+        if scope["type"] == "http":
+            raw_path = _extract_raw_path(scope)
+            norm_path = _normalize_api_path(scope.get("path", ""))
+            if (norm_path.startswith("/api/") or norm_path.startswith("/media/")) and (
+                _has_unsafe_api_path(raw_path) or _has_unsafe_api_path(norm_path)
+            ):
+                await _send_json_status(send, 400, "Invalid request path")
+                return
+            if norm_path in self._LIMITS:
+                headers = {k.lower(): v for k, v in scope.get("headers", [])}
+                raw_length = headers.get(b"content-length")
+                if raw_length:
+                    try:
+                        too_large = int(raw_length) > self._LIMITS[norm_path]
+                    except ValueError:
+                        too_large = True
+                    if too_large:
+                        body = b'{"detail":"Upload too large"}'
+                        await send({"type": "http.response.start", "status": 413,
+                                    "headers": [(b"content-type", b"application/json"),
+                                                (b"content-length", str(len(body)).encode())]})
+                        await send({"type": "http.response.body", "body": body})
+                        return
         await self.app(scope, receive, send)

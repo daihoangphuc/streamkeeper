@@ -50,3 +50,6 @@ brain
 .github
 **/*.md
 scripts
+.scannerwork
+.sonar-config.json
+sonar-project.properties

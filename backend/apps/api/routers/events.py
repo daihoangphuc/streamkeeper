@@ -9,7 +9,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
-from apps.api.auth import get_current_user
+from apps.api.auth import ensure_not_suspended, get_current_user, is_configured_super_admin
 from apps.api.schemas import EventsTicketOut
 from apps.api.sse_broadcaster import (
     DROPPABLE_EVENT_TYPES,
@@ -70,6 +70,10 @@ async def _authenticate_ticket(uid: str, exp: str, sig: str) -> User | None:
         user = await session.get(User, ticket_user)
         if not user:
             log.warning("events.ticket_user_not_found", uid=uid)
+            return None
+        if bool(getattr(user, "is_suspended", False)) and not is_configured_super_admin(user):
+            log.warning("events.ticket_user_suspended", uid=uid)
+            return None
         return user
 
 
@@ -85,11 +89,13 @@ async def _mint_event_ticket(user: User) -> dict[str, object]:
 
 @router.get("/ticket", response_model=EventsTicketOut)
 async def get_event_ticket(user: User = Depends(get_current_user)):
+    ensure_not_suspended(user)
     return await _mint_event_ticket(user)
 
 
 @router.post("/ticket", response_model=EventsTicketOut)
 async def create_event_ticket(user: User = Depends(get_current_user)):
+    ensure_not_suspended(user)
     return await _mint_event_ticket(user)
 
 

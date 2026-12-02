@@ -1,5 +1,7 @@
 use crate::config::GatewayConfig;
-use crate::limits::{check_node_upload_limit, EdgeLimiter};
+use crate::limits::{
+    check_node_upload_limit, has_unsafe_api_path, normalize_collapsed_path, EdgeLimiter,
+};
 use crate::signing::{
     current_unix_seconds, decode_path_key, parse_media_query, verify_media_access_parts,
 };
@@ -88,9 +90,11 @@ impl StreamKeeperGateway {
     }
 
     fn is_trusted_proxy_peer(ip: IpAddr) -> bool {
+        // Only trust loopback by default when TRUST_PROXY_HEADERS=false.
+        // Blanket RFC1918/ULA trust would trust Docker bridge NAT (172.16.0.0/12).
         match ip.to_canonical() {
-            IpAddr::V4(v4) => v4.is_loopback() || v4.is_private(),
-            IpAddr::V6(v6) => v6.is_loopback() || ((v6.segments()[0] & 0xfe00) == 0xfc00),
+            IpAddr::V4(v4) => v4.is_loopback(),
+            IpAddr::V6(v6) => v6.is_loopback(),
         }
     }
 
@@ -180,14 +184,26 @@ impl ProxyHttp for StreamKeeperGateway {
             return Ok(true);
         }
 
-        // 1. Edge Upload Guard (mirrors NodeUploadLimitMiddleware, zero-alloc borrow)
+        // 0.5. Reject path-traversal / dot-segment / encoded-slash smuggling on API & media routes
+        let (norm_path, unsafe_api_path) = {
+            let raw_path = session.req_header().uri.path();
+            let norm = normalize_collapsed_path(raw_path);
+            let guarded = norm.starts_with("/api/") || norm.starts_with("/media/");
+            (norm, guarded && has_unsafe_api_path(raw_path))
+        };
+        if unsafe_api_path {
+            send_json_error(session, StatusCode::BAD_REQUEST, "Invalid request path", &[]).await?;
+            return Ok(true);
+        }
+
+        // 1. Edge Upload Guard (mirrors NodeUploadLimitMiddleware)
         let upload_ok = {
             let req = session.req_header();
             let content_len = req
                 .headers
                 .get(http::header::CONTENT_LENGTH)
                 .and_then(|v| v.to_str().ok());
-            check_node_upload_limit(req.uri.path(), content_len)
+            check_node_upload_limit(&norm_path, content_len)
         };
         if !upload_ok {
             send_json_error(
@@ -200,7 +216,7 @@ impl ProxyHttp for StreamKeeperGateway {
             return Ok(true);
         }
 
-        let path = session.req_header().uri.path();
+        let path = norm_path.as_str();
         let needs_upstream_or_rate = is_api_or_backend_route(path) || path.starts_with("/media/");
 
         if needs_upstream_or_rate {
@@ -215,7 +231,7 @@ impl ProxyHttp for StreamKeeperGateway {
                     .and_then(|v| v.to_str().ok());
                 let node_auth = req.headers.get("x-node-auth").and_then(|v| v.to_str().ok());
                 self.limiter
-                    .check_api_rate(req.uri.path(), auth, node_auth, &client_ip)
+                    .check_api_rate(path, auth, node_auth, &client_ip)
                     .err()
             };
             if let Some(limit_hit) = rate_err {
@@ -232,7 +248,6 @@ impl ProxyHttp for StreamKeeperGateway {
                 return Ok(true);
             }
 
-            let path = session.req_header().uri.path();
             if is_sse_path(path) {
                 ctx.is_sse = true;
                 let sse_res = self.limiter.acquire_sse_guard(path, &client_ip);
@@ -286,6 +301,12 @@ impl ProxyHttp for StreamKeeperGateway {
                     None => MediaAction::Deny,
                     Some(clean_key) => {
                         let params = parse_media_query(raw_query);
+                        let effective_edge_secret =
+                            if self.config.env.eq_ignore_ascii_case("production") {
+                                ""
+                            } else {
+                                self.config.edge_node_auth_secret.as_str()
+                            };
                         if !verify_media_access_parts(
                             &clean_key,
                             params.exp.as_deref(),
@@ -294,7 +315,7 @@ impl ProxyHttp for StreamKeeperGateway {
                             params.dl.as_deref(),
                             node_auth,
                             &self.config.secret_key,
-                            &self.config.edge_node_auth_secret,
+                            effective_edge_secret,
                             current_unix_seconds(),
                         ) {
                             MediaAction::Deny
@@ -520,6 +541,9 @@ impl ProxyHttp for StreamKeeperGateway {
         if !trust_forwarded {
             // Strip spoofed client forwarding headers so FastAPI sees the real peer IP.
             upstream_request.remove_header("cf-connecting-ip");
+            upstream_request.remove_header("x-real-ip");
+            upstream_request.remove_header("x-forwarded-host");
+            upstream_request.remove_header("x-forwarded-proto");
         }
         upstream_request.insert_header("X-Forwarded-For", client_ip)?;
         Ok(())

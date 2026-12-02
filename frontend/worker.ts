@@ -42,17 +42,25 @@ const HOP_BY_HOP_HEADERS = [
   "upgrade",
 ];
 
-function hasUnexpiredSignature(url: URL): boolean {
+function remainingSignedTtlSeconds(url: URL): number {
   const rawExp = url.searchParams.get("exp");
-  if (!rawExp) return false;
+  if (!rawExp) return 0;
   const exp = Number(rawExp);
-  return Number.isFinite(exp) && exp > Math.floor(Date.now() / 1000);
+  if (!Number.isFinite(exp)) return 0;
+  const remaining = Math.floor(exp) - Math.floor(Date.now() / 1000);
+  return remaining > 0 ? Math.min(86400, remaining) : 0;
 }
 
 function jsonError(status: number, detail: string): Response {
   return new Response(JSON.stringify({ detail }), {
     status,
-    headers: { "Content-Type": "application/json; charset=utf-8" },
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "Referrer-Policy": "strict-origin-when-cross-origin",
+    },
   });
 }
 
@@ -114,11 +122,12 @@ export default {
     }
     const { origin } = resolved;
 
+    const mediaEdgeTtl = remainingSignedTtlSeconds(url);
     const cacheableImmutableMedia =
       request.method === "GET" &&
       IMMUTABLE_MEDIA_PATH.test(url.pathname) &&
       !request.headers.has("range") &&
-      hasUnexpiredSignature(url);
+      mediaEdgeTtl > 0;
 
     const edgeCache =
       typeof caches !== "undefined"
@@ -158,14 +167,19 @@ export default {
     }
 
     // Pingora tin cf-connecting-ip / x-forwarded-for khi TRUST_PROXY_HEADERS=true.
-    // Trong same-zone subrequest toi Cloudflare Tunnel, Cloudflare edge tu dich
-    // x-real-ip thanh CF-Connecting-IP gui ve origin.
+    // Luon ghi de x-forwarded-for bang CF-Connecting-IP (khong noi existingXff)
+    // de client khong the gia mao IP dau danh sach nham vuot rate limit.
     const clientIp = request.headers.get("cf-connecting-ip")?.trim();
     if (clientIp) {
       headers.set("cf-connecting-ip", clientIp);
       headers.set("x-real-ip", clientIp);
-      const existingXff = headers.get("x-forwarded-for")?.trim();
-      headers.set("x-forwarded-for", existingXff ? `${existingXff}, ${clientIp}` : clientIp);
+      headers.set("x-forwarded-for", clientIp);
+    } else {
+      headers.delete("cf-connecting-ip");
+      headers.delete("x-real-ip");
+      headers.delete("x-forwarded-for");
+      headers.delete("x-forwarded-host");
+      headers.delete("x-forwarded-proto");
     }
 
     const hasBody = request.method !== "GET" && request.method !== "HEAD" && request.body !== null;
@@ -181,7 +195,7 @@ export default {
     if (cacheableImmutableMedia) {
       init.cf = {
         cacheEverything: true,
-        cacheTtlByStatus: { "200-299": 86400, "400-599": 0 },
+        cacheTtlByStatus: { "200-299": mediaEdgeTtl, "400-599": 0 },
       };
     }
 

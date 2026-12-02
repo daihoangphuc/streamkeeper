@@ -272,9 +272,10 @@ async def create_target(
         await session.flush()
     else:
         await _revive_target(session, target)
-        if body.avatar_url:
+        allow_overwrite = is_admin_user(user)
+        if body.avatar_url and (allow_overwrite or not target.avatar_url):
             target.avatar_url = body.avatar_url
-        if body.display_name:
+        if body.display_name and (allow_overwrite or not target.display_name):
             target.display_name = body.display_name
 
     link = await session.get(UserTarget, {"user_id": user.id, "target_id": target.id})

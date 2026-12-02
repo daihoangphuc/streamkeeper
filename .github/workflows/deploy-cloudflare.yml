@@ -99,8 +99,8 @@ jobs:
                 exit 1
                 ;;
             esac
-            if printf '%s' "$ORIGIN" | grep -qE '[[:space:]"'\'']'; then
-              echo "::error::CF_ORIGIN_URL contains invalid whitespace or quotes"
+            if printf '%s' "$ORIGIN" | grep -qE '[[:space:]"'\''`$();&|<>\\]'; then
+              echo "::error::CF_ORIGIN_URL contains invalid characters"
               exit 1
             fi
             case "$ORIGIN" in
@@ -126,11 +126,16 @@ jobs:
 
       - name: Deploy summary
         if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          COMMIT_SHA: ${{ github.sha }}
+          WRANGLER_CMD: ${{ steps.wrangler_cmd.outputs.command }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           {
             echo "### Cloudflare Frontend Deploy"
-            echo "- Status: ${{ job.status }}"
-            echo "- Commit: \`${{ github.sha }}\`"
-            echo "- Wrangler command: \`${{ steps.wrangler_cmd.outputs.command }}\`"
-            echo "- Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            printf -- '- Status: %s\n' "$JOB_STATUS"
+            printf -- '- Commit: `%s`\n' "$COMMIT_SHA"
+            printf -- '- Wrangler command: `%s`\n' "$WRANGLER_CMD"
+            printf -- '- Run: %s\n' "$RUN_URL"
           } >> "$GITHUB_STEP_SUMMARY"

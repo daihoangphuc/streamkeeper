@@ -268,7 +268,14 @@ async fn test_pingora_gateway_end_to_end_behaviors() {
         r_br.headers.get("x-frame-options").map(String::as_str),
         Some("DENY")
     );
-    assert!(r_br.headers.contains_key("content-security-policy"));
+    assert!(r_br
+        .headers
+        .get("content-security-policy")
+        .is_some_and(|v| v.contains("'sha256-g5ilR/Fo01cQ4hCcETeHUmEYApEGTuaOa11fDLb4eKs='")));
+    assert!(r_br
+        .headers
+        .get("strict-transport-security")
+        .is_some_and(|v| v.contains("includeSubDomains")));
     assert!(!r_br.headers.contains_key("server"));
     assert_eq!(r_br.body, b"BR-INDEX");
 
@@ -376,6 +383,13 @@ async fn test_pingora_gateway_end_to_end_behaviors() {
             .map(String::as_str),
         Some("local-cache")
     );
+    assert!(
+        r_media_hit
+            .headers
+            .get("cache-control")
+            .is_some_and(|v| v.starts_with("private,")),
+        "private recordings must never advertise public cache-control"
+    );
     assert_eq!(r_media_hit.body, b"0123456789");
     assert_eq!(upstream_hits.load(Ordering::SeqCst), 0);
 
@@ -409,13 +423,25 @@ async fn test_pingora_gateway_end_to_end_behaviors() {
     assert!(String::from_utf8_lossy(&r_media_miss.body).starts_with("UPSTREAM:/media/"));
     assert_eq!(upstream_hits.load(Ordering::SeqCst), 1);
 
-    // 5. Edge upload 413 guard (does not reach upstream)
+    // 5. Edge upload 413 guard (does not reach upstream) + path normalization/traversal guards
     let r_upload_big = send_http(
         gw_port,
         "POST /api/v1/nodes/upload-segment HTTP/1.1\r\nHost: localhost\r\nContent-Length: 999999999\r\nConnection: close\r\n\r\n",
     )
     .await;
     assert_eq!(r_upload_big.status, 413);
+    let r_upload_double_slash = send_http(
+        gw_port,
+        "POST /api/v1/nodes//upload-manifest HTTP/1.1\r\nHost: localhost\r\nContent-Length: 99999999\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert_eq!(r_upload_double_slash.status, 413);
+    let r_traversal = send_http(
+        gw_port,
+        "GET /api/v1/nodes/../targets HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert_eq!(r_traversal.status, 400);
     assert_eq!(upstream_hits.load(Ordering::SeqCst), 1);
 
     // 6. Edge SSE streaming (first chunk arrives immediately before stream completes)

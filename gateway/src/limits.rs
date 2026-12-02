@@ -12,6 +12,38 @@ pub struct EdgeLimiter {
     sse_max_inflight_per_ip: isize,
 }
 
+pub fn has_unsafe_api_path(raw_path: &str) -> bool {
+    if raw_path.contains('\\') || raw_path.contains('\0') {
+        return true;
+    }
+    let lower = raw_path.to_ascii_lowercase();
+    if lower.contains("%2e")
+        || lower.contains("%2f")
+        || lower.contains("%5c")
+        || lower.contains("%00")
+    {
+        return true;
+    }
+    raw_path.split('/').any(|seg| seg == "." || seg == "..")
+}
+
+pub fn normalize_collapsed_path(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    let mut prev_slash = false;
+    for ch in path.chars() {
+        if ch == '/' {
+            if !prev_slash {
+                out.push('/');
+                prev_slash = true;
+            }
+        } else {
+            out.push(ch);
+            prev_slash = false;
+        }
+    }
+    out
+}
+
 impl EdgeLimiter {
     pub fn new(rate_limit_per_min: isize, sse_max_inflight_per_ip: isize) -> Self {
         Self {
@@ -23,15 +55,16 @@ impl EdgeLimiter {
     }
 
     pub fn should_rate_limit(path: &str) -> bool {
-        if !path.starts_with("/api/") {
+        let norm = normalize_collapsed_path(path);
+        if !norm.starts_with("/api/") {
             return false;
         }
-        if path.starts_with("/api/v1/events/stream")
-            || path.starts_with("/api/v1/system/logs/stream")
-            || path.starts_with("/api/v1/nodes")
-            || path.starts_with("/api/media/")
-            || path.starts_with("/api/v1/media/")
-            || path == "/api/healthz"
+        if norm.starts_with("/api/v1/events/stream")
+            || norm.starts_with("/api/v1/system/logs/stream")
+            || norm.starts_with("/api/v1/nodes")
+            || norm.starts_with("/api/media/")
+            || norm.starts_with("/api/v1/media/")
+            || norm == "/api/healthz"
         {
             return false;
         }
@@ -75,8 +108,9 @@ impl EdgeLimiter {
         if self.sse_max_inflight_per_ip <= 0 {
             return Ok(None);
         }
-        if !path.starts_with("/api/v1/events/stream")
-            && !path.starts_with("/api/v1/system/logs/stream")
+        let norm = normalize_collapsed_path(path);
+        if !norm.starts_with("/api/v1/events/stream")
+            && !norm.starts_with("/api/v1/system/logs/stream")
         {
             return Ok(None);
         }
@@ -91,7 +125,8 @@ impl EdgeLimiter {
 }
 
 pub fn check_node_upload_limit(path: &str, content_length: Option<&str>) -> bool {
-    let max_bytes = match path {
+    let norm = normalize_collapsed_path(path);
+    let max_bytes = match norm.as_str() {
         "/api/v1/nodes/upload-segment" => 65 * MB,
         "/api/v1/nodes/upload-export-file" => 1025 * MB,
         "/api/v1/nodes/upload-manifest" => 3 * MB,
@@ -127,4 +162,30 @@ fn tagged_sha256(tag: u8, input: &str) -> [u8; 33] {
     let digest = Sha256::digest(input.as_bytes());
     out[1..].copy_from_slice(&digest);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_unsafe_api_path_detection_and_normalization() {
+        assert!(has_unsafe_api_path("/api/v1/nodes/../targets"));
+        assert!(has_unsafe_api_path("/api/v1/nodes/%2e%2e/targets"));
+        assert!(has_unsafe_api_path("/api/v1/nodes/%2E%2E/targets"));
+        assert!(has_unsafe_api_path("/api/v1/nodes\\targets"));
+        assert!(has_unsafe_api_path("/api/v1/nodes/%2f/targets"));
+        assert!(!has_unsafe_api_path("/api/v1/targets"));
+        assert!(!has_unsafe_api_path("/media/sess1/seg_00001.ts"));
+
+        assert_eq!(
+            normalize_collapsed_path("/api/v1/nodes//upload-segment"),
+            "/api/v1/nodes/upload-segment"
+        );
+        assert!(!check_node_upload_limit(
+            "/api/v1/nodes//upload-manifest",
+            Some("10485760")
+        ));
+        assert!(EdgeLimiter::should_rate_limit("/api//v1/targets"));
+    }
 }

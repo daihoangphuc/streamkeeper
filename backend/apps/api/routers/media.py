@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import hmac
 import os
+import re
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
@@ -44,7 +45,7 @@ MIME = {
 }
 
 
-def _rewrite_manifest(text: str, exp: str, sig: str) -> str:
+def _rewrite_manifest(text: str, exp: str | None, sig: str | None) -> str:
     """Append the prefix signature to every segment URI in the playlist.
 
     hls.js resolves relative segment URIs against the manifest URL but does NOT
@@ -52,7 +53,11 @@ def _rewrite_manifest(text: str, exp: str, sig: str) -> str:
     403 while the manifest itself loads fine -- the classic symptom is a player
     that shows the right duration and refuses to play a frame.
     """
-    query = f"?exp={exp}&sig={sig}&p=1"
+    safe_exp = re.sub(r"[^0-9]", "", exp or "")
+    safe_sig = re.sub(r"[^A-Za-z0-9_-]", "", sig or "")
+    if not safe_exp or not safe_sig:
+        return text
+    query = f"?exp={safe_exp}&sig={safe_sig}&p=1"
     out = []
     for line in text.splitlines():
         stripped = line.strip()
@@ -61,6 +66,15 @@ def _rewrite_manifest(text: str, exp: str, sig: str) -> str:
         else:
             out.append(line)
     return "\n".join(out) + "\n"
+
+
+_SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def _safe_content_disposition_filename(key: str) -> str:
+    base = os.path.basename(key or "")
+    cleaned = _SAFE_FILENAME_RE.sub("_", base).strip("._")
+    return cleaned[:128] if cleaned else "recording.bin"
 
 
 def _verify_media_access(
@@ -76,8 +90,11 @@ def _verify_media_access(
     Pure HMAC over the request parameters: no DB, no storage I/O, so Caddy can
     afford to call it once per segment.
     """
+    if not clean_key or "\\" in clean_key or "\x00" in clean_key or ".." in clean_key.split("/"):
+        return False
     settings = get_settings()
-    expected_token = (settings.edge_node_auth_secret or "").strip()
+    is_prod = (settings.env or "").strip().lower() == "production"
+    expected_token = "" if is_prod else (settings.edge_node_auth_secret or "").strip()
     supplied_token = (token or "").strip()
     if expected_token and supplied_token and hmac.compare_digest(supplied_token, expected_token):
         return True
@@ -189,14 +206,14 @@ async def serve_media(
 
     headers: dict[str, str] = {"Accept-Ranges": "bytes"}
     if ext == ".ts":
-        # Segments are immutable once written -- enable public CDN caching for instant video seeking.
-        headers["Cache-Control"] = "public, max-age=604800, stale-while-revalidate=86400, immutable"
+        headers["Cache-Control"] = "private, max-age=604800, stale-while-revalidate=86400, immutable"
     elif ext in (".jpg", ".webp"):
-        headers["Cache-Control"] = "public, max-age=604800, stale-while-revalidate=86400, immutable"
+        headers["Cache-Control"] = "private, max-age=604800, stale-while-revalidate=86400, immutable"
     elif ext == ".mp4":
         # Export/remux output (+faststart, moov dau file): tua duoc ngay nho
         # 206 Partial Content (FileResponse tu cat theo header Range).
-        headers["Cache-Control"] = "public, max-age=3600, stale-while-revalidate=86400"
+        headers["Cache-Control"] = "private, max-age=3600, stale-while-revalidate=86400"
     if dl:
-        headers["Content-Disposition"] = f'attachment; filename="{os.path.basename(key)}"'
+        safe_name = _safe_content_disposition_filename(key)
+        headers["Content-Disposition"] = f'attachment; filename="{safe_name}"'
     return FileResponse(path, headers=headers, media_type=media_type)

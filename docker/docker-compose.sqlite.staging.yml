@@ -49,6 +49,8 @@ services:
     environment:
       ENV: staging
       TRUSTED_HOSTS: ${STAGING_TRUSTED_HOSTS:-staging.streamkeeper.phucndh.tech},localhost,127.0.0.1,api
+      # Published strictly on 127.0.0.1:8088 behind host cloudflared/reverse proxy (Docker bridge NAT).
+      TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-true}
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:80/ || exit 1"]

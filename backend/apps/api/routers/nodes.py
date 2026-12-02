@@ -49,6 +49,7 @@ from apps.api.routers._nodes_stream import (
     renditions_to_candidates,
     resolve_session_stream_candidates,
 )
+from packages.core.hls import validate_safe_hls_manifest
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
 from packages.core.timeutil import as_utc, utc_now
@@ -72,7 +73,9 @@ router = APIRouter(prefix="/api/v1/nodes", tags=["nodes"])
 
 _DEFAULT_STREAM_HEADERS = DEFAULT_STREAM_HEADERS
 _renditions_to_candidates = renditions_to_candidates
-_SEG_FILENAME_RE = re.compile(r"^(seg_\d{5}(?:_p\d{2})?\.ts|thumb\.(?:jpg|jpeg|webp|png))$")
+_SEG_FILENAME_RE = re.compile(
+    r"^(seg_\d{5,8}(?:_(?:part\d+|p\d+))?\.ts|thumb\.(?:jpg|jpeg|webp|png))$"
+)
 
 _NODE_RATE: dict[str, list[float]] = {}
 _NODE_SCOPES = ["heartbeat", "jobs", "progress", "upload", "export"]
@@ -631,7 +634,7 @@ async def upload_manifest(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
     if (
         len(manifest_content.encode("utf-8")) > 2 * 1024 * 1024
-        or not manifest_content.lstrip().startswith("#EXTM3U")
+        or not validate_safe_hls_manifest(manifest_content)
     ):
         raise HTTPException(status_code=415, detail="Invalid HLS manifest")
 
@@ -710,6 +713,40 @@ async def finish_job(
             reporter=auth.node.node_name,
         )
         raise HTTPException(status_code=403, detail="Session belongs to another node")
+    if sess.worker_id is None:
+        if sess.status != "pending":
+            log.warning(
+                "finish_job.unowned_non_pending_rejected",
+                session_id=req.session_id,
+                status=sess.status,
+                reporter=auth.node.node_name,
+            )
+            raise HTTPException(status_code=403, detail="Session is not assigned to this node")
+        # Auto-failover resets worker_id=None and status="pending". Bind ownership to the
+        # reporting node so retries remain idempotent while blocking other nodes.
+        sess.worker_id = auth.node.node_name
+
+    expected_storage_key = f"{session_uuid}/index.m3u8"
+    if req.storage_key is not None and req.storage_key != expected_storage_key:
+        log.warning(
+            "finish_job.storage_key_rejected",
+            session_id=req.session_id,
+            provided=req.storage_key,
+            expected=expected_storage_key,
+            reporter=auth.node.node_name,
+        )
+        raise HTTPException(status_code=400, detail="Invalid storage_key for session")
+    if req.thumbnail_key is not None and not re.fullmatch(
+        rf"{re.escape(str(session_uuid))}/thumb\.(?:jpg|jpeg|webp|png)",
+        req.thumbnail_key,
+    ):
+        log.warning(
+            "finish_job.thumbnail_key_rejected",
+            session_id=req.session_id,
+            provided=req.thumbnail_key,
+            reporter=auth.node.node_name,
+        )
+        raise HTTPException(status_code=400, detail="Invalid thumbnail_key for session")
 
     effective_status = req.status
     error_msg = req.error_message

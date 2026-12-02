@@ -261,14 +261,22 @@ async def test_auth0_jit_assigns_free_or_unlimited_plan(monkeypatch):
         async with session_scope() as session:
             member_user = await get_or_sync_auth0_user(
                 session,
-                {"sub": f"auth0|mem_{uuid4().hex[:8]}", "email": f"jit_{uuid4().hex[:6]}@ex.com"},
+                {
+                    "sub": f"auth0|mem_{uuid4().hex[:8]}",
+                    "email": f"jit_{uuid4().hex[:6]}@ex.com",
+                    "email_verified": True,
+                },
             )
             assert member_user.role == "member"
             assert member_user.plan_tier == PLAN_FREE
 
             admin_user = await get_or_sync_auth0_user(
                 session,
-                {"sub": f"auth0|adm_{uuid4().hex[:8]}", "email": admin_email},
+                {
+                    "sub": f"auth0|adm_{uuid4().hex[:8]}",
+                    "email": admin_email,
+                    "email_verified": True,
+                },
             )
             assert admin_user.role == "owner"
             assert admin_user.plan_tier == PLAN_UNLIMITED

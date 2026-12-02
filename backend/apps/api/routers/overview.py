@@ -145,9 +145,10 @@ async def overview_storage(
     Using one offset per day keeps day buckets correct across DST changes.
     ``tz_offset_minutes`` is the legacy single-offset fallback.
     """
+    safe_days = max(1, min(31, int(days)))
     if not tz_offsets_minutes:
-        offsets = [tz_offset_minutes] * (days + 1)
-    elif len(tz_offsets_minutes) != days + 1:
+        offsets = [tz_offset_minutes] * (safe_days + 1)
+    elif len(tz_offsets_minutes) != safe_days + 1:
         raise HTTPException(
             status_code=422, detail="tz_offsets_minutes must contain days+1 entries"
         )
@@ -158,10 +159,10 @@ async def overview_storage(
             status_code=422, detail="tz offsets must be between -840 and 840 minutes"
         )
 
-    today = datetime.now(timezone(timedelta(minutes=-offsets[days - 1]))).date()
-    first_day = today - timedelta(days=days - 1)
+    today = datetime.now(timezone(timedelta(minutes=-offsets[safe_days - 1]))).date()
+    first_day = today - timedelta(days=safe_days - 1)
     windows: list[tuple[str, datetime, datetime]] = []
-    for i in range(days):
+    for i in range(safe_days):
         key = (first_day + timedelta(days=i)).isoformat()
         start = datetime.combine(
             first_day + timedelta(days=i),

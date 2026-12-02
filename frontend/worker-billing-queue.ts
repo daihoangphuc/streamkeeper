@@ -338,10 +338,15 @@ export async function handleEdgeBillingWebhook(
     forwardedHeaders["content-type"] = "application/json";
   }
 
-  const traceId =
-    typeof crypto.randomUUID === "function"
-      ? crypto.randomUUID()
-      : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  let traceId: string;
+  if (typeof crypto.randomUUID === "function") {
+    traceId = crypto.randomUUID();
+  } else {
+    const rand = new Uint8Array(8);
+    crypto.getRandomValues(rand);
+    const hex = Array.from(rand, (b) => b.toString(16).padStart(2, "0")).join("");
+    traceId = `${Date.now()}-${hex}`;
+  }
 
   await env.BILLING_WEBHOOK_QUEUE.send({
     provider,

@@ -1425,14 +1425,20 @@ async def segment_index_for_time(
     return None
 
 
+def _safe_disposition_filename(key: str) -> str:
+    base = os.path.basename(key or "")
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", base).strip("._")
+    return cleaned[:128] if cleaned else "recording.bin"
+
+
 def _build_media_headers(key: str, dl: int, source_label: str) -> dict[str, str]:
     headers = {
         "Accept-Ranges": "bytes",
-        "Cache-Control": "public, max-age=604800, stale-while-revalidate=86400, immutable",
+        "Cache-Control": "private, max-age=604800, stale-while-revalidate=86400, immutable",
         "X-StreamKeeper-Media-Source": source_label,
     }
     if dl:
-        headers["Content-Disposition"] = f'attachment; filename="{os.path.basename(key)}"'
+        headers["Content-Disposition"] = f'attachment; filename="{_safe_disposition_filename(key)}"'
     return headers
 
 
@@ -1822,11 +1828,11 @@ async def serve_media_telegram(
         headers["Content-Length"] = str(obj.size_bytes)
 
     if ext == ".ts":
-        headers["Cache-Control"] = "public, max-age=604800, stale-while-revalidate=86400, immutable"
+        headers["Cache-Control"] = "private, max-age=604800, stale-while-revalidate=86400, immutable"
     elif ext in (".jpg", ".webp"):
-        headers["Cache-Control"] = "public, max-age=2592000, immutable"
+        headers["Cache-Control"] = "private, max-age=2592000, immutable"
 
     if dl:
-        headers["Content-Disposition"] = f'attachment; filename="{os.path.basename(key)}"'
+        headers["Content-Disposition"] = f'attachment; filename="{_safe_disposition_filename(key)}"'
 
     return StreamingResponse(response_generator(), headers=headers, media_type=media_type)
