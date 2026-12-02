@@ -50,6 +50,7 @@ RUN strip /usr/local/bin/ffmpeg /usr/local/bin/ffprobe
 
 # Stage 2: Runtime
 FROM python:3.13-slim AS runtime
+ARG OS_SECURITY_EPOCH=default
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -59,7 +60,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # pulls security fixes that exist in the base tag's repos (ignore-unfixed=true
 # in CI means only fixable findings are reported). Keep this in the runtime
 # layer so CVEs in shared libs (curl/openssl/glibc/...) do not block deploy.
-RUN apt-get update \
+RUN : "${OS_SECURITY_EPOCH}" \
+    && apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl \
     && DEBIAN_FRONTEND=noninteractive apt-get dist-upgrade -y \
     && apt-get clean \

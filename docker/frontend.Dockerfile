@@ -22,7 +22,12 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked
 
 FROM alpine:3.23
-RUN apk upgrade --no-cache && \
+ARG OS_SECURITY_EPOCH=default
+# Refresh OS security patches daily in CI (OS_SECURITY_EPOCH=YYYY-MM-DD) so GHA
+# build cache never freezes stale Alpine libraries (e.g. libcrypto3/libssl3)
+# against newer Trivy vulnerability databases while keeping gateway-builder cached.
+RUN : "${OS_SECURITY_EPOCH}" && \
+    apk upgrade --no-cache --available && \
     apk add --no-cache ca-certificates libgcc wget && \
     addgroup -g 10001 -S appgroup && \
     adduser -u 10001 -S -G appgroup -h /app appuser && \

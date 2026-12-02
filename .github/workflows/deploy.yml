@@ -216,6 +216,7 @@ jobs:
           REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
           echo "image_repo=${{ env.REGISTRY }}/${REPO_LOWER}" >> "$GITHUB_OUTPUT"
           echo "image_tag=${{ github.sha }}" >> "$GITHUB_OUTPUT"
+          echo "os_security_epoch=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
 
       - name: Build and push ${{ matrix.component }} image
         id: build
@@ -226,6 +227,8 @@ jobs:
           platforms: linux/amd64
           pull: true
           push: true
+          build-args: |
+            OS_SECURITY_EPOCH=${{ steps.prep.outputs.os_security_epoch }}
           tags: |
             ${{ steps.prep.outputs.image_repo }}/${{ matrix.image_name }}:latest
             ${{ steps.prep.outputs.image_repo }}/${{ matrix.image_name }}:${{ github.sha }}
