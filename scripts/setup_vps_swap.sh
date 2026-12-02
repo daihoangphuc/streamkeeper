@@ -11,7 +11,7 @@ echo "========================================================"
 echo "  STREAMKEEPER - CẤU HÌNH SWAP & TỐI ƯU VPS LINUX       "
 echo "========================================================"
 
-if [ "$EUID" -ne 0 ]; then
+if [[ "$EUID" -ne 0 ]]; then
   echo "❌ Vui lòng chạy lệnh với quyền sudo hoặc root!"
   echo "Ví dụ: sudo bash $0"
   exit 1
@@ -23,7 +23,7 @@ SWAP_PATH="/swapfile"
 CURRENT_SWAP=$(free -m | awk '/Swap:/ {print $2}')
 echo "ℹ️ Dung lượng Swap hiện tại: ${CURRENT_SWAP} MB"
 
-if [ "${CURRENT_SWAP}" -ge 1024 ]; then
+if [[ "${CURRENT_SWAP}" -ge 1024 ]]; then
   echo "✅ VPS đã có ít nhất 1GB Swap (${CURRENT_SWAP} MB). Không cần tạo mới!"
 else
   echo "⚙️ Đang tiến hành tạo ${SWAP_SIZE} Swap tại ${SWAP_PATH}..."
@@ -56,7 +56,7 @@ fi
 # Best-effort: bỏ qua êm nếu kernel VPS (vd OpenVZ/LXC) không hỗ trợ module zram.
 ZRAM_MB="${ZRAM_SIZE_MB:-384}"
 if ! swapon --show=NAME 2>/dev/null | grep -q "zram"; then
-  if modprobe zram 2>/dev/null && [ -d /sys/block/zram0 ]; then
+  if modprobe zram 2>/dev/null && [[ -d /sys/block/zram0 ]]; then
     echo "⚙️ Đang kích hoạt zram ${ZRAM_MB}MB (zstd, pri=100)..."
     swapoff /dev/zram0 2>/dev/null || true
     echo 1 > /sys/block/zram0/reset 2>/dev/null || true

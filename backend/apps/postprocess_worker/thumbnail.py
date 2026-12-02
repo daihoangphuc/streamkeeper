@@ -20,10 +20,10 @@ _THUMB_FILTER_ARGS = ["-vf", "scale=w='min(640,iw)':h=-2"]
 # ffmpeg luôn in thông tin stream (duration / codec / WxH) ra stderr dù chỉ trích
 # 1 frame. Ta tận dụng chính lần chạy đó thay vì gọi thêm một ffprobe subprocess.
 # Ví dụ: "Duration: 00:00:42.10" / "Stream #0:0: Video: h264 (...), 1920x1080"
-_STREAM_VIDEO_RE = re.compile(
-    r"Stream #\d+:\d+[^\n]*?Video:\s*([A-Za-z0-9_.-]+)[^\n]*?,\s*(\d{2,5})x(\d{2,5})"
-)
-_STREAM_AUDIO_RE = re.compile(r"Stream #\d+:\d+[^\n]*?Audio:\s*([A-Za-z0-9_.-]+)")
+_STREAM_LINE_RE = re.compile(r"Stream #\d+:\d+")
+_VIDEO_CODEC_RE = re.compile(r"Video:\s*([A-Za-z0-9_.-]+)")
+_VIDEO_RES_RE = re.compile(r",\s*(\d{2,5})x(\d{2,5})")
+_AUDIO_CODEC_RE = re.compile(r"Audio:\s*([A-Za-z0-9_.-]+)")
 _DURATION_RE = re.compile(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)")
 
 
@@ -33,18 +33,33 @@ def source_probe_from_ffmpeg_log(log: str) -> dict:
     Returns the same keys as ``media.ffprobe`` so callers can drop a redundant
     probe. Missing values are ``None``/0; the caller already tolerates that.
     """
-    video = _STREAM_VIDEO_RE.search(log)
-    audio = _STREAM_AUDIO_RE.search(log)
-    duration = _DURATION_RE.search(log)
+    video_codec: str | None = None
+    resolution: str | None = None
+    audio_codec: str | None = None
     seconds = 0.0
-    if duration:
-        h, m, s = duration.groups()
-        seconds = int(h) * 3600 + int(m) * 60 + float(s)
+    duration_found = False
+
+    for line in log.splitlines():
+        if not duration_found and (duration := _DURATION_RE.search(line)):
+            h, m, s = duration.groups()
+            seconds = int(h) * 3600 + int(m) * 60 + float(s)
+            duration_found = True
+        stream_match = _STREAM_LINE_RE.search(line)
+        if not stream_match:
+            continue
+        rest = line[stream_match.end() :]
+        if video_codec is None and (vm := _VIDEO_CODEC_RE.search(rest)):
+            if rm := _VIDEO_RES_RE.search(rest, vm.end()):
+                video_codec = vm.group(1)
+                resolution = f"{rm.group(1)}x{rm.group(2)}"
+        if audio_codec is None and (am := _AUDIO_CODEC_RE.search(rest)):
+            audio_codec = am.group(1)
+
     return {
         "duration": seconds,
-        "resolution": f"{video.group(2)}x{video.group(3)}" if video else None,
-        "video_codec": video.group(1) if video else None,
-        "audio_codec": audio.group(1) if audio else None,
+        "resolution": resolution,
+        "video_codec": video_codec,
+        "audio_codec": audio_codec,
     }
 
 

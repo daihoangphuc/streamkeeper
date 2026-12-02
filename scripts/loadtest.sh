@@ -19,7 +19,7 @@ API_KEY="${API_KEY:-}"
 INCLUDE_HEAVY="${INCLUDE_HEAVY:-0}"
 
 AUTH_HEADER=()
-if [ -n "$API_KEY" ]; then
+if [[ -n "$API_KEY" ]]; then
   AUTH_HEADER=(-H "Authorization: Bearer ${API_KEY}")
 fi
 
@@ -56,7 +56,7 @@ run_batch() {
   local total=$(( (END - START) / 1000000 ))
   local n
   n=$(wc -l < "$out")
-  if [ "$n" -eq 0 ]; then
+  if [[ "$n" -eq 0 ]]; then
     echo "  concurrency=$concurrency  Không có response nào (timeout/network?)"
     return
   fi
@@ -81,7 +81,7 @@ echo "Base URL   : $BASE_URL"
 echo "Paths      : $PATHS"
 echo "Levels     : $LEVELS"
 echo "Requests/level per path: $REQUESTS"
-if [ -n "$API_KEY" ]; then
+if [[ -n "$API_KEY" ]]; then
   echo "Auth       : Bearer <hidden> (${#API_KEY} chars)"
 else
   echo "Auth       : none (bỏ qua route cần key nếu có)"
@@ -90,7 +90,7 @@ echo "Heavy mode : $INCLUDE_HEAVY (discovery search – tốn request TikTok, ch
 echo ""
 
 for path in ${PATHS//,/ }; do
-  if [[ "$path" == *"/api/v1/"* ]] && [ -z "$API_KEY" ]; then
+  if [[ "$path" == *"/api/v1/"* && -z "$API_KEY" ]]; then
     echo "--- SKIP $path (cần API_KEY) ---"
     continue
   fi
@@ -101,7 +101,7 @@ for path in ${PATHS//,/ }; do
   echo ""
 done
 
-if [ "$INCLUDE_HEAVY" = "1" ]; then
+if [[ "$INCLUDE_HEAVY" = "1" ]]; then
   echo "=== HEAVY: /api/v1/discovery/search (có rate-limit + gọi TikTok) ==="
   for c in 1 2 4 8; do
     run_batch "/api/v1/discovery/search?platform=tiktok&query=nhan" "$c" 10

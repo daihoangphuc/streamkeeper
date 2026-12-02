@@ -107,6 +107,7 @@ async def main() -> None:
         )
     except asyncio.CancelledError:
         log.info("worker.shutdown_requested")
+        raise
     finally:
         try:
             hb_path = Path(getattr(settings, "worker_heartbeat_path", "/data/tmp/.worker_heartbeat"))

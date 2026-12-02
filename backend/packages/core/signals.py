@@ -31,6 +31,10 @@ async def run_with_graceful_shutdown(coro_fn: Callable[[], Awaitable[None]]) -> 
                 pass
 
     try:
-        await task
-    except asyncio.CancelledError:
-        pass
+        (result,) = await asyncio.gather(task, return_exceptions=True)
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    if isinstance(result, BaseException) and not isinstance(result, asyncio.CancelledError):
+        raise result

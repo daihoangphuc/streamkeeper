@@ -111,13 +111,21 @@ async def _wait_for_foreground_idle(timeout: float = 15.0) -> None:
         pass
 
 
+def _active_seek_tasks(prefix: str) -> list[asyncio.Task[None]]:
+    return [
+        task
+        for task_key, task in list(_SEEK_WARM_TASKS.items())
+        if not task.done() and (task_key.startswith(f"{prefix}:seek:") or not task_key.endswith(":hover"))
+    ]
+
+
 def _has_active_seek(prefix: str) -> bool:
-    for task_key, task in list(_SEEK_WARM_TASKS.items()):
-        if task.done():
-            continue
-        if task_key.startswith(f"{prefix}:seek:") or not task_key.endswith(":hover"):
-            return True
-    return False
+    return bool(_active_seek_tasks(prefix))
+
+
+async def _wait_for_active_seeks(prefix: str) -> None:
+    while pending := _active_seek_tasks(prefix):
+        await asyncio.wait(pending, return_when=asyncio.ALL_COMPLETED)
 
 
 class _FilePathResolveError(RuntimeError):
@@ -754,13 +762,11 @@ async def warm_playback_cache(
 
             async def one(target_obj: TelegramObject, *, is_head: bool = False) -> None:
                 if not is_head:
-                    while _has_active_seek(prefix):
-                        await asyncio.sleep(0.2)
+                    await _wait_for_active_seeks(prefix)
                     await _wait_for_foreground_idle()
                 async with slots:
                     if not is_head:
-                        while _has_active_seek(prefix):
-                            await asyncio.sleep(0.2)
+                        await _wait_for_active_seeks(prefix)
                         await _wait_for_foreground_idle()
                     try:
                         await _download_key_to_cache(

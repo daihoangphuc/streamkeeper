@@ -74,36 +74,34 @@ async def lifespan(_app: FastAPI):
 
     gc_task = asyncio.create_task(export_gc_loop())
 
-    yield
-
-    gc_task.cancel()
     try:
-        await gc_task
-    except asyncio.CancelledError:
-        pass
+        yield
+    finally:
+        gc_task.cancel()
+        await asyncio.gather(gc_task, return_exceptions=True)
 
-    # Close the adapter registry the discovery/typeahead route builds lazily,
-    # so httpx pools (and their sockets) do not leak across a container restart.
-    try:
-        await discovery.close_registry()
-    except Exception as exc:  # pragma: no cover - best effort on shutdown
-        log.warning("discovery.registry_close_failed", error=str(exc))
+        # Close the adapter registry the discovery/typeahead route builds lazily,
+        # so httpx pools (and their sockets) do not leak across a container restart.
+        try:
+            await discovery.close_registry()
+        except Exception as exc:  # pragma: no cover - best effort on shutdown
+            log.warning("discovery.registry_close_failed", error=str(exc))
 
-    # Tắt êm: hủy background task SSE broadcaster khi app shutdown
-    await events.broadcaster.shutdown()
+        # Tắt êm: hủy background task SSE broadcaster khi app shutdown
+        await events.broadcaster.shutdown()
 
-    # Đóng pool httpx của Telegram nếu backend đang bật, tránh rò socket khi
-    # container restart.
-    try:
-        from packages.core.settings import get_settings as _gs
-        if (_gs().storage_backend or "").strip().lower() == "telegram":
-            from packages.storage import get_storage as _get_storage
-            _store = _get_storage()
-            close = getattr(getattr(_store, "client", None), "close", None)
-            if close is not None:
-                await close()
-    except Exception as exc:  # pragma: no cover - best effort khi tắt máy
-        log.warning("telegram.client_close_failed", error=str(exc))
+        # Đóng pool httpx của Telegram nếu backend đang bật, tránh rò socket khi
+        # container restart.
+        try:
+            from packages.core.settings import get_settings as _gs
+            if (_gs().storage_backend or "").strip().lower() == "telegram":
+                from packages.storage import get_storage as _get_storage
+                _store = _get_storage()
+                close = getattr(getattr(_store, "client", None), "close", None)
+                if close is not None:
+                    await close()
+        except Exception as exc:  # pragma: no cover - best effort khi tắt máy
+            log.warning("telegram.client_close_failed", error=str(exc))
 
 
 app = FastAPI(

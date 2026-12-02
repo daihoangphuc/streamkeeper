@@ -24,7 +24,7 @@ export function isUuidLikeLabel(value: string): boolean {
   const trimmed = value.trim();
   if (!trimmed) return false;
   const segments = trimmed
-    .split(/\s*·\s*|\//)
+    .split(/[·/]/)
     .map((s) => s.trim())
     .filter(Boolean);
   return segments.length > 0 && segments.every((s) => UUID_RE.test(s));

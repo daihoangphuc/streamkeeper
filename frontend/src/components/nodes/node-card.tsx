@@ -72,7 +72,7 @@ export const NodeCard = memo(function NodeCard({
   const [tempSlotsValue, setTempSlotsValue] = useState(String(node.max_slots));
 
   const parseTempSlots = () => {
-    const parsed = parseInt(tempSlotsValue, 10);
+    const parsed = Number.parseInt(tempSlotsValue, 10);
     return Number.isFinite(parsed) && parsed > 0 ? Math.min(100, parsed) : node.max_slots;
   };
 

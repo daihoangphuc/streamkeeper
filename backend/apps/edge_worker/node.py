@@ -225,6 +225,7 @@ class EdgeWorkerNode:
             await asyncio.gather(heartbeat_task, claim_task, sweeper_task)
         except asyncio.CancelledError:
             log.info("edge_worker_shutting_down")
+            raise
         finally:
             heartbeat_task.cancel()
             claim_task.cancel()

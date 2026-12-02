@@ -19,6 +19,7 @@ import { PublicPageShell } from "@/components/public-page-shell";
 import { Button } from "@/components/ui/button";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 import { useEnsureLiveEvents } from "@/hooks/use-live-events";
+import { stripTrailingSlashes } from "@/lib/api-client";
 import { Auth0ProviderWrapper, getAuth0Config, useAuth0 } from "@/lib/auth0";
 import { hasAnyAuthCredential, hasApiKeyCredential, setExplicitAuth0Token } from "@/lib/auth-token";
 import { useBffSession } from "@/lib/bff-auth";
@@ -79,7 +80,7 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
 }
 
 function normalizePathname(raw: string): string {
-  return raw.replace(/\/+$/, "") || "/";
+  return stripTrailingSlashes(raw) || "/";
 }
 
 function isPublicPath(pathname: string): boolean {

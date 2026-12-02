@@ -1,400 +1,406 @@
 // Architectural & design-system hygiene regressions.
 // Run with: npm test (from frontend/)
 import assert from "node:assert/strict";
+import { test } from "node:test";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const root = path.resolve(here, "..");
-const srcDir = path.resolve(root, "src");
+await test("design system, a11y and modularity regressions", async () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const root = path.resolve(here, "..");
+  const srcDir = path.resolve(root, "src");
 
-function walkTsx(dir) {
-  const out = [];
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...walkTsx(full));
-    else if (entry.name.endsWith(".tsx")) out.push(full);
+  function walkTsx(dir) {
+    const out = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...walkTsx(full));
+      else if (entry.name.endsWith(".tsx")) out.push(full);
+    }
+    return out;
   }
-  return out;
-}
 
-const tsxFiles = walkTsx(srcDir);
-assert.ok(tsxFiles.length > 0, "must locate frontend TSX files");
+  const tsxFiles = walkTsx(srcDir);
+  assert.ok(tsxFiles.length > 0, "must locate frontend TSX files");
 
-const colorRe =
-  /(text|bg|border)-(red|green|blue|amber|emerald|zinc|slate|gray|yellow|orange|purple|pink|cyan|sky|rose)-\d+/;
-const capsRe = /uppercase\s+tracking-|tracking-\S+\s+uppercase/;
+  const colorRe =
+    /(text|bg|border)-(red|green|blue|amber|emerald|zinc|slate|gray|yellow|orange|purple|pink|cyan|sky|rose)-\d+/;
+  const capsRe = /uppercase\s+tracking-|tracking-\S+\s+uppercase/;
 
-for (const file of tsxFiles) {
-  const rel = path.relative(root, file).replace(/\\/g, "/");
-  const content = fs.readFileSync(file, "utf8");
-  const lines = content.split(/\r?\n/);
+  for (const file of tsxFiles) {
+    const rel = path.relative(root, file).replace(/\\/g, "/");
+    const content = fs.readFileSync(file, "utf8");
+    const lines = content.split(/\r?\n/);
 
-  lines.forEach((line, idx) => {
-    assert.equal(
-      colorRe.test(line),
-      false,
-      `${rel}:${idx + 1} uses hardcoded Tailwind palette color instead of semantic token`,
-    );
-    assert.equal(
-      capsRe.test(line),
-      false,
-      `${rel}:${idx + 1} uses ad-hoc uppercase tracking-* instead of design system utilities`,
-    );
-  });
+    lines.forEach((line, idx) => {
+      assert.equal(
+        colorRe.test(line),
+        false,
+        `${rel}:${idx + 1} uses hardcoded Tailwind palette color instead of semantic token`,
+      );
+      assert.equal(
+        capsRe.test(line),
+        false,
+        `${rel}:${idx + 1} uses ad-hoc uppercase tracking-* instead of design system utilities`,
+      );
+    });
 
-  for (const m of content.matchAll(/<button\b[^>]*>/g)) {
-    const tag = m[0].replace(/\s+/g, " ");
-    assert.ok(
-      /\btype=/.test(tag),
-      `${rel} has raw <button> without explicit type=: ${tag.slice(0, 80)}`,
-    );
-  }
-}
-
-const playerPath = path.resolve(srcDir, "components/video-player.tsx");
-const playerLines = fs.readFileSync(playerPath, "utf8").split(/\r?\n/).length;
-assert.ok(
-  playerLines < 350,
-  `video-player.tsx must stay modular (< 350 lines), got ${playerLines}`,
-);
-
-for (const mod of [
-  "components/player/player-types.ts",
-  "components/player/use-hls-player.ts",
-  "components/player/use-player-shortcuts.ts",
-  "components/player/use-player-ui.ts",
-  "components/player/player-timeline.tsx",
-  "components/player/player-controls.tsx",
-  "components/player/player-overlays.tsx",
-  "lib/bff-auth.ts",
-]) {
-  assert.ok(fs.existsSync(path.resolve(srcDir, mod)), `missing modular file: ${mod}`);
-}
-
-const controlsSrc = fs.readFileSync(
-  path.resolve(srcDir, "components/player/player-controls.tsx"),
-  "utf8",
-);
-assert.match(controlsSrc, /whitespace-nowrap/, "player time must stay on a single line");
-assert.match(controlsSrc, /shrink-0/, "player buttons must not compress off-screen on mobile");
-
-const playerUiSrc = fs.readFileSync(
-  path.resolve(srcDir, "components/player/use-player-ui.ts"),
-  "utf8",
-);
-assert.match(playerUiSrc, /webkitEnterFullscreen/, "iOS Safari native video fullscreen fallback");
-
-const hlsPlayerSrc = fs.readFileSync(
-  path.resolve(srcDir, "components/player/use-hls-player.ts"),
-  "utf8",
-);
-assert.match(
-  hlsPlayerSrc,
-  /application\/vnd\.apple\.mpegurl/,
-  "Safari/iOS native HLS fallback when hls.js MSE is unavailable",
-);
-
-const routerSrc = fs.readFileSync(path.resolve(srcDir, "router.tsx"), "utf8");
-assert.match(
-  routerSrc,
-  /Wrap:\s*\(\{\s*children\s*\}\)\s*=>\s*\(\s*<QueryClientProvider\s+client=\{queryClient\}>/,
-  "router.tsx must provide QueryClientProvider via Wrap for the entire router tree",
-);
-
-const rootSrc = fs.readFileSync(path.resolve(srcDir, "routes/__root.tsx"), "utf8");
-const rootContentMatch = rootSrc.match(
-  /function RootContent\(\)\s*\{([\s\S]*?)\r?\n\}\s*function RootComponent\(\)/,
-);
-assert.ok(rootContentMatch, "must locate RootContent() in src/routes/__root.tsx");
-const rootComponentMatch = rootSrc.match(
-  /function RootComponent\(\)\s*\{([\s\S]*?)\r?\n\}\s*export const Route/,
-);
-assert.ok(rootComponentMatch, "must locate RootComponent() in src/routes/__root.tsx");
-assert.doesNotMatch(
-  rootContentMatch[1],
-  /<QueryClientProvider/,
-  "QueryClientProvider must wrap RootContent from above instead of being rendered inside RootContent",
-);
-assert.match(
-  rootComponentMatch[1],
-  /<QueryClientProvider\s+client=\{queryClient\}>[\s\S]*<RootContent\s*\/>[\s\S]*<\/QueryClientProvider>/,
-  "RootComponent must wrap RootContent inside QueryClientProvider",
-);
-
-const headersSrc = fs.readFileSync(path.resolve(root, "public/_headers"), "utf8");
-const cspMatch = headersSrc.match(/script-src\s+'self'\s+'sha256-([^']+)'/);
-assert.ok(cspMatch, "public/_headers must specify script-src inline SHA-256 hash");
-for (const htmlFile of ["index.html", "dist/index.html"]) {
-  const fullHtmlPath = path.resolve(root, htmlFile);
-  if (!fs.existsSync(fullHtmlPath)) continue;
-  const html = fs.readFileSync(fullHtmlPath, "utf8");
-  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
-  assert.ok(scriptMatch, `${htmlFile} must include inline boot script`);
-  const actualHash = crypto.createHash("sha256").update(scriptMatch[1], "utf8").digest("base64");
-  assert.equal(
-    cspMatch[1],
-    actualHash,
-    `public/_headers CSP hash (${cspMatch[1]}) must match ${htmlFile} inline script (${actualHash})`,
-  );
-}
-
-const workerSrc = fs.readFileSync(path.resolve(root, "worker.ts"), "utf8");
-assert.match(
-  workerSrc,
-  /url\.pathname\.startsWith\(["']\/media\/["']\)[\s\S]*headers\.delete\(["']cookie["']\)/,
-  "worker.ts must strip cookies from /media/* proxy requests",
-);
-
-const publicShellSrc = fs.readFileSync(
-  path.resolve(srcDir, "components/public-page-shell.tsx"),
-  "utf8",
-);
-assert.doesNotMatch(
-  publicShellSrc,
-  /min-app-frame[^"']*overflow-y-auto|overflow-y-auto[^"']*min-app-frame/,
-  "PublicPageShell must not combine min-app-frame with overflow-y-auto (breaks position: sticky)",
-);
-assert.match(
-  publicShellSrc,
-  /min-app-frame[^"']*overflow-x-clip/,
-  "PublicPageShell must use overflow-x-clip so sticky header and sidebars stick to the viewport",
-);
-
-const legalDocSrc = fs.readFileSync(
-  path.resolve(srcDir, "components/legal/legal-document-page.tsx"),
-  "utf8",
-);
-assert.match(legalDocSrc, /lg:sticky/, "LegalDocumentPage must keep desktop TOC sticky");
-assert.match(legalDocSrc, /scroll-mt-/, "LegalDocumentPage sections must offset sticky headers");
-assert.match(
-  legalDocSrc,
-  /aria-current=\{isActive \? ["']location["'] : undefined\}/,
-  "LegalDocumentPage must mark active TOC anchor with aria-current='location'",
-);
-
-const legalSpySrc = fs.readFileSync(
-  path.resolve(srcDir, "components/legal/use-legal-scroll-spy.ts"),
-  "utf8",
-);
-assert.match(
-  legalSpySrc,
-  /scrollY \+ viewportHeight >= docHeight -/,
-  "useLegalScrollSpy must force-activate the final section at the bottom of the page",
-);
-
-for (const legalRoute of ["routes/privacy.tsx", "routes/terms.tsx"]) {
-  const routeSrc = fs.readFileSync(path.resolve(srcDir, legalRoute), "utf8");
-  assert.match(
-    routeSrc,
-    /<LegalDocumentPage\b/,
-    `${legalRoute} must render shared LegalDocumentPage`,
-  );
-}
-
-assert.match(
-  hlsPlayerSrc,
-  /isAbortPlayError/,
-  "use-hls-player.ts must suppress benign AbortError when play() is interrupted by source switch/load",
-);
-assert.match(
-  hlsPlayerSrc,
-  /if\s*\(!data\?\.fatal\)\s*return;\s*\r?\n\s*console\.error\("\[HLS Error\]",\s*data\)/,
-  "use-hls-player.ts must only log console.error('[HLS Error]') on fatal HLS errors",
-);
-
-assert.doesNotMatch(
-  legalDocSrc,
-  /Áp dụng cho|Applies to/,
-  "LegalDocumentPage must not show redundant domain/version metadata strip",
-);
-
-const overlaysSrc = fs.readFileSync(
-  path.resolve(srcDir, "components/player/player-overlays.tsx"),
-  "utf8",
-);
-assert.match(
-  overlaysSrc,
-  /\{isAdmin\s*\?[\s\S]*GET \/api\/v1\/recordings\/\{recordingId\}\/playback/,
-  "PlayerOverlays must hide raw playback API endpoint path from non-admin users",
-);
-assert.match(
-  overlaysSrc,
-  /\{isAdmin\s*\?[\s\S]*TTFF/,
-  "PlayerFooterBar must guard TTFF and buffer telemetry behind isAdmin",
-);
-
-const discoverySrc = fs.readFileSync(path.resolve(srcDir, "routes/discovery.tsx"), "utf8");
-assert.match(
-  discoverySrc,
-  /isAdmin\s*\?[\s\S]*p\.room_id/,
-  "DiscoveryPage must guard internal room_id metadata behind isAdmin",
-);
-
-const usersRouteSrc = fs.readFileSync(path.resolve(srcDir, "routes/users.tsx"), "utf8");
-assert.doesNotMatch(
-  usersRouteSrc,
-  /<SelectItem\s+value=["'](?:operator|viewer|owner|member)["']/,
-  "routes/users.tsx role filter must expose only clean 2-role choices (Admin / User)",
-);
-
-const userDialogsSrc = fs.readFileSync(
-  path.resolve(srcDir, "components/users/user-dialogs.tsx"),
-  "utf8",
-);
-assert.doesNotMatch(
-  userDialogsSrc,
-  /<SelectItem\s+value=["'](?:operator|viewer|owner)["']/,
-  "user-dialogs.tsx must not expose dead operator/viewer/owner choices",
-);
-
-const usersListSrc = fs.readFileSync(
-  path.resolve(srcDir, "components/users/users-list.tsx"),
-  "utf8",
-);
-assert.doesNotMatch(
-  usersListSrc,
-  /Trạng thái Auth0|Auth0 Status/,
-  "users-list.tsx must label sign-in status generically rather than legacy Auth0",
-);
-assert.match(
-  usersListSrc,
-  /\bonMerge\(/,
-  "users-list.tsx must trigger onMerge for merging user data cleanly",
-);
-
-const loginRouteSrc = fs.readFileSync(path.resolve(srcDir, "routes/login.tsx"), "utf8");
-assert.match(
-  loginRouteSrc,
-  /allowBreakGlassApiKey\s*=\s*params\.get\(["']apikey["']\)\s*===\s*["']1["']/,
-  "routes/login.tsx must gate break-glass API key form behind ?apikey=1",
-);
-assert.match(
-  loginRouteSrc,
-  /showApiKeyLogin\s*=\s*!showGoogleButton\s*\|\|\s*allowBreakGlassApiKey/,
-  "routes/login.tsx must show API key login only when Google is disabled or ?apikey=1 is passed",
-);
-assert.doesNotMatch(
-  loginRouteSrc,
-  /Đăng nhập bằng API Key|Sign in with API Key/,
-  "routes/login.tsx must not expose the public API key toggle when Google OAuth is active",
-);
-
-assert.match(
-  userDialogsSrc,
-  /export function MergeUserDialog\(/,
-  "user-dialogs.tsx must export MergeUserDialog",
-);
-
-const usersRepoSrc = fs.readFileSync(path.resolve(srcDir, "lib/repositories/users.ts"), "utf8");
-assert.match(
-  usersRepoSrc,
-  /async merge\(/,
-  "lib/repositories/users.ts must expose merge(sourceId, targetUserId)",
-);
-assert.match(usersRouteSrc, /<MergeUserDialog\b/, "routes/users.tsx must render MergeUserDialog");
-
-assert.match(
-  publicShellSrc,
-  /useContext\(UserShellContext\)/,
-  "PublicPageShell must collapse cleanly when already nested inside an outer shell",
-);
-assert.match(
-  publicShellSrc,
-  /showUserWorkspaceNav\s*\?\s*\[\s*\{\s*to:\s*["']\/["'],\s*label:\s*vi\s*\?\s*["']Trang chủ["']/,
-  "PublicPageShell logged-in user nav must include Trang chủ (/) as the first item",
-);
-assert.match(
-  publicShellSrc,
-  /<UserAccountMenu\b/,
-  "PublicPageShell must render UserAccountMenu in the top-right header when authenticated",
-);
-
-const userMenuSrc = fs.readFileSync(path.resolve(srcDir, "components/user-menu.tsx"), "utf8");
-assert.match(
-  userMenuSrc,
-  /export function UserAccountMenu\([\s\S]*role="menu"[\s\S]*\{email\}/,
-  "user-menu.tsx must export UserAccountMenu displaying user email inside role='menu'",
-);
-
-const mainEntrySrc = fs.readFileSync(path.resolve(srcDir, "main.tsx"), "utf8");
-assert.match(
-  mainEntrySrc,
-  /PRELOAD_RELOAD_TS_KEY[\s\S]*PRELOAD_RELOAD_COOLDOWN_MS/,
-  "main.tsx must recover from stale dynamic-import preload errors using a cooldown rather than a permanent session lock",
-);
-assert.match(
-  rootSrc,
-  /resolvedLocation\?\.pathname[\s\S]*<Suspense\s+fallback=\{<RoutePageSkeleton\s*\/>\}>/,
-  "routes/__root.tsx must use resolvedLocation.pathname and wrap Outlet with Suspense to keep shells intact during lazy chunk transitions",
-);
-
-const pricingRouteSrc = fs.readFileSync(path.resolve(srcDir, "routes/pricing.tsx"), "utf8");
-assert.match(pricingRouteSrc, /Polar/, "routes/pricing.tsx must use Polar.sh checkout");
-assert.match(pricingRouteSrc, /Studio/, "routes/pricing.tsx must offer capped Studio tier");
-assert.match(
-  pricingRouteSrc,
-  /createBillingPortalSession[\s\S]*cancelBillingOrder[\s\S]*hasActivePolarSubscription/,
-  "routes/pricing.tsx must route active Polar subscribers to Customer Portal and support cancelling pending orders",
-);
-assert.match(
-  pricingRouteSrc,
-  /isAdminAccount[\s\S]*Included in Admin/,
-  "routes/pricing.tsx must disable paid plan purchase actions for Admin Unlimited accounts",
-);
-assert.doesNotMatch(
-  pricingRouteSrc,
-  /VietQR|img\.vietqr\.io/i,
-  "routes/pricing.tsx must not render legacy VietQR bank transfer UI",
-);
-
-const dashboardRouteSrc = fs.readFileSync(path.resolve(srcDir, "routes/dashboard.tsx"), "utf8");
-assert.match(
-  dashboardRouteSrc,
-  /getAdminBillingSummary[\s\S]*AdminRefundDialog/,
-  "routes/dashboard.tsx must display Admin billing revenue KPIs and refund/revoke dialog",
-);
-
-// Zero-Telegram OPSEC check across all handwritten frontend runtime source files
-function walkTsFiles(dir) {
-  const results = [];
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      results.push(...walkTsFiles(full));
-    } else if (/\.(ts|tsx)$/.test(entry.name) && entry.name !== "api-schema.gen.ts") {
-      results.push(full);
+    for (const m of content.matchAll(/<button\b[^>]*>/g)) {
+      const tag = m[0].replace(/\s+/g, " ");
+      assert.ok(
+        /\btype=/.test(tag),
+        `${rel} has raw <button> without explicit type=: ${tag.slice(0, 80)}`,
+      );
     }
   }
-  return results;
-}
-const telegramLeaks = [];
-for (const file of walkTsFiles(srcDir)) {
-  const txt = fs.readFileSync(file, "utf8");
-  if (/telegram/i.test(txt)) {
-    telegramLeaks.push(path.relative(srcDir, file));
+
+  const playerPath = path.resolve(srcDir, "components/video-player.tsx");
+  const playerLines = fs.readFileSync(playerPath, "utf8").split(/\r?\n/).length;
+  assert.ok(
+    playerLines < 350,
+    `video-player.tsx must stay modular (< 350 lines), got ${playerLines}`,
+  );
+
+  for (const mod of [
+    "components/player/player-types.ts",
+    "components/player/use-hls-player.ts",
+    "components/player/use-player-shortcuts.ts",
+    "components/player/use-player-ui.ts",
+    "components/player/player-timeline.tsx",
+    "components/player/player-controls.tsx",
+    "components/player/player-overlays.tsx",
+    "lib/bff-auth.ts",
+  ]) {
+    assert.ok(fs.existsSync(path.resolve(srcDir, mod)), `missing modular file: ${mod}`);
   }
-}
-assert.deepEqual(
-  telegramLeaks,
-  [],
-  `frontend/src must not leak Telegram storage references in client code: ${telegramLeaks.join(", ")}`,
-);
 
-const billingRepoSrc = fs.readFileSync(path.resolve(srcDir, "lib/repositories/billing.ts"), "utf8");
-assert.match(
-  billingRepoSrc,
-  /\/api\/v1\/billing\/portal[\s\S]*\/cancel|\/cancel[\s\S]*\/api\/v1\/billing\/portal/,
-  "lib/repositories/billing.ts must expose both billing portal and pending-order cancel API helpers",
-);
+  const controlsSrc = fs.readFileSync(
+    path.resolve(srcDir, "components/player/player-controls.tsx"),
+    "utf8",
+  );
+  assert.match(controlsSrc, /whitespace-nowrap/, "player time must stay on a single line");
+  assert.match(controlsSrc, /shrink-0/, "player buttons must not compress off-screen on mobile");
 
-const wranglerSrc = fs.readFileSync(path.resolve(root, "wrangler.jsonc"), "utf8");
-assert.match(
-  wranglerSrc,
-  /streamkeeper-billing-webhooks[\s\S]*streamkeeper-billing-dlq/,
-  "wrangler.jsonc must bind Cloudflare Queue producer, consumer, and dead-letter queue",
-);
+  const playerUiSrc = fs.readFileSync(
+    path.resolve(srcDir, "components/player/use-player-ui.ts"),
+    "utf8",
+  );
+  assert.match(playerUiSrc, /webkitEnterFullscreen/, "iOS Safari native video fullscreen fallback");
 
-console.log("design system, a11y & modularity regressions: OK");
+  const hlsPlayerSrc = fs.readFileSync(
+    path.resolve(srcDir, "components/player/use-hls-player.ts"),
+    "utf8",
+  );
+  assert.match(
+    hlsPlayerSrc,
+    /application\/vnd\.apple\.mpegurl/,
+    "Safari/iOS native HLS fallback when hls.js MSE is unavailable",
+  );
+
+  const routerSrc = fs.readFileSync(path.resolve(srcDir, "router.tsx"), "utf8");
+  assert.match(
+    routerSrc,
+    /Wrap:\s*\(\{\s*children\s*\}\)\s*=>\s*\(\s*<QueryClientProvider\s+client=\{queryClient\}>/,
+    "router.tsx must provide QueryClientProvider via Wrap for the entire router tree",
+  );
+
+  const rootSrc = fs.readFileSync(path.resolve(srcDir, "routes/__root.tsx"), "utf8");
+  const rootContentMatch = rootSrc.match(
+    /function RootContent\(\)\s*\{([\s\S]*?)\r?\n\}\s*function RootComponent\(\)/,
+  );
+  assert.ok(rootContentMatch, "must locate RootContent() in src/routes/__root.tsx");
+  const rootComponentMatch = rootSrc.match(
+    /function RootComponent\(\)\s*\{([\s\S]*?)\r?\n\}\s*export const Route/,
+  );
+  assert.ok(rootComponentMatch, "must locate RootComponent() in src/routes/__root.tsx");
+  assert.doesNotMatch(
+    rootContentMatch[1],
+    /<QueryClientProvider/,
+    "QueryClientProvider must wrap RootContent from above instead of being rendered inside RootContent",
+  );
+  assert.match(
+    rootComponentMatch[1],
+    /<QueryClientProvider\s+client=\{queryClient\}>[\s\S]*<RootContent\s*\/>[\s\S]*<\/QueryClientProvider>/,
+    "RootComponent must wrap RootContent inside QueryClientProvider",
+  );
+
+  const headersSrc = fs.readFileSync(path.resolve(root, "public/_headers"), "utf8");
+  const cspMatch = headersSrc.match(/script-src\s+'self'\s+'sha256-([^']+)'/);
+  assert.ok(cspMatch, "public/_headers must specify script-src inline SHA-256 hash");
+  for (const htmlFile of ["index.html", "dist/index.html"]) {
+    const fullHtmlPath = path.resolve(root, htmlFile);
+    if (!fs.existsSync(fullHtmlPath)) continue;
+    const html = fs.readFileSync(fullHtmlPath, "utf8");
+    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(scriptMatch, `${htmlFile} must include inline boot script`);
+    const actualHash = crypto.createHash("sha256").update(scriptMatch[1], "utf8").digest("base64");
+    assert.equal(
+      cspMatch[1],
+      actualHash,
+      `public/_headers CSP hash (${cspMatch[1]}) must match ${htmlFile} inline script (${actualHash})`,
+    );
+  }
+
+  const workerSrc = fs.readFileSync(path.resolve(root, "worker.ts"), "utf8");
+  assert.match(
+    workerSrc,
+    /url\.pathname\.startsWith\(["']\/media\/["']\)[\s\S]*headers\.delete\(["']cookie["']\)/,
+    "worker.ts must strip cookies from /media/* proxy requests",
+  );
+
+  const publicShellSrc = fs.readFileSync(
+    path.resolve(srcDir, "components/public-page-shell.tsx"),
+    "utf8",
+  );
+  assert.doesNotMatch(
+    publicShellSrc,
+    /min-app-frame[^"']*overflow-y-auto|overflow-y-auto[^"']*min-app-frame/,
+    "PublicPageShell must not combine min-app-frame with overflow-y-auto (breaks position: sticky)",
+  );
+  assert.match(
+    publicShellSrc,
+    /min-app-frame[^"']*overflow-x-clip/,
+    "PublicPageShell must use overflow-x-clip so sticky header and sidebars stick to the viewport",
+  );
+
+  const legalDocSrc = fs.readFileSync(
+    path.resolve(srcDir, "components/legal/legal-document-page.tsx"),
+    "utf8",
+  );
+  assert.match(legalDocSrc, /lg:sticky/, "LegalDocumentPage must keep desktop TOC sticky");
+  assert.match(legalDocSrc, /scroll-mt-/, "LegalDocumentPage sections must offset sticky headers");
+  assert.match(
+    legalDocSrc,
+    /aria-current=\{isActive \? ["']location["'] : undefined\}/,
+    "LegalDocumentPage must mark active TOC anchor with aria-current='location'",
+  );
+
+  const legalSpySrc = fs.readFileSync(
+    path.resolve(srcDir, "components/legal/use-legal-scroll-spy.ts"),
+    "utf8",
+  );
+  assert.match(
+    legalSpySrc,
+    /scrollY \+ viewportHeight >= docHeight -/,
+    "useLegalScrollSpy must force-activate the final section at the bottom of the page",
+  );
+
+  for (const legalRoute of ["routes/privacy.tsx", "routes/terms.tsx"]) {
+    const routeSrc = fs.readFileSync(path.resolve(srcDir, legalRoute), "utf8");
+    assert.match(
+      routeSrc,
+      /<LegalDocumentPage\b/,
+      `${legalRoute} must render shared LegalDocumentPage`,
+    );
+  }
+
+  assert.match(
+    hlsPlayerSrc,
+    /isAbortPlayError/,
+    "use-hls-player.ts must suppress benign AbortError when play() is interrupted by source switch/load",
+  );
+  assert.match(
+    hlsPlayerSrc,
+    /if\s*\(!data\?\.fatal\)\s*return;\s*\r?\n\s*console\.error\("\[HLS Error\]",\s*data\)/,
+    "use-hls-player.ts must only log console.error('[HLS Error]') on fatal HLS errors",
+  );
+
+  assert.doesNotMatch(
+    legalDocSrc,
+    /Áp dụng cho|Applies to/,
+    "LegalDocumentPage must not show redundant domain/version metadata strip",
+  );
+
+  const overlaysSrc = fs.readFileSync(
+    path.resolve(srcDir, "components/player/player-overlays.tsx"),
+    "utf8",
+  );
+  assert.match(
+    overlaysSrc,
+    /\{isAdmin\s*\?[\s\S]*GET \/api\/v1\/recordings\/\{recordingId\}\/playback/,
+    "PlayerOverlays must hide raw playback API endpoint path from non-admin users",
+  );
+  assert.match(
+    overlaysSrc,
+    /\{isAdmin\s*\?[\s\S]*TTFF/,
+    "PlayerFooterBar must guard TTFF and buffer telemetry behind isAdmin",
+  );
+
+  const discoverySrc = fs.readFileSync(path.resolve(srcDir, "routes/discovery.tsx"), "utf8");
+  assert.match(
+    discoverySrc,
+    /isAdmin\s*\?[\s\S]*p\.room_id/,
+    "DiscoveryPage must guard internal room_id metadata behind isAdmin",
+  );
+
+  const usersRouteSrc = fs.readFileSync(path.resolve(srcDir, "routes/users.tsx"), "utf8");
+  assert.doesNotMatch(
+    usersRouteSrc,
+    /<SelectItem\s+value=["'](?:operator|viewer|owner|member)["']/,
+    "routes/users.tsx role filter must expose only clean 2-role choices (Admin / User)",
+  );
+
+  const userDialogsSrc = fs.readFileSync(
+    path.resolve(srcDir, "components/users/user-dialogs.tsx"),
+    "utf8",
+  );
+  assert.doesNotMatch(
+    userDialogsSrc,
+    /<SelectItem\s+value=["'](?:operator|viewer|owner)["']/,
+    "user-dialogs.tsx must not expose dead operator/viewer/owner choices",
+  );
+
+  const usersListSrc = fs.readFileSync(
+    path.resolve(srcDir, "components/users/users-list.tsx"),
+    "utf8",
+  );
+  assert.doesNotMatch(
+    usersListSrc,
+    /Trạng thái Auth0|Auth0 Status/,
+    "users-list.tsx must label sign-in status generically rather than legacy Auth0",
+  );
+  assert.match(
+    usersListSrc,
+    /\bonMerge\(/,
+    "users-list.tsx must trigger onMerge for merging user data cleanly",
+  );
+
+  const loginRouteSrc = fs.readFileSync(path.resolve(srcDir, "routes/login.tsx"), "utf8");
+  assert.match(
+    loginRouteSrc,
+    /allowBreakGlassApiKey\s*=\s*params\.get\(["']apikey["']\)\s*===\s*["']1["']/,
+    "routes/login.tsx must gate break-glass API key form behind ?apikey=1",
+  );
+  assert.match(
+    loginRouteSrc,
+    /showApiKeyLogin\s*=\s*!showGoogleButton\s*\|\|\s*allowBreakGlassApiKey/,
+    "routes/login.tsx must show API key login only when Google is disabled or ?apikey=1 is passed",
+  );
+  assert.doesNotMatch(
+    loginRouteSrc,
+    /Đăng nhập bằng API Key|Sign in with API Key/,
+    "routes/login.tsx must not expose the public API key toggle when Google OAuth is active",
+  );
+
+  assert.match(
+    userDialogsSrc,
+    /export function MergeUserDialog\(/,
+    "user-dialogs.tsx must export MergeUserDialog",
+  );
+
+  const usersRepoSrc = fs.readFileSync(path.resolve(srcDir, "lib/repositories/users.ts"), "utf8");
+  assert.match(
+    usersRepoSrc,
+    /async merge\(/,
+    "lib/repositories/users.ts must expose merge(sourceId, targetUserId)",
+  );
+  assert.match(usersRouteSrc, /<MergeUserDialog\b/, "routes/users.tsx must render MergeUserDialog");
+
+  assert.match(
+    publicShellSrc,
+    /useContext\(UserShellContext\)/,
+    "PublicPageShell must collapse cleanly when already nested inside an outer shell",
+  );
+  assert.match(
+    publicShellSrc,
+    /showUserWorkspaceNav\s*\?\s*\[\s*\{\s*to:\s*["']\/["'],\s*label:\s*vi\s*\?\s*["']Trang chủ["']/,
+    "PublicPageShell logged-in user nav must include Trang chủ (/) as the first item",
+  );
+  assert.match(
+    publicShellSrc,
+    /<UserAccountMenu\b/,
+    "PublicPageShell must render UserAccountMenu in the top-right header when authenticated",
+  );
+
+  const userMenuSrc = fs.readFileSync(path.resolve(srcDir, "components/user-menu.tsx"), "utf8");
+  assert.match(
+    userMenuSrc,
+    /export function UserAccountMenu\([\s\S]*role="menu"[\s\S]*\{email\}/,
+    "user-menu.tsx must export UserAccountMenu displaying user email inside role='menu'",
+  );
+
+  const mainEntrySrc = fs.readFileSync(path.resolve(srcDir, "main.tsx"), "utf8");
+  assert.match(
+    mainEntrySrc,
+    /PRELOAD_RELOAD_TS_KEY[\s\S]*PRELOAD_RELOAD_COOLDOWN_MS/,
+    "main.tsx must recover from stale dynamic-import preload errors using a cooldown rather than a permanent session lock",
+  );
+  assert.match(
+    rootSrc,
+    /resolvedLocation\?\.pathname[\s\S]*<Suspense\s+fallback=\{<RoutePageSkeleton\s*\/>\}>/,
+    "routes/__root.tsx must use resolvedLocation.pathname and wrap Outlet with Suspense to keep shells intact during lazy chunk transitions",
+  );
+
+  const pricingRouteSrc = fs.readFileSync(path.resolve(srcDir, "routes/pricing.tsx"), "utf8");
+  assert.match(pricingRouteSrc, /Polar/, "routes/pricing.tsx must use Polar.sh checkout");
+  assert.match(pricingRouteSrc, /Studio/, "routes/pricing.tsx must offer capped Studio tier");
+  assert.match(
+    pricingRouteSrc,
+    /createBillingPortalSession[\s\S]*cancelBillingOrder[\s\S]*hasActivePolarSubscription/,
+    "routes/pricing.tsx must route active Polar subscribers to Customer Portal and support cancelling pending orders",
+  );
+  assert.match(
+    pricingRouteSrc,
+    /isAdminAccount[\s\S]*Included in Admin/,
+    "routes/pricing.tsx must disable paid plan purchase actions for Admin Unlimited accounts",
+  );
+  assert.doesNotMatch(
+    pricingRouteSrc,
+    /VietQR|img\.vietqr\.io/i,
+    "routes/pricing.tsx must not render legacy VietQR bank transfer UI",
+  );
+
+  const dashboardRouteSrc = fs.readFileSync(path.resolve(srcDir, "routes/dashboard.tsx"), "utf8");
+  assert.match(
+    dashboardRouteSrc,
+    /getAdminBillingSummary[\s\S]*AdminRefundDialog/,
+    "routes/dashboard.tsx must display Admin billing revenue KPIs and refund/revoke dialog",
+  );
+
+  // Zero-Telegram OPSEC check across all handwritten frontend runtime source files
+  function walkTsFiles(dir) {
+    const results = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        results.push(...walkTsFiles(full));
+      } else if (/\.(ts|tsx)$/.test(entry.name) && entry.name !== "api-schema.gen.ts") {
+        results.push(full);
+      }
+    }
+    return results;
+  }
+  const telegramLeaks = [];
+  for (const file of walkTsFiles(srcDir)) {
+    const txt = fs.readFileSync(file, "utf8");
+    if (/telegram/i.test(txt)) {
+      telegramLeaks.push(path.relative(srcDir, file));
+    }
+  }
+  assert.deepEqual(
+    telegramLeaks,
+    [],
+    `frontend/src must not leak Telegram storage references in client code: ${telegramLeaks.join(", ")}`,
+  );
+
+  const billingRepoSrc = fs.readFileSync(
+    path.resolve(srcDir, "lib/repositories/billing.ts"),
+    "utf8",
+  );
+  assert.match(
+    billingRepoSrc,
+    /\/api\/v1\/billing\/portal[\s\S]*\/cancel|\/cancel[\s\S]*\/api\/v1\/billing\/portal/,
+    "lib/repositories/billing.ts must expose both billing portal and pending-order cancel API helpers",
+  );
+
+  const wranglerSrc = fs.readFileSync(path.resolve(root, "wrangler.jsonc"), "utf8");
+  assert.match(
+    wranglerSrc,
+    /streamkeeper-billing-webhooks[\s\S]*streamkeeper-billing-dlq/,
+    "wrangler.jsonc must bind Cloudflare Queue producer, consumer, and dead-letter queue",
+  );
+
+  console.log("design system, a11y & modularity regressions: OK");
+});

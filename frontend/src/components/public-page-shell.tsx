@@ -3,6 +3,7 @@ import { useContext, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { LangToggle, ThemeToggle, UserAccountMenu } from "@/components/user-menu";
+import { stripTrailingSlashes } from "@/lib/api-client";
 import { useBffSession } from "@/lib/bff-auth";
 import { useLang } from "@/lib/i18n";
 import { readUiBootHint } from "@/lib/ui-boot-hint";
@@ -32,7 +33,7 @@ function PublicPageShellInner({
   const lang = useLang();
   const vi = lang === "vi";
   const rawPathname = useRouterState({ select: (s) => s.location.pathname });
-  const pathname = rawPathname.replace(/\/+$/, "") || "/";
+  const pathname = stripTrailingSlashes(rawPathname) || "/";
   const bff = useBffSession();
   const isAuthenticated = usePublicAuthState();
   const bootHint = readUiBootHint();

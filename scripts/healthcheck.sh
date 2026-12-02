@@ -5,7 +5,7 @@
 set -uo pipefail
 
 TARGET_ENV="${TARGET_ENV:-production}"
-if [ "$TARGET_ENV" = "staging" ]; then
+if [[ "$TARGET_ENV" = "staging" ]]; then
   COMPOSE="docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.staging.yml"
   EDGE_PORT="${EDGE_PORT:-8088}"
 else
@@ -41,13 +41,13 @@ info "2. Cùng một image tag (api/worker/caddy)"
 tags=$(
   for svc in api worker caddy; do
     cid=$($COMPOSE ps -q "$svc" 2>/dev/null || true)
-    if [ -n "$cid" ]; then
+    if [[ -n "$cid" ]]; then
       docker inspect --format '{{.Config.Image}}' "$cid" 2>/dev/null | sed 's/.*://'
     fi
   done | sort -u
 )
 tagcount=$(printf '%s\n' "$tags" | grep -c . || true)
-if [ "$tagcount" -eq 1 ]; then
+if [[ "$tagcount" -eq 1 ]]; then
   ok "Tất cả image cùng tag: $tags"
 else
   bad "Image tag không đồng bộ:\n$tags"
@@ -56,7 +56,7 @@ fi
 info "3. Migration ở Alembic HEAD"
 cur=$($COMPOSE exec -T api alembic current 2>/dev/null || true)
 head_count=$(printf '%s\n' "$cur" | grep -Ec '^[^[:space:]]+ \(head\)$' || true)
-if [ "$head_count" -eq 1 ]; then
+if [[ "$head_count" -eq 1 ]]; then
   ok "Alembic: $cur"
 else
   bad "Alembic KHÔNG ở head. Kết quả: $($COMPOSE exec -T api alembic current 2>&1 | tail -1)"
@@ -83,7 +83,7 @@ fi
 
 info "5. Pingora Gateway sẵn sàng (127.0.0.1:${EDGE_PORT})"
 gw_resp=$(curl -fsS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${EDGE_PORT}/" 2>/dev/null || true)
-if [ "$gw_resp" = "200" ]; then
+if [[ "$gw_resp" = "200" ]]; then
   ok "Gateway trả HTTP 200 tại 127.0.0.1:${EDGE_PORT}"
 else
   bad "Gateway không trả 200 (mã: ${gw_resp:-none})"
@@ -95,11 +95,11 @@ info "6. Gateway proxy /api vào backend"
 # 502/503 = Gateway/backend lỗi -> KHÔNG được tính là OK.
 api_code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${EDGE_PORT}/api/healthz" 2>/dev/null || true)
 api_body=$(curl -s "http://127.0.0.1:${EDGE_PORT}/api/healthz" 2>/dev/null || true)
-if [ "$api_code" = "200" ] && printf '%s' "$api_body" | grep -Eq '^[[:space:]]*\{"status"[[:space:]]*:[[:space:]]*"ok"'; then
+if [[ "$api_code" = "200" ]] && printf '%s' "$api_body" | grep -Eq '^[[:space:]]*\{"status"[[:space:]]*:[[:space:]]*"ok"'; then
   ok "Gateway proxy /api vào backend (mã 200, body: $api_body)"
-elif [ "$api_code" = "200" ]; then
+elif [[ "$api_code" = "200" ]]; then
   bad "HTTP 200 nhưng body không phải JSON backend -> SPA fallback: ${api_body:0:80}"
-elif [ -z "$api_code" ] || [ "$api_code" = "000" ]; then
+elif [[ -z "$api_code" || "$api_code" = "000" ]]; then
   bad "Không kết nối được 127.0.0.1:${EDGE_PORT}/api/healthz (mã: ${api_code:-none})"
 else
   bad "/api/healthz trả mã $api_code (502/503 = backend lỗi) -> KHÔNG tính là proxy OK"
@@ -117,7 +117,7 @@ info "8. Quét log lỗi nghiêm trọng (200 dòng gần nhất)"
 logs=$($COMPOSE logs --tail=200 api worker 2>/dev/null || true)
 errpat="Traceback|database is locked|connection refused|permission denied|no such table|FATAL|CRITICAL"
 hits=$(echo "$logs" | grep -Ei "$errpat" || true)
-if [ -z "$hits" ]; then
+if [[ -z "$hits" ]]; then
   ok "Không có lỗi nghiêm trọng trong log"
 else
   bad "Phát hiện dòng nghi vấn trong log:"
@@ -136,7 +136,7 @@ df -h / | sed 's/^/  /'
 echo ""
 echo "============================================"
 echo "  KẾT QUẢ: $PASS OK / $FAIL FAIL"
-if [ "$FAIL" -eq 0 ]; then
+if [[ "$FAIL" -eq 0 ]]; then
   echo "  ✅ HỆ THỐNG OK 100% — DONE"
   echo "============================================"
   exit 0

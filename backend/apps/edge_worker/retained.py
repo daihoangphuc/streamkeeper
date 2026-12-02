@@ -7,6 +7,7 @@ import os
 import shutil
 import time
 import uuid
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -167,8 +168,7 @@ async def _flush_retained_dir(
                 pass
             return True, 0.0
         try:
-            with open(playlist, encoding="utf-8") as fh:
-                manifest_content = fh.read()
+            manifest_content = await asyncio.to_thread(Path(playlist).read_text, encoding="utf-8")
             res = await client.post(
                 "/api/v1/nodes/upload-manifest",
                 data={"session_id": session_id, "manifest_content": manifest_content},

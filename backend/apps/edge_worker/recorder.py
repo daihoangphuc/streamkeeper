@@ -727,6 +727,7 @@ async def run_recording_job(node: Any, session_data: dict[str, Any]) -> None:
             await asyncio.shield(_cleanup_and_finish())
         except Exception as c_err:  # noqa: BLE001
             log.warning("cancel_cleanup_failed", session_id=session_id, error=str(c_err))
+        raise
 
     except Exception as exc:  # noqa: BLE001
         log.error("recording_job_error", session_id=session_id, error=str(exc))

@@ -207,7 +207,7 @@ function ProxiesPage() {
                 className={`h-3.5 w-3.5 text-primary ${captchaMutation.isPending ? "animate-spin" : ""}`}
                 aria-hidden="true"
               />
-              {vi ? "Check Captcha" : "Check Captcha"}
+              {vi ? "Kiểm tra Captcha" : "Check Captcha"}
             </Button>
             <Button
               type="button"
@@ -220,7 +220,7 @@ function ProxiesPage() {
                 className={`h-3.5 w-3.5 text-warn ${testProxiesMutation.isPending ? "animate-spin" : ""}`}
                 aria-hidden="true"
               />
-              {vi ? "Test Ping" : "Test Ping"}
+              {vi ? "Kiểm tra Ping" : "Test Ping"}
             </Button>
             <Button
               type="button"

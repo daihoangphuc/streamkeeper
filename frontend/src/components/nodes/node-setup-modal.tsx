@@ -54,7 +54,7 @@ export function NodeSetupModal({
     setDraftMaxSlots(String(customMaxSlots));
   }, [open, customNodeName, customNodeRegion, customMaxSlots]);
 
-  const parsedSlots = parseInt(draftMaxSlots, 10);
+  const parsedSlots = Number.parseInt(draftMaxSlots, 10);
   const safeSlots =
     Number.isFinite(parsedSlots) && parsedSlots > 0 ? Math.min(100, parsedSlots) : 10;
 

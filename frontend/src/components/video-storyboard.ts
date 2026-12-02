@@ -43,8 +43,8 @@ const STORYBOARD_SHEET_RE = /# storyboard-sheet:\s*(\d+)x(\d+)\s+tile=(\d+)x(\d+
 export function parseVttTime(s: string): number | null {
   const m = s.trim().match(VTT_TIME_RE);
   if (!m) return null;
-  const h = m[1] ? parseInt(m[1], 10) : 0;
-  return h * 3600 + parseInt(m[2], 10) * 60 + parseFloat(m[3]);
+  const h = m[1] ? Number.parseInt(m[1], 10) : 0;
+  return h * 3600 + Number.parseInt(m[2], 10) * 60 + Number.parseFloat(m[3]);
 }
 
 export function parseStoryboardVtt(text: string): StoryData | null {
@@ -54,11 +54,11 @@ export function parseStoryboardVtt(text: string): StoryData | null {
   const sheetM = lines.slice(0, 5).join("\n").match(STORYBOARD_SHEET_RE);
   if (sheetM) {
     sheet = {
-      width: parseInt(sheetM[1], 10),
-      height: parseInt(sheetM[2], 10),
-      tileW: parseInt(sheetM[3], 10),
-      tileH: parseInt(sheetM[4], 10),
-      cols: parseInt(sheetM[5], 10),
+      width: Number.parseInt(sheetM[1], 10),
+      height: Number.parseInt(sheetM[2], 10),
+      tileW: Number.parseInt(sheetM[3], 10),
+      tileH: Number.parseInt(sheetM[4], 10),
+      cols: Number.parseInt(sheetM[5], 10),
     };
   }
   const cues: StoryCue[] = [];
@@ -75,7 +75,7 @@ export function parseStoryboardVtt(text: string): StoryData | null {
       const coords = payload
         .slice(hash + 6)
         .split(",")
-        .map((v) => parseInt(v, 10));
+        .map((v) => Number.parseInt(v, 10));
       if (coords.length === 4 && coords.every((v) => Number.isFinite(v) && v >= 0)) {
         cues.push({
           start,

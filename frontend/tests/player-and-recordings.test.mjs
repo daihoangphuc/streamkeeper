@@ -2,298 +2,307 @@
 // H:MM:SS time formatting, and SSE query invalidation isolation.
 // Run with: npm test  (from frontend/)
 import assert from "node:assert/strict";
+import { test } from "node:test";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const root = path.resolve(here, "..");
+await test("player and recordings regressions", async () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const root = path.resolve(here, "..");
 
-function transpileProbe(relTsPath, probeRelPath) {
-  const srcPath = path.resolve(root, relTsPath);
-  const source = fs.readFileSync(srcPath, "utf8");
-  const js = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
-  }).outputText;
-  const probeFile = path.resolve(root, probeRelPath);
-  fs.writeFileSync(probeFile, js);
-  return probeFile;
-}
-
-function makeMemoryStorage(seed = {}) {
-  const map = new Map(Object.entries(seed));
-  return {
-    getItem(k) {
-      return map.has(k) ? map.get(k) : null;
-    },
-    setItem(k, v) {
-      map.set(k, String(v));
-    },
-  };
-}
-
-const probeFiles = [];
-try {
-  const prefsProbe = transpileProbe("src/lib/player-prefs.ts", "src/lib/__player_prefs_probe.mjs");
-  const storyProbe = transpileProbe(
-    "src/components/video-storyboard.ts",
-    "src/components/__video_storyboard_probe.mjs",
-  );
-  const queryProbe = transpileProbe("src/lib/query-client.ts", "src/lib/__query_client_probe.mjs");
-  const recDisplayProbe = transpileProbe(
-    "src/lib/recording-display.ts",
-    "src/lib/__recording_display_probe.mjs",
-  );
-  const bootHintProbe = transpileProbe(
-    "src/lib/ui-boot-hint.ts",
-    "src/lib/__ui_boot_hint_probe.mjs",
-  );
-  probeFiles.push(prefsProbe, storyProbe, queryProbe, recDisplayProbe, bootHintProbe);
-
-  const prefs = await import(pathToFileURL(prefsProbe).href);
-  const story = await import(pathToFileURL(storyProbe).href);
-  const qc = await import(pathToFileURL(queryProbe).href);
-  const recDisplay = await import(pathToFileURL(recDisplayProbe).href);
-  const bootHint = await import(pathToFileURL(bootHintProbe).href);
-
-  // 1) Player preferences load/save + validation + clamping + corrupt JSON safety
-  const storage = makeMemoryStorage();
-  assert.deepEqual(prefs.loadPlayerPrefs(storage), { volume: 1, muted: false, playbackRate: 1 });
-  const saved = prefs.savePlayerPrefs({ volume: 2.5, muted: true, playbackRate: 1.5 }, storage);
-  assert.deepEqual(saved, { volume: 1, muted: true, playbackRate: 1.5 });
-  assert.deepEqual(prefs.loadPlayerPrefs(storage), { volume: 1, muted: true, playbackRate: 1.5 });
-
-  const badRate = prefs.savePlayerPrefs({ volume: -0.4, playbackRate: 99 }, storage);
-  assert.deepEqual(badRate, { volume: 0, muted: true, playbackRate: 1 });
-
-  const corruptStorage = makeMemoryStorage({ "streamkeeper.player.prefs.v1": "{not-valid-json" });
-  assert.deepEqual(prefs.loadPlayerPrefs(corruptStorage), {
-    volume: 1,
-    muted: false,
-    playbackRate: 1,
-  });
-
-  // 2) Recordings UI preferences load/save + fallback
-  const uiStorage = makeMemoryStorage({
-    "streamkeeper.recordings.ui.v1": JSON.stringify({ view: "table", limit: 999 }),
-  });
-  assert.deepEqual(prefs.loadRecordingsUiPrefs(uiStorage), { view: "grid", limit: 24 });
-  assert.deepEqual(prefs.saveRecordingsUiPrefs({ view: "list", limit: 48 }, uiStorage), {
-    view: "list",
-    limit: 48,
-  });
-  assert.deepEqual(prefs.loadRecordingsUiPrefs(uiStorage), { view: "list", limit: 48 });
-
-  // 3) Timeline tooltip clamping prevents left/right edge clipping
-  assert.equal(prefs.clampTooltipPct(0), 7);
-  assert.equal(prefs.clampTooltipPct(100), 93);
-  assert.equal(prefs.clampTooltipPct(50), 50);
-  assert.equal(prefs.clampTooltipPct(Number.NaN), 50);
-
-  // 4) formatPlayerTime for <1h and >=1h timestamps
-  assert.equal(story.formatPlayerTime(65), "1:05");
-  assert.equal(story.formatPlayerTime(3605), "1:00:05");
-  assert.equal(story.formatPlayerTime(5537), "1:32:17");
-  assert.equal(story.formatPlayerTime(-3), "0:00");
-
-  // 5) SSE invalidation must NOT cascade "recordings" -> "playback" / "recording-bundle"
-  const wantedRec = new Set(["recordings"]);
-  assert.equal(qc.shouldInvalidateQuery(["recordings-page", 24, 0], wantedRec), true);
-  assert.equal(qc.shouldInvalidateQuery(["recording", "rec-1"], wantedRec), true);
-  assert.equal(qc.shouldInvalidateQuery(["playback", "rec-1"], wantedRec), false);
-  assert.equal(qc.shouldInvalidateQuery(["recording-bundle", "rec-1"], wantedRec), false);
-  // Explicit playback invalidation remains supported if ever requested directly
-  assert.equal(qc.shouldInvalidateQuery(["playback", "rec-1"], new Set(["playback"])), true);
-
-  // 6) Watch progress persistence, resume threshold, completion snap, and LRU eviction
-  const watchStorage = makeMemoryStorage();
-  prefs.saveWatchProgress("too-short", 2.4, 600, watchStorage, 1000);
-  assert.equal(prefs.getWatchProgress("too-short", watchStorage), null);
-  assert.equal(prefs.getResumeSeconds(prefs.getWatchProgress("too-short", watchStorage)), null);
-
-  prefs.saveWatchProgress("mid-watch", 3134.8, 6850, watchStorage, 2000);
-  const mid = prefs.getWatchProgress("mid-watch", watchStorage);
-  assert.equal(prefs.getResumeSeconds(mid), 3134);
-  assert.equal(Math.round(prefs.getWatchProgressPct("mid-watch", 6850, watchStorage)), 46);
-
-  // Near end (>= 96%) marks card 100% watched while returning null for resume
-  prefs.saveWatchProgress("nearly-done", 97, 100, watchStorage, 3000);
-  assert.equal(prefs.getWatchProgressPct("nearly-done", 100, watchStorage), 100);
-  assert.equal(prefs.getResumeSeconds(prefs.getWatchProgress("nearly-done", watchStorage)), null);
-
-  prefs.clearWatchProgress("mid-watch", watchStorage);
-  assert.equal(prefs.getWatchProgress("mid-watch", watchStorage), null);
-
-  // LRU eviction caps stored entries at 120
-  for (let i = 0; i < 125; i++) {
-    prefs.saveWatchProgress(`rec-${i}`, 60, 600, watchStorage, 10_000 + i);
+  function transpileProbe(relTsPath, probeRelPath) {
+    const srcPath = path.resolve(root, relTsPath);
+    const source = fs.readFileSync(srcPath, "utf8");
+    const js = ts.transpileModule(source, {
+      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    const probeFile = path.resolve(root, probeRelPath);
+    fs.writeFileSync(probeFile, js);
+    return probeFile;
   }
-  const watchMap = prefs.loadWatchProgressMap(watchStorage);
-  assert.equal(Object.keys(watchMap).length, 120);
-  assert.equal("rec-0" in watchMap, false);
-  assert.equal("rec-124" in watchMap, true);
 
-  // 7) Buffered range check + hover pre-warm rate/bucket gate
-  const buffered = [
-    { start: 0, end: 20 },
-    { start: 100, end: 140 },
-  ];
-  assert.equal(prefs.isTimeInBufferedRanges(buffered, 10), true);
-  assert.equal(prefs.isTimeInBufferedRanges(buffered, 19.9), false);
-  assert.equal(prefs.isTimeInBufferedRanges(buffered, 50), false);
-  assert.equal(prefs.isTimeInBufferedRanges(buffered, 120), true);
-  assert.equal(prefs.isTimeInBufferedRanges(buffered, -1), false);
-
-  const initialHover = { lastBucket: -1, lastSentAt: 0 };
-  assert.deepEqual(prefs.shouldDispatchHoverWarm(initialHover, 0, 1000), {
-    shouldSend: false,
-    bucket: -1,
-  });
-  assert.deepEqual(prefs.shouldDispatchHoverWarm(initialHover, Number.NaN, 1000), {
-    shouldSend: false,
-    bucket: -1,
-  });
-
-  const firstHover = prefs.shouldDispatchHoverWarm(initialHover, 20, 1000);
-  assert.deepEqual(firstHover, { shouldSend: true, bucket: 2 });
-
-  const hoverState1 = { lastBucket: firstHover.bucket, lastSentAt: 1000 };
-  // Cross-bucket within 1200ms minIntervalMs is suppressed
-  assert.deepEqual(prefs.shouldDispatchHoverWarm(hoverState1, 45, 1800), {
-    shouldSend: false,
-    bucket: 5,
-  });
-  // Cross-bucket after 1200ms minIntervalMs succeeds
-  assert.deepEqual(prefs.shouldDispatchHoverWarm(hoverState1, 45, 2250), {
-    shouldSend: true,
-    bucket: 5,
-  });
-  // Same bucket within 15000ms cooldown is suppressed
-  assert.deepEqual(prefs.shouldDispatchHoverWarm(hoverState1, 22, 10_000), {
-    shouldSend: false,
-    bucket: 2,
-  });
-  // Same bucket after 15000ms cooldown succeeds
-  assert.deepEqual(prefs.shouldDispatchHoverWarm(hoverState1, 22, 16_500), {
-    shouldSend: true,
-    bucket: 2,
-  });
-
-  // 8) Broadcast title resolution replaces raw UUID storage keys with friendly titles
-  assert.equal(recDisplay.isUuidLikeLabel("b8cf22c7-2019-4b4b-b014-cfaf99f18fe7"), true);
-  assert.equal(recDisplay.isUuidLikeLabel("luna.streams · 2026-07-20"), false);
-
-  assert.equal(
-    recDisplay.formatRecordingTitle({
-      recording: {
-        storage_key: "b8cf22c7-2019-4b4b-b014-cfaf99f18fe7/index.m3u8",
-        created_at: "2026-11-30T13:15:00Z",
-        title: "Chơi game cùng fan tối nay",
+  function makeMemoryStorage(seed = {}) {
+    const map = new Map(Object.entries(seed));
+    return {
+      getItem(k) {
+        return map.has(k) ? map.get(k) : null;
       },
-      session: { title: "Fallback session title" },
-      target: { username: "nguynhong01", display_name: "Nguyễn Hong" },
-      lang: "vi",
-    }),
-    "Chơi game cùng fan tối nay",
-  );
-
-  assert.equal(
-    recDisplay.formatRecordingTitle({
-      recording: {
-        storage_key: "b8cf22c7-2019-4b4b-b014-cfaf99f18fe7/index.m3u8",
-        created_at: "2026-11-30T13:15:00Z",
+      setItem(k, v) {
+        map.set(k, String(v));
       },
-      session: { title: "Tâm sự đêm khuya" },
-      target: { username: "nguynhong01", display_name: "Nguyễn Hong" },
-      lang: "vi",
-    }),
-    "Tâm sự đêm khuya",
-  );
+    };
+  }
 
-  assert.equal(
-    recDisplay.formatRecordingTitle({
-      recording: {
-        storage_key: "recordings/luna.streams/2026-07-20/session-4/output.mp4",
-        created_at: "2026-11-30T13:15:00Z",
-      },
-      lang: "en",
-    }),
-    "luna.streams · 2026-07-20 · session-4",
-  );
-
-  const fallbackVi = recDisplay.formatRecordingTitle({
-    recording: {
-      storage_key: "b8cf22c7-2019-4b4b-b014-cfaf99f18fe7/index.m3u8",
-      created_at: "2026-11-30T13:15:00Z",
-    },
-    target: { username: "nguynhong01", display_name: "Nguyễn Hong" },
-    lang: "vi",
-  });
-  assert.match(fallbackVi, /^Phiên live của Nguyễn Hong · /);
-  assert.doesNotMatch(fallbackVi, /b8cf22c7/i);
-
-  const fallbackTargetDetailEn = recDisplay.formatRecordingTitle({
-    recording: {
-      storage_key: "b8cf22c7-2019-4b4b-b014-cfaf99f18fe7/index.m3u8",
-      created_at: "2026-11-30T13:15:00Z",
-    },
-    target: { username: "nguynhong01", display_name: "Nguyễn Hong" },
-    lang: "en",
-    includeCreator: false,
-  });
-  assert.match(fallbackTargetDetailEn, /^Livestream · /);
-
-  // 9) Non-sensitive UI boot hint helpers read/write/clear safely in SSR & browser
-  assert.equal(bootHint.readUiBootHint(), null);
-  const memHintStore = makeMemoryStorage();
-  globalThis.window = {
-    localStorage: {
-      getItem: (k) => memHintStore.getItem(k),
-      setItem: (k, v) => memHintStore.setItem(k, v),
-      removeItem: (k) => {
-        if (typeof memHintStore.setItem === "function") memHintStore.setItem(k, "");
-      },
-    },
-  };
+  const probeFiles = [];
   try {
-    bootHint.writeUiBootHint({
-      authenticated: true,
-      isAdmin: false,
-      planTier: "pro",
-      email: "  User@Example.COM ",
-    });
-    assert.deepEqual(bootHint.readUiBootHint(), {
-      authenticated: true,
-      isAdmin: false,
-      planTier: "pro",
-      email: "user@example.com",
-    });
-    bootHint.writeUiBootHint({
-      authenticated: true,
-      isAdmin: false,
-      planTier: "studio",
-      email: "member@example.com",
-      name: "  Member Name  ",
-      picture: "https://lh3.googleusercontent.com/a/avatar.png",
-    });
-    assert.deepEqual(bootHint.readUiBootHint(), {
-      authenticated: true,
-      isAdmin: false,
-      planTier: "studio",
-      email: "member@example.com",
-      name: "Member Name",
-      picture: "https://lh3.googleusercontent.com/a/avatar.png",
-    });
-    bootHint.clearUiBootHint();
-    assert.equal(bootHint.readUiBootHint(), null);
-  } finally {
-    delete globalThis.window;
-  }
-} finally {
-  for (const file of probeFiles) {
-    fs.rmSync(file, { force: true });
-  }
-}
+    const prefsProbe = transpileProbe(
+      "src/lib/player-prefs.ts",
+      "src/lib/__player_prefs_probe.mjs",
+    );
+    const storyProbe = transpileProbe(
+      "src/components/video-storyboard.ts",
+      "src/components/__video_storyboard_probe.mjs",
+    );
+    const queryProbe = transpileProbe(
+      "src/lib/query-client.ts",
+      "src/lib/__query_client_probe.mjs",
+    );
+    const recDisplayProbe = transpileProbe(
+      "src/lib/recording-display.ts",
+      "src/lib/__recording_display_probe.mjs",
+    );
+    const bootHintProbe = transpileProbe(
+      "src/lib/ui-boot-hint.ts",
+      "src/lib/__ui_boot_hint_probe.mjs",
+    );
+    probeFiles.push(prefsProbe, storyProbe, queryProbe, recDisplayProbe, bootHintProbe);
 
-console.log("player and recordings regressions: OK");
+    const prefs = await import(pathToFileURL(prefsProbe).href);
+    const story = await import(pathToFileURL(storyProbe).href);
+    const qc = await import(pathToFileURL(queryProbe).href);
+    const recDisplay = await import(pathToFileURL(recDisplayProbe).href);
+    const bootHint = await import(pathToFileURL(bootHintProbe).href);
+
+    // 1) Player preferences load/save + validation + clamping + corrupt JSON safety
+    const storage = makeMemoryStorage();
+    assert.deepEqual(prefs.loadPlayerPrefs(storage), { volume: 1, muted: false, playbackRate: 1 });
+    const saved = prefs.savePlayerPrefs({ volume: 2.5, muted: true, playbackRate: 1.5 }, storage);
+    assert.deepEqual(saved, { volume: 1, muted: true, playbackRate: 1.5 });
+    assert.deepEqual(prefs.loadPlayerPrefs(storage), { volume: 1, muted: true, playbackRate: 1.5 });
+
+    const badRate = prefs.savePlayerPrefs({ volume: -0.4, playbackRate: 99 }, storage);
+    assert.deepEqual(badRate, { volume: 0, muted: true, playbackRate: 1 });
+
+    const corruptStorage = makeMemoryStorage({ "streamkeeper.player.prefs.v1": "{not-valid-json" });
+    assert.deepEqual(prefs.loadPlayerPrefs(corruptStorage), {
+      volume: 1,
+      muted: false,
+      playbackRate: 1,
+    });
+
+    // 2) Recordings UI preferences load/save + fallback
+    const uiStorage = makeMemoryStorage({
+      "streamkeeper.recordings.ui.v1": JSON.stringify({ view: "table", limit: 999 }),
+    });
+    assert.deepEqual(prefs.loadRecordingsUiPrefs(uiStorage), { view: "grid", limit: 24 });
+    assert.deepEqual(prefs.saveRecordingsUiPrefs({ view: "list", limit: 48 }, uiStorage), {
+      view: "list",
+      limit: 48,
+    });
+    assert.deepEqual(prefs.loadRecordingsUiPrefs(uiStorage), { view: "list", limit: 48 });
+
+    // 3) Timeline tooltip clamping prevents left/right edge clipping
+    assert.equal(prefs.clampTooltipPct(0), 7);
+    assert.equal(prefs.clampTooltipPct(100), 93);
+    assert.equal(prefs.clampTooltipPct(50), 50);
+    assert.equal(prefs.clampTooltipPct(Number.NaN), 50);
+
+    // 4) formatPlayerTime for <1h and >=1h timestamps
+    assert.equal(story.formatPlayerTime(65), "1:05");
+    assert.equal(story.formatPlayerTime(3605), "1:00:05");
+    assert.equal(story.formatPlayerTime(5537), "1:32:17");
+    assert.equal(story.formatPlayerTime(-3), "0:00");
+
+    // 5) SSE invalidation must NOT cascade "recordings" -> "playback" / "recording-bundle"
+    const wantedRec = new Set(["recordings"]);
+    assert.equal(qc.shouldInvalidateQuery(["recordings-page", 24, 0], wantedRec), true);
+    assert.equal(qc.shouldInvalidateQuery(["recording", "rec-1"], wantedRec), true);
+    assert.equal(qc.shouldInvalidateQuery(["playback", "rec-1"], wantedRec), false);
+    assert.equal(qc.shouldInvalidateQuery(["recording-bundle", "rec-1"], wantedRec), false);
+    // Explicit playback invalidation remains supported if ever requested directly
+    assert.equal(qc.shouldInvalidateQuery(["playback", "rec-1"], new Set(["playback"])), true);
+
+    // 6) Watch progress persistence, resume threshold, completion snap, and LRU eviction
+    const watchStorage = makeMemoryStorage();
+    prefs.saveWatchProgress("too-short", 2.4, 600, watchStorage, 1000);
+    assert.equal(prefs.getWatchProgress("too-short", watchStorage), null);
+    assert.equal(prefs.getResumeSeconds(prefs.getWatchProgress("too-short", watchStorage)), null);
+
+    prefs.saveWatchProgress("mid-watch", 3134.8, 6850, watchStorage, 2000);
+    const mid = prefs.getWatchProgress("mid-watch", watchStorage);
+    assert.equal(prefs.getResumeSeconds(mid), 3134);
+    assert.equal(Math.round(prefs.getWatchProgressPct("mid-watch", 6850, watchStorage)), 46);
+
+    // Near end (>= 96%) marks card 100% watched while returning null for resume
+    prefs.saveWatchProgress("nearly-done", 97, 100, watchStorage, 3000);
+    assert.equal(prefs.getWatchProgressPct("nearly-done", 100, watchStorage), 100);
+    assert.equal(prefs.getResumeSeconds(prefs.getWatchProgress("nearly-done", watchStorage)), null);
+
+    prefs.clearWatchProgress("mid-watch", watchStorage);
+    assert.equal(prefs.getWatchProgress("mid-watch", watchStorage), null);
+
+    // LRU eviction caps stored entries at 120
+    for (let i = 0; i < 125; i++) {
+      prefs.saveWatchProgress(`rec-${i}`, 60, 600, watchStorage, 10_000 + i);
+    }
+    const watchMap = prefs.loadWatchProgressMap(watchStorage);
+    assert.equal(Object.keys(watchMap).length, 120);
+    assert.equal("rec-0" in watchMap, false);
+    assert.equal("rec-124" in watchMap, true);
+
+    // 7) Buffered range check + hover pre-warm rate/bucket gate
+    const buffered = [
+      { start: 0, end: 20 },
+      { start: 100, end: 140 },
+    ];
+    assert.equal(prefs.isTimeInBufferedRanges(buffered, 10), true);
+    assert.equal(prefs.isTimeInBufferedRanges(buffered, 19.9), false);
+    assert.equal(prefs.isTimeInBufferedRanges(buffered, 50), false);
+    assert.equal(prefs.isTimeInBufferedRanges(buffered, 120), true);
+    assert.equal(prefs.isTimeInBufferedRanges(buffered, -1), false);
+
+    const initialHover = { lastBucket: -1, lastSentAt: 0 };
+    assert.deepEqual(prefs.shouldDispatchHoverWarm(initialHover, 0, 1000), {
+      shouldSend: false,
+      bucket: -1,
+    });
+    assert.deepEqual(prefs.shouldDispatchHoverWarm(initialHover, Number.NaN, 1000), {
+      shouldSend: false,
+      bucket: -1,
+    });
+
+    const firstHover = prefs.shouldDispatchHoverWarm(initialHover, 20, 1000);
+    assert.deepEqual(firstHover, { shouldSend: true, bucket: 2 });
+
+    const hoverState1 = { lastBucket: firstHover.bucket, lastSentAt: 1000 };
+    // Cross-bucket within 1200ms minIntervalMs is suppressed
+    assert.deepEqual(prefs.shouldDispatchHoverWarm(hoverState1, 45, 1800), {
+      shouldSend: false,
+      bucket: 5,
+    });
+    // Cross-bucket after 1200ms minIntervalMs succeeds
+    assert.deepEqual(prefs.shouldDispatchHoverWarm(hoverState1, 45, 2250), {
+      shouldSend: true,
+      bucket: 5,
+    });
+    // Same bucket within 15000ms cooldown is suppressed
+    assert.deepEqual(prefs.shouldDispatchHoverWarm(hoverState1, 22, 10_000), {
+      shouldSend: false,
+      bucket: 2,
+    });
+    // Same bucket after 15000ms cooldown succeeds
+    assert.deepEqual(prefs.shouldDispatchHoverWarm(hoverState1, 22, 16_500), {
+      shouldSend: true,
+      bucket: 2,
+    });
+
+    // 8) Broadcast title resolution replaces raw UUID storage keys with friendly titles
+    assert.equal(recDisplay.isUuidLikeLabel("b8cf22c7-2019-4b4b-b014-cfaf99f18fe7"), true);
+    assert.equal(recDisplay.isUuidLikeLabel("luna.streams · 2026-07-20"), false);
+
+    assert.equal(
+      recDisplay.formatRecordingTitle({
+        recording: {
+          storage_key: "b8cf22c7-2019-4b4b-b014-cfaf99f18fe7/index.m3u8",
+          created_at: "2026-11-30T13:15:00Z",
+          title: "Chơi game cùng fan tối nay",
+        },
+        session: { title: "Fallback session title" },
+        target: { username: "nguynhong01", display_name: "Nguyễn Hong" },
+        lang: "vi",
+      }),
+      "Chơi game cùng fan tối nay",
+    );
+
+    assert.equal(
+      recDisplay.formatRecordingTitle({
+        recording: {
+          storage_key: "b8cf22c7-2019-4b4b-b014-cfaf99f18fe7/index.m3u8",
+          created_at: "2026-11-30T13:15:00Z",
+        },
+        session: { title: "Tâm sự đêm khuya" },
+        target: { username: "nguynhong01", display_name: "Nguyễn Hong" },
+        lang: "vi",
+      }),
+      "Tâm sự đêm khuya",
+    );
+
+    assert.equal(
+      recDisplay.formatRecordingTitle({
+        recording: {
+          storage_key: "recordings/luna.streams/2026-07-20/session-4/output.mp4",
+          created_at: "2026-11-30T13:15:00Z",
+        },
+        lang: "en",
+      }),
+      "luna.streams · 2026-07-20 · session-4",
+    );
+
+    const fallbackVi = recDisplay.formatRecordingTitle({
+      recording: {
+        storage_key: "b8cf22c7-2019-4b4b-b014-cfaf99f18fe7/index.m3u8",
+        created_at: "2026-11-30T13:15:00Z",
+      },
+      target: { username: "nguynhong01", display_name: "Nguyễn Hong" },
+      lang: "vi",
+    });
+    assert.match(fallbackVi, /^Phiên live của Nguyễn Hong · /);
+    assert.doesNotMatch(fallbackVi, /b8cf22c7/i);
+
+    const fallbackTargetDetailEn = recDisplay.formatRecordingTitle({
+      recording: {
+        storage_key: "b8cf22c7-2019-4b4b-b014-cfaf99f18fe7/index.m3u8",
+        created_at: "2026-11-30T13:15:00Z",
+      },
+      target: { username: "nguynhong01", display_name: "Nguyễn Hong" },
+      lang: "en",
+      includeCreator: false,
+    });
+    assert.match(fallbackTargetDetailEn, /^Livestream · /);
+
+    // 9) Non-sensitive UI boot hint helpers read/write/clear safely in SSR & browser
+    assert.equal(bootHint.readUiBootHint(), null);
+    const memHintStore = makeMemoryStorage();
+    globalThis.window = {
+      localStorage: {
+        getItem: (k) => memHintStore.getItem(k),
+        setItem: (k, v) => memHintStore.setItem(k, v),
+        removeItem: (k) => {
+          if (typeof memHintStore.setItem === "function") memHintStore.setItem(k, "");
+        },
+      },
+    };
+    try {
+      bootHint.writeUiBootHint({
+        authenticated: true,
+        isAdmin: false,
+        planTier: "pro",
+        email: "  User@Example.COM ",
+      });
+      assert.deepEqual(bootHint.readUiBootHint(), {
+        authenticated: true,
+        isAdmin: false,
+        planTier: "pro",
+        email: "user@example.com",
+      });
+      bootHint.writeUiBootHint({
+        authenticated: true,
+        isAdmin: false,
+        planTier: "studio",
+        email: "member@example.com",
+        name: "  Member Name  ",
+        picture: "https://lh3.googleusercontent.com/a/avatar.png",
+      });
+      assert.deepEqual(bootHint.readUiBootHint(), {
+        authenticated: true,
+        isAdmin: false,
+        planTier: "studio",
+        email: "member@example.com",
+        name: "Member Name",
+        picture: "https://lh3.googleusercontent.com/a/avatar.png",
+      });
+      bootHint.clearUiBootHint();
+      assert.equal(bootHint.readUiBootHint(), null);
+    } finally {
+      delete globalThis.window;
+    }
+  } finally {
+    for (const file of probeFiles) {
+      fs.rmSync(file, { force: true });
+    }
+  }
+
+  console.log("player and recordings regressions: OK");
+});

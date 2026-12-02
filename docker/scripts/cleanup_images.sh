@@ -22,25 +22,25 @@ LAST_GOOD_FILE="$APP_DIR/docker/.last_good_tag"
 # Đọc giá trị mà không source file (tránh chạy nhầm shell code từ secret).
 get_env_from() {
   local file="$1" key="$2"
-  [ -f "$file" ] || return 0
+  [[ -f "$file" ]] || return 0
   grep -E "^${key}=" "$file" | tail -n 1 | cut -d= -f2- | tr -d '\042\047'
 }
 
 IMAGE_REPO="$(get_env_from "$ENV_FILE" IMAGE_REPO)"
 IMAGE_TAG="$(get_env_from "$ENV_FILE" IMAGE_TAG)"
 PREV_TAG=""
-if [ -f "$LAST_GOOD_FILE" ]; then
+if [[ -f "$LAST_GOOD_FILE" ]]; then
   PREV_TAG="$(tr -d '[:space:]' < "$LAST_GOOD_FILE")"
 fi
 
 # Bảo vệ thêm tag đang chạy/last-good của môi trường còn lại (staging vs production)
 OTHER_DIR="$HOME/streamkeeper-staging"
-if [ "$APP_DIR" = "$HOME/streamkeeper-staging" ]; then
+if [[ "$APP_DIR" = "$HOME/streamkeeper-staging" ]]; then
   OTHER_DIR="$HOME/streamkeeper"
 fi
 OTHER_TAG="$(get_env_from "$OTHER_DIR/docker/.env" IMAGE_TAG)"
 OTHER_PREV_TAG=""
-if [ -f "$OTHER_DIR/docker/.last_good_tag" ]; then
+if [[ -f "$OTHER_DIR/docker/.last_good_tag" ]]; then
   OTHER_PREV_TAG="$(tr -d '[:space:]' < "$OTHER_DIR/docker/.last_good_tag")"
 fi
 
@@ -53,7 +53,7 @@ echo "=== Docker cleanup [$PROJECT_NAME] @ $(date -u '+%F %T UTC') ==="
 echo "Disk trước:"; df -h / | tail -n 1
 
 # --- 1. Image dự án: xoá mọi tag không phải current / last-good / staging / latest.
-if [ -n "$IMAGE_REPO" ] && [ -n "$IMAGE_TAG" ]; then
+if [[ -n "$IMAGE_REPO" && -n "$IMAGE_TAG" ]]; then
   REMOVED=$(
     docker image ls \
       --filter "reference=${IMAGE_REPO}/streamkeeper-backend:*" \
@@ -63,7 +63,7 @@ if [ -n "$IMAGE_REPO" ] && [ -n "$IMAGE_TAG" ]; then
           '$1 != cur && $1 != prev && $1 != ocur && $1 != oprev && $1 != "latest" {print $2}' \
       | sort -u || true
   )
-  if [ -n "$REMOVED" ]; then
+  if [[ -n "$REMOVED" ]]; then
     # Chỉ prune container stopped THUỘC PROJECT đang triển khai.
     docker container prune -f \
       --filter "label=com.docker.compose.project=${PROJECT_NAME}" >/dev/null 2>&1 || true

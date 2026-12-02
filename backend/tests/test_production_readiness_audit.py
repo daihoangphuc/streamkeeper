@@ -447,7 +447,8 @@ async def test_graceful_shutdown_cancels_loop_and_cleans_resources() -> None:
     task = asyncio.create_task(run_with_graceful_shutdown(_worker))
     await asyncio.sleep(0.05)
     task.cancel()
-    await task
+    with pytest.raises(asyncio.CancelledError):
+        await task
     assert cleaned is True
 
 

@@ -735,10 +735,7 @@ async def run_session(registry, settings, session_id) -> None:
         finally:
             if uploader is not None:
                 uploader.cancel()
-                try:
-                    await uploader
-                except asyncio.CancelledError:
-                    pass
+                await asyncio.gather(uploader, return_exceptions=True)
         if stopped:
             log.info("session.stopped", session_id=str(session_id), parts=written)
         if written == 0 and use_hls:

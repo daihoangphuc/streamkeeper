@@ -36,6 +36,14 @@ export { ApiError, describeApiError, type ApiErrorKind, type ValidationIssue };
 /* Base URL                                                                    */
 /* -------------------------------------------------------------------------- */
 
+export function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 /**
  * Read from the Vite env var. Never hardcode a base URL in source.
  * Set VITE_API_BASE_URL in `.env` / `.env.production` (see `.env.example`).
@@ -45,7 +53,7 @@ export function getApiBaseUrl(): string {
   if (!raw || !raw.trim()) return "";
   const trimmed = raw.trim();
   if (trimmed === "/" || trimmed.toLowerCase() === "same-origin") return "";
-  return trimmed.replace(/\/+$/, "");
+  return stripTrailingSlashes(trimmed);
 }
 
 export function isApiBaseUrlConfigured(): boolean {
@@ -67,7 +75,7 @@ export function isApiBaseUrlConfigured(): boolean {
  */
 export function getNodeApiOrigin(): string {
   const raw = (import.meta.env.VITE_NODE_API_URL as string | undefined)?.trim();
-  if (raw) return raw.replace(/\/+$/, "");
+  if (raw) return stripTrailingSlashes(raw);
   return getApiBaseUrl() || (typeof window !== "undefined" ? window.location.origin : "");
 }
 

@@ -1,6 +1,6 @@
 @import "tailwindcss" source(none);
-@source "../src";
 @import "tw-animate-css";
+@source "../src";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -399,11 +399,14 @@
   }
 }
 
-@utility sk-shimmer {
-  position: relative;
-  overflow: hidden;
-  background-color: var(--color-surface-2);
-  &::after {
+@layer components {
+  .sk-shimmer {
+    position: relative;
+    overflow: hidden;
+    background-color: var(--color-surface-2);
+  }
+
+  .sk-shimmer::after {
     content: "";
     position: absolute;
     inset: 0;
@@ -524,9 +527,12 @@ html.theme-transitioning *:not(video):not(.sk-spinner):not(.sk-route-bar) {
   background-size: 32px 32px;
 }
 
-@utility pulse-live {
-  position: relative;
-  &::after {
+@layer components {
+  .pulse-live {
+    position: relative;
+  }
+
+  .pulse-live::after {
     content: "";
     position: absolute;
     inset: 0;
@@ -565,9 +571,12 @@ html.theme-transitioning *:not(video):not(.sk-spinner):not(.sk-route-bar) {
   color: var(--brand-dark-fg);
 }
 
-@utility scanline {
-  position: relative;
-  &::after {
+@layer components {
+  .scanline {
+    position: relative;
+  }
+
+  .scanline::after {
     content: "";
     position: absolute;
     inset: 0;
@@ -597,20 +606,23 @@ html.theme-transitioning *:not(video):not(.sk-spinner):not(.sk-route-bar) {
 }
 
 /* Giữ icon nhỏ (24–32px) nhưng mở vùng chạm ra ~44x44px bằng pseudo-element. */
-@utility touch-expand {
-  position: relative;
-  &::before {
+@layer components {
+  .touch-expand {
+    position: relative;
+  }
+
+  .touch-expand::before {
     content: "";
     position: absolute;
     inset: -12px;
   }
-}
 
-/* Vùng chạm tối thiểu 44x44px dưới lg; từ lg giữ kích thước desktop. */
-@utility touch-44 {
+  /* Vùng chạm tối thiểu 44x44px dưới lg; từ lg giữ kích thước desktop. */
   @media (max-width: 1023.98px) {
-    min-height: 2.75rem;
-    min-width: 2.75rem;
+    .touch-44 {
+      min-height: 2.75rem;
+      min-width: 2.75rem;
+    }
   }
 }
 
@@ -624,16 +636,72 @@ main > * {
  * ------------------------------------------------------------------ */
 
 /* Lề + khoảng cách chuẩn: 16px mobile, 24px từ sm. */
-@utility page-container {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  min-width: 0;
-  gap: 1.5rem;
-  padding: 1rem;
-  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+@layer components {
+  .page-container {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    min-width: 0;
+    gap: 1.5rem;
+    padding: 1rem;
+    padding-bottom: max(1rem, env(safe-area-inset-bottom));
+  }
+
+  .page-header-title {
+    font-family: var(--font-display);
+    font-size: 1.25rem;
+    line-height: 1.2;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+  }
+
+  .page-header-subtitle {
+    font-size: 0.75rem;
+    color: var(--color-muted-foreground);
+    margin-top: 0.125rem;
+  }
+
+  .section-heading {
+    font-family: var(--font-display);
+    font-size: 1rem;
+    line-height: 1.25;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+    color: var(--color-foreground);
+  }
+
+  .metric-value {
+    font-family: var(--font-display);
+    font-size: 1.75rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+    color: var(--color-foreground);
+  }
+
   @media (min-width: 640px) {
-    padding: 1.5rem;
+    .page-container {
+      padding: 1.5rem;
+    }
+
+    .page-header-title {
+      font-size: 1.5rem;
+    }
+
+    .page-header-subtitle {
+      font-size: 0.8125rem;
+    }
+
+    .section-heading {
+      font-size: 1.125rem;
+    }
+
+    .metric-value {
+      font-size: 2.25rem;
+    }
   }
 }
 
@@ -653,40 +721,6 @@ main > * {
   scrollbar-width: thin;
 }
 
-@utility page-header-title {
-  font-family: var(--font-display);
-  font-size: 1.25rem;
-  line-height: 1.2;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  text-wrap: balance;
-  @media (min-width: 640px) {
-    font-size: 1.5rem;
-  }
-}
-
-@utility page-header-subtitle {
-  font-size: 0.75rem;
-  color: var(--color-muted-foreground);
-  margin-top: 0.125rem;
-  @media (min-width: 640px) {
-    font-size: 0.8125rem;
-  }
-}
-
-@utility section-heading {
-  font-family: var(--font-display);
-  font-size: 1rem;
-  line-height: 1.25;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  text-wrap: balance;
-  color: var(--color-foreground);
-  @media (min-width: 640px) {
-    font-size: 1.125rem;
-  }
-}
-
 /* Sentence case, không ALL-CAPS: nhãn là thông tin, không phải trang trí. */
 @utility section-eyebrow {
   font-family: var(--font-mono);
@@ -702,19 +736,6 @@ main > * {
   font-weight: 500;
   letter-spacing: 0.01em;
   color: var(--color-muted-foreground);
-}
-
-@utility metric-value {
-  font-family: var(--font-display);
-  font-size: 1.75rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
-  line-height: 1.1;
-  color: var(--color-foreground);
-  @media (min-width: 640px) {
-    font-size: 2.25rem;
-  }
 }
 
 @utility metric-note {

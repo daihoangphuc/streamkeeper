@@ -77,7 +77,7 @@ measure_url() {
   echo "--- 7. Static co duoc phuc vu ban NEN SAN khong ---"
   ASSET=$(curl -s "$BASE/" | grep -oE '/assets/[A-Za-z0-9_.-]+\.js' | head -1)
   echo "  asset thu nghiem: ${ASSET:-<khong tim thay>}"
-  if [ -n "${ASSET:-}" ]; then
+  if [[ -n "${ASSET:-}" ]]; then
     for enc in br gzip zstd identity; do
       line=$(curl -s -D - -o /dev/null -H "Accept-Encoding: $enc" "$BASE${ASSET}" \
              | grep -iE 'content-encoding|content-length' | tr -d '\r' | paste -sd' ')

@@ -113,10 +113,18 @@ export function isBffConfigured(env: Pick<BffEnv, "BFF_COOKIE_SECRET">): boolean
 const SAFE_AUTH0_HOSTNAME_RE =
   /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
 
+function stripTrailingChar(value: string, charCode: number): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === charCode) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 function normalizeAuth0Domain(raw?: string): string | null {
   const trimmed = raw?.trim();
   if (!trimmed) return null;
-  const withoutScheme = trimmed.replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+  const withoutScheme = stripTrailingChar(trimmed.replace(/^https?:\/\//i, ""), 47);
   if (!withoutScheme || !SAFE_AUTH0_HOSTNAME_RE.test(withoutScheme)) return null;
   return withoutScheme;
 }
@@ -238,7 +246,7 @@ function toBase64Url(bytes: Uint8Array): string {
   for (let i = 0; i < bytes.length; i += step) {
     binary += String.fromCharCode(...bytes.subarray(i, i + step));
   }
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  return stripTrailingChar(btoa(binary).replace(/\+/g, "-").replace(/\//g, "_"), 61);
 }
 
 function fromBase64Url(input: string): Uint8Array {

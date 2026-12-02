@@ -599,14 +599,14 @@ export function NodeSettingsTab({
               value={slotsDraft}
               onChange={(e) => {
                 setSlotsDraft(e.target.value);
-                const parsed = parseInt(e.target.value, 10);
+                const parsed = Number.parseInt(e.target.value, 10);
                 if (Number.isFinite(parsed) && parsed > 0) {
                   setEditMaxSlots(Math.min(100, parsed));
                 }
                 setIsFormDirty(true);
               }}
               onBlur={() => {
-                const parsed = parseInt(slotsDraft, 10);
+                const parsed = Number.parseInt(slotsDraft, 10);
                 const clamped = Number.isFinite(parsed) && parsed > 0 ? Math.min(100, parsed) : 1;
                 setEditMaxSlots(clamped);
                 setSlotsDraft(String(clamped));

@@ -360,10 +360,7 @@ class SSEBroadcaster:
         self._subscribers.clear()
         if task is not None and not task.done():
             task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
+            await asyncio.gather(task, return_exceptions=True)
 
     def close_event(self, q: asyncio.Queue) -> asyncio.Event:
         return self._closed[q]
