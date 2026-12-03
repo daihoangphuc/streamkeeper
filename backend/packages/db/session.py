@@ -216,6 +216,12 @@ async def ensure_schema_compatibility() -> None:
                     sync_conn.execute(sqlalchemy.text("ALTER TABLE recording_sessions ADD COLUMN node_region TEXT"))
                 if "title" not in cols:
                     sync_conn.execute(sqlalchemy.text("ALTER TABLE recording_sessions ADD COLUMN title TEXT"))
+                if "storage_mode" not in cols:
+                    sync_conn.execute(sqlalchemy.text("ALTER TABLE recording_sessions ADD COLUMN storage_mode TEXT"))
+                if "storage_chat_id" not in cols:
+                    sync_conn.execute(sqlalchemy.text("ALTER TABLE recording_sessions ADD COLUMN storage_chat_id TEXT"))
+                if "storage_bot_token" not in cols:
+                    sync_conn.execute(sqlalchemy.text("ALTER TABLE recording_sessions ADD COLUMN storage_bot_token TEXT"))
             if "worker_nodes" not in tables:
                 from packages.db.models import WorkerNode
                 WorkerNode.__table__.create(sync_conn, checkfirst=True)
@@ -401,6 +407,9 @@ async def ensure_schema_compatibility() -> None:
             if "user_recording_windows" not in tables:
                 from packages.db.models import UserRecordingWindow
                 UserRecordingWindow.__table__.create(sync_conn, checkfirst=True)
+            if "processed_webhook_events" not in tables:
+                from packages.db.models import ProcessedWebhookEvent
+                ProcessedWebhookEvent.__table__.create(sync_conn, checkfirst=True)
             if "webhooks" in tables:
                 sync_conn.execute(sqlalchemy.text("CREATE INDEX IF NOT EXISTS ix_webhooks_user_id ON webhooks(user_id)"))
             if "telegram_objects" in tables:

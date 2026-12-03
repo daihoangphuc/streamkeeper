@@ -12,7 +12,11 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import and_, or_, select
 
-from apps.postprocess_worker.finalize import storage_upload_complete
+from apps.postprocess_worker.finalize import (
+    hls_segments,
+    playlist_segments,
+    storage_upload_complete,
+)
 from apps.worker.queue import finalize_queue
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
@@ -21,6 +25,18 @@ from packages.db.session import session_scope
 from packages.storage import get_storage
 
 log = get_logger("postprocess")
+
+
+def _has_local_recoverable_footage(scratch_root: str, sid: uuid.UUID) -> bool:
+    sdir = os.path.join(scratch_root, str(sid))
+    if not os.path.isdir(sdir):
+        return False
+    if hls_segments(sdir) or playlist_segments(sdir):
+        return True
+    try:
+        return any(f.endswith(".mkv") and f.startswith("part_") for f in os.listdir(sdir))
+    except OSError:
+        return False
 
 
 async def telegram_reconcile_loop() -> None:
@@ -46,7 +62,16 @@ async def telegram_reconcile_loop() -> None:
                     )
                     .join(Target, Target.id == RecordingSession.target_id)
                     .join(Platform, Platform.id == Target.platform_id)
-                    .outerjoin(RecordingFile, RecordingFile.session_id == RecordingSession.id)
+                    .outerjoin(
+                        RecordingFile,
+                        and_(
+                            RecordingFile.session_id == RecordingSession.id,
+                            or_(
+                                RecordingFile.storage_key.like("%/index.m3u8"),
+                                RecordingFile.format == "mp4",
+                            ),
+                        ),
+                    )
                     .where(
                         RecordingFile.id.is_(None),
                         or_(
@@ -68,14 +93,13 @@ async def telegram_reconcile_loop() -> None:
             storage = get_storage(settings)
             for sid, platform_code, username, status in candidate_sessions:
                 base = f"{platform_code}/{username}/{sid}"
-                # finalizing: chỉ requeue khi archive đã đủ (tránh finalize
-                # thiếu segment). claimed/recording stale (recorder crash khi
-                # footage còn nằm trên scratch, chưa up object nào):
-                # luôn requeue, finalize_session tự fail "no segments" nếu rỗng.
-                # status lấy chung từ query ngoài — không mở thêm session/connection
-                # cho mỗi candidate (N+1 query cũ).
-                if status == "finalizing" and not await storage_upload_complete(storage, base):
-                    continue
+                # finalizing: requeue when archive upload finished OR recoverable local scratch remains
+                if status == "finalizing":
+                    has_scratch = await asyncio.to_thread(
+                        _has_local_recoverable_footage, settings.recorder_local_scratch_dir, sid
+                    )
+                    if not has_scratch and not await storage_upload_complete(storage, base):
+                        continue
                 requeue_ids.append(sid)
 
             if requeue_ids:

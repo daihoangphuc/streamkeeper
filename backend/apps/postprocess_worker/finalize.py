@@ -47,6 +47,7 @@ from packages.db.models import (
     RecordingSession,
     Target,
     TelegramObject,
+    UserRecording,
 )
 from packages.db.session import session_scope
 from packages.storage import get_storage
@@ -63,7 +64,7 @@ def write_concat_file(path: str, parts: list[str], session_dir: str) -> None:
 
 # --- HLS finalize helpers ----------------------------------------------------
 
-_SEGMENT_NAME_RE = re.compile(r"^seg_(\d{5})\.ts$")
+_SEGMENT_NAME_RE = re.compile(r"^seg_(\d+)(?:_(?:part\d+|p\d+))?\.ts$", re.IGNORECASE)
 
 
 async def _upload_thumbnail_safely(
@@ -331,8 +332,8 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             username = target.external_username
             target_id = rec.target_id
 
-            from packages.db.storage_routing import get_session_storage_credentials
-            user_chat_id, user_bot_token = await get_session_storage_credentials(session, session_id)
+            from packages.db.storage_routing import pin_session_storage_routing
+            user_chat_id, user_bot_token = await pin_session_storage_routing(session, rec)
 
         # Claim lease truoc khi lam bat cu viec nang nao: neu mot lan finalize
         # khac van con song (progress con moi) thi lui khoi ngay. Khong co buoc
@@ -715,26 +716,11 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             except OSError:
                 master_manifest_body = None
 
-        async with session_scope() as session:
-            await session.execute(
-                update(RecordingSession)
-                .where(RecordingSession.id == session_id)
-                .values(
-                    status="completed",
-                    phase="done",
-                    progress_done=segment_count if media_format == "hls" else 1,
-                    progress_total=segment_count if media_format == "hls" else 1,
-                    progress_bytes_done=size_bytes,
-                    progress_bytes_total=size_bytes,
-                    progress_updated_at=datetime.now(UTC),
-                )
-            )
-
         from apps.postprocess_worker.window_finalize import (
             finalize_session_recordings_for_windows,
         )
 
-        await finalize_session_recordings_for_windows(
+        created_files = await finalize_session_recordings_for_windows(
             session_id,
             target_id=target_id,
             master_storage_key=video_key,
@@ -751,12 +737,47 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             db_scope=session_scope,
         )
 
+        async with session_scope() as session:
+            await session.execute(
+                update(RecordingSession)
+                .where(RecordingSession.id == session_id)
+                .values(
+                    status="completed",
+                    phase="done",
+                    progress_done=segment_count if media_format == "hls" else 1,
+                    progress_total=segment_count if media_format == "hls" else 1,
+                    progress_bytes_done=size_bytes,
+                    progress_bytes_total=size_bytes,
+                    progress_updated_at=datetime.now(UTC),
+                )
+            )
+            non_clip_file_ids = [
+                rf.id
+                for rf in created_files
+                if not rf.storage_key.rsplit("/", 1)[-1].startswith("clip_")
+            ]
+            notify_user_ids: list[UUID] = []
+            if non_clip_file_ids:
+                notify_user_ids = list(
+                    (
+                        await session.execute(
+                            select(UserRecording.user_id)
+                            .where(UserRecording.recording_file_id.in_(non_clip_file_ids))
+                            .distinct()
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+
         recordings_finished_total.labels(platform=platform_code, result="completed").inc()
-        await dispatch_event(
-            EventType.RECORDING_FINISHED.value,
-            target_id,
-            {"session_id": str(session_id), "storage_key": video_key, "duration_seconds": duration},
-        )
+        if notify_user_ids:
+            await dispatch_event(
+                EventType.RECORDING_FINISHED.value,
+                target_id,
+                {"session_id": str(session_id), "storage_key": video_key, "duration_seconds": duration},
+                user_ids=notify_user_ids,
+            )
         log.info(
             "finalize.completed",
             session_id=str(session_id),

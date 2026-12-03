@@ -47,7 +47,14 @@ pub fn decode_path_key(raw_path: &str) -> Option<String> {
     let rest = raw_path.strip_prefix("/media/")?;
     let decoded = percent_decode_str(rest).decode_utf8().ok()?;
     let clean = decoded.trim_start_matches('/').to_string();
-    if clean.is_empty() {
+    if clean.is_empty()
+        || clean.ends_with('/')
+        || clean.contains("//")
+        || clean.contains('\\')
+        || clean.contains('\0')
+        || clean.contains(':')
+        || clean.split('/').any(|seg| seg.is_empty() || seg == "." || seg == "..")
+    {
         return None;
     }
     Some(clean)
@@ -100,6 +107,7 @@ pub struct MediaQueryParams<'a> {
     pub p: Option<Cow<'a, str>>,
     pub dl: Option<Cow<'a, str>>,
     pub r: Option<Cow<'a, str>>,
+    pub m: Option<Cow<'a, str>>,
 }
 
 /// Zero-allocation (when unescaped) query extractor for `/media/*` signed params.
@@ -119,6 +127,7 @@ pub fn parse_media_query(raw_query: &str) -> MediaQueryParams<'_> {
             "p" => params.p = Some(decode_query_cow(raw_v)),
             "dl" => params.dl = Some(decode_query_cow(raw_v)),
             "r" => params.r = Some(decode_query_cow(raw_v)),
+            "m" => params.m = Some(decode_query_cow(raw_v)),
             _ if raw_k.contains('%') || raw_k.contains('+') => {
                 match decode_query_component(raw_k).as_str() {
                     "exp" => params.exp = Some(decode_query_cow(raw_v)),
@@ -126,6 +135,7 @@ pub fn parse_media_query(raw_query: &str) -> MediaQueryParams<'_> {
                     "p" => params.p = Some(decode_query_cow(raw_v)),
                     "dl" => params.dl = Some(decode_query_cow(raw_v)),
                     "r" => params.r = Some(decode_query_cow(raw_v)),
+                    "m" => params.m = Some(decode_query_cow(raw_v)),
                     _ => {}
                 }
             }
@@ -133,6 +143,21 @@ pub fn parse_media_query(raw_query: &str) -> MediaQueryParams<'_> {
         }
     }
     params
+}
+
+fn is_safe_manifest_name(name: &str) -> bool {
+    let trimmed = name.trim();
+    !trimmed.is_empty()
+        && trimmed != ".."
+        && !trimmed.contains('/')
+        && !trimmed.contains('\\')
+        && !trimmed.contains('\0')
+        && trimmed.len() > 5
+        && trimmed[trimmed.len() - 5..].eq_ignore_ascii_case(".m3u8")
+}
+
+fn is_clip_manifest_name(name: &str) -> bool {
+    is_safe_manifest_name(name) && name.len() > 10 && name[..5].eq_ignore_ascii_case("clip_")
 }
 
 fn parse_seg_range(raw: &str) -> Option<(u64, u64)> {
@@ -154,17 +179,23 @@ fn parse_seg_range(raw: &str) -> Option<(u64, u64)> {
 }
 
 fn parse_ts_segment_index(clean_key: &str) -> Option<u64> {
-    let filename = clean_key.rsplit('/').next()?;
-    let rest = filename.strip_prefix("seg_")?;
+    let trimmed = clean_key.trim_matches('/');
+    let filename = trimmed.rsplit('/').next()?;
+    let lower = filename.to_ascii_lowercase();
+    let rest = lower.strip_prefix("seg_")?;
     let stem = rest.strip_suffix(".ts")?;
-    let digits = match stem.split_once("_p") {
-        Some((seg_part, part_part))
-            if !part_part.is_empty() && part_part.bytes().all(|b| b.is_ascii_digit()) =>
-        {
-            seg_part
+    let digits = if let Some((seg_part, part_part)) = stem.split_once("_part") {
+        if part_part.is_empty() || !part_part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
         }
-        Some(_) => return None,
-        None => stem,
+        seg_part
+    } else if let Some((seg_part, part_part)) = stem.split_once("_p") {
+        if part_part.is_empty() || !part_part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        seg_part
+    } else {
+        stem
     };
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -194,6 +225,7 @@ pub fn verify_media_access(
         query.get("p").map(String::as_str),
         query.get("dl").map(String::as_str),
         query.get("r").map(String::as_str),
+        query.get("m").map(String::as_str),
         header_node_auth,
         secret_key,
         edge_node_auth_secret,
@@ -209,11 +241,22 @@ pub fn verify_media_access_parts(
     p_param: Option<&str>,
     dl_param: Option<&str>,
     r_param: Option<&str>,
+    m_param: Option<&str>,
     header_node_auth: Option<&str>,
     secret_key: &str,
     edge_node_auth_secret: &str,
     now_unix: i64,
 ) -> bool {
+    if clean_key.is_empty()
+        || clean_key.ends_with('/')
+        || clean_key.contains("//")
+        || clean_key.contains('\\')
+        || clean_key.contains('\0')
+        || clean_key.split('/').any(|seg| seg.is_empty() || seg == "." || seg == "..")
+    {
+        return false;
+    }
+
     let expected_token = edge_node_auth_secret.trim();
     let supplied_token = header_node_auth.map(str::trim).unwrap_or("");
     if !expected_token.is_empty()
@@ -240,16 +283,36 @@ pub fn verify_media_access_parts(
     let is_dl = matches!(dl_param, Some("1" | "true"));
 
     let msg = if is_prefix {
+        // Prefix grants are strictly for HLS streaming; reject dl=1 so clients cannot
+        // bypass Pingora's zero-hop disk cache or turn prefix grants into attachments.
+        if is_dl {
+            return false;
+        }
         if let Some(raw_r) = r_param.map(str::trim).filter(|s| !s.is_empty()) {
             let Some((start_i, end_i)) = parse_seg_range(raw_r) else {
                 return false;
             };
-            if let Some(seg_idx) = parse_ts_segment_index(clean_key) {
-                if seg_idx < start_i || seg_idx > end_i {
+            let filename = clean_key.rsplit('/').next().unwrap_or("");
+            let in_range_ts = parse_ts_segment_index(clean_key)
+                .is_some_and(|seg_idx| seg_idx >= start_i && seg_idx <= end_i);
+
+            if let Some(raw_m) = m_param.map(str::trim).filter(|s| !s.is_empty()) {
+                if !is_safe_manifest_name(raw_m) {
                     return false;
                 }
+                if filename != raw_m && !in_range_ts {
+                    return false;
+                }
+                format!(
+                    "prefix:{}:{exp_i}:{start_i}-{end_i}:{raw_m}",
+                    prefix_of(clean_key)
+                )
+            } else {
+                if !is_clip_manifest_name(filename) && !in_range_ts {
+                    return false;
+                }
+                format!("prefix:{}:{exp_i}:{start_i}-{end_i}", prefix_of(clean_key))
             }
-            format!("prefix:{}:{exp_i}:{start_i}-{end_i}", prefix_of(clean_key))
         } else {
             format!("prefix:{}:{exp_i}", prefix_of(clean_key))
         }
@@ -427,6 +490,85 @@ mod tests {
         assert!(!verify_media_access(
             "tiktok/u/s/seg_00010.ts",
             &tampered,
+            None,
+            secret,
+            "",
+            now
+        ));
+
+        // Trailing slash, double slash, and dl=1 prefix bypasses MUST fail
+        assert!(!verify_media_access(
+            "tiktok/u/s/seg_00120.ts/",
+            &rq,
+            None,
+            secret,
+            "",
+            now
+        ));
+        assert!(!verify_media_access(
+            "tiktok/u/s//seg_00120.ts",
+            &rq,
+            None,
+            secret,
+            "",
+            now
+        ));
+        let pq_dl = parse_query_last(&format!("exp={exp}&sig={psig}&p=1&dl=1"));
+        assert!(!verify_media_access(
+            "tiktok/u/s/seg_00005.ts",
+            &pq_dl,
+            None,
+            secret,
+            "",
+            now
+        ));
+
+        // Manifest-bound prefix signature blocks sibling manifests (index.m3u8, clip_other.m3u8)
+        let msig = sign_for_test(&format!("prefix:tiktok/u/s:{exp}:10-20:clip_abc.m3u8"), secret);
+        let mq = parse_query_last(&format!("exp={exp}&sig={msig}&p=1&r=10-20&m=clip_abc.m3u8"));
+        assert!(verify_media_access(
+            "tiktok/u/s/clip_abc.m3u8",
+            &mq,
+            None,
+            secret,
+            "",
+            now
+        ));
+        assert!(verify_media_access(
+            "tiktok/u/s/Seg_00015_PART2.TS",
+            &mq,
+            None,
+            secret,
+            "",
+            now
+        ));
+        assert!(!verify_media_access(
+            "tiktok/u/s/index.m3u8",
+            &mq,
+            None,
+            secret,
+            "",
+            now
+        ));
+        assert!(!verify_media_access(
+            "tiktok/u/s/clip_other.m3u8",
+            &mq,
+            None,
+            secret,
+            "",
+            now
+        ));
+        assert!(!verify_media_access(
+            "tiktok/u/s/thumb.webp",
+            &mq,
+            None,
+            secret,
+            "",
+            now
+        ));
+        assert!(!verify_media_access(
+            "tiktok/u/s/seg_00021.ts",
+            &mq,
             None,
             secret,
             "",

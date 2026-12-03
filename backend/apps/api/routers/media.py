@@ -20,6 +20,7 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 
 from packages.core.hls import (
+    filter_hls_manifest_by_range,
     local_ts_segment_modes,
     local_ts_segment_sizes,
     manifest_has_track_map,
@@ -50,22 +51,27 @@ def _rewrite_manifest(
     exp: str | None,
     sig: str | None,
     seg_range: str | None = None,
+    manifest_name: str | None = None,
 ) -> str:
-    """Append the prefix signature to every segment URI in the playlist.
+    """Append the prefix signature to every segment URI in the playlist (after range filter).
 
     hls.js resolves relative segment URIs against the manifest URL but does NOT
     inherit its query string. Skip this and every single .ts request comes back
     403 while the manifest itself loads fine -- the classic symptom is a player
     that shows the right duration and refuses to play a frame.
     """
+    filtered = filter_hls_manifest_by_range(text, seg_range) if seg_range else text
     safe_exp = re.sub(r"[^0-9]", "", exp or "")
     safe_sig = re.sub(r"[^A-Za-z0-9_-]", "", sig or "")
     if not safe_exp or not safe_sig:
-        return text
+        return filtered
     safe_r = re.sub(r"[^0-9-]", "", seg_range or "")
+    safe_m = re.sub(r"[^A-Za-z0-9._-]", "", manifest_name or "")
     query = f"?exp={safe_exp}&sig={safe_sig}&p=1" + (f"&r={safe_r}" if safe_r else "")
+    if safe_r and safe_m:
+        query += f"&m={safe_m}"
     out = []
-    for line in text.splitlines():
+    for line in filtered.splitlines():
         stripped = line.strip()
         if stripped and not stripped.startswith("#") and "?" not in stripped:
             out.append(stripped + query)
@@ -91,13 +97,22 @@ def _verify_media_access(
     dl: bool,
     token: str | None,
     seg_range: str | None = None,
+    manifest_name: str | None = None,
 ) -> bool:
     """Signature / edge-node check shared by /media and /media-auth.
 
     Pure HMAC over the request parameters: no DB, no storage I/O, so Caddy can
     afford to call it once per segment.
     """
-    if not clean_key or "\\" in clean_key or "\x00" in clean_key or ".." in clean_key.split("/"):
+    if (
+        not clean_key
+        or clean_key.endswith("/")
+        or "//" in clean_key
+        or "\\" in clean_key
+        or "\x00" in clean_key
+        or ":" in clean_key
+        or ".." in clean_key.split("/")
+    ):
         return False
     settings = get_settings()
     is_prod = (settings.env or "").strip().lower() == "production"
@@ -110,8 +125,17 @@ def _verify_media_access(
     store = get_storage(settings)
     if p:
         if seg_range:
-            return bool(store.verify_prefix(clean_key, exp, sig, seg_range=seg_range))
-        return bool(store.verify_prefix(clean_key, exp, sig))
+            return bool(
+                store.verify_prefix(
+                    clean_key,
+                    exp,
+                    sig,
+                    seg_range=seg_range,
+                    manifest_name=manifest_name,
+                    is_download=dl,
+                )
+            )
+        return bool(store.verify_prefix(clean_key, exp, sig, is_download=dl))
     return bool(store.verify(clean_key, exp, sig, dl))
 
 
@@ -120,16 +144,7 @@ async def media_auth(
     x_forwarded_uri: str | None = Header(default=None, alias="X-Forwarded-Uri"),
     x_node_auth: str | None = Header(default=None),
 ):
-    """Auth-only subrequest target for Caddy's ``forward_auth``.
-
-    Caddy rewrites the request to this URI and passes the ORIGINAL URI (path +
-    query) in the ``X-Forwarded-Uri`` header. We verify exactly what /media
-    would -- signature, prefix grant, or edge-node token -- and answer 204 so
-    Caddy serves the bytes itself from the shared cache volume. The point of
-    the split: verifying here costs microseconds, while streaming the bytes
-    through Python was what saturated the event loop and slowed every other
-    endpoint.
-    """
+    """Auth-only subrequest target for Caddy's ``forward_auth``."""
     uri = (x_forwarded_uri or "").strip()
     if not uri:
         raise HTTPException(status_code=403, detail="invalid or expired link")
@@ -145,7 +160,16 @@ async def media_auth(
 
     p = 1 if _q("p") in ("1", "true") else 0
     dl = 1 if _q("dl") in ("1", "true") else 0
-    if not _verify_media_access(clean_key, _q("exp"), _q("sig"), p, bool(dl), x_node_auth, seg_range=_q("r")):
+    if not _verify_media_access(
+        clean_key,
+        _q("exp"),
+        _q("sig"),
+        p,
+        bool(dl),
+        x_node_auth,
+        seg_range=_q("r"),
+        manifest_name=_q("m"),
+    ):
         log.warning("media.auth_subrequest_denied", key=clean_key, p=p)
         raise HTTPException(status_code=403, detail="invalid or expired link")
     return Response(status_code=204)
@@ -160,14 +184,25 @@ async def serve_media(
     dl: int = Query(0),
     p: int = Query(0),
     r: str | None = Query(None),
+    m: str | None = Query(None),
     x_node_auth: str | None = Header(None),
 ):
     settings = get_settings()
     store = get_storage(settings)
     clean_key = key.lstrip("/")
     seg_range = r if isinstance(r, str) else None
+    manifest_name = m if isinstance(m, str) else None
 
-    if not _verify_media_access(clean_key, exp, sig, p, bool(dl), x_node_auth, seg_range=seg_range):
+    if not _verify_media_access(
+        clean_key,
+        exp,
+        sig,
+        p,
+        bool(dl),
+        x_node_auth,
+        seg_range=seg_range,
+        manifest_name=manifest_name,
+    ):
         log.warning("media.access_denied", key=clean_key, p=p)
         raise HTTPException(status_code=403, detail="invalid or expired link")
 
@@ -177,7 +212,15 @@ async def serve_media(
         # bounded LRU disk cache in front of it.
         from apps.api.routers._telegram_media import serve_media_telegram
         return await serve_media_telegram(
-            store, clean_key, exp or "", sig or "", dl, p, request, seg_range=seg_range
+            store,
+            clean_key,
+            exp or "",
+            sig or "",
+            dl,
+            p,
+            request,
+            seg_range=seg_range,
+            manifest_name=manifest_name,
         )
 
     try:
@@ -210,7 +253,9 @@ async def serve_media(
                 annotate_tracks=is_vod,
             )
 
-        body = _rewrite_manifest(raw, exp, sig, seg_range=seg_range)
+        body = _rewrite_manifest(
+            raw, exp, sig, seg_range=seg_range, manifest_name=manifest_name
+        )
         return Response(
             content=body,
             media_type=media_type,

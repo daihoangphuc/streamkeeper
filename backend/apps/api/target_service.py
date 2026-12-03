@@ -9,10 +9,10 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import and_, func, select, update
+from sqlalchemy import and_, exists, func, literal, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth import is_admin_user
+from apps.api.auth import is_admin_user, is_configured_super_admin
 from packages.core.i18n import t
 from packages.core.logging import get_logger
 from packages.core.plans import resolve_user_entitlements
@@ -24,6 +24,7 @@ from packages.db.models import (
     RecordingSession,
     Target,
     User,
+    UserRecording,
     UserTarget,
 )
 
@@ -236,11 +237,11 @@ async def enforce_user_target_cap(session: AsyncSession, user: User) -> int:
     downgraded, or an account is suspended, excess channels are paused immediately
     and orphan live capture sessions are stopped cleanly without deleting archives.
     """
-    is_suspended = bool(getattr(user, "is_suspended", False))
+    is_suspended = bool(getattr(user, "is_suspended", False)) and not is_configured_super_admin(user)
     if is_admin_user(user) and not is_suspended:
         return 0
 
-    if is_suspended and not is_admin_user(user):
+    if is_suspended:
         allowed_cap = 0
     else:
         entitlements = resolve_user_entitlements(user, get_settings())
@@ -281,7 +282,11 @@ async def enforce_user_target_cap(session: AsyncSession, user: User) -> int:
         )
         stop_session_too = remaining_active == 0
         await close_user_window_for_target(
-            session, user.id, tid, stop_session_too=stop_session_too
+            session,
+            user.id,
+            tid,
+            stop_session_too=stop_session_too,
+            allow_legacy_synth=True,
         )
         if stop_session_too:
             tgt = await session.get(Target, tid)
@@ -300,7 +305,12 @@ async def enforce_user_target_cap(session: AsyncSession, user: User) -> int:
 
 
 async def purge_recordings(session: AsyncSession, target_id: UUID) -> list[str]:
-    """Queue all non-deleted recordings of `target_id` for async deletion."""
+    """Queue unowned/unlinked non-deleted recordings of `target_id` for async deletion."""
+    still_held = exists(
+        select(literal(1))
+        .select_from(UserRecording)
+        .where(UserRecording.recording_file_id == RecordingFile.id)
+    )
     ids = (
         await session.execute(
             select(RecordingFile.id)
@@ -308,6 +318,7 @@ async def purge_recordings(session: AsyncSession, target_id: UUID) -> list[str]:
             .where(
                 RecordingSession.target_id == target_id,
                 RecordingFile.state != "deleted",
+                ~still_held,
             )
         )
     ).scalars().all()

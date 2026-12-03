@@ -26,13 +26,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth import get_current_user
+from apps.api.auth import ensure_not_suspended, get_current_user, is_configured_super_admin
 from apps.api.schemas import ProfileSearchOut, ProfileSuggestionOut
 from packages.adapters.registry import AdapterRegistry
 from packages.core.i18n import t
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
-from packages.db.models import Platform, Target, User
+from packages.db.models import Platform, Target, User, UserTarget
 from packages.db.session import get_session
 
 router = APIRouter(prefix="/api/v1/discovery", tags=["discovery"])
@@ -248,22 +248,33 @@ async def _search(adapter, query: str, limit: int, timeout: float):
     return items
 
 
-async def _search_db(session: AsyncSession, platform: str, query: str, limit: int) -> list[ProfileSuggestionOut]:
+def _escape_like(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+async def _search_db(
+    session: AsyncSession, user: User, platform: str, query: str, limit: int
+) -> list[ProfileSuggestionOut]:
     try:
-        db_targets = (
-            await session.execute(
-                select(Target)
-                .join(Platform, Target.platform_id == Platform.id)
-                .where(
-                    Platform.code == platform,
-                    or_(
-                        Target.external_username.ilike(f"%{query}%"),
-                        Target.display_name.ilike(f"%{query}%"),
-                    ),
-                )
-                .limit(limit)
+        needle = f"%{_escape_like(query)}%"
+        stmt = (
+            select(Target)
+            .join(Platform, Target.platform_id == Platform.id)
+            .where(
+                Platform.code == platform,
+                Target.status != "archived",
+                or_(
+                    Target.external_username.ilike(needle, escape="\\"),
+                    Target.display_name.ilike(needle, escape="\\"),
+                ),
             )
-        ).scalars().all()
+        )
+        if not is_configured_super_admin(user):
+            stmt = stmt.join(
+                UserTarget,
+                (UserTarget.target_id == Target.id) & (UserTarget.user_id == user.id),
+            )
+        db_targets = (await session.execute(stmt.limit(limit))).scalars().all()
 
         db_items: list[ProfileSuggestionOut] = []
         for dt in db_targets:
@@ -300,6 +311,7 @@ async def search_profiles(
     user: User = Depends(get_current_user),
 ):
     lang = request.state.lang
+    ensure_not_suspended(user, lang)
     settings = get_settings()
     query = (q or "").strip()
     max_results = min(limit or settings.discovery_max_results, 20)
@@ -323,56 +335,85 @@ async def search_profiles(
 
     key = (platform, query.lower(), max_results)
     cached = _cache_get(key, settings.discovery_cache_ttl_seconds)
-    if cached is not None:
-        return ProfileSearchOut(
-            query=query, platform=platform, supported=True, cached=True, results=cached
-        )
-
-    # Collapse identical concurrent queries (two tabs, or a slow first request
-    # still running when the next keystroke batch arrives) into one task.
-    task = _inflight.get(key)
-    if task is None:
-        task = asyncio.create_task(
-            _search(
-                adapter,
-                query,
-                max_results,
-                settings.discovery_request_timeout,
-            )
-        )
-        _inflight[key] = task
-        # Drop the entry as soon as the search settles. The `finally` below only
-        # pops it when task.done() is already true, but a client disconnect
-        # leaves the task alive behind asyncio.shield() -> without this callback
-        # every aborted, unique typeahead query leaks its Task in the API process.
-        task.add_done_callback(
-            lambda done, k=key: _inflight.pop(k, None) if _inflight.get(k) is done else None
-        )
-
     search_ok = False
+    from_cache = False
     adapter_results: list[ProfileSuggestionOut] = []
     db_results: list[ProfileSuggestionOut] = []
+    confirm_timed_out = False
 
-    # Run adapter search and local DB search concurrently
-    try:
-        res_adapter, res_db = await asyncio.gather(
-            asyncio.shield(task),
-            _search_db(session, platform, query, max_results),
-            return_exceptions=True,
-        )
-        if isinstance(res_adapter, list):
-            adapter_results = res_adapter
-            search_ok = True
-        elif isinstance(res_adapter, (TimeoutError, asyncio.TimeoutError)):
-            log.info("discovery.timeout", platform=platform, query=query)
-        elif isinstance(res_adapter, Exception):
-            log.warning("discovery.failed", platform=platform, query=query, err=str(res_adapter))
+    if cached is not None:
+        # Cached entries hold ONLY public adapter suggestions (never user-scoped
+        # DB rows) so merging the current user's watchlist never leaks across tenants.
+        adapter_results = [item.model_copy() for item in cached]
+        search_ok = True
+        from_cache = True
+        db_results = await _search_db(session, user, platform, query, max_results)
+    else:
+        # Collapse identical concurrent queries (two tabs, or a slow first request
+        # still running when the next keystroke batch arrives) into one task.
+        task = _inflight.get(key)
+        if task is None:
+            task = asyncio.create_task(
+                _search(
+                    adapter,
+                    query,
+                    max_results,
+                    settings.discovery_request_timeout,
+                )
+            )
+            _inflight[key] = task
+            # Drop the entry as soon as the search settles. The `finally` below only
+            # pops it when task.done() is already true, but a client disconnect
+            # leaves the task alive behind asyncio.shield() -> without this callback
+            # every aborted, unique typeahead query leaks its Task in the API process.
+            task.add_done_callback(
+                lambda done, k=key: _inflight.pop(k, None) if _inflight.get(k) is done else None
+            )
 
-        if isinstance(res_db, list):
-            db_results = res_db
-    finally:
-        if _inflight.get(key) is task and task.done():
-            _inflight.pop(key, None)
+        # Run adapter search and local DB search concurrently
+        try:
+            res_adapter, res_db = await asyncio.gather(
+                asyncio.shield(task),
+                _search_db(session, user, platform, query, max_results),
+                return_exceptions=True,
+            )
+            if isinstance(res_adapter, list):
+                adapter_results = res_adapter
+                search_ok = True
+            elif isinstance(res_adapter, (TimeoutError, asyncio.TimeoutError)):
+                log.info("discovery.timeout", platform=platform, query=query)
+            elif isinstance(res_adapter, Exception):
+                log.warning("discovery.failed", platform=platform, query=query, err=str(res_adapter))
+
+            if isinstance(res_db, list):
+                db_results = res_db
+        finally:
+            if _inflight.get(key) is task and task.done():
+                _inflight.pop(key, None)
+
+        # Confirm live status on public adapter results BEFORE caching or merging
+        # private watchlist rows so another user's local DB state cannot leak via cache.
+        confirm_n = min(len(adapter_results), max(0, settings.discovery_live_check_limit))
+        if confirm_n:
+            adapter_results.sort(
+                key=lambda i: (
+                    i.username.lower() != query.lower(),
+                    not i.username.lower().startswith(query.lower()),
+                    -(i.follower_count or 0),
+                    i.username.lower(),
+                )
+            )
+            try:
+                await asyncio.wait_for(
+                    _confirm_live(adapter, adapter_results, confirm_n),
+                    timeout=settings.discovery_confirm_timeout_seconds,
+                )
+            except (TimeoutError, asyncio.TimeoutError):
+                confirm_timed_out = True
+                log.info("discovery.confirm_timeout", platform=platform, query=query)
+
+        if search_ok and adapter_results and not confirm_timed_out:
+            _cache_put(key, [item.model_copy() for item in adapter_results])
 
     # Combine DB results and adapter results with smart merging
     combined_map: dict[str, ProfileSuggestionOut] = {}
@@ -399,33 +440,27 @@ async def search_profiles(
 
     combined_results = list(combined_map.values())
 
-    # Preliminary sort (no trustworthy is_live yet) to pick confirm candidates:
-    # exact match > prefix > followers > alpha.
-    combined_results.sort(
-        key=lambda i: (
-            i.username.lower() != query.lower(),
-            not i.username.lower().startswith(query.lower()),
-            -(i.follower_count or 0),
-            i.username.lower(),
-        )
-    )
-
-    # Single confirm-live + avatar backfill pass over the top-N, in parallel.
-    # The overall timeout bounds a fleet-wide stall (per-item calls cap
-    # themselves, but a hung batch must not hold the response). On timeout we
-    # serve what we have but MUST NOT cache it: unconfirmed items keep
-    # is_live=False and would otherwise be served stale for the whole TTL.
-    confirm_n = min(len(combined_results), max(0, settings.discovery_live_check_limit))
-    confirm_timed_out = False
-    if confirm_n:
-        try:
-            await asyncio.wait_for(
-                _confirm_live(adapter, combined_results, confirm_n),
-                timeout=settings.discovery_confirm_timeout_seconds,
+    # If the adapter returned nothing (cache miss or DB-only match), still confirm
+    # live status on the merged DB-only items on uncached requests.
+    if not from_cache and not adapter_results and combined_results:
+        confirm_n = min(len(combined_results), max(0, settings.discovery_live_check_limit))
+        if confirm_n:
+            combined_results.sort(
+                key=lambda i: (
+                    i.username.lower() != query.lower(),
+                    not i.username.lower().startswith(query.lower()),
+                    -(i.follower_count or 0),
+                    i.username.lower(),
+                )
             )
-        except (TimeoutError, asyncio.TimeoutError):
-            confirm_timed_out = True
-            log.info("discovery.confirm_timeout", platform=platform, query=query)
+            try:
+                await asyncio.wait_for(
+                    _confirm_live(adapter, combined_results, confirm_n),
+                    timeout=settings.discovery_confirm_timeout_seconds,
+                )
+            except (TimeoutError, asyncio.TimeoutError):
+                confirm_timed_out = True
+                log.info("discovery.confirm_timeout", platform=platform, query=query)
 
     # Final sort with confirmed is_live, then cut:
     # 1. live 2. exact match 3. prefix 4. followers 5. alpha.
@@ -440,20 +475,18 @@ async def search_profiles(
     )
     final_results = combined_results[:max_results]
 
-    # Auto-sync fresh avatar_url / display_name into the DB for existing
-    # targets on this platform that still miss an avatar.
+    # Auto-sync fresh adapter-verified avatar_url / display_name into the DB for
+    # non-archived targets that still miss an avatar (source strictly from public adapter).
     try:
-        candidates = {r.username: r for r in final_results if r.avatar_url}
+        candidates = {r.username: r for r in adapter_results if r.avatar_url}
         if candidates:
-            targets_to_fill = (
-                await session.execute(
-                    select(Target).where(
-                        Target.platform_id == platform_row.id,
-                        Target.external_username.in_(list(candidates.keys())),
-                        Target.avatar_url.is_(None),
-                    )
-                )
-            ).scalars().all()
+            fill_stmt = select(Target).where(
+                Target.platform_id == platform_row.id,
+                Target.status != "archived",
+                Target.external_username.in_(list(candidates.keys())),
+                Target.avatar_url.is_(None),
+            )
+            targets_to_fill = (await session.execute(fill_stmt)).scalars().all()
             if targets_to_fill:
                 for tgt in targets_to_fill:
                     sug = candidates.get(tgt.external_username)
@@ -465,13 +498,11 @@ async def search_profiles(
     except Exception as exc:  # noqa: BLE001 - DB sync must never affect the response
         log.warning("discovery.auto_sync_avatar_failed", err=str(exc))
 
-    if (search_ok or db_results) and final_results and not confirm_timed_out:
-        _cache_put(key, final_results)
-
     return ProfileSearchOut(
         query=query,
         platform=platform,
         supported=True,
+        cached=from_cache,
         degraded=not search_ok and not db_results,
         results=final_results,
     )

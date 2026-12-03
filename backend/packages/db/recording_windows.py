@@ -12,7 +12,7 @@ import re
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.logging import get_logger
@@ -21,6 +21,7 @@ from packages.core.timeutil import utc_now
 from packages.db.models import (
     RecordingSession,
     TelegramObject,
+    User,
     UserRecordingWindow,
     UserTarget,
 )
@@ -28,7 +29,7 @@ from packages.db.models import (
 log = get_logger("db.recording_windows")
 
 ACTIVE_CAPTURE_STATUSES = ("pending", "claimed", "recording")
-_SEG_NAME_RE = re.compile(r"^seg_(\d+)(?:_p(\d+))?\.ts$")
+_SEG_NAME_RE = re.compile(r"^seg_(\d+)(?:_(?:p|part)(\d+))?\.ts$", re.IGNORECASE)
 
 
 def parse_seg_index(key_or_name: str) -> int | None:
@@ -98,13 +99,37 @@ async def open_windows_for_session(
     session: AsyncSession,
     rec_session: RecordingSession,
 ) -> list[UserRecordingWindow]:
-    """Open `recording` windows for every currently active subscriber of `rec_session.target_id`."""
+    """Open `recording` windows for every active, non-expired, non-suspended subscriber."""
     now = utc_now()
+    admin_emails = getattr(get_settings(), "admin_emails_set", frozenset())
+    is_privileged = (
+        or_(
+            func.lower(User.role).in_(("owner", "admin")),
+            func.lower(User.email).in_(admin_emails),
+        )
+        if admin_emails
+        else func.lower(User.role).in_(("owner", "admin"))
+    )
+    is_super = (
+        func.lower(User.email).in_(admin_emails) if admin_emails else func.lower(User.role) == "owner"
+    )
+    entitled_user = and_(
+        or_(User.is_suspended.is_(False), is_super),
+        or_(
+            is_privileged,
+            func.lower(User.plan_tier) == "unlimited",
+            User.plan_expires_at.is_(None),
+            User.plan_expires_at > now,
+        ),
+    )
     active_user_ids = (
         await session.execute(
-            select(UserTarget.user_id).where(
+            select(UserTarget.user_id)
+            .join(User, User.id == UserTarget.user_id)
+            .where(
                 UserTarget.target_id == rec_session.target_id,
                 UserTarget.status == "active",
+                entitled_user,
             )
         )
     ).scalars().all()
@@ -206,6 +231,7 @@ async def close_user_window_for_target(
     *,
     stop_session_too: bool,
     cancel_without_clip: bool = False,
+    allow_legacy_synth: bool = False,
 ) -> list[UserRecordingWindow]:
     """Close open capture window(s) for `(user_id, target_id)` on pause/stop/delete.
 
@@ -246,14 +272,28 @@ async def close_user_window_for_target(
     )
 
     # Self-heal legacy in-flight sessions that began before UserRecordingWindow existed:
-    # synthesize a window from max(session.started_at, user_target.added_at) so pausing
-    # an already-running shared live stream right after upgrade still saves the clip.
-    if not open_windows and not cancel_without_clip:
+    # ONLY when caller confirms the subscription was actually active (`allow_legacy_synth=True`)
+    # AND this session has ZERO prior UserRecordingWindow rows for anyone/this user (blocking
+    # paused/expired/repeat pause/stop abuse from forging free clips from seg_00000).
+    if not open_windows and not cancel_without_clip and allow_legacy_synth:
         ut = await session.get(UserTarget, {"user_id": user_id, "target_id": target_id})
         if ut is not None:
+            sessions_with_any_window = set(
+                (
+                    await session.execute(
+                        select(UserRecordingWindow.session_id).where(
+                            UserRecordingWindow.session_id.in_(active_session_ids),
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
             ut_added = _ensure_utc(ut.added_at)
             seg_sec = max(1, int(getattr(get_settings(), "hls_segment_seconds", 10) or 10))
             for sess in active_sessions:
+                if sess.id in sessions_with_any_window:
+                    continue
                 sess_started = _ensure_utc(sess.started_at) or _ensure_utc(sess.created_at) or now
                 eff_start = max(sess_started, ut_added) if ut_added is not None else sess_started
                 est_start_idx = max(0, int((eff_start - sess_started).total_seconds() // seg_sec))

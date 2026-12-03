@@ -82,6 +82,7 @@ class WebhookVerificationResult:
     subscription_status: str | None = None
     subscription_id: str | None = None
     discount_amount: int = 0
+    webhook_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -849,6 +850,7 @@ class PolarProvider(PaymentProvider):
             subscription_status=subscription_status,
             subscription_id=subscription_id,
             discount_amount=discount_amount,
+            webhook_id=webhook_id or None,
         )
 
 
@@ -916,6 +918,14 @@ class VietQRProvider(PaymentProvider):
         if not isinstance(payload, dict):
             return WebhookVerificationResult(verified=False, reason="JSON object expected")
 
+        transfer_type = payload.get("transferType")
+        if transfer_type is not None and str(transfer_type).strip().lower() != "in":
+            return WebhookVerificationResult(
+                verified=True,
+                event_type="ignored_outgoing",
+                order_code=None,
+            )
+
         return WebhookVerificationResult(
             verified=True,
             order_code=_extract_order_code(payload),
@@ -978,11 +988,21 @@ class PayOSProvider(VietQRProvider):
                     verified=False,
                     reason="Invalid PayOS HMAC signature",
                 )
+            data_code = data.get("code") if "code" in data else payload.get("code")
+            if payload.get("success") is False or (
+                data_code is not None and str(data_code).strip() != "00"
+            ):
+                return WebhookVerificationResult(
+                    verified=True,
+                    event_type="payment_failed",
+                    order_code=None,
+                )
+            signed_payload = {"data": data}
             return WebhookVerificationResult(
                 verified=True,
-                order_code=_extract_order_code(payload),
-                paid_amount=_extract_paid_amount(payload),
-                provider_tx_id=_extract_tx_id(payload),
+                order_code=_extract_order_code(signed_payload),
+                paid_amount=_extract_paid_amount(signed_payload),
+                provider_tx_id=_extract_tx_id(signed_payload),
             )
 
         return super().verify_webhook(headers, raw_body, settings)

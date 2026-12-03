@@ -84,6 +84,37 @@ def is_disallowed_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
 _is_disallowed_ip = is_disallowed_ip
 
 
+def resolve_public_ips(
+    hostname: str,
+    *,
+    getaddrinfo_fn: Callable[..., Any] = socket.getaddrinfo,
+) -> list[str]:
+    """Resolve `hostname` once and return verified public IP strings, rejecting any internal/private IP."""
+    clean = (hostname or "").strip()
+    if is_internal_hostname(clean):
+        return []
+    literal_ip = parse_ip_literal(clean)
+    if literal_ip is not None:
+        return [] if is_disallowed_ip(literal_ip) else [str(literal_ip)]
+    try:
+        infos = getaddrinfo_fn(clean, None)
+    except Exception:  # noqa: BLE001
+        return []
+    if not infos:
+        return []
+    ips: list[str] = []
+    seen: set[str] = set()
+    for info in infos:
+        ip = parse_ip_literal(info[4][0])
+        if ip is None or is_disallowed_ip(ip):
+            return []
+        ip_str = str(ip)
+        if ip_str not in seen:
+            seen.add(ip_str)
+            ips.append(ip_str)
+    return ips
+
+
 def is_safe_url(
     url: str,
     *,
@@ -99,22 +130,57 @@ def is_safe_url(
         return False
     if parsed.username or parsed.password:
         return False
-    if is_internal_hostname(parsed.hostname):
-        return False
-    literal_ip = parse_ip_literal(parsed.hostname)
-    if literal_ip is not None and is_disallowed_ip(literal_ip):
-        return False
-    try:
-        infos = getaddrinfo_fn(parsed.hostname, None)
-    except Exception:  # noqa: BLE001
-        return False
-    if not infos:
-        return False
-    for info in infos:
-        ip = parse_ip_literal(info[4][0])
-        if ip is None or is_disallowed_ip(ip):
-            return False
-    return True
+    return bool(resolve_public_ips(parsed.hostname, getaddrinfo_fn=getaddrinfo_fn))
+
+
+def create_ssrf_safe_transport(
+    *,
+    proxy: str | None = None,
+    getaddrinfo_fn: Callable[..., Any] = socket.getaddrinfo,
+):
+    """Build an httpx.AsyncHTTPTransport that validates & pins public IPs at TCP connect time (blocks DNS rebinding)."""
+    import asyncio
+
+    import httpcore
+    import httpx
+
+    transport = httpx.AsyncHTTPTransport(proxy=proxy)
+    inner_backend = getattr(transport._pool, "_network_backend", None)
+
+    class _SSRFPinnedBackend(httpcore.AsyncNetworkBackend):
+        def __init__(self, inner) -> None:
+            self._inner = inner
+
+        async def connect_tcp(
+            self,
+            host: str,
+            port: int,
+            timeout: float | None = None,
+            local_address: str | None = None,
+            socket_options=None,
+        ):
+            verified_ips = await asyncio.to_thread(
+                resolve_public_ips, host, getaddrinfo_fn=getaddrinfo_fn
+            )
+            if not verified_ips:
+                raise httpcore.ConnectError(f"SSRF protection blocked unsafe host: {host}")
+            return await self._inner.connect_tcp(
+                verified_ips[0],
+                port,
+                timeout=timeout,
+                local_address=local_address,
+                socket_options=socket_options,
+            )
+
+        async def connect_unix_socket(self, path: str, timeout: float | None = None, socket_options=None):
+            raise httpcore.ConnectError("Unix domain socket connections are disallowed")
+
+        async def sleep(self, seconds: float) -> None:
+            await self._inner.sleep(seconds)
+
+    if inner_backend is not None:
+        transport._pool._network_backend = _SSRFPinnedBackend(inner_backend)
+    return transport
 
 
 def is_trusted_proxy_peer(peer_ip: str | None, *, trust_all: bool = False) -> bool:

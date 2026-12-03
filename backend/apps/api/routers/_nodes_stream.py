@@ -22,6 +22,22 @@ DEFAULT_STREAM_HEADERS = {
 }
 
 
+_SENSITIVE_STREAM_HEADERS = frozenset(
+    {"cookie", "authorization", "proxy-authorization", "x-api-key"}
+)
+
+
+def _sanitize_stream_headers(headers: dict[str, str] | None) -> dict[str, str]:
+    if not headers:
+        return dict(DEFAULT_STREAM_HEADERS)
+    cleaned = {
+        k: v
+        for k, v in headers.items()
+        if str(k).strip().lower() not in _SENSITIVE_STREAM_HEADERS
+    }
+    return cleaned or dict(DEFAULT_STREAM_HEADERS)
+
+
 def renditions_to_candidates(renditions) -> list[dict[str, Any]]:
     """Map adapter `StreamRendition` objects into edge worker candidate dicts."""
     return [
@@ -29,7 +45,7 @@ def renditions_to_candidates(renditions) -> list[dict[str, Any]]:
             "quality": r.quality,
             "protocol": getattr(r, "protocol", "flv" if ".flv" in r.url else "hls"),
             "url": r.url,
-            "headers": r.headers or DEFAULT_STREAM_HEADERS,
+            "headers": _sanitize_stream_headers(r.headers),
         }
         for r in renditions
     ]

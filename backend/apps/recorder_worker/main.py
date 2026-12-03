@@ -457,9 +457,15 @@ async def run_session(registry, settings, session_id) -> None:
             # per-user chat/token as finalize, otherwise segments land in the
             # default system channel and playback 404s (finalize then skips
             # re-uploading them because TelegramObject rows already exist).
-            from packages.db.storage_routing import get_session_storage_credentials
+            from packages.db.storage_routing import (
+                get_session_storage_credentials,
+                pin_session_storage_routing,
+            )
 
-            user_chat_id, user_bot_token = await get_session_storage_credentials(session, session_id)
+            if isinstance(rec, RecordingSession):
+                user_chat_id, user_bot_token = await pin_session_storage_routing(session, rec)
+            else:
+                user_chat_id, user_bot_token = await get_session_storage_credentials(session, session_id)
         adapter = registry.get(platform_code)
         if adapter is None:
             await _fail_session(session_id, f"no adapter for {platform_code}")
@@ -892,7 +898,13 @@ async def recover_orphans(settings, running_session_ids: set[uuid.UUID] | None =
         log.warning("session.reap_cancelled_failed", err=str(exc))
     cutoff = _now() - timedelta(seconds=settings.recorder_orphan_stale_seconds)
     has_recording_file = exists(
-        select(RecordingFile.id).where(RecordingFile.session_id == RecordingSession.id)
+        select(RecordingFile.id).where(
+            RecordingFile.session_id == RecordingSession.id,
+            or_(
+                RecordingFile.storage_key.like("%/index.m3u8"),
+                RecordingFile.format == "mp4",
+            ),
+        )
     )
     async with session_scope() as session:
         rows = (await session.execute(

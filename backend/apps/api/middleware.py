@@ -215,15 +215,33 @@ class RateLimitMiddleware:
 
     @staticmethod
     def _get_ip_key(scope, header_map: dict[str, str]) -> str:
+        from packages.core.net import parse_ip_literal
+
         client = scope.get("client")
         peer_ip = client[0] if client else ""
         trust_proxy = bool(getattr(get_settings(), "trust_proxy_headers", False))
         ip = ""
         if is_trusted_proxy_peer(peer_ip, trust_all=trust_proxy):
-            ip = (
-                header_map.get("cf-connecting-ip")
-                or header_map.get("x-forwarded-for", "").split(",")[0].strip()
-            )
+            cf = (header_map.get("cf-connecting-ip") or "").strip()
+            if cf:
+                cf_parsed = parse_ip_literal(cf)
+                if cf_parsed is not None:
+                    ip = str(cf_parsed)
+            if not ip:
+                raw_xff = header_map.get("x-forwarded-for", "")
+                fallback_ip = ""
+                for part in reversed(raw_xff.split(",")):
+                    parsed_ip = parse_ip_literal(part)
+                    if parsed_ip is None:
+                        continue
+                    candidate = str(parsed_ip)
+                    if not fallback_ip:
+                        fallback_ip = candidate
+                    if not is_trusted_proxy_peer(candidate):
+                        ip = candidate
+                        break
+                if not ip:
+                    ip = fallback_ip
         if not ip:
             ip = peer_ip or "unknown"
         return f"ip:{ip}"

@@ -52,6 +52,8 @@ def _effective_poll_interval(
     now: datetime,
     interval_seconds: int | None = None,
     settings=None,
+    *,
+    has_active_watcher: bool = True,
 ) -> int | None:
     """Compute effective check interval (seconds), or None to skip polling.
 
@@ -68,7 +70,7 @@ def _effective_poll_interval(
     default_iv = max(1, int(getattr(settings, "poller_default_interval_seconds", 60)))
     checked_before = target.last_checked_at is not None
 
-    if target.status == "paused" and checked_before and base >= default_iv:
+    if (target.status == "paused" or not has_active_watcher) and checked_before and base >= default_iv:
         paused_iv = int(getattr(settings, "poller_paused_interval_seconds", 300))
         if paused_iv <= 0:
             return None
@@ -100,8 +102,12 @@ def _is_due(
     now: datetime,
     interval_seconds: int | None = None,
     settings=None,
+    *,
+    has_active_watcher: bool = True,
 ) -> bool:
-    effective = _effective_poll_interval(target, now, interval_seconds, settings)
+    effective = _effective_poll_interval(
+        target, now, interval_seconds, settings, has_active_watcher=has_active_watcher
+    )
     if effective is None:
         return False
     return target.last_checked_at is None or (
@@ -216,6 +222,7 @@ async def _record_failure(target_id, message: str, threshold: int) -> None:
 async def _open_session(target_id, room_id: str | None, title: str | None = None) -> bool:
     """Atomically create a pending session; the partial unique index deduplicates pollers."""
     from packages.db.recording_windows import open_windows_for_session
+    from packages.db.storage_routing import pin_session_storage_routing
 
     clean_title = (title or "").strip()[:300] or None
     try:
@@ -229,6 +236,7 @@ async def _open_session(target_id, room_id: str | None, title: str | None = None
             session.add(rec_sess)
             await session.flush()
             await open_windows_for_session(session, rec_sess)
+            await pin_session_storage_routing(session, rec_sess)
     except IntegrityError as exc:
         async with session_scope() as session:
             existing = (
@@ -311,7 +319,13 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
                     select(
                         UserTarget.target_id,
                         func.min(UserTarget.check_interval_seconds),
-                    ).group_by(UserTarget.target_id)
+                    )
+                    .join(User, User.id == UserTarget.user_id)
+                    .where(
+                        or_(UserTarget.status == "active", UserTarget.status.is_(None)),
+                        entitled_user,
+                    )
+                    .group_by(UserTarget.target_id)
                 )
             ).all()
         )
@@ -477,7 +491,13 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
     due = [
         t for t in targets
         if not (skip_active and t.id in recording_ids)
-        and _is_due(t, now, user_intervals.get(t.id, t.check_interval_seconds), settings)
+        and _is_due(
+            t,
+            now,
+            user_intervals.get(t.id, t.check_interval_seconds),
+            settings,
+            has_active_watcher=t.id in active_watched_target_ids,
+        )
     ]
     due.sort(
         key=lambda t: (

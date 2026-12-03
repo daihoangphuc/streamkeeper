@@ -61,7 +61,7 @@ from packages.core.plans import (
 )
 from packages.core.settings import Settings, get_settings
 from packages.core.timeutil import as_utc, utc_now
-from packages.db.models import AuditLog, PaymentOrder, User
+from packages.db.models import AuditLog, PaymentOrder, ProcessedWebhookEvent, User
 from packages.db.session import get_session
 
 router = APIRouter(prefix="/api/v1/billing", tags=["billing"])
@@ -550,7 +550,7 @@ async def _fulfill_order(
         update_values["provider_tx_id"] = clean_tx_id
     if polar_subscription_id and polar_subscription_id.strip():
         update_values["polar_subscription_id"] = polar_subscription_id.strip()[:128]
-    if net_amount_cents is not None and net_amount_cents > 0 and (order.currency or "").upper() == "USD":
+    if net_amount_cents is not None and net_amount_cents >= 0 and (order.currency or "").upper() == "USD":
         update_values["amount_vnd"] = int(net_amount_cents)
     if note:
         update_values["note"] = note.strip()[:255]
@@ -668,6 +668,98 @@ async def _resolve_user_from_webhook(
             )
         ).scalar_one_or_none()
     return None
+
+
+async def _resolve_user_with_trust(
+    db: AsyncSession,
+    verification: WebhookVerificationResult,
+    *,
+    known_order: PaymentOrder | None = None,
+) -> tuple[User | None, bool]:
+    """Return `(user, is_trusted_link)` so email-only webhooks cannot hijack another user's plan."""
+    if verification.user_id:
+        try:
+            uid = uuid.UUID(verification.user_id)
+            by_id = (await db.execute(select(User).where(User.id == uid))).scalar_one_or_none()
+            if by_id is not None:
+                return by_id, True
+        except ValueError:
+            pass
+
+    if known_order is not None:
+        owner = await db.get(User, known_order.user_id)
+        if owner is not None:
+            return owner, True
+
+    if verification.subscription_id:
+        sub_order = (
+            await db.execute(
+                select(PaymentOrder)
+                .where(PaymentOrder.polar_subscription_id == verification.subscription_id)
+                .order_by(desc(PaymentOrder.created_at))
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if sub_order is not None:
+            owner = await db.get(User, sub_order.user_id)
+            if owner is not None:
+                return owner, True
+
+    if verification.order_code:
+        code_order = (
+            await db.execute(
+                select(PaymentOrder).where(PaymentOrder.order_code == verification.order_code)
+            )
+        ).scalar_one_or_none()
+        if code_order is not None:
+            owner = await db.get(User, code_order.user_id)
+            if owner is not None:
+                return owner, True
+
+    if verification.customer_email:
+        by_email = (
+            await db.execute(
+                select(User).where(func.lower(User.email) == verification.customer_email.lower())
+            )
+        ).scalar_one_or_none()
+        return by_email, False
+    return None, False
+
+
+async def _user_has_other_active_subscription(
+    db: AsyncSession,
+    user: User,
+    *,
+    revoked_sub_id: str | None = None,
+    revoked_tx_id: str | None = None,
+    revoked_order_paid_at: datetime | None = None,
+) -> bool:
+    """True when the user holds another active non-refunded paid order outside the revoked event."""
+    orders = (
+        await db.execute(
+            select(PaymentOrder)
+            .where(
+                PaymentOrder.user_id == user.id,
+                PaymentOrder.status == "paid",
+            )
+            .order_by(desc(PaymentOrder.paid_at))
+            .limit(20)
+        )
+    ).scalars().all()
+    now = utc_now()
+    for po in orders:
+        if revoked_tx_id and po.provider_tx_id == revoked_tx_id:
+            continue
+        if revoked_sub_id and po.polar_subscription_id and po.polar_subscription_id != revoked_sub_id:
+            paid_base = as_utc(po.paid_at or po.created_at) or now
+            if paid_base + timedelta(days=int(po.duration_days or 0)) > now:
+                return True
+        if not po.polar_subscription_id and (po.provider or "").lower() != "polar":
+            paid_base = as_utc(po.paid_at or po.created_at) or now
+            if paid_base + timedelta(days=int(po.duration_days or 0)) > now:
+                if revoked_order_paid_at is None or paid_base >= as_utc(revoked_order_paid_at):
+                    return True
+    return False
 
 
 @router.get("/plans", response_model=BillingPlansOut)
@@ -1255,23 +1347,27 @@ async def _execute_admin_revoke_and_refund(
                     detail="Order is missing Polar transaction ID and cannot be refunded via gateway.",
                 )
             refundable_cents = int(order.amount_vnd or 0)
-            if refundable_cents <= 0:
+            if refundable_cents < 0:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Order has no positive refundable amount.",
+                    detail="Order has negative refundable amount.",
                 )
-            try:
-                refund_id = await adapter.refund_order(
-                    order.provider_tx_id,
-                    settings,
-                    reason=body.reason,
-                    amount_cents=refundable_cents,
-                    comment=body.comment,
-                    revoke_benefits=True,
-                )
+            if refundable_cents == 0:
+                # 100%-discount coupon orders have $0 paid; mark refunded locally without calling Polar refund API.
                 refunded = True
-            except PaymentGatewayError as exc:
-                raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+            else:
+                try:
+                    refund_id = await adapter.refund_order(
+                        order.provider_tx_id,
+                        settings,
+                        reason=body.reason,
+                        amount_cents=refundable_cents,
+                        comment=body.comment,
+                        revoke_benefits=True,
+                    )
+                    refunded = True
+                except PaymentGatewayError as exc:
+                    raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
         if isinstance(adapter, PolarProvider) and polar_token and body.cancel_subscription:
             sub_ids: list[str] = []
@@ -1478,11 +1574,31 @@ async def _handle_polar_webhook(
                     select(PaymentOrder).where(PaymentOrder.provider_tx_id == tx_id)
                 )
             ).scalar_one_or_none()
-            if existing_tx_order is not None and existing_tx_order.status == "paid":
+            if existing_tx_order is not None and existing_tx_order.status in ("paid", "refunded"):
                 return WebhookResultOut(
                     ok=True,
-                    status="already_paid",
+                    status="already_refunded"
+                    if existing_tx_order.status == "refunded"
+                    else "already_paid",
                     order_code=existing_tx_order.order_code,
+                )
+
+        if verification.subscription_id:
+            refunded_sub = (
+                await db.execute(
+                    select(PaymentOrder.id)
+                    .where(
+                        PaymentOrder.polar_subscription_id == verification.subscription_id,
+                        PaymentOrder.status == "refunded",
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if refunded_sub is not None and verification.order_code is None:
+                return WebhookResultOut(
+                    ok=True,
+                    status="refunded_ignored",
+                    order_code=verification.order_code,
                 )
 
         period_end = _parse_iso_datetime(verification.period_end)
@@ -1576,12 +1692,13 @@ async def _handle_polar_webhook(
                 note="Verified via Polar.sh webhook",
                 allow_expired=True,
                 period_end=period_end,
+                exact_period_end=(period_end is not None),
                 net_amount_cents=(
                     verification.paid_amount
                     if (
                         verification.discount_amount > 0
                         and verification.paid_amount is not None
-                        and verification.paid_amount > 0
+                        and verification.paid_amount >= 0
                     )
                     else None
                 ),
@@ -1691,12 +1808,30 @@ async def _handle_polar_webhook(
             note=f"Polar.sh {verification.billing_reason or 'order.paid'}",
             allow_expired=True,
             period_end=period_end,
-            exact_period_end=(verification.billing_reason == "subscription_update"),
+            exact_period_end=(period_end is not None),
         )
         return WebhookResultOut(ok=True, status=outcome, order_code=renewal_order.order_code)
 
     if event_type in ("subscription.updated", "subscription.active"):
-        target_user = await _resolve_user_from_webhook(db, verification)
+        if verification.subscription_id:
+            refunded_sub = (
+                await db.execute(
+                    select(PaymentOrder.id)
+                    .where(
+                        PaymentOrder.polar_subscription_id == verification.subscription_id,
+                        PaymentOrder.status == "refunded",
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if refunded_sub is not None:
+                return WebhookResultOut(
+                    ok=True,
+                    status="refunded_ignored",
+                    order_code=verification.order_code,
+                )
+
+        target_user, is_trusted_link = await _resolve_user_with_trust(db, verification)
         if target_user is None:
             log.warning(
                 "billing.polar_subscription_user_not_found",
@@ -1733,6 +1868,12 @@ async def _handle_polar_webhook(
 
         sub_status = (verification.subscription_status or "").lower()
         if sub_status == "revoked":
+            if not is_trusted_link or await _user_has_other_active_subscription(
+                db,
+                target_user,
+                revoked_sub_id=verification.subscription_id,
+            ):
+                return WebhookResultOut(ok=True, status="ignored", order_code=verification.order_code)
             target_user.plan_tier = PLAN_FREE
             target_user.plan_expires_at = utc_now()
             paused_count = await enforce_user_target_cap(db, target_user)
@@ -1762,7 +1903,15 @@ async def _handle_polar_webhook(
                     ok=True, status="ignored", order_code=verification.order_code
                 )
 
+            current_ent = resolve_user_entitlements(target_user, settings)
+            if not is_trusted_link and current_ent.is_paid_active:
+                return WebhookResultOut(ok=True, status="ignored", order_code=verification.order_code)
+
             period_end = _parse_iso_datetime(verification.period_end)
+            if await _user_has_other_active_subscription(
+                db, target_user, revoked_sub_id=verification.subscription_id
+            ):
+                return WebhookResultOut(ok=True, status="ignored", order_code=verification.order_code)
             target_user.plan_tier = plan_tier
             if period_end is not None:
                 target_user.plan_expires_at = period_end
@@ -1787,7 +1936,7 @@ async def _handle_polar_webhook(
         return WebhookResultOut(ok=True, status="ignored", order_code=verification.order_code)
 
     if event_type in ("subscription.revoked", "order.refunded"):
-        matched_user_id: uuid.UUID | None = None
+        refunded_order: PaymentOrder | None = None
         if event_type == "order.refunded" and verification.provider_tx_id:
             refunded_order = (
                 await db.execute(
@@ -1802,13 +1951,29 @@ async def _handle_polar_webhook(
                     refunded_order.refunded_at = refunded_order.refunded_at or utc_now()
                     if not (refunded_order.note or "").startswith("Admin "):
                         refunded_order.note = "Refunded via Polar.sh"
-                matched_user_id = refunded_order.user_id
 
-        target_user = await _resolve_user_from_webhook(db, verification)
-        if target_user is None and matched_user_id is not None:
-            target_user = await db.get(User, matched_user_id)
-
+        target_user, is_trusted_link = await _resolve_user_with_trust(
+            db, verification, known_order=refunded_order
+        )
         if target_user is not None and not is_admin_user(target_user):
+            keep_active = (
+                not is_trusted_link
+                or await _user_has_other_active_subscription(
+                    db,
+                    target_user,
+                    revoked_sub_id=verification.subscription_id
+                    or (refunded_order.polar_subscription_id if refunded_order else None),
+                    revoked_tx_id=verification.provider_tx_id,
+                    revoked_order_paid_at=(refunded_order.paid_at if refunded_order else None),
+                )
+            )
+            if keep_active:
+                await db.commit()
+                return WebhookResultOut(
+                    ok=True,
+                    status="ignored" if not is_trusted_link else "revoked",
+                    order_code=verification.order_code,
+                )
             target_user.plan_tier = PLAN_FREE
             target_user.plan_expires_at = utc_now()
             paused_count = await enforce_user_target_cap(db, target_user)
@@ -1861,7 +2026,47 @@ async def billing_webhook(
         )
 
     if isinstance(adapter, PolarProvider):
-        return await _handle_polar_webhook(db, verification, settings)
+        if verification.webhook_id:
+            try:
+                async with db.begin_nested():
+                    db.add(
+                        ProcessedWebhookEvent(
+                            provider="polar",
+                            webhook_id=verification.webhook_id,
+                            event_type=(verification.event_type or "unknown")[:64],
+                        )
+                    )
+                    await db.flush()
+            except IntegrityError:
+                if (verification.event_type or "").lower() == "order.paid" and verification.provider_tx_id:
+                    existing_tx = (
+                        await db.execute(
+                            select(PaymentOrder).where(
+                                PaymentOrder.provider_tx_id == verification.provider_tx_id
+                            )
+                        )
+                    ).scalar_one_or_none()
+                    if existing_tx is not None and existing_tx.status == "refunded":
+                        return WebhookResultOut(
+                            ok=True,
+                            status="already_refunded",
+                            order_code=existing_tx.order_code,
+                        )
+                    if existing_tx is not None and existing_tx.status == "paid":
+                        return WebhookResultOut(
+                            ok=True,
+                            status="already_paid",
+                            order_code=existing_tx.order_code,
+                        )
+                return WebhookResultOut(
+                    ok=True,
+                    status="duplicate_webhook",
+                    order_code=verification.order_code,
+                )
+        res = await _handle_polar_webhook(db, verification, settings)
+        if db.new or db.dirty or db.deleted:
+            await db.commit()
+        return res
 
     order_code = verification.order_code
     if not order_code:
@@ -1876,7 +2081,7 @@ async def billing_webhook(
     if order.status == "paid":
         return WebhookResultOut(ok=True, status="already_paid", order_code=order_code)
 
-    if (order.currency or "").upper() != "VND" or (order.provider or "").lower() == "polar":
+    if (order.currency or "").upper() != "VND" or (order.provider or "").lower() in ("polar", "manual"):
         log.warning(
             "billing.webhook_currency_mismatch",
             order_code=order_code,

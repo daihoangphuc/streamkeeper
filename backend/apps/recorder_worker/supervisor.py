@@ -175,7 +175,7 @@ def tail_file(path: str, limit: int = 800) -> str | None:
 # dir, alongside a single index.m3u8 that every ffmpeg respawn appends to.
 
 PLAYLIST_NAME = "index.m3u8"
-_SEGMENT_RE = re.compile(r"^seg_(\d{5})\.ts$")
+_SEGMENT_RE = re.compile(r"^seg_(\d+)(?:_(?:part\d+|p\d+))?\.ts$", re.IGNORECASE)
 
 
 def playlist_path(out_dir: str) -> str:
@@ -312,7 +312,12 @@ async def salvage_tmp_segments(out_dir: str) -> int:
 
 
 def _append_playlist_segment(path: str, name: str, duration: float) -> None:
+    needs_header = not os.path.exists(path) or os.path.getsize(path) == 0
     with open(path, "a", encoding="utf-8") as fh:
+        if needs_header:
+            fh.write(
+                "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n#EXT-X-MEDIA-SEQUENCE:0\n"
+            )
         fh.write(f"#EXTINF:{duration:.3f},\n{name}\n")
 
 

@@ -15,13 +15,20 @@ except ImportError:  # pragma: no cover - fallback when optional orjson is absen
 
 from sqlalchemy import literal, select
 
-from apps.api.auth import is_admin_user
+from apps.api.auth import is_admin_user, is_configured_super_admin, is_owner_privileged
 from apps.api.export_jobs import export_jobs
 from apps.api.schemas import sanitize_public_error_text
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
 from packages.core.timeutil import as_utc, utc_now
-from packages.db.models import RecordingFile, RecordingSession, Target, User, UserTarget
+from packages.db.models import (
+    RecordingFile,
+    RecordingSession,
+    Target,
+    User,
+    UserRecording,
+    UserTarget,
+)
 from packages.db.session import session_scope
 
 log = get_logger("api.events")
@@ -48,10 +55,15 @@ class SharedPollSnapshot:
     """Single-transaction global snapshot shared across all connected SSE users."""
 
     admin_user_ids: set[UUID]
+    privileged_user_ids: set[UUID]
+    found_user_ids: set[UUID]
+    suspended_user_ids: set[UUID]
     user_targets: dict[UUID, set[UUID]]
+    user_active_targets: dict[UUID, set[UUID]]
     all_sessions: list[tuple[Any, ...]]
     live_targets: set[UUID]
-    deleting_files: list[tuple[UUID, int, int, str, str | None, UUID]]
+    deleting_files: list[tuple[UUID, int, int, str, str | None, UUID, UUID | None]]
+    deleting_watchers: dict[UUID, set[UUID]]
 
 
 async def fetch_shared_poll_snapshot(active_users: set[UUID]) -> SharedPollSnapshot:
@@ -74,20 +86,32 @@ async def fetch_shared_poll_snapshot(active_users: set[UUID]) -> SharedPollSnaps
         users = (
             await session.execute(select(User).where(User.id.in_(user_ids)))
         ).scalars().all()
-        admin_user_ids = {u.id for u in users if is_admin_user(u)}
+        found_user_ids = {u.id for u in users}
+        suspended_user_ids = {
+            u.id
+            for u in users
+            if bool(getattr(u, "is_suspended", False)) and not is_configured_super_admin(u)
+        }
+        admin_user_ids = {u.id for u in users if is_admin_user(u) and u.id not in suspended_user_ids}
+        privileged_user_ids = {
+            u.id for u in users if is_owner_privileged(u) and u.id not in suspended_user_ids
+        }
 
-        non_admin_ids = [uid for uid in user_ids if uid not in admin_user_ids]
-        user_targets: dict[UUID, set[UUID]] = {uid: set() for uid in non_admin_ids}
-        if non_admin_ids:
+        eligible_ids = [uid for uid in user_ids if uid in found_user_ids and uid not in suspended_user_ids]
+        user_targets: dict[UUID, set[UUID]] = {uid: set() for uid in eligible_ids}
+        user_active_targets: dict[UUID, set[UUID]] = {uid: set() for uid in eligible_ids}
+        if eligible_ids:
             ut_rows = (
                 await session.execute(
-                    select(UserTarget.user_id, UserTarget.target_id).where(
-                        UserTarget.user_id.in_(non_admin_ids)
+                    select(UserTarget.user_id, UserTarget.target_id, UserTarget.status).where(
+                        UserTarget.user_id.in_(eligible_ids)
                     )
                 )
             ).all()
-            for uid, tid in ut_rows:
+            for uid, tid, st in ut_rows:
                 user_targets.setdefault(uid, set()).add(tid)
+                if st == "active":
+                    user_active_targets.setdefault(uid, set()).add(tid)
 
         recent_rows = (
             await session.execute(
@@ -110,57 +134,87 @@ async def fetch_shared_poll_snapshot(active_users: set[UUID]) -> SharedPollSnaps
                 merged_sessions.append(tuple(row))
 
         live_targets = set(
-            (await session.execute(select(Target.id).where(Target.is_live.is_(True))))
+            (
+                await session.execute(
+                    select(Target.id).where(Target.is_live.is_(True), Target.status != "archived")
+                )
+            )
             .scalars()
             .all()
         )
-        deleting_files = [
-            tuple(r)
-            for r in (
-                await session.execute(
-                    select(
-                        RecordingFile.id,
-                        RecordingFile.delete_progress_done,
-                        RecordingFile.delete_progress_total,
-                        RecordingFile.state,
-                        RecordingFile.delete_error,
-                        RecordingSession.target_id,
-                    )
-                    .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
-                    .where(RecordingFile.state == "deleting")
+        raw_deleting = (
+            await session.execute(
+                select(
+                    RecordingFile.id,
+                    RecordingFile.delete_progress_done,
+                    RecordingFile.delete_progress_total,
+                    RecordingFile.state,
+                    RecordingFile.delete_error,
+                    RecordingSession.target_id,
+                    RecordingFile.owner_user_id,
+                    UserRecording.user_id,
                 )
-            ).all()
-        ]
+                .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+                .outerjoin(UserRecording, UserRecording.recording_file_id == RecordingFile.id)
+                .where(RecordingFile.state == "deleting")
+            )
+        ).all()
+        seen_deleting: dict[UUID, tuple[UUID, int, int, str, str | None, UUID, UUID | None]] = {}
+        deleting_watchers: dict[UUID, set[UUID]] = {}
+        for rec_id, done, total, st, err, tid, owner_uid, watcher_uid in raw_deleting:
+            if rec_id not in seen_deleting:
+                seen_deleting[rec_id] = (rec_id, done, total, st, err, tid, owner_uid)
+            if watcher_uid is not None:
+                deleting_watchers.setdefault(rec_id, set()).add(watcher_uid)
+        deleting_files = list(seen_deleting.values())
 
     return SharedPollSnapshot(
         admin_user_ids=admin_user_ids,
+        privileged_user_ids=privileged_user_ids,
+        found_user_ids=found_user_ids,
+        suspended_user_ids=suspended_user_ids,
         user_targets=user_targets,
+        user_active_targets=user_active_targets,
         all_sessions=merged_sessions,
         live_targets=live_targets,
         deleting_files=deleting_files,
+        deleting_watchers=deleting_watchers,
     )
 
 
 def slice_snapshot_for_user(
     shared: SharedPollSnapshot,
     user_id: UUID,
+    *,
+    scope: str = "all",
 ) -> tuple[list[tuple[Any, ...]], set[UUID], list[tuple[Any, ...]]]:
     """Project a SharedPollSnapshot onto a single user's tenant scope in memory."""
-    if user_id in shared.admin_user_ids:
+    if user_id not in shared.found_user_ids or user_id in shared.suspended_user_ids:
+        return [], set(), []
+    if scope == "all" and user_id in shared.privileged_user_ids:
         deleting_rows = [row[:5] for row in shared.deleting_files]
         has_deleting = bool(deleting_rows)
         rows = [(*row, has_deleting) for row in shared.all_sessions[:RECENT_SESSION_LIMIT]]
         return rows, set(shared.live_targets), deleting_rows
 
     owned = shared.user_targets.get(user_id, set())
-    if not owned:
+    active_owned = shared.user_active_targets.get(user_id, owned)
+    deleting_rows = []
+    for row in shared.deleting_files:
+        rec_id, _done, _total, _st, _err, tid, owner_uid = row
+        watchers = shared.deleting_watchers.get(rec_id)
+        if owner_uid == user_id or (watchers and user_id in watchers):
+            deleting_rows.append(row[:5])
+        elif owner_uid is None and not watchers and tid in owned:
+            deleting_rows.append(row[:5])
+
+    if not owned and not deleting_rows:
         return [], set(), []
-    deleting_rows = [row[:5] for row in shared.deleting_files if row[5] in owned]
     has_deleting = bool(deleting_rows)
     rows = [
         (*row, has_deleting)
         for row in shared.all_sessions
-        if row[2] in owned
+        if row[2] in owned and (row[1] not in ("pending", "claimed", "recording") or row[2] in active_owned)
     ][:RECENT_SESSION_LIMIT]
     return rows, shared.live_targets & owned, deleting_rows
 
@@ -330,8 +384,9 @@ class UploadStartTimes(dict):
 class SSEBroadcaster:
     def __init__(self) -> None:
         self._subscribers: dict[asyncio.Queue, UUID] = {}
+        self._subscriber_scopes: dict[asyncio.Queue, str] = {}
         self._closed: dict[asyncio.Queue, asyncio.Event] = {}
-        self._user_state: dict[UUID, dict[str, Any]] = {}
+        self._user_state: dict[Any, dict[str, Any]] = {}
         self._upload_start_times: UploadStartTimes = UploadStartTimes()
         self._task: asyncio.Task | None = None
 
@@ -339,9 +394,10 @@ class SSEBroadcaster:
     def subscriber_count(self) -> int:
         return len(self._subscribers)
 
-    def subscribe(self, user_id: UUID) -> asyncio.Queue:
+    def subscribe(self, user_id: UUID, *, scope: str = "mine") -> asyncio.Queue:
         q: asyncio.Queue = asyncio.Queue(maxsize=32)
         self._subscribers[q] = user_id
+        self._subscriber_scopes[q] = "all" if scope == "all" else "mine"
         self._closed[q] = asyncio.Event()
         if self._task is None or self._task.done():
             self._task = asyncio.create_task(self._poll_loop())
@@ -349,6 +405,7 @@ class SSEBroadcaster:
 
     def unsubscribe(self, q: asyncio.Queue) -> None:
         self._subscribers.pop(q, None)
+        self._subscriber_scopes.pop(q, None)
         closed = self._closed.pop(q, None)
         if closed is not None:
             closed.set()
@@ -358,6 +415,7 @@ class SSEBroadcaster:
         task = self._task
         self._task = None
         self._subscribers.clear()
+        self._subscriber_scopes.clear()
         if task is not None and not task.done():
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
@@ -367,10 +425,19 @@ class SSEBroadcaster:
 
     def _disconnect_slow_subscriber(self, q: asyncio.Queue, user_id: UUID) -> None:
         self._subscribers.pop(q, None)
+        self._subscriber_scopes.pop(q, None)
         closed = self._closed.get(q)
         if closed is not None:
             closed.set()
         log.warning("sse.slow_subscriber", user_id=str(user_id))
+
+    def _disconnect_revoked_subscriber(self, q: asyncio.Queue, user_id: UUID) -> None:
+        self._subscribers.pop(q, None)
+        self._subscriber_scopes.pop(q, None)
+        closed = self._closed.get(q)
+        if closed is not None:
+            closed.set()
+        log.warning("sse.revoked_subscriber", user_id=str(user_id))
 
     def _enqueue(self, q: asyncio.Queue, event: str, event_type: str, user_id: UUID) -> None:
         """Enqueue event if channel has capacity; drop progress or disconnect slow subscriber."""
@@ -456,9 +523,13 @@ class SSEBroadcaster:
         user_id: UUID,
         active_sessions: set[UUID],
         shared: SharedPollSnapshot | None = None,
+        *,
+        scope: str = "all",
     ) -> tuple[bool, list[tuple[str, str]]]:
         if shared is not None:
-            rows, db_live_targets, deleting_rows = slice_snapshot_for_user(shared, user_id)
+            rows, db_live_targets, deleting_rows = slice_snapshot_for_user(
+                shared, user_id, scope=scope
+            )
             snap_errors: dict[str, str] = {}
         else:
             try:
@@ -477,8 +548,9 @@ class SSEBroadcaster:
             log.warning("sse.deleting_snapshot_failed", user_id=str(user_id), err=snap_errors["deleting"])
             deleting_rows = []
 
+        state_key = (user_id, scope)
         state = self._user_state.setdefault(
-            user_id,
+            state_key,
             {
                 "seeded": False,
                 "live_targets": set(),
@@ -694,20 +766,28 @@ class SSEBroadcaster:
                     except Exception as exc:  # noqa: BLE001
                         log.warning("sse.shared_snapshot_failed", err=str(exc))
 
+                active_scope_keys: set[tuple[UUID, str]] = set()
                 if shared is not None:
-                    # Build user -> subscriber queues map once per tick (O(S) instead of O(U * S)).
-                    queues_by_user: dict[UUID, list[asyncio.Queue]] = {}
+                    # Build (user_id, scope) -> subscriber queues map once per tick (O(S)).
+                    queues_by_user_scope: dict[tuple[UUID, str], list[asyncio.Queue]] = {}
                     for q, uid in list(self._subscribers.items()):
-                        queues_by_user.setdefault(uid, []).append(q)
+                        if uid not in shared.found_user_ids or uid in shared.suspended_user_ids:
+                            self._disconnect_revoked_subscriber(q, uid)
+                            continue
+                        sc = self._subscriber_scopes.get(q, "mine")
+                        if sc == "all" and uid not in shared.privileged_user_ids:
+                            sc = "mine"
+                        queues_by_user_scope.setdefault((uid, sc), []).append(q)
 
-                    for user_id in active_users:
+                    active_scope_keys = set(queues_by_user_scope.keys())
+                    for (user_id, sc), queues in queues_by_user_scope.items():
                         user_active, events_to_send = await self._process_user(
-                            user_id, active_sessions, shared=shared
+                            user_id, active_sessions, shared=shared, scope=sc
                         )
                         if user_active:
                             active_any = True
                         if events_to_send:
-                            for q in queues_by_user.get(user_id, ()):
+                            for q in queues:
                                 for etype, ev in events_to_send:
                                     self._enqueue(q, ev, etype, user_id)
 
@@ -727,9 +807,9 @@ class SSEBroadcaster:
                             if k in active_sessions
                         }
 
-                for stale_uid in list(self._user_state.keys()):
-                    if stale_uid not in active_users:
-                        self._user_state.pop(stale_uid, None)
+                for stale_key in list(self._user_state.keys()):
+                    if stale_key not in active_scope_keys:
+                        self._user_state.pop(stale_key, None)
 
                 idle = float(getattr(get_settings(), "sse_idle_interval_seconds", 10.0))
                 await asyncio.sleep(2.0 if active_any else idle)

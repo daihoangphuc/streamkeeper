@@ -51,6 +51,7 @@ from apps.api.schemas import (
     sanitize_public_error_text,
 )
 from packages.core.hls import (
+    filter_hls_manifest_by_range,
     local_ts_segment_sizes,
     manifest_needs_sanitization,
     sanitize_vod_manifest,
@@ -158,9 +159,20 @@ async def _write_botapi_export_playlist(storage, storage_key: str, out_dir: str)
 
 
 async def _run_export_job(
-    job_id: str, recording_id: UUID, storage_key: str, file_size_bytes: int | None
+    job_id: str,
+    recording_id: UUID,
+    storage_key: str,
+    file_size_bytes: int | None,
+    seg_range: tuple[int, int] | None = None,
 ) -> None:
-    await run_export_job(job_id, recording_id, storage_key, file_size_bytes, get_settings())
+    await run_export_job(
+        job_id,
+        recording_id,
+        storage_key,
+        file_size_bytes,
+        get_settings(),
+        seg_range=seg_range,
+    )
 
 
 def _owned_stmt(user: User, *, scope: str = "mine"):
@@ -209,7 +221,10 @@ def _owned_stmt(user: User, *, scope: str = "mine"):
                     RecordingFile.owner_user_id == user.id,
                     (
                         RecordingFile.owner_user_id.is_(None)
-                        & or_(~has_user_rec, has_owner_user_rec)
+                        & or_(
+                            ~has_user_rec,
+                            has_owner_user_rec,
+                        )
                     ),
                 ),
             )
@@ -229,7 +244,10 @@ def _owned_stmt(user: User, *, scope: str = "mine"):
                 or_(
                     UserRecording.user_id.isnot(None),
                     RecordingFile.owner_user_id == user.id,
-                    (RecordingFile.owner_user_id.is_(None) & ~has_user_rec),
+                    (
+                        RecordingFile.owner_user_id.is_(None)
+                        & ~has_user_rec
+                    ),
                 ),
             )
         )
@@ -257,7 +275,11 @@ def _owned_stmt(user: User, *, scope: str = "mine"):
             or_(
                 UserRecording.user_id.isnot(None),
                 RecordingFile.owner_user_id == user.id,
-                (RecordingFile.owner_user_id.is_(None) & ~has_user_rec & user_watches_target),
+                (
+                    RecordingFile.owner_user_id.is_(None)
+                    & ~has_user_rec
+                    & user_watches_target
+                ),
             ),
         )
     )
@@ -528,30 +550,42 @@ async def seek_hint(
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
+    ensure_not_suspended(user, request.state.lang)
     row = await _owned_recording(session, user, recording_id, request.state.lang)
     storage = get_storage()
     if row.format != "hls" or not getattr(storage, "cache_dir", None):
         return Response(status_code=204)
     if time_seconds is None and segment is None:
         raise HTTPException(status_code=422, detail="time_seconds or segment is required")
+    seg_start = getattr(row, "start_seg_idx", None)
+    seg_end = getattr(row, "end_seg_idx", None)
+    has_clip_range = seg_start is not None and seg_end is not None
     if time_seconds is not None:
         from apps.api.routers._telegram_media import segment_index_for_time
+
         resolved = await segment_index_for_time(
             storage, row.storage_key, storage.settings, time_seconds
         )
         if resolved is None:
             return Response(status_code=204)
+        if has_clip_range:
+            resolved = max(int(seg_start), min(int(seg_end), resolved))
         segment = resolved
+    elif has_clip_range and (segment < int(seg_start) or segment > int(seg_end)):
+        raise HTTPException(status_code=403, detail="segment out of recording range")
     from apps.api.routers._telegram_media import warm_seek_cache
 
     is_hover = hover is True
+    warm_window = 0 if is_hover else 3
+    if has_clip_range:
+        warm_window = min(warm_window, max(0, int(seg_end) - int(segment)))
     _spawn_background_task(
         warm_seek_cache(
             storage,
             row.storage_key,
             storage.settings,
             segment,
-            window=0 if is_hover else 3,
+            window=warm_window,
         )
     )
     return Response(status_code=202)
@@ -606,6 +640,7 @@ async def thumbnail_recording(
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
+    ensure_not_suspended(user, request.state.lang)
     row = await _owned_recording(session, user, recording_id, request.state.lang)
     if not row.thumbnail_key:
         raise HTTPException(
@@ -650,6 +685,8 @@ async def delete_recording(
 
     if remaining == 0:
         if row.state != "deleting":
+            if row.owner_user_id is None:
+                row.owner_user_id = user.id
             row.state = "deleting"
             row.delete_progress_done = 0
             row.delete_error = None
@@ -709,9 +746,18 @@ async def create_export_job(
                 "cached": False,
             }
 
+    seg_start = getattr(row, "start_seg_idx", None)
+    seg_end = getattr(row, "end_seg_idx", None)
+    seg_range = (int(seg_start), int(seg_end)) if seg_start is not None and seg_end is not None else None
     job = export_jobs.create(recording_id, user.id, row.duration_seconds)
     task = asyncio.create_task(
-        _run_export_job(job.job_id, recording_id, row.storage_key, row.file_size_bytes)
+        _run_export_job(
+            job.job_id,
+            recording_id,
+            row.storage_key,
+            row.file_size_bytes,
+            seg_range=seg_range,
+        )
     )
     _ACTIVE_EXPORT_TASKS.add(task)
     task.add_done_callback(_ACTIVE_EXPORT_TASKS.discard)
@@ -729,6 +775,8 @@ async def get_export_job(
     job_id: str,
     user: User = Depends(get_current_user),
 ):
+    ensure_not_suspended(user)
+    _ensure_export_allowed(user, "en")
     job = export_jobs.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="job not found")
@@ -785,11 +833,15 @@ async def storyboard_vtt(
     """WebVTT scrubbing preview (sprite sheet with single-thumbnail per-segment fallback)."""
     from apps.api.routers._telegram_media import _load_clean_manifest_body
 
+    ensure_not_suspended(user, request.state.lang)
     row = await _owned_recording(session, user, recording_id, request.state.lang)
     if row.format != "hls":
         raise HTTPException(status_code=400, detail="only HLS recordings have a storyboard")
     storage = get_storage()
     settings = get_settings()
+    seg_start = getattr(row, "start_seg_idx", None)
+    seg_end = getattr(row, "end_seg_idx", None)
+    has_clip_range = seg_start is not None and seg_end is not None
 
     async def _safe_thumb_url() -> str | None:
         if not row.thumbnail_key:
@@ -814,7 +866,12 @@ async def storyboard_vtt(
         ) from None
 
     duration = float(row.duration_seconds or 0)
-    if row.storyboard_key and duration > 0:
+    use_sprite_sheet = bool(
+        row.storyboard_key
+        and duration > 0
+        and (not has_clip_range or os.path.basename(row.storyboard_key) != "storyboard.jpg")
+    )
+    if use_sprite_sheet:
         layout = storyboard_layout(
             duration,
             max_tiles=int(settings.storyboard_max_tiles),
@@ -848,6 +905,8 @@ async def storyboard_vtt(
                 body = sanitize_vod_manifest(body, segment_sizes=seg_sizes or None)
         else:
             body = await _load_clean_manifest_body(storage, row.storage_key, storage.settings)
+        if has_clip_range:
+            body = filter_hls_manifest_by_range(body, (int(seg_start), int(seg_end)))
     except HTTPException as exc:
         if exc.status_code == 404:
             raise
@@ -909,6 +968,7 @@ async def export_download(
 
 @router.post("/cleanup-empty", response_model=dict)
 async def cleanup_empty_recordings(
+    scope: str = Query("mine", pattern="^(mine|all)$"),
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ) -> dict:
@@ -916,58 +976,94 @@ async def cleanup_empty_recordings(
     ensure_writer(user)
     from apps.worker.queue import finalize_queue
 
-    if is_admin_user(user):
-        stmt = (
-            select(RecordingFile.id, RecordingFile.session_id)
-            .where(
-                RecordingFile.state != "deleted",
-                or_(
-                    RecordingFile.file_size_bytes <= 0,
-                    RecordingFile.file_size_bytes.is_(None),
-                    RecordingFile.duration_seconds <= 5,
-                ),
-            )
-        )
-    else:
-        stmt = (
-            select(RecordingFile.id, RecordingFile.session_id)
-            .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
-            .join(Target, Target.id == RecordingSession.target_id)
-            .join(UserTarget, UserTarget.target_id == Target.id)
-            .where(
-                UserTarget.user_id == user.id,
-                RecordingFile.state != "deleted",
-                or_(
-                    RecordingFile.file_size_bytes <= 0,
-                    RecordingFile.file_size_bytes.is_(None),
-                    RecordingFile.duration_seconds <= 5,
-                ),
-            )
-        )
-    rows = (await session.execute(stmt)).all()
-    file_ids = [r[0] for r in rows]
-    sess_ids = list({r[1] for r in rows if r[1]})
+    scope_val = scope if isinstance(scope, str) else "mine"
+    is_super_all = scope_val == "all" and is_configured_super_admin(user)
+    stmt = _owned_stmt(user, scope="all" if is_super_all else "mine").where(
+        RecordingFile.state == "active",
+        or_(
+            RecordingFile.file_size_bytes <= 0,
+            RecordingFile.file_size_bytes.is_(None),
+            RecordingFile.duration_seconds <= 5,
+        ),
+    )
+    rows = (await session.execute(stmt)).scalars().all()
+    file_ids = [r.id for r in rows]
+    file_by_id = {r.id: r for r in rows}
+    sess_ids = list({r.session_id for r in rows if r.session_id})
 
     queued_delete_ids: list[str] = []
+    deleted_session_files: list[UUID] = []
     if file_ids:
-        await session.execute(delete(UserRecording).where(UserRecording.recording_file_id.in_(file_ids)))
-        await session.execute(
-            update(RecordingFile)
-            .where(RecordingFile.id.in_(file_ids))
-            .values(state="deleting", delete_progress_done=0, delete_error=None)
+        if is_super_all:
+            await session.execute(
+                delete(UserRecording).where(UserRecording.recording_file_id.in_(file_ids))
+            )
+            orphaned_ids = list(file_ids)
+        else:
+            await session.execute(
+                delete(UserRecording).where(
+                    UserRecording.user_id == user.id,
+                    UserRecording.recording_file_id.in_(file_ids),
+                )
+            )
+            await session.flush()
+            remaining_rows = (
+                await session.execute(
+                    select(UserRecording.recording_file_id)
+                    .where(UserRecording.recording_file_id.in_(file_ids))
+                    .distinct()
+                )
+            ).scalars().all()
+            still_referenced = set(remaining_rows)
+            orphaned_ids = [fid for fid in file_ids if fid not in still_referenced]
+
+        if orphaned_ids:
+            for fid in orphaned_ids:
+                rf = file_by_id.get(fid)
+                if rf is not None and rf.owner_user_id is None:
+                    rf.owner_user_id = user.id
+                    session.add(rf)
+            await session.execute(
+                update(RecordingFile)
+                .where(RecordingFile.id.in_(orphaned_ids))
+                .values(state="deleting", delete_progress_done=0, delete_error=None)
+            )
+            queued_delete_ids = [str(fid) for fid in orphaned_ids]
+            deleted_session_files = orphaned_ids
+
+    updated_sessions_count = 0
+    if sess_ids and deleted_session_files:
+        active_file_exists = (
+            select(literal(1))
+            .select_from(RecordingFile)
+            .where(
+                RecordingFile.session_id == RecordingSession.id,
+                RecordingFile.state.notin_(("deleted", "deleting")),
+            )
+            .correlate(RecordingSession)
+            .exists()
         )
-        queued_delete_ids = [str(fid) for fid in file_ids]
-    if sess_ids:
-        await session.execute(
+        sess_res = await session.execute(
             update(RecordingSession)
             .where(
                 RecordingSession.id.in_(sess_ids),
                 RecordingSession.status.in_(("finished", "completed")),
+                ~active_file_exists,
             )
             .values(status="failed", error_message="Cleaned up: 0 bytes captured")
         )
+        updated_sessions_count = int(sess_res.rowcount or 0)
     await session.commit()
     for rec_id in queued_delete_ids:
         await finalize_queue.put_unique("delete_recording", rec_id)
-    log.info("recordings.empty_cleaned", deleted_files=len(file_ids), updated_sessions=len(sess_ids))
-    return {"status": "ok", "deleted_files": len(file_ids), "updated_sessions": len(sess_ids)}
+    log.info(
+        "recordings.empty_cleaned",
+        deleted_files=len(file_ids),
+        queued_deletes=len(queued_delete_ids),
+        updated_sessions=updated_sessions_count,
+    )
+    return {
+        "status": "ok",
+        "deleted_files": len(file_ids),
+        "updated_sessions": updated_sessions_count,
+    }

@@ -95,6 +95,26 @@ class LocalStorage(SignedUrlMixin):
 
 
 
+    async def delete_exact_keys(self, keys: list[str]) -> None:
+        """Delete ONLY the exact listed files (never rmtree on `.m3u8`), pruning empty parent dirs."""
+        dirs_to_prune: set[str] = set()
+        for key in dict.fromkeys(k for k in keys if k):
+            try:
+                path = self._abs(key)
+            except ValueError:
+                continue
+            if await asyncio.to_thread(os.path.isfile, path):
+                await asyncio.to_thread(os.remove, path)
+            parent = os.path.dirname(path)
+            if parent and parent != self.root and parent.startswith(self.root + os.sep):
+                dirs_to_prune.add(parent)
+        for directory in dirs_to_prune:
+            if await asyncio.to_thread(os.path.isdir, directory):
+                try:
+                    await asyncio.to_thread(os.rmdir, directory)
+                except OSError:
+                    pass
+
     async def delete(self, *keys: str) -> None:
         # Collect parent directories of individually-removed files so we can
         # attempt to rmdir them after all deletions. rmdir is a no-op if the

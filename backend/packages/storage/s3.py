@@ -83,6 +83,19 @@ class ObjectStorage:
                     Bucket=self.bucket, Delete={"Objects": objects[start : start + 1000]}
                 )
 
+    async def delete_exact_keys(self, keys: list[str]) -> None:
+        """Delete ONLY the exact specified object keys (never prefix sweep on `.m3u8`)."""
+        clean_keys = list(dict.fromkeys(k for k in keys if k))
+        if not clean_keys:
+            return
+        for start in range(0, len(clean_keys), 1000):
+            batch = [{"Key": k} for k in clean_keys[start : start + 1000]]
+            await asyncio.to_thread(
+                self._client.delete_objects,
+                Bucket=self.bucket,
+                Delete={"Objects": batch},
+            )
+
     async def delete(self, *keys: str) -> None:
         for key in keys:
             if not key:

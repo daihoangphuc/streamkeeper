@@ -21,6 +21,7 @@ from sqlalchemy import func, or_, select, update
 from apps.api.routers.media import MIME, _rewrite_manifest
 from packages.core.hls import (
     ensure_vod_manifest,
+    filter_hls_manifest_by_range,
     manifest_has_track_map,
     manifest_needs_sanitization,
     parse_extinf_segments,
@@ -55,7 +56,23 @@ _PLAYBACK_WARM_TASKS: dict[str, asyncio.Task] = {}
 _SEEK_WARM_TASKS: dict[str, asyncio.Task] = {}
 _DB_PERSIST_TASKS: set[asyncio.Task] = set()
 _DB_PERSIST_TASKS_MAX = 32
-_PREFETCH_RE = re.compile(r"^seg_(\d{5})(?:_p(\d{2}))?\.ts$")
+_PREFETCH_RE = re.compile(r"^seg_(\d{5,8})(?:_(?:part|p)(\d+))?\.ts$", re.IGNORECASE)
+
+
+def _parse_range_bounds(seg_range: str | tuple[int, int] | None) -> tuple[int, int] | None:
+    if seg_range is None:
+        return None
+    if isinstance(seg_range, tuple):
+        s_i, e_i = int(seg_range[0]), int(seg_range[1])
+        return (s_i, e_i) if s_i >= 0 and e_i >= s_i else None
+    raw = str(seg_range).strip()
+    if "-" not in raw:
+        return None
+    left, right = raw.split("-", 1)
+    if not (left.isdigit() and right.isdigit()):
+        return None
+    s_i, e_i = int(left), int(right)
+    return (s_i, e_i) if s_i >= 0 and e_i >= s_i else None
 
 
 def _get_bg_media_semaphore() -> asyncio.Semaphore:
@@ -836,11 +853,19 @@ async def _write_source_to_partial(
     return "telegram_http"
 
 
-async def _prefetch_next(key: str, n: int, store: TelegramStorage, settings: Settings):
+async def _prefetch_next(
+    key: str,
+    n: int,
+    store: TelegramStorage,
+    settings: Settings,
+    *,
+    seg_range: tuple[int, int] | str | None = None,
+):
     current_idx = _parse_segment_index(key)
     if current_idx is None:
         return
 
+    bounds = _parse_range_bounds(seg_range)
     prefix = store.prefix_of(key)
     async with session_scope() as session:
         stmt = (
@@ -854,7 +879,17 @@ async def _prefetch_next(key: str, n: int, store: TelegramStorage, settings: Set
             .limit(n)
         )
         res = await session.execute(stmt)
-        next_keys = res.scalars().all()
+        raw_next_keys = res.scalars().all()
+
+    if bounds is not None:
+        s_lo, s_hi = bounds
+        next_keys = [
+            k
+            for k in raw_next_keys
+            if (parsed := _parse_segment_index(k)) is not None and s_lo <= parsed[0] <= s_hi
+        ]
+    else:
+        next_keys = list(raw_next_keys)
 
     for k in next_keys:
         c_path = store.cache_path_for(k)
@@ -1274,6 +1309,8 @@ async def warm_export_cache(
     manifest_key: str,
     settings: Settings,
     on_progress=None,
+    *,
+    seg_range: tuple[int, int] | None = None,
 ) -> tuple[int, int]:
     """Tai truoc TOAN BO segment cua mot ban ghi ve cache, chay song song.
 
@@ -1284,17 +1321,27 @@ async def warm_export_cache(
     giay nao. Ham nay keo song song truoc, sau do ffmpeg chi con doc dia.
     """
     prefix = store.prefix_of(manifest_key)
+    bounds = _parse_range_bounds(seg_range)
     async with session_scope() as session:
-        objects = (
-            await session.execute(
-                select(TelegramObject)
-                .where(
-                    TelegramObject.storage_key.like(f"{prefix}/seg_%"),
-                    TelegramObject.state == "uploaded",
-                )
-                .order_by(TelegramObject.storage_key)
+        stmt = (
+            select(TelegramObject)
+            .where(
+                TelegramObject.storage_key.like(f"{prefix}/seg_%"),
+                TelegramObject.state == "uploaded",
             )
-        ).scalars().all()
+            .order_by(TelegramObject.storage_key)
+        )
+        all_objects = (await session.execute(stmt)).scalars().all()
+    if bounds is not None:
+        s_lo, s_hi = bounds
+        objects = [
+            obj
+            for obj in all_objects
+            if (parsed := _parse_segment_index(obj.storage_key)) is not None
+            and s_lo <= parsed[0] <= s_hi
+        ]
+    else:
+        objects = list(all_objects)
     if not objects:
         return 0, 0
 
@@ -1364,15 +1411,47 @@ async def _synthesize_manifest_body(
     #EXTINF thật chỉ tồn tại trong file manifest đã mất.
     """
     prefix = key.rsplit("/", 1)[0]
+    basename = key.rsplit("/", 1)[-1]
     async with session_scope() as session:
-        seg_keys = (
+        rf = (
             await session.execute(
-                select(TelegramObject.storage_key).where(
-                    TelegramObject.storage_key.like(f"{prefix}/seg_%"),
-                    TelegramObject.state == "uploaded",
+                select(RecordingFile).where(RecordingFile.storage_key == key).limit(1)
+            )
+        ).scalar_one_or_none()
+        if rf is None and not basename.lower().startswith("clip_"):
+            sid = _session_uuid_from_key(key)
+            if sid is not None:
+                rf = (
+                    await session.execute(
+                        select(RecordingFile)
+                        .where(RecordingFile.session_id == sid)
+                        .order_by(RecordingFile.start_seg_idx.is_not(None), RecordingFile.created_at.asc())
+                        .limit(1)
+                    )
+                ).scalar_one_or_none()
+        if basename.lower().startswith("clip_") and rf is None:
+            raise HTTPException(status_code=404, detail="Clip recording manifest not found")
+
+        seg_keys = list(
+            (
+                await session.execute(
+                    select(TelegramObject.storage_key).where(
+                        TelegramObject.storage_key.like(f"{prefix}/seg_%"),
+                        TelegramObject.state == "uploaded",
+                        TelegramObject.file_id.isnot(None),
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
+    if rf is not None and rf.start_seg_idx is not None and rf.end_seg_idx is not None:
+        seg_keys = [
+            k
+            for k in seg_keys
+            if (p_idx := _parse_segment_index(k)) is not None
+            and rf.start_seg_idx <= p_idx[0] <= rf.end_seg_idx
+        ]
     if not seg_keys:
         raise HTTPException(status_code=404, detail="Manifest not found in DB")
 
@@ -1389,15 +1468,6 @@ async def _synthesize_manifest_body(
     target_duration = 10
     duration_per_seg = 6.0
     try:
-        sid = _session_uuid_from_key(key)
-        rf = None
-        if sid is not None:
-            async with session_scope() as session:
-                rf = (
-                    await session.execute(
-                        select(RecordingFile).where(RecordingFile.session_id == sid)
-                    )
-                ).scalar_one_or_none()
         if rf and rf.duration_seconds and rf.duration_seconds > 0 and len(seg_keys) > 0:
             duration_per_seg = max(1.0, round(rf.duration_seconds / len(seg_keys), 3))
             target_duration = max(10, int(math.ceil(duration_per_seg)))
@@ -1771,28 +1841,50 @@ async def segment_index_for_time(
         prefix = store.prefix_of(manifest_key)
         sid = _session_uuid_from_key(manifest_key)
         async with session_scope() as session:
-            n_segs = (
+            rf_row = (
                 await session.execute(
-                    select(func.count())
-                    .select_from(TelegramObject)
-                    .where(
-                        TelegramObject.storage_key.like(f"{prefix}/seg_%"),
-                        TelegramObject.state == "uploaded",
+                    select(
+                        RecordingFile.duration_seconds,
+                        RecordingFile.start_seg_idx,
+                        RecordingFile.end_seg_idx,
                     )
+                    .where(RecordingFile.storage_key == manifest_key)
+                    .limit(1)
                 )
-            ).scalar() or 0
-            duration = (
-                (
+            ).first()
+            if rf_row is None and sid is not None:
+                rf_row = (
                     await session.execute(
-                        select(RecordingFile.duration_seconds).where(RecordingFile.session_id == sid)
+                        select(
+                            RecordingFile.duration_seconds,
+                            RecordingFile.start_seg_idx,
+                            RecordingFile.end_seg_idx,
+                        )
+                        .where(RecordingFile.session_id == sid)
+                        .limit(1)
                     )
-                ).scalar_one_or_none()
-                or 0
-                if sid is not None
-                else 0
-            )
+                ).first()
+            duration = (rf_row[0] or 0) if rf_row is not None else 0
+            seg_lo = rf_row[1] if rf_row is not None else None
+            seg_hi = rf_row[2] if rf_row is not None else None
+            if seg_lo is not None and seg_hi is not None and seg_hi >= seg_lo:
+                n_segs = (seg_hi - seg_lo) + 1
+                base_idx = seg_lo
+            else:
+                n_segs = (
+                    await session.execute(
+                        select(func.count())
+                        .select_from(TelegramObject)
+                        .where(
+                            TelegramObject.storage_key.like(f"{prefix}/seg_%"),
+                            TelegramObject.state == "uploaded",
+                        )
+                    )
+                ).scalar() or 0
+                base_idx = 0
         if n_segs > 0 and duration > 0:
-            return max(0, min(int(n_segs) - 1, int(time_seconds / duration * n_segs)))
+            offset = max(0, min(int(n_segs) - 1, int(time_seconds / duration * n_segs)))
+            return base_idx + offset
     except Exception:  # noqa: BLE001
         pass
     return None
@@ -1815,11 +1907,23 @@ def _build_media_headers(key: str, dl: int, source_label: str) -> dict[str, str]
     return headers
 
 
-def _spawn_prefetch_next(key: str, store: TelegramStorage, settings: Settings) -> None:
+def _spawn_prefetch_next(
+    key: str,
+    store: TelegramStorage,
+    settings: Settings,
+    *,
+    seg_range: str | tuple[int, int] | None = None,
+) -> None:
     prefix = store.prefix_of(key)
-    task = asyncio.create_task(
-        _prefetch_next(key, settings.telegram_prefetch_segments, store, settings)
-    )
+    bounds = _parse_range_bounds(seg_range)
+    if bounds is not None:
+        task = asyncio.create_task(
+            _prefetch_next(key, settings.telegram_prefetch_segments, store, settings, seg_range=bounds)
+        )
+    else:
+        task = asyncio.create_task(
+            _prefetch_next(key, settings.telegram_prefetch_segments, store, settings)
+        )
     _track_prefetch_task(prefix, task)
 
 
@@ -1828,6 +1932,7 @@ async def serve_media_telegram(
     request: Request | None = None,
     *,
     seg_range: str | None = None,
+    manifest_name: str | None = None,
 ) -> Response:
     settings = store.settings
     ext = os.path.splitext(key)[1].lower()
@@ -1842,7 +1947,11 @@ async def serve_media_telegram(
             # live nữa -> bỏ hẳn DB check. Chỉ tra DB khi ENDLIST còn thiếu.
             if "#EXT-X-ENDLIST" not in body and not await _session_still_recording(key):
                 body = _ensure_vod(body)
-            rewritten = _rewrite_manifest(body, exp, sig, seg_range=seg_range)
+            if seg_range:
+                body = filter_hls_manifest_by_range(body, seg_range)
+            rewritten = _rewrite_manifest(
+                body, exp, sig, seg_range=seg_range, manifest_name=manifest_name
+            )
             return Response(
                 content=rewritten,
                 media_type=media_type,
@@ -1868,7 +1977,7 @@ async def serve_media_telegram(
             pass
 
         if ext == ".ts":
-            _spawn_prefetch_next(key, store, settings)
+            _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
 
         headers = _build_media_headers(key, dl, "local-cache")
         return _GuardedFileResponse(cache_path, headers=headers, media_type=media_type)
@@ -1896,7 +2005,7 @@ async def serve_media_telegram(
             ):
                 if obj.size_bytes <= 0 or (await asyncio.to_thread(os.path.getsize, cached_local)) == obj.size_bytes:
                     if ext == ".ts":
-                        _spawn_prefetch_next(key, store, settings)
+                        _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
                     _schedule_cache_copy(key, cached_local, store)
                     headers = _build_media_headers(key, dl, "origin-volume")
                     return _GuardedFileResponse(cached_local, headers=headers, media_type=media_type)

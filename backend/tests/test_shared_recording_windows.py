@@ -238,16 +238,17 @@ async def test_shared_live_midstream_join_pause_resume_isolation_and_refsafe_del
         assert clip1.id not in [r.id for r in adm_mine]
         assert clip1.id in [r.id for r in adm_all]
 
-        # Playback URL for clip1 carries HMAC-bound &r=6-11
+        # Playback URL for clip1 carries HMAC-bound &r=6-11 and manifest &m=
         pb = await playback_recording(clip1.id, req, session=db, user=mem)
         parsed = urlsplit(pb["url"])
         qs = parse_qs(parsed.query)
         assert qs.get("r") == ["6-11"]
-        exp_q, sig_q, r_q = qs["exp"][0], qs["sig"][0], qs["r"][0]
-        assert storage.verify_prefix(f"{session_id}/seg_00006.ts", exp_q, sig_q, seg_range=r_q) is True
-        assert storage.verify_prefix(f"{session_id}/seg_00011.ts", exp_q, sig_q, seg_range=r_q) is True
-        assert storage.verify_prefix(f"{session_id}/seg_00005.ts", exp_q, sig_q, seg_range=r_q) is False
-        assert storage.verify_prefix(f"{session_id}/seg_00012.ts", exp_q, sig_q, seg_range=r_q) is False
+        exp_q, sig_q, r_q, m_q = qs["exp"][0], qs["sig"][0], qs["r"][0], qs["m"][0]
+        assert storage.verify_prefix(f"{session_id}/seg_00006.ts", exp_q, sig_q, seg_range=r_q, manifest_name=m_q) is True
+        assert storage.verify_prefix(f"{session_id}/seg_00011.ts", exp_q, sig_q, seg_range=r_q, manifest_name=m_q) is True
+        assert storage.verify_prefix(f"{session_id}/seg_00005.ts", exp_q, sig_q, seg_range=r_q, manifest_name=m_q) is False
+        assert storage.verify_prefix(f"{session_id}/seg_00012.ts", exp_q, sig_q, seg_range=r_q, manifest_name=m_q) is False
+        assert storage.verify_prefix(f"{session_id}/index.m3u8", exp_q, sig_q, seg_range=r_q, manifest_name=m_q) is False
 
     # 6. Segments 12..14 upload while Member is paused, then Member RESUMES -> seg 15..17 upload
     for i in range(12, 15):

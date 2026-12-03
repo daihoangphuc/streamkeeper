@@ -8,7 +8,25 @@ import time
 from urllib.parse import quote
 
 _SEG_RANGE_RE = re.compile(r"^(\d+)-(\d+)$")
-_SEG_FILE_RE = re.compile(r"^seg_(\d+)(?:_p\d+)?\.ts$")
+_SEG_FILE_RE = re.compile(r"^seg_(\d+)(?:_(?:p|part)\d+)?\.ts$", re.IGNORECASE)
+_SAFE_MANIFEST_RE = re.compile(r"^[A-Za-z0-9._-]+\.m3u8$", re.IGNORECASE)
+
+
+def _is_valid_media_key(key: str) -> bool:
+    if not key:
+        return False
+    clean = key.lstrip("/")
+    if not clean or clean.endswith("/") or "//" in clean:
+        return False
+    if "\\" in clean or "\x00" in clean or ":" in clean:
+        return False
+    parts = clean.split("/")
+    return not any(p in ("", ".", "..") for p in parts)
+
+
+def _is_safe_manifest_name(name: str | None) -> bool:
+    clean = (name or "").strip()
+    return bool(clean and ".." not in clean and _SAFE_MANIFEST_RE.fullmatch(clean))
 
 
 def _parse_seg_range(raw: str | None) -> tuple[int, int] | None:
@@ -24,7 +42,8 @@ def _parse_seg_range(raw: str | None) -> tuple[int, int] | None:
 
 
 def _ts_segment_index(key: str) -> int | None:
-    filename = (key or "").rsplit("/", 1)[-1]
+    clean = (key or "").rstrip("/")
+    filename = clean.rsplit("/", 1)[-1]
     m = _SEG_FILE_RE.match(filename)
     if not m:
         return None
@@ -65,17 +84,27 @@ class SignedUrlMixin:
         return f"/media/{quote(key)}?{query}"
 
     def verify(self, key: str, exp: str, sig: str, download: bool) -> bool:
+        if not _is_valid_media_key(key):
+            return False
         try:
             exp_i = int(exp)
         except (TypeError, ValueError):
             return False
         if exp_i < int(time.time()):
             return False
-        expected = self._sign(key, exp_i, download)
+        expected = self._sign(key.lstrip("/"), exp_i, download)
         return hmac.compare_digest(expected, sig or "")
 
-    def _sign_prefix(self, prefix: str, exp: int, seg_range: str | None = None) -> str:
-        if seg_range:
+    def _sign_prefix(
+        self,
+        prefix: str,
+        exp: int,
+        seg_range: str | None = None,
+        manifest_name: str | None = None,
+    ) -> str:
+        if seg_range and manifest_name:
+            msg = f"prefix:{prefix}:{exp}:{seg_range}:{manifest_name}".encode()
+        elif seg_range:
             msg = f"prefix:{prefix}:{exp}:{seg_range}".encode()
         else:
             msg = f"prefix:{prefix}:{exp}".encode()
@@ -94,31 +123,31 @@ class SignedUrlMixin:
         *,
         seg_range: tuple[int, int] | None = None,
     ) -> str:
-        """Signed URL for `key` that also authorizes every sibling under its
-        directory. Used for index.m3u8 so the player can fetch its segments.
-
-        Longer-lived than presign_download on purpose: a 3-hour recording must
-        remain playable to the end without the manifest expiring mid-watch.
-
-        Bucketed like presign_download: the manifest URL (and therefore every
-        segment URL derived from its signature) stays identical for an hour, so
-        seeking back to already-watched parts is a browser cache hit instead of
-        a fresh round trip through the API.
+        """Signed URL for `key` that also authorizes sibling `.ts` segments under its directory.
 
         When `seg_range=(start, end)` is provided (per-user virtual clip), the
-        HMAC binds the inclusive segment range so a user cannot fetch sibling
-        segments belonging to another user's time window.
+        HMAC binds the inclusive segment range AND exact manifest basename (`m=`)
+        so a user cannot read sibling manifests (`index.m3u8`, other `clip_*.m3u8`),
+        storyboards, thumbnails, or out-of-range `.ts` segments.
         """
-        prefix = self.prefix_of(key)
+        clean_key = key.lstrip("/")
+        prefix = self.prefix_of(clean_key)
         exp = _bucketed_exp(expires_in or self.HLS_PREFIX_EXPIRY_SECONDS)
         if seg_range is not None:
             start_i, end_i = int(seg_range[0]), int(seg_range[1])
             if start_i >= 0 and end_i >= start_i:
                 range_token = f"{start_i}-{end_i}"
+                manifest_name = clean_key.rsplit("/", 1)[-1]
+                if _is_safe_manifest_name(manifest_name):
+                    sig = self._sign_prefix(prefix, exp, range_token, manifest_name)
+                    return (
+                        f"/media/{quote(clean_key)}?exp={exp}&sig={sig}"
+                        f"&p=1&r={range_token}&m={quote(manifest_name)}"
+                    )
                 sig = self._sign_prefix(prefix, exp, range_token)
-                return f"/media/{quote(key)}?exp={exp}&sig={sig}&p=1&r={range_token}"
+                return f"/media/{quote(clean_key)}?exp={exp}&sig={sig}&p=1&r={range_token}"
         sig = self._sign_prefix(prefix, exp)
-        return f"/media/{quote(key)}?exp={exp}&sig={sig}&p=1"
+        return f"/media/{quote(clean_key)}?exp={exp}&sig={sig}&p=1"
 
     def verify_prefix(
         self,
@@ -127,7 +156,12 @@ class SignedUrlMixin:
         sig: str,
         *,
         seg_range: str | None = None,
+        manifest_name: str | None = None,
+        is_download: bool = False,
     ) -> bool:
+        if is_download or not _is_valid_media_key(key):
+            return False
+        clean_key = key.lstrip("/")
         try:
             exp_i = int(exp)
         except (TypeError, ValueError):
@@ -139,10 +173,23 @@ class SignedUrlMixin:
             if parsed is None:
                 return False
             start_i, end_i = parsed
-            seg_idx = _ts_segment_index(key)
-            if seg_idx is not None and not (start_i <= seg_idx <= end_i):
+            filename = clean_key.rsplit("/", 1)[-1]
+            seg_idx = _ts_segment_index(clean_key)
+            in_range_ts = seg_idx is not None and start_i <= seg_idx <= end_i
+            if manifest_name is not None and manifest_name.strip():
+                clean_m = manifest_name.strip()
+                if not _is_safe_manifest_name(clean_m):
+                    return False
+                if filename != clean_m and not in_range_ts:
+                    return False
+                expected = self._sign_prefix(
+                    self.prefix_of(clean_key), exp_i, f"{start_i}-{end_i}", clean_m
+                )
+                return hmac.compare_digest(expected, sig or "")
+            is_clip_manifest = filename.lower().startswith("clip_") and filename.lower().endswith(".m3u8")
+            if not is_clip_manifest and not in_range_ts:
                 return False
-            expected = self._sign_prefix(self.prefix_of(key), exp_i, f"{start_i}-{end_i}")
+            expected = self._sign_prefix(self.prefix_of(clean_key), exp_i, f"{start_i}-{end_i}")
             return hmac.compare_digest(expected, sig or "")
-        expected = self._sign_prefix(self.prefix_of(key), exp_i)
+        expected = self._sign_prefix(self.prefix_of(clean_key), exp_i)
         return hmac.compare_digest(expected, sig or "")

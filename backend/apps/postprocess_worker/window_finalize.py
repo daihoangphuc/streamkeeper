@@ -23,8 +23,10 @@ from packages.core.logging import get_logger
 from packages.core.settings import get_settings
 from packages.core.timeutil import utc_now
 from packages.db.models import (
+    Platform,
     RecordingFile,
     RecordingSession,
+    Target,
     TelegramObject,
     UserRecording,
     UserRecordingWindow,
@@ -32,6 +34,7 @@ from packages.db.models import (
 )
 from packages.db.recording_windows import parse_seg_index
 from packages.db.session import session_scope
+from packages.db.storage_routing import get_session_storage_credentials
 from packages.storage import get_storage
 
 log = get_logger("postprocess.window")
@@ -125,6 +128,9 @@ async def _maybe_build_clip_thumbnail(
     window_id: uuid.UUID,
     first_seg_key: str,
     fallback_thumb: str | None,
+    *,
+    chat_id: str | None = None,
+    bot_token: str | None = None,
 ) -> str | None:
     """Render a clip-specific thumbnail if first segment is already cached locally, else reuse session thumb."""
     if not hasattr(storage, "cache_path_for"):
@@ -145,7 +151,13 @@ async def _maybe_build_clip_thumbnail(
             return fallback_thumb
         ext = os.path.splitext(thumb_path)[1] or ".webp"
         clip_thumb_key = f"{prefix}/thumb_{window_id.hex[:12]}{ext}"
-        await storage.upload_file(thumb_path, clip_thumb_key, content_type=thumb_type or "image/webp")
+        await storage.upload_file(
+            thumb_path,
+            clip_thumb_key,
+            content_type=thumb_type or "image/webp",
+            chat_id=chat_id,
+            bot_token=bot_token,
+        )
         return clip_thumb_key
     except Exception as exc:  # noqa: BLE001
         log.debug("window_finalize.thumb_fallback", window_id=str(window_id), err=str(exc))
@@ -154,6 +166,80 @@ async def _maybe_build_clip_thumbnail(
         import shutil
 
         await asyncio.to_thread(shutil.rmtree, tmp_dir, True)
+
+
+async def _collect_non_telegram_segments(
+    session,
+    settings,
+    rec_sess: RecordingSession,
+    win: UserRecordingWindow,
+    master_manifest_body: str | None,
+) -> tuple[str, list[tuple[int, str, int, float | None]]]:
+    """Discover segments for non-Telegram backends (`local` / scratch) without TelegramObject."""
+    sid = str(rec_sess.id)
+    target_row = (
+        await session.execute(
+            select(Target.external_username, Platform.code)
+            .join(Platform, Platform.id == Target.platform_id)
+            .where(Target.id == rec_sess.target_id)
+        )
+    ).one_or_none()
+    if target_row is not None:
+        username, platform_code = target_row[0], target_row[1]
+        prefix = f"{platform_code}/{username}/{sid}"
+    else:
+        prefix = sid
+
+    default_dur = float(getattr(settings, "hls_segment_seconds", 10) or 10)
+    durations_map = _extract_durations_map(master_manifest_body)
+    found: dict[int, tuple[str, int, float | None]] = {}
+
+    if master_manifest_body:
+        for name, dur in parse_extinf_segments(master_manifest_body):
+            idx = parse_seg_index(name)
+            if idx is None or idx < win.start_seg_idx:
+                continue
+            if win.end_seg_idx is not None and idx > win.end_seg_idx:
+                continue
+            found[idx] = (name, 1, dur)
+
+    if not found:
+        candidate_dirs = []
+        media_root = getattr(settings, "local_media_root", None)
+        if media_root:
+            candidate_dirs.append(os.path.join(media_root, prefix))
+        scratch_root = getattr(settings, "recorder_local_scratch_dir", None)
+        if scratch_root:
+            candidate_dirs.append(os.path.join(scratch_root, sid))
+        for dpath in candidate_dirs:
+            if not await asyncio.to_thread(os.path.isdir, dpath):
+                continue
+
+            def _scan_dir(p: str) -> list[tuple[int, str, int]]:
+                items: list[tuple[int, str, int]] = []
+                for fname in sorted(os.listdir(p)):
+                    if not fname.lower().endswith(".ts"):
+                        continue
+                    idx_i = parse_seg_index(fname)
+                    if idx_i is None or idx_i < win.start_seg_idx:
+                        continue
+                    if win.end_seg_idx is not None and idx_i > win.end_seg_idx:
+                        continue
+                    try:
+                        sz = os.path.getsize(os.path.join(p, fname))
+                    except OSError:
+                        sz = 0
+                    if sz > 0:
+                        items.append((idx_i, fname, sz))
+                return items
+
+            for idx_i, fname, sz in await asyncio.to_thread(_scan_dir, dpath):
+                found[idx_i] = (fname, sz, durations_map.get(fname, default_dur))
+            if found:
+                break
+
+    entries = [(idx, fname, sz, dur) for idx, (fname, sz, dur) in sorted(found.items())]
+    return prefix, entries
 
 
 async def finalize_user_window(
@@ -169,6 +255,11 @@ async def finalize_user_window(
     settings = get_settings()
     now = utc_now()
     scope_fn = db_scope or session_scope
+    use_telegram_backend = getattr(settings, "storage_backend", "telegram") == "telegram"
+    clip_chat_id: str | None = None
+    clip_bot_token: str | None = None
+    seg_names: list[str] = []
+    durations_map = _extract_durations_map(master_manifest_body)
 
     async with scope_fn() as session:
         win = await session.get(UserRecordingWindow, win_uuid)
@@ -196,6 +287,7 @@ async def finalize_user_window(
             return None
 
         sid = str(rec_sess.id)
+        clip_chat_id, clip_bot_token = await get_session_storage_credentials(session, rec_sess.id)
         seg_rows = (
             await session.execute(
                 select(TelegramObject)
@@ -205,6 +297,7 @@ async def finalize_user_window(
                         TelegramObject.storage_key.like(f"%/{sid}/seg_%"),
                     ),
                     TelegramObject.state == "uploaded",
+                    TelegramObject.file_id.is_not(None),
                 )
                 .order_by(TelegramObject.storage_key.asc())
             )
@@ -243,7 +336,38 @@ async def finalize_user_window(
                     continue
             matched.append((idx, obj))
 
-        if not matched:
+        if matched:
+            first_key = matched[0][1].storage_key
+            prefix = first_key.rsplit("/", 1)[0] if "/" in first_key else sid
+            actual_start = matched[0][0]
+            actual_end = matched[-1][0]
+            total_bytes = sum(int(obj.size_bytes or 0) for _, obj in matched)
+            seg_names = [obj.storage_key.rsplit("/", 1)[-1] for _, obj in matched]
+            first_seg_key = first_key
+        elif not use_telegram_backend:
+            prefix, non_tg_entries = await _collect_non_telegram_segments(
+                session, settings, rec_sess, win, master_manifest_body
+            )
+            if not non_tg_entries:
+                if not sess_terminal and ended_at is not None and (now - ended_at).total_seconds() < 35.0:
+                    return None
+                win.status = "empty"
+                log.info(
+                    "window_finalize.empty",
+                    window_id=str(win.id),
+                    session_id=sid,
+                    user_id=str(win.user_id),
+                )
+                return None
+            actual_start = non_tg_entries[0][0]
+            actual_end = non_tg_entries[-1][0]
+            total_bytes = sum(item[2] for item in non_tg_entries)
+            seg_names = [item[1] for item in non_tg_entries]
+            for _, fname, _, dur in non_tg_entries:
+                if dur is not None and fname not in durations_map:
+                    durations_map[fname] = dur
+            first_seg_key = f"{prefix}/{seg_names[0]}"
+        else:
             if not sess_terminal and ended_at is not None and (now - ended_at).total_seconds() < 35.0:
                 return None
             win.status = "empty"
@@ -255,21 +379,15 @@ async def finalize_user_window(
             )
             return None
 
-        first_key = matched[0][1].storage_key
-        prefix = first_key.rsplit("/", 1)[0] if "/" in first_key else sid
         existing_thumb = master_thumb_key or await _find_existing_session_thumb(session, prefix)
 
         session_id_val = rec_sess.id
         target_id_val = win.target_id
         user_id_val = win.user_id
-        actual_start = matched[0][0]
-        actual_end = matched[-1][0]
-        total_bytes = sum(int(obj.size_bytes or 0) for _, obj in matched)
-        seg_names = [obj.storage_key.rsplit("/", 1)[-1] for _, obj in matched]
-        first_seg_key = first_key
 
     # Resolve segment durations outside DB lock.
-    durations_map = _extract_durations_map(master_manifest_body)
+    if not durations_map:
+        durations_map = _extract_durations_map(master_manifest_body)
     if not durations_map:
         durations_map = await asyncio.to_thread(_read_local_scratch_durations, session_id_val, settings)
     default_dur = float(getattr(settings, "hls_segment_seconds", 10) or 10)
@@ -287,12 +405,12 @@ async def finalize_user_window(
 
     tmp_manifest = await asyncio.to_thread(_write_temp_manifest)
     try:
-        # Shared session clips always upload to system storage (chat_id=None, bot_token=None)
-        # so segments and manifest stay in the same shared storage backend.
         await storage.upload_file(
             tmp_manifest,
             clip_manifest_key,
             content_type="application/x-mpegURL",
+            chat_id=clip_chat_id,
+            bot_token=clip_bot_token,
         )
     except Exception as exc:  # noqa: BLE001
         async with scope_fn() as session:
@@ -312,7 +430,14 @@ async def finalize_user_window(
                 pass
 
     clip_thumb = await _maybe_build_clip_thumbnail(
-        storage, settings, prefix, win_uuid, first_seg_key, existing_thumb
+        storage,
+        settings,
+        prefix,
+        win_uuid,
+        first_seg_key,
+        existing_thumb,
+        chat_id=clip_chat_id,
+        bot_token=clip_bot_token,
     )
 
     async with scope_fn() as session:
@@ -357,6 +482,7 @@ async def finalize_user_window(
                 "duration_seconds": total_duration,
                 "user_id": str(user_id_val),
             },
+            user_ids=[user_id_val],
         )
     except Exception:  # noqa: BLE001
         pass
@@ -489,15 +615,67 @@ async def finalize_session_recordings_for_windows(
             )
         ).scalar_one_or_none() is not None
 
-        for win in all_windows:
-            if win.status in ("completed", "empty", "failed") or win.recording_file_id is not None:
-                continue
+        eligible_windows = [
+            w
+            for w in all_windows
+            if w.status not in ("completed", "empty", "failed") and w.recording_file_id is None
+        ]
+        if master_format != "hls" and eligible_windows:
+            existing_master = (
+                await session.execute(
+                    select(RecordingFile).where(
+                        RecordingFile.session_id == session_id,
+                        RecordingFile.storage_key == master_storage_key,
+                    )
+                )
+            ).scalar_one_or_none()
+            if existing_master is None:
+                rec_file = RecordingFile(
+                    session_id=session_id,
+                    owner_user_id=eligible_windows[0].user_id if len(eligible_windows) == 1 else None,
+                    storage_key=master_storage_key,
+                    thumbnail_key=master_thumb_key,
+                    storyboard_key=master_storyboard_key,
+                    file_size_bytes=master_file_size,
+                    duration_seconds=master_duration,
+                    resolution=master_resolution,
+                    video_codec=master_video_codec,
+                    audio_codec=master_audio_codec,
+                    format=master_format,
+                    segment_count=0,
+                    start_seg_idx=None,
+                    end_seg_idx=None,
+                    state="active",
+                )
+                session.add(rec_file)
+                await session.flush()
+                created_files.append(rec_file)
+            else:
+                rec_file = existing_master
+            for w in eligible_windows:
+                existing_ur = (
+                    await session.execute(
+                        select(UserRecording.user_id).where(
+                            UserRecording.user_id == w.user_id,
+                            UserRecording.recording_file_id == rec_file.id,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if existing_ur is None:
+                    session.add(UserRecording(user_id=w.user_id, recording_file_id=rec_file.id))
+                w.recording_file_id = rec_file.id
+                w.ended_at = w.ended_at or now
+                w.status = "completed"
+                session.add(w)
+            return created_files
+
+        for win in eligible_windows:
             is_full_span = (
                 win.start_seg_idx == 0
                 and win.status in ("recording", "awaiting_session_end")
                 and (win.end_seg_idx is None)
             )
-            if is_full_span and (not master_used or master_format != "hls"):
+            if is_full_span and not master_used:
                 master_used = True
                 rec_file = RecordingFile(
                     session_id=session_id,
@@ -555,23 +733,41 @@ async def sweep_finalizing_windows_once() -> int:
     async with session_scope() as session:
         rows = (
             await session.execute(
-                select(UserRecordingWindow.id, UserRecordingWindow.ended_at, RecordingSession.status)
+                select(
+                    UserRecordingWindow.id,
+                    UserRecordingWindow.ended_at,
+                    UserRecordingWindow.status,
+                    RecordingSession.status,
+                )
                 .join(RecordingSession, RecordingSession.id == UserRecordingWindow.session_id)
                 .where(
-                    UserRecordingWindow.status == "finalizing",
                     UserRecordingWindow.recording_file_id.is_(None),
                     UserRecordingWindow.attempts < WINDOW_MAX_ATTEMPTS,
+                    or_(
+                        UserRecordingWindow.status == "finalizing",
+                        (
+                            UserRecordingWindow.status.in_(("recording", "awaiting_session_end"))
+                            & RecordingSession.status.in_(_TERMINAL_SESSION_STATES)
+                        ),
+                    ),
                 )
                 .order_by(UserRecordingWindow.ended_at.asc())
                 .limit(20)
             )
         ).all()
 
-    ready_ids: list[uuid.UUID] = []
-    for wid, ended_at, sess_status in rows:
-        ended_utc = _ensure_utc(ended_at)
-        if sess_status in _TERMINAL_SESSION_STATES or ended_utc is None or ended_utc <= cutoff:
-            ready_ids.append(wid)
+        ready_ids: list[uuid.UUID] = []
+        for wid, ended_at, win_status, sess_status in rows:
+            ended_utc = _ensure_utc(ended_at)
+            is_sess_done = sess_status in _TERMINAL_SESSION_STATES
+            if is_sess_done or ended_utc is None or ended_utc <= cutoff:
+                if win_status in ("recording", "awaiting_session_end") and is_sess_done:
+                    w = await session.get(UserRecordingWindow, wid)
+                    if w is not None and w.recording_file_id is None:
+                        w.ended_at = w.ended_at or now
+                        w.status = "finalizing"
+                        session.add(w)
+                ready_ids.append(wid)
 
     done = 0
     for wid in ready_ids:

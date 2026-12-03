@@ -5,8 +5,81 @@ import math
 import os
 import re
 
-SEGMENT_NAME_RE = re.compile(r"^seg_(\d{5,8})(?:_part\d+)?\.ts$")
-SAFE_HLS_SEGMENT_RE = re.compile(r"^seg_\d{5,8}(?:_(?:part\d+|p\d+))?\.ts$")
+SEGMENT_NAME_RE = re.compile(r"^seg_(\d{5,8})(?:_part\d+)?\.ts$", re.IGNORECASE)
+SAFE_HLS_SEGMENT_RE = re.compile(r"^seg_(\d{5,8})(?:_(?:part\d+|p\d+))?\.ts$", re.IGNORECASE)
+
+
+def parse_hls_segment_index(uri_or_key: str) -> int | None:
+    """Extract numeric segment index from any HLS segment URI or storage key."""
+    filename = (uri_or_key or "").strip().rsplit("/", 1)[-1].split("?", 1)[0].split("#", 1)[0]
+    m = SAFE_HLS_SEGMENT_RE.fullmatch(filename)
+    return int(m.group(1)) if m else None
+
+
+def filter_hls_manifest_by_range(
+    body: str,
+    seg_range: tuple[int, int] | str | None,
+) -> str:
+    """Filter `#EXTINF` + segment entries in an HLS manifest to an inclusive `[start, end]` range."""
+    if not body or not seg_range:
+        return body
+    if isinstance(seg_range, str):
+        raw = seg_range.strip()
+        if "-" not in raw:
+            return body
+        left, right = raw.split("-", 1)
+        if not (left.isdigit() and right.isdigit()):
+            return body
+        start_i, end_i = int(left), int(right)
+    else:
+        start_i, end_i = int(seg_range[0]), int(seg_range[1])
+    if start_i < 0 or end_i < start_i:
+        return body
+
+    headers: list[str] = []
+    out_entries: list[str] = []
+    pending_tags: list[str] = []
+    has_endlist = False
+    in_segments = False
+    pending_discont = False
+
+    for raw_line in body.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line == "#EXT-X-ENDLIST":
+            has_endlist = True
+            continue
+        if line == "#EXT-X-DISCONTINUITY":
+            in_segments = True
+            pending_discont = True
+            continue
+        if line.startswith("#EXTINF:"):
+            in_segments = True
+            pending_tags.append(line)
+            continue
+        if line.startswith("#"):
+            if in_segments:
+                pending_tags.append(line)
+            else:
+                headers.append(line)
+            continue
+
+        in_segments = True
+        idx = parse_hls_segment_index(line)
+        if idx is not None and start_i <= idx <= end_i:
+            if pending_discont and out_entries:
+                out_entries.append("#EXT-X-DISCONTINUITY")
+            out_entries.extend(pending_tags)
+            out_entries.append(line)
+            pending_discont = False
+        pending_tags = []
+
+    out_lines = list(headers)
+    out_lines.extend(out_entries)
+    if has_endlist:
+        out_lines.append("#EXT-X-ENDLIST")
+    return "\n".join(out_lines) + "\n"
 FORBIDDEN_HLS_TAG_PREFIXES = (
     "#EXT-X-KEY",
     "#EXT-X-MAP",

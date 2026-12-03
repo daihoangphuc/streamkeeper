@@ -7,13 +7,16 @@ gi den finalize ca.
 from __future__ import annotations
 
 import asyncio
+import os
 import time
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import exists, func, select, update
 
 from apps.worker.queue import finalize_queue
+from packages.core.hls import parse_extinf_segments
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
 from packages.db.models import (
@@ -64,9 +67,47 @@ def _count_object_states(objects, first_error: str | None) -> tuple[int, int, st
 DELETE_SWEEP_INTERVAL_SECONDS = 60.0
 
 
+_session_delete_locks: dict[UUID, asyncio.Lock] = {}
+_session_delete_waiters: dict[UUID, int] = {}
+
+
+@asynccontextmanager
+async def _session_delete_lock(session_id: UUID):
+    """Serialize concurrent recording deletions sharing one parent session."""
+    lock = _session_delete_locks.setdefault(session_id, asyncio.Lock())
+    _session_delete_waiters[session_id] = _session_delete_waiters.get(session_id, 0) + 1
+    try:
+        async with lock:
+            yield
+    finally:
+        rem = _session_delete_waiters.get(session_id, 1) - 1
+        if rem <= 0:
+            _session_delete_waiters.pop(session_id, None)
+            if not lock.locked():
+                _session_delete_locks.pop(session_id, None)
+        else:
+            _session_delete_waiters[session_id] = rem
+
+
 async def delete_recording_objects(recording_id: UUID | str) -> None:
     rec_uuid = UUID(str(recording_id)) if isinstance(recording_id, str) else recording_id
+    async with session_scope() as session:
+        parent_session_id = (
+            await session.execute(select(RecordingFile.session_id).where(RecordingFile.id == rec_uuid))
+        ).scalar_one_or_none()
+    if parent_session_id is None:
+        log.info("delete_recording.not_found", recording_id=str(rec_uuid))
+        return
+
+    async with _session_delete_lock(parent_session_id):
+        await _delete_recording_objects_locked(rec_uuid)
+
+
+async def _delete_recording_objects_locked(rec_uuid: UUID) -> None:
     try:
+        settings = get_settings()
+        storage = get_storage(settings)
+        baseline_deleted = 0
         # Step 1: Read recording row & build target objects list in short DB session
         async with session_scope() as session:
             row = (
@@ -122,6 +163,7 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
             )
             is_shared_session = bool(other_files or open_windows or session_still_live)
 
+            prefix = storage_key.rsplit("/", 1)[0] if rec_format == "hls" and "/" in storage_key else None
             protected_keys: set[str] = set()
             protected_intervals: list[tuple[int, int | None]] = []
             if is_shared_session:
@@ -138,6 +180,16 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
                         protected_intervals.append((of.start_seg_idx, of.end_seg_idx))
                 for ow in open_windows:
                     protected_intervals.append((ow.start_seg_idx or 0, ow.end_seg_idx))
+                if open_windows or session_still_live:
+                    if prefix:
+                        for shared_asset in (
+                            "thumb.webp",
+                            "thumb.jpg",
+                            "thumb.jpeg",
+                            "thumb.png",
+                            "storyboard.jpg",
+                        ):
+                            protected_keys.add(f"{prefix}/{shared_asset}")
                 if session_still_live:
                     protected_intervals.append((0, None))
 
@@ -147,7 +199,6 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
                         return True
                 return False
 
-            prefix = storage_key.rsplit("/", 1)[0] if rec_format == "hls" and "/" in storage_key else None
             tg_objects: list[tuple[UUID, str]] = []
             exact_shared_keys: list[str] = []
             if prefix and rec_format == "hls":
@@ -158,37 +209,79 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
                 res_tg = await session.execute(stmt_tg)
                 all_prefix_objs = list(res_tg.all())
                 if is_shared_session:
-                    # Reference-safe GC: delete ONLY this recording's own manifest/thumb
-                    # and segments strictly unreferenced by any other recording or open window.
-                    for obj_id, obj_key in all_prefix_objs:
-                        if obj_key in protected_keys:
-                            continue
-                        if obj_key == storage_key or (thumbnail_key and obj_key == thumbnail_key):
-                            tg_objects.append((obj_id, obj_key))
-                            exact_shared_keys.append(obj_key)
-                            continue
-                        seg_idx = parse_seg_index(obj_key)
-                        if seg_idx is None:
-                            continue
-                        in_row_span = (
-                            (row_start_seg is None or seg_idx >= row_start_seg)
-                            and (row_end_seg is None or seg_idx <= row_end_seg)
+                    baseline_deleted = (
+                        await session.execute(
+                            select(func.count(TelegramObject.id)).where(
+                                TelegramObject.storage_key.like(f"{prefix}/%"),
+                                TelegramObject.state == "deleted",
+                            )
                         )
-                        if in_row_span and not _is_seg_protected(seg_idx):
-                            tg_objects.append((obj_id, obj_key))
-                            exact_shared_keys.append(obj_key)
+                    ).scalar() or 0
+                    if all_prefix_objs:
+                        # Reference-safe GC: delete ONLY this recording's own manifest/thumb/storyboard
+                        # and segments strictly unreferenced by any other recording or open window.
+                        for obj_id, obj_key in all_prefix_objs:
+                            if obj_key in protected_keys:
+                                continue
+                            if (
+                                obj_key == storage_key
+                                or (thumbnail_key and obj_key == thumbnail_key)
+                                or (storyboard_key and obj_key == storyboard_key)
+                            ):
+                                tg_objects.append((obj_id, obj_key))
+                                exact_shared_keys.append(obj_key)
+                                continue
+                            seg_idx = parse_seg_index(obj_key)
+                            if seg_idx is None:
+                                continue
+                            in_row_span = (
+                                (row_start_seg is None or seg_idx >= row_start_seg)
+                                and (row_end_seg is None or seg_idx <= row_end_seg)
+                            )
+                            if in_row_span and not _is_seg_protected(seg_idx):
+                                tg_objects.append((obj_id, obj_key))
+                                exact_shared_keys.append(obj_key)
+                    elif getattr(settings, "storage_backend", "telegram") != "telegram":
+                        # Local / S3 reference-safe shared GC without TelegramObject rows.
+                        for asset_key in (storage_key, thumbnail_key, storyboard_key):
+                            if asset_key and asset_key not in protected_keys:
+                                exact_shared_keys.append(asset_key)
+                        parsed_segments: list[str] = []
+                        if getattr(storage, "supports_local_path", False) and hasattr(storage, "resolve"):
+                            try:
+                                m_path = storage.resolve(storage_key)
+
+                                def _read_clip_m() -> str:
+                                    with open(m_path, encoding="utf-8", errors="ignore") as fh:
+                                        return fh.read()
+
+                                if await asyncio.to_thread(os.path.isfile, m_path):
+                                    body = await asyncio.to_thread(_read_clip_m)
+                                    parsed_segments = [n for n, _ in parse_extinf_segments(body)]
+                            except Exception:  # noqa: BLE001
+                                parsed_segments = []
+                        if parsed_segments:
+                            for fname in parsed_segments:
+                                seg_idx = parse_seg_index(fname)
+                                if seg_idx is not None and not _is_seg_protected(seg_idx):
+                                    exact_shared_keys.append(f"{prefix}/{fname}")
+                        elif row_start_seg is not None and row_end_seg is not None and (row_end_seg - row_start_seg) <= 50_000:
+                            for seg_idx in range(row_start_seg, row_end_seg + 1):
+                                if not _is_seg_protected(seg_idx):
+                                    exact_shared_keys.append(f"{prefix}/seg_{seg_idx:05d}.ts")
                 else:
                     tg_objects = all_prefix_objs
-                    if thumbnail_key and not any(k == thumbnail_key for _, k in tg_objects):
-                        stmt_thumb = select(TelegramObject.id, TelegramObject.storage_key).where(
-                            TelegramObject.storage_key == thumbnail_key,
-                            TelegramObject.state != "deleted",
-                        )
-                        res_thumb = await session.execute(stmt_thumb)
-                        tg_objects.extend(list(res_thumb.all()))
+                    for extra_asset in (thumbnail_key, storyboard_key):
+                        if extra_asset and not any(k == extra_asset for _, k in tg_objects):
+                            stmt_extra = select(TelegramObject.id, TelegramObject.storage_key).where(
+                                TelegramObject.storage_key == extra_asset,
+                                TelegramObject.state != "deleted",
+                            )
+                            res_extra = await session.execute(stmt_extra)
+                            tg_objects.extend(list(res_extra.all()))
             else:
                 candidate_keys = [
-                    k for k in (storage_key, thumbnail_key) if k and k not in protected_keys
+                    k for k in (storage_key, thumbnail_key, storyboard_key) if k and k not in protected_keys
                 ]
                 if candidate_keys:
                     stmt_tg = select(TelegramObject.id, TelegramObject.storage_key).where(
@@ -203,7 +296,7 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
                 total_objects = len(target_ids)
             else:
                 keys_to_delete = [
-                    k for k in (storage_key, thumbnail_key) if k and k not in protected_keys
+                    k for k in (storage_key, thumbnail_key, storyboard_key) if k and k not in protected_keys
                 ]
                 total_objects = len(keys_to_delete) if keys_to_delete else 1
 
@@ -213,9 +306,6 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
             session.add(row)
 
         # Step 2: Delete objects without holding DB session
-        settings = get_settings()
-        storage = get_storage(settings)
-
         done_count = 0
         failed_count = 0
         last_written_done = 0
@@ -240,23 +330,17 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
                         done_set, _ = await asyncio.wait({delete_task}, timeout=DELETE_PROGRESS_MIN_INTERVAL)
                         if done_set:
                             break
-                        # Xoa hang nghin object qua Telegram co the vuot qua
-                        # nguong stale cua key queue: bao cao hoat dong moi vong.
                         finalize_queue.touch("delete_recording", str(rec_uuid))
                         async with session_scope() as session:
-                            # Dem theo prefix trong MOT query: toan bo object cua
-                            # ban ghi (segment + manifest + thumbnail) nam cung
-                            # thu muc {prefix}/% va chi muc unique tren
-                            # storage_key phuc vu truc tiep LIKE tien to.
-                            # Truoc day la ceil(n/500) query IN() moi 2s trong
-                            # suot luc xoa mot ban ghi 1800 segment. Bien kien:
-                            # target_ids khong rong thi prefix khong rong (Step 1
-                            # chi chon tg_objects khi prefix ton tai).
                             stmt_cnt = select(func.count(TelegramObject.id)).where(
                                 TelegramObject.storage_key.like(f"{prefix}/%"),
                                 TelegramObject.state == "deleted",
                             )
-                            done_count = (await session.execute(stmt_cnt)).scalar() or 0
+                            raw_done = (await session.execute(stmt_cnt)).scalar() or 0
+                            done_count = min(
+                                max(0, int(raw_done) - (baseline_deleted if is_shared_session else 0)),
+                                total_objects,
+                            )
 
                         if done_count - last_written_done >= DELETE_PROGRESS_MIN_DELTA:
                             async with session_scope() as session:
@@ -291,7 +375,9 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
                 else:
                     done_count = total_objects
         else:
-            keys_to_delete = [k for k in (storage_key, thumbnail_key) if k]
+            keys_to_delete = [
+                k for k in (storage_key, thumbnail_key, storyboard_key) if k and k not in protected_keys
+            ]
             if keys_to_delete:
                 try:
                     await storage.delete(*keys_to_delete)
@@ -365,6 +451,8 @@ async def delete_recording_objects(recording_id: UUID | str) -> None:
 
 async def retention_cleanup() -> None:
     settings = get_settings()
+    if int(getattr(settings, "retention_days", 0) or 0) <= 0:
+        return
     cutoff = datetime.now(UTC) - timedelta(days=settings.retention_days)
 
     # Session 1: Read expired active recording IDs
@@ -484,11 +572,12 @@ async def orphan_sweep_once() -> int:
         ).scalars().all()
         if not ids:
             return 0
-        await session.execute(
-            update(RecordingFile)
-            .where(RecordingFile.id.in_(ids))
-            .values(state="deleting", delete_progress_done=0, delete_error=None)
-        )
+        for chunk in _chunk_ids(list(ids)):
+            await session.execute(
+                update(RecordingFile)
+                .where(RecordingFile.id.in_(chunk))
+                .values(state="deleting", delete_progress_done=0, delete_error=None)
+            )
         await session.commit()
     log.info("orphan_sweeper.marked", count=len(ids))
     return len(ids)

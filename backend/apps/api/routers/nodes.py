@@ -231,13 +231,28 @@ async def register_node(
     node = await db.get(WorkerNode, existing.node_id)
     if node is None or req.node_name != node.node_name:
         raise HTTPException(status_code=403, detail="Node token identity mismatch")
+    if "heartbeat" not in (existing.scopes or []):
+        raise HTTPException(status_code=403, detail="Node token scope does not allow registration")
+
+    now_mono = time.monotonic()
+    cutoff = now_mono - 60
+    _prune_stale_rate_keys(cutoff)
+    reg_key = f"reg:{node.id}"
+    recent = [t for t in _NODE_RATE.get(reg_key, []) if t > cutoff]
+    if len(recent) >= 30:
+        raise HTTPException(
+            status_code=429, detail="Node register rate limit exceeded", headers={"Retry-After": "60"}
+        )
+    recent.append(now_mono)
+    _NODE_RATE[reg_key] = recent
 
     node.hostname = req.hostname or node.hostname
     node.ip_address = req.ip_address or node.ip_address
     node.version = req.version or node.version
     if req.system_info:
         node.system_info = req.system_info
-    node.status = "online"
+    if node.status not in ("paused", "draining"):
+        node.status = "online"
     node.last_heartbeat_at = now
     node.updated_at = now
     await db.commit()
@@ -410,6 +425,9 @@ async def claim_job_for_node(
     if update_res.rowcount == 0:
         await db.rollback()
         return {"has_job": False}
+    from packages.db.storage_routing import pin_session_storage_routing
+
+    await pin_session_storage_routing(db, row)
     await db.commit()
     log.info(
         "edge_node.job_claimed",
@@ -541,11 +559,54 @@ async def upload_segment(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid segment filename")
 
     max_size = 64 * 1024 * 1024
-    head = bytearray()
-    total_len = 0
+    # Peek first chunk in RAM to validate file magic BEFORE spooling full payload to disk.
+    first_chunk = await file.read(256 * 1024)
+    head_bytes = first_chunk[: 5 * 188]
+    ts_magic_head = (
+        len(head_bytes) >= 188
+        and all(
+            head_bytes[offset] == 0x47
+            for offset in range(0, len(head_bytes) - (len(head_bytes) % 188), 188)
+        )
+    )
+    detected_type = (
+        "video/mp2t" if ts_magic_head else
+        "image/jpeg" if head_bytes.startswith(b"\xff\xd8\xff") else
+        "image/png" if head_bytes.startswith(b"\x89PNG\r\n\x1a\n") else
+        "image/webp" if len(head_bytes) >= 12 and head_bytes[:4] == b"RIFF" and head_bytes[8:12] == b"WEBP" else
+        None
+    )
+    expected_exts = {
+        "video/mp2t": {".ts"},
+        "image/jpeg": {".jpg", ".jpeg"},
+        "image/png": {".png"},
+        "image/webp": {".webp"},
+    }
+    detected_ext = os.path.splitext(filename)[1].lower()
+    if (
+        detected_type is None
+        or file.content_type != detected_type
+        or detected_ext not in expected_exts[detected_type]
+    ):
+        raise HTTPException(status_code=415, detail="Invalid media content")
+
+    owned_session = (
+        await db.execute(select(RecordingSession).where(RecordingSession.id == session_uuid))
+    ).scalar_one_or_none()
+    if owned_session is None or owned_session.worker_id != auth.node.node_name:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+    if owned_session.status not in ("claimed", "recording", "finalizing"):
+        raise HTTPException(status_code=409, detail="Session is not active")
+
+    total_len = len(first_chunk)
+    size_limit = 8 * 1024 * 1024 if detected_type.startswith("image/") else max_size
+    if total_len > size_limit:
+        raise HTTPException(status_code=413 if total_len > max_size else 415, detail="Upload too large")
+
     tmp_path, fh = await asyncio.to_thread(_create_upload_tempfile)
     try:
         try:
+            await asyncio.to_thread(fh.write, first_chunk)
             while True:
                 chunk = await file.read(256 * 1024)
                 if not chunk:
@@ -553,49 +614,14 @@ async def upload_segment(
                 total_len += len(chunk)
                 if total_len > max_size:
                     raise HTTPException(status_code=413, detail="Upload too large")
-                if len(head) < 5 * 188:
-                    need = 5 * 188 - len(head)
-                    head.extend(chunk[:need])
+                if detected_type.startswith("image/") and total_len > 8 * 1024 * 1024:
+                    raise HTTPException(status_code=415, detail="Invalid media content")
                 await asyncio.to_thread(fh.write, chunk)
         finally:
             await asyncio.to_thread(fh.close)
 
-        head_bytes = bytes(head)
-        ts_magic = (
-            total_len >= 188
-            and total_len % 188 == 0
-            and all(
-                head_bytes[offset] == 0x47
-                for offset in range(0, min(len(head_bytes), 5 * 188), 188)
-            )
-        )
-        detected_type = (
-            "video/mp2t" if ts_magic else
-            "image/jpeg" if head_bytes.startswith(b"\xff\xd8\xff") else
-            "image/png" if head_bytes.startswith(b"\x89PNG\r\n\x1a\n") else
-            "image/webp" if len(head_bytes) >= 12 and head_bytes[:4] == b"RIFF" and head_bytes[8:12] == b"WEBP" else
-            None
-        )
-        expected_exts = {
-            "video/mp2t": {".ts"},
-            "image/jpeg": {".jpg", ".jpeg"},
-            "image/png": {".png"},
-            "image/webp": {".webp"},
-        }
-        detected_ext = os.path.splitext(filename)[1]
-        if (
-            detected_type is None
-            or file.content_type != detected_type
-            or detected_ext not in expected_exts[detected_type]
-            or (detected_type.startswith("image/") and total_len > 8 * 1024 * 1024)
-        ):
+        if detected_type == "video/mp2t" and total_len % 188 != 0:
             raise HTTPException(status_code=415, detail="Invalid media content")
-
-        owned_session = (
-            await db.execute(select(RecordingSession).where(RecordingSession.id == session_uuid))
-        ).scalar_one_or_none()
-        if owned_session is None or owned_session.worker_id != auth.node.node_name:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
 
         storage_key = f"{session_id}/{filename}"
         from packages.db.storage_routing import get_session_storage_credentials
@@ -644,6 +670,8 @@ async def upload_manifest(
     ).scalar_one_or_none()
     if owned_session is None or owned_session.worker_id != auth.node.node_name:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+    if owned_session.status not in ("claimed", "recording", "finalizing"):
+        raise HTTPException(status_code=409, detail="Session is not active")
     if (
         len(manifest_content.encode("utf-8")) > 2 * 1024 * 1024
         or not validate_safe_hls_manifest(manifest_content)
@@ -750,9 +778,26 @@ async def finish_job(
                 reporter=auth.node.node_name,
             )
             raise HTTPException(status_code=403, detail="Session is not assigned to this node")
+        if auth.node.status in ("paused", "draining", "offline"):
+            raise HTTPException(status_code=409, detail=f"Node is {auth.node.status}")
+        if (
+            auth.node.region
+            and auth.node.region != "default"
+            and sess.node_region not in (None, auth.node.region)
+        ):
+            raise HTTPException(status_code=403, detail="Node region mismatch")
         # Auto-failover resets worker_id=None and status="pending". Bind ownership to the
         # reporting node so retries remain idempotent while blocking other nodes.
         sess.worker_id = auth.node.node_name
+    elif sess.status in ("finished", "completed", "failed"):
+        requested_eff = (
+            "failed"
+            if (req.status == "finished" and ((req.file_size_bytes or 0) <= 0 or (req.segment_count or 0) <= 0))
+            else req.status
+        )
+        if requested_eff == sess.status or (sess.status == "completed" and requested_eff == "finished"):
+            return {"status": "ok", "final_status": sess.status}
+        raise HTTPException(status_code=409, detail=f"Session already in terminal state: {sess.status}")
 
     expected_storage_key = f"{session_uuid}/index.m3u8"
     if req.storage_key is not None and req.storage_key != expected_storage_key:
@@ -881,13 +926,16 @@ async def report_export_progress(
     auth: AuthenticatedNode = Depends(require_node_auth),
 ) -> dict[str, Any]:
     job = export_jobs.get(req.job_id)
-    if job and job.worker_id == auth.node.node_name:
-        if req.out_time_seconds > 0:
-            export_jobs.set_progress(req.job_id, req.out_time_seconds)
-        elif req.percent > 0:
-            job.percent = min(max(req.percent, 0.0), 99.9)
-            job.phase = req.phase
-            job.updated_at = time.monotonic()
+    if not job or job.worker_id != auth.node.node_name:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+    if job.state != "running":
+        raise HTTPException(status_code=409, detail=f"Export job is {job.state}")
+    if req.out_time_seconds > 0:
+        export_jobs.set_progress(req.job_id, req.out_time_seconds)
+    elif req.percent > 0:
+        job.percent = min(max(req.percent, 0.0), 99.9)
+        job.phase = req.phase
+        job.updated_at = time.monotonic()
     return {"status": "ok"}
 
 
@@ -901,20 +949,26 @@ async def upload_export_file(
     job = export_jobs.get(job_id)
     if not job or job.worker_id != auth.node.node_name:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+    if job.state != "running":
+        raise HTTPException(status_code=409, detail=f"Export job is {job.state}")
 
     if file.content_type not in ("video/mp4", "application/mp4"):
         raise HTTPException(status_code=415, detail="Invalid MP4 content type")
+
+    first_chunk = await file.read(1024 * 1024)
+    if len(first_chunk) < 12 or first_chunk[4:8] != b"ftyp":
+        raise HTTPException(status_code=415, detail="Invalid MP4 content")
 
     tmp_dir = await asyncio.to_thread(tempfile.mkdtemp, prefix="sk-export-", dir=tempfile.gettempdir())
     export_jobs.set_work_dir(job_id, tmp_dir)
     out_path = os.path.join(tmp_dir, f"recording-{job.recording_id}.mp4")
 
     max_export_bytes = 1024 * 1024 * 1024
-    written = 0
-    header_checked = False
+    written = len(first_chunk)
     fh = None
     try:
         fh = await asyncio.to_thread(open, out_path, "wb")
+        await asyncio.to_thread(fh.write, first_chunk)
         while True:
             chunk = await file.read(1024 * 1024)
             if not chunk:
@@ -923,17 +977,6 @@ async def upload_export_file(
             if written > max_export_bytes:
                 raise HTTPException(status_code=413, detail="Upload too large")
             await asyncio.to_thread(fh.write, chunk)
-            if not header_checked and written >= 12:
-                await asyncio.to_thread(fh.flush)
-
-                def _read_header() -> bytes:
-                    with open(out_path, "rb") as check_fh:
-                        return check_fh.read(12)
-
-                header = await asyncio.to_thread(_read_header)
-                if header[4:8] != b"ftyp":
-                    raise HTTPException(status_code=415, detail="Invalid MP4 content")
-                header_checked = True
         await asyncio.to_thread(fh.close)
         fh = None
     except Exception:
@@ -944,10 +987,6 @@ async def upload_export_file(
                 pass
         await asyncio.to_thread(shutil.rmtree, tmp_dir, ignore_errors=True)
         raise
-
-    if not header_checked or written < 12:
-        await asyncio.to_thread(shutil.rmtree, tmp_dir, ignore_errors=True)
-        raise HTTPException(status_code=415, detail="Invalid MP4 content")
 
     file_size = await asyncio.to_thread(os.path.getsize, out_path)
     export_jobs.set_done(job_id, out_path, file_size)
@@ -961,8 +1000,11 @@ async def fail_export_job(
     auth: AuthenticatedNode = Depends(require_node_auth),
 ) -> dict[str, Any]:
     job = export_jobs.get(req.job_id)
-    if job and job.worker_id == auth.node.node_name:
-        export_jobs.set_failed(req.job_id, req.error)
+    if not job or job.worker_id != auth.node.node_name:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+    if job.state != "running":
+        raise HTTPException(status_code=409, detail=f"Export job is {job.state}")
+    export_jobs.set_failed(req.job_id, req.error)
     return {"status": "ok"}
 
 

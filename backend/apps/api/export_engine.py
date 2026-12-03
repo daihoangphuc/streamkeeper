@@ -248,16 +248,24 @@ def _write_text_sync(path: str, content: str) -> None:
 
 
 async def write_cached_export_playlist(
-    storage: Any, storage_key: str, out_dir: str, settings: Any
+    storage: Any,
+    storage_key: str,
+    out_dir: str,
+    settings: Any,
+    *,
+    seg_range: tuple[int, int] | None = None,
 ) -> str | None:
     """Build a local ffmpeg playlist referencing warmed segments in `storage.cache_dir`."""
     from apps.api.routers import _telegram_media as tm
+    from packages.core.hls import filter_hls_manifest_by_range, parse_hls_segment_index
 
     try:
         body = await tm._load_clean_manifest_body(storage, storage_key, settings)
         if not validate_safe_hls_manifest(body, allow_query=True):
             log.warning("export.unsafe_manifest_rejected", storage_key=storage_key)
             return None
+        if seg_range is not None:
+            body = filter_hls_manifest_by_range(body, seg_range)
         prefix = storage.prefix_of(storage_key)
         rewritten: list[str] = []
         found = 0
@@ -269,6 +277,10 @@ async def write_cached_export_playlist(
             relative = uri.split("?", 1)[0].split("#", 1)[0]
             if not SAFE_HLS_SEGMENT_RE.fullmatch(relative):
                 return None
+            if seg_range is not None:
+                s_idx = parse_hls_segment_index(relative)
+                if s_idx is None or not (seg_range[0] <= s_idx <= seg_range[1]):
+                    continue
             key = f"{prefix}/{relative}"
             segment_path = storage.cache_path_for(key)
             if not await asyncio.to_thread(os.path.isfile, segment_path):
@@ -286,16 +298,24 @@ async def write_cached_export_playlist(
 
 
 async def write_botapi_export_playlist(
-    storage: Any, storage_key: str, out_dir: str, settings: Any
+    storage: Any,
+    storage_key: str,
+    out_dir: str,
+    settings: Any,
+    *,
+    seg_range: tuple[int, int] | None = None,
 ) -> str | None:
     """Build a local playlist pointing directly at Telegram Bot API shared-volume files."""
     from apps.api.routers import _telegram_media as tm
+    from packages.core.hls import filter_hls_manifest_by_range, parse_hls_segment_index
 
     try:
         body = await tm._load_clean_manifest_body(storage, storage_key, settings)
         if not validate_safe_hls_manifest(body, allow_query=True):
             log.warning("export.unsafe_manifest_rejected", storage_key=storage_key)
             return None
+        if seg_range is not None:
+            body = filter_hls_manifest_by_range(body, seg_range)
         prefix = storage.prefix_of(storage_key)
         entries: list[tuple[str, str]] = []
         for line in body.splitlines():
@@ -306,6 +326,10 @@ async def write_botapi_export_playlist(
             relative = uri.split("?", 1)[0].split("#", 1)[0]
             if not SAFE_HLS_SEGMENT_RE.fullmatch(relative):
                 return None
+            if seg_range is not None:
+                s_idx = parse_hls_segment_index(relative)
+                if s_idx is None or not (seg_range[0] <= s_idx <= seg_range[1]):
+                    continue
             entries.append((line, f"{prefix}/{relative}"))
 
         keys = {key for _, key in entries if key}
@@ -372,6 +396,8 @@ async def run_export_job(
     storage_key: str,
     file_size_bytes: int | None,
     settings: Any,
+    *,
+    seg_range: tuple[int, int] | None = None,
 ) -> None:
     """Execute serialized HLS -> MP4 export job with audio/video fallback and scratch cleanup."""
     acquired = False
@@ -430,7 +456,11 @@ async def run_export_job(
             if not hasattr(storage, "presign_prefix"):
                 export_jobs.set_failed(job_id, "export is not supported by this storage backend")
                 return
-            signed = await storage.presign_prefix(storage_key)
+            signed = (
+                await storage.presign_prefix(storage_key, seg_range=seg_range)
+                if seg_range is not None
+                else await storage.presign_prefix(storage_key)
+            )
             playlist = f"http://127.0.0.1:{settings.api_internal_port}{signed}"
 
             if not await _acquire_export_slot():
@@ -442,7 +472,13 @@ async def run_export_job(
             log.info("export.local_processing_started", job_id=job_id)
             tmp_dir = await asyncio.to_thread(tempfile.mkdtemp, prefix="sk-export-", dir=tmp_root)
             export_jobs.set_work_dir(job_id, tmp_dir)
-            botapi_playlist = await write_botapi_export_playlist(storage, storage_key, tmp_dir, settings)
+            botapi_playlist = (
+                await write_botapi_export_playlist(
+                    storage, storage_key, tmp_dir, settings, seg_range=seg_range
+                )
+                if seg_range is not None
+                else await write_botapi_export_playlist(storage, storage_key, tmp_dir, settings)
+            )
             if botapi_playlist:
                 playlist = botapi_playlist
                 botapi_local_playlist = True
@@ -452,12 +488,21 @@ async def run_export_job(
                 try:
                     from apps.api.routers._telegram_media import warm_export_cache
 
-                    await warm_export_cache(
-                        storage,
-                        storage_key,
-                        settings,
-                        on_progress=lambda d, tot: export_jobs.set_download_progress(job_id, d, tot),
-                    )
+                    if seg_range is not None:
+                        await warm_export_cache(
+                            storage,
+                            storage_key,
+                            settings,
+                            on_progress=lambda d, tot: export_jobs.set_download_progress(job_id, d, tot),
+                            seg_range=seg_range,
+                        )
+                    else:
+                        await warm_export_cache(
+                            storage,
+                            storage_key,
+                            settings,
+                            on_progress=lambda d, tot: export_jobs.set_download_progress(job_id, d, tot),
+                        )
                 except Exception as exc:  # noqa: BLE001
                     log.warning("export.warm_skipped", job_id=job_id, error=str(exc))
             if export_job_cancelled(job_id):
@@ -476,6 +521,8 @@ async def run_export_job(
         out_path = os.path.join(tmp_dir, f"recording-{recording_id}.mp4")
 
         if local_manifest_dir is not None:
+            from packages.core.hls import filter_hls_manifest_by_range, parse_hls_segment_index
+
             def _read_local_manifest() -> str:
                 with open(playlist, encoding="utf-8") as fh:
                     return fh.read()
@@ -485,10 +532,14 @@ async def run_export_job(
                 log.warning("export.unsafe_local_manifest_rejected", job_id=job_id, storage_key=storage_key)
                 export_jobs.set_failed(job_id, "invalid hls manifest")
                 return
-            if manifest_needs_sanitization(raw_manifest):
+            if seg_range is not None:
+                raw_manifest = filter_hls_manifest_by_range(raw_manifest, seg_range)
+            if manifest_needs_sanitization(raw_manifest) or seg_range is not None:
                 seg_sizes = await asyncio.to_thread(local_ts_segment_sizes, local_manifest_dir)
-                cleaned_manifest = sanitize_vod_manifest(
-                    raw_manifest, segment_sizes=seg_sizes or None
+                cleaned_manifest = (
+                    sanitize_vod_manifest(raw_manifest, segment_sizes=seg_sizes or None)
+                    if manifest_needs_sanitization(raw_manifest)
+                    else raw_manifest
                 )
                 base_real = os.path.realpath(local_manifest_dir)
                 rewritten_lines: list[str] = []
@@ -501,6 +552,10 @@ async def run_export_job(
                     if not SAFE_HLS_SEGMENT_RE.fullmatch(rel):
                         export_jobs.set_failed(job_id, "invalid hls manifest segment")
                         return
+                    if seg_range is not None:
+                        s_idx = parse_hls_segment_index(rel)
+                        if s_idx is None or not (seg_range[0] <= s_idx <= seg_range[1]):
+                            continue
                     abs_seg = os.path.realpath(os.path.join(local_manifest_dir, rel))
                     if not abs_seg.startswith(base_real + os.sep):
                         export_jobs.set_failed(job_id, "invalid hls manifest path")
@@ -518,7 +573,13 @@ async def run_export_job(
             and hasattr(storage, "cache_path_for")
             and not botapi_local_playlist
         ):
-            local_playlist = await write_cached_export_playlist(storage, storage_key, tmp_dir, settings)
+            local_playlist = (
+                await write_cached_export_playlist(
+                    storage, storage_key, tmp_dir, settings, seg_range=seg_range
+                )
+                if seg_range is not None
+                else await write_cached_export_playlist(storage, storage_key, tmp_dir, settings)
+            )
             if local_playlist:
                 playlist = local_playlist
                 log.info("export.local_playlist_enabled", job_id=job_id)

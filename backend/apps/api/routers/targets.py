@@ -1,13 +1,20 @@
 """Targets CRUD + per-target sessions (spec FR1, FR9, FR13)."""
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
+from datetime import timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import and_, delete, func, literal, or_, select
+from sqlalchemy import and_, delete, exists, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth import ensure_writer, get_current_user, is_admin_user
+from apps.api.auth import (
+    ensure_writer,
+    get_current_user,
+    is_admin_user,
+)
 from apps.api.schemas import (
     SessionOut,
     TargetBulkCreate,
@@ -38,12 +45,14 @@ from packages.core.i18n import t
 from packages.core.logging import get_logger
 from packages.core.plans import resolve_user_entitlements
 from packages.core.settings import get_settings
+from packages.core.timeutil import utc_now
 from packages.db.models import (
     RecordingFile,
     RecordingSession,
     Target,
     User,
     UserRecording,
+    UserRecordingWindow,
     UserTarget,
 )
 from packages.db.recording_windows import (
@@ -54,6 +63,33 @@ from packages.db.session import get_session
 
 router = APIRouter(prefix="/api/v1/targets", tags=["targets"])
 log = get_logger("api.targets")
+
+# Per-user async mutex eliminating TOCTOU target-quota race conditions on concurrent requests.
+_quota_locks: dict[UUID, asyncio.Lock] = {}
+_quota_waiters: dict[UUID, int] = {}
+
+
+@asynccontextmanager
+async def _user_quota_lock(user_id: UUID):
+    lock = _quota_locks.setdefault(user_id, asyncio.Lock())
+    _quota_waiters[user_id] = _quota_waiters.get(user_id, 0) + 1
+    try:
+        async with lock:
+            yield
+    finally:
+        rem = _quota_waiters.get(user_id, 1) - 1
+        if rem <= 0:
+            _quota_waiters.pop(user_id, None)
+            if not lock.locked():
+                _quota_locks.pop(user_id, None)
+        else:
+            _quota_waiters[user_id] = rem
+
+
+async def _lock_user_row_for_quota(session: AsyncSession, user_id: UUID) -> None:
+    bind = session.get_bind()
+    if bind is not None and bind.dialect.name != "sqlite":
+        await session.execute(select(User.id).where(User.id == user_id).with_for_update())
 
 # Re-exported helper aliases for test suites and CLI bootstrap compatibility.
 _clean_metadata = clean_metadata
@@ -130,80 +166,6 @@ async def create_targets_bulk(
     settings = get_settings()
     entitlements = resolve_user_entitlements(user, settings)
     quota_limit = entitlements.max_targets
-
-    existing_targets_list = (
-        await session.execute(
-            select(Target).where(
-                Target.platform_id == platform.id,
-                Target.external_username.in_(usernames),
-            )
-        )
-    ).scalars().all()
-    existing_by_name = {tgt.external_username: tgt for tgt in existing_targets_list}
-
-    existing_links_set: set[UUID] = set()
-    existing_links_by_tid: dict[UUID, UserTarget] = {}
-    if existing_targets_list:
-        existing_links = (
-            await session.execute(
-                select(UserTarget).where(
-                    UserTarget.user_id == user.id,
-                    UserTarget.target_id.in_([tgt.id for tgt in existing_targets_list]),
-                )
-            )
-        ).scalars().all()
-        existing_links_by_tid = {ut.target_id: ut for ut in existing_links}
-        existing_links_set = set(existing_links_by_tid.keys())
-
-    new_links_needed = sum(
-        1 for u in usernames if u not in existing_by_name or existing_by_name[u].id not in existing_links_set
-    )
-    reactivations_needed = sum(
-        1
-        for u in usernames
-        if u in existing_by_name
-        and existing_by_name[u].id in existing_links_by_tid
-        and existing_links_by_tid[existing_by_name[u].id].status != "active"
-    )
-    if new_links_needed > 0 or reactivations_needed > 0:
-        _ensure_active_subscription(entitlements, lang)
-        _ensure_free_byos_configured(user, entitlements, settings, lang)
-    if not entitlements.is_unlimited and (new_links_needed > 0 or reactivations_needed > 0):
-        if new_links_needed > 0:
-            current_count = int(
-                (
-                    await session.execute(
-                        select(func.count())
-                        .select_from(UserTarget)
-                        .where(UserTarget.user_id == user.id)
-                    )
-                ).scalar_one()
-                or 0
-            )
-            if current_count + new_links_needed > quota_limit:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Target quota exceeded ({entitlements.plan_tier} plan: max {quota_limit} targets per user)",
-                )
-        active_count = int(
-            (
-                await session.execute(
-                    select(func.count())
-                    .select_from(UserTarget)
-                    .where(UserTarget.user_id == user.id, UserTarget.status == "active")
-                )
-            ).scalar_one()
-            or 0
-        )
-        if active_count + new_links_needed + reactivations_needed > quota_limit:
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    f"Target quota exceeded ({entitlements.plan_tier} plan: "
-                    f"max {quota_limit} active targets per user)"
-                ),
-            )
-
     quality_val = body.quality_pref.value if body.quality_pref else "source"
     interval_val = body.check_interval_seconds or 60
     pairs: list[tuple[Target, UserTarget]] = []
@@ -211,46 +173,123 @@ async def create_targets_bulk(
     existing_count = 0
     missing_avatar_ids: list[UUID] = []
 
-    for username in usernames:
-        target = existing_by_name.get(username)
-        if target is None:
-            target = Target(
-                platform_id=platform.id,
-                external_username=username,
-                status="active",
+    async with _user_quota_lock(user.id):
+        await _lock_user_row_for_quota(session, user.id)
+        existing_targets_list = (
+            await session.execute(
+                select(Target).where(
+                    Target.platform_id == platform.id,
+                    Target.external_username.in_(usernames),
+                )
             )
-            session.add(target)
-            await session.flush()
-            existing_by_name[username] = target
-        elif target.status != "active":
-            await _revive_target(session, target)
+        ).scalars().all()
+        existing_by_name = {tgt.external_username: tgt for tgt in existing_targets_list}
 
-        link = existing_links_by_tid.get(target.id)
-        if link is None:
-            link = UserTarget(
-                user_id=user.id,
-                target_id=target.id,
-                status="active",
-                quality_pref=quality_val,
-                check_interval_seconds=interval_val,
+        existing_links_set: set[UUID] = set()
+        existing_links_by_tid: dict[UUID, UserTarget] = {}
+        if existing_targets_list:
+            existing_links = (
+                await session.execute(
+                    select(UserTarget).where(
+                        UserTarget.user_id == user.id,
+                        UserTarget.target_id.in_([tgt.id for tgt in existing_targets_list]),
+                    )
+                )
+            ).scalars().all()
+            existing_links_by_tid = {ut.target_id: ut for ut in existing_links}
+            existing_links_set = set(existing_links_by_tid.keys())
+
+        new_links_needed = sum(
+            1
+            for u in usernames
+            if u not in existing_by_name or existing_by_name[u].id not in existing_links_set
+        )
+        reactivations_needed = sum(
+            1
+            for u in usernames
+            if u in existing_by_name
+            and existing_by_name[u].id in existing_links_by_tid
+            and existing_links_by_tid[existing_by_name[u].id].status != "active"
+        )
+        if new_links_needed > 0 or reactivations_needed > 0:
+            _ensure_active_subscription(entitlements, lang)
+            _ensure_free_byos_configured(user, entitlements, settings, lang)
+        if not entitlements.is_unlimited and (new_links_needed > 0 or reactivations_needed > 0):
+            if new_links_needed > 0:
+                current_count = int(
+                    (
+                        await session.execute(
+                            select(func.count())
+                            .select_from(UserTarget)
+                            .where(UserTarget.user_id == user.id)
+                        )
+                    ).scalar_one()
+                    or 0
+                )
+                if current_count + new_links_needed > quota_limit:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Target quota exceeded ({entitlements.plan_tier} plan: max {quota_limit} targets per user)",
+                    )
+            active_count = int(
+                (
+                    await session.execute(
+                        select(func.count())
+                        .select_from(UserTarget)
+                        .where(UserTarget.user_id == user.id, UserTarget.status == "active")
+                    )
+                ).scalar_one()
+                or 0
             )
-            session.add(link)
-            existing_links_by_tid[target.id] = link
-            created_count += 1
-        else:
-            link.status = "active"
-            if body.quality_pref is not None:
-                link.quality_pref = body.quality_pref.value
-            if body.check_interval_seconds is not None:
-                link.check_interval_seconds = body.check_interval_seconds
-            existing_count += 1
+            if active_count + new_links_needed + reactivations_needed > quota_limit:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Target quota exceeded ({entitlements.plan_tier} plan: "
+                        f"max {quota_limit} active targets per user)"
+                    ),
+                )
 
-        await open_user_window_if_live(session, user.id, target.id)
-        if not target.avatar_url or not target.display_name:
-            missing_avatar_ids.append(target.id)
-        pairs.append((target, link))
+        for username in usernames:
+            target = existing_by_name.get(username)
+            if target is None:
+                target = Target(
+                    platform_id=platform.id,
+                    external_username=username,
+                    status="active",
+                )
+                session.add(target)
+                await session.flush()
+                existing_by_name[username] = target
+            elif target.status != "active":
+                await _revive_target(session, target)
 
-    await session.commit()
+            link = existing_links_by_tid.get(target.id)
+            if link is None:
+                link = UserTarget(
+                    user_id=user.id,
+                    target_id=target.id,
+                    status="active",
+                    quality_pref=quality_val,
+                    check_interval_seconds=interval_val,
+                )
+                session.add(link)
+                existing_links_by_tid[target.id] = link
+                created_count += 1
+            else:
+                link.status = "active"
+                if body.quality_pref is not None:
+                    link.quality_pref = body.quality_pref.value
+                if body.check_interval_seconds is not None:
+                    link.check_interval_seconds = body.check_interval_seconds
+                existing_count += 1
+
+            await open_user_window_if_live(session, user.id, target.id)
+            if not target.avatar_url or not target.display_name:
+                missing_avatar_ids.append(target.id)
+            pairs.append((target, link))
+
+        await session.commit()
     if missing_avatar_ids:
         spawn_bg_task(enrich_missing_targets_bg(missing_avatar_ids, _enrich_profile))
     live_ids = await _live_target_ids(session)
@@ -278,96 +317,107 @@ async def create_target(
     username = _normalize_username(body.username)
     if not username:
         raise HTTPException(status_code=422, detail=t("error.target_username_required", lang))
-    target = (
-        await session.execute(
-            select(Target).where(
-                Target.platform_id == platform.id, Target.external_username == username
-            )
-        )
-    ).scalar_one_or_none()
-    if target is None:
-        target = Target(
-            platform_id=platform.id,
-            external_username=username,
-            status="active",
-            avatar_url=body.avatar_url,
-            display_name=body.display_name,
-        )
-        session.add(target)
-        await session.flush()
-    else:
-        if target.status != "active":
-            await _revive_target(session, target)
-        allow_overwrite = is_admin_user(user)
-        if body.avatar_url and (allow_overwrite or not target.avatar_url):
-            target.avatar_url = body.avatar_url
-        if body.display_name and (allow_overwrite or not target.display_name):
-            target.display_name = body.display_name
+    allow_client_meta = is_admin_user(user)
+    safe_avatar_input = body.avatar_url
 
-    link = await session.get(UserTarget, {"user_id": user.id, "target_id": target.id})
-    if link is None:
-        settings = get_settings()
-        entitlements = resolve_user_entitlements(user, settings)
-        _ensure_active_subscription(entitlements, lang)
-        _ensure_free_byos_configured(user, entitlements, settings, lang)
-        quota_limit = entitlements.max_targets
-        if not entitlements.is_unlimited:
-            count = (
-                await session.execute(
-                    select(func.count()).select_from(UserTarget).where(UserTarget.user_id == user.id)
+    async with _user_quota_lock(user.id):
+        await _lock_user_row_for_quota(session, user.id)
+        target = (
+            await session.execute(
+                select(Target).where(
+                    Target.platform_id == platform.id, Target.external_username == username
                 )
-            ).scalar_one()
-            if count >= quota_limit:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Target quota exceeded ({entitlements.plan_tier} plan: max {quota_limit} targets per user)",
-                )
-        link = UserTarget(
-            user_id=user.id,
-            target_id=target.id,
-            status="active",
-            quality_pref=body.quality_pref.value if body.quality_pref else "source",
-            check_interval_seconds=body.check_interval_seconds or 60,
-        )
-        session.add(link)
-    else:
-        if link.status != "active":
+            )
+        ).scalar_one_or_none()
+        if target is None:
+            target = Target(
+                platform_id=platform.id,
+                external_username=username,
+                status="active",
+                avatar_url=safe_avatar_input,
+                display_name=body.display_name,
+            )
+            session.add(target)
+            await session.flush()
+        else:
+            if target.status != "active":
+                await _revive_target(session, target)
+            if allow_client_meta:
+                if body.avatar_url:
+                    target.avatar_url = body.avatar_url
+                if body.display_name:
+                    target.display_name = body.display_name
+
+        link = await session.get(UserTarget, {"user_id": user.id, "target_id": target.id})
+        if link is None:
             settings = get_settings()
             entitlements = resolve_user_entitlements(user, settings)
             _ensure_active_subscription(entitlements, lang)
             _ensure_free_byos_configured(user, entitlements, settings, lang)
+            quota_limit = entitlements.max_targets
             if not entitlements.is_unlimited:
-                active_count = int(
-                    (
-                        await session.execute(
-                            select(func.count())
-                            .select_from(UserTarget)
-                            .where(
-                                UserTarget.user_id == user.id,
-                                UserTarget.status == "active",
-                            )
-                        )
-                    ).scalar_one()
-                    or 0
-                )
-                if active_count >= entitlements.max_targets:
+                count = (
+                    await session.execute(
+                        select(func.count())
+                        .select_from(UserTarget)
+                        .where(UserTarget.user_id == user.id)
+                    )
+                ).scalar_one()
+                if count >= quota_limit:
                     raise HTTPException(
                         status_code=400,
-                        detail=(
-                            f"Target quota exceeded ({entitlements.plan_tier} plan: "
-                            f"max {entitlements.max_targets} active targets per user)"
-                        ),
+                        detail=f"Target quota exceeded ({entitlements.plan_tier} plan: max {quota_limit} targets per user)",
                     )
-        link.status = "active"
-        if body.quality_pref is not None:
-            link.quality_pref = body.quality_pref.value
-        if body.check_interval_seconds is not None:
-            link.check_interval_seconds = body.check_interval_seconds
+            link = UserTarget(
+                user_id=user.id,
+                target_id=target.id,
+                status="active",
+                quality_pref=body.quality_pref.value if body.quality_pref else "source",
+                check_interval_seconds=body.check_interval_seconds or 60,
+            )
+            session.add(link)
+        else:
+            if link.status != "active":
+                settings = get_settings()
+                entitlements = resolve_user_entitlements(user, settings)
+                _ensure_active_subscription(entitlements, lang)
+                _ensure_free_byos_configured(user, entitlements, settings, lang)
+                if not entitlements.is_unlimited:
+                    active_count = int(
+                        (
+                            await session.execute(
+                                select(func.count())
+                                .select_from(UserTarget)
+                                .where(
+                                    UserTarget.user_id == user.id,
+                                    UserTarget.status == "active",
+                                )
+                            )
+                        ).scalar_one()
+                        or 0
+                    )
+                    if active_count >= entitlements.max_targets:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=(
+                                f"Target quota exceeded ({entitlements.plan_tier} plan: "
+                                f"max {entitlements.max_targets} active targets per user)"
+                            ),
+                        )
+            link.status = "active"
+            if body.quality_pref is not None:
+                link.quality_pref = body.quality_pref.value
+            if body.check_interval_seconds is not None:
+                link.check_interval_seconds = body.check_interval_seconds
 
-    await open_user_window_if_live(session, user.id, target.id)
+        await open_user_window_if_live(session, user.id, target.id)
+        await session.commit()
+
+    # Run external network profile enrichment AFTER releasing the quota lock and committing
+    # UserTarget so slow external lookups cannot create an async quota TOCTOU window.
     if not target.avatar_url or not target.display_name:
-        await _enrich_profile(session, target, platform)
-    await session.commit()
+        if await _enrich_profile(session, target, platform):
+            await session.commit()
     is_live = await is_target_live(session, target)
     return TargetOut.from_model(target, platform.code, is_live, user_target=link)
 
@@ -475,72 +525,114 @@ async def update_target(
     lang = request.state.lang
     target, user_target = await _owned_target(session, user, target_id, lang)
     if user_target is None:
-        user_target = UserTarget(
-            user_id=user.id,
-            target_id=target.id,
-            status=target.status if target.status != "archived" else "active",
-            quality_pref="source",
-            check_interval_seconds=60,
-        )
-        session.add(user_target)
-        await session.flush()
-
-    if body.enabled is not None:
-        if body.enabled and user_target.status != "active":
-            settings = get_settings()
-            entitlements = resolve_user_entitlements(user, settings)
-            _ensure_active_subscription(entitlements, lang)
-            _ensure_free_byos_configured(user, entitlements, settings, lang)
-            if not entitlements.is_unlimited:
-                user_active_count = int(
-                    (
-                        await session.execute(
-                            select(func.count())
-                            .select_from(UserTarget)
-                            .where(
-                                UserTarget.user_id == user.id,
-                                UserTarget.status == "active",
-                            )
-                        )
-                    ).scalar_one()
-                    or 0
-                )
-                if user_active_count >= entitlements.max_targets:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=(
-                            f"Target quota exceeded ({entitlements.plan_tier} plan: "
-                            f"max {entitlements.max_targets} active targets per user)"
-                        ),
-                    )
-        user_target.status = "active" if body.enabled else "paused"
-        await session.flush()
-        if not body.enabled:
-            active_count = (
+        other_watcher_count = int(
+            (
                 await session.execute(
                     select(func.count())
                     .select_from(UserTarget)
-                    .where(UserTarget.target_id == target.id, UserTarget.status == "active")
+                    .where(UserTarget.target_id == target.id)
                 )
             ).scalar_one()
-            stop_session_too = active_count == 0
-            await close_user_window_for_target(
-                session, user.id, target.id, stop_session_too=stop_session_too
+            or 0
+        )
+        # Never subscribe an admin's personal watchlist to another member's target implicitly.
+        # Only create a UserTarget link when migrating an unowned legacy Target row.
+        if other_watcher_count == 0:
+            user_target = UserTarget(
+                user_id=user.id,
+                target_id=target.id,
+                status=target.status if target.status != "archived" else "active",
+                quality_pref="source",
+                check_interval_seconds=60,
             )
-            if stop_session_too:
+            session.add(user_target)
+            await session.flush()
+
+    if body.enabled is not None:
+        if user_target is not None:
+            was_active_before = user_target.status == "active"
+            if body.enabled and not was_active_before:
+                async with _user_quota_lock(user.id):
+                    await _lock_user_row_for_quota(session, user.id)
+                    settings = get_settings()
+                    entitlements = resolve_user_entitlements(user, settings)
+                    _ensure_active_subscription(entitlements, lang)
+                    _ensure_free_byos_configured(user, entitlements, settings, lang)
+                    if not entitlements.is_unlimited:
+                        user_active_count = int(
+                            (
+                                await session.execute(
+                                    select(func.count())
+                                    .select_from(UserTarget)
+                                    .where(
+                                        UserTarget.user_id == user.id,
+                                        UserTarget.status == "active",
+                                    )
+                                )
+                            ).scalar_one()
+                            or 0
+                        )
+                        if user_active_count >= entitlements.max_targets:
+                            raise HTTPException(
+                                status_code=400,
+                                detail=(
+                                    f"Target quota exceeded ({entitlements.plan_tier} plan: "
+                                    f"max {entitlements.max_targets} active targets per user)"
+                                ),
+                            )
+                    user_target.status = "active"
+                    await session.flush()
+                    if target.status != "active":
+                        target.status = "active"
+                        target.consecutive_failures = 0
+                        target.metadata_json = _clean_metadata(target)
+                        target.last_checked_at = None
+                    await open_user_window_if_live(session, user.id, target.id)
+            elif not body.enabled:
+                user_target.status = "paused"
+                await session.flush()
+                active_count = (
+                    await session.execute(
+                        select(func.count())
+                        .select_from(UserTarget)
+                        .where(UserTarget.target_id == target.id, UserTarget.status == "active")
+                    )
+                ).scalar_one()
+                stop_session_too = active_count == 0
+                if was_active_before:
+                    await close_user_window_for_target(
+                        session,
+                        user.id,
+                        target.id,
+                        stop_session_too=stop_session_too,
+                        allow_legacy_synth=True,
+                    )
+                if stop_session_too:
+                    target.status = "paused"
+                    await _request_stop(session, target.id)
+            else:
+                if target.status != "active":
+                    target.status = "active"
+                    target.consecutive_failures = 0
+                    target.metadata_json = _clean_metadata(target)
+                    target.last_checked_at = None
+                await open_user_window_if_live(session, user.id, target.id)
+        else:
+            # Admin toggling a member-only target from admin view: operate globally without
+            # enrolling Admin into UserTarget.
+            if not body.enabled:
                 target.status = "paused"
                 await _request_stop(session, target.id)
-        else:
-            if target.status != "active":
+            else:
                 target.status = "active"
                 target.consecutive_failures = 0
                 target.metadata_json = _clean_metadata(target)
                 target.last_checked_at = None
-            await open_user_window_if_live(session, user.id, target.id)
-    if body.quality_pref is not None:
-        user_target.quality_pref = body.quality_pref.value
-    if body.check_interval_seconds is not None:
-        user_target.check_interval_seconds = body.check_interval_seconds
+    if user_target is not None:
+        if body.quality_pref is not None:
+            user_target.quality_pref = body.quality_pref.value
+        if body.check_interval_seconds is not None:
+            user_target.check_interval_seconds = body.check_interval_seconds
     await session.commit()
     is_live = await is_target_live(session, target)
     return TargetOut.from_model(target, target.platform.code, is_live, user_target=user_target)
@@ -562,17 +654,36 @@ async def delete_target(
         await session.delete(user_target)
         await session.flush()
 
-    user_rec_ids = (
-        await session.execute(
-            select(UserRecording.recording_file_id)
-            .join(RecordingFile, RecordingFile.id == UserRecording.recording_file_id)
-            .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
-            .where(
-                RecordingSession.target_id == target_id,
-                UserRecording.user_id == user.id,
+    user_rec_ids = list(
+        (
+            await session.execute(
+                select(UserRecording.recording_file_id)
+                .join(RecordingFile, RecordingFile.id == UserRecording.recording_file_id)
+                .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+                .where(
+                    RecordingSession.target_id == target_id,
+                    UserRecording.user_id == user.id,
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
+    owned_clip_ids = list(
+        (
+            await session.execute(
+                select(RecordingFile.id)
+                .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+                .where(
+                    RecordingSession.target_id == target_id,
+                    RecordingFile.owner_user_id == user.id,
+                    RecordingFile.state != "deleted",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
     if user_rec_ids:
         await session.execute(
             delete(UserRecording).where(
@@ -585,7 +696,7 @@ async def delete_target(
     purged, archived = await _detach_target(session, target)
 
     stopped = []
-    recording_ids = []
+    recording_ids: list[str] = []
     if purged or archived:
         stopped = await _request_stop(session, target.id)
         recording_ids = await _purge_recordings(session, target_id)
@@ -600,6 +711,29 @@ async def delete_target(
         if active_count == 0:
             target.status = "paused"
             stopped = await _request_stop(session, target.id)
+
+        # Even while other watchers remain on a shared target, delete any unlinked
+        # RecordingFile / personal clip that now has ZERO remaining holders so other
+        # watchers never inherit it and storage doesn't leak.
+        candidate_file_ids = list(dict.fromkeys([*user_rec_ids, *owned_clip_ids]))
+        for fid in candidate_file_ids:
+            rem = (
+                await session.execute(
+                    select(func.count())
+                    .select_from(UserRecording)
+                    .where(UserRecording.recording_file_id == fid)
+                )
+            ).scalar_one()
+            if rem == 0:
+                rf = await session.get(RecordingFile, fid)
+                if rf is not None and rf.state not in ("deleted", "deleting"):
+                    if rf.owner_user_id is None:
+                        rf.owner_user_id = user.id
+                    rf.state = "deleting"
+                    rf.delete_progress_done = 0
+                    rf.delete_error = None
+                    session.add(rf)
+                    recording_ids.append(str(fid))
 
     await close_user_window_for_target(
         session,
@@ -641,13 +775,41 @@ async def list_target_sessions(
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
-    target, _ = await _owned_target(session, user, target_id, request.state.lang)
-    rows = (
-        await session.execute(
-            select(RecordingSession)
-            .where(RecordingSession.target_id == target.id)
-            .order_by(RecordingSession.created_at.desc())
+    target, ut = await _owned_target(session, user, target_id, request.state.lang)
+    stmt = select(RecordingSession).where(RecordingSession.target_id == target.id)
+    if not is_admin_user(user) and ut is not None:
+        cutoff = utc_now() - timedelta(minutes=1)
+        added_floor = (ut.added_at - timedelta(seconds=60)) if ut.added_at is not None else cutoff
+        has_my_window = exists(
+            select(literal(1))
+            .select_from(UserRecordingWindow)
+            .where(
+                UserRecordingWindow.session_id == RecordingSession.id,
+                UserRecordingWindow.user_id == user.id,
+                UserRecordingWindow.status != "empty",
+            )
         )
+        has_my_file = exists(
+            select(literal(1))
+            .select_from(UserRecording)
+            .join(RecordingFile, RecordingFile.id == UserRecording.recording_file_id)
+            .where(
+                RecordingFile.session_id == RecordingSession.id,
+                UserRecording.user_id == user.id,
+            )
+        )
+        stmt = stmt.where(
+            or_(
+                has_my_window,
+                has_my_file,
+                and_(
+                    UserTarget.status == "active" if False else literal(ut.status == "active"),
+                    RecordingSession.created_at >= added_floor,
+                ),
+            )
+        )
+    rows = (
+        await session.execute(stmt.order_by(RecordingSession.created_at.desc()))
     ).scalars().all()
     return [SessionOut.from_model(s) for s in rows]
 
@@ -664,6 +826,7 @@ async def stop_target_recording(
     lang = request.state.lang
     target, user_target = await _owned_target(session, user, target_id, lang)
     async with _stop_lock(target_id):
+        was_active_before = user_target is not None and user_target.status == "active"
         if user_target is not None:
             user_target.status = "paused"
             await session.flush()
@@ -675,9 +838,14 @@ async def stop_target_recording(
             )
         ).scalar_one()
         stop_session_too = active_count == 0
-        await close_user_window_for_target(
-            session, user.id, target.id, stop_session_too=stop_session_too
-        )
+        if was_active_before or (user_target is None and target.status == "active"):
+            await close_user_window_for_target(
+                session,
+                user.id,
+                target.id,
+                stop_session_too=stop_session_too,
+                allow_legacy_synth=was_active_before,
+            )
         if stop_session_too:
             target.status = "paused"
             active_ids = await _request_stop(session, target.id)

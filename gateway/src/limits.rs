@@ -141,16 +141,30 @@ pub fn check_node_upload_limit(path: &str, content_length: Option<&str>) -> bool
     }
 }
 
+fn is_plausible_bearer_token(token: &str) -> bool {
+    if token.starts_with("sk_") && token.len() >= 10 {
+        return true;
+    }
+    if token.len() >= 20 {
+        return true;
+    }
+    let mut parts = token.split('.');
+    matches!(
+        (parts.next(), parts.next(), parts.next(), parts.next()),
+        (Some(a), Some(b), Some(c), None) if !a.is_empty() && !b.is_empty() && !c.is_empty()
+    )
+}
+
 fn client_token_key(auth_header: Option<&str>, node_auth_header: Option<&str>) -> Option<[u8; 33]> {
     if let Some(auth) = auth_header {
         if auth.len() >= 7 && auth[..7].eq_ignore_ascii_case("bearer ") {
             let token = auth[7..].trim();
-            if !token.is_empty() {
+            if !token.is_empty() && is_plausible_bearer_token(token) {
                 return Some(tagged_sha256(b't', token));
             }
         }
     }
-    if let Some(node) = node_auth_header.map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(node) = node_auth_header.map(str::trim).filter(|s| s.len() >= 16) {
         return Some(tagged_sha256(b'n', node));
     }
     None

@@ -52,7 +52,7 @@ class ProgressReportRequest(BaseModel):
 class FinishJobRequest(BaseModel):
     session_id: str
     node_name: str
-    status: str = "finished"  # finished, failed
+    status: Literal["finished", "failed"] = "finished"  # finished, failed
     error_message: str | None = None
     file_size_bytes: int | None = None
     duration_seconds: int | None = None

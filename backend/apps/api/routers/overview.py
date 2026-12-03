@@ -5,10 +5,10 @@ from datetime import datetime, time, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import case, desc, distinct, func, select, union
+from sqlalchemy import case, desc, distinct, func, literal, or_, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth import get_current_user, is_admin_user
+from apps.api.auth import get_current_user, is_owner_privileged
 from apps.api.routers.recordings import _owned_stmt
 from packages.core.logging import get_logger
 from packages.db.models import RecordingFile, RecordingSession, Target, User, UserTarget
@@ -46,18 +46,45 @@ class ArchiveStorageOut(BaseModel):
     top_targets: list[TargetStorageOut] = Field(default_factory=list)
 
 
-def _visible_target_scope(user: User):
+def _visible_target_scope(user: User, *, scope: str = "mine", active_only: bool = False):
     """Target IDs the caller may see. Archived rows are history tombstones."""
-    if is_admin_user(user):
+    if scope == "all" and is_owner_privileged(user):
         return select(Target.id.label("target_id")).where(Target.status != "archived")
-    return (select(Target.id.label("target_id")).join(UserTarget, UserTarget.target_id == Target.id)
-            .where(UserTarget.user_id == user.id))
+    if is_owner_privileged(user):
+        has_any_watcher = (
+            select(literal(1))
+            .select_from(UserTarget)
+            .where(UserTarget.target_id == Target.id)
+            .correlate(Target)
+            .exists()
+        )
+        own_filter = (UserTarget.user_id.isnot(None) & (UserTarget.status == "active")) if active_only else UserTarget.user_id.isnot(None)
+        unowned_filter = (~has_any_watcher & (Target.status == "active")) if active_only else (~has_any_watcher)
+        return (
+            select(Target.id.label("target_id"))
+            .outerjoin(
+                UserTarget,
+                (UserTarget.target_id == Target.id) & (UserTarget.user_id == user.id),
+            )
+            .where(
+                Target.status != "archived",
+                or_(own_filter, unowned_filter),
+            )
+        )
+    stmt = (
+        select(Target.id.label("target_id"))
+        .join(UserTarget, UserTarget.target_id == Target.id)
+        .where(UserTarget.user_id == user.id, Target.status != "archived")
+    )
+    if active_only:
+        stmt = stmt.where(UserTarget.status == "active")
+    return stmt
 
 
-def _archive_totals_stmt(user: User):
+def _archive_totals_stmt(user: User, *, scope: str = "mine"):
     """Archive scope shared by the storage KPI and the diagnostics counters."""
     return (
-        _owned_stmt(user)
+        _owned_stmt(user, scope=scope)
         .with_only_columns(
             func.coalesce(func.sum(RecordingFile.file_size_bytes), 0).label("bytes"),
             func.count(RecordingFile.id).label("count"),
@@ -67,19 +94,21 @@ def _archive_totals_stmt(user: User):
     )
 
 
-async def overview_target_count(db: AsyncSession, user: User) -> int:
-    stmt = select(func.count()).select_from(_visible_target_scope(user).subquery())
+async def overview_target_count(db: AsyncSession, user: User, *, scope: str = "mine") -> int:
+    stmt = select(func.count()).select_from(_visible_target_scope(user, scope=scope).subquery())
     return int((await db.execute(stmt)).scalar_one() or 0)
 
 
-async def overview_archive_file_count(db: AsyncSession, user: User) -> int:
+async def overview_archive_file_count(db: AsyncSession, user: User, *, scope: str = "mine") -> int:
     # Use the same statement as the storage KPI: a second hand-written filter
     # is exactly the drift this refactor is meant to remove.
-    row = (await db.execute(_archive_totals_stmt(user))).one()
+    row = (await db.execute(_archive_totals_stmt(user, scope=scope))).one()
     return int(row._mapping["count"] or 0)
 
 
-async def overview_counters(db: AsyncSession, user: User) -> dict[str, int]:
+async def overview_counters(
+    db: AsyncSession, user: User, *, scope: str = "mine"
+) -> dict[str, int]:
     """Live + recording counters in ONE statement, scoped to visible targets.
 
     Shared with /api/v1/system/status so the dashboard and the diagnostics page
@@ -87,7 +116,8 @@ async def overview_counters(db: AsyncSession, user: User) -> dict[str, int]:
     tombstones kept only for recording history: they are excluded from both the
     live union and the recording count.
     """
-    target_scope = _visible_target_scope(user)
+    target_scope = _visible_target_scope(user, scope=scope)
+    active_target_scope = _visible_target_scope(user, scope=scope, active_only=True)
 
     live_from_sessions = select(RecordingSession.target_id.label("target_id")).where(
         RecordingSession.status.in_(("pending", "claimed", "recording"))
@@ -95,15 +125,13 @@ async def overview_counters(db: AsyncSession, user: User) -> dict[str, int]:
     live_from_flags = select(Target.id.label("target_id")).where(Target.is_live.is_(True))
     live_targets = union(live_from_sessions, live_from_flags).subquery()
     scoped_targets = target_scope.subquery()
+    scoped_active_targets = active_target_scope.subquery()
     live_count = select(func.count(distinct(live_targets.c.target_id))).where(
         live_targets.c.target_id.in_(select(scoped_targets.c.target_id))
     ).scalar_subquery()
-    # Keep the recording counter inside the same visible target scope as live_count.
-    # This excludes orphaned historical sessions for archived targets while still
-    # allowing admins to see recordings for targets owned by every account.
     recording_count = select(func.count(RecordingSession.id)).where(
         RecordingSession.status == "recording",
-        RecordingSession.target_id.in_(select(scoped_targets.c.target_id)),
+        RecordingSession.target_id.in_(select(scoped_active_targets.c.target_id)),
     )
     row = (await db.execute(select(live_count.label("live_count"), recording_count.scalar_subquery().label("recording_count")))).one()
     return {"live_count": int(row.live_count or 0), "recording_count": int(row.recording_count or 0)}
@@ -111,11 +139,13 @@ async def overview_counters(db: AsyncSession, user: User) -> dict[str, int]:
 
 @router.get("/snapshot", response_model=dict[str, int])
 async def overview_snapshot(
+    scope: str = Query("mine", pattern="^(mine|all)$"),
     db: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ) -> dict[str, int]:
     """Return both counters in one SQL statement so they share one DB snapshot."""
-    result = await overview_counters(db, user)
+    scope_val = scope if isinstance(scope, str) else "mine"
+    result = await overview_counters(db, user, scope=scope_val)
     log.info("overview.snapshot", user_id=str(user.id), **result)
     return result
 
@@ -128,6 +158,7 @@ async def overview_storage(
     # One offset per local day, plus the offset for the day after the window.
     # JS getTimezoneOffset() at each local midnight, so DST is handled per day.
     tz_offsets_minutes: list[int] = Query(default=[]),
+    scope: str = Query("mine", pattern="^(mine|all)$"),
     db: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ) -> ArchiveStorageOut:
@@ -179,12 +210,13 @@ async def overview_storage(
     # _owned_stmt() is the single source of truth for recording visibility.
     # with_only_columns() keeps every join/filter but replaces the entity select
     # with DB-side aggregates, so COUNT/SUM never see a truncated page.
-    totals = (await db.execute(_archive_totals_stmt(user))).one()
+    scope_val = scope if isinstance(scope, str) else "mine"
+    totals = (await db.execute(_archive_totals_stmt(user, scope=scope_val))).one()
 
     # One SQL GROUP BY returns at most `days` rows instead of pulling every
     # recording in the window into Python. CASE keeps this portable across the
     # SQLite (dev/prod) and Postgres dialects without DATE_TRUNC/STRFTIME forks.
-    scoped = _owned_stmt(user).subquery()
+    scoped = _owned_stmt(user, scope=scope_val).subquery()
     day_expr = case(
         *[
             ((scoped.c.created_at >= start) & (scoped.c.created_at < end), key)

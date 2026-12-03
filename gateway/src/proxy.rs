@@ -98,6 +98,15 @@ impl StreamKeeperGateway {
         }
     }
 
+    fn is_internal_hop_ip(ip: IpAddr) -> bool {
+        match ip.to_canonical() {
+            IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+            IpAddr::V6(v6) => {
+                v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local()
+            }
+        }
+    }
+
     fn resolve_client_ip(&self, session: &Session) -> (String, bool) {
         let peer_ip = session
             .client_addr()
@@ -111,19 +120,26 @@ impl StreamKeeperGateway {
                 .get("cf-connecting-ip")
                 .and_then(|v| v.to_str().ok())
             {
-                let trimmed = cf.trim();
-                if !trimmed.is_empty() {
-                    return (trimmed.to_string(), true);
+                if let Ok(parsed) = cf.trim().parse::<IpAddr>() {
+                    return (parsed.to_string(), true);
                 }
             }
             if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
-                if let Some(first) = xff
-                    .split(',')
-                    .next()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    return (first.to_string(), true);
+                // Walk right-to-left (proxy-appended order) and pick the right-most untrusted
+                // public IP so client-supplied left-side XFF values cannot spoof identity.
+                let mut fallback_ip: Option<IpAddr> = None;
+                for raw_part in xff.rsplit(',') {
+                    if let Ok(parsed) = raw_part.trim().parse::<IpAddr>() {
+                        if fallback_ip.is_none() {
+                            fallback_ip = Some(parsed);
+                        }
+                        if !Self::is_internal_hop_ip(parsed) {
+                            return (parsed.to_string(), true);
+                        }
+                    }
+                }
+                if let Some(ip) = fallback_ip {
+                    return (ip.to_string(), true);
                 }
             }
         }
@@ -314,6 +330,7 @@ impl ProxyHttp for StreamKeeperGateway {
                             params.p.as_deref(),
                             params.dl.as_deref(),
                             params.r.as_deref(),
+                            params.m.as_deref(),
                             node_auth,
                             &self.config.secret_key,
                             effective_edge_secret,

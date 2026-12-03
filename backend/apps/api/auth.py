@@ -280,10 +280,11 @@ async def get_current_user(
 
 
 def require_role(allowed_roles: list[str] | str) -> Callable:
-    """FastAPI dependency to enforce User roles."""
+    """FastAPI dependency to enforce User roles and active (non-suspended) status."""
     roles = [allowed_roles] if isinstance(allowed_roles, str) else allowed_roles
 
     async def _role_checker(user: User = Depends(get_current_user)) -> User:
+        ensure_not_suspended(user)
         email = (user.email or "").strip().lower()
         if (
             (email and email in get_settings().admin_emails_set)
