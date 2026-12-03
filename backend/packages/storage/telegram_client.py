@@ -123,6 +123,9 @@ class TelegramClient:
         )
         self._chat_id = self._archive_chats[0] if self._archive_chats else settings.telegram_chat_id
         self._api_base = settings.telegram_api_base.rstrip("/")
+        self._is_public_api = (
+            not self._api_base or "api.telegram.org" in self._api_base.lower()
+        )
         self._bot_api_data_dir = (
             getattr(settings, "telegram_bot_api_data_dir", "") or ""
         ).rstrip("/")
@@ -134,10 +137,17 @@ class TelegramClient:
         limits = httpx.Limits(max_connections=32, max_keepalive_connections=16)
         timeout = httpx.Timeout(self._request_timeout, connect=15.0, pool=15.0)
         self._client = httpx.AsyncClient(timeout=timeout, limits=limits)
+        self._get_file_timeout = httpx.Timeout(
+            min(float(self._request_timeout), 12.0), connect=5.0, pool=5.0
+        )
+        self._download_timeout = httpx.Timeout(
+            min(float(self._request_timeout), 25.0), connect=5.0, pool=5.0
+        )
 
         self._rate_limiter = asyncio.Lock()
         self._last_upload_time = 0.0
         self._last_api_time = 0.0
+        self._last_api_time_by_token: dict[str, float] = {}
 
         self._upload_concurrency = max(1, int(getattr(settings, "telegram_upload_concurrency", 1)))
         self._upload_slots = asyncio.Semaphore(self._upload_concurrency)
@@ -208,13 +218,16 @@ class TelegramClient:
                 if len(parts) == 2 and parts[0]:
                     if parts[0].isdigit():
                         candidates.append(parts[1].lstrip("/"))
-                        candidates.append(rest)
+                        if not self._is_public_api:
+                            candidates.append(rest)
                     else:
                         candidates.append(rest)
-                        candidates.append(parts[1].lstrip("/"))
+                        if not self._is_public_api:
+                            candidates.append(parts[1].lstrip("/"))
                 elif rest:
                     candidates.append(rest)
-        candidates.append(normalized.lstrip("/"))
+        if not candidates or not self._is_public_api:
+            candidates.append(normalized.lstrip("/"))
         return list(dict.fromkeys(candidates))
 
     def _candidate_tokens_for_file_path(self, file_path: str, path_candidates: list[str]) -> list[str]:
@@ -307,7 +320,7 @@ class TelegramClient:
     async def close(self):
         await self._client.aclose()
 
-    async def _wait_for_rate_limit(self, is_heavy: bool):
+    async def _wait_for_rate_limit(self, is_heavy: bool, *, token_key: str | None = None):
         async with self._rate_limiter:
             now = asyncio.get_event_loop().time()
             if is_heavy:
@@ -317,14 +330,23 @@ class TelegramClient:
                 self._last_upload_time = ready_at
             else:
                 interval = self._min_api_interval
-                last = self._last_api_time
-                ready_at = max(last + interval, now)
-                self._last_api_time = ready_at
+                if token_key:
+                    last = self._last_api_time_by_token.get(token_key, 0.0)
+                    ready_at = max(last + interval, now)
+                    self._last_api_time_by_token[token_key] = ready_at
+                    if len(self._last_api_time_by_token) > 64:
+                        self._last_api_time_by_token.pop(next(iter(self._last_api_time_by_token)), None)
+                else:
+                    last = self._last_api_time
+                    ready_at = max(last + interval, now)
+                    self._last_api_time = ready_at
             wait = ready_at - now
         if wait > 0:
             await asyncio.sleep(wait)
 
-    async def _request_with_retry(self, method: str, url_path: str, **kwargs) -> httpx.Response:
+    async def _request_with_retry(
+        self, method: str, url_path: str, *, rate_limit_key: str | None = None, **kwargs
+    ) -> httpx.Response:
         url = f"{self._api_base}{url_path}"
         backoff = _RETRY_BACKOFF
         attempts = 0
@@ -333,7 +355,7 @@ class TelegramClient:
 
         while True:
             attempts += 1
-            await self._wait_for_rate_limit(is_heavy)
+            await self._wait_for_rate_limit(is_heavy, token_key=rate_limit_key)
             masked_url = self._redact_url(url)
             try:
                 response = await self._client.request(method, url, **kwargs)
@@ -617,47 +639,109 @@ class TelegramClient:
             )
         raise last_exc or RuntimeError(f"sendDocument exhausted retries for {filename}")
 
+    def _remember_resolved_file_path(self, file_id: str, token: str, file_path: str) -> None:
+        self._remember_lru(self._file_id_tokens, file_id, token, self._max_token_cache)
+        for variant in self._file_path_candidates(file_path):
+            self._remember_lru(self._file_path_tokens, variant, token, self._max_token_cache)
+        self._remember_lru(self._file_path_tokens, file_path, token, self._max_token_cache)
+
+    async def _get_file_path_one(self, token: str, file_id: str) -> tuple[str, str]:
+        response = await self._request_with_retry(
+            "POST",
+            f"/bot{token}/getFile",
+            rate_limit_key=token,
+            json={"file_id": file_id},
+            timeout=self._get_file_timeout,
+        )
+        result = response.json()
+        if not result.get("ok"):
+            raise ValueError(f"Telegram getFile failed: {result.get('description')}")
+        return token, result["result"]["file_path"]
+
+    async def _probe_get_file_parallel(
+        self, tokens: list[str], file_id: str, *, base_index: int = 0
+    ) -> str:
+        tasks = {
+            asyncio.create_task(self._get_file_path_one(tok, file_id)): (base_index + i, tok)
+            for i, tok in enumerate(tokens)
+        }
+        pending = set(tasks.keys())
+        last_exc: Exception | None = None
+        try:
+            while pending:
+                done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                for task in done:
+                    pool_idx, _tok = tasks[task]
+                    try:
+                        winning_token, file_path = task.result()
+                    except TelegramFileTooBigError:
+                        raise
+                    except httpx.HTTPStatusError as exc:
+                        last_exc = exc
+                        if exc.response.status_code in (400, 401, 403, 404):
+                            log.debug(
+                                "telegram.get_file_token_miss",
+                                pool_index=pool_idx,
+                                status_code=exc.response.status_code,
+                            )
+                            continue
+                        raise
+                    except ValueError as exc:
+                        last_exc = exc
+                        log.debug("telegram.get_file_token_miss", pool_index=pool_idx, error=str(exc))
+                        continue
+                    except (httpx.TransportError, TimeoutError) as exc:
+                        last_exc = exc
+                        log.debug(
+                            "telegram.get_file_token_transport_miss",
+                            pool_index=pool_idx,
+                            error_type=type(exc).__name__,
+                        )
+                        continue
+                    self._remember_resolved_file_path(file_id, winning_token, file_path)
+                    if pool_idx > 0:
+                        log.info("telegram.get_file_pool_resolved", pool_index=pool_idx)
+                    return file_path
+        finally:
+            for remaining in pending:
+                remaining.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+        assert last_exc is not None
+        raise last_exc
+
     async def get_file_path(self, file_id: str) -> str:
         candidates = self._candidate_tokens_for_file_id(file_id)
-        last_exc: Exception | None = None
-        for idx, token in enumerate(candidates):
+        if len(candidates) == 1:
+            token, file_path = await self._get_file_path_one(candidates[0], file_id)
+            self._remember_resolved_file_path(file_id, token, file_path)
+            return file_path
+
+        # Fast path: when we already remember the owning bot for this file_id,
+        # try ONLY that bot first (1 RPC). Only probe the remaining bots in
+        # parallel if it misses.
+        remembered = self._file_id_tokens.get(file_id)
+        if remembered and candidates and candidates[0] == remembered:
             try:
-                response = await self._request_with_retry(
-                    "POST",
-                    f"/bot{token}/getFile",
-                    json={"file_id": file_id},
-                )
-                result = response.json()
-                if not result.get("ok"):
-                    raise ValueError(f"Telegram getFile failed: {result.get('description')}")
-                file_path = result["result"]["file_path"]
-                self._remember_lru(self._file_id_tokens, file_id, token, self._max_token_cache)
-                for variant in self._file_path_candidates(file_path):
-                    self._remember_lru(self._file_path_tokens, variant, token, self._max_token_cache)
-                self._remember_lru(self._file_path_tokens, file_path, token, self._max_token_cache)
-                if idx > 0:
-                    log.info("telegram.get_file_pool_resolved", pool_index=idx)
+                token, file_path = await self._get_file_path_one(candidates[0], file_id)
+                self._remember_resolved_file_path(file_id, token, file_path)
                 return file_path
             except TelegramFileTooBigError:
                 raise
-            except httpx.HTTPStatusError as exc:
-                last_exc = exc
-                if exc.response.status_code in (400, 401, 403, 404) and idx + 1 < len(candidates):
-                    log.debug(
-                        "telegram.get_file_token_miss",
-                        pool_index=idx,
-                        status_code=exc.response.status_code,
-                    )
-                    continue
-                raise
-            except ValueError as exc:
-                last_exc = exc
-                if idx + 1 < len(candidates):
-                    log.debug("telegram.get_file_token_miss", pool_index=idx, error=str(exc))
-                    continue
-                raise
-        assert last_exc is not None
-        raise last_exc
+            except (httpx.HTTPStatusError, ValueError) as exc:
+                if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code not in (
+                    400,
+                    401,
+                    403,
+                    404,
+                ):
+                    raise
+                log.debug("telegram.get_file_token_miss", pool_index=0, error=str(exc))
+                return await self._probe_get_file_parallel(candidates[1:], file_id, base_index=1)
+
+        # Unknown owning bot across a multi-bot pool: probe all candidate bots
+        # concurrently so resolution finishes in 1 RTT instead of N sequential RTTs.
+        return await self._probe_get_file_parallel(candidates, file_id, base_index=0)
 
     async def stream_file(self, file_path: str, chunk_size: int = 262144) -> AsyncIterator[bytes]:
         if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path):
@@ -681,7 +765,7 @@ class TelegramClient:
             url = f"{self._api_base}/file/bot{tok}/{clean_path}"
             masked_url = self._redact_url(url)
             try:
-                async with self._client.stream("GET", url) as r:
+                async with self._client.stream("GET", url, timeout=self._download_timeout) as r:
                     if int(getattr(r, "status_code", 200) or 200) >= 400:
                         desc = ""
                         try:
@@ -690,6 +774,8 @@ class TelegramClient:
                         except Exception:  # noqa: BLE001
                             pass
                         raise TelegramAPIError(r, masked_url=masked_url, description=desc, method="GET")
+                    self._remember_lru(self._file_path_tokens, file_path, tok, self._max_token_cache)
+                    self._remember_lru(self._file_path_tokens, clean_path, tok, self._max_token_cache)
                     async for chunk in r.aiter_bytes(chunk_size):
                         yield chunk
                 return

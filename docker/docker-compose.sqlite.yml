@@ -343,7 +343,7 @@ services:
       - tg_cache:/srv/media:ro
     mem_reservation: ${CADDY_MEM_RESERVATION:-16m}
     mem_limit: ${CADDY_MEM_LIMIT:-32m}
-    pids_limit: ${CADDY_PIDS_LIMIT:-32}
+    pids_limit: ${CADDY_PIDS_LIMIT:-64}
     cap_drop:
       - ALL
     security_opt:

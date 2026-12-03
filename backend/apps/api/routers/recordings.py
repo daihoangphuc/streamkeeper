@@ -277,12 +277,17 @@ async def list_recordings(
 
     storage = get_storage()
     if getattr(storage, "cache_dir", None):
-        from apps.api.routers._telegram_media import _download_key_to_cache
+        from apps.api.routers._telegram_media import (
+            _download_key_to_cache,
+            _wait_for_foreground_idle,
+        )
 
         async def _safe_prewarm(key: str) -> None:
             sem = _get_thumb_prewarm_semaphore()
             try:
+                await _wait_for_foreground_idle()
                 async with sem:
+                    await _wait_for_foreground_idle()
                     await _download_key_to_cache(storage, key, storage.settings)
             except Exception as exc:  # noqa: BLE001
                 log.debug("recordings.thumbnail_prewarm_failed", key=key, err=str(exc))

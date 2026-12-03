@@ -1361,3 +1361,137 @@ async def test_vod_manifest_mem_cache_reuses_parsed_timeline_and_invalidates_on_
             if k[0] == cache_path:
                 module._VOD_MANIFEST_MEM_CACHE.pop(k, None)
         await storage.client.close()
+
+
+@pytest.mark.asyncio
+async def test_public_cloud_api_file_path_candidates_avoids_bogus_404_variants(tmp_path):
+    """On https://api.telegram.org, mapped /var/lib/telegram-bot-api/documents/file_x.ts
+    must emit ONLY 'documents/file_x.ts', never bogus 404 fallback paths."""
+    settings = Settings(
+        telegram_bot_token="111:BOT1",
+        telegram_bot_tokens="111:BOT1,222:BOT2,333:BOT3,444:BOT4",
+        telegram_chat_id="-1001234567890",
+        telegram_api_base="https://api.telegram.org",
+        telegram_bot_api_data_dir="/var/lib/telegram-bot-api",
+        telegram_cache_dir=str(tmp_path),
+        secret_key="some_test_secret_key_that_is_long_enough_to_pass_validation",
+    )
+    storage = TelegramStorage(settings)
+    try:
+        cands = storage.client._file_path_candidates(
+            "/var/lib/telegram-bot-api/documents/file_999.ts"
+        )
+        assert cands == ["documents/file_999.ts"]
+        cands_with_bot = storage.client._file_path_candidates(
+            "/var/lib/telegram-bot-api/444/documents/file_999.ts"
+        )
+        assert cands_with_bot == ["documents/file_999.ts"]
+    finally:
+        await storage.client.close()
+
+
+@pytest.mark.asyncio
+async def test_multi_bot_get_file_path_probes_in_parallel(tmp_path):
+    """Cold segment owned by the 4th bot in a 4-bot pool resolves in ~1 RTT via parallel probe."""
+    import time
+
+    import httpx
+
+    settings = Settings(
+        telegram_bot_token="111:BOT1",
+        telegram_bot_tokens="111:BOT1,222:BOT2,333:BOT3,444:BOT4",
+        telegram_chat_id="-1001234567890",
+        telegram_api_base="https://api.telegram.org",
+        telegram_min_api_interval=0.0,
+        telegram_cache_dir=str(tmp_path),
+        secret_key="some_test_secret_key_that_is_long_enough_to_pass_validation",
+    )
+    storage = TelegramStorage(settings)
+
+    async def slow_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        await asyncio.sleep(0.08)
+        if "/bot444:BOT4/getFile" in url:
+            return httpx.Response(200, json={"ok": True, "result": {"file_path": "documents/bot4.ts"}})
+        return httpx.Response(400, json={"ok": False, "description": "Bad Request: wrong file_id"})
+
+    storage.client._client = httpx.AsyncClient(transport=httpx.MockTransport(slow_handler))
+    try:
+        t0 = time.perf_counter()
+        resolved = await storage.client.get_file_path("cold_file_bot4")
+        elapsed = time.perf_counter() - t0
+        assert resolved == "documents/bot4.ts"
+        # 4 sequential 80ms calls would take >= 0.32s; parallel must finish near 1 RTT.
+        assert elapsed < 0.24
+    finally:
+        await storage.client.close()
+
+
+@pytest.mark.asyncio
+async def test_switching_videos_cancels_stale_cross_prefix_background_tasks(tmp_path, monkeypatch):
+    """Opening or seeking Video 3 cancels background warm/seek/prefetch tasks from Video 1 & 2."""
+    from apps.api.routers import _telegram_media as module
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    settings = _settings(str(tmp_path))
+    storage = TelegramStorage(settings)
+    await storage.ensure_bucket()
+
+    prefix_v1 = "tiktok/u/video-1"
+    prefix_v2 = "tiktok/u/video-2"
+    prefix_v3 = "tiktok/u/video-3"
+    await _seed_object(
+        storage_key=f"{prefix_v3}/seg_00050.ts",
+        file_id="fid_v3_50",
+        state="uploaded",
+        size_bytes=16,
+        content_type="video/mp2t",
+    )
+
+    started = [asyncio.Event() for _ in range(3)]
+    cancelled = [asyncio.Event() for _ in range(3)]
+
+    async def sleeper(idx: int):
+        started[idx].set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled[idx].set()
+            raise
+
+    t_v1_warm = asyncio.create_task(sleeper(0))
+    t_v2_seek = asyncio.create_task(sleeper(1))
+    t_v2_pref = asyncio.create_task(sleeper(2))
+    await asyncio.gather(*(ev.wait() for ev in started))
+
+    module._PLAYBACK_WARM_TASKS[prefix_v1] = t_v1_warm
+    module._SEEK_WARM_TASKS[f"{prefix_v2}:seek:80"] = t_v2_seek
+    module._track_prefetch_task(prefix_v2, t_v2_pref)
+
+    downloaded: list[str] = []
+
+    async def spy_download(_store, key: str, _settings, prefetched_obj=None):
+        downloaded.append(key)
+
+    monkeypatch.setattr(module, "_download_key_to_cache", spy_download)
+    try:
+        await module.warm_seek_cache(
+            storage, f"{prefix_v3}/index.m3u8", settings, target_segment=50, window=1
+        )
+        v3_task = module._SEEK_WARM_TASKS.get(f"{prefix_v3}:seek:50")
+        assert v3_task is not None
+        await v3_task
+        await asyncio.gather(t_v1_warm, t_v2_seek, t_v2_pref, return_exceptions=True)
+
+        assert all(ev.is_set() for ev in cancelled)
+        assert downloaded == [f"{prefix_v3}/seg_00050.ts"]
+    finally:
+        for k in list(module._PLAYBACK_WARM_TASKS):
+            module._PLAYBACK_WARM_TASKS.pop(k, None)
+        for k in list(module._SEEK_WARM_TASKS):
+            module._SEEK_WARM_TASKS.pop(k, None)
+        await storage.client.close()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)

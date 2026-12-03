@@ -196,7 +196,7 @@ export function PlayerTimeline({
           timeDisplayRef.current.textContent = formatPlayerTime(Math.floor(target));
         }
         setHoverPreview({ time: target, xPct: ratio * 100 });
-        sendSeekHintRef.current(target, true);
+        sendSeekHintRef.current(target, false);
         revealControls();
       }}
       onPointerMove={(e) => {

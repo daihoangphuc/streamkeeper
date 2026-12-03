@@ -58,6 +58,156 @@ function remainingSignedTtlSeconds(url: URL): number {
   return remaining > 0 ? Math.min(86400, remaining) : 0;
 }
 
+function buildEdgeCacheHeaders(source: Headers, ttlSeconds: number): Headers {
+  const headers = new Headers(source);
+  headers.delete("set-cookie");
+  // Cloudflare Cache API refuses to store responses with `Cache-Control: private`.
+  // Signed /media/* URLs are HMAC-authenticated capability URLs bucketed by exp,
+  // so storing them at Cloudflare Edge strictly bounded by remaining exp TTL is safe.
+  headers.set("Cache-Control", `public, max-age=${ttlSeconds}, immutable`);
+  return headers;
+}
+
+function buildBrowserMediaHeaders(
+  source: Headers,
+  ttlSeconds: number,
+  cacheStatus: "HIT" | "MISS",
+): Headers {
+  const headers = new Headers(source);
+  headers.set("Cache-Control", `private, max-age=${ttlSeconds}, immutable`);
+  headers.set("X-StreamKeeper-Edge-Cache", cacheStatus);
+  return headers;
+}
+
+/**
+ * Stream an upstream media response to the browser while feeding Cloudflare's
+ * Edge Cache ONLY as long as the browser stays connected.
+ *
+ * Previously `ctx.waitUntil(edgeCache.put(key, upstream.clone()))` teed the
+ * ReadableStream unconditionally: when the viewer scrubbed away and aborted
+ * the browser request, the Worker kept draining the full multi-MB segment from
+ * the 1 GB VPS (and then discarded it anyway because of `Cache-Control: private`).
+ */
+export function streamWithCancelAwareEdgeCache(
+  upstream: Response,
+  cacheKey: Request,
+  ttlSeconds: number,
+  edgeCache: Cache,
+  ctx?: ExecutionContextLike,
+): Response {
+  const cacheHeaders = buildEdgeCacheHeaders(upstream.headers, ttlSeconds);
+  const clientHeaders = buildBrowserMediaHeaders(upstream.headers, ttlSeconds, "MISS");
+
+  if (!upstream.body) {
+    const putPromise = edgeCache
+      .put(
+        cacheKey,
+        new Response(null, {
+          status: upstream.status,
+          statusText: upstream.statusText,
+          headers: cacheHeaders,
+        }),
+      )
+      .catch(() => {});
+    if (ctx?.waitUntil) ctx.waitUntil(putPromise);
+    return new Response(null, {
+      status: upstream.status,
+      statusText: upstream.statusText,
+      headers: clientHeaders,
+    });
+  }
+
+  const reader = upstream.body.getReader();
+  let cacheCtrl: ReadableStreamDefaultController<Uint8Array> | null = null;
+  let cacheClosed = false;
+  let clientAborted = false;
+
+  const closeCache = () => {
+    if (cacheClosed || !cacheCtrl) return;
+    cacheClosed = true;
+    try {
+      cacheCtrl.close();
+    } catch {
+      /* already closed */
+    }
+  };
+
+  const failCache = (reason: unknown) => {
+    if (cacheClosed || !cacheCtrl) return;
+    cacheClosed = true;
+    try {
+      cacheCtrl.error(reason instanceof Error ? reason : new Error("edge cache stream aborted"));
+    } catch {
+      /* already errored or closed */
+    }
+  };
+
+  const cacheStream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      cacheCtrl = controller;
+    },
+    cancel() {
+      cacheClosed = true;
+    },
+  });
+
+  const putPromise = edgeCache
+    .put(
+      cacheKey,
+      new Response(cacheStream, {
+        status: upstream.status,
+        statusText: upstream.statusText,
+        headers: cacheHeaders,
+      }),
+    )
+    .catch(() => {});
+  if (ctx?.waitUntil) {
+    ctx.waitUntil(putPromise);
+  }
+
+  const clientStream = new ReadableStream<Uint8Array>({
+    async pull(clientCtrl) {
+      if (clientAborted) return;
+      try {
+        const { done, value } = await reader.read();
+        if (done) {
+          closeCache();
+          clientCtrl.close();
+          return;
+        }
+        if (value) {
+          clientCtrl.enqueue(value);
+          if (!cacheClosed && cacheCtrl) {
+            try {
+              cacheCtrl.enqueue(value);
+            } catch {
+              cacheClosed = true;
+            }
+          }
+        }
+      } catch (err) {
+        failCache(err);
+        clientCtrl.error(err);
+      }
+    },
+    async cancel(reason) {
+      clientAborted = true;
+      failCache(reason ?? new Error("client aborted media request"));
+      try {
+        await reader.cancel(reason);
+      } catch {
+        /* ignore upstream cancel errors */
+      }
+    },
+  });
+
+  return new Response(clientStream, {
+    status: upstream.status,
+    statusText: upstream.statusText,
+    headers: clientHeaders,
+  });
+}
+
 function jsonError(status: number, detail: string): Response {
   return new Response(JSON.stringify({ detail }), {
     status,
@@ -148,9 +298,11 @@ export default {
       try {
         const cached = await edgeCache.match(cacheKey);
         if (cached) {
-          const hit = new Response(cached.body, cached);
-          hit.headers.set("X-StreamKeeper-Edge-Cache", "HIT");
-          return hit;
+          return new Response(cached.body, {
+            status: cached.status,
+            statusText: cached.statusText,
+            headers: buildBrowserMediaHeaders(cached.headers, mediaEdgeTtl, "HIT"),
+          });
         }
       } catch {
         /* ignore Cloudflare Cache API read errors and fall through to origin */
@@ -160,10 +312,7 @@ export default {
     const r2Response = await tryServeSignedR2Asset(request, url, env);
     if (r2Response) {
       if (cacheableImmutableMedia && r2Response.status === 200 && edgeCache && cacheKey) {
-        const putPromise = edgeCache.put(cacheKey, r2Response.clone()).catch(() => {});
-        if (ctx?.waitUntil) {
-          ctx.waitUntil(putPromise);
-        }
+        return streamWithCancelAwareEdgeCache(r2Response, cacheKey, mediaEdgeTtl, edgeCache, ctx);
       }
       return r2Response;
     }
@@ -222,13 +371,7 @@ export default {
       // giu nguyen status/headers va toi uu CPU time 10ms cua goi Free).
       const upstream = await fetch(target, init);
       if (cacheableImmutableMedia && upstream.status === 200 && edgeCache && cacheKey) {
-        const putPromise = edgeCache.put(cacheKey, upstream.clone()).catch(() => {});
-        if (ctx?.waitUntil) {
-          ctx.waitUntil(putPromise);
-        }
-        const miss = new Response(upstream.body, upstream);
-        miss.headers.set("X-StreamKeeper-Edge-Cache", "MISS");
-        return miss;
+        return streamWithCancelAwareEdgeCache(upstream, cacheKey, mediaEdgeTtl, edgeCache, ctx);
       }
 
       if (proxyAuth.setCookies.length > 0) {

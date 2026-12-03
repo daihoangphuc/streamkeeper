@@ -1118,6 +1118,142 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       );
       assert.equal(await r2.tryServeSignedR2Asset(new Request(segUrl), segUrl, r2Env), null);
     }
+
+    // 11) Cancel-aware Cloudflare Edge Cache tee:
+    //     (a) completed segment stores with public Cache-Control & returns private to browser
+    //     (b) aborted browser read immediately cancels upstream origin & does NOT commit partial cache
+    {
+      const workerSrc = fs
+        .readFileSync(path.resolve(root, "worker.ts"), "utf8")
+        .replace("./worker-bff", "./__worker_bff_probe.mjs")
+        .replace("./worker-billing-queue", "./__worker_billing_queue_probe.mjs")
+        .replace("./worker-r2", "./__worker_r2_probe.mjs")
+        .replace("./worker-uptime", "./__worker_uptime_probe.mjs");
+      const workerJs = ts.transpileModule(workerSrc, {
+        compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+      }).outputText;
+      const workerProbeFile = path.resolve(root, "__worker_main_probe.mjs");
+      fs.writeFileSync(workerProbeFile, workerJs);
+      try {
+        const workerMod = await import(pathToFileURL(workerProbeFile).href);
+        const stored = new Map();
+        const waitPromises = [];
+        const fakeCtx = { waitUntil: (p) => waitPromises.push(p) };
+        const fakeCache = {
+          async match(req) {
+            const hit = stored.get(req.url);
+            return hit ? hit.clone() : undefined;
+          },
+          async put(req, res) {
+            const cc = res.headers.get("cache-control") || "";
+            if (/\bprivate\b/i.test(cc)) {
+              // Mirrors Cloudflare Cache API: refuses `private` responses.
+              await res.arrayBuffer().catch(() => {});
+              return;
+            }
+            const buf = await res.arrayBuffer();
+            stored.set(req.url, new Response(buf, { status: res.status, headers: res.headers }));
+          },
+        };
+
+        // (a) Complete download commits to edge cache with public Cache-Control
+        const keyReq = new Request(
+          "https://streamkeeper.phucndh.tech/media/s/seg_00001.ts?exp=9999999999&sig=abc&p=1",
+        );
+        const upstreamComplete = new Response(
+          new ReadableStream({
+            start(c) {
+              c.enqueue(new Uint8Array([1, 2, 3, 4]));
+              c.enqueue(new Uint8Array([5, 6, 7, 8]));
+              c.close();
+            },
+          }),
+          {
+            status: 200,
+            headers: {
+              "Content-Type": "video/mp2t",
+              "Cache-Control": "private, max-age=604800, immutable",
+            },
+          },
+        );
+        const clientRes = workerMod.streamWithCancelAwareEdgeCache(
+          upstreamComplete,
+          keyReq,
+          3600,
+          fakeCache,
+          fakeCtx,
+        );
+        assert.equal(clientRes.headers.get("x-streamkeeper-edge-cache"), "MISS");
+        assert.match(
+          clientRes.headers.get("cache-control") || "",
+          /^private, max-age=3600, immutable$/,
+        );
+        const clientBytes = new Uint8Array(await clientRes.arrayBuffer());
+        assert.deepEqual([...clientBytes], [1, 2, 3, 4, 5, 6, 7, 8]);
+        await Promise.allSettled(waitPromises);
+        const cachedEntry = await fakeCache.match(keyReq);
+        assert.ok(cachedEntry, "completed .ts segment must be stored in Cloudflare Edge Cache");
+        assert.match(
+          cachedEntry.headers.get("cache-control") || "",
+          /^public, max-age=3600, immutable$/,
+        );
+        assert.deepEqual(
+          [...new Uint8Array(await cachedEntry.arrayBuffer())],
+          [1, 2, 3, 4, 5, 6, 7, 8],
+        );
+
+        // (b) Aborted seek cancels upstream immediately & does NOT commit partial entry
+        let upstreamCancelled = false;
+        let pulls = 0;
+        const abortKeyReq = new Request(
+          "https://streamkeeper.phucndh.tech/media/s/seg_00099.ts?exp=9999999999&sig=abc&p=1",
+        );
+        const upstreamSlow = new Response(
+          new ReadableStream({
+            pull(c) {
+              pulls += 1;
+              if (pulls === 1) {
+                c.enqueue(new Uint8Array([9, 9, 9]));
+              }
+            },
+            cancel() {
+              upstreamCancelled = true;
+            },
+          }),
+          {
+            status: 200,
+            headers: {
+              "Content-Type": "video/mp2t",
+              "Cache-Control": "private, max-age=604800, immutable",
+            },
+          },
+        );
+        const abortedRes = workerMod.streamWithCancelAwareEdgeCache(
+          upstreamSlow,
+          abortKeyReq,
+          3600,
+          fakeCache,
+          fakeCtx,
+        );
+        const reader = abortedRes.body.getReader();
+        const firstChunk = await reader.read();
+        assert.deepEqual([...firstChunk.value], [9, 9, 9]);
+        await reader.cancel("user scrubbed away");
+        await Promise.allSettled(waitPromises);
+        assert.equal(
+          upstreamCancelled,
+          true,
+          "aborting browser stream must cancel upstream origin fetch",
+        );
+        assert.equal(
+          await fakeCache.match(abortKeyReq),
+          undefined,
+          "aborted partial segment must never be committed to Edge Cache",
+        );
+      } finally {
+        fs.rmSync(workerProbeFile, { force: true });
+      }
+    }
   } finally {
     globalThis.fetch = origFetch;
     fs.rmSync(probeFile, { force: true });

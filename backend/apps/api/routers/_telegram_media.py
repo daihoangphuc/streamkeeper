@@ -39,7 +39,9 @@ from packages.storage.telegram_client import TelegramClient, TelegramFileTooBigE
 
 log = get_logger(__name__)
 
-_prefetch_semaphore = asyncio.Semaphore(2)
+_BG_MEDIA_SEMS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
+    weakref.WeakKeyDictionary()
+)
 _evict_counter = 0
 _evict_lock = asyncio.Lock()
 # Cache byte accounting lives in a shared, thread-safe module so both the media
@@ -48,9 +50,75 @@ _evict_lock = asyncio.Lock()
 _EVICTION_MIN_INTERVAL_SECONDS = 60.0
 _last_evict_at = 0.0
 _PREFETCH_TASKS: set[asyncio.Task] = set()
+_PREFETCH_TASKS_BY_PREFIX: dict[str, set[asyncio.Task]] = {}
 _PLAYBACK_WARM_TASKS: dict[str, asyncio.Task] = {}
 _SEEK_WARM_TASKS: dict[str, asyncio.Task] = {}
+_DB_PERSIST_TASKS: set[asyncio.Task] = set()
+_DB_PERSIST_TASKS_MAX = 32
 _PREFETCH_RE = re.compile(r"^seg_(\d{5})(?:_p(\d{2}))?\.ts$")
+
+
+def _get_bg_media_semaphore() -> asyncio.Semaphore:
+    """Single global concurrency gate (1 slot) for all background warm/prefetch/copy work.
+
+    Prevents cross-video background tasks from stampeding a 2-CPU / 1-GB VPS
+    when the user rapidly opens and scrubs across multiple long recordings.
+    """
+    loop = asyncio.get_running_loop()
+    sem = _BG_MEDIA_SEMS.get(loop)
+    if sem is None:
+        sem = asyncio.Semaphore(1)
+        _BG_MEDIA_SEMS[loop] = sem
+    return sem
+
+
+def _track_prefetch_task(prefix: str, task: asyncio.Task) -> None:
+    _PREFETCH_TASKS.add(task)
+    bucket = _PREFETCH_TASKS_BY_PREFIX.setdefault(prefix, set())
+    bucket.add(task)
+
+    def _cleanup(done_task: asyncio.Task) -> None:
+        _PREFETCH_TASKS.discard(done_task)
+        prefix_bucket = _PREFETCH_TASKS_BY_PREFIX.get(prefix)
+        if prefix_bucket is not None:
+            prefix_bucket.discard(done_task)
+            if not prefix_bucket:
+                _PREFETCH_TASKS_BY_PREFIX.pop(prefix, None)
+
+    task.add_done_callback(_cleanup)
+
+
+def _cancel_stale_background_tasks(
+    active_prefix: str,
+    *,
+    cancel_same_prefix_prefetch: bool = False,
+) -> None:
+    """Cancel background warm/seek/prefetch tasks from previously viewed videos."""
+    if not active_prefix:
+        return
+    current = asyncio.current_task()
+    for pfx in list(_PLAYBACK_WARM_TASKS.keys()):
+        if pfx != active_prefix:
+            task = _PLAYBACK_WARM_TASKS.pop(pfx, None)
+            if task is not None and task is not current and not task.done():
+                task.cancel()
+    active_seek_prefix = f"{active_prefix}:seek:"
+    for task_key in list(_SEEK_WARM_TASKS.keys()):
+        if not task_key.startswith(active_seek_prefix):
+            task = _SEEK_WARM_TASKS.pop(task_key, None)
+            if task is not None and task is not current and not task.done():
+                task.cancel()
+    for pfx in list(_PREFETCH_TASKS_BY_PREFIX.keys()):
+        if pfx != active_prefix or cancel_same_prefix_prefetch:
+            tasks = list(_PREFETCH_TASKS_BY_PREFIX.pop(pfx, ()))
+            for task in tasks:
+                if task is not current and not task.done():
+                    task.cancel()
+
+
+def _is_public_telegram_api(api_base: str) -> bool:
+    clean = (api_base or "").strip().lower()
+    return not clean or "api.telegram.org" in clean
 
 _FILE_PATH_MEM_CACHE_MAX = 4096
 # Maps (api_base, file_id) -> (resolved_file_path, expires_at_utc).
@@ -97,6 +165,14 @@ class _ForegroundMediaGuard:
         if _foreground_media_inflight == 0:
             for ev in list(_foreground_idle_events.values()):
                 ev.set()
+
+
+class _GuardedFileResponse(FileResponse):
+    """FileResponse that keeps _ForegroundMediaGuard held while streaming bytes."""
+
+    async def __call__(self, scope, receive, send) -> None:  # noqa: ANN001
+        async with _ForegroundMediaGuard():
+            await super().__call__(scope, receive, send)
 
 
 async def _wait_for_foreground_idle(timeout: float = 15.0) -> None:
@@ -187,7 +263,19 @@ async def _finalize_cache_file(partial_path: str, target_path: str, store: Teleg
             raise
     # Keep the running byte counter in sync before checking the budget.
     await asyncio.to_thread(cache_accounting.register, target_path)
-    await _evict_cache_if_needed(store.cache_dir, settings.telegram_cache_max_gb)
+    if _foreground_media_inflight > 0:
+        async def _evict_later() -> None:
+            try:
+                await _wait_for_foreground_idle()
+                await _evict_cache_if_needed(store.cache_dir, settings.telegram_cache_max_gb)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("telegram.cache_evict_bg_failed", error=str(exc))
+
+        task = asyncio.create_task(_evict_later())
+        _DB_PERSIST_TASKS.add(task)
+        task.add_done_callback(_DB_PERSIST_TASKS.discard)
+    else:
+        await _evict_cache_if_needed(store.cache_dir, settings.telegram_cache_max_gb)
 
 
 
@@ -270,15 +358,18 @@ def _evict_cache_sync(cache_dir: str, max_gb: float):
     if cache_bytes <= limit_bytes:
         return
 
-    # Refresh atime from disk for the files we know about; drop vanished ones.
+    # Refresh timestamps from disk for the files we know about; drop vanished ones.
+    # Use max(atime, mtime) because read-only gateway mounts / relatime may not
+    # bump atime immediately on recent writes.
     files = []
     for path, size in list(file_sizes.items()):
         try:
-            atime = os.stat(path).st_atime
+            st = os.stat(path)
+            recency = max(st.st_atime, st.st_mtime)
         except OSError:
             cache_accounting.unregister(path)
             continue
-        files.append((path, atime, size))
+        files.append((path, recency, size))
 
     files.sort(key=lambda x: x[1])  # oldest accessed first
     target_size = limit_bytes * 0.8
@@ -417,30 +508,36 @@ async def get_or_refresh_file_path(
     # Rows cached before path normalization may hold a bot-api-relative path;
     # map them onto the shared volume before deciding whether the TTL matters.
     cached_path = _to_local_path(settings, obj.file_path_cache) if obj.file_path_cache else ""
-    # An absolute path is a permanent file on the shared bot-api volume
-    # (TELEGRAM_LOCAL=true); stale remote URLs that answer 403/404 still
-    # trigger force_refresh=True inside serve_media_telegram's retry loop.
+    # An absolute path is ONLY permanent when using a local Bot API server OR
+    # when the file actually exists on the shared local volume. On the public
+    # Cloud Bot API (https://api.telegram.org), _to_local_path prepends
+    # telegram_bot_api_data_dir to relative remote paths ("documents/file_X"),
+    # so ignoring cached_exp there caused expired remote URLs to hit 404 storms.
     is_local_path = bool(cached_path) and (
         os.path.isabs(cached_path) or cached_path.startswith("/")
     )
+    is_permanent_local = is_local_path and (
+        not _is_public_telegram_api(api_base)
+        or await asyncio.to_thread(os.path.exists, cached_path)
+    )
     if not force_refresh and cached_path and (
-        is_local_path or (cached_exp is not None and cached_exp > now)
+        is_permanent_local or (cached_exp is not None and cached_exp > now)
     ):
         if cached_exp is not None and cached_exp > now and obj.file_id and obj_id:
             _set_mem_file_path(api_base, obj_id, obj.file_id, cached_path, cached_exp)
         return cached_path
 
-    if not force_refresh:
+    if not force_refresh and (not cached_path or cached_exp is not None):
         mem_path = _get_mem_file_path(api_base, obj_id, obj.file_id, now)
-        if mem_path:
+        if mem_path and (not cached_path or mem_path != cached_path or (cached_exp is not None and cached_exp > now)):
             return mem_path
 
     lock_key = obj.file_id or storage_key
     async with _FileIdLock(lock_key):
         now = _utc_now()
-        if not force_refresh:
+        if not force_refresh and (not cached_path or cached_exp is not None):
             mem_path = _get_mem_file_path(api_base, obj_id, obj.file_id, now)
-            if mem_path:
+            if mem_path and (not cached_path or mem_path != cached_path or (cached_exp is not None and cached_exp > now)):
                 return mem_path
 
         if storage_key:
@@ -458,28 +555,39 @@ async def get_or_refresh_file_path(
         obj.file_path_cache = file_path
         obj.file_path_expires_at = expires_at
 
-        # Best-effort DB write: bounded timeout + single UPDATE so SQLite write
-        # contention never stalls foreground playback after getFile already succeeded.
-        if raw_obj_id is not None:
-            async def _persist_file_path() -> None:
-                async with session_scope() as session:
-                    await session.execute(
-                        update(TelegramObject)
-                        .where(TelegramObject.id == raw_obj_id)
-                        .values(
-                            file_path_cache=file_path,
-                            file_path_expires_at=expires_at,
+        # Fire-and-forget DB persistence: RAM cache already holds the fresh path,
+        # so foreground playback never stalls up to 500ms waiting on SQLite locks
+        # when the worker or an edge node is writing segments concurrently.
+        if raw_obj_id is not None and len(_DB_PERSIST_TASKS) < _DB_PERSIST_TASKS_MAX:
+            async def _persist_file_path_bg(
+                target_id=raw_obj_id,
+                target_key=storage_key,
+                target_path=file_path,
+                target_exp=expires_at,
+            ) -> None:
+                async def _do_update() -> None:
+                    async with session_scope() as session:
+                        await session.execute(
+                            update(TelegramObject)
+                            .where(TelegramObject.id == target_id)
+                            .values(
+                                file_path_cache=target_path,
+                                file_path_expires_at=target_exp,
+                            )
                         )
+
+                try:
+                    await asyncio.wait_for(_do_update(), timeout=0.5)
+                except Exception as db_exc:  # noqa: BLE001
+                    log.warning(
+                        "telegram.file_path_cache_persist_failed",
+                        key=target_key,
+                        error_type=type(db_exc).__name__,
                     )
 
-            try:
-                await asyncio.wait_for(_persist_file_path(), timeout=0.5)
-            except Exception as db_exc:  # noqa: BLE001
-                log.warning(
-                    "telegram.file_path_cache_persist_failed",
-                    key=storage_key,
-                    error_type=type(db_exc).__name__,
-                )
+            persist_task = asyncio.create_task(_persist_file_path_bg())
+            _DB_PERSIST_TASKS.add(persist_task)
+            persist_task.add_done_callback(_DB_PERSIST_TASKS.discard)
 
         return file_path
 
@@ -503,12 +611,14 @@ def _schedule_cache_copy(key: str, file_path: str, store: TelegramStorage) -> No
     a plain cache hit (and, with Caddy mounted on the same volume, leaves Python
     altogether).
     """
+    prefix = store.prefix_of(key)
 
     async def _copy() -> None:
         cache_path = store.cache_path_for(key)
+        bg_sem = _get_bg_media_semaphore()
         try:
             await _wait_for_foreground_idle()
-            async with _KeyLock(key):
+            async with bg_sem, _KeyLock(key):
                 if await asyncio.to_thread(os.path.exists, cache_path):
                     return
                 await _wait_for_foreground_idle()
@@ -527,12 +637,13 @@ def _schedule_cache_copy(key: str, file_path: str, store: TelegramStorage) -> No
                             await asyncio.to_thread(os.remove, partial_path)
                         except OSError:
                             pass
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:  # noqa: BLE001
             log.warning("telegram.cache_copy_failed", key=key, error=str(exc))
 
     task = asyncio.create_task(_copy())
-    _PREFETCH_TASKS.add(task)
-    task.add_done_callback(_PREFETCH_TASKS.discard)
+    _track_prefetch_task(prefix, task)
 
 
 async def _write_source_to_partial(
@@ -589,8 +700,9 @@ async def _prefetch_next(key: str, n: int, store: TelegramStorage, settings: Set
 
         async def do_prefetch(target_key: str):
             partial_path: str | None = None
+            bg_sem = _get_bg_media_semaphore()
             await _wait_for_foreground_idle()
-            async with _prefetch_semaphore, _KeyLock(target_key):
+            async with bg_sem, _KeyLock(target_key):
                 await _wait_for_foreground_idle()
                 target_c_path = store.cache_path_for(target_key)
                 if await asyncio.to_thread(os.path.exists, target_c_path):
@@ -614,6 +726,13 @@ async def _prefetch_next(key: str, n: int, store: TelegramStorage, settings: Set
                         file_id=obj.file_id,
                     )
                     await _finalize_cache_file(partial_path, target_c_path, store, settings)
+                except asyncio.CancelledError:
+                    if partial_path and await asyncio.to_thread(os.path.exists, partial_path):
+                        try:
+                            await asyncio.to_thread(os.remove, partial_path)
+                        except Exception:
+                            pass
+                    raise
                 except Exception as ex:
                     log.warning("telegram.prefetch_failed", key=target_key, error=_mask_string(str(ex)))
                     if partial_path and await asyncio.to_thread(os.path.exists, partial_path):
@@ -623,8 +742,7 @@ async def _prefetch_next(key: str, n: int, store: TelegramStorage, settings: Set
                             pass
 
         task = asyncio.create_task(do_prefetch(k))
-        _PREFETCH_TASKS.add(task)
-        task.add_done_callback(_PREFETCH_TASKS.discard)
+        _track_prefetch_task(prefix, task)
 
 
 async def _download_key_to_cache(
@@ -721,6 +839,12 @@ async def warm_playback_cache(
     if existing and not existing.done():
         return
 
+    # Real video open (not a card hover prefetch): immediately drop stale warm/
+    # prefetch/seek jobs from previously viewed recordings so Video 1 & 2 never
+    # starve Video 3 on a 2-CPU / 1-GB VPS.
+    if max_segments is None or max_segments > 2:
+        _cancel_stale_background_tasks(prefix)
+
     async def _runner() -> None:
         try:
             async with session_scope() as session:
@@ -758,22 +882,32 @@ async def warm_playback_cache(
             if not selected:
                 return
 
-            slots = asyncio.Semaphore(2)
+            bg_sem = _get_bg_media_semaphore()
 
             async def one(target_obj: TelegramObject, *, is_head: bool = False) -> None:
                 if not is_head:
                     await _wait_for_active_seeks(prefix)
                     await _wait_for_foreground_idle()
-                async with slots:
-                    if not is_head:
+                    async with bg_sem:
                         await _wait_for_active_seeks(prefix)
                         await _wait_for_foreground_idle()
-                    try:
-                        await _download_key_to_cache(
-                            store, target_obj.storage_key, settings, prefetched_obj=target_obj
-                        )
-                    except Exception as exc:  # noqa: BLE001
-                        log.debug("playback.warm_one_failed", key=target_obj.storage_key, error=_mask_string(str(exc)))
+                        try:
+                            await _download_key_to_cache(
+                                store, target_obj.storage_key, settings, prefetched_obj=target_obj
+                            )
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as exc:  # noqa: BLE001
+                            log.debug("playback.warm_one_failed", key=target_obj.storage_key, error=_mask_string(str(exc)))
+                    return
+                try:
+                    await _download_key_to_cache(
+                        store, target_obj.storage_key, settings, prefetched_obj=target_obj
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    log.debug("playback.warm_one_failed", key=target_obj.storage_key, error=_mask_string(str(exc)))
 
             async def _warm_manifest() -> None:
                 manifest_cache_path = store.cache_path_for(manifest_key)
@@ -781,15 +915,17 @@ async def warm_playback_cache(
                     return
                 try:
                     await _load_clean_manifest_body(store, manifest_key, settings)
+                except asyncio.CancelledError:
+                    raise
                 except Exception as exc:  # noqa: BLE001
                     log.debug("playback.warm_manifest_failed", key=manifest_key, error=_mask_string(str(exc)))
 
             # Warm manifest first so player gets playlist immediately, then seg_0 alone,
-            # then trailing segments only when no seek/foreground fetch is active.
+            # then trailing segments sequentially through the global background gate.
             await _warm_manifest()
             await one(selected[0], is_head=True)
-            if len(selected) > 1:
-                await asyncio.gather(*(one(obj, is_head=False) for obj in selected[1:]))
+            for obj in selected[1:]:
+                await one(obj, is_head=False)
 
             log.info(
                 "playback.warm_done",
@@ -828,6 +964,7 @@ async def warm_seek_cache(
         return
 
     if window > 0:
+        _cancel_stale_background_tasks(prefix, cancel_same_prefix_prefetch=True)
         pb_task = _PLAYBACK_WARM_TASKS.pop(prefix, None)
         if pb_task and not pb_task.done():
             pb_task.cancel()
@@ -853,6 +990,9 @@ async def warm_seek_cache(
             start_idx = target_segment
             end_idx = target_segment + window
 
+            if window == 0:
+                await _wait_for_foreground_idle()
+
             async with session_scope() as session:
                 # Lấy segment theo khoảng index: seg_%05d format nên thứ tự
                 # từ điển trùng thứ tự số (zero-padded 5 chữ số).
@@ -872,10 +1012,8 @@ async def warm_seek_cache(
                     )
                 ).scalars().all()
 
-            # Put the requested destination first so it gets one of the three
-            # download slots before surrounding segments. The previous
-            # ascending order could spend all slots on segments before the
-            # seek target, making the hint arrive too late to help the player.
+            # Put the requested destination first so it gets warmed before
+            # surrounding look-ahead segments.
             objects.sort(
                 key=lambda obj: (
                     0 if (_parse_segment_index(obj.storage_key) or (-1,))[0] == target_segment else 1,
@@ -898,26 +1036,36 @@ async def warm_seek_cache(
                 log.debug("seek.warm_all_cached", prefix=prefix, target=target_segment)
                 return
 
-            slots = asyncio.Semaphore(2)
+            bg_sem = _get_bg_media_semaphore()
 
             async def one(target_obj: TelegramObject, *, is_head: bool = False) -> None:
-                if not is_head:
+                if not is_head or window == 0:
                     await _wait_for_foreground_idle()
-                async with slots:
-                    if not is_head:
+                    async with bg_sem:
                         await _wait_for_foreground_idle()
-                    try:
-                        await _download_key_to_cache(
-                            store, target_obj.storage_key, settings, prefetched_obj=target_obj
-                        )
-                    except Exception as exc:  # noqa: BLE001
-                        log.debug("seek.warm_one_failed", key=target_obj.storage_key, error=str(exc))
+                        try:
+                            await _download_key_to_cache(
+                                store, target_obj.storage_key, settings, prefetched_obj=target_obj
+                            )
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as exc:  # noqa: BLE001
+                            log.debug("seek.warm_one_failed", key=target_obj.storage_key, error=str(exc))
+                    return
+                try:
+                    await _download_key_to_cache(
+                        store, target_obj.storage_key, settings, prefetched_obj=target_obj
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    log.debug("seek.warm_one_failed", key=target_obj.storage_key, error=str(exc))
 
-            # Complete the exact target seek segment first so look-ahead segments
-            # never compete with the frame the viewer is waiting for.
+            # Complete the exact target seek segment first, then warm look-ahead
+            # segments sequentially through the global background semaphore.
             await one(to_warm[0], is_head=True)
-            if len(to_warm) > 1:
-                await asyncio.gather(*(one(o, is_head=False) for o in to_warm[1:]))
+            for o in to_warm[1:]:
+                await one(o, is_head=False)
             log.info("seek.warm_done", prefix=prefix, target=target_segment, warmed=len(to_warm))
         except Exception as exc:  # noqa: BLE001
             log.warning("seek.warm_failed", prefix=prefix, target=target_segment, error=str(exc))
@@ -1466,11 +1614,11 @@ def _build_media_headers(key: str, dl: int, source_label: str) -> dict[str, str]
 
 
 def _spawn_prefetch_next(key: str, store: TelegramStorage, settings: Settings) -> None:
+    prefix = store.prefix_of(key)
     task = asyncio.create_task(
         _prefetch_next(key, settings.telegram_prefetch_segments, store, settings)
     )
-    _PREFETCH_TASKS.add(task)
-    task.add_done_callback(_PREFETCH_TASKS.discard)
+    _track_prefetch_task(prefix, task)
 
 
 async def serve_media_telegram(
@@ -1480,8 +1628,10 @@ async def serve_media_telegram(
     settings = store.settings
     ext = os.path.splitext(key)[1].lower()
     media_type = MIME.get(ext)
+    prefix = store.prefix_of(key)
 
     if ext == ".m3u8":
+        _cancel_stale_background_tasks(prefix)
         async with _ForegroundMediaGuard():
             body = await _load_clean_manifest_body(store, key, settings)
             # ENDLIST có sẵn = manifest đã là VOD chốt, không thể còn phiên nào đang
@@ -1495,6 +1645,9 @@ async def serve_media_telegram(
                 headers={"Cache-Control": "no-store"},
             )
 
+    if ext == ".ts":
+        _cancel_stale_background_tasks(prefix)
+
     cache_path = store.cache_path_for(key)
 
     if await asyncio.to_thread(os.path.exists, cache_path):
@@ -1507,7 +1660,7 @@ async def serve_media_telegram(
             _spawn_prefetch_next(key, store, settings)
 
         headers = _build_media_headers(key, dl, "local-cache")
-        return FileResponse(cache_path, headers=headers, media_type=media_type)
+        return _GuardedFileResponse(cache_path, headers=headers, media_type=media_type)
 
     async with session_scope() as session:
         stmt = select(TelegramObject).where(TelegramObject.storage_key == key)
@@ -1535,7 +1688,7 @@ async def serve_media_telegram(
                         _spawn_prefetch_next(key, store, settings)
                     _schedule_cache_copy(key, cached_local, store)
                     headers = _build_media_headers(key, dl, "origin-volume")
-                    return FileResponse(cached_local, headers=headers, media_type=media_type)
+                    return _GuardedFileResponse(cached_local, headers=headers, media_type=media_type)
 
             # Resolve file_path first: if the file lives on the shared local Bot API volume,
             # stream directly via FileResponse without synchronously copying to tg_cache first.
@@ -1571,7 +1724,7 @@ async def serve_media_telegram(
                             _spawn_prefetch_next(key, store, settings)
                         _schedule_cache_copy(key, resolved_path, store)
                         headers = _build_media_headers(key, dl, "origin-volume")
-                        return FileResponse(resolved_path, headers=headers, media_type=media_type)
+                        return _GuardedFileResponse(resolved_path, headers=headers, media_type=media_type)
 
                     await _download_key_to_cache(
                         store,
@@ -1637,7 +1790,7 @@ async def serve_media_telegram(
                 if ext == ".ts":
                     _spawn_prefetch_next(key, store, settings)
                 headers = _build_media_headers(key, dl, "origin-fetch")
-                return FileResponse(cache_path, headers=headers, media_type=media_type)
+                return _GuardedFileResponse(cache_path, headers=headers, media_type=media_type)
 
             if ext == ".ts":
                 raw_last = last_error.orig if isinstance(last_error, _FilePathResolveError) else last_error
@@ -1722,16 +1875,14 @@ async def serve_media_telegram(
         # Park file in tg_cache so Caddy's file_server can serve it directly on next request (0ms, 0% Python CPU)
         _schedule_cache_copy(key, file_path, store)
         headers = _build_media_headers(key, dl, "origin-volume")
-        return FileResponse(file_path, headers=headers, media_type=media_type)
+        return _GuardedFileResponse(file_path, headers=headers, media_type=media_type)
 
     async def response_generator():
         # Kích hoạt prefetch NGAY khi bắt đầu stream segment hiện tại, để trong suốt
         # 2-4 giây người dùng đang xem segment này, các segment tiếp theo đã được tải
         # về cache đĩa sẵn sàng, chấm dứt hoàn toàn tình trạng phát vài giây lại khựng đệm.
         if ext == ".ts":
-            task = asyncio.create_task(_prefetch_next(key, settings.telegram_prefetch_segments, store, settings))
-            _PREFETCH_TASKS.add(task)
-            task.add_done_callback(_PREFETCH_TASKS.discard)
+            _spawn_prefetch_next(key, store, settings)
 
         async with _KeyLock(key):
             if await asyncio.to_thread(os.path.exists, cache_path):

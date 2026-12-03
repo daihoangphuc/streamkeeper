@@ -432,7 +432,7 @@ export function useHlsPlayer({
         if (!destroyed && !isScrubbingRef.current) {
           dispatchSeekHint(target, true);
         }
-      }, 220);
+      }, 450);
     };
 
     sendSeekHintRef.current = (timeSec: number, immediate = false) => {
@@ -449,17 +449,16 @@ export function useHlsPlayer({
         dispatchSeekHint(timeSec);
         return;
       }
-      if (throttleTimer !== null) return;
-      const elapsed = performance.now() - lastHintSentAt;
-      if (elapsed >= 300) {
-        dispatchSeekHint(timeSec);
-      } else {
-        const target = timeSec;
-        throttleTimer = window.setTimeout(() => {
-          throttleTimer = null;
-          if (!destroyed) dispatchSeekHint(target);
-        }, 300 - elapsed);
+      // Trailing settle debounce while dragging: only pre-warm if the user pauses
+      // on a scrub timestamp instead of spamming intermediate segments along the drag.
+      if (throttleTimer !== null) {
+        window.clearTimeout(throttleTimer);
       }
+      const target = timeSec;
+      throttleTimer = window.setTimeout(() => {
+        throttleTimer = null;
+        if (!destroyed) dispatchSeekHint(target);
+      }, 250);
     };
 
     seekToSecondsRef.current = (rawTargetSec: number) => {
@@ -776,11 +775,11 @@ export function useHlsPlayer({
               enableWorker: true,
               lowLatencyMode: false,
               progressive: true,
-              backBufferLength: 120,
-              maxBufferLength: 30,
-              maxMaxBufferLength: 60,
-              maxBufferSize: 60 * 1000 * 1000,
-              startFragPrefetch: true,
+              backBufferLength: 60,
+              maxBufferLength: 20,
+              maxMaxBufferLength: 30,
+              maxBufferSize: 45 * 1000 * 1000,
+              startFragPrefetch: false,
               capLevelToPlayerSize: true,
               startLevel: -1,
               startPosition: mountStartPos > 0 ? mountStartPos : -1,

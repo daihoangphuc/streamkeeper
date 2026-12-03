@@ -34,7 +34,7 @@ export function prefetchPlayback(recordingId: string): void {
     .catch(() => {});
 }
 
-export function schedulePlaybackPrefetch(recordingId: string, delayMs = 120): void {
+export function schedulePlaybackPrefetch(recordingId: string, delayMs = 350): void {
   if (typeof window === "undefined") return;
   const qc = getGlobalQueryClient();
   if (!qc || qc.getQueryData(qk.playback(recordingId))) return;
