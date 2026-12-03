@@ -1250,6 +1250,32 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
           undefined,
           "aborted partial segment must never be committed to Edge Cache",
         );
+
+        // (c) Oversized (>16MB) response bypasses Edge Cache copy to protect Worker RAM
+        const hugeKeyReq = new Request(
+          "https://streamkeeper.phucndh.tech/media/s/seg_00100.ts?exp=9999999999&sig=abc&p=1",
+        );
+        const upstreamHuge = new Response(new Uint8Array([7, 7, 7, 7]), {
+          status: 200,
+          headers: {
+            "Content-Type": "video/mp2t",
+            "Content-Length": String(20 * 1024 * 1024),
+            "Cache-Control": "private, max-age=604800, immutable",
+          },
+        });
+        const hugeRes = workerMod.streamWithCancelAwareEdgeCache(
+          upstreamHuge,
+          hugeKeyReq,
+          3600,
+          fakeCache,
+          fakeCtx,
+        );
+        assert.deepEqual([...new Uint8Array(await hugeRes.arrayBuffer())], [7, 7, 7, 7]);
+        assert.equal(
+          await fakeCache.match(hugeKeyReq),
+          undefined,
+          "oversized >16MB media must bypass Worker cache copy",
+        );
       } finally {
         fs.rmSync(workerProbeFile, { force: true });
       }

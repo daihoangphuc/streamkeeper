@@ -1740,3 +1740,195 @@ async def test_segment_size_mismatch_forces_refresh_and_reconciles_stale_db_size
         await storage.client.close()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_expired_multi_bot_path_uses_persisted_bot_id_with_single_get_file_rpc(tmp_path):
+    """After >45m TTL expiry & restart, persisted bot_id routes getFile in 1 RPC (zero 400 fan-out)."""
+    import httpx
+    from sqlalchemy import select
+
+    from apps.api.routers import _telegram_media as module
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    payload = b"S" * (188 * 8)
+    settings = Settings(
+        telegram_bot_token="111:BOT1",
+        telegram_bot_tokens="111:BOT1,222:BOT2,333:BOT3,444:BOT4",
+        telegram_chat_id="-1001234567890",
+        telegram_api_base="https://api.telegram.org",
+        telegram_bot_api_data_dir="/var/lib/telegram-bot-api",
+        telegram_min_api_interval=0.0,
+        telegram_cache_dir=str(tmp_path),
+        secret_key="some_test_secret_key_that_is_long_enough_to_pass_validation",
+    )
+    key = "twitch/foo/sess-botid/seg_00120.ts"
+    await _seed_object(
+        storage_key=key,
+        file_id="fid_owned_by_bot3",
+        bot_id="333",
+        state="uploaded",
+        size_bytes=len(payload),
+        content_type="video/mp2t",
+        # Expired 2 hours ago (typical >45m old recording after container restart).
+        file_path_cache="/var/lib/telegram-bot-api/333/documents/expired_120.ts",
+        file_path_expires_at=datetime.now(timezone.utc) - timedelta(hours=2),
+    )
+
+    get_file_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.endswith("/getFile"):
+            get_file_urls.append(url)
+            if "/bot333:BOT3/getFile" in url:
+                return httpx.Response(
+                    200,
+                    json={
+                        "ok": True,
+                        "result": {"file_path": "documents/fresh_120.ts", "file_size": len(payload)},
+                    },
+                )
+            return httpx.Response(400, json={"ok": False, "description": "wrong file_id"})
+        if "/file/bot333:BOT3/documents/fresh_120.ts" in url:
+            return httpx.Response(200, content=payload)
+        return httpx.Response(404)
+
+    module._FILE_PATH_MEM_CACHE.clear()
+    storage = TelegramStorage(settings)
+    await storage.ensure_bucket()
+    storage.client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        resp = await serve_media_telegram(storage, key, "999", "sig", dl=0, p=1)
+        assert isinstance(resp, FileResponse)
+        with open(resp.path, "rb") as fh:
+            assert fh.read() == payload
+        # Exactly 1 getFile RPC to Bot 333 — zero 400 fan-out to Bot 1/2/4!
+        assert get_file_urls == ["https://api.telegram.org/bot333:BOT3/getFile"]
+
+        if module._DB_PERSIST_TASKS:
+            await asyncio.gather(*list(module._DB_PERSIST_TASKS), return_exceptions=True)
+
+        async with session_scope() as session:
+            row = (
+                await session.execute(select(TelegramObject).where(TelegramObject.storage_key == key))
+            ).scalar_one()
+            assert row.bot_id == "333"
+            assert row.file_path_cache == "/var/lib/telegram-bot-api/333/documents/fresh_120.ts"
+    finally:
+        await storage.client.close()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_get_file_path_fails_fast_on_long_429_instead_of_stalling_player(tmp_path):
+    """Interactive getFile must not sleep 30-60s on a 429; fail fast within hls.js TTFB budget."""
+    import time
+
+    import httpx
+
+    settings = Settings(
+        telegram_bot_token="111:BOT1",
+        telegram_chat_id="-1001234567890",
+        telegram_api_base="https://api.telegram.org",
+        telegram_min_api_interval=0.0,
+        telegram_cache_dir=str(tmp_path),
+        secret_key="some_test_secret_key_that_is_long_enough_to_pass_validation",
+    )
+    storage = TelegramStorage(settings)
+    calls = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(
+            429, json={"ok": False, "parameters": {"retry_after": 30}, "description": "Too Many Requests"}
+        )
+
+    storage.client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        t0 = time.perf_counter()
+        with pytest.raises(httpx.HTTPStatusError) as exc_info:
+            await storage.client.get_file_path("fid_429")
+        elapsed = time.perf_counter() - t0
+        assert exc_info.value.response.status_code == 429
+        assert calls == 1
+        assert elapsed < 1.0
+    finally:
+        await storage.client.close()
+
+
+@pytest.mark.asyncio
+async def test_deep_seek_cancels_opening_warm_and_stops_retry_on_client_disconnect(tmp_path):
+    """Seeking past seg_00005 cancels opening warm task, and disconnected clients skip retries."""
+    from fastapi import HTTPException
+
+    from apps.api.routers import _telegram_media as module
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    settings = _settings(str(tmp_path))
+    storage = TelegramStorage(settings)
+    await storage.ensure_bucket()
+    prefix = "twitch/foo/sess-deep-seek"
+    key = f"{prefix}/seg_00050.ts"
+    await _seed_object(
+        storage_key=key,
+        file_id="fid_deep_50",
+        state="uploaded",
+        size_bytes=188,
+        content_type="video/mp2t",
+        file_path_cache="/nonexistent/documents/file_50.ts",
+        file_path_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+    )
+
+    warm_started = asyncio.Event()
+    warm_cancelled = asyncio.Event()
+
+    async def opening_warm():
+        warm_started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            warm_cancelled.set()
+            raise
+
+    warm_task = asyncio.create_task(opening_warm())
+    await warm_started.wait()
+    module._PLAYBACK_WARM_TASKS[prefix] = warm_task
+
+    stream_calls = 0
+
+    async def failing_stream(_file_path: str, chunk_size: int = 65536):
+        nonlocal stream_calls
+        stream_calls += 1
+        if False:
+            yield b""
+        raise OSError("upstream hiccup")
+
+    class DisconnectedRequest:
+        headers: dict[str, str] = {}
+
+        async def is_disconnected(self) -> bool:
+            return stream_calls >= 1
+
+    storage.client.stream_file = failing_stream
+    try:
+        with pytest.raises(HTTPException) as exc_info:
+            await serve_media_telegram(
+                storage, key, "999", "sig", dl=0, p=1, request=DisconnectedRequest()  # type: ignore[arg-type]
+            )
+        assert exc_info.value.status_code == 502
+        await asyncio.gather(warm_task, return_exceptions=True)
+        assert warm_cancelled.is_set()
+        # Client disconnected after attempt 1 -> must NOT waste attempts 2 & 3!
+        assert stream_calls == 1
+    finally:
+        module._PLAYBACK_WARM_TASKS.pop(prefix, None)
+        await storage.client.close()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)

@@ -88,6 +88,8 @@ function buildBrowserMediaHeaders(
  * the browser request, the Worker kept draining the full multi-MB segment from
  * the 1 GB VPS (and then discarded it anyway because of `Cache-Control: private`).
  */
+const MAX_EDGE_CACHE_BODY_BYTES = 16 * 1024 * 1024;
+
 export function streamWithCancelAwareEdgeCache(
   upstream: Response,
   cacheKey: Request,
@@ -97,6 +99,17 @@ export function streamWithCancelAwareEdgeCache(
 ): Response {
   const cacheHeaders = buildEdgeCacheHeaders(upstream.headers, ttlSeconds);
   const clientHeaders = buildBrowserMediaHeaders(upstream.headers, ttlSeconds, "MISS");
+
+  const rawLength = upstream.headers.get("content-length");
+  const parsedLength = rawLength ? Number(rawLength) : Number.NaN;
+  if (Number.isFinite(parsedLength) && parsedLength > MAX_EDGE_CACHE_BODY_BYTES) {
+    // Protect Worker 128 MB RAM limit: pass oversized responses straight through.
+    return new Response(upstream.body, {
+      status: upstream.status,
+      statusText: upstream.statusText,
+      headers: clientHeaders,
+    });
+  }
 
   if (!upstream.body) {
     const putPromise = edgeCache
@@ -178,10 +191,15 @@ export function streamWithCancelAwareEdgeCache(
         if (value) {
           clientCtrl.enqueue(value);
           if (!cacheClosed && cacheCtrl) {
-            try {
-              cacheCtrl.enqueue(value);
-            } catch {
-              cacheClosed = true;
+            if (cacheCtrl.desiredSize !== null && cacheCtrl.desiredSize < -16) {
+              // Edge cache consumer stalled; drop cache copy instead of buffering in Worker RAM.
+              failCache(new Error("edge cache backpressure overflow"));
+            } else {
+              try {
+                cacheCtrl.enqueue(value);
+              } catch {
+                cacheClosed = true;
+              }
             }
           }
         }

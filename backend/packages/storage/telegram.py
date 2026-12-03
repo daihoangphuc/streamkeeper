@@ -189,6 +189,9 @@ class TelegramStorage(SignedUrlMixin):
                     obj.file_id = res_dict["file_id"]
                     obj.message_id = res_dict["message_id"]
                     obj.chat_id = res_dict.get("chat_id") or chosen_chat_id or self.client._chat_id
+                    uploaded_bot_id = res_dict.get("bot_id")
+                    if uploaded_bot_id:
+                        obj.bot_id = str(uploaded_bot_id)
                     obj.state = "uploaded"
                     session.add(obj)
 
@@ -199,15 +202,26 @@ class TelegramStorage(SignedUrlMixin):
             if key.endswith((".webp", ".jpg", ".jpeg", ".png", ".m3u8")) or (
                 early_segments and key.endswith(early_segments)
             ):
+                partial_path = ""
                 try:
                     cache_path = self._get_cache_path(key)
                     await asyncio.to_thread(
                         os.makedirs, os.path.dirname(cache_path), exist_ok=True
                     )
-                    await asyncio.to_thread(shutil.copyfile, path, cache_path)
+                    # Atomic write: Pingora serves /data/tg-cache directly without
+                    # locking, so never expose a half-copied segment at cache_path.
+                    partial_path = f"{cache_path}.{uuid.uuid4().hex}.partial"
+                    await asyncio.to_thread(shutil.copyfile, path, partial_path)
+                    await asyncio.to_thread(os.replace, partial_path, cache_path)
                     await asyncio.to_thread(cache_accounting.register, cache_path)
                 except OSError as exc:
                     log.warning("telegram.cache_warm_copy_failed", key=key, error=str(exc))
+                finally:
+                    if partial_path and await asyncio.to_thread(os.path.exists, partial_path):
+                        try:
+                            await asyncio.to_thread(os.remove, partial_path)
+                        except OSError:
+                            pass
 
             return UploadResult(key=key, size_bytes=size)
         except Exception as e:

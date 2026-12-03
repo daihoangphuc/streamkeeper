@@ -246,7 +246,11 @@ export function useHlsPlayer({
       // Warm the hls.js chunk in parallel with GET /playback to eliminate the 3-step waterfall.
       preloadHlsModule();
       try {
-        const res = await api.get<PlaybackSource>(`/api/v1/recordings/${recordingId}/playback`);
+        const playbackUrl =
+          resumeAt !== null && resumeAt > 0
+            ? `/api/v1/recordings/${recordingId}/playback?start_seconds=${resumeAt.toFixed(2)}`
+            : `/api/v1/recordings/${recordingId}/playback`;
+        const res = await api.get<PlaybackSource>(playbackUrl);
         if (cancelled) return;
         if (!res.data?.url) throw new Error("Playback URL missing from backend response");
         hasLoadedSourceRef.current = true;
@@ -386,6 +390,7 @@ export function useHlsPlayer({
 
     let lastHintSentAt = 0;
     let lastHintBucket = -1;
+    let seekHintAbort: AbortController | null = null;
     const hoverHintState = { lastBucket: -1, lastSentAt: 0 };
     const dispatchSeekHint = (timeSec: number, hover = false) => {
       if (!isHls || destroyed || !Number.isFinite(timeSec) || timeSec <= 0) return;
@@ -407,8 +412,17 @@ export function useHlsPlayer({
       if (bucket === lastHintBucket && nowMs - lastHintSentAt < 500) return;
       lastHintBucket = bucket;
       lastHintSentAt = nowMs;
+      if (seekHintAbort) {
+        seekHintAbort.abort();
+      }
+      const controller = new AbortController();
+      seekHintAbort = controller;
       void api
-        .post(`/api/v1/recordings/${recordingId}/seek-hint?time_seconds=${timeSec.toFixed(2)}`)
+        .post(
+          `/api/v1/recordings/${recordingId}/seek-hint?time_seconds=${timeSec.toFixed(2)}`,
+          undefined,
+          { signal: controller.signal },
+        )
         .catch(() => {});
     };
 
@@ -1100,6 +1114,10 @@ export function useHlsPlayer({
       if (seekHintTimer) window.clearTimeout(seekHintTimer);
       if (throttleTimer) window.clearTimeout(throttleTimer);
       if (hoverHintTimer !== null) window.clearTimeout(hoverHintTimer);
+      if (seekHintAbort) {
+        seekHintAbort.abort();
+        seekHintAbort = null;
+      }
       video.removeEventListener("waiting", onWaiting);
       video.removeEventListener("seeking", onSeeking);
       video.removeEventListener("play", onPlay);

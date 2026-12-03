@@ -235,4 +235,10 @@ async def ensure_schema_compatibility() -> None:
                 )
             if "webhooks" in tables:
                 sync_conn.execute(sqlalchemy.text("CREATE INDEX IF NOT EXISTS ix_webhooks_user_id ON webhooks(user_id)"))
+            if "telegram_objects" in tables:
+                to_cols = [c["name"] for c in inspector.get_columns("telegram_objects")]
+                if "bot_id" not in to_cols:
+                    sync_conn.execute(
+                        sqlalchemy.text("ALTER TABLE telegram_objects ADD COLUMN bot_id TEXT")
+                    )
         await conn.run_sync(_check)

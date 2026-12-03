@@ -226,6 +226,33 @@ class TelegramClient:
             return None
         return self._file_id_sizes.get(file_id)
 
+    def seed_bot_id(self, file_id: str | None, bot_id: str | None) -> bool:
+        """Seed the preferred owning bot for `file_id` from persisted DB/path metadata.
+
+        Uses `_file_id_tokens` (not `_verified_file_id_tokens`) so `get_file_path`
+        tries ONLY that single bot first (1 RPC, zero 400 fan-out), while still
+        self-healing via parallel pool probe if that bot token was ever rotated.
+        """
+        if not file_id or not bot_id:
+            return False
+        if file_id in self._verified_file_id_tokens:
+            return True
+        tok = self._token_for_bot_id(str(bot_id).strip())
+        if not tok:
+            return False
+        self._remember_lru(self._file_id_tokens, file_id, tok, self._max_token_cache)
+        return True
+
+    def bot_id_for_file(
+        self, file_id: str | None = None, file_path: str | None = None
+    ) -> str | None:
+        tok = self.known_token_for_file(file_id=file_id, file_path=file_path)
+        if tok and ":" in tok:
+            prefix = tok.split(":", 1)[0].strip()
+            if prefix.isdigit():
+                return prefix
+        return self._bot_id_from_path(file_path)
+
     def forget_file_path_token(
         self, file_path: str | None = None, file_id: str | None = None
     ) -> None:
@@ -433,12 +460,19 @@ class TelegramClient:
             await asyncio.sleep(wait)
 
     async def _request_with_retry(
-        self, method: str, url_path: str, *, rate_limit_key: str | None = None, **kwargs
+        self,
+        method: str,
+        url_path: str,
+        *,
+        rate_limit_key: str | None = None,
+        max_attempts: int | None = None,
+        backoff: tuple[float, ...] = _RETRY_BACKOFF,
+        max_retry_after: float = 60.0,
+        **kwargs,
     ) -> httpx.Response:
         url = f"{self._api_base}{url_path}"
-        backoff = _RETRY_BACKOFF
         attempts = 0
-        max_attempts = self._max_retries
+        limit_attempts = max(1, int(max_attempts if max_attempts is not None else self._max_retries))
         is_heavy = any(x in url_path for x in ("sendDocument", "sendPhoto"))
 
         while True:
@@ -462,10 +496,10 @@ class TelegramClient:
                         retry_after=retry_after,
                         attempt=attempts,
                     )
-                    await asyncio.sleep(min(retry_after, 60.0))
-                    if attempts < max_attempts:
-                        continue
-                    self._raise_for_status(response, masked_url, method=method)
+                    if retry_after > max_retry_after or attempts >= limit_attempts:
+                        self._raise_for_status(response, masked_url, method=method)
+                    await asyncio.sleep(min(retry_after, max_retry_after))
+                    continue
 
                 elif response.status_code == 413:
                     log.error("telegram.payload_too_large", url=masked_url, status_code=413)
@@ -478,7 +512,7 @@ class TelegramClient:
                         status_code=response.status_code,
                         attempt=attempts,
                     )
-                    if attempts < max_attempts:
+                    if attempts < limit_attempts:
                         await asyncio.sleep(_retry_backoff_delay(attempts, backoff))
                         continue
                     self._raise_for_status(response, masked_url, method=method)
@@ -499,7 +533,7 @@ class TelegramClient:
                     error=str(e),
                     attempt=attempts,
                 )
-                if attempts < max_attempts:
+                if attempts < limit_attempts:
                     await asyncio.sleep(_retry_backoff_delay(attempts, backoff))
                     continue
                 raise
@@ -541,6 +575,11 @@ class TelegramClient:
                 f" {expected_size} bytes ({filename}); treating as a failed upload"
             )
 
+        bot_id = None
+        if chosen_token and ":" in chosen_token:
+            candidate_id = chosen_token.split(":", 1)[0].strip()
+            if candidate_id.isdigit():
+                bot_id = candidate_id
         self.note_candidate_token(chosen_token, file_id=doc["file_id"], verified=True)
         if actual > 0:
             self._remember_int_lru(self._file_id_sizes, doc["file_id"], actual, self._max_token_cache)
@@ -549,6 +588,7 @@ class TelegramClient:
             "file_id": doc["file_id"],
             "message_id": result["result"]["message_id"],
             "chat_id": str(chosen_chat_id),
+            "bot_id": bot_id,
             "file_size": actual,
         }
 
@@ -747,10 +787,15 @@ class TelegramClient:
             self._remember_lru(self._file_path_tokens, file_path, token, self._max_token_cache)
 
     async def _get_file_path_one(self, token: str, file_id: str) -> tuple[str, str, int | None]:
+        # Interactive playback path: keep retry budget tight (<1.5s) so a transient
+        # 5xx/429 on one bot never freezes the player past hls.js's 15s TTFB budget.
         response = await self._request_with_retry(
             "POST",
             f"/bot{token}/getFile",
             rate_limit_key=token,
+            max_attempts=2,
+            backoff=(0.25, 0.75),
+            max_retry_after=3.0,
             json={"file_id": file_id},
             timeout=self._get_file_timeout,
         )

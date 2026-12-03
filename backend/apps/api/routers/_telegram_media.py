@@ -386,7 +386,9 @@ def _evict_cache_sync(cache_dir: str, max_gb: float):
 
     # Refresh timestamps from disk for the files we know about; drop vanished ones.
     # Use max(atime, mtime) because read-only gateway mounts / relatime may not
-    # bump atime immediately on recent writes.
+    # bump atime immediately on recent writes. Also clean up orphaned .partial
+    # files left behind by hard container restarts (>10 min old).
+    now_ts = time.time()
     files = []
     for path, size in list(file_sizes.items()):
         try:
@@ -395,6 +397,14 @@ def _evict_cache_sync(cache_dir: str, max_gb: float):
         except OSError:
             cache_accounting.unregister(path)
             continue
+        if path.endswith(".partial") and (now_ts - st.st_mtime) > 600:
+            try:
+                os.remove(path)
+                cache_accounting.unregister(path)
+                log.info("telegram.orphan_partial_evicted", path=path, size=size)
+                continue
+            except OSError:
+                pass
         files.append((path, recency, size))
 
     files.sort(key=lambda x: x[1])  # oldest accessed first
@@ -589,6 +599,15 @@ async def get_or_refresh_file_path(
                 _FILE_PATH_MEM_CACHE.pop((f"{api_base}:{obj_id}", obj.file_id), None)
             if hasattr(client, "forget_file_path_token"):
                 client.forget_file_path_token(obj.file_path_cache, obj.file_id)
+        elif hasattr(client, "seed_bot_id"):
+            # Even when file_path_cache has expired (>45m) or after a restart,
+            # seed the known owning bot_id so get_file_path hits that 1 bot
+            # directly instead of fanning out 4 parallel RPCs (3x HTTP 400).
+            hint_bot_id = getattr(obj, "bot_id", None)
+            if not hint_bot_id and cached_path and hasattr(client, "_bot_id_from_path"):
+                hint_bot_id = client._bot_id_from_path(cached_path)
+            if hint_bot_id:
+                client.seed_bot_id(obj.file_id, hint_bot_id)
 
         if storage_key:
             preferred_token = await _resolve_session_bot_token(storage_key)
@@ -602,10 +621,17 @@ async def get_or_refresh_file_path(
         # On multi-bot Cloud API, also stamp <bot_id>/ into the cached path so
         # cross-bot documents/file_N.ts collisions cannot happen after restarts.
         file_path = _to_local_path_with_bot_id(settings, file_path, client, obj.file_id)
+        resolved_bot_id = (
+            client.bot_id_for_file(file_id=obj.file_id, file_path=file_path)
+            if hasattr(client, "bot_id_for_file")
+            else None
+        )
         expires_at = now + timedelta(seconds=settings.telegram_file_path_ttl_seconds)
         _set_mem_file_path(api_base, obj_id, obj.file_id, file_path, expires_at)
         obj.file_path_cache = file_path
         obj.file_path_expires_at = expires_at
+        if resolved_bot_id and hasattr(obj, "bot_id"):
+            obj.bot_id = resolved_bot_id
 
         # Fire-and-forget DB persistence: RAM cache already holds the fresh path,
         # so foreground playback never stalls up to 500ms waiting on SQLite locks
@@ -616,16 +642,20 @@ async def get_or_refresh_file_path(
                 target_key=storage_key,
                 target_path=file_path,
                 target_exp=expires_at,
+                target_bot_id=resolved_bot_id,
             ) -> None:
                 async def _do_update() -> None:
+                    values: dict[str, object] = {
+                        "file_path_cache": target_path,
+                        "file_path_expires_at": target_exp,
+                    }
+                    if target_bot_id:
+                        values["bot_id"] = target_bot_id
                     async with session_scope() as session:
                         await session.execute(
                             update(TelegramObject)
                             .where(TelegramObject.id == target_id)
-                            .values(
-                                file_path_cache=target_path,
-                                file_path_expires_at=target_exp,
-                            )
+                            .values(**values)
                         )
 
                 try:
@@ -1819,6 +1849,13 @@ async def serve_media_telegram(
 
     if ext == ".ts":
         _cancel_stale_background_tasks(prefix)
+        seg_pos = _parse_segment_index(key)
+        if seg_pos is not None and seg_pos[0] > 5:
+            # Viewer jumped past the opening warm window; cancel opening seg_0..5
+            # warming immediately so it stops competing with deep-seek traffic.
+            opening_task = _PLAYBACK_WARM_TASKS.pop(prefix, None)
+            if opening_task and not opening_task.done():
+                opening_task.cancel()
 
     cache_path = store.cache_path_for(key)
 
@@ -1868,6 +1905,13 @@ async def serve_media_telegram(
             refresh_file_path = False
             file_path_refresh_used = False
             for attempt in range(3):
+                if attempt > 0 and request is not None:
+                    try:
+                        if await request.is_disconnected():
+                            log.debug("telegram.segment_client_disconnected", key=key, attempt=attempt + 1)
+                            break
+                    except Exception:  # noqa: BLE001
+                        pass
                 force_refresh_this_attempt = refresh_file_path
                 refresh_file_path = False
                 try:
