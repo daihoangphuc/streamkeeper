@@ -18,6 +18,7 @@ from apps.postprocess_worker.jobs import (
     sqlite_backup_loop,
     sqlite_maintenance_loop,
     telegram_reconcile_loop,
+    window_finalize_sweeper_loop,
 )
 from apps.recorder_worker.main import run as recorder_run
 from apps.worker.plan_expiry import plan_expiry_sweeper_loop
@@ -97,6 +98,7 @@ async def main() -> None:
             _supervised_loop("poller", poller_run),
             _supervised_loop("recorder", recorder_run),
             _supervised_loop("postprocess", lambda: postprocess_loop(finalize_queue)),
+            _supervised_loop("window_finalize_sweeper", window_finalize_sweeper_loop),
             _supervised_loop("delete_sweeper", delete_sweeper_loop),
             _supervised_loop("retention", retention_loop),
             _supervised_loop("scratch_sweeper", scratch_sweeper_loop),

@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy import and_, delete, func, select
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy import and_, delete, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import ensure_writer, get_current_user, is_admin_user
@@ -45,6 +45,10 @@ from packages.db.models import (
     User,
     UserRecording,
     UserTarget,
+)
+from packages.db.recording_windows import (
+    close_user_window_for_target,
+    open_user_window_if_live,
 )
 from packages.db.session import get_session
 
@@ -218,7 +222,7 @@ async def create_targets_bulk(
             session.add(target)
             await session.flush()
             existing_by_name[username] = target
-        else:
+        elif target.status != "active":
             await _revive_target(session, target)
 
         link = existing_links_by_tid.get(target.id)
@@ -241,6 +245,7 @@ async def create_targets_bulk(
                 link.check_interval_seconds = body.check_interval_seconds
             existing_count += 1
 
+        await open_user_window_if_live(session, user.id, target.id)
         if not target.avatar_url or not target.display_name:
             missing_avatar_ids.append(target.id)
         pairs.append((target, link))
@@ -291,7 +296,8 @@ async def create_target(
         session.add(target)
         await session.flush()
     else:
-        await _revive_target(session, target)
+        if target.status != "active":
+            await _revive_target(session, target)
         allow_overwrite = is_admin_user(user)
         if body.avatar_url and (allow_overwrite or not target.avatar_url):
             target.avatar_url = body.avatar_url
@@ -358,6 +364,7 @@ async def create_target(
         if body.check_interval_seconds is not None:
             link.check_interval_seconds = body.check_interval_seconds
 
+    await open_user_window_if_live(session, user.id, target.id)
     if not target.avatar_url or not target.display_name:
         await _enrich_profile(session, target, platform)
     await session.commit()
@@ -387,17 +394,43 @@ async def list_targets(
     request: Request,
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
+    scope: str = Query("mine", pattern="^(mine|all)$"),
 ):
+    scope_val = scope if isinstance(scope, str) else "mine"
     if is_admin_user(user):
-        stmt = (
-            select(Target, UserTarget)
-            .outerjoin(
-                UserTarget,
-                and_(UserTarget.target_id == Target.id, UserTarget.user_id == user.id),
+        if scope_val == "all":
+            stmt = (
+                select(Target, UserTarget)
+                .outerjoin(
+                    UserTarget,
+                    and_(UserTarget.target_id == Target.id, UserTarget.user_id == user.id),
+                )
+                .where(Target.status != "archived")
+                .order_by(Target.created_at)
             )
-            .where(Target.status != "archived")
-            .order_by(Target.created_at)
-        )
+        else:
+            from sqlalchemy.orm import aliased
+
+            ut_any = aliased(UserTarget)
+            has_any_watcher = (
+                select(literal(1))
+                .select_from(ut_any)
+                .where(ut_any.target_id == Target.id)
+                .correlate(Target)
+                .exists()
+            )
+            stmt = (
+                select(Target, UserTarget)
+                .outerjoin(
+                    UserTarget,
+                    and_(UserTarget.target_id == Target.id, UserTarget.user_id == user.id),
+                )
+                .where(
+                    Target.status != "archived",
+                    or_(UserTarget.user_id.isnot(None), ~has_any_watcher),
+                )
+                .order_by(Target.created_at)
+            )
     else:
         stmt = (
             select(Target, UserTarget)
@@ -490,14 +523,20 @@ async def update_target(
                     .where(UserTarget.target_id == target.id, UserTarget.status == "active")
                 )
             ).scalar_one()
-            if active_count == 0:
+            stop_session_too = active_count == 0
+            await close_user_window_for_target(
+                session, user.id, target.id, stop_session_too=stop_session_too
+            )
+            if stop_session_too:
                 target.status = "paused"
                 await _request_stop(session, target.id)
         else:
-            target.status = "active"
-            target.consecutive_failures = 0
-            target.metadata_json = _clean_metadata(target)
-            target.last_checked_at = None
+            if target.status != "active":
+                target.status = "active"
+                target.consecutive_failures = 0
+                target.metadata_json = _clean_metadata(target)
+                target.last_checked_at = None
+            await open_user_window_if_live(session, user.id, target.id)
     if body.quality_pref is not None:
         user_target.quality_pref = body.quality_pref.value
     if body.check_interval_seconds is not None:
@@ -562,6 +601,13 @@ async def delete_target(
             target.status = "paused"
             stopped = await _request_stop(session, target.id)
 
+    await close_user_window_for_target(
+        session,
+        user.id,
+        target.id,
+        stop_session_too=bool(stopped),
+        cancel_without_clip=True,
+    )
     await session.commit()
 
     if recording_ids:
@@ -628,7 +674,11 @@ async def stop_target_recording(
                 .where(UserTarget.target_id == target.id, UserTarget.status == "active")
             )
         ).scalar_one()
-        if active_count == 0:
+        stop_session_too = active_count == 0
+        await close_user_window_for_target(
+            session, user.id, target.id, stop_session_too=stop_session_too
+        )
+        if stop_session_too:
             target.status = "paused"
             active_ids = await _request_stop(session, target.id)
         else:

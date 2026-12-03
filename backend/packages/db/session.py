@@ -74,8 +74,116 @@ async def get_session() -> AsyncIterator[AsyncSession]:
         yield session
 
 
+async def _rebuild_sqlite_recording_files_drop_unique_session_id() -> None:
+    """Safely rebuild SQLite `recording_files` without UNIQUE(session_id) while preserving all FKs.
+
+    PRAGMA foreign_keys=OFF only takes effect outside a transaction in SQLite, so
+    this runs on an AUTOCOMMIT connection before the main schema transaction.
+    """
+    if not _is_sqlite:
+        return
+    import sqlalchemy
+
+    def _maybe_rebuild(sync_conn) -> None:
+        row = sync_conn.execute(
+            sqlalchemy.text(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='recording_files'"
+            )
+        ).first()
+        if not row or not row[0]:
+            return
+        create_sql = str(row[0])
+        sql_lower = create_sql.lower()
+        has_unique = "uq_recording_files_session_id" in sql_lower or (
+            "unique" in sql_lower and "session_id" in sql_lower
+        )
+        if not has_unique:
+            return
+
+        inspector = sqlalchemy.inspect(sync_conn)
+        existing_cols = [c["name"] for c in inspector.get_columns("recording_files")]
+
+        sync_conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        try:
+            sync_conn.exec_driver_sql("BEGIN IMMEDIATE")
+            sync_conn.exec_driver_sql("DROP TABLE IF EXISTS recording_files__v2")
+            sync_conn.exec_driver_sql(
+                """
+                CREATE TABLE recording_files__v2 (
+                    id CHAR(32) NOT NULL PRIMARY KEY,
+                    session_id CHAR(32) NOT NULL REFERENCES recording_sessions(id),
+                    owner_user_id CHAR(32) REFERENCES users(id),
+                    storage_key TEXT NOT NULL,
+                    thumbnail_key TEXT,
+                    storyboard_key TEXT,
+                    file_size_bytes BIGINT,
+                    duration_seconds INTEGER,
+                    resolution TEXT,
+                    video_codec TEXT,
+                    audio_codec TEXT,
+                    format TEXT NOT NULL DEFAULT 'mp4',
+                    segment_count INTEGER NOT NULL DEFAULT 0,
+                    start_seg_idx INTEGER,
+                    end_seg_idx INTEGER,
+                    checksum TEXT,
+                    state TEXT NOT NULL DEFAULT 'active',
+                    delete_progress_done INTEGER NOT NULL DEFAULT 0,
+                    delete_progress_total INTEGER NOT NULL DEFAULT 0,
+                    delete_error TEXT,
+                    deleted_at DATETIME,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            target_cols = {
+                "id",
+                "session_id",
+                "owner_user_id",
+                "storage_key",
+                "thumbnail_key",
+                "storyboard_key",
+                "file_size_bytes",
+                "duration_seconds",
+                "resolution",
+                "video_codec",
+                "audio_codec",
+                "format",
+                "segment_count",
+                "start_seg_idx",
+                "end_seg_idx",
+                "checksum",
+                "state",
+                "delete_progress_done",
+                "delete_progress_total",
+                "delete_error",
+                "deleted_at",
+                "created_at",
+            }
+            copy_cols = [c for c in existing_cols if c in target_cols]
+            col_list = ", ".join(copy_cols)
+            sync_conn.exec_driver_sql(
+                f"INSERT INTO recording_files__v2 ({col_list}) SELECT {col_list} FROM recording_files"
+            )
+            sync_conn.exec_driver_sql("DROP TABLE recording_files")
+            sync_conn.exec_driver_sql("ALTER TABLE recording_files__v2 RENAME TO recording_files")
+            sync_conn.exec_driver_sql("COMMIT")
+        except Exception:
+            try:
+                sync_conn.exec_driver_sql("ROLLBACK")
+            except Exception:
+                pass
+            raise
+        finally:
+            sync_conn.exec_driver_sql("PRAGMA foreign_keys=ON")
+
+    async with engine.connect() as conn:
+        ac_conn = await conn.execution_options(isolation_level="AUTOCOMMIT")
+        await ac_conn.run_sync(_maybe_rebuild)
+
+
 async def ensure_schema_compatibility() -> None:
     """Ensure newly added columns and tables exist even on older database files."""
+    await _rebuild_sqlite_recording_files_drop_unique_session_id()
     async with engine.begin() as conn:
         def _check(sync_conn):
             import sqlalchemy
@@ -227,12 +335,37 @@ async def ensure_schema_compatibility() -> None:
                     )
                 )
             if "recording_files" in tables:
+                rf_cols = [c["name"] for c in inspector.get_columns("recording_files")]
+                if "owner_user_id" not in rf_cols:
+                    sync_conn.execute(
+                        sqlalchemy.text("ALTER TABLE recording_files ADD COLUMN owner_user_id CHAR(32)")
+                    )
+                if "start_seg_idx" not in rf_cols:
+                    sync_conn.execute(
+                        sqlalchemy.text("ALTER TABLE recording_files ADD COLUMN start_seg_idx INTEGER")
+                    )
+                if "end_seg_idx" not in rf_cols:
+                    sync_conn.execute(
+                        sqlalchemy.text("ALTER TABLE recording_files ADD COLUMN end_seg_idx INTEGER")
+                    )
+                if sync_conn.dialect.name != "sqlite":
+                    sync_conn.execute(
+                        sqlalchemy.text(
+                            "ALTER TABLE recording_files DROP CONSTRAINT IF EXISTS uq_recording_files_session_id"
+                        )
+                    )
+                sync_conn.execute(sqlalchemy.text("CREATE INDEX IF NOT EXISTS idx_recording_files_session_id ON recording_files(session_id)"))
+                sync_conn.execute(sqlalchemy.text("CREATE INDEX IF NOT EXISTS idx_recording_files_owner_user_id ON recording_files(owner_user_id)"))
+                sync_conn.execute(sqlalchemy.text("CREATE INDEX IF NOT EXISTS idx_recording_files_state ON recording_files(state)"))
                 sync_conn.execute(sqlalchemy.text("CREATE INDEX IF NOT EXISTS idx_recording_files_created_at ON recording_files(created_at)"))
                 sync_conn.execute(
                     sqlalchemy.text(
                         "CREATE INDEX IF NOT EXISTS idx_recording_files_state_created_at ON recording_files(state, created_at)"
                     )
                 )
+            if "user_recording_windows" not in tables:
+                from packages.db.models import UserRecordingWindow
+                UserRecordingWindow.__table__.create(sync_conn, checkfirst=True)
             if "webhooks" in tables:
                 sync_conn.execute(sqlalchemy.text("CREATE INDEX IF NOT EXISTS ix_webhooks_user_id ON webhooks(user_id)"))
             if "telegram_objects" in tables:

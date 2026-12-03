@@ -255,6 +255,7 @@ class RecordingFile(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("recording_sessions.id"), nullable=False)
+    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     storage_key: Mapped[str] = mapped_column(Text, nullable=False)
     thumbnail_key: Mapped[str | None] = mapped_column(Text)
     # Sprite sheet storyboard (`<base>/storyboard.jpg`) cho scrubbing preview;
@@ -269,6 +270,10 @@ class RecordingFile(Base):
     # and segment_count .ts files sit next to it in the same prefix).
     format: Mapped[str] = mapped_column(Text, nullable=False, default="mp4")
     segment_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    # Inclusive segment index bounds for per-user virtual clips sliced from a
+    # shared RecordingSession. NULL means full-session legacy recording.
+    start_seg_idx: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    end_seg_idx: Mapped[int | None] = mapped_column(Integer, nullable=True)
     checksum: Mapped[str | None] = mapped_column(Text)
     state: Mapped[str] = mapped_column(Text, nullable=False, default="active", server_default="active")
     delete_progress_done: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
@@ -278,12 +283,60 @@ class RecordingFile(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     __table_args__ = (
-        UniqueConstraint("session_id", name="uq_recording_files_session_id"),
+        # One physical RecordingSession can produce multiple per-user RecordingFile
+        # clips (each with its own start_seg_idx..end_seg_idx slice), so session_id
+        # is indexed non-uniquely.
+        Index("idx_recording_files_session_id", "session_id"),
+        Index("idx_recording_files_owner_user_id", "owner_user_id"),
         # Hot query: delete sweeper (WHERE state='deleting') + retention
         # (WHERE state='active') + SSE deleting snapshot.
         Index("idx_recording_files_state", "state"),
         Index("idx_recording_files_created_at", "created_at"),
         Index("idx_recording_files_state_created_at", "state", "created_at"),
+    )
+
+
+class UserRecordingWindow(Base):
+    """Per-user capture interval on a shared physical RecordingSession.
+
+    Allows N users to share 1 FFmpeg ingest stream & 1 set of uploaded HLS
+    segments while giving each user an independent start/pause clip window.
+    """
+
+    __tablename__ = "user_recording_windows"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("recording_sessions.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    target_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("targets.id", ondelete="CASCADE"), nullable=False
+    )
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    start_seg_idx: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    end_seg_idx: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # "recording" | "awaiting_session_end" | "finalizing" | "completed" | "empty" | "failed"
+    status: Mapped[str] = mapped_column(
+        Text, nullable=False, default="recording", server_default="recording"
+    )
+    recording_file_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("recording_files.id", ondelete="SET NULL"), nullable=True
+    )
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        Index("idx_urw_session_status", "session_id", "status"),
+        Index("idx_urw_user_target_status", "user_id", "target_id", "status"),
+        Index("idx_urw_status", "status"),
     )
 
 

@@ -45,7 +45,12 @@ MIME = {
 }
 
 
-def _rewrite_manifest(text: str, exp: str | None, sig: str | None) -> str:
+def _rewrite_manifest(
+    text: str,
+    exp: str | None,
+    sig: str | None,
+    seg_range: str | None = None,
+) -> str:
     """Append the prefix signature to every segment URI in the playlist.
 
     hls.js resolves relative segment URIs against the manifest URL but does NOT
@@ -57,7 +62,8 @@ def _rewrite_manifest(text: str, exp: str | None, sig: str | None) -> str:
     safe_sig = re.sub(r"[^A-Za-z0-9_-]", "", sig or "")
     if not safe_exp or not safe_sig:
         return text
-    query = f"?exp={safe_exp}&sig={safe_sig}&p=1"
+    safe_r = re.sub(r"[^0-9-]", "", seg_range or "")
+    query = f"?exp={safe_exp}&sig={safe_sig}&p=1" + (f"&r={safe_r}" if safe_r else "")
     out = []
     for line in text.splitlines():
         stripped = line.strip()
@@ -84,6 +90,7 @@ def _verify_media_access(
     p: int,
     dl: bool,
     token: str | None,
+    seg_range: str | None = None,
 ) -> bool:
     """Signature / edge-node check shared by /media and /media-auth.
 
@@ -102,6 +109,8 @@ def _verify_media_access(
         return False
     store = get_storage(settings)
     if p:
+        if seg_range:
+            return bool(store.verify_prefix(clean_key, exp, sig, seg_range=seg_range))
         return bool(store.verify_prefix(clean_key, exp, sig))
     return bool(store.verify(clean_key, exp, sig, dl))
 
@@ -136,7 +145,7 @@ async def media_auth(
 
     p = 1 if _q("p") in ("1", "true") else 0
     dl = 1 if _q("dl") in ("1", "true") else 0
-    if not _verify_media_access(clean_key, _q("exp"), _q("sig"), p, bool(dl), x_node_auth):
+    if not _verify_media_access(clean_key, _q("exp"), _q("sig"), p, bool(dl), x_node_auth, seg_range=_q("r")):
         log.warning("media.auth_subrequest_denied", key=clean_key, p=p)
         raise HTTPException(status_code=403, detail="invalid or expired link")
     return Response(status_code=204)
@@ -150,13 +159,15 @@ async def serve_media(
     sig: str | None = Query(None),
     dl: int = Query(0),
     p: int = Query(0),
+    r: str | None = Query(None),
     x_node_auth: str | None = Header(None),
 ):
     settings = get_settings()
     store = get_storage(settings)
     clean_key = key.lstrip("/")
+    seg_range = r if isinstance(r, str) else None
 
-    if not _verify_media_access(clean_key, exp, sig, p, bool(dl), x_node_auth):
+    if not _verify_media_access(clean_key, exp, sig, p, bool(dl), x_node_auth, seg_range=seg_range):
         log.warning("media.access_denied", key=clean_key, p=p)
         raise HTTPException(status_code=403, detail="invalid or expired link")
 
@@ -165,7 +176,9 @@ async def serve_media(
         # the database and each segment is streamed through from Telegram, with a
         # bounded LRU disk cache in front of it.
         from apps.api.routers._telegram_media import serve_media_telegram
-        return await serve_media_telegram(store, clean_key, exp or "", sig or "", dl, p, request)
+        return await serve_media_telegram(
+            store, clean_key, exp or "", sig or "", dl, p, request, seg_range=seg_range
+        )
 
     try:
         path = store.resolve(clean_key)
@@ -197,7 +210,7 @@ async def serve_media(
                 annotate_tracks=is_vod,
             )
 
-        body = _rewrite_manifest(raw, exp, sig)
+        body = _rewrite_manifest(raw, exp, sig, seg_range=seg_range)
         return Response(
             content=body,
             media_type=media_type,

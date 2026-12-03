@@ -313,6 +313,7 @@ impl ProxyHttp for StreamKeeperGateway {
                             params.sig.as_deref(),
                             params.p.as_deref(),
                             params.dl.as_deref(),
+                            params.r.as_deref(),
                             node_auth,
                             &self.config.secret_key,
                             effective_edge_secret,

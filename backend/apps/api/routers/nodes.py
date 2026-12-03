@@ -56,13 +56,10 @@ from packages.core.timeutil import as_utc, utc_now
 from packages.db.models import (
     EdgeNodeToken,
     Platform,
-    RecordingFile,
     RecordingSession,
     Target,
     TelegramObject,
     User,
-    UserRecording,
-    UserTarget,
     WorkerNode,
 )
 from packages.db.session import get_session
@@ -792,36 +789,44 @@ async def finish_job(
         )
 
     previous_status = sess.status
+    sess_target_id = sess.target_id
     sess.status = effective_status
     sess.ended_at = now
     sess.error_message = error_msg
+    await db.commit()
 
     if effective_status == "finished" and req.storage_key:
-        already_recorded = (
-            await db.execute(select(RecordingFile.id).where(RecordingFile.session_id == session_uuid))
-        ).scalar_one_or_none()
-        if already_recorded is None:
-            file_rec = RecordingFile(
-                session_id=session_uuid,
-                storage_key=req.storage_key,
-                thumbnail_key=req.thumbnail_key,
-                file_size_bytes=req.file_size_bytes,
-                duration_seconds=req.duration_seconds,
-                resolution=req.resolution,
-                format=req.format,
-                segment_count=req.segment_count,
-                state="active",
-            )
-            db.add(file_rec)
-            await db.flush()
+        from apps.postprocess_worker.window_finalize import (
+            finalize_session_recordings_for_windows,
+        )
+        from packages.storage import get_storage
 
-            watcher_ids = (
-                await db.execute(select(UserTarget.user_id).where(UserTarget.target_id == sess.target_id))
-            ).scalars().all()
-            for uid in watcher_ids:
-                db.add(UserRecording(user_id=uid, recording_file_id=file_rec.id))
+        master_manifest_body: str | None = None
+        try:
+            st = get_storage()
+            if hasattr(st, "cache_path_for"):
+                cached_m = st.cache_path_for(req.storage_key)
+                if await asyncio.to_thread(os.path.isfile, cached_m):
+                    def _read_m(path: str) -> str:
+                        with open(path, encoding="utf-8", errors="ignore") as fh:
+                            return fh.read()
+                    master_manifest_body = await asyncio.to_thread(_read_m, cached_m)
+        except Exception:  # noqa: BLE001
+            master_manifest_body = None
 
-    await db.commit()
+        await finalize_session_recordings_for_windows(
+            session_uuid,
+            target_id=sess_target_id,
+            master_storage_key=req.storage_key,
+            master_manifest_body=master_manifest_body,
+            master_thumb_key=req.thumbnail_key,
+            master_file_size=req.file_size_bytes,
+            master_duration=req.duration_seconds,
+            master_resolution=req.resolution,
+            master_format=req.format,
+            master_segment_count=req.segment_count or 0,
+        )
+
     log.info(
         "edge_job.status_transition",
         node_id=str(auth.node.id),

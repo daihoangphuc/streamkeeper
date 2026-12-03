@@ -21,6 +21,22 @@ async def get_session_storage_credentials(
 
     Returns (telegram_chat_id, telegram_bot_token) or (None, None) if not configured.
     """
+    # Prevent BYOS hijack on shared multi-tenant targets: if more than one user
+    # watches this target and they do not share a single custom Telegram chat,
+    # always upload to the shared System Telegram pool.
+    watchers = (
+        await db.execute(
+            select(User.id, User.telegram_chat_id)
+            .join(UserTarget, UserTarget.user_id == User.id)
+            .join(RecordingSession, RecordingSession.target_id == UserTarget.target_id)
+            .where(RecordingSession.id == session_id)
+        )
+    ).all()
+    if len(watchers) > 1:
+        chats = {(c.strip() if c else "") for _, c in watchers}
+        if len(chats) != 1 or "" in chats:
+            return None, None
+
     stmt = (
         select(User.telegram_chat_id, User.telegram_bot_token)
         .join(UserTarget, UserTarget.user_id == User.id)

@@ -215,18 +215,20 @@ async def _record_failure(target_id, message: str, threshold: int) -> None:
 
 async def _open_session(target_id, room_id: str | None, title: str | None = None) -> bool:
     """Atomically create a pending session; the partial unique index deduplicates pollers."""
+    from packages.db.recording_windows import open_windows_for_session
+
     clean_title = (title or "").strip()[:300] or None
     try:
         async with session_scope() as session:
-            session.add(
-                RecordingSession(
-                    target_id=target_id,
-                    status="pending",
-                    room_external_id=room_id,
-                    title=clean_title,
-                )
+            rec_sess = RecordingSession(
+                target_id=target_id,
+                status="pending",
+                room_external_id=room_id,
+                title=clean_title,
             )
+            session.add(rec_sess)
             await session.flush()
+            await open_windows_for_session(session, rec_sess)
     except IntegrityError as exc:
         async with session_scope() as session:
             existing = (

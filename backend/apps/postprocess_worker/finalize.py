@@ -47,8 +47,6 @@ from packages.db.models import (
     RecordingSession,
     Target,
     TelegramObject,
-    UserRecording,
-    UserTarget,
 )
 from packages.db.session import session_scope
 from packages.storage import get_storage
@@ -315,7 +313,15 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             if rec is None:
                 return
             existing = (await session.execute(
-                select(RecordingFile).where(RecordingFile.session_id == session_id).limit(1)
+                select(RecordingFile)
+                .where(
+                    RecordingFile.session_id == session_id,
+                    (
+                        RecordingFile.storage_key.like("%/index.m3u8")
+                        | (RecordingFile.format == "mp4")
+                    ),
+                )
+                .limit(1)
             )).scalar_one_or_none()
             if rec.status == "completed" or existing is not None:
                 log.info("finalize.already_completed", session_id=str(session_id))
@@ -699,32 +705,17 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             size_bytes = upload.size_bytes
             await update_progress(session_id, "finalizing", 1, 1, size_bytes, size_bytes)
 
+        master_manifest_body: str | None = None
+        if is_hls and await asyncio.to_thread(os.path.isfile, playlist):
+            try:
+                def _read_pl(path: str) -> str:
+                    with open(path, encoding="utf-8", errors="ignore") as fh:
+                        return fh.read()
+                master_manifest_body = await asyncio.to_thread(_read_pl, playlist)
+            except OSError:
+                master_manifest_body = None
+
         async with session_scope() as session:
-            rec_file = RecordingFile(
-                session_id=session_id,
-                storage_key=video_key,
-                thumbnail_key=thumb_key if thumb_ok else None,
-                storyboard_key=storyboard_key,
-                file_size_bytes=size_bytes,
-                duration_seconds=duration,
-                resolution=probe["resolution"],
-                video_codec=probe["video_codec"],
-                audio_codec=probe["audio_codec"],
-                format=media_format,
-                segment_count=segment_count,
-            )
-            session.add(rec_file)
-            await session.flush()
-
-            # Liên kết quyền sở hữu bản ghi cho mọi watcher của target này
-            watcher_ids = (
-                await session.execute(
-                    select(UserTarget.user_id).where(UserTarget.target_id == target_id)
-                )
-            ).scalars().all()
-            for uid in watcher_ids:
-                session.add(UserRecording(user_id=uid, recording_file_id=rec_file.id))
-
             await session.execute(
                 update(RecordingSession)
                 .where(RecordingSession.id == session_id)
@@ -738,6 +729,27 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
                     progress_updated_at=datetime.now(UTC),
                 )
             )
+
+        from apps.postprocess_worker.window_finalize import (
+            finalize_session_recordings_for_windows,
+        )
+
+        await finalize_session_recordings_for_windows(
+            session_id,
+            target_id=target_id,
+            master_storage_key=video_key,
+            master_manifest_body=master_manifest_body,
+            master_thumb_key=thumb_key if thumb_ok else None,
+            master_storyboard_key=storyboard_key,
+            master_file_size=size_bytes,
+            master_duration=duration,
+            master_resolution=probe["resolution"],
+            master_video_codec=probe["video_codec"],
+            master_audio_codec=probe["audio_codec"],
+            master_format=media_format,
+            master_segment_count=segment_count,
+            db_scope=session_scope,
+        )
 
         recordings_finished_total.labels(platform=platform_code, result="completed").inc()
         await dispatch_event(

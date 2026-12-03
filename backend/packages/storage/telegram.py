@@ -360,6 +360,147 @@ class TelegramStorage(SignedUrlMixin):
                     error_type=type(exc).__name__,
                 )
 
+    async def _delete_object_rows(self, pending_objects: list[_PendingDelete]) -> None:
+        if not pending_objects:
+            return
+        file_ids = {o.file_id for o in pending_objects if o.file_id}
+        total_ref_counts: dict[str, int] = {}
+        if file_ids:
+            async with session_scope() as session:
+                stmt_counts = (
+                    select(TelegramObject.file_id, func.count(TelegramObject.id))
+                    .where(
+                        TelegramObject.file_id.in_(list(file_ids)),
+                        TelegramObject.state != "deleted",
+                    )
+                    .group_by(TelegramObject.file_id)
+                )
+                total_ref_counts = dict((await session.execute(stmt_counts)).all())
+
+        for item in pending_objects:
+            await self._remove_cache_entry(item.storage_key)
+
+        local_counts: dict[str, int] = {}
+        for item in pending_objects:
+            if item.file_id:
+                local_counts[item.file_id] = local_counts.get(item.file_id, 0) + 1
+
+        orphans_by_chat: dict[int | str, list[_PendingDelete]] = {}
+        non_orphan_ids = []
+
+        for item in pending_objects:
+            if item.file_id:
+                db_ref = total_ref_counts.get(item.file_id, 0)
+                loc_ref = local_counts.get(item.file_id, 0)
+                if db_ref - loc_ref == 0 and item.chat_id and item.message_id:
+                    orphans_by_chat.setdefault(item.chat_id, []).append(item)
+                    continue
+            non_orphan_ids.append(item.row_id)
+
+        if non_orphan_ids:
+            async with session_scope() as session:
+                stmt_update = select(TelegramObject).where(TelegramObject.id.in_(non_orphan_ids))
+                res_update = await session.execute(stmt_update)
+                for o in res_update.scalars().all():
+                    o.state = "deleted"
+                    session.add(o)
+
+        for chat_id, orphan_list in orphans_by_chat.items():
+            msg_to_items: dict[int, list[_PendingDelete]] = {}
+            for item in orphan_list:
+                if item.message_id is not None:
+                    msg_to_items.setdefault(item.message_id, []).append(item)
+
+            unique_msg_ids = list(msg_to_items.keys())
+            chunks = [unique_msg_ids[i:i + 100] for i in range(0, len(unique_msg_ids), 100)]
+            for chunk in chunks:
+                delete_results = await self.client.delete_messages(chat_id, chunk)
+
+                success_row_ids = []
+                failed_items_with_err: list[tuple[_PendingDelete, str]] = []
+
+                for msg_id in chunk:
+                    res = delete_results.get(msg_id, (False, "delete_messages failed"))
+                    if isinstance(res, tuple):
+                        is_deleted, err_desc = res
+                    else:
+                        is_deleted = bool(res)
+                        err_desc = "delete_messages returned False" if not is_deleted else None
+
+                    associated_items = msg_to_items.get(msg_id, [])
+                    if is_deleted:
+                        for item in associated_items:
+                            success_row_ids.append(item.row_id)
+                    else:
+                        err_msg = (err_desc or "delete_messages returned False")[:300]
+                        for item in associated_items:
+                            failed_items_with_err.append((item, err_msg))
+                            log.warning(
+                                "telegram.delete_failed",
+                                storage_key=item.storage_key,
+                                message_id=item.message_id,
+                                error=err_msg,
+                            )
+
+                if success_row_ids:
+                    async with session_scope() as session:
+                        stmt_update = select(TelegramObject).where(
+                            TelegramObject.id.in_(success_row_ids)
+                        )
+                        res_update = await session.execute(stmt_update)
+                        for o in res_update.scalars().all():
+                            o.state = "deleted"
+                            session.add(o)
+
+                if failed_items_with_err:
+                    async with session_scope() as session:
+                        failed_ids = {item.row_id for item, _ in failed_items_with_err}
+                        res_failed = await session.execute(
+                            select(TelegramObject).where(TelegramObject.id.in_(failed_ids))
+                        )
+                        failed_by_id = {o.id: o for o in res_failed.scalars().all()}
+                        for item, err_msg in failed_items_with_err:
+                            o = failed_by_id.get(item.row_id)
+                            if o:
+                                o.attempts += 1
+                                o.last_error = err_msg
+                                session.add(o)
+
+    async def delete_exact_keys(self, keys: list[str]) -> None:
+        """Delete ONLY the exact specified storage keys (never wildcard `{prefix}/%`).
+
+        Used by reference-safe GC when multiple per-user clips share a session prefix.
+        """
+        clean_keys = list(dict.fromkeys(k for k in keys if k))
+        if not clean_keys:
+            return
+        for k in clean_keys:
+            await self._remove_cache_entry(k)
+
+        pending_objects: list[_PendingDelete] = []
+        async with session_scope() as session:
+            for start in range(0, len(clean_keys), 400):
+                batch = clean_keys[start : start + 400]
+                objs = (
+                    await session.execute(
+                        select(TelegramObject).where(
+                            TelegramObject.storage_key.in_(batch),
+                            TelegramObject.state != "deleted",
+                        )
+                    )
+                ).scalars().all()
+                pending_objects.extend(
+                    _PendingDelete(
+                        row_id=o.id,
+                        storage_key=o.storage_key,
+                        file_id=o.file_id,
+                        chat_id=o.chat_id,
+                        message_id=o.message_id,
+                    )
+                    for o in objs
+                )
+        await self._delete_object_rows(pending_objects)
+
     async def delete(self, *keys: str) -> None:
         for key in keys:
             if not key:
@@ -387,103 +528,7 @@ class TelegramStorage(SignedUrlMixin):
                         )
                         for o in objects_to_delete
                     ]
-
-                    file_ids = {o.file_id for o in pending_objects if o.file_id}
-                    total_ref_counts = {}
-                    if file_ids:
-                        stmt_counts = select(TelegramObject.file_id, func.count(TelegramObject.id)).where(
-                            TelegramObject.file_id.in_(list(file_ids)),
-                            TelegramObject.state != "deleted",
-                        ).group_by(TelegramObject.file_id)
-                        res_counts = await session.execute(stmt_counts)
-                        total_ref_counts = dict(res_counts.all())
-
-                for item in pending_objects:
-                    await self._remove_cache_entry(item.storage_key)
-
-                local_counts: dict[str, int] = {}
-                for item in pending_objects:
-                    if item.file_id:
-                        local_counts[item.file_id] = local_counts.get(item.file_id, 0) + 1
-
-                orphans_by_chat: dict[int | str, list[_PendingDelete]] = {}
-                non_orphan_ids = []
-
-                for item in pending_objects:
-                    if item.file_id:
-                        db_ref = total_ref_counts.get(item.file_id, 0)
-                        loc_ref = local_counts.get(item.file_id, 0)
-                        if db_ref - loc_ref == 0 and item.chat_id and item.message_id:
-                            orphans_by_chat.setdefault(item.chat_id, []).append(item)
-                            continue
-                    non_orphan_ids.append(item.row_id)
-
-                if non_orphan_ids:
-                    async with session_scope() as session:
-                        stmt_update = select(TelegramObject).where(TelegramObject.id.in_(non_orphan_ids))
-                        res_update = await session.execute(stmt_update)
-                        for o in res_update.scalars().all():
-                            o.state = "deleted"
-                            session.add(o)
-
-                for chat_id, orphan_list in orphans_by_chat.items():
-                    msg_to_items: dict[int, list[_PendingDelete]] = {}
-                    for item in orphan_list:
-                        if item.message_id is not None:
-                            msg_to_items.setdefault(item.message_id, []).append(item)
-
-                    unique_msg_ids = list(msg_to_items.keys())
-                    chunks = [unique_msg_ids[i:i + 100] for i in range(0, len(unique_msg_ids), 100)]
-                    for chunk in chunks:
-                        delete_results = await self.client.delete_messages(chat_id, chunk)
-
-                        success_row_ids = []
-                        failed_items_with_err: list[tuple[_PendingDelete, str]] = []
-
-                        for msg_id in chunk:
-                            res = delete_results.get(msg_id, (False, "delete_messages failed"))
-                            if isinstance(res, tuple):
-                                is_deleted, err_desc = res
-                            else:
-                                is_deleted = bool(res)
-                                err_desc = "delete_messages returned False" if not is_deleted else None
-
-                            associated_items = msg_to_items.get(msg_id, [])
-                            if is_deleted:
-                                for item in associated_items:
-                                    success_row_ids.append(item.row_id)
-                            else:
-                                err_msg = (err_desc or "delete_messages returned False")[:300]
-                                for item in associated_items:
-                                    failed_items_with_err.append((item, err_msg))
-                                    log.warning(
-                                        "telegram.delete_failed",
-                                        storage_key=item.storage_key,
-                                        message_id=item.message_id,
-                                        error=err_msg,
-                                    )
-
-                        if success_row_ids:
-                            async with session_scope() as session:
-                                stmt_update = select(TelegramObject).where(TelegramObject.id.in_(success_row_ids))
-                                res_update = await session.execute(stmt_update)
-                                for o in res_update.scalars().all():
-                                    o.state = "deleted"
-                                    session.add(o)
-
-                        if failed_items_with_err:
-                            async with session_scope() as session:
-                                failed_ids = {item.row_id for item, _ in failed_items_with_err}
-                                res_failed = await session.execute(
-                                    select(TelegramObject).where(TelegramObject.id.in_(failed_ids))
-                                )
-                                failed_by_id = {o.id: o for o in res_failed.scalars().all()}
-                                for item, err_msg in failed_items_with_err:
-                                    o = failed_by_id.get(item.row_id)
-                                    if o:
-                                        o.attempts += 1
-                                        o.last_error = err_msg
-                                        session.add(o)
+                await self._delete_object_rows(pending_objects)
             else:
                 async with session_scope() as session:
                     stmt = select(TelegramObject).where(

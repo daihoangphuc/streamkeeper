@@ -26,6 +26,7 @@ from apps.postprocess_worker import (
     progress,
     reconcile,
     thumbnail,
+    window_finalize,
 )
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
@@ -59,6 +60,10 @@ botapi_gc_loop = botapi_gc.botapi_gc_loop
 _make_thumbnail = thumbnail.make_thumbnail
 _thumb_encode_args = thumbnail.thumb_encode_args
 
+# --- window finalize ---
+finalize_user_window = window_finalize.finalize_user_window
+window_finalize_sweeper_loop = window_finalize.window_finalize_sweeper_loop
+
 log = get_logger("postprocess")
 
 
@@ -82,6 +87,8 @@ async def postprocess_loop(queue: asyncio.Queue[tuple[str, str] | str] | None = 
                     await finalize_session(item_id)
                 elif kind == "delete_recording":
                     await delete_recording_objects(item_id)
+                elif kind == "finalize_window":
+                    await finalize_user_window(item_id)
                 else:
                     log.warning("postprocess.unknown_job_kind", kind=kind, item_id=item_id)
             except Exception as exc:  # noqa: BLE001

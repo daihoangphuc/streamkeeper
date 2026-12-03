@@ -1826,6 +1826,8 @@ def _spawn_prefetch_next(key: str, store: TelegramStorage, settings: Settings) -
 async def serve_media_telegram(
     store: TelegramStorage, key: str, exp: str, sig: str, dl: int, p: int,
     request: Request | None = None,
+    *,
+    seg_range: str | None = None,
 ) -> Response:
     settings = store.settings
     ext = os.path.splitext(key)[1].lower()
@@ -1840,7 +1842,7 @@ async def serve_media_telegram(
             # live nữa -> bỏ hẳn DB check. Chỉ tra DB khi ENDLIST còn thiếu.
             if "#EXT-X-ENDLIST" not in body and not await _session_still_recording(key):
                 body = _ensure_vod(body)
-            rewritten = _rewrite_manifest(body, exp, sig)
+            rewritten = _rewrite_manifest(body, exp, sig, seg_range=seg_range)
             return Response(
                 content=rewritten,
                 media_type=media_type,

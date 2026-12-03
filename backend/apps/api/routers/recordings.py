@@ -163,8 +163,8 @@ async def _run_export_job(
     await run_export_job(job_id, recording_id, storage_key, file_size_bytes, get_settings())
 
 
-def _owned_stmt(user: User):
-    if is_configured_super_admin(user):
+def _owned_stmt(user: User, *, scope: str = "mine"):
+    if scope == "all" and is_configured_super_admin(user):
         return (
             select(RecordingFile)
             .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
@@ -178,6 +178,42 @@ def _owned_stmt(user: User):
         .correlate(RecordingFile)
         .exists()
     )
+    if is_configured_super_admin(user):
+        # Super Admin default view ("mine") strictly separates regular member
+        # recordings from Admin's own recordings while keeping legacy owner/unowned
+        # recordings accessible. Pass ?scope=all for platform-wide admin audit.
+        has_owner_user_rec = (
+            select(literal(1))
+            .select_from(UserRecording)
+            .join(User, User.id == UserRecording.user_id)
+            .where(
+                UserRecording.recording_file_id == RecordingFile.id,
+                func.lower(User.role) == "owner",
+            )
+            .correlate(RecordingFile)
+            .exists()
+        )
+        return (
+            select(RecordingFile)
+            .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+            .join(Target, Target.id == RecordingSession.target_id)
+            .outerjoin(
+                UserRecording,
+                (UserRecording.recording_file_id == RecordingFile.id)
+                & (UserRecording.user_id == user.id),
+            )
+            .where(
+                RecordingFile.state != "deleted",
+                or_(
+                    UserRecording.user_id.isnot(None),
+                    RecordingFile.owner_user_id == user.id,
+                    (
+                        RecordingFile.owner_user_id.is_(None)
+                        & or_(~has_user_rec, has_owner_user_rec)
+                    ),
+                ),
+            )
+        )
     if is_admin_user(user):
         return (
             select(RecordingFile)
@@ -192,34 +228,45 @@ def _owned_stmt(user: User):
                 RecordingFile.state != "deleted",
                 or_(
                     UserRecording.user_id.isnot(None),
-                    ~has_user_rec,
+                    RecordingFile.owner_user_id == user.id,
+                    (RecordingFile.owner_user_id.is_(None) & ~has_user_rec),
                 ),
             )
         )
+    user_watches_target = (
+        select(literal(1))
+        .select_from(UserTarget)
+        .where(
+            UserTarget.target_id == Target.id,
+            UserTarget.user_id == user.id,
+        )
+        .correlate(Target)
+        .exists()
+    )
     return (
         select(RecordingFile)
         .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
         .join(Target, Target.id == RecordingSession.target_id)
-        .join(UserTarget, UserTarget.target_id == Target.id)
         .outerjoin(
             UserRecording,
             (UserRecording.recording_file_id == RecordingFile.id)
             & (UserRecording.user_id == user.id),
         )
         .where(
-            UserTarget.user_id == user.id,
             RecordingFile.state != "deleted",
             or_(
                 UserRecording.user_id.isnot(None),
-                ~has_user_rec,
+                RecordingFile.owner_user_id == user.id,
+                (RecordingFile.owner_user_id.is_(None) & ~has_user_rec & user_watches_target),
             ),
         )
     )
 
 
 async def _owned_recording(session: AsyncSession, user: User, recording_id: UUID, lang: str) -> RecordingFile:
+    stmt_scope = "all" if is_configured_super_admin(user) else "mine"
     row = (
-        await session.execute(_owned_stmt(user).where(RecordingFile.id == recording_id))
+        await session.execute(_owned_stmt(user, scope=stmt_scope).where(RecordingFile.id == recording_id))
     ).scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=404, detail=t("error.recording_not_found", lang))
@@ -236,6 +283,7 @@ async def list_recordings(
     q: str | None = Query(None, max_length=80),
     date_from: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     date_to: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    scope: str = Query("mine", pattern="^(mine|all)$"),
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
@@ -244,8 +292,9 @@ async def list_recordings(
     d_to = date_to if isinstance(date_to, str) else None
     l_val = limit if isinstance(limit, int) else 50
     o_val = offset if isinstance(offset, int) else 0
+    scope_val = scope if isinstance(scope, str) else "mine"
 
-    stmt = _owned_stmt(user).where(RecordingFile.file_size_bytes > 0)
+    stmt = _owned_stmt(user, scope=scope_val).where(RecordingFile.file_size_bytes > 0)
     if target_id is not None:
         stmt = stmt.where(Target.id == target_id)
     if q_str:
@@ -388,7 +437,12 @@ async def playback_recording(
                 status_code=501,
                 detail="HLS playback is not supported by the active storage backend",
             )
-        url = await storage.presign_prefix(row.storage_key)
+        seg_start = getattr(row, "start_seg_idx", None)
+        seg_end = getattr(row, "end_seg_idx", None)
+        if seg_start is not None and seg_end is not None and seg_end >= seg_start:
+            url = await storage.presign_prefix(row.storage_key, seg_range=(seg_start, seg_end))
+        else:
+            url = await storage.presign_prefix(row.storage_key)
         if getattr(storage, "cache_dir", None):
             from apps.api.routers._telegram_media import (
                 segment_index_for_time,
@@ -420,6 +474,14 @@ async def playback_recording(
                             resolved,
                             window=1 if is_prefetch else 3,
                         )
+                    elif seg_start is not None and seg_start > 0:
+                        await warm_seek_cache(
+                            storage,
+                            row.storage_key,
+                            storage.settings,
+                            seg_start,
+                            window=1 if is_prefetch else 3,
+                        )
                     else:
                         await warm_playback_cache(
                             storage,
@@ -429,6 +491,16 @@ async def playback_recording(
                         )
 
                 _spawn_background_task(_warm_from_resume())
+            elif seg_start is not None and seg_start > 0:
+                _spawn_background_task(
+                    warm_seek_cache(
+                        storage,
+                        row.storage_key,
+                        storage.settings,
+                        seg_start,
+                        window=1 if is_prefetch else 3,
+                    )
+                )
             else:
                 _spawn_background_task(
                     warm_playback_cache(

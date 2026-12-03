@@ -266,6 +266,8 @@ async def enforce_user_target_cap(session: AsyncSession, user: User) -> int:
         paused_target_ids.append(ut.target_id)
     await session.flush()
 
+    from packages.db.recording_windows import close_user_window_for_target
+
     for tid in paused_target_ids:
         remaining_active = int(
             (
@@ -277,7 +279,11 @@ async def enforce_user_target_cap(session: AsyncSession, user: User) -> int:
             ).scalar_one()
             or 0
         )
-        if remaining_active == 0:
+        stop_session_too = remaining_active == 0
+        await close_user_window_for_target(
+            session, user.id, tid, stop_session_too=stop_session_too
+        )
+        if stop_session_too:
             tgt = await session.get(Target, tid)
             if tgt is not None and tgt.status != "archived":
                 tgt.status = "paused"
