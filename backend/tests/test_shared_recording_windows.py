@@ -229,9 +229,11 @@ async def test_shared_live_midstream_join_pause_resume_isolation_and_refsafe_del
     async with session_scope() as db:
         adm = await db.get(User, admin_id)
         mem = await db.get(User, member_id)
-        mem_recs = await list_recordings(req, Response(), session=db, user=mem)
-        adm_mine = await list_recordings(req, Response(), session=db, user=adm)
-        adm_all = await list_recordings(req, Response(), scope="all", session=db, user=adm)
+        mem_recs = await list_recordings(req, Response(), target_id=target_id, session=db, user=mem)
+        adm_mine = await list_recordings(req, Response(), target_id=target_id, session=db, user=adm)
+        adm_all = await list_recordings(
+            req, Response(), target_id=target_id, scope="all", session=db, user=adm
+        )
         assert [r.id for r in mem_recs] == [clip1.id]
         assert clip1.id not in [r.id for r in adm_mine]
         assert clip1.id in [r.id for r in adm_all]
@@ -289,8 +291,8 @@ async def test_shared_live_midstream_join_pause_resume_isolation_and_refsafe_del
     async with session_scope() as db:
         adm = await db.get(User, admin_id)
         mem = await db.get(User, member_id)
-        adm_recs = await list_recordings(req, Response(), session=db, user=adm)
-        mem_recs = await list_recordings(req, Response(), session=db, user=mem)
+        adm_recs = await list_recordings(req, Response(), target_id=target_id, session=db, user=adm)
+        mem_recs = await list_recordings(req, Response(), target_id=target_id, session=db, user=mem)
         assert len(adm_recs) == 1
         admin_rec_id = adm_recs[0].id
         admin_rf = await db.get(RecordingFile, admin_rec_id)
@@ -444,43 +446,17 @@ def test_sqlite_rebuild_drops_unique_session_id_and_preserves_user_recordings(tm
     conn.commit()
     conn.close()
 
-    # Run the exact rebuild pattern via SQLAlchemy sync engine on this temp file.
+    # Run the real production rebuild helper on this legacy temp database.
     import sqlalchemy
+    from sqlalchemy.exc import IntegrityError
+
+    from packages.db.session import _maybe_rebuild_sqlite_recording_files
 
     sync_engine = sqlalchemy.create_engine(f"sqlite:///{db_file}")
     with sync_engine.connect().execution_options(isolation_level="AUTOCOMMIT") as sc:
-        row = sc.execute(
-            sqlalchemy.text("SELECT sql FROM sqlite_master WHERE type='table' AND name='recording_files'")
-        ).first()
-        assert row and "uq_recording_files_session_id" in row[0].lower()
-
-        inspector = sqlalchemy.inspect(sc)
-        existing_cols = [c["name"] for c in inspector.get_columns("recording_files")]
-        sc.exec_driver_sql("PRAGMA foreign_keys=OFF")
-        sc.exec_driver_sql("BEGIN IMMEDIATE")
-        sc.exec_driver_sql(
-            """
-            CREATE TABLE recording_files__v2 (
-                id CHAR(32) NOT NULL PRIMARY KEY,
-                session_id CHAR(32) NOT NULL REFERENCES recording_sessions(id),
-                owner_user_id CHAR(32) REFERENCES users(id),
-                storage_key TEXT NOT NULL,
-                format TEXT NOT NULL DEFAULT 'hls',
-                segment_count INTEGER NOT NULL DEFAULT 0,
-                start_seg_idx INTEGER,
-                end_seg_idx INTEGER,
-                state TEXT NOT NULL DEFAULT 'active',
-                delete_progress_done INTEGER NOT NULL DEFAULT 0,
-                delete_progress_total INTEGER NOT NULL DEFAULT 0
-            )
-            """
-        )
-        cols = ", ".join(existing_cols)
-        sc.exec_driver_sql(f"INSERT INTO recording_files__v2 ({cols}) SELECT {cols} FROM recording_files")
-        sc.exec_driver_sql("DROP TABLE recording_files")
-        sc.exec_driver_sql("ALTER TABLE recording_files__v2 RENAME TO recording_files")
-        sc.exec_driver_sql("COMMIT")
-        sc.exec_driver_sql("PRAGMA foreign_keys=ON")
+        assert _maybe_rebuild_sqlite_recording_files(sc) is True
+        # Idempotent on subsequent startups (must NOT trigger on UNIQUE(session_id, storage_key))
+        assert _maybe_rebuild_sqlite_recording_files(sc) is False
 
         # 1. Existing user_recordings row MUST survive intact (no ON DELETE CASCADE wipe!)
         ur_rows = sc.execute(sqlalchemy.text("SELECT user_id, recording_file_id FROM user_recordings")).all()
@@ -496,4 +472,20 @@ def test_sqlite_rebuild_drops_unique_session_id_and_preserves_user_recordings(tm
         )
         rf_count = sc.execute(sqlalchemy.text("SELECT COUNT(*) FROM recording_files WHERE session_id='s1'")).scalar()
         assert rf_count == 2
+
+        # 3. Duplicate (session_id, storage_key) MUST fail with IntegrityError
+        with pytest.raises(IntegrityError):
+            sc.execute(
+                sqlalchemy.text(
+                    "INSERT INTO recording_files (id, session_id, owner_user_id, storage_key) "
+                    "VALUES ('rf3', 's1', 'u2', 's1/clip_u2.m3u8')"
+                )
+            )
+
+        # 4. Deleting owning user 'u2' MUST succeed under FK=ON and SET NULL on owner_user_id
+        sc.execute(sqlalchemy.text("DELETE FROM users WHERE id = 'u2'"))
+        owner_after = sc.execute(
+            sqlalchemy.text("SELECT owner_user_id FROM recording_files WHERE id = 'rf2'")
+        ).scalar()
+        assert owner_after is None
     sync_engine.dispose()

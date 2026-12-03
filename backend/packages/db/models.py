@@ -255,7 +255,9 @@ class RecordingFile(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("recording_sessions.id"), nullable=False)
-    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     storage_key: Mapped[str] = mapped_column(Text, nullable=False)
     thumbnail_key: Mapped[str | None] = mapped_column(Text)
     # Sprite sheet storyboard (`<base>/storyboard.jpg`) cho scrubbing preview;
@@ -284,8 +286,10 @@ class RecordingFile(Base):
 
     __table_args__ = (
         # One physical RecordingSession can produce multiple per-user RecordingFile
-        # clips (each with its own start_seg_idx..end_seg_idx slice), so session_id
-        # is indexed non-uniquely.
+        # clips (each with its own start_seg_idx..end_seg_idx slice and distinct
+        # manifest storage_key), while duplicate (session_id, storage_key) rows are
+        # rejected at the database level.
+        UniqueConstraint("session_id", "storage_key", name="uq_recording_files_session_storage_key"),
         Index("idx_recording_files_session_id", "session_id"),
         Index("idx_recording_files_owner_user_id", "owner_user_id"),
         # Hot query: delete sweeper (WHERE state='deleting') + retention

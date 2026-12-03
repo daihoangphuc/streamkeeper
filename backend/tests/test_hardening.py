@@ -211,16 +211,21 @@ async def test_sqlite_db_invariants_and_session_lifecycle(tmp_path: Path) -> Non
         session.add(target)
         await session.flush()
 
-        # 1. Unique RecordingFile per session
+        # 1. Multiple per-user RecordingFile clips per session succeed, while
+        # duplicate (session_id, storage_key) is rejected.
         rec1 = RecordingSession(target_id=target.id, status="completed")
         session.add(rec1)
         await session.commit()
 
     async with factory() as session:
         session.add_all([
-            RecordingFile(session_id=rec1.id, storage_key="a.mp4"),
-            RecordingFile(session_id=rec1.id, storage_key="b.mp4"),
+            RecordingFile(session_id=rec1.id, storage_key="a.m3u8"),
+            RecordingFile(session_id=rec1.id, storage_key="b.m3u8"),
         ])
+        await session.commit()
+
+    async with factory() as session:
+        session.add(RecordingFile(session_id=rec1.id, storage_key="a.m3u8"))
         with pytest.raises(IntegrityError):
             await session.commit()
         await session.rollback()
