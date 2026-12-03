@@ -789,11 +789,14 @@ export function useHlsPlayer({
               enableWorker: true,
               lowLatencyMode: false,
               progressive: true,
-              backBufferLength: 60,
-              maxBufferLength: 20,
-              maxMaxBufferLength: 30,
-              maxBufferSize: 45 * 1000 * 1000,
-              startFragPrefetch: false,
+              // Cold segments come from a slow origin fetch. Keep a deeper
+              // buffer so an intentional seek lands on already-warmed media
+              // instead of paying that latency on every seek.
+              backBufferLength: 120,
+              maxBufferLength: 30,
+              maxMaxBufferLength: 60,
+              maxBufferSize: 60 * 1000 * 1000,
+              startFragPrefetch: true,
               capLevelToPlayerSize: true,
               startLevel: -1,
               startPosition: mountStartPos > 0 ? mountStartPos : -1,

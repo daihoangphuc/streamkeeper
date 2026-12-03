@@ -43,6 +43,12 @@ log = get_logger(__name__)
 _BG_MEDIA_SEMS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
     weakref.WeakKeyDictionary()
 )
+# Seek is an explicit user action. It gets its own small gate instead of sharing
+# the single export/copy slot, so look-ahead segments are not queued behind
+# unrelated background work (or frozen while a video keeps streaming bytes).
+_SEEK_WARM_SEMS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
+    weakref.WeakKeyDictionary()
+)
 _evict_counter = 0
 _evict_lock = asyncio.Lock()
 # Cache byte accounting lives in a shared, thread-safe module so both the media
@@ -86,6 +92,20 @@ def _get_bg_media_semaphore() -> asyncio.Semaphore:
     if sem is None:
         sem = asyncio.Semaphore(1)
         _BG_MEDIA_SEMS[loop] = sem
+    return sem
+
+
+def _get_seek_warm_semaphore() -> asyncio.Semaphore:
+    """Dedicated 2-slot gate for user-initiated seek warming.
+
+    Bounded so rapid cross-video seeking cannot stampede the origin, but wide
+    enough that the destination and its look-ahead window warm promptly.
+    """
+    loop = asyncio.get_running_loop()
+    sem = _SEEK_WARM_SEMS.get(loop)
+    if sem is None:
+        sem = asyncio.Semaphore(2)
+        _SEEK_WARM_SEMS[loop] = sem
     return sem
 
 
@@ -1263,36 +1283,28 @@ async def warm_seek_cache(
                 log.debug("seek.warm_all_cached", prefix=prefix, target=target_segment)
                 return
 
-            bg_sem = _get_bg_media_semaphore()
+            seek_sem = _get_seek_warm_semaphore()
 
-            async def one(target_obj: TelegramObject, *, is_head: bool = False) -> None:
-                if not is_head or window == 0:
-                    await _wait_for_foreground_idle()
-                    async with bg_sem:
-                        await _wait_for_foreground_idle()
-                        try:
-                            await _download_key_to_cache(
-                                store, target_obj.storage_key, settings, prefetched_obj=target_obj
-                            )
-                        except asyncio.CancelledError:
-                            raise
-                        except Exception as exc:  # noqa: BLE001
-                            log.debug("seek.warm_one_failed", key=target_obj.storage_key, error=str(exc))
-                    return
+            async def one(target_obj: TelegramObject) -> None:
+                # Previously the look-ahead segments waited for foreground media
+                # to go idle (up to 15s) and then queued behind the single
+                # export/copy semaphore. Measured 2.6-15s of extra latency after
+                # the destination was already cached. A seek is user-initiated:
+                # warm it now, bounded only by the dedicated seek gate.
                 try:
-                    await _download_key_to_cache(
-                        store, target_obj.storage_key, settings, prefetched_obj=target_obj
-                    )
+                    async with seek_sem:
+                        await _download_key_to_cache(
+                            store, target_obj.storage_key, settings, prefetched_obj=target_obj
+                        )
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:  # noqa: BLE001
                     log.debug("seek.warm_one_failed", key=target_obj.storage_key, error=str(exc))
 
-            # Complete the exact target seek segment first, then warm look-ahead
-            # segments sequentially through the global background semaphore.
-            await one(to_warm[0], is_head=True)
+            # Complete the exact target seek segment first, then warm look-ahead.
+            await one(to_warm[0])
             for o in to_warm[1:]:
-                await one(o, is_head=False)
+                await one(o)
             log.info("seek.warm_done", prefix=prefix, target=target_segment, warmed=len(to_warm))
         except Exception as exc:  # noqa: BLE001
             log.warning("seek.warm_failed", prefix=prefix, target=target_segment, error=str(exc))
@@ -1941,22 +1953,25 @@ async def serve_media_telegram(
 
     if ext == ".m3u8":
         _cancel_stale_background_tasks(prefix)
-        async with _ForegroundMediaGuard():
-            body = await _load_clean_manifest_body(store, key, settings)
-            # ENDLIST có sẵn = manifest đã là VOD chốt, không thể còn phiên nào đang
-            # live nữa -> bỏ hẳn DB check. Chỉ tra DB khi ENDLIST còn thiếu.
-            if "#EXT-X-ENDLIST" not in body and not await _session_still_recording(key):
-                body = _ensure_vod(body)
-            if seg_range:
-                body = filter_hls_manifest_by_range(body, seg_range)
-            rewritten = _rewrite_manifest(
-                body, exp, sig, seg_range=seg_range, manifest_name=manifest_name
-            )
-            return Response(
-                content=rewritten,
-                media_type=media_type,
-                headers={"Cache-Control": "no-store"},
-            )
+        # A manifest is a few KB, not a byte stream: holding _ForegroundMediaGuard
+        # here froze every background warm for the whole (potentially 9s) cold
+        # load/retry/DB pass and let hls.js hit manifestLoadTimeOut during a
+        # thumbnail burst. Only byte-streaming responses need the guard.
+        body = await _load_clean_manifest_body(store, key, settings)
+        # ENDLIST có sẵn = manifest đã là VOD chốt, không thể còn phiên nào đang
+        # live nữa -> bỏ hẳn DB check. Chỉ tra DB khi ENDLIST còn thiếu.
+        if "#EXT-X-ENDLIST" not in body and not await _session_still_recording(key):
+            body = _ensure_vod(body)
+        if seg_range:
+            body = filter_hls_manifest_by_range(body, seg_range)
+        rewritten = _rewrite_manifest(
+            body, exp, sig, seg_range=seg_range, manifest_name=manifest_name
+        )
+        return Response(
+            content=rewritten,
+            media_type=media_type,
+            headers={"Cache-Control": "no-store"},
+        )
 
     if ext == ".ts":
         _cancel_stale_background_tasks(prefix)

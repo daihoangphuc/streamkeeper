@@ -1193,6 +1193,64 @@ async def test_warm_seek_cache_serializes_target_and_cancels_competing_tasks(tmp
 
 
 @pytest.mark.asyncio
+async def test_warm_seek_cache_does_not_wait_for_foreground_stream(tmp_path, monkeypatch):
+    """A user seek must warm its window even while foreground media is streaming.
+
+    The previous implementation put look-ahead behind _wait_for_foreground_idle()
+    (15s timeout) plus the shared 1-slot background semaphore.
+    """
+    from apps.api.routers import _telegram_media as module
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    settings = _settings(str(tmp_path))
+    storage = TelegramStorage(settings)
+    await storage.ensure_bucket()
+    prefix = "tiktok/foo/sess-seek-no-wait"
+    for idx in (10, 11, 12, 13):
+        await _seed_object(
+            storage_key=f"{prefix}/seg_{idx:05d}.ts",
+            file_id=f"fid_{idx}",
+            state="uploaded",
+            size_bytes=16,
+            content_type="video/mp2t",
+        )
+
+    downloaded: list[str] = []
+
+    async def spy_download(_store, key: str, _settings, prefetched_obj=None):
+        downloaded.append(key.rsplit("/", 1)[-1])
+
+    monkeypatch.setattr(module, "_download_key_to_cache", spy_download)
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    try:
+        async with module._ForegroundMediaGuard():
+            await module.warm_seek_cache(
+                storage, f"{prefix}/index.m3u8", settings, target_segment=10, window=3
+            )
+            task = module._SEEK_WARM_TASKS.get(f"{prefix}:seek:10")
+            assert task is not None
+            await task
+        assert loop.time() - started < 2.0
+        assert downloaded[0] == "seg_00010.ts"
+        assert set(downloaded) == {
+            "seg_00010.ts",
+            "seg_00011.ts",
+            "seg_00012.ts",
+            "seg_00013.ts",
+        }
+    finally:
+        for k in list(module._SEEK_WARM_TASKS):
+            if k.startswith(f"{prefix}:seek:"):
+                module._SEEK_WARM_TASKS.pop(k, None)
+        await storage.client.close()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
 async def test_warm_playback_cache_tail_yields_to_foreground_media(tmp_path, monkeypatch):
     """warm_playback_cache(max_segments=6) pauses selected[1:] while _ForegroundMediaGuard is active."""
     from apps.api.routers import _telegram_media as module
