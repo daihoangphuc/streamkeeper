@@ -212,6 +212,32 @@ class _FilePathResolveError(RuntimeError):
         self.orig = orig
 
 
+class _SegmentSizeMismatchError(RuntimeError):
+    """Raised when a materialized segment size mismatches metadata (e.g. cross-bot path collision)."""
+
+
+def _iter_telegram_stream(
+    client: TelegramClient,
+    file_path: str,
+    *,
+    chunk_size: int | None = 262144,
+    file_id: str | None = None,
+    expected_size: int | None = None,
+):
+    """Invoke TelegramClient.stream_file with file_id/expected_size when unpatched."""
+    stream_fn = client.stream_file
+    if getattr(stream_fn, "__func__", None) is TelegramClient.stream_file:
+        return stream_fn(
+            file_path,
+            chunk_size=chunk_size if chunk_size is not None else 262144,
+            file_id=file_id,
+            expected_size=expected_size,
+        )
+    if chunk_size is None:
+        return stream_fn(file_path)
+    return stream_fn(file_path, chunk_size=chunk_size)
+
+
 _prefetch_key_locks: dict[str, tuple[asyncio.Lock, int]] = {}
 _prefetch_key_locks_guard = asyncio.Lock()
 _file_id_locks: dict[str, tuple[asyncio.Lock, int]] = {}
@@ -499,6 +525,13 @@ async def get_or_refresh_file_path(
     raw_obj_id = getattr(obj, "id", None)
     obj_id = str(raw_obj_id) if raw_obj_id is not None else ""
     storage_key = getattr(obj, "storage_key", "") or ""
+    is_multi_bot_cloud = _is_multi_bot_cloud(settings, client)
+
+    def _has_known_bot(path: str) -> bool:
+        if not is_multi_bot_cloud or not hasattr(client, "known_token_for_file"):
+            return True
+        return client.known_token_for_file(file_id=obj.file_id, file_path=path) is not None
+
     # SQLite tra ve datetime KHONG co tzinfo, Postgres thi CO. So sanh truc tiep
     # se nem TypeError: can't compare offset-naive and offset-aware datetimes,
     # bi khoi except o duoi bien thanh HTTP 500.
@@ -520,8 +553,11 @@ async def get_or_refresh_file_path(
         not _is_public_telegram_api(api_base)
         or await asyncio.to_thread(os.path.exists, cached_path)
     )
-    if not force_refresh and cached_path and (
-        is_permanent_local or (cached_exp is not None and cached_exp > now)
+    if (
+        not force_refresh
+        and cached_path
+        and _has_known_bot(cached_path)
+        and (is_permanent_local or (cached_exp is not None and cached_exp > now))
     ):
         if cached_exp is not None and cached_exp > now and obj.file_id and obj_id:
             _set_mem_file_path(api_base, obj_id, obj.file_id, cached_path, cached_exp)
@@ -529,7 +565,11 @@ async def get_or_refresh_file_path(
 
     if not force_refresh and (not cached_path or cached_exp is not None):
         mem_path = _get_mem_file_path(api_base, obj_id, obj.file_id, now)
-        if mem_path and (not cached_path or mem_path != cached_path or (cached_exp is not None and cached_exp > now)):
+        if (
+            mem_path
+            and _has_known_bot(mem_path)
+            and (not cached_path or mem_path != cached_path or (cached_exp is not None and cached_exp > now))
+        ):
             return mem_path
 
     lock_key = obj.file_id or storage_key
@@ -537,8 +577,18 @@ async def get_or_refresh_file_path(
         now = _utc_now()
         if not force_refresh and (not cached_path or cached_exp is not None):
             mem_path = _get_mem_file_path(api_base, obj_id, obj.file_id, now)
-            if mem_path and (not cached_path or mem_path != cached_path or (cached_exp is not None and cached_exp > now)):
+            if (
+                mem_path
+                and _has_known_bot(mem_path)
+                and (not cached_path or mem_path != cached_path or (cached_exp is not None and cached_exp > now))
+            ):
                 return mem_path
+
+        if force_refresh:
+            if obj_id and obj.file_id:
+                _FILE_PATH_MEM_CACHE.pop((f"{api_base}:{obj_id}", obj.file_id), None)
+            if hasattr(client, "forget_file_path_token"):
+                client.forget_file_path_token(obj.file_path_cache, obj.file_id)
 
         if storage_key:
             preferred_token = await _resolve_session_bot_token(storage_key)
@@ -549,7 +599,9 @@ async def get_or_refresh_file_path(
         # Resolve onto the shared volume BEFORE caching: with TELEGRAM_LOCAL=true
         # bot-api returns a path relative to its data dir, and the same volume is
         # mounted here -- reading those bytes from disk skips an entire HTTP hop.
-        file_path = _to_local_path(settings, file_path)
+        # On multi-bot Cloud API, also stamp <bot_id>/ into the cached path so
+        # cross-bot documents/file_N.ts collisions cannot happen after restarts.
+        file_path = _to_local_path_with_bot_id(settings, file_path, client, obj.file_id)
         expires_at = now + timedelta(seconds=settings.telegram_file_path_ttl_seconds)
         _set_mem_file_path(api_base, obj_id, obj.file_id, file_path, expires_at)
         obj.file_path_cache = file_path
@@ -597,6 +649,80 @@ def _to_local_path(settings: Settings, file_path: str) -> str:
     if not file_path or os.path.isabs(file_path):
         return file_path
     return os.path.join(settings.telegram_bot_api_data_dir, file_path)
+
+
+def _is_multi_bot_cloud(settings: Settings, client: TelegramClient) -> bool:
+    api_base = getattr(settings, "telegram_api_base", "") or ""
+    tokens = getattr(client, "_tokens", None)
+    return (
+        _is_public_telegram_api(api_base)
+        and isinstance(tokens, (list, tuple))
+        and len(tokens) > 1
+    )
+
+
+def _to_local_path_with_bot_id(
+    settings: Settings,
+    file_path: str,
+    client: TelegramClient,
+    file_id: str | None,
+) -> str:
+    """Stamp owning <bot_id>/ into cached Cloud API paths for multi-bot pools."""
+    local = _to_local_path(settings, file_path)
+    if not local or not _is_multi_bot_cloud(settings, client) or not file_id:
+        return local
+    known_tok = (
+        client.known_token_for_file(file_id=file_id)
+        if hasattr(client, "known_token_for_file")
+        else None
+    )
+    if not known_tok or ":" not in known_tok:
+        return local
+    bot_id = known_tok.split(":", 1)[0].strip()
+    if not bot_id.isdigit():
+        return local
+    data_dir = settings.telegram_bot_api_data_dir.replace("\\", "/").rstrip("/")
+    norm_local = local.replace("\\", "/")
+    if data_dir and norm_local.startswith(data_dir + "/"):
+        rest = norm_local[len(data_dir) + 1:].lstrip("/")
+        first_seg = rest.split("/", 1)[0]
+        if first_seg.isdigit():
+            return local
+        return f"{data_dir}/{bot_id}/{rest}"
+    return local
+
+
+def _persist_size_bytes_bg(obj: TelegramObject, actual_size: int) -> None:
+    raw_obj_id = getattr(obj, "id", None)
+    storage_key = getattr(obj, "storage_key", "") or ""
+    if raw_obj_id is None or actual_size <= 0 or len(_DB_PERSIST_TASKS) >= _DB_PERSIST_TASKS_MAX:
+        return
+
+    async def _do_persist(
+        target_id=raw_obj_id,
+        target_key=storage_key,
+        target_size=actual_size,
+    ) -> None:
+        async def _do_update() -> None:
+            async with session_scope() as session:
+                await session.execute(
+                    update(TelegramObject)
+                    .where(TelegramObject.id == target_id)
+                    .values(size_bytes=target_size)
+                )
+
+        try:
+            await asyncio.wait_for(_do_update(), timeout=0.5)
+        except Exception as db_exc:  # noqa: BLE001
+            log.warning(
+                "telegram.size_bytes_reconcile_persist_failed",
+                key=target_key,
+                error_type=type(db_exc).__name__,
+            )
+
+    task = asyncio.create_task(_do_persist())
+    _DB_PERSIST_TASKS.add(task)
+    task.add_done_callback(_DB_PERSIST_TASKS.discard)
 
 
 _CACHE_COPY_MAX_BYTES = 32 * 1024 * 1024
@@ -653,6 +779,7 @@ async def _write_source_to_partial(
     *,
     storage_key: str | None = None,
     file_id: str | None = None,
+    expected_size: int | None = None,
 ) -> str:
     """Copy a Bot API volume file or stream via HTTP into `partial_path`, returning source label."""
     if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path):
@@ -666,7 +793,13 @@ async def _write_source_to_partial(
             )
     fh = await asyncio.to_thread(open, partial_path, "wb", 262144)
     try:
-        async for chunk in store.client.stream_file(file_path, chunk_size=262144):
+        async for chunk in _iter_telegram_stream(
+            store.client,
+            file_path,
+            chunk_size=262144,
+            file_id=file_id,
+            expected_size=expected_size,
+        ):
             await asyncio.to_thread(fh.write, chunk)
     finally:
         await asyncio.to_thread(fh.close)
@@ -724,7 +857,14 @@ async def _prefetch_next(key: str, n: int, store: TelegramStorage, settings: Set
                         partial_path,
                         storage_key=target_key,
                         file_id=obj.file_id,
+                        expected_size=obj.size_bytes,
                     )
+                    if obj.size_bytes > 0:
+                        prefetched_size = await asyncio.to_thread(os.path.getsize, partial_path)
+                        if prefetched_size != obj.size_bytes:
+                            raise _SegmentSizeMismatchError(
+                                f"incomplete prefetched segment ({prefetched_size}/{obj.size_bytes} bytes)"
+                            )
                     await _finalize_cache_file(partial_path, target_c_path, store, settings)
                 except asyncio.CancelledError:
                     if partial_path and await asyncio.to_thread(os.path.exists, partial_path):
@@ -808,7 +948,29 @@ async def _download_key_to_cache(
                 partial_path,
                 storage_key=key,
                 file_id=obj.file_id,
+                expected_size=obj.size_bytes,
             )
+            if obj.size_bytes > 0:
+                partial_size = await asyncio.to_thread(os.path.getsize, partial_path)
+                if partial_size != obj.size_bytes:
+                    tg_size = (
+                        store.client.known_file_size(obj.file_id)
+                        if refresh_file_path and hasattr(store.client, "known_file_size")
+                        else None
+                    )
+                    if tg_size is not None and partial_size == tg_size and partial_size > 0:
+                        log.warning(
+                            "telegram.segment_size_reconciled",
+                            key=key,
+                            db_size=obj.size_bytes,
+                            telegram_size=partial_size,
+                        )
+                        obj.size_bytes = partial_size
+                        _persist_size_bytes_bg(obj, partial_size)
+                    else:
+                        raise _SegmentSizeMismatchError(
+                            f"incomplete segment ({partial_size}/{obj.size_bytes} bytes)"
+                        )
             await _finalize_cache_file(partial_path, cache_path, store, settings)
         except BaseException:
             if await asyncio.to_thread(os.path.exists, partial_path):
@@ -1308,13 +1470,20 @@ async def _load_manifest_body(store: TelegramStorage, key: str, settings: Settin
                 chunks: list[bytes] = []
                 f = await asyncio.to_thread(open, partial_path, "wb")
                 try:
-                    async for chunk in store.client.stream_file(file_path):
+                    async for chunk in _iter_telegram_stream(
+                        store.client,
+                        file_path,
+                        chunk_size=None,
+                        file_id=obj.file_id,
+                        expected_size=obj.size_bytes,
+                    ):
                         await asyncio.to_thread(f.write, chunk)
                         chunks.append(chunk)
                 finally:
                     await asyncio.to_thread(f.close)
+                body = b"".join(chunks).decode("utf-8")
                 await asyncio.to_thread(os.replace, partial_path, cache_path)
-                return b"".join(chunks).decode("utf-8")
+                return body
             except asyncio.CancelledError:
                 if await asyncio.to_thread(os.path.exists, partial_path):
                     try:
@@ -1334,7 +1503,7 @@ async def _load_manifest_body(store: TelegramStorage, key: str, settings: Settin
                     exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
                 )
                 if (
-                    upstream_status in (403, 404)
+                    (upstream_status in (403, 404) or isinstance(exc, UnicodeDecodeError))
                     and not file_path_refresh_used
                     and not resolve_failed
                 ):
@@ -1345,7 +1514,10 @@ async def _load_manifest_body(store: TelegramStorage, key: str, settings: Settin
                     not isinstance(exc, TelegramFileTooBigError)
                     and (
                         upstream_status in (403, 404, 408, 425, 429, 500, 502, 503, 504)
-                        or isinstance(exc, (httpx.TransportError, OSError, TimeoutError, RuntimeError))
+                        or isinstance(
+                            exc,
+                            (httpx.TransportError, OSError, TimeoutError, RuntimeError, UnicodeDecodeError),
+                        )
                     )
                 )
                 retry_delay = min(0.3 * (2**attempt), 1.0)
@@ -1741,7 +1913,7 @@ async def serve_media_telegram(
                         if actual_size != obj.size_bytes:
                             await asyncio.to_thread(os.remove, cache_path)
                             await asyncio.to_thread(cache_accounting.unregister, cache_path)
-                            raise RuntimeError(
+                            raise _SegmentSizeMismatchError(
                                 f"incomplete segment ({actual_size}/{obj.size_bytes} bytes)"
                             )
                     last_error = None
@@ -1755,9 +1927,17 @@ async def serve_media_telegram(
                         if isinstance(raw_exc, httpx.HTTPStatusError)
                         else None
                     )
-                    # A Telegram file URL can go stale before our getFile cache TTL.
-                    # Resolve it again once on 403/404 and retry the same HLS segment.
-                    if upstream_status in (403, 404) and not file_path_refresh_used and not is_resolve_err:
+                    # A Telegram file URL can go stale before our getFile cache TTL,
+                    # or collide with another bot's documents/file_N.ts in a multi-bot
+                    # pool. Force a fresh getFile resolution once on 403/404 or size mismatch.
+                    if (
+                        (
+                            upstream_status in (403, 404)
+                            or isinstance(raw_exc, _SegmentSizeMismatchError)
+                        )
+                        and not file_path_refresh_used
+                        and not is_resolve_err
+                    ):
                         refresh_file_path = True
                         file_path_refresh_used = True
                     retryable = (
@@ -1769,7 +1949,7 @@ async def serve_media_telegram(
                             )
                         )
                     )
-                    retry_delay = min(0.5 * (2**attempt), 2.0)
+                    retry_delay = 0.05 if refresh_file_path else min(0.5 * (2**attempt), 2.0)
                     log.warning(
                         "telegram.segment_materialize_retry",
                         key=key,
@@ -1924,7 +2104,13 @@ async def serve_media_telegram(
                                 store.client.note_candidate_token(
                                     preferred_token, file_id=obj.file_id, file_path=current_file_path
                                 )
-                        async for chunk in store.client.stream_file(current_file_path):
+                        async for chunk in _iter_telegram_stream(
+                            store.client,
+                            current_file_path,
+                            chunk_size=None,
+                            file_id=obj.file_id,
+                            expected_size=obj.size_bytes,
+                        ):
                             yielded_any = True
                             yield chunk
                             if not write_failed and f:

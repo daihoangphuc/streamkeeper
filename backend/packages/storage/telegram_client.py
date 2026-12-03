@@ -162,7 +162,9 @@ class TelegramClient:
         # file_path so getFile + download use the exact bot that uploaded the chunk.
         self._extra_tokens: list[str] = []
         self._file_id_tokens: OrderedDict[str, str] = OrderedDict()
+        self._verified_file_id_tokens: OrderedDict[str, str] = OrderedDict()
         self._file_path_tokens: OrderedDict[str, str] = OrderedDict()
+        self._file_id_sizes: OrderedDict[str, int] = OrderedDict()
         self._max_token_cache = 4096
 
     @staticmethod
@@ -174,12 +176,76 @@ class TelegramClient:
         while len(cache) > max_len:
             cache.popitem(last=False)
 
+    @staticmethod
+    def _remember_int_lru(cache: OrderedDict[str, int], key: str, value: int, max_len: int) -> None:
+        if not key or value <= 0:
+            return
+        cache[key] = value
+        cache.move_to_end(key)
+        while len(cache) > max_len:
+            cache.popitem(last=False)
+
+    def _bot_id_from_path(self, file_path: str | None) -> str | None:
+        if not file_path:
+            return None
+        normalized = file_path.replace("\\", "/")
+        data_dir = self._bot_api_data_dir.replace("\\", "/").rstrip("/")
+        if normalized.startswith("/") and data_dir:
+            prefix = data_dir + "/"
+            if normalized.startswith(prefix):
+                bot_dir = normalized[len(prefix):].split("/", 1)[0]
+                if bot_dir.isdigit():
+                    return bot_dir
+        return None
+
+    def _token_for_bot_id(self, bot_id: str | None) -> str | None:
+        if not bot_id:
+            return None
+        for tok in (self._token, *self._tokens, *self._extra_tokens):
+            clean = (tok or "").strip()
+            if clean and clean.split(":", 1)[0] == bot_id:
+                return clean
+        return None
+
+    def known_token_for_file(
+        self, file_id: str | None = None, file_path: str | None = None
+    ) -> str | None:
+        if file_id:
+            tok = self._verified_file_id_tokens.get(file_id)
+            if tok:
+                return tok
+        bot_id = self._bot_id_from_path(file_path)
+        if bot_id:
+            return self._token_for_bot_id(bot_id)
+        if len(self._tokens) <= 1 and file_path:
+            return self._file_path_tokens.get(file_path)
+        return None
+
+    def known_file_size(self, file_id: str | None) -> int | None:
+        if not file_id:
+            return None
+        return self._file_id_sizes.get(file_id)
+
+    def forget_file_path_token(
+        self, file_path: str | None = None, file_id: str | None = None
+    ) -> None:
+        if file_id:
+            self._file_id_tokens.pop(file_id, None)
+            self._verified_file_id_tokens.pop(file_id, None)
+            self._file_id_sizes.pop(file_id, None)
+        if file_path:
+            self._file_path_tokens.pop(file_path, None)
+            self._file_path_tokens.pop(file_path.replace("\\", "/"), None)
+            for variant in self._file_path_candidates(file_path):
+                self._file_path_tokens.pop(variant, None)
+
     def note_candidate_token(
         self,
         token: str | None,
         *,
         file_id: str | None = None,
         file_path: str | None = None,
+        verified: bool = False,
     ) -> None:
         clean = (token or "").strip()
         if not clean:
@@ -191,11 +257,19 @@ class TelegramClient:
             if len(self._extra_tokens) > 32:
                 self._extra_tokens.pop()
         if file_id:
-            self._remember_lru(self._file_id_tokens, file_id, clean, self._max_token_cache)
+            if verified or file_id not in self._verified_file_id_tokens:
+                self._remember_lru(self._file_id_tokens, file_id, clean, self._max_token_cache)
+            if verified:
+                self._remember_lru(
+                    self._verified_file_id_tokens, file_id, clean, self._max_token_cache
+                )
         if file_path:
-            for variant in self._file_path_candidates(file_path):
-                self._remember_lru(self._file_path_tokens, variant, clean, self._max_token_cache)
-            self._remember_lru(self._file_path_tokens, file_path, clean, self._max_token_cache)
+            if len(self._tokens) <= 1:
+                for variant in self._file_path_candidates(file_path):
+                    self._remember_lru(self._file_path_tokens, variant, clean, self._max_token_cache)
+                self._remember_lru(self._file_path_tokens, file_path, clean, self._max_token_cache)
+            elif self._bot_id_from_path(file_path):
+                self._remember_lru(self._file_path_tokens, file_path, clean, self._max_token_cache)
 
     def _candidate_tokens_for_file_id(self, file_id: str) -> list[str]:
         ordered: list[str] = []
@@ -230,34 +304,48 @@ class TelegramClient:
             candidates.append(normalized.lstrip("/"))
         return list(dict.fromkeys(candidates))
 
-    def _candidate_tokens_for_file_path(self, file_path: str, path_candidates: list[str]) -> list[str]:
+    def _candidate_tokens_for_file_path(
+        self,
+        file_path: str,
+        path_candidates: list[str],
+        *,
+        file_id: str | None = None,
+    ) -> list[str]:
         normalized = file_path.replace("\\", "/")
         ordered: list[str] = []
-        remembered = self._file_path_tokens.get(file_path) or self._file_path_tokens.get(normalized)
-        if remembered:
-            ordered.append(remembered)
-        for cand in path_candidates:
-            tok = self._file_path_tokens.get(cand)
-            if tok and tok not in ordered:
-                ordered.append(tok)
+
+        # 1. Exact owning bot resolved by globally-unique file_id ALWAYS wins.
+        #    On Telegram Cloud API, different bots reuse identical relative paths
+        #    like "documents/file_500.ts" for completely unrelated files.
+        if file_id:
+            by_file_id = self._file_id_tokens.get(file_id)
+            if by_file_id:
+                ordered.append(by_file_id)
+
+        # 2. Explicit <data_dir>/<bot_id>/documents/... path prefix uniquely identifies
+        #    the owning bot even across container restarts.
+        bot_dir = self._bot_id_from_path(file_path)
+        if bot_dir:
+            matched = self._token_for_bot_id(bot_dir)
+            if matched and matched not in ordered:
+                ordered.append(matched)
+
+        # 3. Bare file_path cache is only collision-free when there is 1 bot or when
+        #    the path itself carries <bot_id>.
+        if len(self._tokens) <= 1 or bot_dir:
+            remembered = self._file_path_tokens.get(file_path) or self._file_path_tokens.get(normalized)
+            if remembered and remembered not in ordered:
+                ordered.append(remembered)
+            for cand in path_candidates:
+                tok = self._file_path_tokens.get(cand)
+                if tok and tok not in ordered:
+                    ordered.append(tok)
 
         all_known = [
             tok.strip()
             for tok in (self._token, *self._tokens, *self._extra_tokens)
             if tok and tok.strip()
         ]
-        # Local Bot API paths follow "<data_dir>/<bot_id>/documents/...";
-        # match <bot_id> directly to the token whose numeric prefix matches.
-        data_dir = self._bot_api_data_dir.replace("\\", "/").rstrip("/")
-        if normalized.startswith("/") and data_dir:
-            prefix = data_dir + "/"
-            if normalized.startswith(prefix):
-                bot_dir = normalized[len(prefix):].split("/", 1)[0]
-                if bot_dir:
-                    for tok in all_known:
-                        if tok.split(":", 1)[0] == bot_dir and tok not in ordered:
-                            ordered.append(tok)
-
         for tok in all_known:
             if tok not in ordered:
                 ordered.append(tok)
@@ -453,7 +541,9 @@ class TelegramClient:
                 f" {expected_size} bytes ({filename}); treating as a failed upload"
             )
 
-        self.note_candidate_token(chosen_token, file_id=doc["file_id"])
+        self.note_candidate_token(chosen_token, file_id=doc["file_id"], verified=True)
+        if actual > 0:
+            self._remember_int_lru(self._file_id_sizes, doc["file_id"], actual, self._max_token_cache)
         self._note_upload_ok()
         return {
             "file_id": doc["file_id"],
@@ -639,13 +729,24 @@ class TelegramClient:
             )
         raise last_exc or RuntimeError(f"sendDocument exhausted retries for {filename}")
 
-    def _remember_resolved_file_path(self, file_id: str, token: str, file_path: str) -> None:
+    def _remember_resolved_file_path(
+        self, file_id: str, token: str, file_path: str, *, file_size: int | None = None
+    ) -> None:
         self._remember_lru(self._file_id_tokens, file_id, token, self._max_token_cache)
-        for variant in self._file_path_candidates(file_path):
-            self._remember_lru(self._file_path_tokens, variant, token, self._max_token_cache)
-        self._remember_lru(self._file_path_tokens, file_path, token, self._max_token_cache)
+        self._remember_lru(self._verified_file_id_tokens, file_id, token, self._max_token_cache)
+        if file_size is not None and file_size > 0:
+            self._remember_int_lru(self._file_id_sizes, file_id, file_size, self._max_token_cache)
+        # Never index bare "documents/file_N.ts" globally across a multi-bot pool:
+        # every Telegram bot has its own independent file_N counter, so Bot 1's
+        # documents/file_500.ts would hijack Bot 3's documents/file_500.ts.
+        if len(self._tokens) <= 1:
+            for variant in self._file_path_candidates(file_path):
+                self._remember_lru(self._file_path_tokens, variant, token, self._max_token_cache)
+            self._remember_lru(self._file_path_tokens, file_path, token, self._max_token_cache)
+        elif self._bot_id_from_path(file_path):
+            self._remember_lru(self._file_path_tokens, file_path, token, self._max_token_cache)
 
-    async def _get_file_path_one(self, token: str, file_id: str) -> tuple[str, str]:
+    async def _get_file_path_one(self, token: str, file_id: str) -> tuple[str, str, int | None]:
         response = await self._request_with_retry(
             "POST",
             f"/bot{token}/getFile",
@@ -656,7 +757,10 @@ class TelegramClient:
         result = response.json()
         if not result.get("ok"):
             raise ValueError(f"Telegram getFile failed: {result.get('description')}")
-        return token, result["result"]["file_path"]
+        file_obj = result["result"]
+        raw_size = file_obj.get("file_size")
+        file_size = int(raw_size) if isinstance(raw_size, int) and raw_size > 0 else None
+        return token, file_obj["file_path"], file_size
 
     async def _probe_get_file_parallel(
         self, tokens: list[str], file_id: str, *, base_index: int = 0
@@ -673,7 +777,7 @@ class TelegramClient:
                 for task in done:
                     pool_idx, _tok = tasks[task]
                     try:
-                        winning_token, file_path = task.result()
+                        winning_token, file_path, file_size = task.result()
                     except TelegramFileTooBigError:
                         raise
                     except httpx.HTTPStatusError as exc:
@@ -698,7 +802,9 @@ class TelegramClient:
                             error_type=type(exc).__name__,
                         )
                         continue
-                    self._remember_resolved_file_path(file_id, winning_token, file_path)
+                    self._remember_resolved_file_path(
+                        file_id, winning_token, file_path, file_size=file_size
+                    )
                     if pool_idx > 0:
                         log.info("telegram.get_file_pool_resolved", pool_index=pool_idx)
                     return file_path
@@ -713,8 +819,8 @@ class TelegramClient:
     async def get_file_path(self, file_id: str) -> str:
         candidates = self._candidate_tokens_for_file_id(file_id)
         if len(candidates) == 1:
-            token, file_path = await self._get_file_path_one(candidates[0], file_id)
-            self._remember_resolved_file_path(file_id, token, file_path)
+            token, file_path, file_size = await self._get_file_path_one(candidates[0], file_id)
+            self._remember_resolved_file_path(file_id, token, file_path, file_size=file_size)
             return file_path
 
         # Fast path: when we already remember the owning bot for this file_id,
@@ -723,8 +829,8 @@ class TelegramClient:
         remembered = self._file_id_tokens.get(file_id)
         if remembered and candidates and candidates[0] == remembered:
             try:
-                token, file_path = await self._get_file_path_one(candidates[0], file_id)
-                self._remember_resolved_file_path(file_id, token, file_path)
+                token, file_path, file_size = await self._get_file_path_one(candidates[0], file_id)
+                self._remember_resolved_file_path(file_id, token, file_path, file_size=file_size)
                 return file_path
             except TelegramFileTooBigError:
                 raise
@@ -743,7 +849,14 @@ class TelegramClient:
         # concurrently so resolution finishes in 1 RTT instead of N sequential RTTs.
         return await self._probe_get_file_parallel(candidates, file_id, base_index=0)
 
-    async def stream_file(self, file_path: str, chunk_size: int = 262144) -> AsyncIterator[bytes]:
+    async def stream_file(
+        self,
+        file_path: str,
+        chunk_size: int = 262144,
+        *,
+        file_id: str | None = None,
+        expected_size: int | None = None,
+    ) -> AsyncIterator[bytes]:
         if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path):
             f = await asyncio.to_thread(open, file_path, "rb")
             try:
@@ -757,7 +870,21 @@ class TelegramClient:
             return
 
         path_candidates = self._file_path_candidates(file_path)
-        token_candidates = self._candidate_tokens_for_file_path(file_path, path_candidates)
+        verified_token = self._verified_file_id_tokens.get(file_id) if file_id else None
+        if not verified_token:
+            bot_dir = self._bot_id_from_path(file_path)
+            if bot_dir:
+                verified_token = self._token_for_bot_id(bot_dir)
+
+        if verified_token and self._is_public_api:
+            # On public Cloud Bot API, relative file_paths are bot-private; once
+            # we know the exact owning bot (via getFile or <bot_id>/ prefix),
+            # never fall back to another bot's unrelated documents/file_N.ts.
+            token_candidates = [verified_token]
+        else:
+            token_candidates = self._candidate_tokens_for_file_path(
+                file_path, path_candidates, file_id=file_id
+            )
         attempts = [(tok, clean_path) for tok in token_candidates for clean_path in path_candidates]
 
         last_exc: Exception | None = None
@@ -774,8 +901,35 @@ class TelegramClient:
                         except Exception:  # noqa: BLE001
                             pass
                         raise TelegramAPIError(r, masked_url=masked_url, description=desc, method="GET")
-                    self._remember_lru(self._file_path_tokens, file_path, tok, self._max_token_cache)
-                    self._remember_lru(self._file_path_tokens, clean_path, tok, self._max_token_cache)
+                    # Reject cross-bot filename collisions (two bots both having
+                    # "documents/file_N.ts" with different sizes) before transferring
+                    # the wrong file's body bytes.
+                    raw_cl = r.headers.get("content-length") if hasattr(r, "headers") else None
+                    cl_int = int(raw_cl) if raw_cl and raw_cl.isdigit() else None
+                    if expected_size and expected_size > 0 and idx + 1 < len(attempts):
+                        if cl_int is not None and cl_int != expected_size:
+                            log.debug(
+                                "telegram.download_size_mismatch_skip",
+                                url=masked_url,
+                                actual_length=cl_int,
+                                expected_size=expected_size,
+                            )
+                            continue
+                    if file_id:
+                        self._remember_lru(self._file_id_tokens, file_id, tok, self._max_token_cache)
+                        if (
+                            verified_token == tok
+                            or len(self._tokens) <= 1
+                            or (expected_size and expected_size > 0 and cl_int == expected_size)
+                        ):
+                            self._remember_lru(
+                                self._verified_file_id_tokens, file_id, tok, self._max_token_cache
+                            )
+                    if len(self._tokens) <= 1:
+                        self._remember_lru(self._file_path_tokens, file_path, tok, self._max_token_cache)
+                        self._remember_lru(self._file_path_tokens, clean_path, tok, self._max_token_cache)
+                    elif self._bot_id_from_path(file_path):
+                        self._remember_lru(self._file_path_tokens, file_path, tok, self._max_token_cache)
                     async for chunk in r.aiter_bytes(chunk_size):
                         yield chunk
                 return

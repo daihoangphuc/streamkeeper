@@ -1495,3 +1495,248 @@ async def test_switching_videos_cancels_stale_cross_prefix_background_tasks(tmp_
         await storage.client.close()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_multi_bot_same_file_path_collision_resolves_owning_bot_and_stamps_bot_id(tmp_path):
+    """Production regression: 4 bots share identical documents/file_N.ts names on Cloud API.
+
+    A legacy non-expired file_path_cache without <bot_id> must not download Bot 1's
+    unrelated documents/file_500.ts and fail with incomplete segment 502; it must
+    resolve Bot 3, stamp /333/ into file_path_cache, and survive container restarts
+    with zero extra getFile RPCs.
+    """
+    import httpx
+    from sqlalchemy import select
+
+    from apps.api.routers import _telegram_media as module
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    bot1_bytes = b"W" * (188 * 12)  # 2256 bytes (wrong bot's file)
+    bot3_bytes = b"R" * (188 * 10)  # 1880 bytes (actual seg_00904.ts owned by Bot 3)
+
+    def _make_settings() -> Settings:
+        return Settings(
+            telegram_bot_token="111:BOT1",
+            telegram_bot_tokens="111:BOT1,222:BOT2,333:BOT3,444:BOT4",
+            telegram_chat_id="-1001234567890",
+            telegram_api_base="https://api.telegram.org",
+            telegram_bot_api_data_dir="/var/lib/telegram-bot-api",
+            telegram_min_api_interval=0.0,
+            telegram_cache_dir=str(tmp_path),
+            secret_key="some_test_secret_key_that_is_long_enough_to_pass_validation",
+        )
+
+    get_file_calls: list[str] = []
+    download_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.endswith("/getFile"):
+            get_file_calls.append(url)
+            if "/bot333:BOT3/getFile" in url:
+                return httpx.Response(
+                    200,
+                    json={
+                        "ok": True,
+                        "result": {
+                            "file_path": "documents/file_500.ts",
+                            "file_size": len(bot3_bytes),
+                        },
+                    },
+                )
+            return httpx.Response(
+                400, json={"ok": False, "description": "Bad Request: wrong file_id"}
+            )
+        if "/file/" in url:
+            download_urls.append(url)
+            if "/file/bot111:BOT1/documents/file_500.ts" in url:
+                return httpx.Response(200, content=bot1_bytes)
+            if "/file/bot333:BOT3/documents/file_500.ts" in url:
+                return httpx.Response(200, content=bot3_bytes)
+        return httpx.Response(404)
+
+    key = "803a3da9-5fde-411d-ab02-ec6b8d241cc0/seg_00904.ts"
+    await _seed_object(
+        storage_key=key,
+        file_id="fid_seg_904_bot3",
+        state="uploaded",
+        size_bytes=len(bot3_bytes),
+        content_type="video/mp2t",
+        # Legacy cached path without <bot_id>/ and still within TTL.
+        file_path_cache="/var/lib/telegram-bot-api/documents/file_500.ts",
+        file_path_expires_at=datetime.now(timezone.utc) + timedelta(minutes=30),
+    )
+
+    storage1 = TelegramStorage(_make_settings())
+    await storage1.ensure_bucket()
+    storage1.client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    storage2: TelegramStorage | None = None
+    try:
+        resp1 = await serve_media_telegram(storage1, key, "999", "sig", dl=0, p=1)
+        assert isinstance(resp1, FileResponse)
+        with open(resp1.path, "rb") as fh:
+            assert fh.read() == bot3_bytes
+        assert not any("/bot111:BOT1/" in u for u in download_urls)
+        assert any("/file/bot333:BOT3/documents/file_500.ts" in u for u in download_urls)
+
+        # Wait for fire-and-forget DB persistence to flush the stamped <bot_id> path.
+        if module._DB_PERSIST_TASKS:
+            await asyncio.gather(*list(module._DB_PERSIST_TASKS), return_exceptions=True)
+
+        async with session_scope() as session:
+            row = (
+                await session.execute(select(TelegramObject).where(TelegramObject.storage_key == key))
+            ).scalar_one()
+            assert row.file_path_cache == "/var/lib/telegram-bot-api/333/documents/file_500.ts"
+
+        # Simulate container restart (empty RAM caches, empty disk cache) -> must use
+        # Bot 3 directly from the stamped <bot_id> path with ZERO getFile RPCs.
+        os.remove(storage1.cache_path_for(key))
+        module._FILE_PATH_MEM_CACHE.clear()
+        get_file_calls.clear()
+        download_urls.clear()
+
+        storage2 = TelegramStorage(_make_settings())
+        await storage2.ensure_bucket()
+        storage2.client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        resp2 = await serve_media_telegram(storage2, key, "999", "sig", dl=0, p=1)
+        assert isinstance(resp2, FileResponse)
+        with open(resp2.path, "rb") as fh:
+            assert fh.read() == bot3_bytes
+        assert get_file_calls == []
+        assert download_urls == ["https://api.telegram.org/file/bot333:BOT3/documents/file_500.ts"]
+    finally:
+        await storage1.client.close()
+        if storage2 is not None:
+            await storage2.client.close()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_stream_file_content_length_mismatch_skips_colliding_bot(tmp_path):
+    """When owning bot is unknown, stream_file rejects a colliding bot via Content-Length."""
+    import httpx
+
+    wrong_bytes = b"A" * 2256
+    right_bytes = b"B" * 1880
+
+    settings = Settings(
+        telegram_bot_token="111:BOT1",
+        telegram_bot_tokens="111:BOT1,222:BOT2",
+        telegram_chat_id="-1001234567890",
+        telegram_api_base="https://api.telegram.org",
+        telegram_min_api_interval=0.0,
+        telegram_cache_dir=str(tmp_path),
+        secret_key="some_test_secret_key_that_is_long_enough_to_pass_validation",
+    )
+    storage = TelegramStorage(settings)
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        seen.append(url)
+        if "/bot111:BOT1/" in url:
+            return httpx.Response(200, content=wrong_bytes)
+        if "/bot222:BOT2/" in url:
+            return httpx.Response(200, content=right_bytes)
+        return httpx.Response(404)
+
+    storage.client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        chunks = [
+            c
+            async for c in storage.client.stream_file(
+                "documents/file_77.ts", expected_size=len(right_bytes)
+            )
+        ]
+        assert b"".join(chunks) == right_bytes
+        assert len(seen) == 2
+        assert "/bot111:BOT1/documents/file_77.ts" in seen[0]
+        assert "/bot222:BOT2/documents/file_77.ts" in seen[1]
+    finally:
+        await storage.client.close()
+
+
+@pytest.mark.asyncio
+async def test_segment_size_mismatch_forces_refresh_and_reconciles_stale_db_size(tmp_path):
+    """A size mismatch forces a fresh getFile retry and reconciles stale DB size_bytes."""
+    import httpx
+    from sqlalchemy import select
+
+    from apps.api.routers import _telegram_media as module
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    real_bytes = b"Z" * (188 * 10)  # 1880 bytes
+    stale_db_size = 188 * 8  # 1504 bytes (stale DB metadata)
+
+    settings = Settings(
+        telegram_bot_token="111:BOT1",
+        telegram_chat_id="-1001234567890",
+        telegram_api_base="https://api.telegram.org",
+        telegram_bot_api_data_dir="/var/lib/telegram-bot-api",
+        telegram_min_api_interval=0.0,
+        telegram_cache_dir=str(tmp_path),
+        secret_key="some_test_secret_key_that_is_long_enough_to_pass_validation",
+    )
+    key = "twitch/foo/sess-reconcile/seg_00012.ts"
+    await _seed_object(
+        storage_key=key,
+        file_id="fid_reconcile_12",
+        state="uploaded",
+        size_bytes=stale_db_size,
+        content_type="video/mp2t",
+        file_path_cache="/var/lib/telegram-bot-api/documents/old_12.ts",
+        file_path_expires_at=datetime.now(timezone.utc) + timedelta(minutes=30),
+    )
+
+    get_file_count = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal get_file_count
+        url = str(request.url)
+        if url.endswith("/getFile"):
+            get_file_count += 1
+            return httpx.Response(
+                200,
+                json={
+                    "ok": True,
+                    "result": {
+                        "file_path": "documents/fresh_12.ts",
+                        "file_size": len(real_bytes),
+                    },
+                },
+            )
+        if "/file/bot111:BOT1/documents/old_12.ts" in url:
+            return httpx.Response(200, content=b"X" * 2000)
+        if "/file/bot111:BOT1/documents/fresh_12.ts" in url:
+            return httpx.Response(200, content=real_bytes)
+        return httpx.Response(404)
+
+    storage = TelegramStorage(settings)
+    await storage.ensure_bucket()
+    storage.client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        resp = await serve_media_telegram(storage, key, "999", "sig", dl=0, p=1)
+        assert isinstance(resp, FileResponse)
+        assert get_file_count == 1
+        with open(resp.path, "rb") as fh:
+            assert fh.read() == real_bytes
+
+        if module._DB_PERSIST_TASKS:
+            await asyncio.gather(*list(module._DB_PERSIST_TASKS), return_exceptions=True)
+
+        async with session_scope() as session:
+            row = (
+                await session.execute(select(TelegramObject).where(TelegramObject.storage_key == key))
+            ).scalar_one()
+            assert row.size_bytes == len(real_bytes)
+    finally:
+        await storage.client.close()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
