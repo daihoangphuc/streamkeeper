@@ -93,11 +93,16 @@ async def telegram_reconcile_loop() -> None:
             storage = get_storage(settings)
             for sid, platform_code, username, status in candidate_sessions:
                 base = f"{platform_code}/{username}/{sid}"
+                has_scratch = await asyncio.to_thread(
+                    _has_local_recoverable_footage, settings.recorder_local_scratch_dir, sid
+                )
+                # Edge-worker sessions have no local scratch on Master; let
+                # recover_orphans() + salvage_edge_session() handle them instead
+                # of failing them here with "no segments to finalize".
+                if status in ("claimed", "recording") and not has_scratch:
+                    continue
                 # finalizing: requeue when archive upload finished OR recoverable local scratch remains
                 if status == "finalizing":
-                    has_scratch = await asyncio.to_thread(
-                        _has_local_recoverable_footage, settings.recorder_local_scratch_dir, sid
-                    )
                     if not has_scratch and not await storage_upload_complete(storage, base):
                         continue
                 requeue_ids.append(sid)

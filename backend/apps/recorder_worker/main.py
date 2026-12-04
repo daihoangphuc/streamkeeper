@@ -12,7 +12,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
-from sqlalchemy import exists, func, or_, select, text, update
+from sqlalchemy import and_, exists, func, or_, select, text, update
 
 from apps.recorder_worker import supervisor
 from packages.adapters.base import AdapterError, ResolvedTarget, TargetNotFoundError
@@ -897,6 +897,10 @@ async def recover_orphans(settings, running_session_ids: set[uuid.UUID] | None =
     except Exception as exc:  # noqa: BLE001
         log.warning("session.reap_cancelled_failed", err=str(exc))
     cutoff = _now() - timedelta(seconds=settings.recorder_orphan_stale_seconds)
+    edge_stale_secs = max(
+        45, int(getattr(settings, "edge_node_heartbeat_timeout_seconds", 45) or 45) + 10
+    )
+    edge_cutoff = _now() - timedelta(seconds=edge_stale_secs)
     has_recording_file = exists(
         select(RecordingFile.id).where(
             RecordingFile.session_id == RecordingSession.id,
@@ -906,14 +910,28 @@ async def recover_orphans(settings, running_session_ids: set[uuid.UUID] | None =
             ),
         )
     )
+    stale_predicate = or_(
+        and_(
+            or_(RecordingSession.worker_id.is_(None), RecordingSession.worker_id == WORKER_ID),
+            or_(
+                RecordingSession.heartbeat_at.is_(None),
+                RecordingSession.heartbeat_at < cutoff,
+            ),
+        ),
+        and_(
+            RecordingSession.worker_id.is_not(None),
+            RecordingSession.worker_id != WORKER_ID,
+            or_(
+                RecordingSession.heartbeat_at.is_(None),
+                RecordingSession.heartbeat_at < edge_cutoff,
+            ),
+        ),
+    )
     async with session_scope() as session:
         rows = (await session.execute(
             select(RecordingSession).where(
                 RecordingSession.status.in_(("claimed", "recording", "finalizing")),
-                or_(
-                    RecordingSession.heartbeat_at.is_(None),
-                    RecordingSession.heartbeat_at < cutoff,
-                ),
+                stale_predicate,
                 ~has_recording_file,
             )
         )).scalars().all()
@@ -941,10 +959,7 @@ async def recover_orphans(settings, running_session_ids: set[uuid.UUID] | None =
                 .where(
                     RecordingSession.id == session_id,
                     RecordingSession.status.in_(("claimed", "recording", "finalizing")),
-                    or_(
-                        RecordingSession.heartbeat_at.is_(None),
-                        RecordingSession.heartbeat_at < cutoff,
-                    ),
+                    stale_predicate,
                     ~has_recording_file,
                 )
                 .values(worker_id=WORKER_ID, heartbeat_at=_now())
@@ -970,28 +985,48 @@ async def recover_orphans(settings, running_session_ids: set[uuid.UUID] | None =
             orphans_recovered_total.labels(outcome="finalized").inc()
             log.info("orphan.finalized", session_id=str(session_id))
             continue
-        if (
-            dead_worker_id
-            and dead_worker_id != WORKER_ID
-            and not was_stop_requested
-            and not was_failover_phase
-        ):
-            # Check if this was a remote Edge Worker session that dropped connection (Auto-Failover)
-            # Re-dispatch to pending ONCE so another healthy node or Master can resume recording
-            async with session_scope() as session:
-                sess_row = await session.get(RecordingSession, session_id)
-                if sess_row is not None:
-                    sess_row.status = "pending"
-                    sess_row.worker_id = None
-                    sess_row.heartbeat_at = _now()
-                    sess_row.phase = "failover_reassigned"
-            orphans_recovered_total.labels(outcome="redispatched").inc()
-            log.warning(
-                "orphan.auto_failover_redispatch",
-                session_id=str(session_id),
-                dead_worker=dead_worker_id,
-            )
-            continue
+        if dead_worker_id and dead_worker_id != WORKER_ID:
+            from apps.postprocess_worker.edge_salvage import salvage_edge_session
+
+            salvaged = False
+            try:
+                salvaged = await salvage_edge_session(
+                    session_id,
+                    reason=f"recovered after edge node {dead_worker_id} disconnect",
+                    spawn_continuation=not was_stop_requested,
+                )
+            except Exception as exc:  # noqa: BLE001
+                log.warning(
+                    "orphan.edge_salvage_failed",
+                    session_id=str(session_id),
+                    dead_worker=dead_worker_id,
+                    err=str(exc),
+                )
+            if salvaged:
+                orphans_recovered_total.labels(outcome="finalized").inc()
+                log.warning(
+                    "orphan.edge_salvaged_and_split",
+                    session_id=str(session_id),
+                    dead_worker=dead_worker_id,
+                )
+                continue
+            if not was_stop_requested and not was_failover_phase:
+                # Remote Edge Worker dropped before uploading any segments:
+                # re-dispatch to pending ONCE so Master or another healthy node resumes.
+                async with session_scope() as session:
+                    sess_row = await session.get(RecordingSession, session_id)
+                    if sess_row is not None:
+                        sess_row.status = "pending"
+                        sess_row.worker_id = None
+                        sess_row.heartbeat_at = _now()
+                        sess_row.phase = "failover_reassigned"
+                orphans_recovered_total.labels(outcome="redispatched").inc()
+                log.warning(
+                    "orphan.auto_failover_redispatch",
+                    session_id=str(session_id),
+                    dead_worker=dead_worker_id,
+                )
+                continue
 
         await _fail_session(session_id, "orphaned: no local segments after crash")
         orphans_recovered_total.labels(outcome="failed").inc()
@@ -1011,7 +1046,7 @@ async def run() -> None:
     running: dict[asyncio.Task, uuid.UUID] = {}
     async def orphan_sweeper() -> None:
         while True:
-            await asyncio.sleep(45)
+            await asyncio.sleep(20)
             try:
                 await recover_orphans(settings, set(running.values()))
             except Exception as exc:  # noqa: BLE001

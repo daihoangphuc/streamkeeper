@@ -1,0 +1,240 @@
+"""Salvage and split-session recovery for disconnected Edge Worker recordings.
+
+When an Edge Worker node dies mid-recording, segments already uploaded via
+``POST /api/v1/nodes/upload-segment`` live safely in storage under
+``{session_id}/seg_*.ts`` (tracked in ``telegram_objects`` for Telegram storage,
+or on local/S3 storage), but no ``index.m3u8`` or ``RecordingFile`` exists yet.
+
+Instead of resetting the same ``session_id`` to ``pending`` (which abandons or
+collides with already-uploaded segments) or marking the session ``failed``, this
+module:
+1. Builds and uploads a VOD ``{session_id}/index.m3u8`` from the uploaded segments.
+2. Marks the disconnected session ``finished`` and creates ``RecordingFile``
+   rows via ``finalize_session_recordings_for_windows``.
+3. If the target is still active and ``stop_requested`` is False, opens a fresh
+   ``pending`` ``RecordingSession`` (Part 2) so Master or another healthy node
+   immediately resumes recording without waiting for the next poller cycle.
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+import tempfile
+import uuid
+from datetime import UTC, datetime
+
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
+from apps.postprocess_worker.finalize import close_playlist
+from apps.postprocess_worker.window_finalize import finalize_session_recordings_for_windows
+from packages.core.hls import SEGMENT_NAME_RE
+from packages.core.logging import get_logger
+from packages.core.settings import get_settings
+from packages.db.models import RecordingFile, RecordingSession, Target, TelegramObject
+from packages.db.session import session_scope
+from packages.db.storage_routing import get_session_storage_credentials
+from packages.storage import get_storage
+
+log = get_logger("edge_salvage")
+
+_THUMB_RE = re.compile(r"^thumb\.(?:jpg|jpeg|webp|png)$")
+
+
+def _build_vod_manifest_text(segment_names: list[str], seg_duration: float) -> str:
+    target_dur = max(1, int(round(seg_duration)))
+    lines = [
+        "#EXTM3U",
+        "#EXT-X-VERSION:3",
+        f"#EXT-X-TARGETDURATION:{target_dur}",
+        "#EXT-X-MEDIA-SEQUENCE:0",
+        "#EXT-X-PLAYLIST-TYPE:VOD",
+    ]
+    for name in segment_names:
+        lines.append(f"#EXTINF:{seg_duration:.6f},")
+        lines.append(name)
+    lines.append("#EXT-X-ENDLIST")
+    return "\n".join(lines) + "\n"
+
+
+def _write_temp_manifest(content: str) -> str:
+    with tempfile.NamedTemporaryFile(
+        delete=False, suffix=".m3u8", mode="w", encoding="utf-8"
+    ) as tmp:
+        tmp.write(content)
+        return tmp.name
+
+
+async def _find_uploaded_edge_artifacts(
+    session_id: uuid.UUID,
+) -> tuple[list[tuple[str, int]], str | None]:
+    """Return sorted ``(segment_filename, size_bytes)`` pairs and optional thumb key."""
+    prefix = f"{session_id}/"
+    async with session_scope() as db:
+        rows = (
+            await db.execute(
+                select(TelegramObject.storage_key, TelegramObject.size_bytes).where(
+                    TelegramObject.storage_key.like(f"{prefix}%"),
+                    TelegramObject.state == "uploaded",
+                )
+            )
+        ).all()
+
+    segments: list[tuple[str, int]] = []
+    thumb_key: str | None = None
+    for storage_key, size_bytes in rows:
+        name = storage_key.rsplit("/", 1)[-1]
+        if SEGMENT_NAME_RE.match(name):
+            segments.append((name, int(size_bytes or 0)))
+        elif _THUMB_RE.match(name) and thumb_key is None:
+            thumb_key = storage_key
+
+    segments.sort(key=lambda item: item[0])
+    return segments, thumb_key
+
+
+async def _spawn_continuation_session(
+    target_id: uuid.UUID,
+    room_external_id: str | None,
+    title: str | None,
+    node_region: str | None,
+) -> uuid.UUID | None:
+    """Create a fresh pending session so Master/healthy node resumes live capture."""
+    try:
+        async with session_scope() as db:
+            target = await db.get(Target, target_id)
+            if target is None or target.status != "active":
+                return None
+            cont = RecordingSession(
+                target_id=target_id,
+                status="pending",
+                room_external_id=room_external_id,
+                title=title,
+                node_region=node_region,
+                phase="failover_split",
+            )
+            db.add(cont)
+            await db.flush()
+            return cont.id
+    except IntegrityError:
+        # Another active session already exists for this target (uq_recording_sessions_active_target).
+        return None
+
+
+async def salvage_edge_session(
+    session_id: uuid.UUID,
+    *,
+    reason: str = "recovered after edge node disconnect",
+    spawn_continuation: bool = True,
+) -> bool:
+    """Finalize already-uploaded edge segments into a playable recording.
+
+    Returns ``True`` if uploaded segments were salvaged (or already finalized),
+    ``False`` if no uploaded segments exist for ``session_id`` (caller should
+    fall back to re-dispatching the session as ``pending``).
+    """
+    settings = get_settings()
+    async with session_scope() as db:
+        sess = await db.get(RecordingSession, session_id)
+        if sess is None:
+            return False
+        existing_file = (
+            await db.execute(
+                select(RecordingFile.id)
+                .where(
+                    RecordingFile.session_id == session_id,
+                    RecordingFile.storage_key.like("%/index.m3u8"),
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if existing_file is not None or sess.status in ("finished", "completed"):
+            return True
+        target_id = sess.target_id
+        stop_requested = bool(sess.stop_requested)
+        room_external_id = sess.room_external_id
+        title = sess.title
+        node_region = sess.node_region
+
+    segments, thumb_key = await _find_uploaded_edge_artifacts(session_id)
+    if not segments:
+        return False
+
+    seg_names = [name for name, _ in segments]
+    seg_sizes = {name: sz for name, sz in segments if sz > 0}
+    total_bytes = sum(sz for _, sz in segments)
+    seg_seconds = float(max(2, int(getattr(settings, "hls_segment_seconds", 10) or 10)))
+    manifest_text = _build_vod_manifest_text(seg_names, seg_seconds)
+
+    tmp_path = await asyncio.to_thread(_write_temp_manifest, manifest_text)
+    manifest_key = f"{session_id}/index.m3u8"
+    try:
+        def _close_and_read() -> tuple[float, str]:
+            dur = close_playlist(tmp_path, extra_segment_sizes=seg_sizes or None)
+            with open(tmp_path, encoding="utf-8", errors="ignore") as fh:
+                return dur, fh.read()
+
+        total_duration, final_manifest_body = await asyncio.to_thread(_close_and_read)
+
+        storage = get_storage(settings)
+        async with session_scope() as db:
+            chat_id, bot_token = await get_session_storage_credentials(db, session_id)
+        await storage.upload_file(
+            tmp_path,
+            manifest_key,
+            content_type="application/x-mpegURL",
+            chat_id=chat_id,
+            bot_token=bot_token,
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.warning(
+            "edge_salvage.manifest_upload_failed",
+            session_id=str(session_id),
+            segments=len(segments),
+            err=str(exc),
+        )
+        return False
+    finally:
+        if await asyncio.to_thread(os.path.exists, tmp_path):
+            await asyncio.to_thread(os.unlink, tmp_path)
+
+    now = datetime.now(UTC)
+    async with session_scope() as db:
+        sess_row = await db.get(RecordingSession, session_id)
+        if sess_row is None:
+            return False
+        if sess_row.status in ("finished", "completed"):
+            return True
+        sess_row.status = "finished"
+        sess_row.phase = "finished"
+        sess_row.ended_at = sess_row.ended_at or now
+        sess_row.error_message = reason
+
+    await finalize_session_recordings_for_windows(
+        session_id,
+        target_id=target_id,
+        master_storage_key=manifest_key,
+        master_manifest_body=final_manifest_body,
+        master_thumb_key=thumb_key,
+        master_file_size=total_bytes,
+        master_duration=max(1, int(round(total_duration))),
+        master_format="hls",
+        master_segment_count=len(segments),
+    )
+
+    cont_id: uuid.UUID | None = None
+    if spawn_continuation and not stop_requested:
+        cont_id = await _spawn_continuation_session(
+            target_id, room_external_id, title, node_region
+        )
+
+    log.warning(
+        "edge_salvage.recovered",
+        session_id=str(session_id),
+        segments=len(segments),
+        total_bytes=total_bytes,
+        continuation_session_id=str(cont_id) if cont_id else None,
+        reason=reason,
+    )
+    return True

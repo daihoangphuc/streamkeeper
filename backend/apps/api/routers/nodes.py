@@ -62,7 +62,7 @@ from packages.db.models import (
     User,
     WorkerNode,
 )
-from packages.db.session import get_session
+from packages.db.session import get_session, session_scope
 from packages.storage.telegram_client import TelegramAPIError, TelegramFloodWaitError
 
 log = get_logger("api.nodes")
@@ -346,6 +346,7 @@ async def heartbeat_node(
         except Exception as exc:
             log.warning("heartbeat.touch_sessions_failed", node_name=req.node_name, error=str(exc))
 
+    dropped_for_salvage: list[tuple[uuid.UUID, bool]] = []
     try:
         claim_grace = now - timedelta(seconds=60)
         reconcile_query = select(RecordingSession).where(
@@ -359,19 +360,62 @@ async def heartbeat_node(
         orphans = (await db.execute(reconcile_query)).scalars().all()
         for orphaned_sess in orphans:
             if orphaned_sess.id not in valid_uuids:
-                orphaned_sess.status = "failed"
-                orphaned_sess.phase = "failed"
-                orphaned_sess.error_message = f"orphaned: dropped by node {node_name} after restart/crash"
-                orphaned_sess.ended_at = now
-                log.warning(
-                    "heartbeat.reconciled_orphaned_session",
-                    session_id=str(orphaned_sess.id),
-                    node_name=node_name,
+                dropped_for_salvage.append(
+                    (orphaned_sess.id, bool(orphaned_sess.stop_requested))
                 )
     except Exception as exc:
         log.warning("heartbeat.reconcile_orphans_failed", error=str(exc))
 
     await db.commit()
+
+    if dropped_for_salvage:
+        from apps.postprocess_worker.edge_salvage import salvage_edge_session
+
+        for dropped_id, was_stopped in dropped_for_salvage:
+            salvaged = False
+            try:
+                salvaged = await salvage_edge_session(
+                    dropped_id,
+                    reason=f"recovered after node {node_name} restart/drop",
+                    spawn_continuation=not was_stopped,
+                )
+            except Exception as exc:  # noqa: BLE001
+                log.warning(
+                    "heartbeat.salvage_failed",
+                    session_id=str(dropped_id),
+                    node_name=node_name,
+                    err=str(exc),
+                )
+            if salvaged:
+                log.warning(
+                    "heartbeat.salvaged_dropped_session",
+                    session_id=str(dropped_id),
+                    node_name=node_name,
+                )
+                continue
+            async with session_scope() as sdb:
+                row = await sdb.get(RecordingSession, dropped_id)
+                if row is not None and row.worker_id == node_name and row.status in ("claimed", "recording"):
+                    if not row.stop_requested and row.phase != "failover_reassigned":
+                        row.status = "pending"
+                        row.worker_id = None
+                        row.phase = "failover_reassigned"
+                        row.heartbeat_at = now
+                        log.warning(
+                            "heartbeat.redispatched_dropped_session",
+                            session_id=str(dropped_id),
+                            node_name=node_name,
+                        )
+                    else:
+                        row.status = "failed"
+                        row.phase = "failed"
+                        row.error_message = f"orphaned: dropped by node {node_name} after restart/crash"
+                        row.ended_at = now
+                        log.warning(
+                            "heartbeat.reconciled_orphaned_session",
+                            session_id=str(dropped_id),
+                            node_name=node_name,
+                        )
     return {
         "status": "ok",
         "ack_at": now.isoformat(),
