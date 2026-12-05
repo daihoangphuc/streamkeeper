@@ -1,15 +1,15 @@
 import { Link } from "@tanstack/react-router";
 import { ArrowUp, Check, ChevronUp, Link2, List, type LucideIcon } from "lucide-react";
-import { type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
+import { Suspense, lazy, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 
 import { PublicPageShell } from "@/components/public-page-shell";
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { useLang } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 import { useLegalScrollSpy } from "./use-legal-scroll-spy";
+
+const LazyLegalTocSheet = lazy(() => import("./legal-toc-sheet"));
 
 export interface LegalHighlight {
   icon: LucideIcon;
@@ -66,6 +66,7 @@ export function LegalDocumentPage({
   const copyTimerRef = useRef<number | null>(null);
 
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheetMounted, setSheetMounted] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const sectionIds = useMemo(() => sections.map((sec) => sec.id), [sections]);
@@ -99,24 +100,30 @@ export function LegalDocumentPage({
     docId === "privacy" ? (vi ? "Điều khoản" : "Terms") : vi ? "Bảo mật" : "Privacy";
 
   // Keep the highlighted TOC link visible inside the desktop sidebar rail
-  // without calling scrollIntoView (which can interrupt outer window scrolling).
+  // without calling scrollIntoView (which can interrupt outer window scrolling)
+  // or forcing a synchronous layout reflow during initial mount commit.
   useEffect(() => {
     const nav = desktopNavRef.current;
-    if (!nav) return;
-    const activeLink = Array.from(nav.querySelectorAll<HTMLElement>("[data-toc-id]")).find(
-      (node) => node.dataset.tocId === activeId,
-    );
-    if (!activeLink) return;
+    if (!nav || activeId === sections[0]?.id) return;
 
-    const navRect = nav.getBoundingClientRect();
-    const linkRect = activeLink.getBoundingClientRect();
-    const padding = 14;
-    if (linkRect.top < navRect.top + padding) {
-      nav.scrollTop -= navRect.top + padding - linkRect.top;
-    } else if (linkRect.bottom > navRect.bottom - padding) {
-      nav.scrollTop += linkRect.bottom - (navRect.bottom - padding);
-    }
-  }, [activeId]);
+    const frameId = window.requestAnimationFrame(() => {
+      if (nav.offsetParent === null) return;
+      const activeLink = Array.from(nav.querySelectorAll<HTMLElement>("[data-toc-id]")).find(
+        (node) => node.dataset.tocId === activeId,
+      );
+      if (!activeLink) return;
+
+      const navRect = nav.getBoundingClientRect();
+      const linkRect = activeLink.getBoundingClientRect();
+      const padding = 14;
+      if (linkRect.top < navRect.top + padding) {
+        nav.scrollTop -= navRect.top + padding - linkRect.top;
+      } else if (linkRect.bottom > navRect.bottom - padding) {
+        nav.scrollTop += linkRect.bottom - (navRect.bottom - padding);
+      }
+    });
+    return () => window.cancelAnimationFrame(frameId);
+  }, [activeId, sections]);
 
   useEffect(() => {
     return () => {
@@ -148,7 +155,9 @@ export function LegalDocumentPage({
     try {
       await navigator.clipboard.writeText(url);
       setCopiedId(id);
-      toast.success(vi ? "Đã sao chép liên kết mục" : "Section link copied");
+      void import("sonner").then(({ toast }) => {
+        toast.success(vi ? "Đã sao chép liên kết mục" : "Section link copied");
+      });
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
@@ -156,7 +165,9 @@ export function LegalDocumentPage({
         setCopiedId((prev) => (prev === id ? null : prev));
       }, 1800);
     } catch {
-      toast.error(vi ? "Không thể sao chép liên kết" : "Failed to copy link");
+      void import("sonner").then(({ toast }) => {
+        toast.error(vi ? "Không thể sao chép liên kết" : "Failed to copy link");
+      });
     }
   }
 
@@ -378,6 +389,7 @@ export function LegalDocumentPage({
                     aria-labelledby={`legal-heading-${sec.id}`}
                     className={cn(
                       "relative scroll-mt-32 p-5 transition-colors sm:p-7 lg:scroll-mt-24",
+                      idx >= 2 && "cv-section",
                       isActive && "bg-surface-2/30",
                     )}
                   >
@@ -491,7 +503,10 @@ export function LegalDocumentPage({
           <button
             type="button"
             tabIndex={showFloatingDock ? 0 : -1}
-            onClick={() => setSheetOpen(true)}
+            onClick={() => {
+              setSheetMounted(true);
+              setSheetOpen(true);
+            }}
             aria-label={vi ? "Mở mục lục tài liệu" : "Open document contents"}
             className="flex min-h-10 min-w-0 flex-1 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-muted"
           >
@@ -532,94 +547,25 @@ export function LegalDocumentPage({
         </div>
       </div>
 
-      {/* Mobile / Tablet bottom sheet TOC */}
-      <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
-        <SheetContent
-          side="bottom"
-          onCloseAutoFocus={(e) => {
-            const pending = pendingSheetActionRef.current;
-            if (!pending) return;
-            pendingSheetActionRef.current = null;
-            e.preventDefault();
-            window.requestAnimationFrame(() => {
-              if (pending.type === "top") {
-                scrollToTop();
-              } else {
-                jumpToSection(pending.id);
-              }
-            });
-          }}
-          className="flex max-h-[80dvh] flex-col gap-0 rounded-t-xl border-t border-border bg-surface p-0"
-        >
-          <div className="border-b border-border px-5 py-4 pr-12">
-            <SheetTitle className="text-base font-bold tracking-tight">
-              {vi ? "Mục lục tài liệu" : "Document contents"}
-            </SheetTitle>
-            <SheetDescription className="mt-0.5 text-xs">{title}</SheetDescription>
-          </div>
-
-          <nav
-            aria-label={vi ? "Danh sách mục tài liệu" : "Document sections"}
-            className="flex-1 space-y-1 overflow-y-auto overscroll-contain px-3 py-3"
-          >
-            {sections.map((sec, idx) => {
-              const isActive = activeId === sec.id;
-              const num = formatIndex(idx);
-              return (
-                <a
-                  key={sec.id}
-                  href={`#${sec.id}`}
-                  aria-current={isActive ? "location" : undefined}
-                  onClick={(e) => handleSheetAnchorClick(e, sec.id)}
-                  className={cn(
-                    "relative flex min-h-11 items-center gap-3 rounded-md px-3 py-2.5 text-sm transition-colors",
-                    isActive
-                      ? "bg-muted font-semibold text-foreground"
-                      : "font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground",
-                  )}
-                >
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      "absolute inset-y-2 left-0 w-0.5 rounded-r-full bg-primary transition-opacity",
-                      isActive ? "opacity-100" : "opacity-0",
-                    )}
-                  />
-                  <span
-                    className={cn(
-                      "shrink-0 font-mono text-xs tabular-nums",
-                      isActive ? "font-semibold text-primary" : "text-muted-foreground",
-                    )}
-                  >
-                    {num}
-                  </span>
-                  <span className="min-w-0 flex-1 leading-snug">{sec.shortTitle}</span>
-                </a>
-              );
-            })}
-          </nav>
-
-          <div className="safe-bottom flex items-center justify-between gap-2 border-t border-border bg-surface-2/50 px-4 py-3">
-            <button
-              type="button"
-              onClick={() => {
-                pendingSheetActionRef.current = { type: "top" };
-                setSheetOpen(false);
-              }}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            >
-              <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{vi ? "Về đầu trang" : "Back to top"}</span>
-            </button>
-
-            <Button asChild variant="outline" size="sm">
-              <Link to={siblingTo} onClick={() => setSheetOpen(false)}>
-                {siblingLabel}
-              </Link>
-            </Button>
-          </div>
-        </SheetContent>
-      </Sheet>
+      {/* Mobile / Tablet bottom sheet TOC (lazy-loaded on first open) */}
+      {sheetMounted ? (
+        <Suspense fallback={null}>
+          <LazyLegalTocSheet
+            open={sheetOpen}
+            onOpenChange={setSheetOpen}
+            title={title}
+            vi={vi}
+            sections={sections}
+            activeId={activeId}
+            siblingTo={siblingTo}
+            siblingLabel={siblingLabel}
+            pendingSheetActionRef={pendingSheetActionRef}
+            onAnchorClick={handleSheetAnchorClick}
+            onScrollToTop={scrollToTop}
+            onJumpToSection={(id) => jumpToSection(id)}
+          />
+        </Suspense>
+      ) : null}
     </PublicPageShell>
   );
 }

@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { Loader2, Plus, RefreshCw, Trash2, Webhook as WebhookIcon } from "lucide-react";
 import { Topbar } from "@/components/app-shell";
-import { toast } from "sonner";
+import { lazyToast as toast } from "@/lib/lazy-toast";
 import { LoadError } from "@/components/load-error";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { describeApiError } from "@/lib/api-client";

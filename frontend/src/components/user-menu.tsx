@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   Activity,
@@ -6,24 +6,21 @@ import {
   Crown,
   Film,
   Home,
-  Languages,
   LogOut,
-  Moon,
   Radio,
   Settings,
-  Sun,
   Users,
 } from "lucide-react";
-import { toast } from "sonner";
-import { purgeGlobalQueryCache } from "@/lib/queries";
+import { purgeGlobalQueryCache } from "@/lib/query-client";
 import { Button } from "@/components/ui/button";
-import { themeStore, toggleThemeWithTransition } from "@/lib/theme";
-import { setLang, useLang, useT } from "@/lib/i18n";
+import { useLang, useT } from "@/lib/i18n";
 import { useAuth0 } from "@/lib/auth0";
 import { setApiKeyCredential } from "@/lib/auth-token";
 import { logoutBff, useBffSession } from "@/lib/bff-auth";
 import { useCurrentUser } from "@/lib/use-current-user";
 import { cn } from "@/lib/utils";
+
+export { LangToggle, ThemeToggle } from "@/components/shell-controls";
 
 const LazyConfirmDialog = lazy(() =>
   import("@/components/confirm-dialog").then((m) => ({ default: m.ConfirmDialog })),
@@ -56,8 +53,10 @@ function useLogoutAction() {
     purgeGlobalQueryCache();
     if (bff.enabled) {
       void logoutBff().then(({ logoutUrl }) => {
-        toast.success(tr("shell.logoutSuccess"), {
-          description: tr("shell.logoutSuccessDesc"),
+        void import("sonner").then(({ toast }) => {
+          toast.success(tr("shell.logoutSuccess"), {
+            description: tr("shell.logoutSuccessDesc"),
+          });
         });
         if (logoutUrl) {
           window.location.assign(logoutUrl);
@@ -67,8 +66,10 @@ function useLogoutAction() {
       });
       return;
     }
-    toast.success(tr("shell.logoutSuccess"), {
-      description: tr("shell.logoutSuccessDesc"),
+    void import("sonner").then(({ toast }) => {
+      toast.success(tr("shell.logoutSuccess"), {
+        description: tr("shell.logoutSuccessDesc"),
+      });
     });
     if (auth0Authenticated && auth0Logout) {
       auth0Logout();
@@ -151,73 +152,6 @@ function AccountAvatar({
     >
       {initials}
     </span>
-  );
-}
-
-/** Nút đổi ngôn ngữ VI/EN cho console (persist localStorage). */
-export function LangToggle({ className }: { className?: string }) {
-  const tr = useT();
-  const vi = useLang() === "vi";
-  return (
-    <Button
-      type="button"
-      variant="outline"
-      size="icon"
-      onClick={() => setLang(vi ? "en" : "vi")}
-      aria-label={tr("shell.langSwitch")}
-      title={tr("shell.langTitle")}
-      className={cn("touch-44 h-9 w-9 shrink-0 text-muted-foreground", className)}
-    >
-      <Languages className="h-4 w-4" aria-hidden="true" />
-    </Button>
-  );
-}
-
-/** Nút đổi sáng/tối — dùng ở topbar (đứng đầu hàng action) lẫn trang login. */
-export function ThemeToggle({ className }: { className?: string }) {
-  const tr = useT();
-  const theme = useSyncExternalStore(
-    themeStore.subscribe,
-    themeStore.getSnapshot,
-    themeStore.getServerSnapshot,
-  );
-  const dark = theme === "dark";
-
-  return (
-    <Button
-      type="button"
-      variant="outline"
-      size="icon"
-      onClick={(e) => {
-        const rect = e.currentTarget.getBoundingClientRect();
-        toggleThemeWithTransition({
-          x: rect.left + rect.width / 2,
-          y: rect.top + rect.height / 2,
-        });
-      }}
-      aria-label={dark ? tr("shell.themeToLight") : tr("shell.themeToDark")}
-      title={dark ? tr("shell.themeLight") : tr("shell.themeDark")}
-      className={cn("touch-44 h-9 w-9 shrink-0 text-muted-foreground", className)}
-    >
-      <span className="relative grid h-4 w-4 place-items-center" aria-hidden="true">
-        <span
-          className={cn(
-            "inline-flex transition-[transform,opacity] duration-250 ease-smooth",
-            dark ? "rotate-0 scale-100 opacity-100" : "-rotate-90 scale-0 opacity-0",
-          )}
-        >
-          <Sun className="h-4 w-4" aria-hidden="true" />
-        </span>
-        <span
-          className={cn(
-            "absolute inline-flex transition-[transform,opacity] duration-250 ease-smooth",
-            dark ? "rotate-90 scale-0 opacity-0" : "rotate-0 scale-100 opacity-100",
-          )}
-        >
-          <Moon className="h-4 w-4" aria-hidden="true" />
-        </span>
-      </span>
-    </Button>
   );
 }
 
@@ -369,7 +303,9 @@ export function UserAccountMenu({ className }: { className?: string }) {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={
-          email ? `${vi ? "Tài khoản" : "Account"}: ${email}` : vi ? "Tài khoản" : "Account"
+          email
+            ? `${displayName} — ${vi ? "Tài khoản" : "Account"} (${email})`
+            : `${displayName} — ${vi ? "Tài khoản" : "Account"}`
         }
         title={email || displayName}
         onClick={() => setOpen((prev) => !prev)}

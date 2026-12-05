@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, ExternalLink, Loader2, Plus, Search, X } from "lucide-react";
-import { toast } from "sonner";
+import { lazyToast as toast } from "@/lib/lazy-toast";
 import { Topbar } from "@/components/app-shell";
 import { LiveBadge, PlatformDot } from "@/components/badges";
 import { TargetAvatar } from "@/components/target-avatar";

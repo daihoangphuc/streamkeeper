@@ -1,16 +1,20 @@
 import { Link, useRouterState } from "@tanstack/react-router";
-import { useContext, type ReactNode } from "react";
+import { Suspense, lazy, useContext, type ReactNode } from "react";
 
+import { LangToggle, ThemeToggle } from "@/components/shell-controls";
 import { Button } from "@/components/ui/button";
-import { LangToggle, ThemeToggle, UserAccountMenu } from "@/components/user-menu";
 import { stripTrailingSlashes } from "@/lib/api-client";
-import { useBffSession } from "@/lib/bff-auth";
+import { useBffSelector } from "@/lib/bff-auth";
 import { useLang } from "@/lib/i18n";
 import { readUiBootHint } from "@/lib/ui-boot-hint";
 import { useCurrentUser } from "@/lib/use-current-user";
 import { usePublicAuthState } from "@/lib/use-public-auth";
 import { UserShellContext } from "@/lib/user-shell-context";
 import { cn } from "@/lib/utils";
+
+const UserAccountMenu = lazy(() =>
+  import("@/components/user-menu").then((m) => ({ default: m.UserAccountMenu })),
+);
 
 function formatPlanLabel(
   tier: string,
@@ -50,10 +54,10 @@ function PublicPageShellInner({
   const vi = lang === "vi";
   const rawPathname = useRouterState({ select: (s) => s.location.pathname });
   const pathname = stripTrailingSlashes(rawPathname) || "/";
-  const bff = useBffSession();
   const isAuthenticated = usePublicAuthState();
   const bootHint = readUiBootHint();
-  const effectiveAuthed = isAuthenticated || (!bff.checked && Boolean(bootHint?.authenticated));
+  const bffPendingWithHint = useBffSelector((s) => Boolean(bootHint?.authenticated) && !s.checked);
+  const effectiveAuthed = isAuthenticated || bffPendingWithHint;
   const {
     isAdmin,
     isLoading: userLoading,
@@ -109,7 +113,7 @@ function PublicPageShellInner({
         >
           {vi ? "Bỏ qua tới nội dung chính" : "Skip to main content"}
         </a>
-        <header className="sticky top-0 z-30 border-b border-border bg-background/85 backdrop-blur">
+        <header className="sticky top-0 z-30 border-b border-border bg-background/95 md:bg-background/85 md:backdrop-blur">
           <div
             className={cn(
               "mx-auto flex h-16 w-full items-center justify-between gap-3 px-4 sm:px-6 lg:h-20",
@@ -127,9 +131,8 @@ function PublicPageShellInner({
                   alt="StreamKeeper"
                   width={160}
                   height={40}
-                  fetchPriority="high"
                   decoding="async"
-                  className="h-8 w-auto sm:h-10"
+                  className="h-8 w-32 sm:h-10 sm:w-40"
                 />
               </Link>
 
@@ -203,10 +206,14 @@ function PublicPageShellInner({
                   >
                     <Link to="/dashboard">{vi ? "Bảng điều khiển" : "Console"}</Link>
                   </Button>
-                  <UserAccountMenu />
+                  <Suspense fallback={null}>
+                    <UserAccountMenu />
+                  </Suspense>
                 </>
               ) : (
-                <UserAccountMenu />
+                <Suspense fallback={null}>
+                  <UserAccountMenu />
+                </Suspense>
               )}
             </div>
           </div>
@@ -304,7 +311,7 @@ function PublicPageShellInner({
           </div>
         </main>
 
-        <footer className="border-t border-border bg-surface/40">
+        <footer className="cv-footer border-t border-border bg-surface/40">
           <div
             className={cn(
               "mx-auto flex w-full flex-col items-start justify-between gap-4 px-4 py-6 text-xs text-muted-foreground sm:flex-row sm:items-center sm:px-6",
@@ -319,7 +326,7 @@ function PublicPageShellInner({
                 height={32}
                 loading="lazy"
                 decoding="async"
-                className="h-7 w-auto"
+                className="h-7 w-28"
               />
               <span>
                 {vi

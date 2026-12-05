@@ -1,10 +1,10 @@
 import { hasAnyAuthCredential } from "@/lib/auth-token";
 import { useAuth0 } from "@/lib/auth0";
-import { useBffSession } from "@/lib/bff-auth";
+import { useBffSelector } from "@/lib/bff-auth";
 
 export function usePublicAuthState(): boolean {
-  const bff = useBffSession();
+  const bffAuthed = useBffSelector((s) => (s.enabled ? s.authenticated : null));
   const auth0 = useAuth0();
-  if (bff.enabled) return bff.authenticated;
+  if (bffAuthed !== null) return bffAuthed;
   return (auth0.isConfigured && auth0.isAuthenticated) || hasAnyAuthCredential();
 }

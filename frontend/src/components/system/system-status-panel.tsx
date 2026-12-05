@@ -133,7 +133,41 @@ export function SystemStatusPanel() {
           </div>
         ) : null}
         {!data && !error ? (
-          <div className="py-8 text-center text-sm text-muted-foreground">Đang tải…</div>
+          <div aria-busy="true" aria-label="Đang tải trạng thái server">
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div key={i} className="panel p-4">
+                  <div className="flex items-center gap-2">
+                    <div className="sk-shimmer h-7 w-7 rounded-md bg-surface-2" />
+                    <div className="sk-shimmer h-3 w-12 rounded bg-surface-2" />
+                  </div>
+                  <div className="sk-shimmer mt-3 h-7 w-20 rounded bg-surface-2 sm:h-8" />
+                  <div className="sk-shimmer mt-1.5 h-3.5 w-28 rounded bg-surface-2" />
+                </div>
+              ))}
+            </div>
+            <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+              {Array.from({ length: 3 }).map((_, i) => (
+                <div key={i} className="rounded-md border border-border bg-surface-2/40 p-3">
+                  <div className="sk-shimmer h-3 w-24 rounded bg-surface-2" />
+                  <div className="sk-shimmer mt-2.5 h-5 w-32 rounded bg-surface-2" />
+                  <div className="sk-shimmer mt-2 h-3.5 w-36 rounded bg-surface-2" />
+                </div>
+              ))}
+            </div>
+            <div className="mt-4 space-y-2">
+              {Array.from({ length: 3 }).map((_, i) => (
+                <div
+                  key={i}
+                  className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:flex-nowrap"
+                >
+                  <div className="sk-shimmer h-4 w-32 rounded bg-surface-2 sm:w-40" />
+                  <div className="sk-shimmer order-last h-1.5 w-full rounded-full bg-surface-2 sm:order-none sm:flex-1" />
+                  <div className="sk-shimmer ml-auto h-4 w-24 rounded bg-surface-2 sm:ml-0 sm:w-28" />
+                </div>
+              ))}
+            </div>
+          </div>
         ) : null}
 
         {data ? (

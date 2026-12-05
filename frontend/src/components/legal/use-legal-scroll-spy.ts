@@ -88,6 +88,7 @@ export function useLegalScrollSpy({
 
   const syncScrollState = useCallback(() => {
     const ids = sectionIdsRef.current;
+    // Batch all DOM layout reads first before writing style.transform to prevent layout thrashing.
     const scrollY = getCurrentScrollY();
     const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 0;
     const docHeight = Math.max(
@@ -99,6 +100,50 @@ export function useLegalScrollSpy({
       docHeight <= viewportHeight ? 1 : Math.min(1, Math.max(0, scrollY / maxScroll));
     const scaleTransform = `scaleX(${progress})`;
 
+    const atBottom = scrollY + viewportHeight >= docHeight - 40;
+    const nextBackToTop = scrollY > 320;
+    let nextFloatingDock = scrollY > 300;
+    const outlineEl = outlineRef.current;
+    if (outlineEl && outlineEl.offsetParent !== null) {
+      nextFloatingDock = outlineEl.getBoundingClientRect().bottom <= 120;
+    }
+    if (atBottom) {
+      nextFloatingDock = false;
+    }
+
+    let nextActive: string | null = null;
+    const lock = clickLockRef.current;
+    let lockBlocksActive = false;
+    if (lock) {
+      if (lock.phase === "animating") {
+        lockBlocksActive = true;
+      } else if (lock.settledY !== null && Math.abs(scrollY - lock.settledY) <= 24) {
+        lockBlocksActive = true;
+      } else {
+        clearLock();
+      }
+    }
+
+    if (!lockBlocksActive && ids.length > 0) {
+      nextActive = ids[0];
+      if (scrollY <= 24) {
+        nextActive = ids[0];
+      } else if (atBottom) {
+        // Short final sections cannot reach the top activation line on tall screens.
+        nextActive = ids[ids.length - 1];
+      } else {
+        const activationOffset = window.innerWidth >= 1024 ? 140 : 168;
+        for (let i = ids.length - 1; i >= 0; i -= 1) {
+          const el = document.getElementById(ids[i]);
+          if (el && el.getBoundingClientRect().top <= activationOffset) {
+            nextActive = ids[i];
+            break;
+          }
+        }
+      }
+    }
+
+    // Batch DOM writes after all layout reads complete.
     if (desktopProgressRef.current) {
       desktopProgressRef.current.style.transform = scaleTransform;
     }
@@ -106,47 +151,11 @@ export function useLegalScrollSpy({
       mobileProgressRef.current.style.transform = scaleTransform;
     }
 
-    const nextBackToTop = scrollY > 320;
     setShowBackToTop((prev) => (prev === nextBackToTop ? prev : nextBackToTop));
-
-    let nextFloatingDock = scrollY > 300;
-    const outlineEl = outlineRef.current;
-    if (outlineEl && outlineEl.offsetParent !== null) {
-      nextFloatingDock = outlineEl.getBoundingClientRect().bottom <= 120;
-    }
     setShowFloatingDock((prev) => (prev === nextFloatingDock ? prev : nextFloatingDock));
-
-    const lock = clickLockRef.current;
-    if (lock) {
-      if (lock.phase === "animating") {
-        return;
-      }
-      if (lock.settledY !== null && Math.abs(scrollY - lock.settledY) <= 24) {
-        return;
-      }
-      clearLock();
+    if (nextActive !== null) {
+      setActiveId((prev) => (prev === nextActive ? prev : nextActive));
     }
-
-    if (ids.length === 0) return;
-
-    let nextActive = ids[0];
-    if (scrollY <= 24) {
-      nextActive = ids[0];
-    } else if (scrollY + viewportHeight >= docHeight - 40) {
-      // Short final sections cannot reach the top activation line on tall screens.
-      nextActive = ids[ids.length - 1];
-    } else {
-      const activationOffset = window.innerWidth >= 1024 ? 140 : 168;
-      for (let i = ids.length - 1; i >= 0; i -= 1) {
-        const el = document.getElementById(ids[i]);
-        if (el && el.getBoundingClientRect().top <= activationOffset) {
-          nextActive = ids[i];
-          break;
-        }
-      }
-    }
-
-    setActiveId((prev) => (prev === nextActive ? prev : nextActive));
   }, [clearLock, desktopProgressRef, mobileProgressRef, outlineRef]);
 
   const jumpToSection = useCallback(
@@ -227,6 +236,7 @@ export function useLegalScrollSpy({
       }
     };
 
+    let initSyncTimer: number | null = null;
     const initialHash = window.location.hash.slice(1);
     if (initialHash && sectionIdsRef.current.includes(initialHash)) {
       jumpToSection(initialHash, { updateHash: false, behavior: "auto" });
@@ -234,7 +244,13 @@ export function useLegalScrollSpy({
     } else {
       const fallback = sectionIdsRef.current[0] ?? "";
       setActiveId((prev) => (sectionIdsRef.current.includes(prev) ? prev : fallback));
-      scheduleSync();
+      // Defer scrollY check past first paint so mount commit never triggers a forced reflow.
+      initSyncTimer = window.setTimeout(() => {
+        initSyncTimer = null;
+        if (getCurrentScrollY() > 24) {
+          scheduleSync();
+        }
+      }, 50);
     }
 
     window.addEventListener("scroll", scheduleSync, { passive: true });
@@ -247,6 +263,9 @@ export function useLegalScrollSpy({
     }
 
     return () => {
+      if (initSyncTimer !== null) {
+        window.clearTimeout(initSyncTimer);
+      }
       if (rafRef.current !== null) {
         window.cancelAnimationFrame(rafRef.current);
         rafRef.current = null;

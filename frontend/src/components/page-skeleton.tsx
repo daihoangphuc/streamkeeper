@@ -1,8 +1,6 @@
 import { useRouterState } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 
-import { cn } from "@/lib/utils";
-
 /**
  * Thanh tiến độ mảnh trên cùng màn hình mỗi khi chuyển menu hoặc nạp lazy chunk.
  * Kết hợp trạng thái pending của TanStack Router + hiệu ứng lướt ngắn khi đổi pathname.
@@ -24,14 +22,12 @@ export function RouteProgressBar() {
   }, [pathname]);
 
   const active = isPending || navPulse;
+  if (!active) return null;
 
   return (
     <div
       aria-hidden="true"
-      className={cn(
-        "pointer-events-none fixed inset-x-0 top-0 z-50 h-0.5 overflow-hidden bg-primary/15 transition-opacity duration-300",
-        active ? "opacity-100" : "opacity-0",
-      )}
+      className="pointer-events-none fixed inset-x-0 top-0 z-50 h-0.5 overflow-hidden bg-primary/15"
     >
       <div className="sk-route-bar h-full w-full bg-primary shadow-[0_0_8px_var(--color-primary)]" />
     </div>
@@ -78,6 +74,24 @@ export function RoutePageSkeleton({ label }: { label?: string }) {
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Lightweight fallback inside PublicPageShell while a public route chunk loads
+ * (no duplicate header and no infinite shimmer animations).
+ */
+export function PublicContentSkeleton({ label }: { label?: string }) {
+  return (
+    <div
+      className="min-h-[60vh] space-y-6 py-4"
+      role="status"
+      aria-busy="true"
+      aria-label={label ?? "Loading…"}
+    >
+      <div className="h-9 w-64 max-w-full rounded-md bg-surface-2" />
+      <div className="h-44 w-full rounded-lg border border-border bg-surface-2/60" />
     </div>
   );
 }

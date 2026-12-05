@@ -64,7 +64,24 @@ export function SystemConfigPanel() {
           </div>
         ) : null}
         {!data && !error ? (
-          <div className="py-8 text-center text-sm text-muted-foreground">Đang tải…</div>
+          <div aria-busy="true" aria-label="Đang tải cấu hình server">
+            <div className="mb-4 flex flex-wrap gap-2">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} className="sk-shimmer h-8 w-28 rounded-md bg-surface-2" />
+              ))}
+            </div>
+            <div className="grid grid-cols-1 gap-x-8 md:grid-cols-2">
+              {Array.from({ length: 10 }).map((_, i) => (
+                <div
+                  key={i}
+                  className="flex items-center justify-between gap-4 border-b border-border/60 py-2"
+                >
+                  <div className="sk-shimmer h-4 w-32 rounded bg-surface-2" />
+                  <div className="sk-shimmer h-4 w-20 rounded bg-surface-2" />
+                </div>
+              ))}
+            </div>
+          </div>
         ) : null}
         {data ? (
           <>

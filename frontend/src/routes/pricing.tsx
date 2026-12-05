@@ -14,8 +14,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { toast } from "sonner";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { PublicPageShell } from "@/components/public-page-shell";
 import { Badge } from "@/components/ui/badge";
@@ -48,6 +47,10 @@ type PricingSearch = {
 const VALID_CYCLES: readonly BillingCycle[] = ["monthly", "quarterly", "yearly"];
 const DATE_FMT_VI = new Intl.DateTimeFormat("vi-VN");
 const DATE_FMT_EN = new Intl.DateTimeFormat("en-US");
+
+function notifyToast(kind: "success" | "error" | "info", message: string) {
+  void import("sonner").then(({ toast }) => toast[kind](message));
+}
 
 function fmtOrderDate(iso: string, vi: boolean): string {
   const d = new Date(iso);
@@ -195,7 +198,8 @@ function PricingPage() {
     if (!order || order.status !== "paid") return;
     if (paidToastCodeRef.current === order.order_code) return;
     paidToastCodeRef.current = order.order_code;
-    toast.success(
+    notifyToast(
+      "success",
       vi
         ? `Thanh toán thành công! Gói ${formatPlanName(order.plan_tier)} của bạn đã được kích hoạt.`
         : `Payment confirmed! Your ${formatPlanName(order.plan_tier)} plan is now active.`,
@@ -211,14 +215,15 @@ function PricingPage() {
         window.location.assign(res.portal_url);
         return;
       }
-      toast.error(
+      notifyToast(
+        "error",
         vi
           ? "Không nhận được liên kết Polar Customer Portal. Vui lòng thử lại sau."
           : "Could not open Polar Customer Portal. Please try again shortly.",
       );
     },
     onError: (err) => {
-      toast.error(describeApiError(err).message);
+      notifyToast("error", describeApiError(err).message);
     },
   });
 
@@ -226,12 +231,13 @@ function PricingPage() {
     mutationFn: (orderCode: string) => cancelBillingOrder(orderCode),
     onSuccess: (order) => {
       void queryClient.invalidateQueries({ queryKey: ["billing", "orders", "me"] });
-      toast.success(
+      notifyToast(
+        "success",
         vi ? `Đã huỷ đơn ${order.order_code}.` : `Cancelled pending order ${order.order_code}.`,
       );
     },
     onError: (err) => {
-      toast.error(describeApiError(err).message);
+      notifyToast("error", describeApiError(err).message);
     },
   });
 
@@ -248,7 +254,8 @@ function PricingPage() {
         window.location.assign(order.checkout_url);
         return;
       }
-      toast.error(
+      notifyToast(
+        "error",
         vi
           ? "Không nhận được liên kết thanh toán Polar. Vui lòng thử lại sau."
           : "Checkout link was not returned by Polar. Please try again shortly.",
@@ -259,7 +266,7 @@ function PricingPage() {
         openPortalMutation.mutate();
         return;
       }
-      toast.error(describeApiError(err).message);
+      notifyToast("error", describeApiError(err).message);
     },
   });
 
@@ -301,7 +308,8 @@ function PricingPage() {
       return;
     }
     if (isSuspendedAccount) {
-      toast.error(
+      notifyToast(
+        "error",
         vi
           ? "Tài khoản của bạn đang bị tạm ngưng nên không thể mua hoặc nâng cấp gói."
           : "Your account is currently suspended and cannot purchase or upgrade plans.",
@@ -416,99 +424,108 @@ function PricingPage() {
     },
   ];
 
-  const comparisonRows: ReadonlyArray<{
-    label: string;
-    free: string | boolean;
-    pro: string | boolean;
-    studio: string | boolean;
-  }> = [
-    {
-      label: vi ? "Thời hạn sử dụng" : "Plan duration",
-      free: vi ? "7 ngày dùng thử" : "7-day trial",
-      pro: vi ? "Theo chu kỳ đăng ký" : "Active subscription",
-      studio: vi ? "Theo chu kỳ đăng ký" : "Active subscription",
-    },
-    {
-      label: vi ? "Số kênh theo dõi tự động" : "Monitored channels",
-      free: vi ? "2 kênh" : "2 channels",
-      pro: vi ? "10 kênh" : "10 channels",
-      studio: vi ? "35 kênh" : "35 channels",
-    },
-    {
-      label: vi ? "Chất lượng ghi hình" : "Capture quality",
-      free: vi ? "Bản gốc (HD/FHD)" : "Original (HD/FHD)",
-      pro: vi ? "Bản gốc 1080p60" : "Original 1080p60",
-      studio: vi ? "Bản gốc 1080p60" : "Original 1080p60",
-    },
-    {
-      label: vi ? "Xem lại trực tuyến trên trình duyệt" : "Online browser playback",
-      free: true,
-      pro: true,
-      studio: true,
-    },
-    {
-      label: vi ? "Xuất và tải file MP4" : "MP4 export and download",
-      free: false,
-      pro: true,
-      studio: true,
-    },
-    {
-      label: vi ? "Lưu trữ đám mây tự động" : "Automatic cloud archiving",
-      free: true,
-      pro: true,
-      studio: true,
-    },
-    {
-      label: vi ? "Ưu tiên hàng đợi ghi & xuất MP4" : "Priority recording & MP4 queue",
-      free: false,
-      pro: true,
-      studio: true,
-    },
-    {
-      label: vi ? "Hỗ trợ ưu tiên" : "Priority support",
-      free: false,
-      pro: false,
-      studio: true,
-    },
-  ];
+  const comparisonRows = useMemo<
+    ReadonlyArray<{
+      label: string;
+      free: string | boolean;
+      pro: string | boolean;
+      studio: string | boolean;
+    }>
+  >(
+    () => [
+      {
+        label: vi ? "Thời hạn sử dụng" : "Plan duration",
+        free: vi ? "7 ngày dùng thử" : "7-day trial",
+        pro: vi ? "Theo chu kỳ đăng ký" : "Active subscription",
+        studio: vi ? "Theo chu kỳ đăng ký" : "Active subscription",
+      },
+      {
+        label: vi ? "Số kênh theo dõi tự động" : "Monitored channels",
+        free: vi ? "2 kênh" : "2 channels",
+        pro: vi ? "10 kênh" : "10 channels",
+        studio: vi ? "35 kênh" : "35 channels",
+      },
+      {
+        label: vi ? "Chất lượng ghi hình" : "Capture quality",
+        free: vi ? "Bản gốc (HD/FHD)" : "Original (HD/FHD)",
+        pro: vi ? "Bản gốc 1080p60" : "Original 1080p60",
+        studio: vi ? "Bản gốc 1080p60" : "Original 1080p60",
+      },
+      {
+        label: vi ? "Xem lại trực tuyến trên trình duyệt" : "Online browser playback",
+        free: true,
+        pro: true,
+        studio: true,
+      },
+      {
+        label: vi ? "Xuất và tải file MP4" : "MP4 export and download",
+        free: false,
+        pro: true,
+        studio: true,
+      },
+      {
+        label: vi ? "Lưu trữ đám mây tự động" : "Automatic cloud archiving",
+        free: true,
+        pro: true,
+        studio: true,
+      },
+      {
+        label: vi ? "Ưu tiên hàng đợi ghi & xuất MP4" : "Priority recording & MP4 queue",
+        free: false,
+        pro: true,
+        studio: true,
+      },
+      {
+        label: vi ? "Hỗ trợ ưu tiên" : "Priority support",
+        free: false,
+        pro: false,
+        studio: true,
+      },
+    ],
+    [vi],
+  );
 
-  const faqs: ReadonlyArray<{ q: string; a: string }> = vi
-    ? [
-        {
-          q: "Hỗ trợ những phương thức thanh toán nào?",
-          a: "Mọi giao dịch nâng cấp được xử lý an toàn qua Polar.sh (Merchant of Record toàn cầu) bằng USD — hỗ trợ thẻ Visa, Mastercard, Apple Pay, Google Pay cùng hóa đơn thuế tự động cho cả khách Việt Nam và quốc tế.",
-        },
-        {
-          q: "Gói sẽ được kích hoạt trong bao lâu sau khi thanh toán?",
-          a: "Ngay lập tức. Hệ thống tiếp nhận webhook xác thực chữ ký từ Polar qua hàng đợi Cloudflare Queues nên kể cả lúc máy chủ đang nâng cấp, gói của bạn vẫn tự động kích hoạt mà không bị thất lạc đơn hàng.",
-        },
-        {
-          q: "Tại sao gói Studio giới hạn 35 kênh thay vì không giới hạn?",
-          a: "Giới hạn 35 kênh giúp đảm bảo tốc độ bắt live, băng thông ghi 1080p60 và chất lượng ổn định 24/7 cho mọi người dùng mà không bị quá tải máy chủ. Nếu Agency/Team cần theo dõi trên 35 kênh, bạn có thể liên hệ để mở hạn mức riêng.",
-        },
-        {
-          q: "Khi hết 7 ngày dùng thử hoặc gói Pro / Studio hết hạn thì sao?",
-          a: "Hệ thống tự động tạm dừng theo dõi và ghi hình mới để tiết kiệm tài nguyên, nhưng toàn bộ bản ghi đã lưu vẫn giữ nguyên để bạn xem lại trực tuyến trong thời hạn lưu trữ. Chỉ cần nâng cấp hoặc gia hạn để bật lại ghi hình ngay lập tức.",
-        },
-      ]
-    : [
-        {
-          q: "Which payment methods are supported?",
-          a: "All upgrades are securely processed in USD through Polar.sh (our global Merchant of Record), supporting Visa, Mastercard, Apple Pay, Google Pay, and automatic global tax invoices worldwide.",
-        },
-        {
-          q: "How fast is my plan activated after checkout?",
-          a: "Instantly. Signed Polar webhooks are buffered reliably via Cloudflare Queues and verified atomically, ensuring zero dropped upgrades even during backend deploys.",
-        },
-        {
-          q: "Why does Studio cap at 35 channels instead of Unlimited?",
-          a: "A clear 35-channel cap guarantees consistent 24/7 live detection, 1080p60 capture throughput, and fast MP4 exports for every workspace. Agencies requiring higher volume can request a custom quota override.",
-        },
-        {
-          q: "What happens when my 7-day trial or paid plan expires?",
-          a: "Automated channel monitoring and new recordings pause automatically, while your existing recordings remain viewable online within the retention window. Upgrade or renew anytime to resume recording.",
-        },
-      ];
+  const faqs = useMemo<ReadonlyArray<{ q: string; a: string }>>(
+    () =>
+      vi
+        ? [
+            {
+              q: "Hỗ trợ những phương thức thanh toán nào?",
+              a: "Mọi giao dịch nâng cấp được xử lý an toàn qua Polar.sh (Merchant of Record toàn cầu) bằng USD — hỗ trợ thẻ Visa, Mastercard, Apple Pay, Google Pay cùng hóa đơn thuế tự động cho cả khách Việt Nam và quốc tế.",
+            },
+            {
+              q: "Gói sẽ được kích hoạt trong bao lâu sau khi thanh toán?",
+              a: "Ngay lập tức. Hệ thống tiếp nhận webhook xác thực chữ ký từ Polar qua hàng đợi Cloudflare Queues nên kể cả lúc máy chủ đang nâng cấp, gói của bạn vẫn tự động kích hoạt mà không bị thất lạc đơn hàng.",
+            },
+            {
+              q: "Tại sao gói Studio giới hạn 35 kênh thay vì không giới hạn?",
+              a: "Giới hạn 35 kênh giúp đảm bảo tốc độ bắt live, băng thông ghi 1080p60 và chất lượng ổn định 24/7 cho mọi người dùng mà không bị quá tải máy chủ. Nếu Agency/Team cần theo dõi trên 35 kênh, bạn có thể liên hệ để mở hạn mức riêng.",
+            },
+            {
+              q: "Khi hết 7 ngày dùng thử hoặc gói Pro / Studio hết hạn thì sao?",
+              a: "Hệ thống tự động tạm dừng theo dõi và ghi hình mới để tiết kiệm tài nguyên, nhưng toàn bộ bản ghi đã lưu vẫn giữ nguyên để bạn xem lại trực tuyến trong thời hạn lưu trữ. Chỉ cần nâng cấp hoặc gia hạn để bật lại ghi hình ngay lập tức.",
+            },
+          ]
+        : [
+            {
+              q: "Which payment methods are supported?",
+              a: "All upgrades are securely processed in USD through Polar.sh (our global Merchant of Record), supporting Visa, Mastercard, Apple Pay, Google Pay, and automatic global tax invoices worldwide.",
+            },
+            {
+              q: "How fast is my plan activated after checkout?",
+              a: "Instantly. Signed Polar webhooks are buffered reliably via Cloudflare Queues and verified atomically, ensuring zero dropped upgrades even during backend deploys.",
+            },
+            {
+              q: "Why does Studio cap at 35 channels instead of Unlimited?",
+              a: "A clear 35-channel cap guarantees consistent 24/7 live detection, 1080p60 capture throughput, and fast MP4 exports for every workspace. Agencies requiring higher volume can request a custom quota override.",
+            },
+            {
+              q: "What happens when my 7-day trial or paid plan expires?",
+              a: "Automated channel monitoring and new recordings pause automatically, while your existing recordings remain viewable online within the retention window. Upgrade or renew anytime to resume recording.",
+            },
+          ],
+    [vi],
+  );
 
   const cycleSuffix =
     cycle === "monthly"
@@ -1001,7 +1018,7 @@ function PricingPage() {
 
         {/* Recent Billing Orders */}
         {isAuthenticated && myOrdersQuery.data && myOrdersQuery.data.length > 0 ? (
-          <section className="space-y-4">
+          <section className="cv-section space-y-4">
             <div className="space-y-1">
               <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
                 {vi ? "Đơn hàng gần đây" : "Recent orders"}
@@ -1119,7 +1136,7 @@ function PricingPage() {
         ) : null}
 
         {/* Feature Comparison Table */}
-        <section className="space-y-4">
+        <section className="cv-section-lg space-y-4">
           <div className="space-y-1">
             <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
               {vi ? "So sánh chi tiết các gói" : "Detailed plan comparison"}
@@ -1198,7 +1215,7 @@ function PricingPage() {
         </section>
 
         {/* FAQ */}
-        <section className="space-y-4">
+        <section className="cv-section-lg space-y-4">
           <div className="space-y-1">
             <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
               {vi ? "Câu hỏi thường gặp" : "Frequently asked questions"}

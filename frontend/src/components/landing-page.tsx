@@ -348,7 +348,7 @@ export function LandingPage() {
         </section>
 
         {/* 3-Step Workflow */}
-        <section className="space-y-5">
+        <section className="cv-section space-y-5">
           <div className="space-y-1">
             <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
               {vi ? "Cách hoạt động" : "How it works"}
@@ -363,7 +363,9 @@ export function LandingPage() {
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             {steps.map((step) => (
               <div key={step.num} className="panel space-y-2.5 p-5">
-                <div className="font-mono text-xs font-semibold text-primary">{step.num}</div>
+                <div className="font-display text-xs font-bold tabular-nums text-primary">
+                  {step.num}
+                </div>
                 <h3 className="text-base font-bold tracking-tight text-foreground">{step.title}</h3>
                 <p className="text-sm leading-relaxed text-muted-foreground">{step.desc}</p>
               </div>
@@ -372,7 +374,7 @@ export function LandingPage() {
         </section>
 
         {/* Core Capabilities */}
-        <section className="space-y-5">
+        <section className="cv-section space-y-5">
           <div className="space-y-1">
             <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
               {vi
@@ -405,7 +407,7 @@ export function LandingPage() {
         </section>
 
         {/* Pricing Preview + Bottom CTA */}
-        <section className="space-y-5">
+        <section className="cv-section space-y-5">
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
             <div className="space-y-1">
               <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
@@ -434,7 +436,9 @@ export function LandingPage() {
                 <div className="space-y-3">
                   <div className="flex items-baseline justify-between gap-2">
                     <h3 className="text-base font-bold">{plan.name}</h3>
-                    <span className="font-mono text-xs text-muted-foreground">{plan.summary}</span>
+                    <span className="text-xs tabular-nums text-muted-foreground">
+                      {plan.summary}
+                    </span>
                   </div>
                   <div className="flex items-baseline gap-1.5">
                     <span className="font-display text-2xl font-bold tabular-nums">

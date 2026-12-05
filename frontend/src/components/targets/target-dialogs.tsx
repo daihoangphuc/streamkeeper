@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { Compass, ListPlus, Loader2, Plus } from "lucide-react";
-import { toast } from "sonner";
+import { lazyToast as toast } from "@/lib/lazy-toast";
 
 import { InlineApiError } from "@/components/load-error";
 import { API_LIMITS, type PlatformOut, type QualityPref } from "@/lib/api-types";

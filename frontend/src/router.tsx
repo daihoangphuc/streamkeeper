@@ -3,7 +3,7 @@ import { createRouter } from "@tanstack/react-router";
 
 import { RoutePageSkeleton } from "./components/page-skeleton";
 import { routeTree } from "./routeTree.gen";
-import { setGlobalQueryClient } from "./lib/queries";
+import { setGlobalQueryClient } from "./lib/query-client";
 
 export const getRouter = () => {
   const queryClient = new QueryClient({

@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
-import { toast } from "sonner";
+import { lazyToast as toast } from "@/lib/lazy-toast";
 
 import { describeApiError } from "@/lib/api-client";
 import type { WorkerNodeWithInfo } from "@/lib/api-types";

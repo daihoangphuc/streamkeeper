@@ -144,7 +144,6 @@ export function AppSidebar() {
               alt="StreamKeeper"
               width={36}
               height={36}
-              fetchPriority="high"
               decoding="async"
               className="h-9 w-9"
             />
@@ -154,9 +153,8 @@ export function AppSidebar() {
               alt="StreamKeeper"
               width={160}
               height={40}
-              fetchPriority="high"
               decoding="async"
-              className="h-10 w-auto max-w-[200px]"
+              className="h-10 w-40"
             />
           )}
         </Link>
@@ -304,7 +302,7 @@ export function Topbar({
   return (
     // Mobile: 2 hàng — (Menu + Title + Lang/Theme) rồi (Actions).
     // Desktop (lg): vẫn 1 hàng như sidebar. `shrink-0` là BẮT BUỘC để không bị ép.
-    <header className="sticky top-0 z-10 flex min-h-16 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border bg-background/85 px-4 py-2.5 backdrop-blur sm:gap-x-4 sm:px-8 lg:h-20 lg:flex-nowrap lg:py-0">
+    <header className="sticky top-0 z-10 flex min-h-16 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border bg-background/95 px-4 py-2.5 sm:gap-x-4 sm:px-8 md:bg-background/85 md:backdrop-blur lg:h-20 lg:flex-nowrap lg:py-0">
       <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
         <MobileNavTrigger />
         <div className="min-w-0 flex-1">

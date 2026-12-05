@@ -453,7 +453,7 @@ impl ProxyHttp for StreamKeeperGateway {
                         session,
                         &disk_path,
                         StaticServeOpts {
-                            cache_control: "public, max-age=604800",
+                            cache_control: "public, max-age=31536000, immutable",
                             allow_precompressed: false,
                             media_source_header: None,
                             allowed_root: self.canonical_static_root.as_deref(),
@@ -467,6 +467,25 @@ impl ProxyHttp for StreamKeeperGateway {
                 send_json_error(session, StatusCode::NOT_FOUND, "Font not found", &[]).await?;
             }
             return Ok(true);
+        }
+
+        if path_owned == "/logo.svg" || path_owned == "/logo-icon.svg" {
+            if let Some(disk_path) = resolve_under_root(&self.config.static_root, &path_owned) {
+                if serve_file(
+                    session,
+                    &disk_path,
+                    StaticServeOpts {
+                        cache_control: "public, max-age=2592000",
+                        allow_precompressed: true,
+                        media_source_header: None,
+                        allowed_root: self.canonical_static_root.as_deref(),
+                    },
+                )
+                .await?
+                {
+                    return Ok(true);
+                }
+            }
         }
 
         if path_owned == "/favicon.svg" || path_owned == "/favicon.ico" {

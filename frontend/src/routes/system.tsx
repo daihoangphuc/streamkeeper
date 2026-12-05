@@ -39,7 +39,9 @@ function SystemPage() {
       <div className="page-container mx-auto w-full max-w-6xl space-y-5">
         <SystemStatusPanel />
         <SystemConfigPanel />
-        <LogPanel />
+        <div className="cv-section">
+          <LogPanel />
+        </div>
       </div>
     </>
   );
@@ -229,9 +231,13 @@ function LogPanel() {
   }, [paused, level, query]);
 
   useEffect(() => {
-    if (autoScroll && scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    }
+    if (!autoScroll || events.length === 0) return;
+    const rafId = window.requestAnimationFrame(() => {
+      if (scrollRef.current) {
+        scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
   }, [events, autoScroll]);
 
   const clear = useCallback(() => setEvents([]), []);

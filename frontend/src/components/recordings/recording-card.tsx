@@ -38,12 +38,14 @@ export const RecordingCard = memo(function RecordingCard({
   onToggle,
   progress,
   eager = false,
+  highPriority = false,
   isAdmin = false,
 }: {
   row: JoinedRecording;
   selected: boolean;
   onToggle: (id: string) => void;
   eager?: boolean;
+  highPriority?: boolean;
   progress: DeleteProgressSnapshot | null;
   isAdmin?: boolean;
 }) {
@@ -61,9 +63,9 @@ export const RecordingCard = memo(function RecordingCard({
   });
   return (
     <div
-      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 320px" }}
       className={cn(
         "panel group overflow-hidden transition-colors hover:border-primary/40",
+        !eager && "cv-card",
         selected && "border-primary/60",
         deleting && "opacity-75",
       )}
@@ -83,6 +85,7 @@ export const RecordingCard = memo(function RecordingCard({
               thumbnailKey={r.thumbnail_key}
               thumbnailUrl={r.thumbnail_url}
               eager={eager}
+              highPriority={highPriority}
             />
           </div>
           {!deleting ? (

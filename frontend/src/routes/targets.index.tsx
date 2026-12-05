@@ -11,7 +11,7 @@ import {
   Search,
   Trash2,
 } from "lucide-react";
-import { toast } from "sonner";
+import { lazyToast as toast } from "@/lib/lazy-toast";
 import { Topbar } from "@/components/app-shell";
 import { LiveBadge, PlatformDot, StatusPill } from "@/components/badges";
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -338,7 +338,7 @@ function TargetsPage() {
             </div>
           ) : null}
           <div
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs sm:ml-auto ${
+            className={`inline-flex w-full shrink-0 items-center justify-between gap-1.5 whitespace-nowrap rounded-md border px-2.5 py-1.5 text-xs sm:ml-auto sm:w-auto sm:justify-start ${
               isAdmin ? "font-mono " : ""
             }${
               atQuotaLimit
@@ -363,7 +363,7 @@ function TargetsPage() {
           </div>
         </div>
 
-        <section className="panel overflow-hidden">
+        <section className="panel min-h-[168px] overflow-hidden">
           {/* Hàng tiêu đề cột chỉ hiện ở desktop; dưới lg nhãn nằm trong từng card. */}
           {isAdmin ? (
             <div
@@ -691,7 +691,7 @@ function TargetRowsSkeleton({ isAdmin, gridClass }: { isAdmin: boolean; gridClas
   return (
     <div className="divide-y divide-border">
       {Array.from({ length: 6 }).map((_, i) => (
-        <div key={i} className={`${gridClass} px-5 py-3`}>
+        <div key={i} className={`${gridClass} ${i >= 3 ? "hidden lg:grid" : ""} px-5 py-3`}>
           <div className="flex items-center gap-3">
             <div className="sk-shimmer h-9 w-9 shrink-0 rounded-full bg-surface-2" />
             <div className="sk-shimmer h-4 w-40 rounded bg-surface-2" />

@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { Grid2X2, List, RefreshCw, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { toast } from "sonner";
+import { lazyToast as toast } from "@/lib/lazy-toast";
 
 import { Topbar } from "@/components/app-shell";
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -505,7 +505,10 @@ function RecordingsPage() {
           ) : (
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
               {Array.from({ length: 6 }).map((_, i) => (
-                <div key={i} className="panel overflow-hidden">
+                <div
+                  key={i}
+                  className={`panel overflow-hidden ${i >= 2 ? "hidden sm:block" : ""} ${i >= 4 ? "sm:hidden xl:block" : ""}`}
+                >
                   <div className="sk-shimmer aspect-video w-full" />
                   <div className="space-y-2 p-4">
                     <div className="sk-shimmer h-4 w-4/5 rounded" />
@@ -522,7 +525,7 @@ function RecordingsPage() {
             <LoadError error={state.error} onRetry={state.refetch} />
           </div>
         ) : rows.length === 0 ? (
-          <div className="panel sk-fade-in space-y-3 p-14 text-center text-sm text-muted-foreground">
+          <div className="panel sk-fade-in flex min-h-[260px] flex-col items-center justify-center space-y-3 p-14 text-center text-sm text-muted-foreground">
             <p>{filtersActive ? tr("recordings.emptyFiltered") : tr("recordings.emptyPage")}</p>
             {filtersActive ? (
               <Button type="button" size="sm" variant="outline" onClick={clearFilters}>
@@ -537,6 +540,7 @@ function RecordingsPage() {
                 key={row.recording.id}
                 row={row}
                 eager={i < 6}
+                highPriority={i < 2}
                 isAdmin={isAdmin}
                 selected={selected.has(row.recording.id)}
                 onToggle={toggle}

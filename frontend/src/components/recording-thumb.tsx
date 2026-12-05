@@ -14,6 +14,7 @@ export function RecordingThumb({
   className,
   label = "no thumbnail",
   eager = false,
+  highPriority = false,
 }: {
   recordingId: string;
   thumbnailKey: string | null | undefined;
@@ -21,6 +22,7 @@ export function RecordingThumb({
   className?: string;
   label?: string;
   eager?: boolean;
+  highPriority?: boolean;
 }) {
   const initialSrc = thumbnailUrl ? apiUrl(thumbnailUrl) : null;
   const imgRef = useRef<HTMLImageElement | null>(null);
@@ -82,7 +84,7 @@ export function RecordingThumb({
           width={640}
           height={360}
           loading={eager ? "eager" : "lazy"}
-          fetchPriority={eager ? "high" : "low"}
+          fetchPriority={highPriority ? "high" : undefined}
           decoding="async"
           draggable={false}
           referrerPolicy="no-referrer"

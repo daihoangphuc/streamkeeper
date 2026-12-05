@@ -61,6 +61,14 @@ export function useBffSession(): BffSessionState {
   return useSyncExternalStore(subscribeBffChange, getBffSnapshot, getBffSnapshot);
 }
 
+export function useBffSelector<T>(selector: (snapshot: BffSessionState) => T): T {
+  return useSyncExternalStore(
+    subscribeBffChange,
+    () => selector(state),
+    () => selector(state),
+  );
+}
+
 export function isBffChecked(): boolean {
   return state.checked;
 }

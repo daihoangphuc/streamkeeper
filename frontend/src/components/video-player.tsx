@@ -128,6 +128,8 @@ export function RecordingPlayer({
       >
         <video
           ref={player.videoRef}
+          width={1280}
+          height={720}
           controls={false}
           playsInline
           preload="auto"

@@ -338,7 +338,7 @@ async fn test_pingora_gateway_end_to_end_behaviors() {
     assert!(!r_font.headers.contains_key("content-encoding"));
     assert_eq!(
         r_font.headers.get("cache-control").map(String::as_str),
-        Some("public, max-age=604800")
+        Some("public, max-age=31536000, immutable")
     );
     assert_eq!(r_font.body, b"WOFF2BYTES");
 

@@ -306,11 +306,32 @@ export function UsersList({
   return (
     <div className="panel overflow-hidden">
       {isLoading ? (
-        <div className="space-y-3 p-6">
-          {Array.from({ length: 5 }).map((_, i) => (
-            <div key={i} className="sk-shimmer h-12 rounded bg-muted/40" />
-          ))}
-        </div>
+        <>
+          <div className="divide-y divide-border md:hidden" aria-busy="true">
+            {Array.from({ length: 2 }).map((_, i) => (
+              <div key={i} className="space-y-3 p-4">
+                <div className="flex items-center gap-3">
+                  <div className="sk-shimmer h-9 w-9 shrink-0 rounded-full bg-muted/40" />
+                  <div className="flex-1 space-y-1.5">
+                    <div className="sk-shimmer h-4 w-32 rounded bg-muted/40" />
+                    <div className="sk-shimmer h-3 w-44 rounded bg-muted/40" />
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <div className="sk-shimmer h-5 w-16 rounded bg-muted/40" />
+                  <div className="sk-shimmer h-5 w-20 rounded bg-muted/40" />
+                  <div className="sk-shimmer h-5 w-16 rounded bg-muted/40" />
+                </div>
+                <div className="sk-shimmer h-14 w-full rounded-md bg-muted/40" />
+              </div>
+            ))}
+          </div>
+          <div className="hidden space-y-3 p-6 md:block" aria-busy="true">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="sk-shimmer h-12 rounded bg-muted/40" />
+            ))}
+          </div>
+        </>
       ) : error ? (
         <LoadError error={error} onRetry={onRetry} />
       ) : users.length === 0 ? (

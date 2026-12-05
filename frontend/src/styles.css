@@ -710,6 +710,38 @@ main > * {
   padding-top: 0;
 }
 
+/* Deferred rendering for strictly below-the-fold sections (Modern Web Guidance). */
+@layer components {
+  .cv-section {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 28rem;
+  }
+
+  .cv-section-lg {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 42rem;
+  }
+
+  .cv-footer {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 5.5rem;
+  }
+
+  .cv-card {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 20rem;
+  }
+
+  @supports not (content-visibility: auto) {
+    .cv-section,
+    .cv-section-lg,
+    .cv-footer,
+    .cv-card {
+      contain: layout style paint;
+    }
+  }
+}
+
 @utility safe-bottom {
   padding-bottom: max(1rem, env(safe-area-inset-bottom));
 }

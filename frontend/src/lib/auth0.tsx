@@ -22,12 +22,11 @@ export {
 
 const Auth0ProviderInner = lazy(() => import("./auth0-heavy"));
 
-export function Auth0ProviderWrapper({ children }: { children: React.ReactNode }) {
-  const config = useMemo<Auth0Config | null>(() => getAuth0Config(), []);
+function Auth0BffGate({ config, children }: { config: Auth0Config; children: React.ReactNode }) {
   const bff = useBffSession();
 
   // Wait for /bff/session probe so Edge BFF deployments never fetch the 208 KB @auth0/auth0-react chunk.
-  if (!config || !bff.checked || bff.enabled) {
+  if (!bff.checked || bff.enabled) {
     return <AppAuthContext.Provider value={defaultAuthContext}>{children}</AppAuthContext.Provider>;
   }
 
@@ -36,4 +35,14 @@ export function Auth0ProviderWrapper({ children }: { children: React.ReactNode }
       <Auth0ProviderInner config={config}>{children}</Auth0ProviderInner>
     </Suspense>
   );
+}
+
+export function Auth0ProviderWrapper({ children }: { children: React.ReactNode }) {
+  const config = useMemo<Auth0Config | null>(() => getAuth0Config(), []);
+
+  if (!config) {
+    return <AppAuthContext.Provider value={defaultAuthContext}>{children}</AppAuthContext.Provider>;
+  }
+
+  return <Auth0BffGate config={config}>{children}</Auth0BffGate>;
 }

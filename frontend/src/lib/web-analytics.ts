@@ -19,10 +19,29 @@ export function initCloudflareWebAnalytics(rawToken?: string | null): boolean {
     return true;
   }
 
-  const script = document.createElement("script");
-  script.defer = true;
-  script.src = CF_BEACON_SRC;
-  script.setAttribute("data-cf-beacon", JSON.stringify({ token }));
-  document.head.appendChild(script);
+  const inject = () => {
+    if (document.querySelector(`script[src="${CF_BEACON_SRC}"]`)) return;
+    const script = document.createElement("script");
+    script.defer = true;
+    script.src = CF_BEACON_SRC;
+    script.setAttribute("fetchpriority", "low");
+    script.setAttribute("data-cf-beacon", JSON.stringify({ token }));
+    document.head.appendChild(script);
+  };
+
+  const win =
+    typeof window !== "undefined"
+      ? (window as Window & {
+          requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+        })
+      : null;
+
+  if (win && typeof win.requestIdleCallback === "function") {
+    win.requestIdleCallback(inject, { timeout: 3000 });
+  } else if (typeof window !== "undefined") {
+    window.setTimeout(inject, 1500);
+  } else {
+    inject();
+  }
   return true;
 }

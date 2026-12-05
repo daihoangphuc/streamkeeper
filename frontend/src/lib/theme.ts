@@ -39,17 +39,23 @@ function read(): Theme {
 
 let current: Theme | null = null;
 
-function apply(theme: Theme) {
+let persistTimer: number | null = null;
+
+function syncMeta(theme: Theme) {
   if (!isBrowser()) return;
-  const root = document.documentElement;
-  root.classList.toggle("dark", theme === "dark");
-  document.body?.classList.toggle("dark", theme === "dark");
-  root.style.colorScheme = theme;
   const colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
   if (colorSchemeMeta) colorSchemeMeta.setAttribute("content", theme);
   const themeColorMeta = document.querySelector('meta[name="theme-color"]');
   if (themeColorMeta) {
     themeColorMeta.setAttribute("content", theme === "dark" ? "#06080d" : "#f7f8fa");
+  }
+}
+
+function apply(theme: Theme, deferMeta = false) {
+  if (!isBrowser()) return;
+  document.documentElement.classList.toggle("dark", theme === "dark");
+  if (!deferMeta) {
+    syncMeta(theme);
   }
 }
 
@@ -67,15 +73,22 @@ export function getTheme(): Theme {
 
 export function setTheme(theme: Theme) {
   current = theme;
-  if (isBrowser()) {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, theme);
-    } catch {
-      /* ignore */
-    }
-  }
-  apply(theme);
+  apply(theme, true);
   listeners.forEach((l) => l());
+  if (isBrowser()) {
+    if (persistTimer !== null) {
+      window.clearTimeout(persistTimer);
+    }
+    persistTimer = window.setTimeout(() => {
+      persistTimer = null;
+      syncMeta(theme);
+      try {
+        window.localStorage.setItem(STORAGE_KEY, theme);
+      } catch {
+        /* ignore */
+      }
+    }, 0);
+  }
 }
 
 export function toggleTheme(): Theme {
@@ -91,14 +104,19 @@ function prefersReducedMotion(): boolean {
 
 let fallbackTimer: number | null = null;
 
+function supportsRichThemeTransition(): boolean {
+  if (!isBrowser() || typeof window.matchMedia !== "function") return false;
+  return window.innerWidth >= 768 && window.matchMedia("(pointer: fine)").matches;
+}
+
 /**
  * Đổi Dark <-> Light mượt mà: dùng View Transitions API lan toả hình tròn từ
- * vị trí nút bấm (Chrome/Edge/Safari 18+) và fallback class chuyển màu tạm
- * thời 240ms cho Firefox — tuyệt đối không áp transition toàn cục vĩnh viễn.
+ * vị trí nút bấm trên desktop (Chrome/Edge/Safari 18+) và chuyển tức thì trên
+ * thiết bị di động / cảm ứng để giữ INP luôn dưới ngưỡng Good (< 200ms).
  */
 export function toggleThemeWithTransition(origin?: { x: number; y: number }): Theme {
   const next: Theme = getTheme() === "dark" ? "light" : "dark";
-  if (!isBrowser() || prefersReducedMotion()) {
+  if (!isBrowser() || prefersReducedMotion() || !supportsRichThemeTransition()) {
     setTheme(next);
     return next;
   }

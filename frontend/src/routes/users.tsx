@@ -2,7 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { createFileRoute } from "@tanstack/react-router";
 import { AlertTriangle, GitMerge, RefreshCw, Search, UserPlus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { toast } from "sonner";
+import { lazyToast as toast } from "@/lib/lazy-toast";
 
 import { AdminGuard } from "@/components/admin-guard";
 import { Topbar } from "@/components/app-shell";

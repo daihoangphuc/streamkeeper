@@ -12,7 +12,7 @@ import {
   Users as UsersIcon,
 } from "lucide-react";
 import { useMemo, useState } from "react";
-import { toast } from "sonner";
+import { lazyToast as toast } from "@/lib/lazy-toast";
 
 import { Topbar } from "@/components/app-shell";
 import { AdminGuard } from "@/components/admin-guard";
@@ -346,7 +346,7 @@ function DashboardPage() {
         </section>
 
         {/* Revenue, Subscriptions & User Metrics (Admin) */}
-        {billingSummary ? (
+        {state.initialLoading || billingSummary ? (
           <section
             aria-label={vi ? "Doanh thu và gói đăng ký" : "Revenue and subscriptions"}
             className="grid grid-cols-2 gap-3 lg:grid-cols-4"
@@ -354,45 +354,55 @@ function DashboardPage() {
             <Kpi
               icon={<DollarSign className="h-4 w-4" aria-hidden="true" />}
               label={vi ? "Doanh thu ròng (USD)" : "Net Revenue (USD)"}
-              value={fmtUsdCents(billingSummary.net_revenue_usd_cents)}
+              value={billingSummary ? fmtUsdCents(billingSummary.net_revenue_usd_cents) : "—"}
               accent="success"
               note={
-                vi
-                  ? `30 ngày: ${fmtUsdCents(billingSummary.revenue_30d_usd_cents)} · Hoàn: ${fmtUsdCents(billingSummary.refunded_usd_cents)}`
-                  : `30d: ${fmtUsdCents(billingSummary.revenue_30d_usd_cents)} · Refunded: ${fmtUsdCents(billingSummary.refunded_usd_cents)}`
+                billingSummary
+                  ? vi
+                    ? `30 ngày: ${fmtUsdCents(billingSummary.revenue_30d_usd_cents)} · Hoàn: ${fmtUsdCents(billingSummary.refunded_usd_cents)}`
+                    : `30d: ${fmtUsdCents(billingSummary.revenue_30d_usd_cents)} · Refunded: ${fmtUsdCents(billingSummary.refunded_usd_cents)}`
+                  : "…"
               }
             />
             <Kpi
               icon={<TrendingUp className="h-4 w-4" aria-hidden="true" />}
               label={vi ? "MRR ước tính" : "Estimated MRR"}
-              value={`${fmtUsdCents(billingSummary.mrr_estimate_usd_cents)}/mo`}
+              value={
+                billingSummary ? `${fmtUsdCents(billingSummary.mrr_estimate_usd_cents)}/mo` : "—"
+              }
               accent="signal"
               note={
-                vi
-                  ? `${billingSummary.users.pro_users} Pro · ${billingSummary.users.studio_users} Studio đang hoạt động`
-                  : `${billingSummary.users.pro_users} Pro · ${billingSummary.users.studio_users} active Studio`
+                billingSummary
+                  ? vi
+                    ? `${billingSummary.users.pro_users} Pro · ${billingSummary.users.studio_users} Studio đang hoạt động`
+                    : `${billingSummary.users.pro_users} Pro · ${billingSummary.users.studio_users} active Studio`
+                  : "…"
               }
             />
             <Kpi
               icon={<UsersIcon className="h-4 w-4" aria-hidden="true" />}
               label={vi ? "Người dùng hệ thống" : "Total Users"}
-              value={String(billingSummary.users.total_users)}
+              value={billingSummary ? String(billingSummary.users.total_users) : "—"}
               accent="live"
               note={
-                vi
-                  ? `${billingSummary.users.free_users} Free · ${billingSummary.users.pro_users + billingSummary.users.studio_users} Trả phí · ${billingSummary.users.admin_users} Admin${billingSummary.users.suspended_users > 0 ? ` · ${billingSummary.users.suspended_users} Khoá` : ""}`
-                  : `${billingSummary.users.free_users} Free · ${billingSummary.users.pro_users + billingSummary.users.studio_users} Paid · ${billingSummary.users.admin_users} Admin`
+                billingSummary
+                  ? vi
+                    ? `${billingSummary.users.free_users} Free · ${billingSummary.users.pro_users + billingSummary.users.studio_users} Trả phí · ${billingSummary.users.admin_users} Admin${billingSummary.users.suspended_users > 0 ? ` · ${billingSummary.users.suspended_users} Khoá` : ""}`
+                    : `${billingSummary.users.free_users} Free · ${billingSummary.users.pro_users + billingSummary.users.studio_users} Paid · ${billingSummary.users.admin_users} Admin`
+                  : "…"
               }
             />
             <Kpi
               icon={<CreditCard className="h-4 w-4" aria-hidden="true" />}
               label={vi ? "Đơn thanh toán" : "Payment Orders"}
-              value={String(billingSummary.paid_orders_count)}
+              value={billingSummary ? String(billingSummary.paid_orders_count) : "—"}
               accent="record"
               note={
-                vi
-                  ? `${billingSummary.pending_orders_count} chờ · ${billingSummary.refunded_orders_count} hoàn tiền · ${billingSummary.cancelled_orders_count} huỷ`
-                  : `${billingSummary.pending_orders_count} pending · ${billingSummary.refunded_orders_count} refunded · ${billingSummary.cancelled_orders_count} cancelled`
+                billingSummary
+                  ? vi
+                    ? `${billingSummary.pending_orders_count} chờ · ${billingSummary.refunded_orders_count} hoàn tiền · ${billingSummary.cancelled_orders_count} huỷ`
+                    : `${billingSummary.pending_orders_count} pending · ${billingSummary.refunded_orders_count} refunded · ${billingSummary.cancelled_orders_count} cancelled`
+                  : "…"
               }
             />
           </section>
@@ -573,19 +583,23 @@ function DashboardPage() {
           </section>
         ) : null}
 
-        <OverviewLivePanels
-          initialLoading={state.initialLoading}
-          liveTargets={liveTargets}
-          sessionByTarget={sessionByTarget}
-          activeSessions={activeSessions}
-          targetById={targetById}
-        />
+        <div className="cv-section">
+          <OverviewLivePanels
+            initialLoading={state.initialLoading}
+            liveTargets={liveTargets}
+            sessionByTarget={sessionByTarget}
+            activeSessions={activeSessions}
+            targetById={targetById}
+          />
+        </div>
 
-        <OverviewLatestRecordings
-          initialLoading={state.initialLoading}
-          recordings={recordings}
-          targetByRecording={targetByRecording}
-        />
+        <div className="cv-section">
+          <OverviewLatestRecordings
+            initialLoading={state.initialLoading}
+            recordings={recordings}
+            targetByRecording={targetByRecording}
+          />
+        </div>
       </div>
 
       <AdminRefundDialog
