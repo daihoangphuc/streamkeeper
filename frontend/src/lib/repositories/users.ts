@@ -11,9 +11,9 @@ export interface UserAdminItem {
   is_suspended?: boolean;
   suspended_reason?: string | null;
   auth_subject: string | null;
-  is_linked_auth0: boolean;
+  is_linked_oidc: boolean;
   has_api_key?: boolean;
-  auth_provider?: "google" | "auth0" | "api_key" | "pending" | string;
+  auth_provider?: "google" | "oidc" | "api_key" | "pending" | string;
   storage_channel_id: string | null;
   created_at: string;
   targets_count: number;

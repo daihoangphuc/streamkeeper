@@ -29,22 +29,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
-            }
           }
         ],
         "responses": {
@@ -139,22 +123,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
-            }
           }
         ],
         "responses": {
@@ -204,22 +172,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -280,22 +232,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
-            }
           }
         ],
         "requestBody": {
@@ -339,6 +275,17 @@
         "operationId": "list_targets_api_v1_targets_get",
         "parameters": [
           {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(mine|all)$",
+              "default": "mine",
+              "title": "Scope"
+            }
+          },
+          {
             "name": "authorization",
             "in": "header",
             "required": false,
@@ -352,22 +299,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -433,22 +364,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
-            }
           }
         ],
         "responses": {
@@ -508,22 +423,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
-            }
           }
         ],
         "responses": {
@@ -580,22 +479,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -665,22 +548,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
-            }
           }
         ],
         "responses": {
@@ -739,22 +606,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -819,22 +670,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -915,6 +750,17 @@
             }
           },
           {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(mine|all)$",
+              "default": "mine",
+              "title": "Scope"
+            }
+          },
+          {
             "name": "authorization",
             "in": "header",
             "required": false,
@@ -928,22 +774,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -994,6 +824,17 @@
             }
           },
           {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(mine|all)$",
+              "default": "mine",
+              "title": "Scope"
+            }
+          },
+          {
             "name": "authorization",
             "in": "header",
             "required": false,
@@ -1007,22 +848,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -1150,6 +975,17 @@
             }
           },
           {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(mine|all)$",
+              "default": "mine",
+              "title": "Scope"
+            }
+          },
+          {
             "name": "authorization",
             "in": "header",
             "required": false,
@@ -1163,22 +999,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -1243,22 +1063,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
-            }
           }
         ],
         "responses": {
@@ -1316,22 +1120,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
-            }
           }
         ],
         "responses": {
@@ -1387,6 +1175,23 @@
             }
           },
           {
+            "name": "start_seconds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Seconds"
+            }
+          },
+          {
             "name": "authorization",
             "in": "header",
             "required": false,
@@ -1400,22 +1205,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -1486,22 +1275,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
-            }
           }
         ],
         "responses": {
@@ -1571,22 +1344,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
-            }
           }
         ],
         "responses": {
@@ -1646,22 +1403,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
-            }
           }
         ],
         "responses": {
@@ -1720,22 +1461,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
-            }
           }
         ],
         "responses": {
@@ -1792,22 +1517,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -1870,22 +1579,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -1989,6 +1682,17 @@
         "operationId": "cleanup_empty_recordings_api_v1_recordings_cleanup_empty_post",
         "parameters": [
           {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(mine|all)$",
+              "default": "mine",
+              "title": "Scope"
+            }
+          },
+          {
             "name": "authorization",
             "in": "header",
             "required": false,
@@ -2002,22 +1706,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -2069,22 +1757,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -2142,22 +1814,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -2222,22 +1878,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
-            }
           }
         ],
         "responses": {
@@ -2271,6 +1911,17 @@
         "operationId": "get_event_ticket_api_v1_events_ticket_get",
         "parameters": [
           {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(mine|all)$",
+              "default": "mine",
+              "title": "Scope"
+            }
+          },
+          {
             "name": "authorization",
             "in": "header",
             "required": false,
@@ -2284,22 +1935,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -2334,6 +1969,17 @@
         "operationId": "create_event_ticket_api_v1_events_ticket_post",
         "parameters": [
           {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(mine|all)$",
+              "default": "mine",
+              "title": "Scope"
+            }
+          },
+          {
             "name": "authorization",
             "in": "header",
             "required": false,
@@ -2347,22 +1993,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -2425,6 +2055,17 @@
               "type": "string",
               "title": "Sig"
             }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(mine|all)$",
+              "default": "mine",
+              "title": "Scope"
+            }
           }
         ],
         "responses": {
@@ -2472,22 +2113,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -2602,22 +2227,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -3369,22 +2978,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
-            }
           }
         ],
         "responses": {
@@ -3445,22 +3038,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
-            }
           }
         ],
         "responses": {
@@ -3512,22 +3089,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -3592,22 +3153,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
-            }
           }
         ],
         "responses": {
@@ -3664,22 +3209,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -3750,22 +3279,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
-            }
           }
         ],
         "responses": {
@@ -3804,6 +3317,17 @@
         "operationId": "overview_snapshot_api_v1_overview_snapshot_get",
         "parameters": [
           {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(mine|all)$",
+              "default": "mine",
+              "title": "Scope"
+            }
+          },
+          {
             "name": "authorization",
             "in": "header",
             "required": false,
@@ -3817,22 +3341,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -3911,6 +3419,17 @@
             }
           },
           {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(mine|all)$",
+              "default": "mine",
+              "title": "Scope"
+            }
+          },
+          {
             "name": "authorization",
             "in": "header",
             "required": false,
@@ -3924,22 +3443,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -3991,22 +3494,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
-            }
           }
         ],
         "responses": {
@@ -4056,22 +3543,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -4132,22 +3603,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -4223,22 +3678,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
-            }
           }
         ],
         "responses": {
@@ -4288,22 +3727,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -4356,22 +3779,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
-            }
           }
         ],
         "responses": {
@@ -4421,22 +3828,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
-            }
           }
         ],
         "responses": {
@@ -4483,22 +3874,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -4557,22 +3932,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
-            }
           }
         ],
         "requestBody": {
@@ -4629,22 +3988,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -4704,22 +4047,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -4789,22 +4116,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
-            }
           }
         ],
         "responses": {
@@ -4839,7 +4150,7 @@
           "users"
         ],
         "summary": "List Users",
-        "description": "L\u1ea5y danh s\u00e1ch ng\u01b0\u1eddi d\u00f9ng d\u00e0nh cho Admin/Owner.",
+        "description": "Lấy danh sách người dùng dành cho Admin/Owner.",
         "operationId": "list_users_api_v1_users_get",
         "parameters": [
           {
@@ -4849,11 +4160,11 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "description": "S\u1ed1 trang (1-indexed)",
+              "description": "Số trang (1-indexed)",
               "default": 1,
               "title": "Page"
             },
-            "description": "S\u1ed1 trang (1-indexed)"
+            "description": "Số trang (1-indexed)"
           },
           {
             "name": "page_size",
@@ -4863,11 +4174,11 @@
               "type": "integer",
               "maximum": 100,
               "minimum": 1,
-              "description": "K\u00edch th\u01b0\u1edbc trang",
+              "description": "Kích thước trang",
               "default": 20,
               "title": "Page Size"
             },
-            "description": "K\u00edch th\u01b0\u1edbc trang"
+            "description": "Kích thước trang"
           },
           {
             "name": "q",
@@ -4882,10 +4193,10 @@
                   "type": "null"
                 }
               ],
-              "description": "T\u00ecm ki\u1ebfm theo email ho\u1eb7c t\u00ean",
+              "description": "Tìm kiếm theo email hoặc tên",
               "title": "Q"
             },
-            "description": "T\u00ecm ki\u1ebfm theo email ho\u1eb7c t\u00ean"
+            "description": "Tìm kiếm theo email hoặc tên"
           },
           {
             "name": "role",
@@ -4900,10 +4211,10 @@
                   "type": "null"
                 }
               ],
-              "description": "L\u1ecdc theo vai tr\u00f2",
+              "description": "Lọc theo vai trò",
               "title": "Role"
             },
-            "description": "L\u1ecdc theo vai tr\u00f2"
+            "description": "Lọc theo vai trò"
           },
           {
             "name": "plan",
@@ -4918,10 +4229,10 @@
                   "type": "null"
                 }
               ],
-              "description": "L\u1ecdc theo g\u00f3i d\u1ecbch v\u1ee5",
+              "description": "Lọc theo gói dịch vụ",
               "title": "Plan"
             },
-            "description": "L\u1ecdc theo g\u00f3i d\u1ecbch v\u1ee5"
+            "description": "Lọc theo gói dịch vụ"
           },
           {
             "name": "authorization",
@@ -4937,22 +4248,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -4984,7 +4279,7 @@
           "users"
         ],
         "summary": "Create User",
-        "description": "T\u1ea1o m\u1edbi m\u1ed9t ng\u01b0\u1eddi d\u00f9ng (h\u1ed7 tr\u1ee3 \u0111\u0103ng nh\u1eadp Auth0).",
+        "description": "Tạo mới một người dùng (hỗ trợ đăng nhập Google OIDC / API key).",
         "operationId": "create_user_api_v1_users_post",
         "parameters": [
           {
@@ -5001,22 +4296,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -5060,7 +4339,7 @@
           "users"
         ],
         "summary": "Get User Detail",
-        "description": "Xem chi ti\u1ebft m\u1ed9t ng\u01b0\u1eddi d\u00f9ng.",
+        "description": "Xem chi tiết một người dùng.",
         "operationId": "get_user_detail_api_v1_users__user_id__get",
         "parameters": [
           {
@@ -5086,22 +4365,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -5133,7 +4396,7 @@
           "users"
         ],
         "summary": "Update User",
-        "description": "C\u1eadp nh\u1eadt th\u00f4ng tin/vai tr\u00f2 c\u1ee7a ng\u01b0\u1eddi d\u00f9ng.",
+        "description": "Cập nhật thông tin/vai trò của người dùng.",
         "operationId": "update_user_api_v1_users__user_id__patch",
         "parameters": [
           {
@@ -5159,22 +4422,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -5216,7 +4463,7 @@
           "users"
         ],
         "summary": "Delete User",
-        "description": "X\u00f3a m\u1ed9t ng\u01b0\u1eddi d\u00f9ng (kh\u00f4ng cho ph\u00e9p t\u1ef1 x\u00f3a ch\u00ednh m\u00ecnh).",
+        "description": "Xóa một người dùng (không cho phép tự xóa chính mình).",
         "operationId": "delete_user_api_v1_users__user_id__delete",
         "parameters": [
           {
@@ -5243,22 +4490,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
-            }
           }
         ],
         "responses": {
@@ -5270,6 +4501,75 @@
                   "type": "object",
                   "additionalProperties": true,
                   "title": "Response Delete User Api V1 Users  User Id  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/{user_id}/merge": {
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Merge User",
+        "description": "Gộp toàn bộ dữ liệu từ user_id sang target_user_id và xóa tài khoản nguồn.",
+        "operationId": "merge_user_api_v1_users__user_id__merge_post",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserMergeIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserMergeOut"
                 }
               }
             }
@@ -5365,22 +4665,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
-            }
           }
         ],
         "responses": {
@@ -5429,22 +4713,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -5496,22 +4764,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -5582,22 +4834,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
-            }
           }
         ],
         "responses": {
@@ -5652,22 +4888,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
-            }
           }
         ],
         "responses": {
@@ -5717,22 +4937,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -5784,22 +4988,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
-            }
           }
         ],
         "responses": {
@@ -5849,22 +5037,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -5977,7 +5149,7 @@
           "billing"
         ],
         "summary": "Get Billing Plans",
-        "description": "Public plan catalog with pricing in VND, TTL, and gateway readiness.",
+        "description": "Public plan catalog with global USD pricing (Polar.sh) and capped Studio tier.",
         "operationId": "get_billing_plans_api_v1_billing_plans_get",
         "responses": {
           "200": {
@@ -5999,7 +5171,7 @@
           "billing"
         ],
         "summary": "Create Billing Order",
-        "description": "Create a pending upgrade order with a unique SK... code and 10-minute TTL.",
+        "description": "Create a pending upgrade order and (for Polar) open a real hosted checkout session.",
         "operationId": "create_billing_order_api_v1_billing_orders_post",
         "parameters": [
           {
@@ -6016,22 +5188,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -6092,22 +5248,6 @@
                 }
               ],
               "title": "Authorization"
-            }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
             }
           }
         ],
@@ -6172,9 +5312,43 @@
               ],
               "title": "Authorization"
             }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentOrderOut"
+                }
+              }
+            }
           },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/billing/portal": {
+      "post": {
+        "tags": [
+          "billing"
+        ],
+        "summary": "Create Billing Portal Session",
+        "description": "Create a pre-authenticated Polar.sh Customer Portal session URL.\n\nAllows existing subscribers to upgrade/downgrade between Pro and Studio with\nautomatic proration, switch billing cycles, download invoices, update cards,\nor cancel renewal without hitting duplicate-subscription checkout errors.",
+        "operationId": "create_billing_portal_session_api_v1_billing_portal_post",
+        "parameters": [
           {
-            "name": "X-Auth0-Id-Token",
+            "name": "authorization",
             "in": "header",
             "required": false,
             "schema": {
@@ -6186,7 +5360,66 @@
                   "type": "null"
                 }
               ],
-              "title": "X-Auth0-Id-Token"
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingPortalOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/billing/orders/{order_code}/cancel": {
+      "post": {
+        "tags": [
+          "billing"
+        ],
+        "summary": "Cancel Billing Order",
+        "description": "Cancel an unpaid pending billing order (owner or admin only).",
+        "operationId": "cancel_billing_order_api_v1_billing_orders__order_code__cancel_post",
+        "parameters": [
+          {
+            "name": "order_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Order Code"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
             }
           }
         ],
@@ -6247,22 +5480,6 @@
               ],
               "title": "Authorization"
             }
-          },
-          {
-            "name": "X-Auth0-Id-Token",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Auth0-Id-Token"
-            }
           }
         ],
         "requestBody": {
@@ -6306,13 +5523,201 @@
         }
       }
     },
+    "/api/v1/billing/admin/summary": {
+      "get": {
+        "tags": [
+          "billing"
+        ],
+        "summary": "Get Admin Billing Summary",
+        "description": "Admin-only revenue, MRR, user-tier distribution, risk signals, and recent orders.",
+        "operationId": "get_admin_billing_summary_api_v1_billing_admin_summary_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminBillingSummaryOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/billing/orders/{order_code}/refund": {
+      "post": {
+        "tags": [
+          "billing"
+        ],
+        "summary": "Refund Billing Order",
+        "description": "Admin-only: refund a paid order via Polar, cancel subscription, downgrade, and enforce cap.",
+        "operationId": "refund_billing_order_api_v1_billing_orders__order_code__refund_post",
+        "parameters": [
+          {
+            "name": "order_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Order Code"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminRefundIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminRevokeActionOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/billing/users/{user_id}/revoke": {
+      "post": {
+        "tags": [
+          "billing"
+        ],
+        "summary": "Revoke User Subscription",
+        "description": "Admin-only: revoke a user's active plan, optionally refund latest paid order, and suspend.",
+        "operationId": "revoke_user_subscription_api_v1_billing_users__user_id__revoke_post",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminRefundIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminRevokeActionOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/billing/webhook/{provider}": {
       "post": {
         "tags": [
           "billing"
         ],
         "summary": "Billing Webhook",
-        "description": "Provider-agnostic payment webhook delegated to the PaymentProvider adapter.\n\nFail-closed: returns 503 until BILLING_WEBHOOK_SECRET is configured.\nEnforces signature verification, order expiry, amount check, and atomic idempotency.",
+        "description": "Provider-agnostic payment webhook (Polar Standard Webhooks + legacy adapters).\n\nFail-closed: returns 503 until the provider webhook secret is configured.\nEnforces cryptographic signature verification and atomic idempotency so\nCloudflare Queues at-least-once retries are always safe.",
         "operationId": "billing_webhook_api_v1_billing_webhook__provider__post",
         "parameters": [
           {
@@ -6387,6 +5792,402 @@
         ],
         "title": "AddProxyRequest"
       },
+      "AdminBillingOrderOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "order_code": {
+            "type": "string",
+            "title": "Order Code"
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "user_email": {
+            "type": "string",
+            "title": "User Email"
+          },
+          "user_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Name"
+          },
+          "user_plan_tier": {
+            "type": "string",
+            "title": "User Plan Tier",
+            "default": "free"
+          },
+          "user_is_suspended": {
+            "type": "boolean",
+            "title": "User Is Suspended",
+            "default": false
+          },
+          "plan_tier": {
+            "type": "string",
+            "title": "Plan Tier"
+          },
+          "billing_cycle": {
+            "type": "string",
+            "title": "Billing Cycle"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "title": "Amount Cents",
+            "default": 0
+          },
+          "amount_vnd": {
+            "type": "integer",
+            "title": "Amount Vnd",
+            "default": 0
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "default": "USD"
+          },
+          "duration_days": {
+            "type": "integer",
+            "title": "Duration Days",
+            "default": 30
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "provider_tx_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Tx Id"
+          },
+          "polar_subscription_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Polar Subscription Id"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "paid_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid At"
+          },
+          "refunded_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refunded At"
+          },
+          "refund_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refund Reason"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "risk_flags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Risk Flags"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "order_code",
+          "user_id",
+          "user_email",
+          "plan_tier",
+          "billing_cycle",
+          "status",
+          "provider",
+          "created_at"
+        ],
+        "title": "AdminBillingOrderOut"
+      },
+      "AdminBillingSummaryOut": {
+        "properties": {
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "default": "USD"
+          },
+          "net_revenue_usd_cents": {
+            "type": "integer",
+            "title": "Net Revenue Usd Cents",
+            "default": 0
+          },
+          "gross_revenue_usd_cents": {
+            "type": "integer",
+            "title": "Gross Revenue Usd Cents",
+            "default": 0
+          },
+          "refunded_usd_cents": {
+            "type": "integer",
+            "title": "Refunded Usd Cents",
+            "default": 0
+          },
+          "revenue_30d_usd_cents": {
+            "type": "integer",
+            "title": "Revenue 30D Usd Cents",
+            "default": 0
+          },
+          "mrr_estimate_usd_cents": {
+            "type": "integer",
+            "title": "Mrr Estimate Usd Cents",
+            "default": 0
+          },
+          "paid_orders_count": {
+            "type": "integer",
+            "title": "Paid Orders Count",
+            "default": 0
+          },
+          "pending_orders_count": {
+            "type": "integer",
+            "title": "Pending Orders Count",
+            "default": 0
+          },
+          "refunded_orders_count": {
+            "type": "integer",
+            "title": "Refunded Orders Count",
+            "default": 0
+          },
+          "cancelled_orders_count": {
+            "type": "integer",
+            "title": "Cancelled Orders Count",
+            "default": 0
+          },
+          "users": {
+            "$ref": "#/components/schemas/AdminBillingUsersSummaryOut"
+          },
+          "recent_orders": {
+            "items": {
+              "$ref": "#/components/schemas/AdminBillingOrderOut"
+            },
+            "type": "array",
+            "title": "Recent Orders"
+          }
+        },
+        "type": "object",
+        "required": [
+          "users"
+        ],
+        "title": "AdminBillingSummaryOut"
+      },
+      "AdminBillingUsersSummaryOut": {
+        "properties": {
+          "total_users": {
+            "type": "integer",
+            "title": "Total Users",
+            "default": 0
+          },
+          "admin_users": {
+            "type": "integer",
+            "title": "Admin Users",
+            "default": 0
+          },
+          "free_users": {
+            "type": "integer",
+            "title": "Free Users",
+            "default": 0
+          },
+          "expired_users": {
+            "type": "integer",
+            "title": "Expired Users",
+            "default": 0
+          },
+          "pro_users": {
+            "type": "integer",
+            "title": "Pro Users",
+            "default": 0
+          },
+          "studio_users": {
+            "type": "integer",
+            "title": "Studio Users",
+            "default": 0
+          },
+          "suspended_users": {
+            "type": "integer",
+            "title": "Suspended Users",
+            "default": 0
+          },
+          "flagged_users": {
+            "type": "integer",
+            "title": "Flagged Users",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "AdminBillingUsersSummaryOut"
+      },
+      "AdminRefundIn": {
+        "properties": {
+          "issue_gateway_refund": {
+            "type": "boolean",
+            "title": "Issue Gateway Refund",
+            "default": true
+          },
+          "cancel_subscription": {
+            "type": "boolean",
+            "title": "Cancel Subscription",
+            "default": true
+          },
+          "suspend_user": {
+            "type": "boolean",
+            "title": "Suspend User",
+            "default": false
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "fraudulent",
+              "customer_request",
+              "duplicate",
+              "service_disruption",
+              "satisfaction_guarantee",
+              "other"
+            ],
+            "title": "Reason",
+            "default": "fraudulent"
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          }
+        },
+        "type": "object",
+        "title": "AdminRefundIn"
+      },
+      "AdminRevokeActionOut": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "default": true
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "order_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Code"
+          },
+          "refunded": {
+            "type": "boolean",
+            "title": "Refunded",
+            "default": false
+          },
+          "refund_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refund Id"
+          },
+          "subscription_cancelled": {
+            "type": "boolean",
+            "title": "Subscription Cancelled",
+            "default": false
+          },
+          "user_suspended": {
+            "type": "boolean",
+            "title": "User Suspended",
+            "default": false
+          },
+          "paused_targets_count": {
+            "type": "integer",
+            "title": "Paused Targets Count",
+            "default": 0
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "message"
+        ],
+        "title": "AdminRevokeActionOut"
+      },
       "ArchiveDayOut": {
         "properties": {
           "key": {
@@ -6436,6 +6237,13 @@
             },
             "type": "array",
             "title": "Days"
+          },
+          "top_targets": {
+            "items": {
+              "$ref": "#/components/schemas/TargetStorageOut"
+            },
+            "type": "array",
+            "title": "Top Targets"
           }
         },
         "type": "object",
@@ -6446,7 +6254,7 @@
           "days"
         ],
         "title": "ArchiveStorageOut",
-        "description": "All-time totals plus the per-day window, from one ownership scope."
+        "description": "All-time totals plus the per-day window and top targets, from one ownership scope."
       },
       "AuditLogListOut": {
         "properties": {
@@ -6556,7 +6364,7 @@
             "enum": [
               "free",
               "pro",
-              "unlimited"
+              "studio"
             ],
             "title": "Id"
           },
@@ -6567,6 +6375,29 @@
           "can_export_mp4": {
             "type": "boolean",
             "title": "Can Export Mp4"
+          },
+          "is_trial": {
+            "type": "boolean",
+            "title": "Is Trial",
+            "default": false
+          },
+          "trial_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trial Days"
+          },
+          "prices_usd_cents": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Prices Usd Cents"
           },
           "prices_vnd": {
             "additionalProperties": {
@@ -6588,6 +6419,7 @@
           "id",
           "max_targets",
           "can_export_mp4",
+          "prices_usd_cents",
           "prices_vnd",
           "cycle_days"
         ],
@@ -6598,16 +6430,37 @@
           "currency": {
             "type": "string",
             "title": "Currency",
-            "default": "VND"
+            "default": "USD"
+          },
+          "primary_provider": {
+            "type": "string",
+            "title": "Primary Provider",
+            "default": "polar"
+          },
+          "trial_days": {
+            "type": "integer",
+            "title": "Trial Days",
+            "default": 7
+          },
+          "polar_configured": {
+            "type": "boolean",
+            "title": "Polar Configured",
+            "default": false
+          },
+          "polar_sandbox": {
+            "type": "boolean",
+            "title": "Polar Sandbox",
+            "default": false
           },
           "vietqr_configured": {
             "type": "boolean",
-            "title": "Vietqr Configured"
+            "title": "Vietqr Configured",
+            "default": false
           },
           "order_ttl_seconds": {
             "type": "integer",
             "title": "Order Ttl Seconds",
-            "default": 600
+            "default": 1800
           },
           "supported_providers": {
             "items": {
@@ -6648,11 +6501,23 @@
         },
         "type": "object",
         "required": [
-          "vietqr_configured",
           "supported_providers",
           "plans"
         ],
         "title": "BillingPlansOut"
+      },
+      "BillingPortalOut": {
+        "properties": {
+          "portal_url": {
+            "type": "string",
+            "title": "Portal Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "portal_url"
+        ],
+        "title": "BillingPortalOut"
       },
       "Body_upload_export_file_api_v1_nodes_upload_export_file_post": {
         "properties": {
@@ -6966,7 +6831,7 @@
             "type": "string",
             "enum": [
               "pro",
-              "unlimited"
+              "studio"
             ],
             "title": "Plan Tier"
           },
@@ -6984,7 +6849,7 @@
             "type": "string",
             "maxLength": 32,
             "title": "Provider",
-            "default": "vietqr"
+            "default": "polar"
           }
         },
         "type": "object",
@@ -7284,6 +7149,10 @@
           },
           "status": {
             "type": "string",
+            "enum": [
+              "finished",
+              "failed"
+            ],
             "title": "Status",
             "default": "finished"
           },
@@ -8163,6 +8032,11 @@
             "type": "string",
             "title": "Billing Cycle"
           },
+          "amount_cents": {
+            "type": "integer",
+            "title": "Amount Cents",
+            "default": 0
+          },
           "amount_vnd": {
             "type": "integer",
             "title": "Amount Vnd"
@@ -8194,6 +8068,17 @@
             ],
             "title": "Provider Tx Id"
           },
+          "polar_subscription_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Polar Subscription Id"
+          },
           "note": {
             "anyOf": [
               {
@@ -8216,6 +8101,29 @@
               }
             ],
             "title": "Paid At"
+          },
+          "refunded_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refunded At"
+          },
+          "refund_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refund Reason"
           },
           "expires_at": {
             "type": "string",
@@ -8424,7 +8332,7 @@
           "platform"
         ],
         "title": "ProfileSearchOut",
-        "description": "Envelope for a typeahead answer.\n\n`supported=False` means \"this platform's adapter cannot search\" (not an\nerror): the form falls back to plain manual entry. `cached=True` means the\nanswer came from the short-lived server cache. `degraded=True` means the\nplatform search itself failed or timed out \u2014 the list may be incomplete and\nwas not cached, so the UI should offer a retry instead of claiming the\nprofile does not exist."
+        "description": "Envelope for a typeahead answer.\n\n`supported=False` means \"this platform's adapter cannot search\" (not an\nerror): the form falls back to plain manual entry. `cached=True` means the\nanswer came from the short-lived server cache. `degraded=True` means the\nplatform search itself failed or timed out — the list may be incomplete and\nwas not cached, so the UI should offer a retry instead of claiming the\nprofile does not exist."
       },
       "ProfileSuggestionOut": {
         "properties": {
@@ -9227,7 +9135,8 @@
           "avatar_url": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 512
               },
               {
                 "type": "null"
@@ -9238,7 +9147,8 @@
           "display_name": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 120
               },
               {
                 "type": "null"
@@ -9407,6 +9317,41 @@
         "title": "TargetStopOut",
         "description": "Ket qua POST /targets/{id}/stop."
       },
+      "TargetStorageOut": {
+        "properties": {
+          "username": {
+            "type": "string",
+            "title": "Username"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "username",
+          "bytes",
+          "count"
+        ],
+        "title": "TargetStorageOut",
+        "description": "Per-target all-time archive storage breakdown."
+      },
       "TargetUpdate": {
         "properties": {
           "enabled": {
@@ -9488,6 +9433,27 @@
             "title": "Is Admin",
             "default": false
           },
+          "is_env_admin": {
+            "type": "boolean",
+            "title": "Is Env Admin",
+            "default": false
+          },
+          "is_suspended": {
+            "type": "boolean",
+            "title": "Is Suspended",
+            "default": false
+          },
+          "suspended_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suspended Reason"
+          },
           "auth_subject": {
             "anyOf": [
               {
@@ -9499,10 +9465,20 @@
             ],
             "title": "Auth Subject"
           },
-          "is_linked_auth0": {
+          "is_linked_oidc": {
             "type": "boolean",
-            "title": "Is Linked Auth0",
+            "title": "Is Linked Oidc",
             "default": false
+          },
+          "has_api_key": {
+            "type": "boolean",
+            "title": "Has Api Key",
+            "default": false
+          },
+          "auth_provider": {
+            "type": "string",
+            "title": "Auth Provider",
+            "default": "pending"
           },
           "telegram_chat_id": {
             "anyOf": [
@@ -9514,6 +9490,17 @@
               }
             ],
             "title": "Telegram Chat Id"
+          },
+          "storage_channel_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Channel Id"
           },
           "created_at": {
             "type": "string",
@@ -9530,6 +9517,23 @@
             "title": "Recordings Count",
             "default": 0
           },
+          "paid_orders_count": {
+            "type": "integer",
+            "title": "Paid Orders Count",
+            "default": 0
+          },
+          "refunded_orders_count": {
+            "type": "integer",
+            "title": "Refunded Orders Count",
+            "default": 0
+          },
+          "risk_flags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Risk Flags"
+          },
           "plan_tier": {
             "type": "string",
             "title": "Plan Tier",
@@ -9544,6 +9548,32 @@
             "type": "boolean",
             "title": "Is Plan Expired",
             "default": false
+          },
+          "is_trial": {
+            "type": "boolean",
+            "title": "Is Trial",
+            "default": false
+          },
+          "is_unlimited": {
+            "type": "boolean",
+            "title": "Is Unlimited",
+            "default": false
+          },
+          "can_record": {
+            "type": "boolean",
+            "title": "Can Record",
+            "default": true
+          },
+          "trial_days_remaining": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trial Days Remaining"
           },
           "plan_expires_at": {
             "anyOf": [
@@ -9621,6 +9651,17 @@
             ],
             "title": "Telegram Chat Id"
           },
+          "storage_channel_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Channel Id"
+          },
           "plan_tier": {
             "anyOf": [
               {
@@ -9693,6 +9734,76 @@
         ],
         "title": "UserListResponse"
       },
+      "UserMergeIn": {
+        "properties": {
+          "target_user_id": {
+            "type": "string",
+            "title": "Target User Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "target_user_id"
+        ],
+        "title": "UserMergeIn"
+      },
+      "UserMergeOut": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "default": true
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "deleted_user_id": {
+            "type": "string",
+            "title": "Deleted User Id"
+          },
+          "deleted_email": {
+            "type": "string",
+            "title": "Deleted Email"
+          },
+          "target_user": {
+            "$ref": "#/components/schemas/UserAdminOut"
+          },
+          "moved_targets": {
+            "type": "integer",
+            "title": "Moved Targets",
+            "default": 0
+          },
+          "deduped_targets": {
+            "type": "integer",
+            "title": "Deduped Targets",
+            "default": 0
+          },
+          "moved_user_recordings": {
+            "type": "integer",
+            "title": "Moved User Recordings",
+            "default": 0
+          },
+          "moved_webhooks": {
+            "type": "integer",
+            "title": "Moved Webhooks",
+            "default": 0
+          },
+          "moved_orders": {
+            "type": "integer",
+            "title": "Moved Orders",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "message",
+          "deleted_user_id",
+          "deleted_email",
+          "target_user"
+        ],
+        "title": "UserMergeOut"
+      },
       "UserProfileOut": {
         "properties": {
           "id": {
@@ -9734,6 +9845,11 @@
             "title": "Is Admin",
             "default": false
           },
+          "is_env_admin": {
+            "type": "boolean",
+            "title": "Is Env Admin",
+            "default": false
+          },
           "auth_subject": {
             "anyOf": [
               {
@@ -9765,6 +9881,32 @@
             "title": "Is Plan Expired",
             "default": false
           },
+          "is_trial": {
+            "type": "boolean",
+            "title": "Is Trial",
+            "default": false
+          },
+          "is_unlimited": {
+            "type": "boolean",
+            "title": "Is Unlimited",
+            "default": false
+          },
+          "can_record": {
+            "type": "boolean",
+            "title": "Can Record",
+            "default": true
+          },
+          "trial_days_remaining": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trial Days Remaining"
+          },
           "plan_expires_at": {
             "anyOf": [
               {
@@ -9791,6 +9933,22 @@
             "type": "boolean",
             "title": "Can Export Mp4",
             "default": false
+          },
+          "is_suspended": {
+            "type": "boolean",
+            "title": "Is Suspended",
+            "default": false
+          },
+          "suspended_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suspended Reason"
           }
         },
         "type": "object",
@@ -9911,6 +10069,17 @@
             ],
             "title": "Telegram Chat Id"
           },
+          "storage_channel_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Channel Id"
+          },
           "plan_tier": {
             "anyOf": [
               {
@@ -9944,6 +10113,28 @@
               }
             ],
             "title": "Plan Expires At"
+          },
+          "is_suspended": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Suspended"
+          },
+          "suspended_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suspended Reason"
           }
         },
         "type": "object",

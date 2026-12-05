@@ -1,8 +1,7 @@
-"""Auth0 OIDC / OAuth 2.0 Token Verification, JIT Provisioning, RBAC & Audit Logging."""
+"""Google OIDC / OAuth 2.0 Token Verification, JIT Provisioning, RBAC & Audit Logging."""
 from __future__ import annotations
 
 import asyncio
-import re
 import time
 from typing import Any
 from uuid import UUID
@@ -18,9 +17,9 @@ from packages.core.plans import PLAN_FREE, PLAN_UNLIMITED, default_trial_expires
 from packages.core.settings import get_settings
 from packages.db.models import AuditLog, User, UserRecording, UserTarget
 
-log = get_logger("auth0")
+log = get_logger("oidc")
 
-# Cache JWKS public keys: domain -> (keys_dict, last_fetched_timestamp)
+# Cache JWKS public keys: cache_key -> (keys_dict, last_fetched_timestamp)
 _JWKS_CACHE: dict[str, tuple[dict[str, Any], float]] = {}
 _JWKS_LAST_FORCE_REFRESH: dict[str, float] = {}
 _RSA_KEY_CACHE: dict[tuple[str, str], Any] = {}
@@ -37,29 +36,24 @@ _CHANNEL_CREATION_COOLDOWN_SECONDS = 3600.0
 _CHANNEL_CREATION_COOLDOWN_MAX = 2048
 _BG_TASKS: set[asyncio.Task[Any]] = set()
 
+GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
+GOOGLE_ISSUERS = ("https://accounts.google.com", "accounts.google.com")
+_PLACEHOLDER_EMAIL_SUFFIXES = ("@oidc.user", "@auth0.user")
+
 
 def set_test_jwks_override(jwks: dict[str, Any] | None) -> None:
     global _TEST_JWKS_OVERRIDE
     _TEST_JWKS_OVERRIDE = jwks
 
 
-GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
-GOOGLE_ISSUERS = ("https://accounts.google.com", "accounts.google.com")
-_AUTH0_DOMAIN_RE = re.compile(
-    r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$"
-)
-
-
-def _validate_auth0_domain(domain: str) -> str:
-    clean = (domain or "").strip().rstrip("/")
-    if not clean or not _AUTH0_DOMAIN_RE.fullmatch(clean):
-        raise HTTPException(status_code=500, detail="Auth0 domain configuration is invalid")
-    return clean
-
-
 def _is_strict_email_verified(value: Any) -> bool:
     """Return True strictly when the OIDC `email_verified` claim is boolean `True`."""
     return type(value) is bool and value is True
+
+
+def _is_placeholder_email(email: str) -> bool:
+    lower = email.strip().lower()
+    return any(suffix in lower for suffix in _PLACEHOLDER_EMAIL_SUFFIXES)
 
 
 async def _fetch_jwks_url(cache_key: str, url: str, *, force_refresh: bool = False) -> dict[str, Any]:
@@ -110,17 +104,6 @@ async def _fetch_jwks_url(cache_key: str, url: str, *, force_refresh: bool = Fal
                     break
         log.error("oidc.jwks_fetch_failed", cache_key=cache_key, error=str(last_exc))
         raise HTTPException(status_code=503, detail="Unable to verify token (OIDC JWKS unavailable)")
-
-
-async def _fetch_jwks(domain: str, *, force_refresh: bool = False) -> dict[str, Any]:
-    if _TEST_JWKS_OVERRIDE is not None:
-        return _TEST_JWKS_OVERRIDE
-    safe_domain = _validate_auth0_domain(domain)
-    return await _fetch_jwks_url(
-        safe_domain,
-        f"https://{safe_domain}/.well-known/jwks.json",
-        force_refresh=force_refresh,
-    )
 
 
 def _get_rsa_public_key(cache_key: str, kid: str, jwk: dict[str, Any], error_prefix: str) -> Any:
@@ -215,188 +198,28 @@ async def verify_google_id_token(token: str) -> dict[str, Any]:
     return payload
 
 
-async def _decode_and_verify_rs256(
-    token: str,
-    *,
-    expected_audience: str | None,
-    verify_aud: bool,
-) -> dict[str, Any]:
-    settings = get_settings()
-    domain = settings.auth0_domain.strip().rstrip("/")
-    if not domain and _TEST_JWKS_OVERRIDE is None:
-        raise HTTPException(status_code=500, detail="Auth0 domain is not configured")
-    if domain:
-        domain = _validate_auth0_domain(domain)
-
-    try:
-        unverified_header = jwt.get_unverified_header(token)
-    except jwt.PyJWTError as exc:
-        log.debug("auth0.invalid_token_header", error=str(exc))
-        raise HTTPException(status_code=401, detail="Invalid token header")
-
-    kid = unverified_header.get("kid")
-    if not kid:
-        raise HTTPException(status_code=401, detail="Token header missing 'kid'")
-
-    jwks = await _fetch_jwks(domain)
-    keys = jwks.get("keys", [])
-    matching_key = next((k for k in keys if k.get("kid") == kid), None)
-    if not matching_key and _TEST_JWKS_OVERRIDE is None:
-        jwks = await _fetch_jwks(domain, force_refresh=True)
-        keys = jwks.get("keys", [])
-        matching_key = next((k for k in keys if k.get("kid") == kid), None)
-    if not matching_key:
-        raise HTTPException(status_code=401, detail="Token signature key not found in JWKS")
-
-    public_key = _get_rsa_public_key(domain, kid, matching_key, "Invalid public key format")
-
-    expected_issuer = settings.auth0_issuer.strip() or (f"https://{domain}/" if domain else "")
-    decode_kwargs: dict[str, Any] = {
-        "algorithms": settings.auth0_algorithms or ["RS256"],
-        "options": {
-            "verify_signature": True,
-            "verify_exp": True,
-            "verify_iss": bool(expected_issuer),
-            "verify_aud": verify_aud and bool(expected_audience),
-        },
-    }
-    if expected_issuer:
-        decode_kwargs["issuer"] = expected_issuer
-    if verify_aud and expected_audience:
-        decode_kwargs["audience"] = expected_audience
-
-    try:
-        return jwt.decode(token, public_key, **decode_kwargs)
-    except jwt.ExpiredSignatureError:
-        raise HTTPException(status_code=401, detail="Token has expired")
-    except jwt.InvalidAudienceError:
-        raise HTTPException(status_code=401, detail="Invalid token audience")
-    except jwt.InvalidIssuerError:
-        raise HTTPException(status_code=401, detail="Invalid token issuer")
-    except jwt.PyJWTError as exc:
-        log.debug("auth0.verification_failed", error=str(exc))
-        raise HTTPException(status_code=401, detail="Token verification failed")
-
-
-async def verify_auth0_jwt(token: str) -> dict[str, Any]:
-    """Verify Auth0 RS256 access JWT against JWKS, issuer, audience, and expiry."""
-    settings = get_settings()
-    expected_audience = settings.auth0_audience.strip() or None
-    if settings.env == "production" and not expected_audience:
-        raise HTTPException(status_code=500, detail="Auth0 audience is not configured")
-    return await _decode_and_verify_rs256(
-        token,
-        expected_audience=expected_audience,
-        verify_aud=bool(expected_audience),
-    )
-
-
-async def verify_auth0_id_token(id_token: str, expected_sub: str) -> dict[str, Any] | None:
-    """Cryptographically verify an Auth0 ID token against JWKS, issuer, exp, and subject."""
-    settings = get_settings()
-    client_id = settings.auth0_client_id.strip() or None
-    try:
-        claims = await _decode_and_verify_rs256(
-            id_token,
-            expected_audience=client_id,
-            verify_aud=bool(client_id),
-        )
-    except HTTPException as exc:
-        log.warning("auth0.invalid_id_token", detail=exc.detail)
-        return None
-    if claims.get("sub") != expected_sub:
-        log.warning("auth0.id_token_sub_mismatch", expected_sub=expected_sub)
-        return None
-    return claims
-
-
-async def _fetch_userinfo(domain: str, raw_token: str) -> dict[str, Any] | None:
-    safe_domain = _validate_auth0_domain(domain)
-    url = f"https://{safe_domain}/userinfo"
-    async with httpx.AsyncClient(timeout=5.0) as client:
-        for attempt in range(3):
-            try:
-                resp = await client.get(url, headers={"Authorization": f"Bearer {raw_token}"})
-                if resp.status_code == 200:
-                    return resp.json()
-                if resp.status_code in (429, 500, 502, 503, 504) and attempt < 2:
-                    await asyncio.sleep(0.25 * (2**attempt))
-                    continue
-                return None
-            except httpx.TransportError as exc:
-                if attempt < 2:
-                    await asyncio.sleep(0.25 * (2**attempt))
-                    continue
-                log.warning("auth0.fetch_userinfo_failed", error=str(exc))
-                return None
-    return None
-
-
-async def get_or_sync_auth0_user(
+async def get_or_sync_oidc_user(
     session: AsyncSession,
     payload: dict[str, Any],
-    raw_token: str | None = None,
-    id_token: str | None = None,
     hint_email: str | None = None,
 ) -> User:
-    """Just-In-Time (JIT) provisioning / synchronization of Auth0 user in local database."""
+    """Just-In-Time (JIT) provisioning / synchronization of an OIDC user in local database."""
     sub = payload.get("sub")
     if not sub:
         raise HTTPException(status_code=401, detail="Token missing 'sub' subject claim")
 
     settings = get_settings()
-    claim_ns = settings.auth0_claim_namespace.rstrip("/")
 
-    # Extract profile claims only from cryptographically verified sources.
-    email = (
-        payload.get("email")
-        or (payload.get(f"{claim_ns}/email") if claim_ns else None)
-        or payload.get("https://streamkeeper/email")
-    )
+    # Extract profile claims only from cryptographically verified OIDC payload.
+    email = payload.get("email")
     email_verified = _is_strict_email_verified(payload.get("email_verified")) if email else False
-    name = (
-        payload.get("name")
-        or payload.get("nickname")
-        or (payload.get(f"{claim_ns}/name") if claim_ns else None)
-        or payload.get("https://streamkeeper/name")
-    )
-    picture = (
-        payload.get("picture")
-        or (payload.get(f"{claim_ns}/picture") if claim_ns else None)
-        or payload.get("https://streamkeeper/picture")
-    )
-
-    # Verify id_token RS256 signature via JWKS instead of decoding unverified claims.
-    if (not email or not name or not picture) and id_token:
-        id_payload = await verify_auth0_id_token(id_token, sub)
-        if id_payload:
-            if not email and id_payload.get("email"):
-                email = id_payload.get("email")
-                email_verified = _is_strict_email_verified(id_payload.get("email_verified"))
-            if not name:
-                name = id_payload.get("name") or id_payload.get("nickname")
-            if not picture:
-                picture = id_payload.get("picture")
-
-    # Fall back to Auth0 /userinfo endpoint (bound to the verified access token).
-    if not email and raw_token:
-        domain = settings.auth0_domain.strip().rstrip("/")
-        if domain and _TEST_JWKS_OVERRIDE is None:
-            uinfo = await _fetch_userinfo(domain, raw_token)
-            if uinfo:
-                u_email = uinfo.get("email")
-                if u_email:
-                    email = u_email
-                    email_verified = _is_strict_email_verified(uinfo.get("email_verified"))
-                if not name:
-                    name = uinfo.get("name") or uinfo.get("nickname")
-                if not picture:
-                    picture = uinfo.get("picture")
+    name = payload.get("name") or payload.get("given_name")
+    picture = payload.get("picture")
 
     if isinstance(email, str):
         email = email.strip().lower()
     if hint_email and hint_email.strip().lower() != (email or ""):
-        log.warning("auth0.hint_email_ignored", sub=sub)
+        log.warning("oidc.hint_email_ignored", sub=sub)
 
     # 1. Look up by auth_subject (highest confidence)
     stmt = select(User).where(User.auth_subject == sub)
@@ -419,7 +242,7 @@ async def get_or_sync_auth0_user(
     # 3. JIT Provision new user if completely absent
     admin_emails = settings.admin_emails_set
     trusted_email = email if (email and email_verified) else None
-    user_email = trusted_email or f"{sub.replace('|', '_')}@auth0.user"
+    user_email = trusted_email or f"{sub.replace('|', '_')}@oidc.user"
     is_admin = bool(trusted_email and trusted_email in admin_emails)
     initial_role = "owner" if is_admin else "member"
 
@@ -437,10 +260,10 @@ async def get_or_sync_auth0_user(
         session.add(user)
         await session.commit()
         await session.refresh(user)
-        log.info("auth0.user_provisioned", sub=sub, email=user_email, role=initial_role)
+        log.info("oidc.user_provisioned", sub=sub, email=user_email, role=initial_role)
     else:
         updated = False
-        if trusted_email and user.email != trusted_email and "@auth0.user" in user.email:
+        if trusted_email and user.email != trusted_email and _is_placeholder_email(user.email):
             # Merge only an unlinked placeholder account (auth_subject IS NULL) to prevent takeover.
             old_user = (
                 await session.execute(
@@ -511,7 +334,7 @@ async def get_or_sync_auth0_user(
         # Check conflict safeguard before checking admin promotion
         current_email_norm = (user.email or "").strip().lower()
         can_promote = bool(
-            "@auth0.user" not in current_email_norm
+            not _is_placeholder_email(current_email_norm)
             and current_email_norm in admin_emails
             and (trusted_email is None or current_email_norm == trusted_email)
         )
@@ -577,9 +400,9 @@ async def get_or_sync_auth0_user(
                         if target_u and not target_u.telegram_chat_id:
                             target_u.telegram_chat_id = chan_res["chat_id"]
                             await bg_session.commit()
-                            log.info("auth0.auto_channel_created_bg", email=target_mail, chat_id=chan_res["chat_id"])
+                            log.info("oidc.auto_channel_created_bg", email=target_mail, chat_id=chan_res["chat_id"])
             except Exception as exc:
-                log.warning("auth0.auto_channel_bg_failed", email=target_mail, error=str(exc))
+                log.warning("oidc.auto_channel_bg_failed", email=target_mail, error=str(exc))
             finally:
                 _channel_creation_in_progress.discard(lock_key)
 

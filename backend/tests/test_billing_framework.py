@@ -153,7 +153,7 @@ async def test_polar_checkout_creation_and_unconfigured_503(monkeypatch):
         monkeypatch.setattr(
             settings,
             "polar_success_url",
-            "https://streamkeeper.phucndh.tech/pricing?checkout=success&order={ORDER_CODE}",
+            "https://streamkeeper.dpdns.org/pricing?checkout=success&order={ORDER_CODE}",
         )
         monkeypatch.setattr(settings, "polar_product_studio_yearly", "prod_studio_yr_999")
 
@@ -600,7 +600,7 @@ async def test_polar_portal_active_sub_guard_cancel_order_and_subscription_updat
     monkeypatch.setattr(
         settings,
         "polar_success_url",
-        "https://streamkeeper.phucndh.tech/pricing?checkout=success&order={ORDER_CODE}",
+        "https://streamkeeper.dpdns.org/pricing?checkout=success&order={ORDER_CODE}",
     )
     monkeypatch.setattr(settings, "polar_product_pro_monthly", "prod_pro_mo_portal")
     monkeypatch.setattr(settings, "polar_product_studio_monthly", "prod_studio_mo_portal")
@@ -701,7 +701,7 @@ async def test_polar_portal_active_sub_guard_cancel_order_and_subscription_updat
         portal_res = await billing.create_billing_portal_session(user=subscriber)
         assert portal_captured["url"] == "https://sandbox-api.polar.sh/v1/customer-sessions/"
         assert portal_captured["json"]["external_customer_id"] == str(subscriber.id)
-        assert portal_captured["json"]["return_url"] == "https://streamkeeper.phucndh.tech/pricing"
+        assert portal_captured["json"]["return_url"] == "https://streamkeeper.dpdns.org/pricing"
         assert portal_res.portal_url.startswith("https://sandbox.polar.sh/streamkeeper/portal")
 
         # Missing customer_sessions:write scope -> 502 with clear hint

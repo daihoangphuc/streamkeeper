@@ -47,7 +47,7 @@ _STRICT_CSP = (
     "style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data: blob: https:; "
     "media-src 'self' blob:; "
-    "connect-src 'self' https://*.auth0.com https://cloudflareinsights.com; "
+    "connect-src 'self' https://cloudflareinsights.com; "
     "font-src 'self' data:; "
     "frame-src 'self' https://challenges.cloudflare.com; "
     "frame-ancestors 'none'; "

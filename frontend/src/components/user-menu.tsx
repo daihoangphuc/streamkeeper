@@ -14,7 +14,6 @@ import {
 import { purgeGlobalQueryCache } from "@/lib/query-client";
 import { Button } from "@/components/ui/button";
 import { useLang, useT } from "@/lib/i18n";
-import { useAuth0 } from "@/lib/auth0";
 import { setApiKeyCredential } from "@/lib/auth-token";
 import { logoutBff, useBffSession } from "@/lib/bff-auth";
 import { useCurrentUser } from "@/lib/use-current-user";
@@ -37,32 +36,19 @@ function useLogoutAction() {
   const tr = useT();
   const navigate = useNavigate();
   const bff = useBffSession();
-  const auth0 = useAuth0();
-  const auth0Configured = auth0.isConfigured;
-  const auth0Authenticated = auth0.isAuthenticated;
-  const auth0Logout = auth0Configured
-    ? () =>
-        auth0.logout({
-          logoutParams: { returnTo: window.location.origin + "/login" },
-        })
-    : null;
 
   return () => {
     // Xóa cả API key trong localStorage (chế độ 1 user) lẫn cookie/token.
     setApiKeyCredential(null);
     purgeGlobalQueryCache();
     if (bff.enabled) {
-      void logoutBff().then(({ logoutUrl }) => {
+      void logoutBff().then(() => {
         void import("sonner").then(({ toast }) => {
           toast.success(tr("shell.logoutSuccess"), {
             description: tr("shell.logoutSuccessDesc"),
           });
         });
-        if (logoutUrl) {
-          window.location.assign(logoutUrl);
-        } else {
-          void navigate({ to: "/login" });
-        }
+        void navigate({ to: "/login" });
       });
       return;
     }
@@ -71,11 +57,7 @@ function useLogoutAction() {
         description: tr("shell.logoutSuccessDesc"),
       });
     });
-    if (auth0Authenticated && auth0Logout) {
-      auth0Logout();
-    } else {
-      void navigate({ to: "/login" });
-    }
+    void navigate({ to: "/login" });
   };
 }
 

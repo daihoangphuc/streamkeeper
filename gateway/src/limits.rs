@@ -173,7 +173,7 @@ fn is_plausible_bearer_token(token: &str) -> bool {
     if token.starts_with("sk_") && token.len() >= 10 && is_base64url_segment(token) {
         return true;
     }
-    // Compact JWS/JWT format (`header.payload.signature`, e.g. Auth0 / Google OIDC)
+    // Compact JWS/JWT format (`header.payload.signature`, e.g. Google OIDC)
     if token.len() >= 40 {
         let mut parts = token.split('.');
         if let (Some(a), Some(b), Some(c), None) =

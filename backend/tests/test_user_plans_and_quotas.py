@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from fastapi.responses import Response
 
 from apps.api.auth import authenticate_credential, generate_api_key, hash_api_key
-from apps.api.auth0 import get_or_sync_auth0_user
+from apps.api.oidc import get_or_sync_oidc_user
 from apps.api.routers import recordings, targets, users
 from apps.api.schemas import TargetBulkCreate, TargetCreate
 from packages.core.plans import (
@@ -258,17 +258,17 @@ async def test_admin_update_plan_override_and_cache_invalidation():
 
 
 @pytest.mark.asyncio
-async def test_auth0_jit_assigns_free_or_unlimited_plan(monkeypatch):
+async def test_oidc_jit_assigns_free_or_unlimited_plan(monkeypatch):
     await _setup_db()
     admin_email = f"root_{uuid4().hex[:6]}@ex.com"
     monkeypatch.setenv("ADMIN_EMAILS", admin_email)
     get_settings.cache_clear()
     try:
         async with session_scope() as session:
-            member_user = await get_or_sync_auth0_user(
+            member_user = await get_or_sync_oidc_user(
                 session,
                 {
-                    "sub": f"auth0|mem_{uuid4().hex[:8]}",
+                    "sub": f"google|mem_{uuid4().hex[:8]}",
                     "email": f"jit_{uuid4().hex[:6]}@ex.com",
                     "email_verified": True,
                 },
@@ -280,10 +280,10 @@ async def test_auth0_jit_assigns_free_or_unlimited_plan(monkeypatch):
             assert ent_member.is_trial is True
             assert ent_member.trial_days_remaining == FREE_TRIAL_DAYS
 
-            admin_user = await get_or_sync_auth0_user(
+            admin_user = await get_or_sync_oidc_user(
                 session,
                 {
-                    "sub": f"auth0|adm_{uuid4().hex[:8]}",
+                    "sub": f"google|adm_{uuid4().hex[:8]}",
                     "email": admin_email,
                     "email_verified": True,
                 },

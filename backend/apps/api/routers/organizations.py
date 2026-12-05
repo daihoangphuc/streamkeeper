@@ -10,8 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import ensure_writer, get_current_user, is_admin_user
-from apps.api.auth0 import record_audit_log
 from apps.api.middleware import extract_client_ip
+from apps.api.oidc import record_audit_log
 from apps.api.schemas import UtcDatetime
 from packages.db.models import Organization, OrganizationMember, User
 from packages.db.session import get_session

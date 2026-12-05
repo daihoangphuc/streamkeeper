@@ -1,4 +1,4 @@
-"""Authentication layer: Dual-Auth supporting Auth0 OIDC JWT & API-keys."""
+"""Authentication layer: Dual-Auth supporting Google OIDC JWT & API keys."""
 from __future__ import annotations
 
 import hashlib
@@ -12,10 +12,9 @@ from fastapi import Depends, Header, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth0 import (
-    get_or_sync_auth0_user,
+from apps.api.oidc import (
+    get_or_sync_oidc_user,
     is_google_jwt,
-    verify_auth0_jwt,
     verify_google_id_token,
 )
 from packages.core.i18n import t
@@ -142,18 +141,17 @@ def is_jwt_token(raw: str) -> bool:
 async def authenticate_credential(
     session: AsyncSession,
     raw: str,
-    id_token: str | None = None,
     hint_email: str | None = None,
 ) -> tuple[User, str]:
-    """Authenticate credential (either Auth0 JWT or legacy API key).
+    """Authenticate credential (either Google OIDC ID token or API key).
     Returns (user, auth_type).
     """
     settings = get_settings()
-    from apps.api.auth0 import _TEST_JWKS_OVERRIDE
+    from apps.api.oidc import _TEST_JWKS_OVERRIDE
 
-    # 1. Dual-Auth: Google OIDC ID Token (direct) hoặc Auth0 JWT (legacy fallback)
+    # 1. Dual-Auth: Google OIDC ID Token (direct)
     if is_jwt_token(raw):
-        oidc_hash = hash_api_key(f"{raw}:{id_token or ''}") if _TEST_JWKS_OVERRIDE is None else None
+        oidc_hash = hash_api_key(raw) if _TEST_JWKS_OVERRIDE is None else None
         if oidc_hash is not None:
             cached_oidc = _oidc_cache_get(oidc_hash)
             if cached_oidc is not None:
@@ -162,7 +160,7 @@ async def authenticate_credential(
         if (settings.google_client_id.strip() or _TEST_JWKS_OVERRIDE is not None) and is_google_jwt(raw):
             try:
                 payload = await verify_google_id_token(raw)
-                user = await get_or_sync_auth0_user(
+                user = await get_or_sync_oidc_user(
                     session,
                     payload,
                     hint_email=hint_email,
@@ -175,25 +173,6 @@ async def authenticate_credential(
             except Exception as exc:
                 log.warning("auth.google_token_error", error=str(exc))
                 raise HTTPException(status_code=401, detail="Google token verification failed")
-
-        if settings.auth0_domain.strip() or _TEST_JWKS_OVERRIDE is not None:
-            try:
-                payload = await verify_auth0_jwt(raw)
-                user = await get_or_sync_auth0_user(
-                    session,
-                    payload,
-                    raw_token=raw,
-                    id_token=id_token,
-                    hint_email=hint_email,
-                )
-                if oidc_hash is not None:
-                    _oidc_cache_put(oidc_hash, user, "auth0_jwt", payload.get("exp"))
-                return user, "auth0_jwt"
-            except HTTPException:
-                raise
-            except Exception as exc:
-                log.warning("auth.oidc_token_error", error=str(exc))
-                raise HTTPException(status_code=401, detail="Token verification failed")
 
     # 2. Dual-Auth: Fallback về API-Key Authentication
     key_hash = hash_api_key(raw)
@@ -258,7 +237,6 @@ def ensure_writer(user: User) -> User:
 async def get_current_user(
     request: Request,
     authorization: str | None = Header(default=None),
-    x_auth0_id_token: str | None = Header(default=None, alias="X-Auth0-Id-Token"),
     session: AsyncSession = Depends(get_session),
 ) -> User:
     lang = getattr(request.state, "lang", "en")
@@ -271,11 +249,7 @@ async def get_current_user(
 
     raw = parts[1].strip()
     try:
-        user, auth_type = await authenticate_credential(
-            session,
-            raw,
-            id_token=x_auth0_id_token,
-        )
+        user, auth_type = await authenticate_credential(session, raw)
         request.state.auth_type = auth_type
         return user
     except HTTPException:

@@ -155,7 +155,7 @@ def test_cloudflare_setup_script_free_tier_limits_and_dry_run(capsys):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
-    waf_rules = mod.build_waf_custom_rules("streamkeeper.phucndh.tech")
+    waf_rules = mod.build_waf_custom_rules("streamkeeper.dpdns.org")
     assert len(waf_rules) == 5, "Cloudflare Free tier allows at most 5 WAF custom rules"
     for rule in waf_rules:
         assert " starts_with " not in rule["expression"], (
@@ -167,7 +167,7 @@ def test_cloudflare_setup_script_free_tier_limits_and_dry_run(capsys):
     assert rl_rules[0]["ratelimit"]["period"] == 10
     assert " starts_with " not in rl_rules[0]["expression"]
 
-    zt = mod.build_zero_trust_staging_app("staging.streamkeeper.phucndh.tech", ["admin@example.com"])
+    zt = mod.build_zero_trust_staging_app("staging.streamkeeper.dpdns.org", ["admin@example.com"])
     assert zt["application"]["http_only_cookie_attribute"] is True
     assert zt["policy"]["include"] == [{"email": {"email": "admin@example.com"}}]
 

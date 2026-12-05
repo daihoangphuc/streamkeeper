@@ -1,4 +1,4 @@
-"""Comprehensive test suite for Auth0 OIDC, RBAC, Dual-Auth, and Audit Logs."""
+"""Comprehensive test suite for Google OIDC, RBAC, Dual-Auth, and Audit Logs."""
 from __future__ import annotations
 
 import base64
@@ -15,11 +15,11 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from apps.api.auth import authenticate_credential, require_role
-from apps.api.auth0 import (
+from apps.api.oidc import (
     check_user_permission,
-    get_or_sync_auth0_user,
+    get_or_sync_oidc_user,
     set_test_jwks_override,
-    verify_auth0_jwt,
+    verify_google_id_token,
 )
 from apps.api.routers.audit import list_audit_logs
 from apps.api.routers.organizations import OrgCreateIn, create_organization, list_user_organizations
@@ -46,7 +46,6 @@ def int_to_b64url(val: int) -> str:
     return base64.urlsafe_b64encode(val.to_bytes(byte_len, "big")).rstrip(b"=").decode("ascii")
 
 
-# RSA Key Pair Fixture for Testing
 @pytest.fixture(scope="module")
 def rsa_keys():
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -56,7 +55,7 @@ def rsa_keys():
         encryption_algorithm=serialization.NoEncryption(),
     )
     pub = private_key.public_key().public_numbers()
-    kid = "test-auth0-key-1"
+    kid = "test-google-oidc-key-1"
     jwk = {
         "kty": "RSA",
         "use": "sig",
@@ -86,222 +85,232 @@ class DummyRequest:
 
 
 @pytest.mark.asyncio
-async def test_auth0_jwt_verification_and_jit_provisioning(rsa_keys, monkeypatch):
-    """Test standard RS256 token verification and Just-In-Time user provisioning."""
-    domain = "dev-test.auth0.com"
-    audience = "https://api.streamkeeper.test"
-    issuer = f"https://{domain}/"
-
-    monkeypatch.setenv("AUTH0_DOMAIN", domain)
-    monkeypatch.setenv("AUTH0_AUDIENCE", audience)
-    monkeypatch.setenv("AUTH0_ISSUER", issuer)
-
-    # Force re-read settings
+async def test_google_oidc_jwt_verification_and_jit_provisioning(rsa_keys, monkeypatch):
+    """Test standard RS256 Google ID token verification and Just-In-Time user provisioning."""
+    client_id = "639804421045-rbac-test.apps.googleusercontent.com"
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", client_id)
     get_settings.cache_clear()
     set_test_jwks_override(rsa_keys["jwks"])
+    try:
+        now = int(time.time())
+        sub_raw = f"test_user_{uuid4().hex[:8]}"
+        email = f"alice_{uuid4().hex[:6]}@example.com"
+        payload = {
+            "iss": "https://accounts.google.com",
+            "aud": client_id,
+            "sub": sub_raw,
+            "email": email,
+            "email_verified": True,
+            "name": "Alice Tester",
+            "picture": "https://example.com/alice.png",
+            "exp": now + 3600,
+            "iat": now,
+        }
 
-    now = int(time.time())
-    payload = {
-        "iss": issuer,
-        "aud": audience,
-        "sub": "auth0|test_user_12345",
-        "email": "alice.streamkeeper@example.com",
-        "email_verified": True,
-        "name": "Alice Tester",
-        "picture": "https://example.com/alice.png",
-        "exp": now + 3600,
-        "iat": now,
-    }
-
-    token = jwt.encode(
-        payload,
-        rsa_keys["private_pem"],
-        algorithm="RS256",
-        headers={"kid": rsa_keys["kid"]},
-    )
-
-    # 1. Verify token directly
-    verified = await verify_auth0_jwt(token)
-    assert verified["sub"] == "auth0|test_user_12345"
-    assert verified["email"] == "alice.streamkeeper@example.com"
-
-    # 2. JIT User Provisioning
-    async with session_scope() as session:
-        user = await get_or_sync_auth0_user(session, verified)
-        assert user.auth_subject == "auth0|test_user_12345"
-        assert user.email == "alice.streamkeeper@example.com"
-        assert user.name == "Alice Tester"
-        assert user.role in ("member", "operator")
-        user_id = user.id
-
-    # 3. Call again with updated profile
-    payload["name"] = "Alice SuperTester"
-    updated_token = jwt.encode(
-        payload,
-        rsa_keys["private_pem"],
-        algorithm="RS256",
-        headers={"kid": rsa_keys["kid"]},
-    )
-    verified_updated = await verify_auth0_jwt(updated_token)
-
-    async with session_scope() as session:
-        user_again = await get_or_sync_auth0_user(session, verified_updated)
-        assert user_again.id == user_id
-        assert user_again.name == "Alice SuperTester"
-
-
-@pytest.mark.asyncio
-async def test_auth0_account_linking(rsa_keys, monkeypatch):
-    """Test linking an Auth0 subject to an existing legacy API key user with the same email."""
-    domain = "dev-test.auth0.com"
-    audience = "https://api.streamkeeper.test"
-    issuer = f"https://{domain}/"
-
-    monkeypatch.setenv("AUTH0_DOMAIN", domain)
-    monkeypatch.setenv("AUTH0_AUDIENCE", audience)
-    monkeypatch.setenv("AUTH0_ISSUER", issuer)
-    get_settings.cache_clear()
-    set_test_jwks_override(rsa_keys["jwks"])
-
-    email = f"bob_{uuid4().hex[:6]}@example.com"
-
-    # Create pre-existing user with API key only
-    async with session_scope() as session:
-        legacy_user = User(
-            email=email,
-            api_key_hash=hashlib.sha256(b"secret-legacy-key").hexdigest(),
-            role="admin",
+        token = jwt.encode(
+            payload,
+            rsa_keys["private_pem"],
+            algorithm="RS256",
+            headers={"kid": rsa_keys["kid"]},
         )
-        session.add(legacy_user)
-        await session.flush()
-        legacy_id = legacy_user.id
 
-    # Auth0 token with same email but new sub
-    payload = {
-        "iss": issuer,
-        "aud": audience,
-        "sub": "google-oauth2|998877",
-        "email": email,
-        "email_verified": True,
-        "name": "Bob Linked",
-        "exp": int(time.time()) + 3600,
-    }
-    token = jwt.encode(
-        payload,
-        rsa_keys["private_pem"],
-        algorithm="RS256",
-        headers={"kid": rsa_keys["kid"]},
-    )
-    verified = await verify_auth0_jwt(token)
+        # 1. Verify token directly
+        verified = await verify_google_id_token(token)
+        assert verified["sub"] == f"google|{sub_raw}"
+        assert verified["email"] == email
 
-    async with session_scope() as session:
-        linked_user = await get_or_sync_auth0_user(session, verified)
-        assert linked_user.id == legacy_id
-        assert linked_user.auth_subject == "google-oauth2|998877"
-        assert linked_user.name == "Bob Linked"
-        # Preserves admin role
-        assert linked_user.role == "admin"
+        # 2. JIT User Provisioning
+        async with session_scope() as session:
+            user = await get_or_sync_oidc_user(session, verified)
+            assert user.auth_subject == f"google|{sub_raw}"
+            assert user.email == email
+            assert user.name == "Alice Tester"
+            assert user.role in ("member", "operator")
+            user_id = user.id
+
+        # 3. Call again with updated profile
+        payload["name"] = "Alice SuperTester"
+        updated_token = jwt.encode(
+            payload,
+            rsa_keys["private_pem"],
+            algorithm="RS256",
+            headers={"kid": rsa_keys["kid"]},
+        )
+        verified_updated = await verify_google_id_token(updated_token)
+
+        async with session_scope() as session:
+            user_again = await get_or_sync_oidc_user(session, verified_updated)
+            assert user_again.id == user_id
+            assert user_again.name == "Alice SuperTester"
+    finally:
+        set_test_jwks_override(None)
+        get_settings.cache_clear()
 
 
 @pytest.mark.asyncio
-async def test_auth0_jwt_expired_and_invalid_claims(rsa_keys, monkeypatch):
+async def test_google_oidc_account_linking(rsa_keys, monkeypatch):
+    """Test linking a Google OIDC subject to an existing legacy API key user with the same email."""
+    client_id = "639804421045-link-test.apps.googleusercontent.com"
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", client_id)
+    get_settings.cache_clear()
+    set_test_jwks_override(rsa_keys["jwks"])
+    try:
+        email = f"bob_{uuid4().hex[:6]}@example.com"
+
+        async with session_scope() as session:
+            legacy_user = User(
+                email=email,
+                api_key_hash=hashlib.sha256(b"secret-legacy-key").hexdigest(),
+                role="admin",
+            )
+            session.add(legacy_user)
+            await session.flush()
+            legacy_id = legacy_user.id
+
+        sub_raw = f"998877_{uuid4().hex[:6]}"
+        payload = {
+            "iss": "https://accounts.google.com",
+            "aud": client_id,
+            "sub": sub_raw,
+            "email": email,
+            "email_verified": True,
+            "name": "Bob Linked",
+            "exp": int(time.time()) + 3600,
+        }
+        token = jwt.encode(
+            payload,
+            rsa_keys["private_pem"],
+            algorithm="RS256",
+            headers={"kid": rsa_keys["kid"]},
+        )
+        verified = await verify_google_id_token(token)
+
+        async with session_scope() as session:
+            linked_user = await get_or_sync_oidc_user(session, verified)
+            assert linked_user.id == legacy_id
+            assert linked_user.auth_subject == f"google|{sub_raw}"
+            assert linked_user.name == "Bob Linked"
+            # Preserves admin role
+            assert linked_user.role == "admin"
+    finally:
+        set_test_jwks_override(None)
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_google_oidc_jwt_expired_and_invalid_claims(rsa_keys, monkeypatch):
     """Test that expired tokens or wrong audience/issuer are rejected with 401."""
-    domain = "dev-test.auth0.com"
-    audience = "https://api.streamkeeper.test"
-    issuer = f"https://{domain}/"
-
-    monkeypatch.setenv("AUTH0_DOMAIN", domain)
-    monkeypatch.setenv("AUTH0_AUDIENCE", audience)
-    monkeypatch.setenv("AUTH0_ISSUER", issuer)
+    client_id = "639804421045-invalid-test.apps.googleusercontent.com"
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", client_id)
     get_settings.cache_clear()
     set_test_jwks_override(rsa_keys["jwks"])
+    try:
+        now = int(time.time())
 
-    now = int(time.time())
+        # 1. Expired token
+        expired_token = jwt.encode(
+            {
+                "iss": "https://accounts.google.com",
+                "aud": client_id,
+                "sub": "expired_user",
+                "exp": now - 300,
+            },
+            rsa_keys["private_pem"],
+            algorithm="RS256",
+            headers={"kid": rsa_keys["kid"]},
+        )
+        with pytest.raises(HTTPException) as exc_info:
+            await verify_google_id_token(expired_token)
+        assert exc_info.value.status_code == 401
+        assert "expired" in exc_info.value.detail.lower()
 
-    # 1. Expired token
-    expired_payload = {
-        "iss": issuer,
-        "aud": audience,
-        "sub": "auth0|expired_user",
-        "exp": now - 300,
-    }
-    expired_token = jwt.encode(
-        expired_payload,
-        rsa_keys["private_pem"],
-        algorithm="RS256",
-        headers={"kid": rsa_keys["kid"]},
-    )
-    with pytest.raises(HTTPException) as exc_info:
-        await verify_auth0_jwt(expired_token)
-    assert exc_info.value.status_code == 401
-    assert "het han" in exc_info.value.detail or "expired" in exc_info.value.detail.lower()
-
-    # 2. Invalid Audience
-    bad_aud_payload = {
-        "iss": issuer,
-        "aud": "https://wrong.audience.com",
-        "sub": "auth0|wrong_aud_user",
-        "exp": now + 3600,
-    }
-    bad_aud_token = jwt.encode(
-        bad_aud_payload,
-        rsa_keys["private_pem"],
-        algorithm="RS256",
-        headers={"kid": rsa_keys["kid"]},
-    )
-    with pytest.raises(HTTPException) as exc_info:
-        await verify_auth0_jwt(bad_aud_token)
-    assert exc_info.value.status_code == 401
+        # 2. Invalid Audience
+        bad_aud_token = jwt.encode(
+            {
+                "iss": "https://accounts.google.com",
+                "aud": "wrong-client.apps.googleusercontent.com",
+                "sub": "wrong_aud_user",
+                "exp": now + 3600,
+            },
+            rsa_keys["private_pem"],
+            algorithm="RS256",
+            headers={"kid": rsa_keys["kid"]},
+        )
+        with pytest.raises(HTTPException) as exc_info:
+            await verify_google_id_token(bad_aud_token)
+        assert exc_info.value.status_code == 401
+    finally:
+        set_test_jwks_override(None)
+        get_settings.cache_clear()
 
 
 @pytest.mark.asyncio
-async def test_dual_auth_api_key_and_jwt(rsa_keys, monkeypatch):
-    """Test that Dual-Auth correctly dispatches both static API key and Auth0 JWT."""
-    domain = "dev-test.auth0.com"
-    audience = "https://api.streamkeeper.test"
-    issuer = f"https://{domain}/"
-
-    monkeypatch.setenv("AUTH0_DOMAIN", domain)
-    monkeypatch.setenv("AUTH0_AUDIENCE", audience)
-    monkeypatch.setenv("AUTH0_ISSUER", issuer)
+async def test_dual_auth_api_key_and_google_jwt(rsa_keys, monkeypatch):
+    """Test that Dual-Auth correctly dispatches both static API key and Google OIDC JWT."""
+    client_id = "639804421045-dual-test.apps.googleusercontent.com"
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", client_id)
     get_settings.cache_clear()
     set_test_jwks_override(rsa_keys["jwks"])
+    try:
+        raw_api_key = f"sk_live_legacy_{uuid4().hex[:10]}"
+        key_hash = hashlib.sha256(raw_api_key.encode("utf-8")).hexdigest()
 
-    raw_api_key = "sk-live-legacy-secret-key-12345"
-    key_hash = hashlib.sha256(raw_api_key.encode("utf-8")).hexdigest()
+        async with session_scope() as session:
+            user_key = User(
+                email=f"apikey_user_{uuid4().hex[:6]}@example.com",
+                api_key_hash=key_hash,
+                role="operator",
+            )
+            session.add(user_key)
+            await session.flush()
+            api_user_id = user_key.id
 
-    async with session_scope() as session:
-        user_key = User(email="apikey_user@example.com", api_key_hash=key_hash, role="operator")
-        session.add(user_key)
-        await session.flush()
-        api_user_id = user_key.id
+        # A. Authenticate via API Key
+        async with session_scope() as session:
+            auth_user_1, auth_type_1 = await authenticate_credential(session, raw_api_key)
+            assert auth_user_1.id == api_user_id
+            assert auth_type_1 == "api_key"
 
-    # A. Authenticate via Legacy API Key
-    async with session_scope() as session:
-        auth_user_1, auth_type_1 = await authenticate_credential(session, raw_api_key)
-        assert auth_user_1.id == api_user_id
-        assert auth_type_1 == "api_key"
+        # B. Authenticate via Google OIDC JWT
+        sub_raw = f"dual_jwt_{uuid4().hex[:6]}"
+        jwt_token = jwt.encode(
+            {
+                "iss": "https://accounts.google.com",
+                "aud": client_id,
+                "sub": sub_raw,
+                "email": f"jwt_user_{uuid4().hex[:6]}@example.com",
+                "email_verified": True,
+                "exp": int(time.time()) + 3600,
+            },
+            rsa_keys["private_pem"],
+            algorithm="RS256",
+            headers={"kid": rsa_keys["kid"]},
+        )
 
-    # B. Authenticate via Auth0 JWT
-    jwt_payload = {
-        "iss": issuer,
-        "aud": audience,
-        "sub": "auth0|dual_jwt_user_1",
-        "email": "jwt_user@example.com",
-        "email_verified": True,
-        "exp": int(time.time()) + 3600,
-    }
-    jwt_token = jwt.encode(
-        jwt_payload,
-        rsa_keys["private_pem"],
-        algorithm="RS256",
-        headers={"kid": rsa_keys["kid"]},
-    )
+        async with session_scope() as session:
+            auth_user_2, auth_type_2 = await authenticate_credential(session, jwt_token)
+            assert auth_user_2.auth_subject == f"google|{sub_raw}"
+            assert auth_type_2 == "google_oidc"
 
-    async with session_scope() as session:
-        auth_user_2, auth_type_2 = await authenticate_credential(session, jwt_token)
-        assert auth_user_2.auth_subject == "auth0|dual_jwt_user_1"
-        assert auth_type_2 == "auth0_jwt"
+        # C. Non-Google JWT (e.g., legacy Auth0 issuer) must be rejected with 401
+        non_google_jwt = jwt.encode(
+            {
+                "iss": "https://legacy.auth0.example/",
+                "aud": "https://api.example.com",
+                "sub": "auth0|legacy_user",
+                "exp": int(time.time()) + 3600,
+            },
+            rsa_keys["private_pem"],
+            algorithm="RS256",
+            headers={"kid": rsa_keys["kid"]},
+        )
+        async with session_scope() as session:
+            with pytest.raises(HTTPException) as exc_non_google:
+                await authenticate_credential(session, non_google_jwt)
+            assert exc_non_google.value.status_code == 401
+    finally:
+        set_test_jwks_override(None)
+        get_settings.cache_clear()
 
 
 @pytest.mark.asyncio
@@ -414,7 +423,6 @@ async def test_owner_visibility_without_user_target():
             session.add(plat)
             await session.flush()
 
-        # 1. Create a target without any user_target
         target_id = uuid4()
         target = Target(
             id=target_id,
@@ -425,7 +433,6 @@ async def test_owner_visibility_without_user_target():
         session.add(target)
         await session.flush()
 
-        # 2. Create session and recording
         sess_id = uuid4()
         rec_sess = RecordingSession(
             id=sess_id,
@@ -445,7 +452,6 @@ async def test_owner_visibility_without_user_target():
         )
         session.add(rec_file)
 
-        # 3. Create owner user and normal member user
         owner_user = User(
             id=uuid4(),
             email=f"owner_{uuid4().hex[:6]}@test.com",
@@ -461,17 +467,14 @@ async def test_owner_visibility_without_user_target():
 
     dummy_req = DummyRequest()
 
-    # Owner should see target in list_targets
     async with session_scope() as session:
         owner = await session.get(User, owner_user.id)
         targets = await list_targets(request=dummy_req, session=session, user=owner)
         assert any(t.id == target_id for t in targets)
 
-        # Owner can get_target
         target_out = await get_target(target_id=target_id, request=dummy_req, session=session, user=owner)
         assert target_out.id == target_id
 
-        # Owner can list_sessions_batch
         sessions_out = await list_sessions_batch(
             request=dummy_req,
             target_id=target_id,
@@ -480,11 +483,9 @@ async def test_owner_visibility_without_user_target():
         )
         assert any(s.id == sess_id for s in sessions_out)
 
-        # Owner can query recordings via _owned_stmt
         rec_rows = (await session.execute(_owned_stmt(owner).where(RecordingFile.id == rec_file_id))).all()
         assert len(rec_rows) == 1
 
-    # Normal member should NOT see the target/sessions/recordings (multi-tenant isolation)
     async with session_scope() as session:
         member = await session.get(User, member_user.id)
         member_targets = await list_targets(request=dummy_req, session=session, user=member)
@@ -504,7 +505,6 @@ async def test_owner_visibility_without_user_target():
 
         member_rec_rows = (await session.execute(_owned_stmt(member).where(RecordingFile.id == rec_file_id))).all()
         assert len(member_rec_rows) == 0
-
 
 
 @pytest.mark.asyncio
@@ -533,17 +533,14 @@ async def test_non_admin_storage_redaction_and_viewer_write_guards(monkeypatch):
         session.add_all([member, owner, viewer])
         await session.flush()
 
-        # 1. Member must NOT receive operator system_default_chat_id or bot_pool_size
         member_storage = await get_storage_settings(user=member)
         assert member_storage.system_default_chat_id is None
         assert member_storage.bot_pool_size == 0
 
-        # 2. Owner/Admin still receives system_default_chat_id and bot_pool_size
         owner_storage = await get_storage_settings(user=owner)
         assert owner_storage.system_default_chat_id == "-100999888777"
         assert owner_storage.bot_pool_size == 2
 
-        # 3. Read-only viewer gets 403 on write/side-effect endpoints
         dummy_req = MagicMock()
         dummy_req.state = MagicMock(lang="en", correlation_id="cid")
         dummy_req.client = None

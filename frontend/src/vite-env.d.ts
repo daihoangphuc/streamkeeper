@@ -9,11 +9,6 @@ interface ImportMetaEnv {
    * (Free/Pro) vẫn bị giới hạn 100 MB/request.
    */
   readonly VITE_NODE_API_URL?: string;
-  /** Optional Auth0 OIDC SPA configuration. */
-  readonly VITE_AUTH0_DOMAIN?: string;
-  readonly VITE_AUTH0_CLIENT_ID?: string;
-  readonly VITE_AUTH0_AUDIENCE?: string;
-  readonly VITE_AUTH0_REDIRECT_URI?: string;
 }
 
 interface ImportMeta {

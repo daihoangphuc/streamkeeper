@@ -277,7 +277,7 @@ def _resolve_auth_provider(u: User) -> str:
     if subject.startswith("google|"):
         return "google"
     if subject:
-        return "auth0"
+        return "oidc"
     if getattr(u, "api_key_hash", None):
         return "api_key"
     return "pending"
@@ -294,7 +294,7 @@ class UserAdminOut(BaseModel):
     is_suspended: bool = False
     suspended_reason: str | None = None
     auth_subject: str | None = None
-    is_linked_auth0: bool = False
+    is_linked_oidc: bool = False
     has_api_key: bool = False
     auth_provider: str = "pending"
     telegram_chat_id: str | None = None
@@ -539,7 +539,7 @@ def _to_user_admin_out(
         is_suspended=is_susp,
         suspended_reason=getattr(u, "suspended_reason", None),
         auth_subject=u.auth_subject,
-        is_linked_auth0=bool(u.auth_subject),
+        is_linked_oidc=bool(u.auth_subject),
         has_api_key=bool(u.api_key_hash),
         auth_provider=_resolve_auth_provider(u),
         telegram_chat_id=u.telegram_chat_id,
@@ -667,7 +667,7 @@ async def create_user(
     current_user: User = Depends(require_role(["admin", "owner"])),
     db: AsyncSession = Depends(get_session),
 ) -> UserAdminOut:
-    """Tạo mới một người dùng (hỗ trợ đăng nhập Auth0)."""
+    """Tạo mới một người dùng (hỗ trợ đăng nhập Google OIDC / API key)."""
     clean_email = str(payload.email).strip().lower()
     if not clean_email or "@" not in clean_email or "." not in clean_email:
         raise HTTPException(

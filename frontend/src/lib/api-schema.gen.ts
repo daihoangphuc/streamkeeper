@@ -1010,7 +1010,7 @@ export interface paths {
         put?: never;
         /**
          * Create User
-         * @description Tạo mới một người dùng (hỗ trợ đăng nhập Auth0).
+         * @description Tạo mới một người dùng (hỗ trợ đăng nhập Google OIDC / API key).
          */
         post: operations["create_user_api_v1_users_post"];
         delete?: never;
@@ -1045,6 +1045,26 @@ export interface paths {
          * @description Cập nhật thông tin/vai trò của người dùng.
          */
         patch: operations["update_user_api_v1_users__user_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/users/{user_id}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Merge User
+         * @description Gộp toàn bộ dữ liệu từ user_id sang target_user_id và xóa tài khoản nguồn.
+         */
+        post: operations["merge_user_api_v1_users__user_id__merge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/audit-logs": {
@@ -1212,7 +1232,7 @@ export interface paths {
         };
         /**
          * Get Billing Plans
-         * @description Public plan catalog with pricing in VND, TTL, and gateway readiness.
+         * @description Public plan catalog with global USD pricing (Polar.sh) and capped Studio tier.
          */
         get: operations["get_billing_plans_api_v1_billing_plans_get"];
         put?: never;
@@ -1234,7 +1254,7 @@ export interface paths {
         put?: never;
         /**
          * Create Billing Order
-         * @description Create a pending upgrade order with a unique SK... code and 10-minute TTL.
+         * @description Create a pending upgrade order and (for Polar) open a real hosted checkout session.
          */
         post: operations["create_billing_order_api_v1_billing_orders_post"];
         delete?: never;
@@ -1283,6 +1303,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/billing/portal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Billing Portal Session
+         * @description Create a pre-authenticated Polar.sh Customer Portal session URL.
+         *
+         *     Allows existing subscribers to upgrade/downgrade between Pro and Studio with
+         *     automatic proration, switch billing cycles, download invoices, update cards,
+         *     or cancel renewal without hitting duplicate-subscription checkout errors.
+         */
+        post: operations["create_billing_portal_session_api_v1_billing_portal_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/billing/orders/{order_code}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Billing Order
+         * @description Cancel an unpaid pending billing order (owner or admin only).
+         */
+        post: operations["cancel_billing_order_api_v1_billing_orders__order_code__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/billing/orders/{order_code}/confirm": {
         parameters: {
             query?: never;
@@ -1303,6 +1367,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/billing/admin/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Admin Billing Summary
+         * @description Admin-only revenue, MRR, user-tier distribution, risk signals, and recent orders.
+         */
+        get: operations["get_admin_billing_summary_api_v1_billing_admin_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/billing/orders/{order_code}/refund": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refund Billing Order
+         * @description Admin-only: refund a paid order via Polar, cancel subscription, downgrade, and enforce cap.
+         */
+        post: operations["refund_billing_order_api_v1_billing_orders__order_code__refund_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/billing/users/{user_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke User Subscription
+         * @description Admin-only: revoke a user's active plan, optionally refund latest paid order, and suspend.
+         */
+        post: operations["revoke_user_subscription_api_v1_billing_users__user_id__revoke_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/billing/webhook/{provider}": {
         parameters: {
             query?: never;
@@ -1314,10 +1438,11 @@ export interface paths {
         put?: never;
         /**
          * Billing Webhook
-         * @description Provider-agnostic payment webhook delegated to the PaymentProvider adapter.
+         * @description Provider-agnostic payment webhook (Polar Standard Webhooks + legacy adapters).
          *
-         *     Fail-closed: returns 503 until BILLING_WEBHOOK_SECRET is configured.
-         *     Enforces signature verification, order expiry, amount check, and atomic idempotency.
+         *     Fail-closed: returns 503 until the provider webhook secret is configured.
+         *     Enforces cryptographic signature verification and atomic idempotency so
+         *     Cloudflare Queues at-least-once retries are always safe.
          */
         post: operations["billing_webhook_api_v1_billing_webhook__provider__post"];
         delete?: never;
@@ -1342,6 +1467,237 @@ export interface components {
             /** Tags */
             tags?: string[];
         };
+        /** AdminBillingOrderOut */
+        AdminBillingOrderOut: {
+            /** Id */
+            id: string;
+            /** Order Code */
+            order_code: string;
+            /** User Id */
+            user_id: string;
+            /** User Email */
+            user_email: string;
+            /** User Name */
+            user_name?: string | null;
+            /**
+             * User Plan Tier
+             * @default free
+             */
+            user_plan_tier: string;
+            /**
+             * User Is Suspended
+             * @default false
+             */
+            user_is_suspended: boolean;
+            /** Plan Tier */
+            plan_tier: string;
+            /** Billing Cycle */
+            billing_cycle: string;
+            /**
+             * Amount Cents
+             * @default 0
+             */
+            amount_cents: number;
+            /**
+             * Amount Vnd
+             * @default 0
+             */
+            amount_vnd: number;
+            /**
+             * Currency
+             * @default USD
+             */
+            currency: string;
+            /**
+             * Duration Days
+             * @default 30
+             */
+            duration_days: number;
+            /** Status */
+            status: string;
+            /** Provider */
+            provider: string;
+            /** Provider Tx Id */
+            provider_tx_id?: string | null;
+            /** Polar Subscription Id */
+            polar_subscription_id?: string | null;
+            /** Note */
+            note?: string | null;
+            /** Paid At */
+            paid_at?: string | null;
+            /** Refunded At */
+            refunded_at?: string | null;
+            /** Refund Reason */
+            refund_reason?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Risk Flags */
+            risk_flags?: string[];
+        };
+        /** AdminBillingSummaryOut */
+        AdminBillingSummaryOut: {
+            /**
+             * Currency
+             * @default USD
+             */
+            currency: string;
+            /**
+             * Net Revenue Usd Cents
+             * @default 0
+             */
+            net_revenue_usd_cents: number;
+            /**
+             * Gross Revenue Usd Cents
+             * @default 0
+             */
+            gross_revenue_usd_cents: number;
+            /**
+             * Refunded Usd Cents
+             * @default 0
+             */
+            refunded_usd_cents: number;
+            /**
+             * Revenue 30D Usd Cents
+             * @default 0
+             */
+            revenue_30d_usd_cents: number;
+            /**
+             * Mrr Estimate Usd Cents
+             * @default 0
+             */
+            mrr_estimate_usd_cents: number;
+            /**
+             * Paid Orders Count
+             * @default 0
+             */
+            paid_orders_count: number;
+            /**
+             * Pending Orders Count
+             * @default 0
+             */
+            pending_orders_count: number;
+            /**
+             * Refunded Orders Count
+             * @default 0
+             */
+            refunded_orders_count: number;
+            /**
+             * Cancelled Orders Count
+             * @default 0
+             */
+            cancelled_orders_count: number;
+            users: components["schemas"]["AdminBillingUsersSummaryOut"];
+            /** Recent Orders */
+            recent_orders?: components["schemas"]["AdminBillingOrderOut"][];
+        };
+        /** AdminBillingUsersSummaryOut */
+        AdminBillingUsersSummaryOut: {
+            /**
+             * Total Users
+             * @default 0
+             */
+            total_users: number;
+            /**
+             * Admin Users
+             * @default 0
+             */
+            admin_users: number;
+            /**
+             * Free Users
+             * @default 0
+             */
+            free_users: number;
+            /**
+             * Expired Users
+             * @default 0
+             */
+            expired_users: number;
+            /**
+             * Pro Users
+             * @default 0
+             */
+            pro_users: number;
+            /**
+             * Studio Users
+             * @default 0
+             */
+            studio_users: number;
+            /**
+             * Suspended Users
+             * @default 0
+             */
+            suspended_users: number;
+            /**
+             * Flagged Users
+             * @default 0
+             */
+            flagged_users: number;
+        };
+        /** AdminRefundIn */
+        AdminRefundIn: {
+            /**
+             * Issue Gateway Refund
+             * @default true
+             */
+            issue_gateway_refund: boolean;
+            /**
+             * Cancel Subscription
+             * @default true
+             */
+            cancel_subscription: boolean;
+            /**
+             * Suspend User
+             * @default false
+             */
+            suspend_user: boolean;
+            /**
+             * Reason
+             * @default fraudulent
+             * @enum {string}
+             */
+            reason: "fraudulent" | "customer_request" | "duplicate" | "service_disruption" | "satisfaction_guarantee" | "other";
+            /** Comment */
+            comment?: string | null;
+        };
+        /** AdminRevokeActionOut */
+        AdminRevokeActionOut: {
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+            /** User Id */
+            user_id: string;
+            /** Order Code */
+            order_code?: string | null;
+            /**
+             * Refunded
+             * @default false
+             */
+            refunded: boolean;
+            /** Refund Id */
+            refund_id?: string | null;
+            /**
+             * Subscription Cancelled
+             * @default false
+             */
+            subscription_cancelled: boolean;
+            /**
+             * User Suspended
+             * @default false
+             */
+            user_suspended: boolean;
+            /**
+             * Paused Targets Count
+             * @default 0
+             */
+            paused_targets_count: number;
+            /** Message */
+            message: string;
+        };
         /**
          * ArchiveDayOut
          * @description One local calendar day in the archive rhythm chart.
@@ -1358,7 +1714,7 @@ export interface components {
         };
         /**
          * ArchiveStorageOut
-         * @description All-time totals plus the per-day window, from one ownership scope.
+         * @description All-time totals plus the per-day window and top targets, from one ownership scope.
          */
         ArchiveStorageOut: {
             /** Storage Bytes */
@@ -1369,6 +1725,8 @@ export interface components {
             storage_duration_seconds: number;
             /** Days */
             days: components["schemas"]["ArchiveDayOut"][];
+            /** Top Targets */
+            top_targets?: components["schemas"]["TargetStorageOut"][];
         };
         /** AuditLogListOut */
         AuditLogListOut: {
@@ -1407,11 +1765,22 @@ export interface components {
              * Id
              * @enum {string}
              */
-            id: "free" | "pro" | "unlimited";
+            id: "free" | "pro" | "studio";
             /** Max Targets */
             max_targets: number;
             /** Can Export Mp4 */
             can_export_mp4: boolean;
+            /**
+             * Is Trial
+             * @default false
+             */
+            is_trial: boolean;
+            /** Trial Days */
+            trial_days?: number | null;
+            /** Prices Usd Cents */
+            prices_usd_cents: {
+                [key: string]: number;
+            };
             /** Prices Vnd */
             prices_vnd: {
                 [key: string]: number;
@@ -1425,14 +1794,37 @@ export interface components {
         BillingPlansOut: {
             /**
              * Currency
-             * @default VND
+             * @default USD
              */
             currency: string;
-            /** Vietqr Configured */
+            /**
+             * Primary Provider
+             * @default polar
+             */
+            primary_provider: string;
+            /**
+             * Trial Days
+             * @default 7
+             */
+            trial_days: number;
+            /**
+             * Polar Configured
+             * @default false
+             */
+            polar_configured: boolean;
+            /**
+             * Polar Sandbox
+             * @default false
+             */
+            polar_sandbox: boolean;
+            /**
+             * Vietqr Configured
+             * @default false
+             */
             vietqr_configured: boolean;
             /**
              * Order Ttl Seconds
-             * @default 600
+             * @default 1800
              */
             order_ttl_seconds: number;
             /** Supported Providers */
@@ -1443,6 +1835,11 @@ export interface components {
             bank_account_masked?: string | null;
             /** Plans */
             plans: components["schemas"]["BillingPlanOut"][];
+        };
+        /** BillingPortalOut */
+        BillingPortalOut: {
+            /** Portal Url */
+            portal_url: string;
         };
         /** Body_upload_export_file_api_v1_nodes_upload_export_file_post */
         Body_upload_export_file_api_v1_nodes_upload_export_file_post: {
@@ -1552,7 +1949,7 @@ export interface components {
              * Plan Tier
              * @enum {string}
              */
-            plan_tier: "pro" | "unlimited";
+            plan_tier: "pro" | "studio";
             /**
              * Billing Cycle
              * @default monthly
@@ -1561,7 +1958,7 @@ export interface components {
             billing_cycle: "monthly" | "quarterly" | "yearly";
             /**
              * Provider
-             * @default vietqr
+             * @default polar
              */
             provider: string;
         };
@@ -1692,8 +2089,9 @@ export interface components {
             /**
              * Status
              * @default finished
+             * @enum {string}
              */
-            status: string;
+            status: "finished" | "failed";
             /** Error Message */
             error_message?: string | null;
             /** File Size Bytes */
@@ -2011,6 +2409,11 @@ export interface components {
             plan_tier: string;
             /** Billing Cycle */
             billing_cycle: string;
+            /**
+             * Amount Cents
+             * @default 0
+             */
+            amount_cents: number;
             /** Amount Vnd */
             amount_vnd: number;
             /** Currency */
@@ -2023,10 +2426,16 @@ export interface components {
             provider: string;
             /** Provider Tx Id */
             provider_tx_id?: string | null;
+            /** Polar Subscription Id */
+            polar_subscription_id?: string | null;
             /** Note */
             note?: string | null;
             /** Paid At */
             paid_at?: string | null;
+            /** Refunded At */
+            refunded_at?: string | null;
+            /** Refund Reason */
+            refund_reason?: string | null;
             /**
              * Expires At
              * Format: date-time
@@ -2512,6 +2921,20 @@ export interface components {
              */
             already_stopping: boolean;
         };
+        /**
+         * TargetStorageOut
+         * @description Per-target all-time archive storage breakdown.
+         */
+        TargetStorageOut: {
+            /** Username */
+            username: string;
+            /** Display Name */
+            display_name?: string | null;
+            /** Bytes */
+            bytes: number;
+            /** Count */
+            count: number;
+        };
         /** TargetUpdate */
         TargetUpdate: {
             /** Enabled */
@@ -2537,15 +2960,39 @@ export interface components {
              * @default false
              */
             is_admin: boolean;
+            /**
+             * Is Env Admin
+             * @default false
+             */
+            is_env_admin: boolean;
+            /**
+             * Is Suspended
+             * @default false
+             */
+            is_suspended: boolean;
+            /** Suspended Reason */
+            suspended_reason?: string | null;
             /** Auth Subject */
             auth_subject?: string | null;
             /**
-             * Is Linked Auth0
+             * Is Linked Oidc
              * @default false
              */
-            is_linked_auth0: boolean;
+            is_linked_oidc: boolean;
+            /**
+             * Has Api Key
+             * @default false
+             */
+            has_api_key: boolean;
+            /**
+             * Auth Provider
+             * @default pending
+             */
+            auth_provider: string;
             /** Telegram Chat Id */
             telegram_chat_id?: string | null;
+            /** Storage Channel Id */
+            storage_channel_id?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -2562,6 +3009,18 @@ export interface components {
              */
             recordings_count: number;
             /**
+             * Paid Orders Count
+             * @default 0
+             */
+            paid_orders_count: number;
+            /**
+             * Refunded Orders Count
+             * @default 0
+             */
+            refunded_orders_count: number;
+            /** Risk Flags */
+            risk_flags?: string[];
+            /**
              * Plan Tier
              * @default free
              */
@@ -2576,6 +3035,23 @@ export interface components {
              * @default false
              */
             is_plan_expired: boolean;
+            /**
+             * Is Trial
+             * @default false
+             */
+            is_trial: boolean;
+            /**
+             * Is Unlimited
+             * @default false
+             */
+            is_unlimited: boolean;
+            /**
+             * Can Record
+             * @default true
+             */
+            can_record: boolean;
+            /** Trial Days Remaining */
+            trial_days_remaining?: number | null;
             /** Plan Expires At */
             plan_expires_at?: string | null;
             /**
@@ -2604,6 +3080,8 @@ export interface components {
             role: string;
             /** Telegram Chat Id */
             telegram_chat_id?: string | null;
+            /** Storage Channel Id */
+            storage_channel_id?: string | null;
             /** Plan Tier */
             plan_tier?: string | null;
             /** Max Targets Override */
@@ -2622,6 +3100,51 @@ export interface components {
             /** Page Size */
             page_size: number;
         };
+        /** UserMergeIn */
+        UserMergeIn: {
+            /** Target User Id */
+            target_user_id: string;
+        };
+        /** UserMergeOut */
+        UserMergeOut: {
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+            /** Message */
+            message: string;
+            /** Deleted User Id */
+            deleted_user_id: string;
+            /** Deleted Email */
+            deleted_email: string;
+            target_user: components["schemas"]["UserAdminOut"];
+            /**
+             * Moved Targets
+             * @default 0
+             */
+            moved_targets: number;
+            /**
+             * Deduped Targets
+             * @default 0
+             */
+            deduped_targets: number;
+            /**
+             * Moved User Recordings
+             * @default 0
+             */
+            moved_user_recordings: number;
+            /**
+             * Moved Webhooks
+             * @default 0
+             */
+            moved_webhooks: number;
+            /**
+             * Moved Orders
+             * @default 0
+             */
+            moved_orders: number;
+        };
         /** UserProfileOut */
         UserProfileOut: {
             /** Id */
@@ -2639,6 +3162,11 @@ export interface components {
              * @default false
              */
             is_admin: boolean;
+            /**
+             * Is Env Admin
+             * @default false
+             */
+            is_env_admin: boolean;
             /** Auth Subject */
             auth_subject?: string | null;
             /**
@@ -2661,6 +3189,23 @@ export interface components {
              * @default false
              */
             is_plan_expired: boolean;
+            /**
+             * Is Trial
+             * @default false
+             */
+            is_trial: boolean;
+            /**
+             * Is Unlimited
+             * @default false
+             */
+            is_unlimited: boolean;
+            /**
+             * Can Record
+             * @default true
+             */
+            can_record: boolean;
+            /** Trial Days Remaining */
+            trial_days_remaining?: number | null;
             /** Plan Expires At */
             plan_expires_at?: string | null;
             /**
@@ -2678,6 +3223,13 @@ export interface components {
              * @default false
              */
             can_export_mp4: boolean;
+            /**
+             * Is Suspended
+             * @default false
+             */
+            is_suspended: boolean;
+            /** Suspended Reason */
+            suspended_reason?: string | null;
         };
         /** UserStorageSettingsOut */
         UserStorageSettingsOut: {
@@ -2707,12 +3259,18 @@ export interface components {
             role?: string | null;
             /** Telegram Chat Id */
             telegram_chat_id?: string | null;
+            /** Storage Channel Id */
+            storage_channel_id?: string | null;
             /** Plan Tier */
             plan_tier?: string | null;
             /** Max Targets Override */
             max_targets_override?: number | null;
             /** Plan Expires At */
             plan_expires_at?: string | null;
+            /** Is Suspended */
+            is_suspended?: boolean | null;
+            /** Suspended Reason */
+            suspended_reason?: string | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -2792,7 +3350,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -2829,7 +3386,6 @@ export interface operations {
             };
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -2861,7 +3417,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -2894,10 +3449,11 @@ export interface operations {
     };
     list_targets_api_v1_targets_get: {
         parameters: {
-            query?: never;
+            query?: {
+                scope?: string;
+            };
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -2929,7 +3485,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -2965,7 +3520,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path: {
                 target_id: string;
@@ -2999,7 +3553,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path: {
                 target_id: string;
@@ -3033,7 +3586,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path: {
                 target_id: string;
@@ -3067,7 +3619,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path: {
                 target_id: string;
@@ -3105,7 +3656,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path: {
                 target_id: string;
@@ -3139,7 +3689,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path: {
                 target_id: string;
@@ -3174,10 +3723,10 @@ export interface operations {
                 ids?: string | null;
                 target_id?: string | null;
                 limit?: number;
+                scope?: string;
             };
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -3206,10 +3755,11 @@ export interface operations {
     };
     get_session_detail_api_v1_sessions__session_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                scope?: string;
+            };
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path: {
                 session_id: string;
@@ -3247,10 +3797,10 @@ export interface operations {
                 q?: string | null;
                 date_from?: string | null;
                 date_to?: string | null;
+                scope?: string;
             };
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -3282,7 +3832,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path: {
                 recording_id: string;
@@ -3316,7 +3865,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path: {
                 recording_id: string;
@@ -3349,10 +3897,10 @@ export interface operations {
         parameters: {
             query?: {
                 prefetch?: boolean;
+                start_seconds?: number | null;
             };
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path: {
                 recording_id: string;
@@ -3388,7 +3936,6 @@ export interface operations {
             };
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path: {
                 recording_id: string;
@@ -3424,7 +3971,6 @@ export interface operations {
             };
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path: {
                 recording_id: string;
@@ -3458,7 +4004,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path: {
                 recording_id: string;
@@ -3492,7 +4037,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path: {
                 job_id: string;
@@ -3526,7 +4070,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path: {
                 job_id: string;
@@ -3562,7 +4105,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path: {
                 recording_id: string;
@@ -3628,10 +4170,11 @@ export interface operations {
     };
     cleanup_empty_recordings_api_v1_recordings_cleanup_empty_post: {
         parameters: {
-            query?: never;
+            query?: {
+                scope?: string;
+            };
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -3665,7 +4208,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -3697,7 +4239,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -3733,7 +4274,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path: {
                 webhook_id: string;
@@ -3764,10 +4304,11 @@ export interface operations {
     };
     get_event_ticket_api_v1_events_ticket_get: {
         parameters: {
-            query?: never;
+            query?: {
+                scope?: string;
+            };
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -3796,10 +4337,11 @@ export interface operations {
     };
     create_event_ticket_api_v1_events_ticket_post: {
         parameters: {
-            query?: never;
+            query?: {
+                scope?: string;
+            };
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -3832,6 +4374,7 @@ export interface operations {
                 uid: string;
                 exp: string;
                 sig: string;
+                scope?: string;
             };
             header?: never;
             path?: never;
@@ -3864,7 +4407,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -3935,7 +4477,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4380,7 +4921,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path: {
                 node_id: string;
@@ -4416,7 +4956,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path: {
                 node_id: string;
@@ -4452,7 +4991,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4484,7 +5022,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path: {
                 node_id: string;
@@ -4518,7 +5055,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path: {
                 node_id: string;
@@ -4554,7 +5090,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path: {
                 node_id: string;
@@ -4591,10 +5126,11 @@ export interface operations {
     };
     overview_snapshot_api_v1_overview_snapshot_get: {
         parameters: {
-            query?: never;
+            query?: {
+                scope?: string;
+            };
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4629,10 +5165,10 @@ export interface operations {
                 days?: number;
                 tz_offset_minutes?: number;
                 tz_offsets_minutes?: number[];
+                scope?: string;
             };
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4664,7 +5200,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4698,7 +5233,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4736,7 +5270,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4777,7 +5310,6 @@ export interface operations {
             };
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4809,7 +5341,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4843,7 +5374,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4875,7 +5405,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4907,7 +5436,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4943,7 +5471,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -4979,7 +5506,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -5015,7 +5541,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -5053,7 +5578,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -5098,7 +5622,6 @@ export interface operations {
             };
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -5130,7 +5653,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -5166,7 +5688,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path: {
                 user_id: string;
@@ -5200,7 +5721,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path: {
                 user_id: string;
@@ -5236,7 +5756,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path: {
                 user_id: string;
@@ -5269,6 +5788,43 @@ export interface operations {
             };
         };
     };
+    merge_user_api_v1_users__user_id__merge_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserMergeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserMergeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_audit_logs_api_v1_audit_logs_get: {
         parameters: {
             query?: {
@@ -5279,7 +5835,6 @@ export interface operations {
             };
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -5311,7 +5866,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -5343,7 +5897,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -5379,7 +5932,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path: {
                 org_id: string;
@@ -5413,7 +5965,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -5445,7 +5996,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -5477,7 +6027,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -5509,7 +6058,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -5596,7 +6144,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -5632,7 +6179,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -5664,7 +6210,70 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
+            };
+            path: {
+                order_code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentOrderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_billing_portal_session_api_v1_billing_portal_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingPortalOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_billing_order_api_v1_billing_orders__order_code__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
             };
             path: {
                 order_code: string;
@@ -5698,7 +6307,6 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
-                "X-Auth0-Id-Token"?: string | null;
             };
             path: {
                 order_code: string;
@@ -5718,6 +6326,111 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PaymentOrderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_admin_billing_summary_api_v1_billing_admin_summary_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminBillingSummaryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refund_billing_order_api_v1_billing_orders__order_code__refund_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                order_code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminRefundIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRevokeActionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_user_subscription_api_v1_billing_users__user_id__revoke_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminRefundIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRevokeActionOut"];
                 };
             };
             /** @description Validation Error */

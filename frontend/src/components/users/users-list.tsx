@@ -175,8 +175,8 @@ function AuthStatusBadge({ u, lang }: { u: UserAdminItem; lang: Lang }) {
     u.auth_provider ??
     ((u.auth_subject ?? "").startsWith("google|")
       ? "google"
-      : u.is_linked_auth0 || u.auth_subject
-        ? "auth0"
+      : u.is_linked_oidc || u.auth_subject
+        ? "oidc"
         : u.has_api_key
           ? "api_key"
           : "pending");
@@ -192,7 +192,7 @@ function AuthStatusBadge({ u, lang }: { u: UserAdminItem; lang: Lang }) {
       </Badge>
     );
   }
-  if (provider === "auth0") {
+  if (provider === "oidc") {
     return (
       <Badge
         variant="outline"

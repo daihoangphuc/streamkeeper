@@ -27,8 +27,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from apps.api.auth import hash_api_key
-from apps.api.auth0 import get_or_sync_auth0_user, set_test_jwks_override, verify_auth0_jwt
 from apps.api.main import app
+from apps.api.oidc import get_or_sync_oidc_user, set_test_jwks_override, verify_google_id_token
 from apps.api.routers import events as events_router
 from apps.bootstrap import restore_sqlite_backup
 from apps.postprocess_worker.maintenance import _run_one_backup
@@ -101,22 +101,17 @@ async def _ensure_db_and_platform() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Criterion 2: Security Regressions (Auth0 escalation, RBAC, SSRF, Log leaks)
+# Criterion 2: Security Regressions (OIDC escalation, RBAC, SSRF, Log leaks)
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_auth0_blocks_hint_email_forged_id_token_and_unverified_email(monkeypatch) -> None:
+async def test_oidc_blocks_hint_email_and_unverified_email(monkeypatch) -> None:
     await _ensure_db_and_platform()
     pem, jwks, kid = _gen_rsa_pair()
-    rogue_pem, _, _ = _gen_rsa_pair("rogue-kid")
-    domain = "audit.auth0.local"
-    audience = "https://api.audit.local"
-    issuer = f"https://{domain}/"
+    client_id = "639804421045-audit.apps.googleusercontent.com"
 
-    monkeypatch.setenv("AUTH0_DOMAIN", domain)
-    monkeypatch.setenv("AUTH0_AUDIENCE", audience)
-    monkeypatch.setenv("AUTH0_ISSUER", issuer)
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", client_id)
     get_settings.cache_clear()
     set_test_jwks_override(jwks)
     try:
@@ -135,69 +130,62 @@ async def test_auth0_blocks_hint_email_forged_id_token_and_unverified_email(monk
 
         now = int(time.time())
         attacker_token = jwt.encode(
-            {"iss": issuer, "aud": audience, "sub": f"auth0|attacker_{uuid.uuid4().hex[:6]}", "exp": now + 3600},
-            pem,
-            algorithm="RS256",
-            headers={"kid": kid},
-        )
-        verified = await verify_auth0_jwt(attacker_token)
-
-        # Forged unsigned ID token + attacker-supplied X-Auth0-User-Email targeting victim & admin email
-        forged_id_token = jwt.encode(
-            {"iss": issuer, "sub": verified["sub"], "email": victim_email, "exp": now + 3600},
-            rogue_pem,
-            algorithm="RS256",
-            headers={"kid": "wrong-kid"},
-        )
-
-        async with session_scope() as session:
-            attacker_user = await get_or_sync_auth0_user(
-                session,
-                verified,
-                raw_token=None,
-                id_token=forged_id_token,
-                hint_email=admin_target_email,
-            )
-            assert attacker_user.id != victim_id
-            assert attacker_user.email.endswith("@auth0.user")
-            assert attacker_user.role == "member"
-
-        # Unverified email in signed access token must NOT link victim account or grant admin
-        unverified_token = jwt.encode(
             {
-                "iss": issuer,
-                "aud": audience,
-                "sub": f"auth0|unverified_{uuid.uuid4().hex[:6]}",
-                "email": victim_email,
-                "email_verified": False,
+                "iss": "https://accounts.google.com",
+                "aud": client_id,
+                "sub": f"attacker_{uuid.uuid4().hex[:6]}",
                 "exp": now + 3600,
             },
             pem,
             algorithm="RS256",
             headers={"kid": kid},
         )
-        verified_unv = await verify_auth0_jwt(unverified_token)
+        verified = await verify_google_id_token(attacker_token)
+
+        # Attacker-supplied hint_email targeting victim & admin email must be ignored
         async with session_scope() as session:
-            unv_user = await get_or_sync_auth0_user(session, verified_unv)
+            attacker_user = await get_or_sync_oidc_user(
+                session,
+                verified,
+                hint_email=admin_target_email,
+            )
+            assert attacker_user.id != victim_id
+            assert attacker_user.email.endswith("@oidc.user")
+            assert attacker_user.role == "member"
+
+        # Unverified email in OIDC payload must NOT link victim account or grant admin
+        unverified_payload = {
+            "sub": f"google|unverified_{uuid.uuid4().hex[:6]}",
+            "email": victim_email,
+            "email_verified": False,
+        }
+        async with session_scope() as session:
+            unv_user = await get_or_sync_oidc_user(session, unverified_payload)
             assert unv_user.id != victim_id
-            assert unv_user.email.endswith("@auth0.user")
+            assert unv_user.email.endswith("@oidc.user")
             victim_reloaded = await session.get(User, victim_id)
             assert victim_reloaded is not None
             assert victim_reloaded.auth_subject is None
 
-        # Valid RS256-signed id_token matching expected sub DOES enrich verified email
-        legit_sub = f"auth0|legit_{uuid.uuid4().hex[:6]}"
-        legit_access = await verify_auth0_jwt(
-            jwt.encode({"iss": issuer, "aud": audience, "sub": legit_sub, "exp": now + 3600}, pem, algorithm="RS256", headers={"kid": kid})
-        )
-        legit_id_tok = jwt.encode(
-            {"iss": issuer, "aud": "client-123", "sub": legit_sub, "email": f"legit_{uuid.uuid4().hex[:6]}@example.com", "email_verified": True, "exp": now + 3600},
-            pem,
-            algorithm="RS256",
-            headers={"kid": kid},
+        # Valid RS256-signed Google ID token with verified email provisions cleanly
+        legit_sub = f"legit_{uuid.uuid4().hex[:6]}"
+        legit_verified = await verify_google_id_token(
+            jwt.encode(
+                {
+                    "iss": "https://accounts.google.com",
+                    "aud": client_id,
+                    "sub": legit_sub,
+                    "email": f"legit_{uuid.uuid4().hex[:6]}@example.com",
+                    "email_verified": True,
+                    "exp": now + 3600,
+                },
+                pem,
+                algorithm="RS256",
+                headers={"kid": kid},
+            )
         )
         async with session_scope() as session:
-            legit_user = await get_or_sync_auth0_user(session, legit_access, id_token=legit_id_tok)
+            legit_user = await get_or_sync_oidc_user(session, legit_verified)
             assert "@example.com" in legit_user.email
             assert legit_user.role == "member"
     finally:
@@ -323,15 +311,16 @@ def test_ssrf_proxies_metrics_auth_healthz_sanitized_and_log_masking(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_settings_production_requires_auth0_audience_when_domain_set() -> None:
-    with pytest.raises(ValueError, match="AUTH0_AUDIENCE"):
-        Settings(
-            env="production",
-            secret_key="strong-secret-key-longer-than-16-chars",
-            database_url="sqlite+aiosqlite:///tmp/x.db",
-            auth0_domain="example.auth0.com",
-            auth0_audience="",
-        )
+async def test_settings_production_defaults_to_dpdns_and_has_no_auth0_fields() -> None:
+    s = Settings(
+        env="production",
+        secret_key="strong-secret-key-longer-than-16-chars",
+        database_url="sqlite+aiosqlite:///tmp/x.db",
+    )
+    assert not hasattr(s, "auth0_domain")
+    assert not hasattr(s, "auth0_audience")
+    assert "streamkeeper.dpdns.org" in s.trusted_hosts
+    assert "origin.streamkeeper.dpdns.org" in s.trusted_hosts
 
 
 def test_upload_export_file_streams_valid_mp4_without_eof_415(tmp_path: Path) -> None:

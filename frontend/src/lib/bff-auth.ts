@@ -11,10 +11,9 @@ export type BffSessionState = {
   enabled: boolean;
   authenticated: boolean;
   googleEnabled: boolean;
-  auth0Enabled: boolean;
   turnstileSiteKey?: string;
   webAnalyticsToken?: string;
-  mode?: "api_key" | "auth0" | "google";
+  mode?: "api_key" | "google";
   email?: string;
 };
 
@@ -25,7 +24,6 @@ let state: BffSessionState = {
   enabled: false,
   authenticated: false,
   googleEnabled: false,
-  auth0Enabled: false,
 };
 
 let initPromise: Promise<BffSessionState> | null = null;
@@ -150,7 +148,6 @@ export async function initBffSession(force = false): Promise<BffSessionState> {
           enabled: false,
           authenticated: false,
           googleEnabled: false,
-          auth0Enabled: false,
           ...(webAnalyticsToken ? { webAnalyticsToken } : {}),
         });
         return state;
@@ -158,12 +155,9 @@ export async function initBffSession(force = false): Promise<BffSessionState> {
 
       let authenticated = Boolean(data.authenticated);
       let mode: BffSessionState["mode"] =
-        data.mode === "api_key" || data.mode === "auth0" || data.mode === "google"
-          ? data.mode
-          : undefined;
+        data.mode === "api_key" || data.mode === "google" ? data.mode : undefined;
       let email = typeof data.email === "string" ? data.email : undefined;
       const googleEnabled = Boolean(data.googleEnabled);
-      const auth0Enabled = Boolean(data.auth0Enabled);
       const turnstileSiteKey =
         typeof data.turnstileSiteKey === "string" && data.turnstileSiteKey.trim()
           ? data.turnstileSiteKey.trim()
@@ -222,7 +216,6 @@ export async function initBffSession(force = false): Promise<BffSessionState> {
         enabled: true,
         authenticated,
         googleEnabled,
-        auth0Enabled,
         ...(turnstileSiteKey ? { turnstileSiteKey } : {}),
         ...(webAnalyticsToken ? { webAnalyticsToken } : {}),
         ...(authenticated ? { mode, email } : {}),
@@ -234,7 +227,6 @@ export async function initBffSession(force = false): Promise<BffSessionState> {
         enabled: false,
         authenticated: false,
         googleEnabled: false,
-        auth0Enabled: false,
       });
       return state;
     } finally {
@@ -280,7 +272,6 @@ export async function loginBffWithApiKey(
     enabled: true,
     authenticated: true,
     googleEnabled: Boolean(data?.googleEnabled),
-    auth0Enabled: Boolean(data?.auth0Enabled),
     mode: "api_key",
     email: typeof data?.email === "string" ? data.email : undefined,
   });
@@ -295,18 +286,9 @@ export function startBffGoogleLogin(redirectPath?: string): void {
   window.location.assign(`/bff/login/google?redirect=${encodeURIComponent(safeRedirect)}`);
 }
 
-export function startBffAuth0Login(redirectPath?: string): void {
-  const safeRedirect =
-    redirectPath && redirectPath.startsWith("/") && !redirectPath.startsWith("//")
-      ? redirectPath
-      : "/";
-  window.location.assign(`/bff/login/auth0?redirect=${encodeURIComponent(safeRedirect)}`);
-}
-
-export async function logoutBff(): Promise<{ logoutUrl?: string }> {
-  let logoutUrl: string | undefined;
+export async function logoutBff(): Promise<void> {
   try {
-    const res = await fetch("/bff/logout", {
+    await fetch("/bff/logout", {
       method: "POST",
       credentials: "same-origin",
       headers: {
@@ -314,10 +296,6 @@ export async function logoutBff(): Promise<{ logoutUrl?: string }> {
         "X-Requested-With": "StreamKeeper",
       },
     });
-    const data = await parseJsonSafe(res);
-    if (typeof data?.logoutUrl === "string" && data.logoutUrl.trim()) {
-      logoutUrl = data.logoutUrl.trim();
-    }
   } catch {
     /* still clear local BFF state */
   }
@@ -331,7 +309,6 @@ export async function logoutBff(): Promise<{ logoutUrl?: string }> {
     mode: undefined,
     email: undefined,
   });
-  return { logoutUrl };
 }
 
 export function markBffUnauthorized(): void {

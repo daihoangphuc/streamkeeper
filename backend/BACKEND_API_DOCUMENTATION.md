@@ -27,7 +27,7 @@
 |---|---|
 | `apps/api/routers` | Route/controller FastAPI |
 | `apps/api/` (`target_service`, `sse_broadcaster`, `export_engine`, `runtime_probes`, `schemas`, `system_schemas`) | Services, SSE fan-out, HLS export engine, probes & Pydantic DTO |
-| `apps/api/auth.py`, `apps/api/auth0.py` | Dual-Auth (Auth0 RS256 JWKS + API key) & RBAC (`require_admin`) |
+| `apps/api/auth.py`, `apps/api/oidc.py` | Dual-Auth (Google OIDC RS256 JWKS + API key) & RBAC (`require_admin`) |
 | `apps/api/middleware.py` | language + correlation ID + security headers |
 | `packages/core` | settings, net/SSRF, security, timeutil, enum domain, i18n, logging, metrics |
 | `packages/db` | model SQLAlchemy, session, migrations |
@@ -40,7 +40,7 @@ Code không khai báo hostname/base URL theo môi trường. Backend nghe cổng
 
 ## 2. Authentication & Authorization
 
-- **Dual-Auth**: Hỗ trợ đồng thời **Auth0 OIDC JWT** (RS256 qua JWKS, `apps/api/auth0.py`) và **API key** (`sk_...`, hash SHA-256 trong `users.api_key_hash`, `apps/api/auth.py`). Header giả mạo như `X-Auth0-User-Email` bị bỏ qua.
+- **Dual-Auth**: Hỗ trợ đồng thời **Google OIDC ID Token** (RS256 qua Google JWKS, `apps/api/oidc.py`) và **API key** (`sk_...`, hash SHA-256 trong `users.api_key_hash`, `apps/api/auth.py`). Header giả mạo email từ client luôn bị bỏ qua.
 - Gửi `Authorization: Bearer <token-or-api-key>`. API key sinh bởi `apps.bootstrap` có tiền tố `sk_`.
 - Edge worker sử dụng token riêng theo node qua header `x-node-auth` (hash SHA-256 trong `edge_node_tokens`, hết hạn sau 90 ngày).
 - **Authorization & RBAC**: Các route quản trị (`users`, `nodes`, `proxies`, `webhooks`, `system`, `audit`) kiểm tra vai trò qua `require_admin` (`owner`/`admin`); dữ liệu người dùng cô lập theo ownership (`user_targets`).

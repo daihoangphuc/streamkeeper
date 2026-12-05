@@ -1,16 +1,14 @@
 import { createFileRoute, Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { KeyRound, Loader2, ShieldCheck } from "lucide-react";
+import { KeyRound, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { TurnstileWidget } from "@/components/turnstile-widget";
 import { LangToggle, ThemeToggle } from "@/components/user-menu";
 import { isApiBaseUrlConfigured } from "@/lib/api-client";
-import { useAuth0 } from "@/lib/auth0";
 import { hasAnyAuthCredential, setApiKeyCredential } from "@/lib/auth-token";
 import {
   initBffSession,
   loginBffWithApiKey,
-  startBffAuth0Login,
   startBffGoogleLogin,
   useBffSession,
 } from "@/lib/bff-auth";
@@ -66,11 +64,6 @@ function Login() {
   const vi = lang === "vi";
   const navigate = useNavigate();
   const bff = useBffSession();
-  const auth0 = useAuth0();
-  const auth0Configured = auth0.isConfigured;
-  const auth0Login = auth0Configured ? () => auth0.loginWithRedirect() : null;
-  const auth0Loading = auth0.isLoading;
-  const auth0Authenticated = auth0.isAuthenticated;
 
   const [apiKey, setApiKey] = useState("");
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
@@ -93,10 +86,7 @@ function Login() {
 
   const showGoogleButton = bff.enabled && bff.googleEnabled;
   const showApiKeyLogin = !showGoogleButton || allowBreakGlassApiKey;
-  const showAuth0Button = !showGoogleButton && (bff.enabled ? bff.auth0Enabled : auth0Configured);
-  const isAlreadyAuthed = bff.enabled
-    ? bff.authenticated
-    : auth0Authenticated || hasAnyAuthCredential();
+  const isAlreadyAuthed = bff.enabled ? bff.authenticated : hasAnyAuthCredential();
 
   useEffect(() => {
     if (bff.checked && isAlreadyAuthed && !reason && !callbackError) {
@@ -296,40 +286,6 @@ function Login() {
                 {tr("page.login.submit")}
               </Button>
             </form>
-          ) : null}
-
-          {showAuth0Button ? (
-            <>
-              <div className="flex items-center justify-center gap-2 data-label">
-                <span className="h-px flex-1 bg-border/60" />
-                {vi ? "hoặc" : "or"}
-                <span className="h-px flex-1 bg-border/60" />
-              </div>
-              <Button
-                type="button"
-                size="lg"
-                disabled={auth0Loading}
-                onClick={() => {
-                  void (bff.checked ? Promise.resolve(bff) : initBffSession()).then(
-                    (currentBff) => {
-                      if (currentBff.enabled) {
-                        startBffAuth0Login(redirect);
-                        return;
-                      }
-                      void auth0Login?.();
-                    },
-                  );
-                }}
-                className="flex w-full items-center justify-center gap-2.5 py-3 text-sm font-medium transition-colors"
-              >
-                {auth0Loading ? (
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                ) : (
-                  <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                )}
-                {vi ? "Đăng nhập với SSO" : "Sign in with SSO"}
-              </Button>
-            </>
           ) : null}
         </div>
 

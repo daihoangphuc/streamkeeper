@@ -36,7 +36,7 @@ Production dùng `docker/docker-compose.sqlite.yml` cùng overlay
 
 | Thành phần | Vai trò |
 |---|---|
-| `api` | FastAPI, SQLite WAL, Dual-Auth (Auth0 RS256 JWKS + API key) và media URL signing. |
+| `api` | FastAPI, SQLite WAL, Dual-Auth (Google OIDC RS256 JWKS + API key) và media URL signing. |
 | `worker` | Một unified async process chạy Smart Tiered Poller (10s tick), recorder (tối đa 8+ luồng song song, `-threads 1`), post-process, retention, backup và reconcile loops. |
 | `telegram-bot-api` | Local Bot API Server phục vụ file lớn và cache path trên volume dùng chung. |
 | `caddy` *(Pingora Gateway)* | Binary Rust xây trên Cloudflare Pingora (HTTP-only, `32 MiB` cap): serve SPA nén sẵn, verify HMAC `/media/*` trực tiếp không qua Python, trả byte `Range` 206 từ `tg_cache` và proxy `/api`/SSE unbuffered. |
@@ -75,7 +75,7 @@ Poller phân tầng Hot/Warm/Cold ghi trạng thái vào SQLite; unified worker 
 | Biến | Mặc định | Ý nghĩa |
 |---|---|---|
 | `ENV` | `production` | Môi trường chạy. |
-| `TRUSTED_HOSTS` | `streamkeeper.phucndh.tech,localhost,127.0.0.1,api` | Danh sách hostname được API chấp nhận, phân cách bằng dấu phẩy. Cập nhật nếu đổi domain public. |
+| `TRUSTED_HOSTS` | `streamkeeper.dpdns.org,origin.streamkeeper.dpdns.org,localhost,127.0.0.1,api` | Danh sách hostname được API chấp nhận, phân cách bằng dấu phẩy. Cập nhật nếu đổi domain public. |
 | `SECRET_KEY` | không có trong production | Bắt buộc; dùng giá trị ngẫu nhiên mạnh, giữ riêng tư. |
 | `DATABASE_URL` | `sqlite+aiosqlite:////data/streamkeeper/streamkeeper.db` | SQLite WAL trong volume `sqlite_data`. |
 | `DEFAULT_LANGUAGE` | `en` | Ngôn ngữ mặc định (`en`/`vi`). |
@@ -202,7 +202,7 @@ Các lệnh `down -v` hoặc `docker volume rm` có thể xóa database/archive/
 
 ## 9. API tham chiếu (v1)
 
-Các route người dùng yêu cầu `Authorization: Bearer <api-key-or-auth0-jwt>`; node worker dùng token riêng, còn media playback dùng URL ký hạn ngắn.
+Các route người dùng yêu cầu `Authorization: Bearer <api-key-or-google-id-token>`; node worker dùng token riêng, còn media playback dùng URL ký hạn ngắn.
 
 | Method | Path | Ghi chú |
 |---|---|---|

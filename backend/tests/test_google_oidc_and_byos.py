@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import HTTPException
 
 from apps.api.auth import authenticate_credential
-from apps.api.auth0 import is_google_jwt, set_test_jwks_override, verify_google_id_token
+from apps.api.oidc import is_google_jwt, set_test_jwks_override, verify_google_id_token
 from apps.api.routers import targets
 from apps.api.schemas import TargetBulkCreate, TargetCreate
 from packages.core.plans import PLAN_FREE, PLAN_PRO, PLAN_UNLIMITED

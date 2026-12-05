@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     # Core
     env: str = "production"
     api_internal_port: int = 8000
-    trusted_hosts: str = "streamkeeper.phucndh.tech,localhost,127.0.0.1,api"
+    trusted_hosts: str = "streamkeeper.dpdns.org,origin.streamkeeper.dpdns.org,localhost,127.0.0.1,api"
     secret_key: str = "change-me"
     database_url: str | None = None
     db_pool_size: int = 1
@@ -67,14 +67,6 @@ class Settings(BaseSettings):
     # Shared secret proving a billing webhook was relayed from Cloudflare Queues
     # (allows extending Polar Standard Webhook timestamp window up to 24h retry TTL).
     billing_queue_relay_secret: str = ""
-
-    # Auth0 / OIDC Identity Provider Configuration (legacy / optional fallback)
-    auth0_domain: str = ""
-    auth0_audience: str = ""
-    auth0_client_id: str = ""
-    auth0_issuer: str = ""
-    auth0_algorithms: list[str] = ["RS256"]
-    auth0_claim_namespace: str = "https://streamkeeper.phucndh.tech"
 
     # Reverse-proxy & Observability / Alerting
     trust_proxy_headers: bool = False
@@ -440,32 +432,6 @@ class Settings(BaseSettings):
             )
         if self.env == "production" and not self.database_url:
             raise ValueError("DATABASE_URL must be set in production")
-        if (
-            self.env == "production"
-            and (self.auth0_domain or "").strip()
-            and not (self.auth0_audience or "").strip()
-        ):
-            raise ValueError(
-                "AUTH0_AUDIENCE must be set when AUTH0_DOMAIN is configured in production"
-            )
-        allowed_asymmetric_algs = {
-            "RS256",
-            "RS384",
-            "RS512",
-            "ES256",
-            "ES384",
-            "ES512",
-            "PS256",
-            "PS384",
-            "PS512",
-        }
-        algs = [str(a).strip().upper() for a in (self.auth0_algorithms or ["RS256"]) if str(a).strip()]
-        if not algs or any(a not in allowed_asymmetric_algs for a in algs):
-            raise ValueError(
-                f"AUTH0_ALGORITHMS must contain only asymmetric JWS algorithms ({sorted(allowed_asymmetric_algs)}), "
-                f"got {self.auth0_algorithms!r}"
-            )
-        self.auth0_algorithms = algs
         fmt = (self.recording_format or "").strip().lower()
         if fmt not in ("hls", "mkv"):
             raise ValueError(

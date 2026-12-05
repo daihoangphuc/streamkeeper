@@ -20,13 +20,7 @@ import {
   type ApiErrorKind,
   type ValidationIssue,
 } from "@/lib/api-error";
-import {
-  getEffectiveAuthIdToken,
-  getEffectiveAuthToken,
-  setExplicitAuth0Token,
-  subscribeAuthChange,
-} from "@/lib/auth-token";
-import { isAuth0Configured } from "@/lib/auth0";
+import { getEffectiveAuthToken, setExplicitAuthToken } from "@/lib/auth-token";
 import { initBffSession, isBffChecked, isBffEnabled, markBffUnauthorized } from "@/lib/bff-auth";
 import { purgeGlobalQueryCache } from "@/lib/query-client";
 
@@ -98,11 +92,7 @@ function defaultUnauthorizedHandler() {
     }
     return;
   }
-  // If user is using Auth0 SSO, avoid instant hard-redirect loop or cache wipe on transient 401s
-  if (isAuth0Configured()) {
-    return;
-  }
-  setExplicitAuth0Token(null);
+  setExplicitAuthToken(null);
   purgeGlobalQueryCache();
   if (!PUBLIC_PATHS.has(window.location.pathname)) {
     const redirect = encodeURIComponent(window.location.pathname + window.location.search);
@@ -170,54 +160,6 @@ export function apiUrl(path: string, query?: ApiRequestOptions["query"]): string
   return buildUrl(path, query);
 }
 
-let _sharedAuthTokenPromise: Promise<string | null> | null = null;
-
-async function waitForAuth0Token(signal?: AbortSignal): Promise<string | null> {
-  if (signal?.aborted) return null;
-  if (!_sharedAuthTokenPromise) {
-    _sharedAuthTokenPromise = (async () => {
-      const immediate = await getEffectiveAuthToken();
-      if (immediate || !isAuth0Configured()) return immediate;
-      return new Promise<string | null>((resolve) => {
-        let settled = false;
-        let unsub: (() => void) | null = null;
-        let timer: ReturnType<typeof setTimeout> | null = null;
-
-        const finish = (token: string | null) => {
-          if (settled) return;
-          settled = true;
-          if (timer !== null) clearTimeout(timer);
-          unsub?.();
-          signal?.removeEventListener("abort", onAbort);
-          resolve(token);
-        };
-
-        const check = async () => {
-          if (settled || signal?.aborted) {
-            finish(null);
-            return;
-          }
-          const t = await getEffectiveAuthToken();
-          if (t) finish(t);
-        };
-
-        const onAbort = () => finish(null);
-        signal?.addEventListener("abort", onAbort, { once: true });
-        unsub = subscribeAuthChange(() => {
-          void check();
-        });
-        timer = setTimeout(() => {
-          void getEffectiveAuthToken().then((t) => finish(t));
-        }, 800);
-        void check();
-      });
-    })().finally(() => {
-      _sharedAuthTokenPromise = null;
-    });
-  }
-  return _sharedAuthTokenPromise;
-}
-
 /**
  * Perform a request against the backend.
  * Always throws `ApiError` on failure — never returns a non-2xx result.
@@ -246,13 +188,8 @@ export async function apiRequest<T = unknown>(
       await initBffSession();
     }
     if (!isBffEnabled()) {
-      let token = await getEffectiveAuthToken();
-      if (!token && isAuth0Configured() && !options.signal?.aborted) {
-        token = await waitForAuth0Token(options.signal);
-      }
+      const token = await getEffectiveAuthToken();
       if (token) headers.set("Authorization", `Bearer ${token}`);
-      const idToken = getEffectiveAuthIdToken();
-      if (idToken) headers.set("X-Auth0-Id-Token", idToken);
     }
   }
 

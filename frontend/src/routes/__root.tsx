@@ -19,8 +19,7 @@ import { PublicPageShell } from "@/components/public-page-shell";
 import { Button } from "@/components/ui/button";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 import { stripTrailingSlashes } from "@/lib/api-client";
-import { Auth0ProviderWrapper, getAuth0Config, useAuth0 } from "@/lib/auth0";
-import { hasAnyAuthCredential, hasApiKeyCredential, setExplicitAuth0Token } from "@/lib/auth-token";
+import { hasAnyAuthCredential } from "@/lib/auth-token";
 import { useBffSelector } from "@/lib/bff-auth";
 import { useT } from "@/lib/i18n";
 import { readUiBootHint } from "@/lib/ui-boot-hint";
@@ -138,19 +137,12 @@ function RootContent() {
   const resolvedPathname = useRouterState({
     select: (s) => normalizePathname(s.resolvedLocation?.pathname ?? s.location.pathname),
   });
-  const auth0 = useAuth0();
   const isPublicRoute = isPublicPath(pathname);
   const isPublicResolvedRoute = isPublicPath(resolvedPathname);
   const bootHint = readUiBootHint();
   const hasLocalCred = hasAnyAuthCredential();
   const bffKey = useBffSelector((s) => {
-    if (
-      isPublicRoute &&
-      pathname !== "/login" &&
-      !bootHint?.authenticated &&
-      !auth0.isConfigured &&
-      !hasLocalCred
-    ) {
+    if (isPublicRoute && pathname !== "/login" && !bootHint?.authenticated && !hasLocalCred) {
       return s.enabled && s.authenticated ? "1:1:1" : "public-guest";
     }
     return `${s.checked ? 1 : 0}:${s.enabled ? 1 : 0}:${s.authenticated ? 1 : 0}`;
@@ -159,18 +151,11 @@ function RootContent() {
   const bffEnabled = bffKey === "public-guest" ? false : bffKey[2] === "1";
   const bffAuthenticated = bffKey === "public-guest" ? false : bffKey[4] === "1";
 
-  const auth0Configured = auth0.isConfigured && bffChecked && !bffEnabled;
-  const isAuth0Loading = auth0Configured && auth0.isLoading;
-  const isAuth0Authenticated = auth0Configured && auth0.isAuthenticated;
-  const { getAccessTokenSilently, getIdTokenClaims, user: auth0User } = auth0;
-
-  const [tokenHydrated, setTokenHydrated] = useState(!auth0Configured || hasLocalCred);
-  // Single-user API key counts as a valid session even when OAuth is dormant.
-  const hasAuth = bffEnabled ? bffAuthenticated : isAuth0Authenticated || hasLocalCred;
+  // Single-user API key counts as a valid session when Edge BFF is inactive.
+  const hasAuth = bffEnabled ? bffAuthenticated : hasLocalCred;
   const optimisticAuthed =
     hasAuth || (!bffChecked && (Boolean(bootHint?.authenticated) || hasLocalCred));
-  const authReady =
-    bffChecked && hasAuth && !isAuth0Loading && (!isAuth0Authenticated || tokenHydrated);
+  const authReady = bffChecked && hasAuth;
   // Warm /api/v1/users/me immediately when bootHint indicates an existing session.
   const currentUser = useCurrentUser({
     enabled: authReady || (!bffChecked && Boolean(bootHint?.authenticated)),
@@ -178,62 +163,8 @@ function RootContent() {
   const roleKnown =
     Boolean(currentUser.data) || Boolean(bootHint?.authenticated) || currentUser.isError;
 
-  // Hydrate Auth0 access token once per session state change (never on every route change)
   useEffect(() => {
-    if (!auth0Configured || !isAuth0Authenticated) {
-      if (!isAuth0Authenticated) setTokenHydrated(!auth0Configured || hasAnyAuthCredential());
-      return;
-    }
-
-    let active = true;
-    const config = getAuth0Config();
-    Promise.all([
-      getAccessTokenSilently({
-        authorizationParams: config?.audience
-          ? { audience: config.audience, scope: "openid profile email offline_access" }
-          : { scope: "openid profile email offline_access" },
-      }),
-      getIdTokenClaims?.().catch(() => undefined),
-    ])
-      .then(([token, idClaims]) => {
-        if (active && token) {
-          const rawIdToken = (idClaims as Record<string, unknown> | undefined)?.__raw as
-            string | undefined;
-          const userEmail = (auth0User?.email ||
-            (idClaims as Record<string, unknown> | undefined)?.email) as string | undefined;
-          setExplicitAuth0Token(token, rawIdToken, userEmail);
-          setTokenHydrated(true);
-        }
-      })
-      .catch((err) => {
-        console.warn("Auth0 token fetch error:", err);
-        if (active) {
-          if (!hasApiKeyCredential()) setExplicitAuth0Token(null);
-          const currentPath = typeof window !== "undefined" ? window.location.pathname : "/";
-          if (currentPath !== "/login") {
-            void navigate({
-              to: "/login",
-              replace: true,
-              search: { redirect: currentPath } as never,
-            });
-          }
-        }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [
-    auth0Configured,
-    isAuth0Authenticated,
-    getAccessTokenSilently,
-    getIdTokenClaims,
-    auth0User?.email,
-    navigate,
-  ]);
-
-  useEffect(() => {
-    if (!bffChecked || isPublicRoute || isAuth0Loading) return;
+    if (!bffChecked || isPublicRoute) return;
     if (!hasAuth) {
       void navigate({
         to: "/login",
@@ -241,7 +172,7 @@ function RootContent() {
         search: { redirect: pathname } as never,
       });
     }
-  }, [bffChecked, hasAuth, isPublicRoute, isAuth0Loading, pathname, navigate]);
+  }, [bffChecked, hasAuth, isPublicRoute, pathname, navigate]);
 
   // Regular users use the horizontal PublicPageShell and must not stay on Admin /dashboard.
   useEffect(() => {
@@ -255,7 +186,7 @@ function RootContent() {
     }
   }, [authReady, bootHint?.authenticated, roleKnown, currentUser.isAdmin, pathname, navigate]);
 
-  const unauthedConfirmed = bffChecked && !isAuth0Loading && !hasAuth;
+  const unauthedConfirmed = bffChecked && !hasAuth;
   const readyToRenderWorkspace =
     !unauthedConfirmed &&
     optimisticAuthed &&
@@ -411,9 +342,7 @@ function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   return (
     <QueryClientProvider client={queryClient}>
-      <Auth0ProviderWrapper>
-        <RootContent />
-      </Auth0ProviderWrapper>
+      <RootContent />
     </QueryClientProvider>
   );
 }

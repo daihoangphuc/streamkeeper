@@ -1,4 +1,4 @@
-"""Tests for Admin User Management CRUD endpoints (Auth0 OIDC)."""
+"""Tests for Admin User Management CRUD endpoints (Google OIDC / API Key)."""
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -79,7 +79,7 @@ async def test_create_and_get_user():
         assert res.name == "New Test User"
         assert res.role == "member"
         assert res.telegram_chat_id == "12345678"
-        assert res.is_linked_auth0 is False
+        assert res.is_linked_oidc is False
 
         # Test duplicate email conflict -> 409
         with pytest.raises(HTTPException) as exc_info:
@@ -106,7 +106,7 @@ async def test_list_users_with_filter_and_search():
     await _setup_db()
     async with session_scope() as session:
         prefix = uuid.uuid4().hex[:6]
-        u1 = User(email=f"alpha_{prefix}@test.com", name="Alpha User", role="admin", auth_subject=f"auth0|{prefix}_1")
+        u1 = User(email=f"alpha_{prefix}@test.com", name="Alpha User", role="admin", auth_subject=f"google|{prefix}_1")
         u2 = User(email=f"beta_{prefix}@test.com", name="Beta User", role="member")
         session.add_all([u1, u2])
         await session.commit()
@@ -119,7 +119,7 @@ async def test_list_users_with_filter_and_search():
         res_search = await users.list_users(page=1, page_size=20, q=f"alpha_{prefix}", role=None, current_user=u1, db=session)
         assert len(res_search.items) == 1
         assert res_search.items[0].email == u1.email
-        assert res_search.items[0].is_linked_auth0 is True
+        assert res_search.items[0].is_linked_oidc is True
 
         # Filter by role
         res_role = await users.list_users(page=1, page_size=20, q=None, role="member", current_user=u1, db=session)

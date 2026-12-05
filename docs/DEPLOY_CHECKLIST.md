@@ -40,7 +40,7 @@ bash scripts/healthcheck.sh
 
 ## d) Smoke test chức năng
 
-1. Mở Dashboard qua Pingora Gateway (`http://127.0.0.1:8080/`), đăng nhập bằng Auth0 hoặc API key.
+1. Mở Dashboard qua Pingora Gateway (`http://127.0.0.1:8080/` hoặc `https://streamkeeper.dpdns.org/`), đăng nhập bằng Google OAuth hoặc API key.
 2. Kiểm tra `/api/v1/system/status` (CPU/RAM/disk/worker heartbeat) và `/api/v1/system/errors` không có bất thường.
 3. Mở một bản ghi HLS, xác nhận playback nạp `master.m3u8` và các `.ts` qua Pingora Gateway với Range `206`.
 

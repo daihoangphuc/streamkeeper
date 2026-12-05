@@ -21,7 +21,7 @@ header, or the `DEFAULT_LANGUAGE` env var.
 ```mermaid
 flowchart LR
   Client["API consumer / Dashboard"] --> Gateway["Pingora Edge Gateway (Rust) / SPA"]
-  Gateway -->|REST + Auth0/API key + SSE| API["API (FastAPI)"]
+  Gateway -->|REST + Google OIDC/API key + SSE| API["API (FastAPI)"]
   API --> DB[(SQLite WAL)]
   Poller["Live poller"] -->|check_live via adapters| Platform["Platform webcast API"]
   Poller --> DB
@@ -37,7 +37,7 @@ flowchart LR
 
 Production services (in `docker/docker-compose.sqlite.yml`):
 
-1. **API** (`apps/api`) - stateless CRUD, SSE event fan-out, runtime error tracking & Dual-Auth (Auth0 RS256 JWKS + API key).
+1. **API** (`apps/api`) - stateless CRUD, SSE event fan-out, runtime error tracking & Dual-Auth (Google OIDC RS256 JWKS + API key).
 2. **Unified Worker** (`apps/worker/main.py`) - runs poller, recorder, postprocess, retention, backup, alerting and reconciliation loops in one async process.
 3. **Local Bot API Server** - handles large Telegram files internally (no host port exposed) and shares its data volume with playback.
 4. **Pingora Gateway** (`caddy` service, `gateway/`) - non-root Rust HTTP edge gateway serving precompressed SPA assets, verifying media HMAC-SHA256 in-process, and streaming cached Range bytes straight off disk.
@@ -102,7 +102,7 @@ uv run --locked pytest
 
 ## Assumptions & production defaults
 
-- **Auth & RBAC**: Dual-Auth supporting Auth0 RS256 JWKS JWTs and SHA-256 hashed
+- **Auth & RBAC**: Dual-Auth supporting Google OIDC RS256 JWKS ID tokens and SHA-256 hashed
   API keys (`sk_...`), with role-based admin checks (`owner`/`admin`) and ownership
   scoping via `user_targets`.
 - **Modular layout**: shared network/SSRF (`packages/core/net.py`), time

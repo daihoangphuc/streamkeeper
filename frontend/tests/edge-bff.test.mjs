@@ -82,10 +82,6 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       ASSETS: { fetch: async () => new Response("ok") },
       ORIGIN_URL: ORIGIN.toString(),
       BFF_COOKIE_SECRET: SECRET,
-      AUTH0_DOMAIN: "auth0.example.com",
-      AUTH0_CLIENT_ID: "client-123",
-      AUTH0_CLIENT_SECRET: "client-secret-xyz",
-      AUTH0_AUDIENCE: "https://streamkeeper.phucndh.tech/api",
     };
 
     // 1) Seal & unseal + tamper rejection
@@ -102,7 +98,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
     // 2) Graceful capability probe when BFF secret is unset
     {
       const res = await bff.handleBffRequest(
-        new Request("https://streamkeeper.phucndh.tech/bff/session"),
+        new Request("https://streamkeeper.dpdns.org/bff/session"),
         { ...BASE_ENV, BFF_COOKIE_SECRET: undefined },
         ORIGIN,
       );
@@ -112,14 +108,13 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         enabled: false,
         authenticated: false,
         googleEnabled: false,
-        auth0Enabled: false,
       });
     }
 
     // 3) POST /bff/login/key: CSRF protection + upstream verify + HttpOnly cookie (never leaks token)
     {
       const csrfFail = await bff.handleBffRequest(
-        new Request("https://streamkeeper.phucndh.tech/bff/login/key", {
+        new Request("https://streamkeeper.dpdns.org/bff/login/key", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -144,11 +139,11 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       };
 
       const okRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.phucndh.tech/bff/login/key", {
+        new Request("https://streamkeeper.dpdns.org/bff/login/key", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Origin: "https://streamkeeper.phucndh.tech",
+            Origin: "https://streamkeeper.dpdns.org",
             "X-Requested-With": "StreamKeeper",
           },
           body: JSON.stringify({ apiKey: "sk_live_1" }),
@@ -177,7 +172,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       // GET /bff/session reads HttpOnly cookie and strips token
       const cookieHeader = setCookiesToCookieHeader(cookies);
       const sessRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.phucndh.tech/bff/session", {
+        new Request("https://streamkeeper.dpdns.org/bff/session", {
           headers: { Cookie: cookieHeader },
         }),
         BASE_ENV,
@@ -189,63 +184,89 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         enabled: true,
         authenticated: true,
         googleEnabled: false,
-        auth0Enabled: true,
         mode: "api_key",
         email: "Operator@Example.com",
       });
     }
 
-    // 4) Auth0 PKCE login -> callback (including >4KB chunking & state mismatch rejection)
+    // 4) Direct Google OAuth 2.0 PKCE login, >4KB chunking, state rejection, CSRF, silent refresh & logout
     {
-      const authRes = await bff.handleBffRequest(
-        new Request(
-          "https://streamkeeper.phucndh.tech/bff/login/auth0?redirect=%2Frecordings%3Fpage%3D2",
-        ),
-        BASE_ENV,
+      const GOOGLE_ENV = {
+        ...BASE_ENV,
+        GOOGLE_CLIENT_ID: "639804421045-test.apps.googleusercontent.com",
+        GOOGLE_CLIENT_SECRET: "GOCSPX-test-secret",
+      };
+
+      const removedAuth0Route = await bff.handleBffRequest(
+        new Request("https://streamkeeper.dpdns.org/bff/login/auth0"),
+        GOOGLE_ENV,
         ORIGIN,
       );
-      assert.equal(authRes.status, 302);
-      const location = new URL(authRes.headers.get("location"));
-      assert.equal(location.origin, "https://auth0.example.com");
-      assert.equal(location.pathname, "/authorize");
-      assert.equal(location.searchParams.get("code_challenge_method"), "S256");
-      assert.equal(
-        location.searchParams.get("redirect_uri"),
-        "https://streamkeeper.phucndh.tech/bff/callback",
+      assert.equal(removedAuth0Route.status, 404, "legacy /bff/login/auth0 route must be removed");
+
+      const sessRes = await bff.handleBffRequest(
+        new Request("https://streamkeeper.dpdns.org/bff/session"),
+        GOOGLE_ENV,
+        ORIGIN,
       );
-      const state = location.searchParams.get("state");
+      const sessBody = await sessRes.json();
+      assert.equal(sessBody.googleEnabled, true);
+      assert.equal("auth0Enabled" in sessBody, false);
+
+      const loginRes = await bff.handleBffRequest(
+        new Request(
+          "https://streamkeeper.dpdns.org/bff/login/google?redirect=%2Frecordings%3Fpage%3D2",
+        ),
+        GOOGLE_ENV,
+        ORIGIN,
+      );
+      assert.equal(loginRes.status, 302);
+      const authUrl = new URL(loginRes.headers.get("location"));
+      assert.equal(authUrl.origin, "https://accounts.google.com");
+      assert.equal(authUrl.pathname, "/o/oauth2/v2/auth");
+      assert.equal(authUrl.searchParams.get("client_id"), GOOGLE_ENV.GOOGLE_CLIENT_ID);
+      assert.equal(authUrl.searchParams.get("code_challenge_method"), "S256");
+      assert.equal(authUrl.searchParams.get("access_type"), "offline");
+      assert.equal(authUrl.searchParams.get("prompt"), "select_account consent");
+      assert.equal(
+        authUrl.searchParams.get("redirect_uri"),
+        "https://streamkeeper.dpdns.org/bff/callback",
+      );
+      const state = authUrl.searchParams.get("state");
       assert.ok(state && state.length > 10);
+      const pkceCookie = setCookiesToCookieHeader(getSetCookies(loginRes));
+      assert.match(pkceCookie, /^__Host-sk_pkce=/);
 
-      const pkceCookies = getSetCookies(authRes);
-      const pkceHeader = setCookiesToCookieHeader(pkceCookies);
-      assert.match(pkceHeader, /^__Host-sk_pkce=/);
-
-      // Mismatched state rejects safely without calling /oauth/token
+      // Mismatched state rejects safely without calling Google token endpoint
       const badStateRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.phucndh.tech/bff/callback?code=abc&state=wrong", {
-          headers: { Cookie: pkceHeader },
+        new Request("https://streamkeeper.dpdns.org/bff/callback?code=abc&state=wrong", {
+          headers: { Cookie: pkceCookie },
         }),
-        BASE_ENV,
+        GOOGLE_ENV,
         ORIGIN,
       );
       assert.equal(badStateRes.status, 302);
       assert.equal(
         badStateRes.headers.get("location"),
-        "https://streamkeeper.phucndh.tech/login?error=invalid_state",
+        "https://streamkeeper.dpdns.org/login?error=invalid_state",
       );
 
-      // Huge JWT tokens (> 5KB) must chunk seamlessly across __Host-sk_session, .1, .2
-      const hugeAccessToken = makeFakeJwt({ sub: "auth0|1", scope: "a".repeat(2600) });
-      const hugeIdToken = makeFakeJwt({ email: "sso@example.com", pad: "b".repeat(2600) });
-      let tokenBody = null;
+      // Huge Google ID token (> 4KB) chunks seamlessly across __Host-sk_session, .1, ...
+      const hugeGoogleIdToken = makeFakeJwt({
+        iss: "https://accounts.google.com",
+        sub: "100200300",
+        email: "creator@gmail.com",
+        pad: "g".repeat(2600),
+      });
+      let exchangedForm = null;
       globalThis.fetch = async (url, init) => {
-        assert.equal(String(url), "https://auth0.example.com/oauth/token");
-        tokenBody = JSON.parse(String(init?.body));
+        assert.equal(String(url), "https://oauth2.googleapis.com/token");
+        exchangedForm = new URLSearchParams(String(init?.body));
         return new Response(
           JSON.stringify({
-            access_token: hugeAccessToken,
-            id_token: hugeIdToken,
-            refresh_token: "rt_secret_123",
+            access_token: "ya29.opaque",
+            id_token: hugeGoogleIdToken,
+            refresh_token: "1//google_rt_abc",
             expires_in: 3600,
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
@@ -254,20 +275,20 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       const cbRes = await bff.handleBffRequest(
         new Request(
-          `https://streamkeeper.phucndh.tech/bff/callback?code=auth_code_9&state=${encodeURIComponent(state)}`,
-          { headers: { Cookie: pkceHeader } },
+          `https://streamkeeper.dpdns.org/bff/callback?code=g_code_1&state=${encodeURIComponent(state)}`,
+          { headers: { Cookie: pkceCookie } },
         ),
-        BASE_ENV,
+        GOOGLE_ENV,
         ORIGIN,
       );
-      assert.equal(tokenBody.grant_type, "authorization_code");
-      assert.equal(tokenBody.code, "auth_code_9");
-      assert.ok(tokenBody.code_verifier.length >= 32);
       assert.equal(cbRes.status, 302);
       assert.equal(
         cbRes.headers.get("location"),
-        "https://streamkeeper.phucndh.tech/recordings?page=2",
+        "https://streamkeeper.dpdns.org/recordings?page=2",
       );
+      assert.equal(exchangedForm.get("grant_type"), "authorization_code");
+      assert.equal(exchangedForm.get("client_secret"), GOOGLE_ENV.GOOGLE_CLIENT_SECRET);
+      assert.ok((exchangedForm.get("code_verifier") ?? "").length >= 32);
 
       const cbCookies = getSetCookies(cbRes);
       assert.ok(
@@ -288,193 +309,55 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       // Reassemble chunked cookie inside prepareBffApiProxy & test proxy behaviors
       const chunkedJar = setCookiesToCookieHeader(cbCookies) + "; ui_pref=compact";
-      const apiUrl = new URL("https://streamkeeper.phucndh.tech/api/v1/targets");
-      const proxyOk = await bff.prepareBffApiProxy(
-        new Request(apiUrl, { method: "GET", headers: { Cookie: chunkedJar } }),
+      const apiUrl = new URL("https://streamkeeper.dpdns.org/api/v1/users/me");
+      const proxied = await bff.prepareBffApiProxy(
+        new Request(apiUrl, { headers: { Cookie: chunkedJar } }),
         apiUrl,
-        BASE_ENV,
+        GOOGLE_ENV,
       );
-      assert.equal(proxyOk.errorResponse, undefined);
-      assert.equal(proxyOk.headers.get("authorization"), `Bearer ${hugeAccessToken}`);
-      assert.equal(proxyOk.headers.get("x-auth0-id-token"), hugeIdToken);
+      assert.equal(proxied.errorResponse, undefined);
+      assert.equal(proxied.headers.get("authorization"), `Bearer ${hugeGoogleIdToken}`);
+      assert.equal(proxied.headers.get("x-auth0-id-token"), null);
       assert.equal(
-        proxyOk.headers.get("cookie"),
+        proxied.headers.get("cookie"),
         "ui_pref=compact",
         "BFF session cookies must be stripped before forwarding to VPS origin",
       );
 
       // Mutating request via cookie MUST enforce CSRF
-      const mutUrl = new URL("https://streamkeeper.phucndh.tech/api/v1/targets");
+      const mutUrl = new URL("https://streamkeeper.dpdns.org/api/v1/targets");
       const csrfBlocked = await bff.prepareBffApiProxy(
         new Request(mutUrl, {
           method: "POST",
           headers: {
             Cookie: chunkedJar,
-            Origin: "https://streamkeeper.phucndh.tech",
+            Origin: "https://streamkeeper.dpdns.org",
           },
         }),
         mutUrl,
-        BASE_ENV,
+        GOOGLE_ENV,
       );
       assert.equal(csrfBlocked.errorResponse?.status, 403);
 
       // Edge Node request carrying explicit Authorization: Bearer bypasses cookie/CSRF
-      const nodeUrl = new URL("https://streamkeeper.phucndh.tech/api/v1/nodes/heartbeat");
+      const nodeUrl = new URL("https://streamkeeper.dpdns.org/api/v1/nodes/heartbeat");
       const nodeProxy = await bff.prepareBffApiProxy(
         new Request(nodeUrl, {
           method: "POST",
           headers: { Authorization: "Bearer sk_node_token" },
         }),
         nodeUrl,
-        BASE_ENV,
+        GOOGLE_ENV,
       );
       assert.equal(nodeProxy.errorResponse, undefined);
       assert.equal(nodeProxy.headers.get("authorization"), "Bearer sk_node_token");
-
-      // 5) POST /bff/logout clears ALL chunks and provides Auth0 logoutUrl
-      const logoutRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.phucndh.tech/bff/logout", {
-          method: "POST",
-          headers: {
-            Cookie: chunkedJar,
-            Origin: "https://streamkeeper.phucndh.tech",
-            "X-Requested-With": "StreamKeeper",
-          },
-        }),
-        BASE_ENV,
-        ORIGIN,
-      );
-      assert.equal(logoutRes.status, 200);
-      const logoutData = await logoutRes.json();
-      assert.equal(logoutData.ok, true);
-      assert.match(logoutData.logoutUrl, /^https:\/\/auth0\.example\.com\/v2\/logout\?/);
-      const cleared = getSetCookies(logoutRes);
-      assert.ok(cleared.some((c) => c.startsWith("__Host-sk_session=;")));
-      assert.ok(cleared.some((c) => c.startsWith("__Host-sk_session.1=;")));
-    }
-
-    // 6) Expiring Auth0 session triggers silent refresh & emits new Set-Cookie
-    {
-      const oldExp = Math.floor(Date.now() / 1000) + 15; // within 60s window
-      const sealed = await bff.sealJson(
-        {
-          mode: "auth0",
-          token: "old_access_token",
-          idToken: makeFakeJwt({ email: "sso@example.com" }),
-          refreshToken: "rt_valid_1",
-          email: "sso@example.com",
-          exp: oldExp,
-        },
-        SECRET,
-      );
-      let refreshedCalled = false;
-      globalThis.fetch = async (url, init) => {
-        refreshedCalled = true;
-        assert.equal(String(url), "https://auth0.example.com/oauth/token");
-        const body = JSON.parse(String(init?.body));
-        assert.equal(body.grant_type, "refresh_token");
-        assert.equal(body.refresh_token, "rt_valid_1");
-        return new Response(
-          JSON.stringify({
-            access_token: "fresh_access_token",
-            expires_in: 7200,
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
-      };
-
-      const apiUrl = new URL("https://streamkeeper.phucndh.tech/api/v1/users/me");
-      const res = await bff.prepareBffApiProxy(
-        new Request(apiUrl, { headers: { Cookie: `__Host-sk_session=${sealed}` } }),
-        apiUrl,
-        BASE_ENV,
-      );
-      assert.equal(refreshedCalled, true);
-      assert.equal(res.headers.get("authorization"), "Bearer fresh_access_token");
-      assert.ok(res.setCookies.length >= 1, "refreshed token emits updated HttpOnly cookie");
-    }
-
-    // 7) Direct Google OAuth 2.0 PKCE login, callback, silent refresh, and logout
-    {
-      const GOOGLE_ENV = {
-        BFF_COOKIE_SECRET: SECRET,
-        GOOGLE_CLIENT_ID: "639804421045-test.apps.googleusercontent.com",
-        GOOGLE_CLIENT_SECRET: "GOCSPX-test-secret",
-      };
-
-      const sessRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.phucndh.tech/bff/session"),
-        GOOGLE_ENV,
-        ORIGIN,
-      );
-      const sessBody = await sessRes.json();
-      assert.equal(sessBody.googleEnabled, true);
-      assert.equal(sessBody.auth0Enabled, false);
-
-      const loginRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.phucndh.tech/bff/login/google?redirect=%2Ftargets"),
-        GOOGLE_ENV,
-        ORIGIN,
-      );
-      assert.equal(loginRes.status, 302);
-      const authUrl = new URL(loginRes.headers.get("location"));
-      assert.equal(authUrl.origin, "https://accounts.google.com");
-      assert.equal(authUrl.pathname, "/o/oauth2/v2/auth");
-      assert.equal(authUrl.searchParams.get("client_id"), GOOGLE_ENV.GOOGLE_CLIENT_ID);
-      assert.equal(authUrl.searchParams.get("code_challenge_method"), "S256");
-      assert.equal(authUrl.searchParams.get("access_type"), "offline");
-      assert.equal(authUrl.searchParams.get("prompt"), "select_account consent");
-      const state = authUrl.searchParams.get("state");
-      const pkceCookie = setCookiesToCookieHeader(getSetCookies(loginRes));
-
-      const googleIdToken = makeFakeJwt({
-        iss: "https://accounts.google.com",
-        sub: "100200300",
-        email: "creator@gmail.com",
-      });
-      let exchangedForm = null;
-      globalThis.fetch = async (url, init) => {
-        assert.equal(String(url), "https://oauth2.googleapis.com/token");
-        exchangedForm = new URLSearchParams(String(init?.body));
-        return new Response(
-          JSON.stringify({
-            access_token: "ya29.opaque",
-            id_token: googleIdToken,
-            refresh_token: "1//google_rt_abc",
-            expires_in: 3600,
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
-      };
-
-      const cbRes = await bff.handleBffRequest(
-        new Request(
-          `https://streamkeeper.phucndh.tech/bff/callback?code=g_code_1&state=${encodeURIComponent(state)}`,
-          { headers: { Cookie: pkceCookie } },
-        ),
-        GOOGLE_ENV,
-        ORIGIN,
-      );
-      assert.equal(cbRes.status, 302);
-      assert.equal(cbRes.headers.get("location"), "https://streamkeeper.phucndh.tech/targets");
-      assert.equal(exchangedForm.get("grant_type"), "authorization_code");
-      assert.equal(exchangedForm.get("client_secret"), GOOGLE_ENV.GOOGLE_CLIENT_SECRET);
-
-      const sessionJar = setCookiesToCookieHeader(getSetCookies(cbRes));
-      const apiUrl = new URL("https://streamkeeper.phucndh.tech/api/v1/users/me");
-      const proxied = await bff.prepareBffApiProxy(
-        new Request(apiUrl, { headers: { Cookie: sessionJar } }),
-        apiUrl,
-        GOOGLE_ENV,
-      );
-      assert.equal(proxied.headers.get("authorization"), `Bearer ${googleIdToken}`);
 
       // Silent refresh when Google id_token is expiring within 120s
       const expiringSealed = await bff.sealJson(
         {
           mode: "google",
-          token: googleIdToken,
-          idToken: googleIdToken,
+          token: hugeGoogleIdToken,
+          idToken: hugeGoogleIdToken,
           refreshToken: "1//google_rt_abc",
           email: "creator@gmail.com",
           exp: Math.floor(Date.now() / 1000) + 30,
@@ -509,13 +392,19 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       assert.equal(refreshedProxy.headers.get("authorization"), `Bearer ${freshGoogleId}`);
       assert.ok(refreshedProxy.setCookies.length >= 1);
 
-      // Logout clears session cookie with no Auth0 logoutUrl
+      // Logout revokes refresh_token & clears ALL session chunks
+      let revoked = null;
+      globalThis.fetch = async (url, init) => {
+        assert.equal(String(url), "https://oauth2.googleapis.com/revoke");
+        revoked = new URLSearchParams(String(init?.body)).get("token");
+        return new Response("", { status: 200 });
+      };
       const logoutRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.phucndh.tech/bff/logout", {
+        new Request("https://streamkeeper.dpdns.org/bff/logout", {
           method: "POST",
           headers: {
-            Cookie: sessionJar,
-            Origin: "https://streamkeeper.phucndh.tech",
+            Cookie: chunkedJar,
+            Origin: "https://streamkeeper.dpdns.org",
             "X-Requested-With": "StreamKeeper",
           },
         }),
@@ -523,18 +412,21 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         ORIGIN,
       );
       assert.equal(logoutRes.status, 200);
+      assert.equal(revoked, "1//google_rt_abc");
       const logoutJson = await logoutRes.json();
-      assert.equal(logoutJson.ok, true);
-      assert.equal(logoutJson.logoutUrl, undefined);
+      assert.deepEqual(logoutJson, { ok: true });
+      const cleared = getSetCookies(logoutRes);
+      assert.ok(cleared.some((c) => c.startsWith("__Host-sk_session=;")));
+      assert.ok(cleared.some((c) => c.startsWith("__Host-sk_session.1=;")));
     }
 
-    // 8) Stateless billing webhooks bypass BFF session injection and CSRF
+    // 5) Stateless billing webhooks bypass BFF session injection and CSRF
     {
       const sessionToken = await bff.sealJson(
         { mode: "api_key", token: "sk_user_session_123", exp: 9999999999 },
         SECRET,
       );
-      const webhookUrl = new URL("https://streamkeeper.phucndh.tech/api/v1/billing/webhook/payos");
+      const webhookUrl = new URL("https://streamkeeper.dpdns.org/api/v1/billing/webhook/payos");
       const res = await bff.prepareBffApiProxy(
         new Request(webhookUrl, {
           method: "POST",
@@ -625,7 +517,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         },
       };
 
-      const webhookUrl = new URL("https://streamkeeper.phucndh.tech/api/v1/billing/webhook/polar");
+      const webhookUrl = new URL("https://streamkeeper.dpdns.org/api/v1/billing/webhook/polar");
       // Unauthenticated spam must be rejected with 401 and burn ZERO queue operations
       const badReq = new Request(webhookUrl, {
         method: "POST",
@@ -637,9 +529,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       assert.equal(queuedMessages.length, 0);
 
       // Unsupported provider & unconfigured secret MUST fail-closed (zero queue ops)
-      const unknownUrl = new URL(
-        "https://streamkeeper.phucndh.tech/api/v1/billing/webhook/unknown",
-      );
+      const unknownUrl = new URL("https://streamkeeper.dpdns.org/api/v1/billing/webhook/unknown");
       const unknownRes = await bq.handleEdgeBillingWebhook(
         new Request(unknownUrl, { method: "POST", body: sampleBody }),
         unknownUrl,
@@ -724,11 +614,11 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       globalThis.fetch = async () =>
         new Response(JSON.stringify({ detail: "Unauthorized" }), { status: 401 });
       for (let i = 0; i < 15; i += 1) {
-        const loginReq = new Request("https://streamkeeper.phucndh.tech/bff/login/key", {
+        const loginReq = new Request("https://streamkeeper.dpdns.org/bff/login/key", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Origin: "https://streamkeeper.phucndh.tech",
+            Origin: "https://streamkeeper.dpdns.org",
             "X-Requested-With": "StreamKeeper",
             "CF-Connecting-IP": "198.51.100.77",
           },
@@ -738,11 +628,11 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         assert.equal(r.status, 401);
       }
       const throttledLogin = await bff.handleBffRequest(
-        new Request("https://streamkeeper.phucndh.tech/bff/login/key", {
+        new Request("https://streamkeeper.dpdns.org/bff/login/key", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Origin: "https://streamkeeper.phucndh.tech",
+            Origin: "https://streamkeeper.dpdns.org",
             "X-Requested-With": "StreamKeeper",
             "CF-Connecting-IP": "198.51.100.77",
           },
@@ -833,24 +723,8 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         "Legacy v1 cookies must never be accepted for PKCE flows",
       );
 
-      // Malformed AUTH0_DOMAIN must be rejected by strict hostname check
-      assert.equal(
-        bff.isAuth0BffConfigured({ AUTH0_DOMAIN: "evil.com/path", AUTH0_CLIENT_ID: "cid" }),
-        false,
-      );
-      assert.equal(
-        bff.isAuth0BffConfigured({ AUTH0_DOMAIN: "evil.com@good.com", AUTH0_CLIENT_ID: "cid" }),
-        false,
-      );
-      assert.equal(
-        bff.isAuth0BffConfigured({ AUTH0_DOMAIN: "localhost", AUTH0_CLIENT_ID: "cid" }),
-        false,
-      );
-
       // External client cannot spoof X-SK-Queue-Relay headers through prepareBffApiProxy
-      const relaySpoofUrl = new URL(
-        "https://streamkeeper.phucndh.tech/api/v1/billing/webhook/polar",
-      );
+      const relaySpoofUrl = new URL("https://streamkeeper.dpdns.org/api/v1/billing/webhook/polar");
       const spoofedProxy = await bff.prepareBffApiProxy(
         new Request(relaySpoofUrl, {
           method: "POST",
@@ -869,7 +743,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       // BFF responses carry nosniff, DENY framing, Referrer-Policy, Permissions-Policy, and HSTS
       const secRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.phucndh.tech/bff/session"),
+        new Request("https://streamkeeper.dpdns.org/bff/session"),
         BASE_ENV,
         ORIGIN,
       );
@@ -897,11 +771,11 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         return new Response("", { status: 200 });
       };
       const gLogout = await bff.handleBffRequest(
-        new Request("https://streamkeeper.phucndh.tech/bff/logout", {
+        new Request("https://streamkeeper.dpdns.org/bff/logout", {
           method: "POST",
           headers: {
             Cookie: `__Host-sk_session=${googleSession}`,
-            Origin: "https://streamkeeper.phucndh.tech",
+            Origin: "https://streamkeeper.dpdns.org",
             "X-Requested-With": "StreamKeeper",
           },
         }),
@@ -923,7 +797,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       // GET /bff/session surfaces turnstileSiteKey and valid 32-hex webAnalyticsToken
       const capRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.phucndh.tech/bff/session"),
+        new Request("https://streamkeeper.dpdns.org/bff/session"),
         TURNSTILE_ENV,
         ORIGIN,
       );
@@ -933,7 +807,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       // Malformed webAnalyticsToken is omitted
       const badTokenRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.phucndh.tech/bff/session"),
+        new Request("https://streamkeeper.dpdns.org/bff/session"),
         { ...BASE_ENV, CF_WEB_ANALYTICS_TOKEN: "not-a-valid-hex-token!" },
         ORIGIN,
       );
@@ -946,11 +820,11 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         return new Response("{}", { status: 200 });
       };
       const noTsRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.phucndh.tech/bff/login/key", {
+        new Request("https://streamkeeper.dpdns.org/bff/login/key", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Origin: "https://streamkeeper.phucndh.tech",
+            Origin: "https://streamkeeper.dpdns.org",
             "X-Requested-With": "StreamKeeper",
           },
           body: JSON.stringify({ apiKey: "sk_live_1" }),
@@ -973,11 +847,11 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         return new Response("{}", { status: 200 });
       };
       const badHostTsRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.phucndh.tech/bff/login/key", {
+        new Request("https://streamkeeper.dpdns.org/bff/login/key", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Origin: "https://streamkeeper.phucndh.tech",
+            Origin: "https://streamkeeper.dpdns.org",
             "X-Requested-With": "StreamKeeper",
           },
           body: JSON.stringify({ apiKey: "sk_live_1", turnstileToken: "ts_tok_wrong_host" }),
@@ -992,7 +866,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       globalThis.fetch = async (url) => {
         if (String(url).includes("challenges.cloudflare.com")) {
           return new Response(
-            JSON.stringify({ success: true, hostname: "streamkeeper.phucndh.tech" }),
+            JSON.stringify({ success: true, hostname: "streamkeeper.dpdns.org" }),
             { status: 200, headers: { "Content-Type": "application/json" } },
           );
         }
@@ -1002,11 +876,11 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         });
       };
       const okTsRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.phucndh.tech/bff/login/key", {
+        new Request("https://streamkeeper.dpdns.org/bff/login/key", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Origin: "https://streamkeeper.phucndh.tech",
+            Origin: "https://streamkeeper.dpdns.org",
             "X-Requested-With": "StreamKeeper",
           },
           body: JSON.stringify({ apiKey: "sk_live_1", turnstileToken: "ts_tok_ok" }),
@@ -1098,7 +972,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         },
       };
       const goodMediaUrl = new URL(
-        `https://streamkeeper.phucndh.tech/media/${key}?exp=${futureExp}&sig=${goodSig}`,
+        `https://streamkeeper.dpdns.org/media/${key}?exp=${futureExp}&sig=${goodSig}`,
       );
       const r2Hit = await r2.tryServeSignedR2Asset(new Request(goodMediaUrl), goodMediaUrl, r2Env);
       assert.equal(r2Hit?.status, 200);
@@ -1107,14 +981,14 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       // Tampered signature must return 403 immediately at Edge
       const badMediaUrl = new URL(
-        `https://streamkeeper.phucndh.tech/media/${key}?exp=${futureExp}&sig=${"0".repeat(64)}`,
+        `https://streamkeeper.dpdns.org/media/${key}?exp=${futureExp}&sig=${"0".repeat(64)}`,
       );
       const r2Denied = await r2.tryServeSignedR2Asset(new Request(badMediaUrl), badMediaUrl, r2Env);
       assert.equal(r2Denied?.status, 403);
 
       // Non-thumbnail .ts segment skips R2 and returns null (falls back to origin)
       const segUrl = new URL(
-        `https://streamkeeper.phucndh.tech/media/sess-abc/seg_00001.ts?exp=${futureExp}&sig=${goodSig}`,
+        `https://streamkeeper.dpdns.org/media/sess-abc/seg_00001.ts?exp=${futureExp}&sig=${goodSig}`,
       );
       assert.equal(await r2.tryServeSignedR2Asset(new Request(segUrl), segUrl, r2Env), null);
     }
@@ -1158,7 +1032,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
         // (a) Complete download commits to edge cache with public Cache-Control
         const keyReq = new Request(
-          "https://streamkeeper.phucndh.tech/media/s/seg_00001.ts?exp=9999999999&sig=abc&p=1",
+          "https://streamkeeper.dpdns.org/media/s/seg_00001.ts?exp=9999999999&sig=abc&p=1",
         );
         const upstreamComplete = new Response(
           new ReadableStream({
@@ -1206,7 +1080,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         let upstreamCancelled = false;
         let pulls = 0;
         const abortKeyReq = new Request(
-          "https://streamkeeper.phucndh.tech/media/s/seg_00099.ts?exp=9999999999&sig=abc&p=1",
+          "https://streamkeeper.dpdns.org/media/s/seg_00099.ts?exp=9999999999&sig=abc&p=1",
         );
         const upstreamSlow = new Response(
           new ReadableStream({
@@ -1253,7 +1127,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
         // (c) Oversized (>16MB) response bypasses Edge Cache copy to protect Worker RAM
         const hugeKeyReq = new Request(
-          "https://streamkeeper.phucndh.tech/media/s/seg_00100.ts?exp=9999999999&sig=abc&p=1",
+          "https://streamkeeper.dpdns.org/media/s/seg_00100.ts?exp=9999999999&sig=abc&p=1",
         );
         const upstreamHuge = new Response(new Uint8Array([7, 7, 7, 7]), {
           status: 200,
@@ -1293,7 +1167,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       bff.resetBffRateLimits();
       const errCb = await bff.handleBffRequest(
         new Request(
-          "https://streamkeeper.phucndh.tech/bff/callback?error=access_denied&error_description=Phishing+link+evil.com",
+          "https://streamkeeper.dpdns.org/bff/callback?error=access_denied&error_description=Phishing+link+evil.com",
           { headers: { "CF-Connecting-IP": "198.51.100.77" } },
         ),
         BASE_ENV,
@@ -1302,11 +1176,11 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       assert.equal(errCb.status, 302);
       assert.equal(
         errCb.headers.get("location"),
-        "https://streamkeeper.phucndh.tech/login?error=access_denied",
+        "https://streamkeeper.dpdns.org/login?error=access_denied",
       );
 
       const weirdErrCb = await bff.handleBffRequest(
-        new Request("https://streamkeeper.phucndh.tech/bff/callback?error=bad%20space%20error!", {
+        new Request("https://streamkeeper.dpdns.org/bff/callback?error=bad%20space%20error!", {
           headers: { "CF-Connecting-IP": "198.51.100.77" },
         }),
         BASE_ENV,
@@ -1315,14 +1189,14 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       assert.equal(weirdErrCb.status, 302);
       assert.equal(
         weirdErrCb.headers.get("location"),
-        "https://streamkeeper.phucndh.tech/login?error=oauth_error",
+        "https://streamkeeper.dpdns.org/login?error=oauth_error",
       );
 
       // /bff/callback enforces edge OAuth rate limit (30/min per IP)
       bff.resetBffRateLimits();
       for (let i = 0; i < 30; i += 1) {
         const res = await bff.handleBffRequest(
-          new Request("https://streamkeeper.phucndh.tech/bff/callback?error=access_denied", {
+          new Request("https://streamkeeper.dpdns.org/bff/callback?error=access_denied", {
             headers: { "CF-Connecting-IP": "198.51.100.88" },
           }),
           BASE_ENV,
@@ -1331,7 +1205,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         assert.equal(res.status, 302);
       }
       const limitedCb = await bff.handleBffRequest(
-        new Request("https://streamkeeper.phucndh.tech/bff/callback?error=access_denied", {
+        new Request("https://streamkeeper.dpdns.org/bff/callback?error=access_denied", {
           headers: { "CF-Connecting-IP": "198.51.100.88" },
         }),
         BASE_ENV,
@@ -1353,11 +1227,11 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         });
       };
       const ipLoginRes = await bff.handleBffRequest(
-        new Request("https://streamkeeper.phucndh.tech/bff/login/key", {
+        new Request("https://streamkeeper.dpdns.org/bff/login/key", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Origin: "https://streamkeeper.phucndh.tech",
+            Origin: "https://streamkeeper.dpdns.org",
             "X-Requested-With": "StreamKeeper",
             "CF-Connecting-IP": "203.0.113.99",
             "X-Forwarded-For": "203.0.113.99",

@@ -43,7 +43,7 @@ def _fake_user() -> User:
 
 
 def _settings(ttl: float):
-    return SimpleNamespace(api_key_cache_ttl_seconds=ttl, auth0_domain="")
+    return SimpleNamespace(api_key_cache_ttl_seconds=ttl, google_client_id="")
 
 
 @pytest.fixture(autouse=True)

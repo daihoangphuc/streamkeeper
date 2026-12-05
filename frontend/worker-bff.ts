@@ -1,7 +1,7 @@
 /**
  * Edge BFF (Backend-for-Frontend) helpers for Cloudflare Workers.
  *
- * Encrypts API keys and Auth0 OAuth tokens into AES-256-GCM HttpOnly cookies
+ * Encrypts API keys and Google OAuth 2.0 tokens into AES-256-GCM HttpOnly cookies
  * (`__Host-sk_session` on HTTPS, `sk_session` on local HTTP) so credentials
  * never touch browser JavaScript or localStorage.
  *
@@ -15,16 +15,12 @@ export interface BffEnv {
   BFF_COOKIE_SECRET?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
-  AUTH0_DOMAIN?: string;
-  AUTH0_CLIENT_ID?: string;
-  AUTH0_CLIENT_SECRET?: string;
-  AUTH0_AUDIENCE?: string;
   TURNSTILE_SITE_KEY?: string;
   TURNSTILE_SECRET_KEY?: string;
   CF_WEB_ANALYTICS_TOKEN?: string;
 }
 
-export type BffSessionMode = "api_key" | "auth0" | "google";
+export type BffSessionMode = "api_key" | "google";
 
 export type BffSessionPayload = {
   mode: BffSessionMode;
@@ -36,7 +32,7 @@ export type BffSessionPayload = {
 };
 
 type PkceCookiePayload = {
-  provider?: "auth0" | "google";
+  provider?: "google";
   state: string;
   codeVerifier: string;
   redirect: string;
@@ -110,8 +106,6 @@ export function isBffConfigured(env: Pick<BffEnv, "BFF_COOKIE_SECRET">): boolean
   return Boolean(env.BFF_COOKIE_SECRET && env.BFF_COOKIE_SECRET.trim().length >= 16);
 }
 
-const SAFE_AUTH0_HOSTNAME_RE =
-  /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
 const SAFE_OAUTH_ERROR_RE = /^[A-Za-z0-9_-]{1,64}$/;
 // Reject ASCII control chars (\x00-\x1f, \x7f) and backslashes in redirect paths.
 // eslint-disable-next-line no-control-regex
@@ -137,24 +131,10 @@ function stripTrailingChar(value: string, charCode: number): string {
   return end === value.length ? value : value.slice(0, end);
 }
 
-function normalizeAuth0Domain(raw?: string): string | null {
-  const trimmed = raw?.trim();
-  if (!trimmed) return null;
-  const withoutScheme = stripTrailingChar(trimmed.replace(/^https?:\/\//i, ""), 47);
-  if (!withoutScheme || !SAFE_AUTH0_HOSTNAME_RE.test(withoutScheme)) return null;
-  return withoutScheme;
-}
-
 export function isGoogleBffConfigured(
   env: Pick<BffEnv, "GOOGLE_CLIENT_ID" | "GOOGLE_CLIENT_SECRET">,
 ): boolean {
   return Boolean(env.GOOGLE_CLIENT_ID?.trim() && env.GOOGLE_CLIENT_SECRET?.trim());
-}
-
-export function isAuth0BffConfigured(
-  env: Pick<BffEnv, "AUTH0_DOMAIN" | "AUTH0_CLIENT_ID">,
-): boolean {
-  return Boolean(normalizeAuth0Domain(env.AUTH0_DOMAIN) && env.AUTH0_CLIENT_ID?.trim());
 }
 
 const CF_WEB_ANALYTICS_TOKEN_RE = /^[0-9a-f]{32}$/i;
@@ -560,7 +540,7 @@ async function readAndRefreshSession(
     return { session: parsed, setCookies: [] };
   }
 
-  // OAuth session (Google / Auth0): attempt silent refresh when expiring within 120s.
+  // Google OAuth session: attempt silent refresh when expiring within 120s.
   if (parsed.exp > now + 120) {
     return { session: parsed, setCookies: [] };
   }
@@ -602,59 +582,6 @@ async function readAndRefreshSession(
           const sealed = await sealJson(nextSession, secret);
           const setCookies = buildChunkedSetCookies(baseName, sealed, {
             maxAge: API_KEY_SESSION_TTL_SEC,
-            isHttps,
-            existingCookies: cookies,
-          });
-          return { session: nextSession, setCookies };
-        }
-      }
-    } catch {
-      /* transient refresh error falls through to expiry check */
-    }
-  }
-
-  const domain = normalizeAuth0Domain(env.AUTH0_DOMAIN);
-  const clientId = env.AUTH0_CLIENT_ID?.trim();
-  if (parsed.mode === "auth0" && parsed.refreshToken && domain && clientId) {
-    try {
-      const body: Record<string, string> = {
-        grant_type: "refresh_token",
-        client_id: clientId,
-        refresh_token: parsed.refreshToken,
-      };
-      if (env.AUTH0_CLIENT_SECRET?.trim()) {
-        body.client_secret = env.AUTH0_CLIENT_SECRET.trim();
-      }
-      const tokenRes = await fetch(`https://${domain}/oauth/token`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (tokenRes.ok) {
-        const tokenData = (await tokenRes.json()) as {
-          access_token?: string;
-          id_token?: string;
-          refresh_token?: string;
-          expires_in?: number;
-        };
-        if (tokenData.access_token) {
-          const expiresIn =
-            typeof tokenData.expires_in === "number" && tokenData.expires_in > 0
-              ? tokenData.expires_in
-              : 3600;
-          const nextIdToken = tokenData.id_token ?? parsed.idToken;
-          const nextRefresh = tokenData.refresh_token ?? parsed.refreshToken;
-          const nextSession: BffSessionPayload = {
-            mode: "auth0",
-            token: tokenData.access_token,
-            idToken: nextIdToken,
-            refreshToken: nextRefresh,
-            email: decodeJwtEmail(nextIdToken) ?? parsed.email,
-            exp: now + expiresIn,
-          };
-          const sealed = await sealJson(nextSession, secret);
-          const setCookies = buildChunkedSetCookies(baseName, sealed, {
-            maxAge: nextRefresh ? API_KEY_SESSION_TTL_SEC : expiresIn,
             isHttps,
             existingCookies: cookies,
           });
@@ -722,9 +649,6 @@ export async function prepareBffApiProxy(
       }
     }
     headers.set("Authorization", `Bearer ${session.token}`);
-    if (session.idToken) {
-      headers.set("X-Auth0-Id-Token", session.idToken);
-    }
   }
 
   return { headers, setCookies };
@@ -737,7 +661,6 @@ async function handleGetSession(request: Request, url: URL, env: BffEnv, origin:
       enabled: false,
       authenticated: false,
       googleEnabled: false,
-      auth0Enabled: false,
       ...(webAnalyticsToken ? { webAnalyticsToken } : {}),
     });
   }
@@ -750,7 +673,6 @@ async function handleGetSession(request: Request, url: URL, env: BffEnv, origin:
       enabled: true,
       authenticated: Boolean(session),
       googleEnabled: isGoogleBffConfigured(env),
-      auth0Enabled: isAuth0BffConfigured(env),
       ...(turnstileSiteKey ? { turnstileSiteKey } : {}),
       ...(webAnalyticsToken ? { webAnalyticsToken } : {}),
       ...(session ? { mode: session.mode, email: session.email } : {}),
@@ -860,7 +782,6 @@ async function handleLoginWithKey(request: Request, url: URL, env: BffEnv, origi
       enabled: true,
       authenticated: true,
       googleEnabled: isGoogleBffConfigured(env),
-      auth0Enabled: isAuth0BffConfigured(env),
       mode: "api_key" as const,
       email,
     },
@@ -913,51 +834,6 @@ async function handleLoginGoogle(request: Request, url: URL, env: BffEnv) {
   return redirectResponse(authUrl.toString(), setCookies);
 }
 
-async function handleLoginAuth0(request: Request, url: URL, env: BffEnv) {
-  if (!isBffConfigured(env) || !isAuth0BffConfigured(env)) {
-    return redirectResponse(`${url.origin}/login?error=auth0_not_configured`);
-  }
-
-  const domain = normalizeAuth0Domain(env.AUTH0_DOMAIN)!;
-  const clientId = env.AUTH0_CLIENT_ID!.trim();
-  const redirect = sanitizeRedirectPath(url.searchParams.get("redirect"));
-  const state = randomBase64Url(24);
-  const codeVerifier = randomBase64Url(32);
-  const codeChallenge = await sha256Base64Url(codeVerifier);
-
-  const isHttps = url.protocol === "https:";
-  const existingCookies = parseCookies(request.headers.get("cookie"));
-  const sealedPkce = await sealJson(
-    {
-      provider: "auth0",
-      state,
-      codeVerifier,
-      redirect,
-      exp: nowSec() + PKCE_COOKIE_TTL_SEC,
-    } satisfies PkceCookiePayload,
-    env.BFF_COOKIE_SECRET!.trim(),
-    PKCE_SEAL_AAD,
-  );
-  const setCookies = buildChunkedSetCookies(pkceCookieName(isHttps), sealedPkce, {
-    maxAge: PKCE_COOKIE_TTL_SEC,
-    isHttps,
-    existingCookies,
-  });
-
-  const authUrl = new URL(`https://${domain}/authorize`);
-  authUrl.searchParams.set("response_type", "code");
-  authUrl.searchParams.set("client_id", clientId);
-  authUrl.searchParams.set("redirect_uri", `${url.origin}/bff/callback`);
-  authUrl.searchParams.set("scope", "openid profile email offline_access");
-  authUrl.searchParams.set("code_challenge", codeChallenge);
-  authUrl.searchParams.set("code_challenge_method", "S256");
-  authUrl.searchParams.set("state", state);
-  const audience = env.AUTH0_AUDIENCE?.trim();
-  if (audience) authUrl.searchParams.set("audience", audience);
-
-  return redirectResponse(authUrl.toString(), setCookies);
-}
-
 async function handleOAuthCallback(request: Request, url: URL, env: BffEnv) {
   const isHttps = url.protocol === "https:";
   const existingCookies = parseCookies(request.headers.get("cookie"));
@@ -988,121 +864,63 @@ async function handleOAuthCallback(request: Request, url: URL, env: BffEnv) {
   const pkce = rawPkce
     ? await unsealJson<PkceCookiePayload>(rawPkce, env.BFF_COOKIE_SECRET!, PKCE_SEAL_AAD)
     : null;
-  if (!code || !state || !pkce || !timingSafeEqualStr(pkce.state, state) || pkce.exp <= nowSec()) {
+  if (
+    !code ||
+    !state ||
+    !pkce ||
+    pkce.provider !== "google" ||
+    !timingSafeEqualStr(pkce.state, state) ||
+    pkce.exp <= nowSec()
+  ) {
     return redirectResponse(`${url.origin}/login?error=invalid_state`, clearPkceCookies);
   }
 
-  if (pkce.provider === "google") {
-    if (!isGoogleBffConfigured(env)) {
-      return redirectResponse(`${url.origin}/login?error=google_not_configured`, clearPkceCookies);
-    }
-    const form = new URLSearchParams({
-      grant_type: "authorization_code",
-      client_id: env.GOOGLE_CLIENT_ID!.trim(),
-      client_secret: env.GOOGLE_CLIENT_SECRET!.trim(),
-      code,
-      code_verifier: pkce.codeVerifier,
-      redirect_uri: `${url.origin}/bff/callback`,
-    });
-    let tokenRes: Response;
-    try {
-      tokenRes = await fetch("https://oauth2.googleapis.com/token", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded",
-          Accept: "application/json",
-        },
-        body: form.toString(),
-      });
-    } catch {
-      return redirectResponse(`${url.origin}/login?error=google_unreachable`, clearPkceCookies);
-    }
-    if (!tokenRes.ok) {
-      return redirectResponse(`${url.origin}/login?error=token_exchange_failed`, clearPkceCookies);
-    }
-    const tokenData = (await tokenRes.json()) as {
-      id_token?: string;
-      refresh_token?: string;
-      expires_in?: number;
-    };
-    if (!tokenData.id_token) {
-      return redirectResponse(`${url.origin}/login?error=missing_id_token`, clearPkceCookies);
-    }
-    const expiresIn =
-      typeof tokenData.expires_in === "number" && tokenData.expires_in > 0
-        ? tokenData.expires_in
-        : 3600;
-    const session: BffSessionPayload = {
-      mode: "google",
-      token: tokenData.id_token,
-      idToken: tokenData.id_token,
-      refreshToken: tokenData.refresh_token,
-      email: decodeJwtEmail(tokenData.id_token),
-      exp: nowSec() + expiresIn,
-    };
-    const sealedSession = await sealJson(session, env.BFF_COOKIE_SECRET!.trim());
-    const sessionCookies = buildChunkedSetCookies(sessionCookieName(isHttps), sealedSession, {
-      maxAge: tokenData.refresh_token ? API_KEY_SESSION_TTL_SEC : expiresIn,
-      isHttps,
-      existingCookies,
-    });
-    const targetPath = sanitizeRedirectPath(pkce.redirect);
-    return redirectResponse(`${url.origin}${targetPath}`, [...clearPkceCookies, ...sessionCookies]);
+  if (!isGoogleBffConfigured(env)) {
+    return redirectResponse(`${url.origin}/login?error=google_not_configured`, clearPkceCookies);
   }
 
-  if (!isAuth0BffConfigured(env)) {
-    return redirectResponse(`${url.origin}/login?error=auth0_not_configured`, clearPkceCookies);
-  }
-
-  const domain = normalizeAuth0Domain(env.AUTH0_DOMAIN)!;
-  const clientId = env.AUTH0_CLIENT_ID!.trim();
-  const tokenPayload: Record<string, string> = {
+  const form = new URLSearchParams({
     grant_type: "authorization_code",
-    client_id: clientId,
+    client_id: env.GOOGLE_CLIENT_ID!.trim(),
+    client_secret: env.GOOGLE_CLIENT_SECRET!.trim(),
     code,
     code_verifier: pkce.codeVerifier,
     redirect_uri: `${url.origin}/bff/callback`,
-  };
-  if (env.AUTH0_CLIENT_SECRET?.trim()) {
-    tokenPayload.client_secret = env.AUTH0_CLIENT_SECRET.trim();
-  }
-
+  });
   let tokenRes: Response;
   try {
-    tokenRes = await fetch(`https://${domain}/oauth/token`, {
+    tokenRes = await fetch("https://oauth2.googleapis.com/token", {
       method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify(tokenPayload),
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Accept: "application/json",
+      },
+      body: form.toString(),
     });
   } catch {
-    return redirectResponse(`${url.origin}/login?error=auth0_unreachable`, clearPkceCookies);
+    return redirectResponse(`${url.origin}/login?error=google_unreachable`, clearPkceCookies);
   }
-
   if (!tokenRes.ok) {
     return redirectResponse(`${url.origin}/login?error=token_exchange_failed`, clearPkceCookies);
   }
-
   const tokenData = (await tokenRes.json()) as {
-    access_token?: string;
     id_token?: string;
     refresh_token?: string;
     expires_in?: number;
   };
-  if (!tokenData.access_token) {
-    return redirectResponse(`${url.origin}/login?error=missing_access_token`, clearPkceCookies);
+  if (!tokenData.id_token) {
+    return redirectResponse(`${url.origin}/login?error=missing_id_token`, clearPkceCookies);
   }
-
   const expiresIn =
     typeof tokenData.expires_in === "number" && tokenData.expires_in > 0
       ? tokenData.expires_in
       : 3600;
-  const email = decodeJwtEmail(tokenData.id_token) ?? decodeJwtEmail(tokenData.access_token);
   const session: BffSessionPayload = {
-    mode: "auth0",
-    token: tokenData.access_token,
+    mode: "google",
+    token: tokenData.id_token,
     idToken: tokenData.id_token,
     refreshToken: tokenData.refresh_token,
-    email,
+    email: decodeJwtEmail(tokenData.id_token),
     exp: nowSec() + expiresIn,
   };
   const sealedSession = await sealJson(session, env.BFF_COOKIE_SECRET!.trim());
@@ -1111,7 +929,6 @@ async function handleOAuthCallback(request: Request, url: URL, env: BffEnv) {
     isHttps,
     existingCookies,
   });
-
   const targetPath = sanitizeRedirectPath(pkce.redirect);
   return redirectResponse(`${url.origin}${targetPath}`, [...clearPkceCookies, ...sessionCookies]);
 }
@@ -1122,13 +939,11 @@ async function handleLogout(request: Request, url: URL, env: BffEnv) {
 
   const isHttps = url.protocol === "https:";
   const existingCookies = parseCookies(request.headers.get("cookie"));
-  let sessionMode: BffSessionMode | null = null;
   let googleRefreshToken: string | undefined;
   if (isBffConfigured(env)) {
     const rawSession = readChunkedCookie(existingCookies, sessionCookieName(isHttps));
     if (rawSession) {
       const parsed = await unsealJson<BffSessionPayload>(rawSession, env.BFF_COOKIE_SECRET!.trim());
-      sessionMode = parsed?.mode ?? null;
       if (parsed?.mode === "google" && parsed.refreshToken) {
         googleRefreshToken = parsed.refreshToken;
       }
@@ -1160,22 +975,7 @@ async function handleLogout(request: Request, url: URL, env: BffEnv) {
     }),
   ];
 
-  let logoutUrl: string | undefined;
-  const domain = normalizeAuth0Domain(env.AUTH0_DOMAIN);
-  const clientId = env.AUTH0_CLIENT_ID?.trim();
-  if (sessionMode === "auth0" && domain && clientId) {
-    const out = new URL(`https://${domain}/v2/logout`);
-    out.searchParams.set("client_id", clientId);
-    out.searchParams.set("returnTo", `${url.origin}/login`);
-    logoutUrl = out.toString();
-  }
-
-  return jsonResponse(
-    200,
-    { ok: true, ...(logoutUrl ? { logoutUrl } : {}) },
-    undefined,
-    clearCookies,
-  );
+  return jsonResponse(200, { ok: true }, undefined, clearCookies);
 }
 
 export async function handleBffRequest(
@@ -1198,11 +998,6 @@ export async function handleBffRequest(
     const limited = checkEdgeAuthRateLimit(request, "bff_oauth", 30);
     if (limited) return limited;
     return handleLoginGoogle(request, url, env);
-  }
-  if (url.pathname === "/bff/login/auth0" && method === "GET") {
-    const limited = checkEdgeAuthRateLimit(request, "bff_oauth", 30);
-    if (limited) return limited;
-    return handleLoginAuth0(request, url, env);
   }
   if (url.pathname === "/bff/callback" && method === "GET") {
     const limited = checkEdgeAuthRateLimit(request, "bff_oauth", 30);

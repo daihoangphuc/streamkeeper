@@ -3,7 +3,7 @@
  *
  * - Static assets (dist/) duoc serve boi Cloudflare, SPA fallback index.html.
  * - Cac route /bff/* quan ly session cookie HttpOnly (ma hoa AES-256-GCM)
- *   va Auth0 OAuth 2.0 PKCE de trinh duyet khong giu token/API key.
+ *   va Google OAuth 2.0 PKCE de trinh duyet khong giu token/API key.
  * - /api/* va health/docs di qua Worker de giai ma cookie -> gan Bearer token
  *   truoc khi proxy ve Pingora gateway tren VPS (qua Cloudflare Tunnel).
  * - /media/* dung signed URL (exp/sig), co the bypass thang bang Workers Routes

@@ -10,12 +10,8 @@ import {
   subscribeBffChange,
 } from "@/lib/bff-auth";
 
-type TokenGetter = () => Promise<string | null>;
-
-let auth0Getter: TokenGetter | null = null;
-let cachedAuth0Token: string | null = null;
-let cachedAuth0IdToken: string | null = null;
-let cachedAuth0Email: string | null = null;
+let cachedAuthToken: string | null = null;
+let cachedAuthEmail: string | null = null;
 
 const authChangeListeners = new Set<() => void>();
 
@@ -38,36 +34,17 @@ export function subscribeAuthChange(cb: () => void): () => void {
   };
 }
 
-export function setAuth0TokenGetter(getter: TokenGetter | null) {
-  auth0Getter = getter;
-  if (!getter) {
-    cachedAuth0Token = null;
-    cachedAuth0IdToken = null;
-    cachedAuth0Email = null;
-    notifyAuthChange();
-  }
-}
-
-export function setExplicitAuth0Token(
-  token: string | null,
-  idToken?: string | null,
-  email?: string | null,
-) {
-  const changed = cachedAuth0Token !== token || cachedAuth0IdToken !== (idToken ?? null);
-  cachedAuth0Token = token;
-  if (idToken !== undefined) cachedAuth0IdToken = idToken;
-  if (email !== undefined) cachedAuth0Email = email;
+export function setExplicitAuthToken(token: string | null, email?: string | null) {
+  const changed = cachedAuthToken !== token;
+  cachedAuthToken = token;
+  if (email !== undefined) cachedAuthEmail = email;
   if (changed) notifyAuthChange();
-}
-
-export function getEffectiveAuthIdToken(): string | null {
-  return isBffEnabled() ? null : cachedAuth0IdToken;
 }
 
 function getEffectiveAuthEmail(): string | null {
   const bff = getBffSnapshot();
   if (bff.enabled) return bff.email ?? null;
-  return cachedAuth0Email;
+  return cachedAuthEmail;
 }
 
 export const getEffectiveAuthUserEmail = getEffectiveAuthEmail;
@@ -81,29 +58,16 @@ export async function getEffectiveAuthToken(): Promise<string | null> {
     return null;
   }
 
-  if (cachedAuth0Token) {
-    return cachedAuth0Token;
+  if (cachedAuthToken) {
+    return cachedAuthToken;
   }
 
   // Fallback for the same hard-refresh race: if hydration has not run yet,
   // read the persisted API key directly and promote it into memory.
   const persisted = readPersistedApiKey();
   if (persisted) {
-    cachedAuth0Token = persisted;
+    cachedAuthToken = persisted;
     return persisted;
-  }
-
-  if (auth0Getter) {
-    try {
-      const token = await auth0Getter();
-      if (token) {
-        cachedAuth0Token = token;
-        notifyAuthChange();
-        return token;
-      }
-    } catch {
-      // Ignore token fetch error
-    }
   }
 
   return null;
@@ -119,7 +83,7 @@ export function hasAnyAuthCredential(): boolean {
   // Also read localStorage on every call: module-level hydration can run after
   // the first render in some chunking orders, which would otherwise look like
   // "logged out" immediately after a hard refresh.
-  return !!cachedAuth0Token || !!readPersistedApiKey();
+  return !!cachedAuthToken || !!readPersistedApiKey();
 }
 
 /* -------------------------------------------------------------------------- */
@@ -128,8 +92,7 @@ export function hasAnyAuthCredential(): boolean {
 
 /**
  * The console can be run as a private, single-operator dashboard where the
- * only credential is the API key created by `apps.bootstrap create-user`.
- * Auth0 code is kept in the tree but stays dormant when VITE_AUTH0_* is unset.
+ * fallback credential is the API key created by `apps.bootstrap create-user`.
  */
 const API_KEY_STORAGE_KEY = "streamkeeper.api_key";
 
@@ -162,7 +125,7 @@ function readPersistedApiKey(): string | null {
 export function hydrateApiKeyCredential(): string | null {
   const key = readPersistedApiKey();
   if (key) {
-    cachedAuth0Token = key;
+    cachedAuthToken = key;
     notifyAuthChange();
   }
   return key;
@@ -184,8 +147,8 @@ export function setApiKeyCredential(key: string | null): void {
       /* localStorage blocked: key still lives in memory for this tab */
     }
   }
-  // Clear JWT-specific state so only the raw API key is sent to the backend.
-  setExplicitAuth0Token(isBffEnabled() ? null : key, null, null);
+  // Clear cached email so only the raw API key is sent to the backend.
+  setExplicitAuthToken(isBffEnabled() ? null : key, null);
 }
 
 export function hasApiKeyCredential(): boolean {
@@ -193,7 +156,7 @@ export function hasApiKeyCredential(): boolean {
     const bff = getBffSnapshot();
     return bff.authenticated && bff.mode === "api_key";
   }
-  return !!readPersistedApiKey() || !!cachedAuth0Token;
+  return !!readPersistedApiKey() || !!cachedAuthToken;
 }
 
 // Hydrate on module load so guards/queries see the key before the first render.

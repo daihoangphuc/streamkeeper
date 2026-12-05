@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { useAuth0 } from "@/lib/auth0";
 import { apiRequest } from "@/lib/api-client";
 import { isBffChecked } from "@/lib/bff-auth";
 import { qk } from "@/lib/queries";
@@ -33,8 +32,6 @@ export interface UserProfile {
 
 export function useCurrentUser(options?: { enabled?: boolean }) {
   const enabled = options?.enabled ?? true;
-  const { user } = useAuth0();
-  const auth0UserEmail = user?.email;
   const bootHint = readUiBootHint();
 
   const query = useQuery({
@@ -51,9 +48,9 @@ export function useCurrentUser(options?: { enabled?: boolean }) {
   });
 
   const hasLoaded = Boolean(query.data);
-  const email = (query.data?.email || auth0UserEmail || bootHint?.email || "").toLowerCase().trim();
-  const name = query.data?.name?.trim() || user?.name?.trim() || bootHint?.name || null;
-  const picture = query.data?.picture?.trim() || user?.picture?.trim() || bootHint?.picture || null;
+  const email = (query.data?.email || bootHint?.email || "").toLowerCase().trim();
+  const name = query.data?.name?.trim() || bootHint?.name || null;
+  const picture = query.data?.picture?.trim() || bootHint?.picture || null;
   const role = (query.data?.role || "").toLowerCase().trim();
   const isAdmin = hasLoaded
     ? Boolean(query.data?.is_admin) || role === "admin" || role === "owner"

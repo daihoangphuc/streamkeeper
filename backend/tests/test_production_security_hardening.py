@@ -19,12 +19,6 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, select
 
 from apps.api.auth import generate_api_key, hash_api_key
-from apps.api.auth0 import (
-    _validate_auth0_domain,
-    get_or_sync_auth0_user,
-    set_test_jwks_override,
-    verify_google_id_token,
-)
 from apps.api.export_engine import (
     export_ffmpeg_args,
     export_reencode_args,
@@ -32,6 +26,11 @@ from apps.api.export_engine import (
 )
 from apps.api.main import app
 from apps.api.middleware import reset_rate_limit_state
+from apps.api.oidc import (
+    get_or_sync_oidc_user,
+    set_test_jwks_override,
+    verify_google_id_token,
+)
 from apps.api.routers import billing
 from apps.api.routers.events import _authenticate_ticket, _sse_ticket_sign
 from apps.api.routers.media import _safe_content_disposition_filename
@@ -430,7 +429,7 @@ async def test_f02_cached_export_playlist_rejects_malicious_manifest(tmp_path, m
 
 
 # ---------------------------------------------------------------------------
-# F-03: Strict OIDC email_verified & Auth0 Domain Validation
+# F-03: Strict OIDC email_verified Validation
 # ---------------------------------------------------------------------------
 
 
@@ -477,20 +476,14 @@ async def test_f03_unverified_email_claims_cannot_link_or_escalate_admin(monkeyp
 
         for bad_verified in (None, "false", "true", 0, 1, False):
             async with session_scope() as session:
-                sub = f"auth0|unverified_{uuid.uuid4().hex[:8]}"
+                sub = f"google|unverified_{uuid.uuid4().hex[:8]}"
                 payload = {"sub": sub, "email": victim_email}
                 if bad_verified is not None:
                     payload["email_verified"] = bad_verified
-                u = await get_or_sync_auth0_user(session, payload)
+                u = await get_or_sync_oidc_user(session, payload)
                 assert u.id != victim_id
                 assert u.role == "member"
                 assert u.email != victim_email
-
-        # Invalid auth0_domain characters rejected
-        for bad_domain in ("evil.com/path", "evil.com@good.com", "https://auth0.com", "localhost"):
-            with pytest.raises(HTTPException) as exc:
-                _validate_auth0_domain(bad_domain)
-            assert exc.value.status_code == 500
 
         # Google ID token with unverified email rejected with 401
         pem, jwks = _make_rsa_pair()
@@ -555,7 +548,7 @@ def test_f06_derive_public_origin_blocks_attacker_origin_and_forwarded_host():
         env="production",
         secret_key="a-very-strong-production-secret-key-for-tests",
         database_url="sqlite+aiosqlite:///tmp/f06.db",
-        trusted_hosts="streamkeeper.phucndh.tech,localhost,127.0.0.1,api",
+        trusted_hosts="streamkeeper.dpdns.org,localhost,127.0.0.1,api",
         trust_proxy_headers=False,
     )
     evil_req = SimpleNamespace(
@@ -568,14 +561,14 @@ def test_f06_derive_public_origin_blocks_attacker_origin_and_forwarded_host():
     assert billing._derive_public_origin(evil_req, prod_cfg) is None
     assert billing._derive_portal_return_url(prod_cfg, evil_req) is None
 
-    http_downgrade = SimpleNamespace(headers={"origin": "http://streamkeeper.phucndh.tech"})
+    http_downgrade = SimpleNamespace(headers={"origin": "http://streamkeeper.dpdns.org"})
     assert billing._derive_public_origin(http_downgrade, prod_cfg) is None
 
-    good_req = SimpleNamespace(headers={"origin": "https://streamkeeper.phucndh.tech"})
-    assert billing._derive_public_origin(good_req, prod_cfg) == "https://streamkeeper.phucndh.tech"
+    good_req = SimpleNamespace(headers={"origin": "https://streamkeeper.dpdns.org"})
+    assert billing._derive_public_origin(good_req, prod_cfg) == "https://streamkeeper.dpdns.org"
     assert (
         billing._derive_portal_return_url(prod_cfg, good_req)
-        == "https://streamkeeper.phucndh.tech/pricing"
+        == "https://streamkeeper.dpdns.org/pricing"
     )
 
 
@@ -949,13 +942,13 @@ def test_r04_r05_non_canonical_ip_ssrf_non443_port_and_long_hls_segments():
         env="production",
         secret_key="a-very-strong-production-secret-key-for-r05",
         database_url="sqlite+aiosqlite:///tmp/r05.db",
-        trusted_hosts="streamkeeper.phucndh.tech",
+        trusted_hosts="streamkeeper.dpdns.org",
         trust_proxy_headers=False,
     )
-    odd_port_req = SimpleNamespace(headers={"origin": "https://streamkeeper.phucndh.tech:9999"})
+    odd_port_req = SimpleNamespace(headers={"origin": "https://streamkeeper.dpdns.org:9999"})
     assert billing._derive_public_origin(odd_port_req, prod_cfg) is None
-    std_port_req = SimpleNamespace(headers={"origin": "https://streamkeeper.phucndh.tech:443"})
-    assert billing._derive_public_origin(std_port_req, prod_cfg) == "https://streamkeeper.phucndh.tech:443"
+    std_port_req = SimpleNamespace(headers={"origin": "https://streamkeeper.dpdns.org:443"})
+    assert billing._derive_public_origin(std_port_req, prod_cfg) == "https://streamkeeper.dpdns.org:443"
 
     # R-05: Ultra-long livestream 6-digit segment names accepted cleanly
     long_manifest = "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:10.0,\nseg_100000.ts\n#EXTINF:10.0,\nseg_100001_p00.ts\n#EXT-X-ENDLIST\n"

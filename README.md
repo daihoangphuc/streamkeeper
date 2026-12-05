@@ -39,7 +39,7 @@
 | 🎞️ | **Post-processing pipeline** | HLS/FLV → finalize metadata, retention, backup, alerting và reconciliation — tất cả trong một tiến trình async. |
 | ☁️ | **Telegram cold storage** | Upload theo chunk, deduplicated, kèm local Bot API server cho file lớn. Playback qua HMAC + cache `Range` 206. |
 | 📊 | **Dashboard realtime** | React 19 + TanStack Router/Query + Tailwind v4, SSE logs, chart overview. Trang **System** cho owner/admin: CPU/RAM/disk/DB/heartbeat, settings (secret bị mask), errors và live log stream. |
-| 🔐 | **Dual-Auth** | Auth0 OIDC (RS256 JWKS) song song API key `sk_...` (SHA-256), phân quyền `owner` / `admin`. Log stream dùng HMAC ticket ngắn hạn — không lộ raw key trên URL. |
+| 🔐 | **Dual-Auth** | Google OIDC (RS256 JWKS qua Cloudflare Worker Edge BFF PKCE) song song API key `sk_...` (SHA-256), phân quyền `owner` / `admin`. Log stream dùng HMAC ticket ngắn hạn — không lộ raw key trên URL. |
 | 🪶 | **Edge gateway siêu nhẹ** | Rust + Cloudflare Pingora, chạy non-root (UID 10001), phục vụ SPA nén sẵn, verify HMAC in-process, enforce rate/upload limit, proxy `/api` và SSE không buffer. Tối ưu cho **VPS 1 GB RAM**. |
 | 🌐 | **Song ngữ EN/VI** | Chọn theo `?lang=en` / `?lang=vi`, header `Accept-Language` hoặc biến `DEFAULT_LANGUAGE`. |
 
@@ -57,7 +57,7 @@
 
 ```mermaid
 flowchart LR
-    Client["Dashboard / API client"] -->|"REST + Auth0 / API key + SSE"| Gateway["Pingora Edge Gateway (Rust) + SPA"]
+    Client["Dashboard / API client"] -->|"REST + Google OIDC / API key + SSE"| Gateway["Pingora Edge Gateway (Rust) + SPA"]
     Gateway --> API["API (FastAPI)"]
     API --> DB[("SQLite WAL")]
     Poller["Live poller"] -->|"check_live"| Platform["Platform webcast API"]
@@ -277,7 +277,7 @@ python scripts/rehearse_rollback.py                                    # diễn 
 
 ### Dual-Auth & Edge nodes
 
-- **Dual-Auth** — Auth0 OIDC (RS256 JWKS) song song API key `sk_...` hash SHA-256, kèm phân quyền `owner` / `admin`.
+- **Dual-Auth** — Google OIDC (RS256 JWKS) song song API key `sk_...` hash SHA-256, kèm phân quyền `owner` / `admin`.
 - **Edge Worker độc lập** (`backend/apps/edge_worker/`) — 8 module tách biệt hoàn toàn với DB/master settings, chỉ giao tiếp qua Node API với scoped token (`x-node-auth`).
 
 ---

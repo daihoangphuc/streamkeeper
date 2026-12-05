@@ -15,7 +15,7 @@ from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
 from sqlalchemy import select
 
-from apps.api import auth0 as auth0_module
+from apps.api import oidc as oidc_module
 from apps.api.auth import generate_api_key, hash_api_key
 from apps.api.main import app
 from apps.api.middleware import NodeUploadLimitMiddleware, reset_rate_limit_state
@@ -102,15 +102,6 @@ async def test_edge_worker_rejects_traversal_ids_and_scopes_node_auth() -> None:
     )
 
 
-def test_settings_rejects_symmetric_and_none_jwt_algorithms() -> None:
-    with pytest.raises(ValidationError):
-        Settings(auth0_algorithms=["HS256"])
-    with pytest.raises(ValidationError):
-        Settings(auth0_algorithms=["none"])
-    ok = Settings(auth0_algorithms=["RS256", "ES256"])
-    assert ok.auth0_algorithms == ["RS256", "ES256"]
-
-
 @pytest.mark.asyncio
 async def test_tiktok_worker_uses_query_params_not_raw_interpolation(monkeypatch: pytest.MonkeyPatch) -> None:
     captured: dict[str, object] = {}
@@ -133,23 +124,19 @@ async def test_tiktok_worker_uses_query_params_not_raw_interpolation(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_auth0_sanitized_401_and_jwks_force_refresh_cooldown(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(auth0_module, "_TEST_JWKS_OVERRIDE", None)
+async def test_oidc_sanitized_401_and_jwks_force_refresh_cooldown(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(oidc_module, "_TEST_JWKS_OVERRIDE", None)
     settings = get_settings()
-    monkeypatch.setattr(settings, "auth0_domain", "tenant.example.com")
+    monkeypatch.setattr(settings, "google_client_id", "639804421045-test.apps.googleusercontent.com")
 
     with pytest.raises(HTTPException) as exc_info:
-        await auth0_module._decode_and_verify_rs256(
-            "not-a-valid-jwt",
-            expected_audience="aud",
-            verify_aud=True,
-        )
+        await oidc_module.verify_google_id_token("not-a-valid-jwt")
     assert exc_info.value.status_code == 401
     assert exc_info.value.detail == "Invalid token header"
 
     # Force refresh with cooldown
-    auth0_module._JWKS_CACHE.clear()
-    auth0_module._JWKS_LAST_FORCE_REFRESH.clear()
+    oidc_module._JWKS_CACHE.clear()
+    oidc_module._JWKS_LAST_FORCE_REFRESH.clear()
     calls = 0
 
     async def fake_get(self, url, **kwargs):  # noqa: ANN001, ANN202
@@ -162,16 +149,16 @@ async def test_auth0_sanitized_401_and_jwks_force_refresh_cooldown(monkeypatch: 
         )
 
     monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
-    first = await auth0_module._fetch_jwks_url("test_dom", "https://tenant.example.com/.well-known/jwks.json")
+    first = await oidc_module._fetch_jwks_url("google_oidc_test", oidc_module.GOOGLE_JWKS_URL)
     assert first["keys"][0]["kid"] == "k1"
     # First force refresh succeeds (outside cooldown)
-    refreshed = await auth0_module._fetch_jwks_url(
-        "test_dom", "https://tenant.example.com/.well-known/jwks.json", force_refresh=True
+    refreshed = await oidc_module._fetch_jwks_url(
+        "google_oidc_test", oidc_module.GOOGLE_JWKS_URL, force_refresh=True
     )
     assert refreshed["keys"][0]["kid"] == "k2"
     # Second force refresh immediately inside 60s cooldown returns cached k2 without refetching
-    throttled = await auth0_module._fetch_jwks_url(
-        "test_dom", "https://tenant.example.com/.well-known/jwks.json", force_refresh=True
+    throttled = await oidc_module._fetch_jwks_url(
+        "google_oidc_test", oidc_module.GOOGLE_JWKS_URL, force_refresh=True
     )
     assert throttled["keys"][0]["kid"] == "k2"
     assert calls == 2

@@ -9,7 +9,7 @@
 | Hạng mục | Quy định vận hành |
 |---|---|
 | **Primary On-Call** | Platform / Backend Maintainer (nhận cảnh báo Telegram trực tiếp qua `ALERT_TELEGRAM_CHAT_ID` / `TELEGRAM_CHAT_ID` và cảnh báo GitHub Actions fail). |
-| **Secondary Escalation** | Infrastructure / VPS Owner (nắm quyền SSH VPS, Cloudflare Tunnel/DNS, Auth0 Tenant & GitHub Environments). |
+| **Secondary Escalation** | Infrastructure / VPS Owner (nắm quyền SSH VPS, Cloudflare Tunnel/DNS, Google Cloud OAuth & GitHub Environments). |
 | **SLA Phản hồi sự cố** | **P0** (mất dịch vụ / lỗi bảo mật / hỏng DB): `<= 15 phút`; **P1** (tắc ghi hình / đầy đĩa / worker kẹt): `<= 1 giờ`; **P2** (cảnh báo hiệu năng / cảnh báo phụ): trong ngày làm việc. |
 | **Mục tiêu SLO** | API Availability `>= 99.5%`, API `p95 < 100 ms`, Worker heartbeat trễ `<= 120s`, 0 phiên ghi hình kẹt ở trạng thái active quá `5 phút` sau khi stream tắt. |
 
@@ -75,8 +75,8 @@
 - Kiểm tra pool qua `GET /api/v1/proxies` và chạy `POST /api/v1/proxies/test`.
 - Cập nhật `TIKTOK_COOKIE_SESSION` hoặc bổ sung proxy sạch qua API `/api/v1/proxies`.
 
-### 2.7 Sự cố Auth0 Outage (Break-Glass Admin Access)
-- StreamKeeper hỗ trợ **Dual-Auth**: trong trường hợp Auth0 JWKS/UI sập, tài khoản `owner`/`admin` vẫn gọi trực tiếp API quản trị hoặc mở `/system` bằng API Key nội bộ (`Authorization: Bearer sk_...`) hoặc cấp khẩn qua CLI:
+### 2.7 Sự cố Google OAuth / OIDC Outage (Break-Glass Admin Access)
+- StreamKeeper hỗ trợ **Dual-Auth**: trong trường hợp Google OIDC/JWKS gặp sự cố, tài khoản `owner`/`admin` vẫn đăng nhập khẩn cấp qua `/login?apikey=1` hoặc gọi trực tiếp API quản trị bằng API Key nội bộ (`Authorization: Bearer sk_...`), hoặc cấp lại key qua CLI:
   ```bash
   $COMPOSE exec api python -m apps.bootstrap reset-key admin@example.com
   ```
