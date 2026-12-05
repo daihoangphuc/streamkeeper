@@ -16,6 +16,8 @@ from apps.edge_worker.config import (
     MAX_CONCURRENT_SLOTS,
     NODE_NAME,
     NODE_REGION,
+    RESOLVER_KEY,
+    RESOLVER_URL,
     SCRATCH_DIR,
     WORKER_AUTH_TOKEN,
     log,
@@ -37,6 +39,9 @@ class EdgeWorkerNode:
         self.max_slots = MAX_CONCURRENT_SLOTS
         self.master_url = MASTER_API_URL
         self.token = WORKER_AUTH_TOKEN
+        self.resolver_url = RESOLVER_URL
+        self.resolver_key = RESOLVER_KEY
+        self._has_local_resolver_url = bool(RESOLVER_URL)
         self.active_jobs: dict[str, asyncio.Task[Any]] = {}
         self.is_running = True
         self._client: httpx.AsyncClient | None = None
@@ -85,11 +90,20 @@ class EdgeWorkerNode:
         try:
             res = await client.post("/api/v1/nodes/register", json=payload)
             if res.status_code == 200:
-                issued = res.json().get("worker_token")
+                reg_data = res.json()
+                issued = reg_data.get("worker_token")
                 if issued:
                     self.token = issued
                     client.headers["x-node-auth"] = issued
-                log.info("edge_node_registered_success", node_name=self.node_name, master=self.master_url)
+                master_resolver = str(reg_data.get("resolver_url") or "").strip()
+                if not self._has_local_resolver_url and master_resolver:
+                    self.resolver_url = master_resolver
+                log.info(
+                    "edge_node_registered_success",
+                    node_name=self.node_name,
+                    master=self.master_url,
+                    resolver_enabled=bool(self.resolver_url),
+                )
                 return True
             if res.status_code == 401:
                 log.error(
@@ -136,10 +150,19 @@ class EdgeWorkerNode:
 
                 res = await client.post("/api/v1/nodes/heartbeat", json=payload)
                 if res.status_code == 200:
-                    new_slots = res.json().get("max_slots")
+                    hb_data = res.json()
+                    new_slots = hb_data.get("max_slots")
                     if isinstance(new_slots, int) and new_slots > 0 and self.max_slots != new_slots:
                         log.info("sync_max_slots_from_master", old_slots=self.max_slots, new_slots=new_slots)
                         self.max_slots = new_slots
+                    if not self._has_local_resolver_url:
+                        master_resolver = str(hb_data.get("resolver_url") or "").strip()
+                        if master_resolver != self.resolver_url:
+                            self.resolver_url = master_resolver
+                            log.info(
+                                "sync_resolver_url_from_master",
+                                resolver_enabled=bool(self.resolver_url),
+                            )
             except Exception as exc:  # noqa: BLE001
                 log.warning("heartbeat_failed", error=str(exc))
             await asyncio.sleep(HEARTBEAT_INTERVAL)

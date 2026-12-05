@@ -119,23 +119,77 @@ class WebScraperStrategy(BaseStrategy):
             room_id=room_id,
         )
 
+    @staticmethod
+    def _renditions_from_worker_data(
+        worker_data: dict | None, stream_headers: dict[str, str]
+    ) -> tuple[list[StreamRendition], bool]:
+        """Extract StreamRenditions from Cloudflare Worker v2 (`stream_urls`) or v1 (`stream_url`)."""
+        if not isinstance(worker_data, dict):
+            return [], False
+        out: list[StreamRendition] = []
+        seen_urls: set[str] = set()
+        has_rich_list = False
+        raw_list = worker_data.get("stream_urls")
+        if isinstance(raw_list, list):
+            for entry in raw_list:
+                if not isinstance(entry, dict):
+                    continue
+                u = str(entry.get("url") or "").strip()
+                if not u or u in seen_urls:
+                    continue
+                seen_urls.add(u)
+                proto = str(entry.get("protocol") or ("hls" if ".m3u8" in u else "flv")).lower()
+                quality = str(entry.get("quality") or "source")
+                out.append(
+                    StreamRendition(
+                        quality=quality,
+                        protocol=proto,
+                        url=u,
+                        headers=stream_headers,
+                    )
+                )
+            has_rich_list = bool(out)
+        direct_url = str(worker_data.get("stream_url") or "").strip()
+        if direct_url and direct_url not in seen_urls:
+            seen_urls.add(direct_url)
+            proto = "hls" if ".m3u8" in direct_url else "flv"
+            out.append(
+                StreamRendition(
+                    quality="source",
+                    protocol=proto,
+                    url=direct_url,
+                    headers=stream_headers,
+                )
+            )
+        return out, has_rich_list
+
     async def live_status(self, target: ResolvedTarget) -> LiveStatus:
         existing_room_id = target.room_id
         worker_room_id: str | None = None
         worker_checked = False
+        worker_room_verified = False
         worker_data: dict | None = None
         try:
-            worker_data = await self.client.resolve_via_worker(target.external_username)
+            if existing_room_id:
+                worker_data = await self.client.resolve_via_worker(
+                    target.external_username, room_id=existing_room_id
+                )
+            else:
+                worker_data = await self.client.resolve_via_worker(target.external_username)
             if worker_data and "is_live" in worker_data:
                 worker_checked = True
+                worker_room_verified = bool(worker_data.get("room_checked"))
                 is_live = bool(worker_data.get("is_live"))
                 room_id = (
                     str(worker_data.get("room_id"))
                     if worker_data.get("room_id")
                     else None
                 )
-                stream_url = worker_data.get("stream_url")
-                if is_live and stream_url:
+                has_stream = bool(worker_data.get("stream_url")) or bool(
+                    isinstance(worker_data.get("stream_urls"), list)
+                    and worker_data.get("stream_urls")
+                )
+                if is_live and has_stream:
                     return LiveStatus(
                         is_live=True,
                         room_id=room_id or existing_room_id,
@@ -153,7 +207,7 @@ class WebScraperStrategy(BaseStrategy):
             )
 
         check_room_id = worker_room_id or existing_room_id
-        if check_room_id:
+        if check_room_id and not worker_room_verified:
             try:
                 payload = await self.client.get_json(
                     _WEBCAST_ROOM_INFO, params={"aid": "1988", "room_id": check_room_id}
@@ -306,10 +360,43 @@ class WebScraperStrategy(BaseStrategy):
         return room_id
 
     async def renditions(self, target: ResolvedTarget) -> list[StreamRendition]:
-        room_id = await self._room_id_for(target)
+        stream_headers = self.client.stream_headers()
+        worker_data: dict | None = None
+        worker_renditions: list[StreamRendition] = []
+        worker_has_rich_list = False
+
+        try:
+            if target.room_id:
+                worker_data = await self.client.resolve_via_worker(
+                    target.external_username, room_id=target.room_id
+                )
+            else:
+                worker_data = await self.client.resolve_via_worker(target.external_username)
+            worker_renditions, worker_has_rich_list = self._renditions_from_worker_data(
+                worker_data, stream_headers
+            )
+            if worker_has_rich_list:
+                # Edge Worker v2 already returned full multi-quality FLV/HLS renditions —
+                # skip hitting webcast.tiktok.com directly from the VPS IP.
+                if not target.room_id and worker_data and worker_data.get("room_id"):
+                    target.room_id = str(worker_data["room_id"])
+                return worker_renditions
+        except Exception as exc:  # noqa: BLE001
+            log.info(
+                "renditions.worker_check_failed",
+                username=target.external_username,
+                err=str(exc),
+            )
+
+        room_id = target.room_id or (
+            str(worker_data["room_id"])
+            if isinstance(worker_data, dict) and worker_data.get("room_id")
+            else None
+        )
+        if not room_id:
+            room_id = await self._room_id_for(target)
 
         renditions: list[StreamRendition] = []
-        stream_headers = self.client.stream_headers()
         payload: dict = {}
 
         if room_id:
@@ -333,26 +420,11 @@ class WebScraperStrategy(BaseStrategy):
             except Exception as exc:  # noqa: BLE001
                 log.warning("renditions.webcast_fetch_failed", room_id=room_id, err=str(exc))
 
-        try:
-            worker_data = await self.client.resolve_via_worker(target.external_username)
-            if worker_data and worker_data.get("stream_url"):
-                direct_url = str(worker_data["stream_url"]).strip()
-                if direct_url and not any(r.url == direct_url for r in renditions):
-                    protocol = "hls" if ".m3u8" in direct_url else "flv"
-                    renditions.append(
-                        StreamRendition(
-                            quality="source",
-                            protocol=protocol,
-                            url=direct_url,
-                            headers=stream_headers,
-                        )
-                    )
-        except Exception as exc:  # noqa: BLE001
-            log.info(
-                "renditions.worker_check_failed",
-                username=target.external_username,
-                err=str(exc),
-            )
+        seen_urls = {r.url for r in renditions}
+        for wr in worker_renditions:
+            if wr.url not in seen_urls:
+                renditions.append(wr)
+                seen_urls.add(wr.url)
         if not renditions:
             data = (payload.get("data") or {}) if isinstance(payload, dict) else {}
             stream = data.get("stream_url", {}) or {}

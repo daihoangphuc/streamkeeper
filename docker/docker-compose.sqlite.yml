@@ -155,6 +155,7 @@ services:
       PROXY_POOL_STRATEGY: ${PROXY_POOL_STRATEGY:-best_score}
       PROXY_COOLDOWN_SECONDS: ${PROXY_COOLDOWN_SECONDS:-300}
       TIKTOK_WORKER_RESOLVER_URL: ${TIKTOK_WORKER_RESOLVER_URL:-}
+      TIKTOK_WORKER_RESOLVER_KEY: ${TIKTOK_WORKER_RESOLVER_KEY:-}
       TIKTOK_MANAGED_API_PROVIDER: ${TIKTOK_MANAGED_API_PROVIDER:-}
       # P3 việc số 2 -- thumbnail WebP. Đặt THUMBNAIL_FORMAT=jpg để rollback.
       # Ảnh .jpg cũ không bị chuyển đổi, vẫn hiển thị bình thường.

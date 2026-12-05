@@ -63,6 +63,7 @@ def _edge_hls_segment_seconds() -> int:
 
 EDGE_HLS_SEGMENT_SECONDS = _edge_hls_segment_seconds()
 RESOLVER_URL = os.environ.get("TIKTOK_WORKER_RESOLVER_URL", "").strip()
+RESOLVER_KEY = os.environ.get("TIKTOK_WORKER_RESOLVER_KEY", "").strip()
 ENABLE_DISTRIBUTED_EXPORT = (
     os.environ.get("ENABLE_DISTRIBUTED_EXPORT", "false").strip().lower()
     in ("1", "true", "yes")

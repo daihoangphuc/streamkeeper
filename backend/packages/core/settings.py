@@ -193,7 +193,10 @@ class Settings(BaseSettings):
     # TikTok adapter & Smart Proxy Pool / Captcha Solver
     tiktok_cookie_session: str = ""
     tiktok_proxy_pool_url: str = ""
+    # Accepts a single Cloudflare Worker URL or comma-separated pool for rotation/failover.
     tiktok_worker_resolver_url: str = ""
+    # Optional shared key sent via X-Resolver-Key to protect the Cloudflare Worker from public abuse.
+    tiktok_worker_resolver_key: str = ""
     tiktok_managed_api_provider: str = ""
     proxy_pool_strategy: str = "least_used"
     proxy_cooldown_seconds: float = 300.0

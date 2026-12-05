@@ -17,6 +17,7 @@ from apps.edge_worker.config import (
     EDGE_HLS_SEGMENT_SECONDS,
     FLOOD_MAX_RESPECT_SECONDS,
     MAX_FAILED_SPAWNS,
+    RESOLVER_KEY,
     RESOLVER_URL,
     SCRATCH_DIR,
     log,
@@ -27,8 +28,8 @@ from apps.edge_worker.retained import (
     parse_retry_after,
 )
 from apps.edge_worker.tiktok_resolver import (
+    resolve_candidates_via_worker_url,
     resolve_tiktok_direct,
-    resolve_via_worker_url,
 )
 from packages.core.hls import total_hls_duration_seconds
 
@@ -256,6 +257,9 @@ async def _gather_initial_candidates(
     username: str,
     room_id: str | None,
     session_id: str,
+    *,
+    resolver_url: str = "",
+    resolver_key: str = "",
 ) -> tuple[list[dict[str, Any]], str | None]:
     candidates: list[dict[str, Any]] = []
     if session_data.get("stream_urls"):
@@ -265,6 +269,24 @@ async def _gather_initial_candidates(
     elif session_data.get("stream_url"):
         u = session_data["stream_url"]
         candidates.append({"url": u, "protocol": "hls" if ".m3u8" in u else "flv"})
+
+    effective_resolver = (resolver_url or RESOLVER_URL).strip()
+    effective_key = (resolver_key or RESOLVER_KEY).strip()
+
+    if not candidates and effective_resolver and (platform_str == "tiktok" or not platform_str):
+        worker_cands, worker_room_id, _ = await resolve_candidates_via_worker_url(
+            effective_resolver, username, room_id, resolver_key=effective_key
+        )
+        if worker_cands:
+            candidates.extend(worker_cands)
+            if worker_room_id and not room_id:
+                room_id = worker_room_id
+            log.info(
+                "worker_resolver_edge_resolution_succeeded",
+                session_id=session_id,
+                count=len(candidates),
+                room_id=room_id,
+            )
 
     if not candidates and (platform_str == "tiktok" or not platform_str):
         direct_cands, new_room_id = await resolve_tiktok_direct(username, room_id)
@@ -278,11 +300,6 @@ async def _gather_initial_candidates(
                 count=len(candidates),
                 room_id=room_id,
             )
-
-    if not candidates and RESOLVER_URL:
-        worker_cand = await resolve_via_worker_url(RESOLVER_URL, username)
-        if worker_cand:
-            candidates.append(worker_cand)
 
     candidates.sort(
         key=lambda c: 0 if c.get("protocol") == "flv" or ".flv" in c.get("url", "") else 1
@@ -463,8 +480,17 @@ async def run_recording_job(node: Any, session_data: dict[str, Any]) -> None:
             },
         )
 
+        effective_resolver = (getattr(node, "resolver_url", "") or RESOLVER_URL).strip()
+        effective_resolver_key = (getattr(node, "resolver_key", "") or RESOLVER_KEY).strip()
+
         candidates, room_id = await _gather_initial_candidates(
-            session_data, platform_str, username, room_id, session_id
+            session_data,
+            platform_str,
+            username,
+            room_id,
+            session_id,
+            resolver_url=effective_resolver,
+            resolver_key=effective_resolver_key,
         )
         if not candidates:
             log.warning("initial_candidates_empty", session_id=session_id, target=username)
@@ -499,6 +525,26 @@ async def run_recording_job(node: Any, session_data: dict[str, Any]) -> None:
                     log.warning("refresh_stream_rejected", session_id=session_id, status=res.status_code)
             except Exception as exc:  # noqa: BLE001
                 log.warning("refresh_stream_error", session_id=session_id, error=str(exc))
+
+            if (
+                not cands
+                and live is not False
+                and effective_resolver
+                and (platform_str == "tiktok" or not platform_str)
+            ):
+                worker_cands, _w_room, w_live = await resolve_candidates_via_worker_url(
+                    effective_resolver,
+                    username,
+                    room_id,
+                    resolver_key=effective_resolver_key,
+                    nocache=True,
+                )
+                if worker_cands:
+                    cands = worker_cands
+                    live = True
+                    log.info("refresh_stream_worker_recovered", session_id=session_id, count=len(cands))
+                elif w_live is False:
+                    live = False
 
             if not cands and live is not False and (platform_str == "tiktok" or not platform_str):
                 direct_cands, _ = await resolve_tiktok_direct(username, room_id)

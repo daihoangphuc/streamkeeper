@@ -131,6 +131,8 @@ _CONFIG_SCHEMA: dict[str, tuple[str, tuple[tuple[str, str, bool], ...]]] = {
         ("discovery_enabled", "Discovery enabled", False),
         ("discovery_cache_ttl_seconds", "Discovery cache TTL (s)", False),
         ("discovery_live_check_limit", "Discovery live-check limit", False),
+        ("tiktok_worker_resolver_url", "Cloudflare Worker Resolver URL", False),
+        ("tiktok_worker_resolver_key", "Cloudflare Worker Resolver Key", True),
         ("edge_node_heartbeat_timeout_seconds", "Edge heartbeat timeout (s)", False),
     )),
     "media": ("Media / Ảnh & Storyboard", (

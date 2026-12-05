@@ -259,12 +259,14 @@ async def register_node(
     await db.commit()
     await db.refresh(node)
     log.info("node_registered", node_id=str(node.id), node_name=node.node_name, region=node.region)
+    resolver_url = (get_settings().tiktok_worker_resolver_url or "").strip()
     return {
         "status": "ok",
         "node_id": str(node.id),
         "node_name": node.node_name,
         "region": node.region,
         "heartbeat_interval_seconds": 10,
+        "resolver_url": resolver_url,
     }
 
 
@@ -431,11 +433,13 @@ async def heartbeat_node(
             dropped_for_salvage,
             now,
         )
+    resolver_url = (get_settings().tiktok_worker_resolver_url or "").strip()
     return {
         "status": "ok",
         "ack_at": now.isoformat(),
         "max_slots": node.max_slots,
         "node_status": node.status,
+        "resolver_url": resolver_url,
     }
 
 
@@ -1235,6 +1239,7 @@ async def get_node_detail(
         "HEARTBEAT_INTERVAL": 10,
         "SCRATCH_DIR": "/tmp/streamkeeper-edge",
         "EDGE_NODE_SCOPED_TOKENS": True,
+        "TIKTOK_WORKER_RESOLVER_ENABLED": bool((get_settings().tiktok_worker_resolver_url or "").strip()),
     }
     effective_system_info = (
         node.system_info

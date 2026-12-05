@@ -1,0 +1,673 @@
+/**
+ * StreamKeeper — Cloudflare Worker TikTok Edge Resolver (v2).
+ *
+ * Chạy trên Cloudflare Workers Free tier (100,000 req/ngày, 10ms CPU/req, $0/tháng):
+ * - Tương thích ngược 100% với schema v1 của `tiktok-resolver.*.workers.dev`
+ *   (`success`, `username`, `is_live`, `room_id`, `nickname`, `avatar_url`,
+ *   `follower_count`, `title`, `stream_url`, `checked_from_region`, `timestamp`, `cached`).
+ * - Nâng cấp v2:
+ *   1. Trả đầy đủ danh sách `stream_urls` (tất cả chất lượng FLV + HLS từ
+ *      `flv_pull_url`, `hls_pull_url`, `live_core_sdk_data`) để VPS Master & Edge Node
+ *      không cần chạm `webcast.tiktok.com` từ IP VPS.
+ *   2. Nhận `?room_id=...` và trả `room_checked: true` sau khi tự cross-check
+ *      `webcast/room/info` ngay tại Cloudflare Edge.
+ *   3. Edge Cache (`caches.default`, 15s khi live / 30s khi offline, bypass bằng `&nocache=1`).
+ *   4. Bảo vệ tùy chọn bằng Wrangler secret `RESOLVER_API_KEY` qua header `X-Resolver-Key`
+ *      (so sánh hằng thời gian bằng Web Crypto SHA-256 + `timingSafeEqual`).
+ *   5. Hỗ trợ `POST /batch` (tối đa 10 username/lần gọi) và `GET /health`.
+ */
+
+interface ResolverEnv {
+  CACHE_TTL_LIVE_SECONDS?: string;
+  CACHE_TTL_OFFLINE_SECONDS?: string;
+  /** Optional shared secret (wrangler secret put RESOLVER_API_KEY). */
+  RESOLVER_API_KEY?: string;
+  /** Optional TikTok cookie jar for gated rooms (wrangler secret put TIKTOK_COOKIE_SESSION). */
+  TIKTOK_COOKIE_SESSION?: string;
+}
+
+interface ExecutionContextLike {
+  waitUntil(promise: Promise<unknown>): void;
+}
+
+interface RequestWithCf extends Request {
+  cf?: {
+    colo?: string;
+    country?: string;
+  };
+}
+
+interface StreamCandidate {
+  url: string;
+  protocol: "flv" | "hls";
+  quality: string;
+}
+
+interface ResolveResult {
+  success: boolean;
+  username: string;
+  is_live: boolean;
+  room_id: string | null;
+  room_checked: boolean;
+  nickname: string | null;
+  avatar_url: string | null;
+  follower_count: number | null;
+  title: string | null;
+  stream_url: string | null;
+  stream_urls: StreamCandidate[];
+  checked_from_region: string;
+  timestamp: string;
+  cached: boolean;
+  error?: string;
+}
+
+const BROWSER_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+
+const USERNAME_RE = /^[A-Za-z0-9._]{1,64}$/;
+const ROOM_ID_RE = /^[1-9][0-9]{4,24}$/;
+const UPSTREAM_TIMEOUT_MS = 5_500;
+const MAX_HTML_BYTES = 512 * 1024;
+const MAX_BATCH_SIZE = 10;
+
+const QUALITY_MAP: Record<string, string> = {
+  FULL_HD1: "source",
+  ORIGIN: "source",
+  HD1: "hd",
+  SD2: "sd",
+  SD1: "ld",
+};
+
+const SDK_QUALITY_MAP: Record<string, string> = {
+  origin: "source",
+  uhd_60: "source",
+  uhd: "source",
+  hd_60: "hd",
+  hd: "hd",
+  sd: "sd",
+  ld: "ld",
+  ao: "audio",
+};
+
+const QUALITY_RANK: Record<string, number> = {
+  source: 0,
+  hd: 1,
+  sd: 2,
+  ld: 3,
+  audio: 4,
+};
+
+const SECURITY_HEADERS: Record<string, string> = {
+  "Content-Type": "application/json; charset=utf-8",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "no-referrer",
+};
+
+function jsonResponse(payload: unknown, status = 200, cacheControl = "no-store"): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      ...SECURITY_HEADERS,
+      "Cache-Control": cacheControl,
+    },
+  });
+}
+
+function parsePositiveInt(raw: string | undefined, fallback: number, min: number, max: number): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.floor(n)));
+}
+
+function normalizeRoomId(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  const s = String(value).trim();
+  return ROOM_ID_RE.test(s) ? s : null;
+}
+
+function firstUrl(obj: unknown): string | null {
+  if (typeof obj === "string" && obj.startsWith("http")) return obj;
+  if (obj && typeof obj === "object") {
+    const rec = obj as Record<string, unknown>;
+    const list = rec.url_list ?? rec.urlList;
+    if (Array.isArray(list)) {
+      for (const item of list) {
+        if (typeof item === "string" && item.startsWith("http")) return item;
+      }
+    }
+  }
+  return null;
+}
+
+function parseIntOrNull(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return Math.floor(value);
+  if (typeof value === "string" && /^[0-9]+$/.test(value.trim())) {
+    const parsed = Number.parseInt(value.trim(), 10);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function buildCookieHeader(rawCookie: string | undefined): string | null {
+  const clean = (rawCookie ?? "").trim().replace(/^;+|;+$/g, "");
+  if (!clean) return null;
+  if (clean.includes("=")) return clean;
+  return `sessionid=${clean}; sessionid_ss=${clean}; sid_tt=${clean}`;
+}
+
+function buildUpstreamHeaders(env: ResolverEnv, withCookie: boolean): HeadersInit {
+  const headers: Record<string, string> = {
+    "User-Agent": BROWSER_UA,
+    Accept: "application/json, text/plain, */*",
+    "Accept-Language": "en-US,en;q=0.9",
+    Referer: "https://www.tiktok.com/",
+  };
+  if (withCookie) {
+    const cookie = buildCookieHeader(env.TIKTOK_COOKIE_SESSION);
+    if (cookie) headers.Cookie = cookie;
+  }
+  return headers;
+}
+
+async function verifyResolverKey(provided: string, expected: string): Promise<boolean> {
+  const encoder = new TextEncoder();
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest("SHA-256", encoder.encode(provided)),
+    crypto.subtle.digest("SHA-256", encoder.encode(expected)),
+  ]);
+  const subtle = crypto.subtle as SubtleCrypto & {
+    timingSafeEqual?: (x: ArrayBuffer, y: ArrayBuffer) => boolean;
+  };
+  if (typeof subtle.timingSafeEqual === "function") {
+    return subtle.timingSafeEqual(a, b);
+  }
+  const va = new Uint8Array(a);
+  const vb = new Uint8Array(b);
+  let diff = 0;
+  for (let i = 0; i < va.length; i += 1) {
+    diff |= va[i] ^ vb[i];
+  }
+  return diff === 0;
+}
+
+async function fetchJsonWithTimeout(
+  url: string,
+  headers: HeadersInit,
+  timeoutMs = UPSTREAM_TIMEOUT_MS,
+): Promise<Record<string, unknown> | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      headers,
+      redirect: "follow",
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const text = await res.text();
+    if (!text.trim()) return null;
+    const parsed: unknown = JSON.parse(text);
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchBoundedText(
+  url: string,
+  headers: HeadersInit,
+  maxBytes = MAX_HTML_BYTES,
+  timeoutMs = UPSTREAM_TIMEOUT_MS,
+): Promise<string | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      headers,
+      redirect: "follow",
+      signal: controller.signal,
+    });
+    if (!res.ok || !res.body) return null;
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let received = 0;
+    try {
+      while (received < maxBytes) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          const remaining = maxBytes - received;
+          const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+          chunks.push(slice);
+          received += slice.byteLength;
+        }
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+    const merged = new Uint8Array(received);
+    let offset = 0;
+    for (const c of chunks) {
+      merged.set(c, offset);
+      offset += c.byteLength;
+    }
+    return new TextDecoder("utf-8", { fatal: false }).decode(merged);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function parseStreamUrlObject(streamUrlObj: unknown): StreamCandidate[] {
+  if (!streamUrlObj || typeof streamUrlObj !== "object") return [];
+  const stream = streamUrlObj as Record<string, unknown>;
+  const raw: StreamCandidate[] = [];
+
+  const pushCandidate = (quality: string, protocol: "flv" | "hls", urlVal: unknown) => {
+    if (typeof urlVal === "string" && urlVal.startsWith("http")) {
+      raw.push({ url: urlVal, protocol, quality });
+    }
+  };
+
+  const flvPull = stream.flv_pull_url ?? stream.flvPullUrl;
+  if (flvPull && typeof flvPull === "object") {
+    for (const [k, v] of Object.entries(flvPull as Record<string, unknown>)) {
+      pushCandidate(QUALITY_MAP[k] ?? "sd", "flv", v);
+    }
+  }
+
+  pushCandidate("source", "hls", stream.hls_pull_url ?? stream.hlsPullUrl);
+
+  const sdk = (stream.live_core_sdk_data ?? stream.liveCoreSdkData) as Record<string, unknown> | undefined;
+  const pullData = (sdk?.pull_data ?? sdk?.pullData) as Record<string, unknown> | undefined;
+  const rawSdkStream = pullData?.stream_data ?? pullData?.streamData;
+  if (typeof rawSdkStream === "string" && rawSdkStream.trim()) {
+    try {
+      const parsedSdk = JSON.parse(rawSdkStream) as { data?: Record<string, unknown> };
+      const sdkData = parsedSdk?.data;
+      if (sdkData && typeof sdkData === "object") {
+        for (const [qKey, entry] of Object.entries(sdkData)) {
+          const main = (entry as Record<string, unknown> | null)?.main as Record<string, unknown> | undefined;
+          if (!main) continue;
+          const quality = SDK_QUALITY_MAP[qKey.toLowerCase()] ?? "sd";
+          pushCandidate(quality, "flv", main.flv);
+          pushCandidate(quality, "hls", main.hls);
+        }
+      }
+    } catch {
+      // Ignore malformed nested stream_data
+    }
+  }
+
+  raw.sort((a, b) => {
+    const qa = QUALITY_RANK[a.quality] ?? 99;
+    const qb = QUALITY_RANK[b.quality] ?? 99;
+    if (qa !== qb) return qa - qb;
+    if (a.protocol !== b.protocol) return a.protocol === "flv" ? -1 : 1;
+    return 0;
+  });
+
+  const seenUrl = new Set<string>();
+  const seenTierProto = new Set<string>();
+  const unique: StreamCandidate[] = [];
+  for (const item of raw) {
+    if (seenUrl.has(item.url)) continue;
+    const tierKey = `${item.quality}:${item.protocol}`;
+    if (seenTierProto.has(tierKey)) continue;
+    seenUrl.add(item.url);
+    seenTierProto.add(tierKey);
+    unique.push(item);
+  }
+  return unique;
+}
+
+function extractRoomIdFromHtml(html: string): string | null {
+  const patterns = [
+    /"roomId"\s*:\s*"([1-9][0-9]{4,24})"/,
+    /"room_id"\s*:\s*"?([1-9][0-9]{4,24})"?/,
+    /room_id=([1-9][0-9]{4,24})/,
+  ];
+  for (const re of patterns) {
+    const match = html.match(re);
+    if (match?.[1]) return match[1];
+  }
+  return null;
+}
+
+async function resolveTikTokUser(
+  username: string,
+  hintRoomId: string | null,
+  region: string,
+  env: ResolverEnv,
+): Promise<ResolveResult> {
+  const timestamp = new Date().toISOString();
+  let roomId: string | null = hintRoomId;
+  let isLive = false;
+  let roomChecked = false;
+  let nickname: string | null = null;
+  let avatarUrl: string | null = null;
+  let followerCount: number | null = null;
+  let title: string | null = null;
+  let streamUrls: StreamCandidate[] = [];
+
+  const jsonHeaders = buildUpstreamHeaders(env, true);
+
+  // Step 1: TikTok api-live/user/room (fast JSON metadata + room_id + optional streamUrl)
+  const userRoomPayload = await fetchJsonWithTimeout(
+    `https://www.tiktok.com/api-live/user/room/?aid=1988&sourceType=54&uniqueId=${encodeURIComponent(username)}`,
+    jsonHeaders,
+  );
+
+  if (userRoomPayload) {
+    const data = (userRoomPayload.data ?? {}) as Record<string, unknown>;
+    const user = (data.user ?? {}) as Record<string, unknown>;
+    const liveRoom = (data.liveRoom ?? {}) as Record<string, unknown>;
+    const stats = (data.stats ?? {}) as Record<string, unknown>;
+
+    const apiRoomId = normalizeRoomId(user.roomId ?? liveRoom.roomId);
+    if (apiRoomId) roomId = apiRoomId;
+
+    nickname = (typeof user.nickname === "string" && user.nickname) ? user.nickname : nickname;
+    avatarUrl =
+      firstUrl(user.avatarLarger) ??
+      firstUrl(user.avatarMedium) ??
+      firstUrl(user.avatarThumb) ??
+      avatarUrl;
+    followerCount = parseIntOrNull(stats.followerCount ?? user.followerCount) ?? followerCount;
+    if (typeof liveRoom.title === "string" && liveRoom.title) title = liveRoom.title;
+
+    if (liveRoom.status === 2) {
+      isLive = true;
+    }
+    const inlineStreams = parseStreamUrlObject(liveRoom.streamUrl ?? liveRoom.stream_url);
+    if (inlineStreams.length > 0) {
+      streamUrls = inlineStreams;
+      if (liveRoom.status === undefined || liveRoom.status === 2) {
+        isLive = true;
+      }
+    }
+  }
+
+  // Step 2: If room_id is still unknown and api-live missed, fall back to bounded live HTML scrape
+  if (!roomId && !userRoomPayload) {
+    const html = await fetchBoundedText(
+      `https://www.tiktok.com/@${encodeURIComponent(username)}/live`,
+      buildUpstreamHeaders(env, false),
+    );
+    if (html) {
+      const scrapedId = extractRoomIdFromHtml(html);
+      if (scrapedId) roomId = scrapedId;
+    }
+  }
+
+  // Step 3: Authoritative webcast/room/info check + full FLV/HLS rendition extraction
+  if (roomId) {
+    const roomPayload = await fetchJsonWithTimeout(
+      `https://webcast.tiktok.com/webcast/room/info/?aid=1988&room_id=${encodeURIComponent(roomId)}`,
+      jsonHeaders,
+    );
+    if (roomPayload) {
+      const rData = (roomPayload.data ?? {}) as Record<string, unknown>;
+      if (typeof rData.status === "number") {
+        roomChecked = true;
+        isLive = rData.status === 2;
+      }
+      if (typeof rData.title === "string" && rData.title) {
+        title = rData.title;
+      }
+      const owner = (rData.owner ?? {}) as Record<string, unknown>;
+      if (typeof owner.nickname === "string" && owner.nickname && !nickname) {
+        nickname = owner.nickname;
+      }
+      if (!avatarUrl) {
+        avatarUrl =
+          firstUrl(owner.avatar_large) ??
+          firstUrl(owner.avatar_medium) ??
+          firstUrl(owner.avatar_thumb);
+      }
+      if (followerCount === null) {
+        const followInfo = (owner.follow_info ?? {}) as Record<string, unknown>;
+        followerCount = parseIntOrNull(followInfo.follower_count);
+      }
+
+      if (isLive) {
+        const roomStreams = parseStreamUrlObject(rData.stream_url);
+        if (roomStreams.length > 0) {
+          streamUrls = roomStreams;
+        }
+      } else {
+        streamUrls = [];
+      }
+    }
+  }
+
+  return {
+    success: true,
+    username,
+    is_live: isLive,
+    room_id: roomId,
+    room_checked: roomChecked,
+    nickname,
+    avatar_url: avatarUrl,
+    follower_count: followerCount,
+    title: title ?? nickname,
+    stream_url: isLive && streamUrls.length > 0 ? streamUrls[0].url : null,
+    stream_urls: isLive ? streamUrls : [],
+    checked_from_region: region,
+    timestamp,
+    cached: false,
+  };
+}
+
+async function resolveWithEdgeCache(
+  username: string,
+  hintRoomId: string | null,
+  bypassCache: boolean,
+  region: string,
+  origin: string,
+  env: ResolverEnv,
+  ctx?: ExecutionContextLike,
+): Promise<ResolveResult> {
+  const edgeCache =
+    typeof caches !== "undefined" ? (caches as unknown as { default?: Cache }).default : undefined;
+
+  const cacheUrl = new URL("/__cache/v2", origin);
+  cacheUrl.searchParams.set("u", username.toLowerCase());
+  if (hintRoomId) cacheUrl.searchParams.set("r", hintRoomId);
+  const cacheKey = new Request(cacheUrl.toString(), { method: "GET" });
+
+  if (!bypassCache && edgeCache) {
+    try {
+      const hit = await edgeCache.match(cacheKey);
+      if (hit) {
+        const data = (await hit.json()) as ResolveResult;
+        return { ...data, cached: true };
+      }
+    } catch {
+      // Ignore cache read error and proceed to live fetch
+    }
+  }
+
+  const fresh = await resolveTikTokUser(username, hintRoomId, region, env);
+
+  if (edgeCache && fresh.success) {
+    const ttlLive = parsePositiveInt(env.CACHE_TTL_LIVE_SECONDS, 15, 5, 120);
+    const ttlOffline = parsePositiveInt(env.CACHE_TTL_OFFLINE_SECONDS, 30, 5, 300);
+    const ttl = fresh.is_live ? ttlLive : ttlOffline;
+    const toStore = new Response(JSON.stringify(fresh), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": `public, max-age=${ttl}`,
+      },
+    });
+    const putPromise = edgeCache.put(cacheKey, toStore).catch(() => {});
+    if (ctx) {
+      ctx.waitUntil(putPromise);
+    } else {
+      await putPromise;
+    }
+  }
+
+  return fresh;
+}
+
+export default {
+  async fetch(
+    request: RequestWithCf,
+    env: ResolverEnv,
+    ctx: ExecutionContextLike,
+  ): Promise<Response> {
+    const url = new URL(request.url);
+    const region = request.cf?.colo ?? request.cf?.country ?? "EDGE";
+
+    if (url.pathname === "/health" && request.method === "GET") {
+      return jsonResponse({
+        status: "ok",
+        version: "2.0.0",
+        region,
+        auth_enabled: Boolean((env.RESOLVER_API_KEY ?? "").trim()),
+      });
+    }
+
+    const expectedKey = (env.RESOLVER_API_KEY ?? "").trim();
+    if (expectedKey) {
+      const providedKey = (request.headers.get("X-Resolver-Key") ?? "").trim();
+      if (!providedKey || !(await verifyResolverKey(providedKey, expectedKey))) {
+        console.error(
+          JSON.stringify({
+            component: "tiktok-resolver",
+            event: "unauthorized",
+            path: url.pathname,
+            region,
+          }),
+        );
+        return jsonResponse({ success: false, error: "Unauthorized" }, 401);
+      }
+    }
+
+    try {
+      // Batch check: POST /batch { "targets": [{ "username": "a", "room_id": "..." }, ...] }
+      if (url.pathname === "/batch" && request.method === "POST") {
+        let body: unknown;
+        try {
+          body = await request.json();
+        } catch {
+          return jsonResponse({ success: false, error: "Invalid JSON body" }, 400);
+        }
+        const rawTargets = (body as { targets?: unknown } | null)?.targets;
+        if (!Array.isArray(rawTargets) || rawTargets.length === 0) {
+          return jsonResponse({ success: false, error: "targets must be a non-empty array" }, 400);
+        }
+        const bypassCache = url.searchParams.get("nocache") === "1";
+        const items = rawTargets.slice(0, MAX_BATCH_SIZE).map((entry) => {
+          if (typeof entry === "string") {
+            return { username: entry.replace(/^@+/, "").trim(), roomId: null };
+          }
+          const rec = (entry ?? {}) as Record<string, unknown>;
+          return {
+            username: String(rec.username ?? "").replace(/^@+/, "").trim(),
+            roomId: normalizeRoomId(rec.room_id),
+          };
+        });
+
+        const results: ResolveResult[] = [];
+        const concurrency = 5;
+        for (let i = 0; i < items.length; i += concurrency) {
+          const slice = items.slice(i, i + concurrency);
+          const batchRes = await Promise.all(
+            slice.map(async (item) => {
+              if (!USERNAME_RE.test(item.username)) {
+                return {
+                  success: false,
+                  username: item.username,
+                  is_live: false,
+                  room_id: null,
+                  room_checked: false,
+                  nickname: null,
+                  avatar_url: null,
+                  follower_count: null,
+                  title: null,
+                  stream_url: null,
+                  stream_urls: [],
+                  checked_from_region: region,
+                  timestamp: new Date().toISOString(),
+                  cached: false,
+                  error: "Invalid username",
+                };
+              }
+              return resolveWithEdgeCache(
+                item.username,
+                item.roomId,
+                bypassCache,
+                region,
+                url.origin,
+                env,
+                ctx,
+              );
+            }),
+          );
+          results.push(...batchRes);
+        }
+        return jsonResponse({ success: true, count: results.length, results });
+      }
+
+      if (request.method !== "GET") {
+        return jsonResponse({ success: false, error: "Method not allowed" }, 405);
+      }
+
+      const rawUsername = (url.searchParams.get("username") ?? "").replace(/^@+/, "").trim();
+      if (!rawUsername || !USERNAME_RE.test(rawUsername)) {
+        return jsonResponse(
+          { success: false, error: "Missing or invalid username query parameter" },
+          400,
+        );
+      }
+
+      const hintRoomId = normalizeRoomId(url.searchParams.get("room_id"));
+      const bypassCache = url.searchParams.get("nocache") === "1";
+
+      const result = await resolveWithEdgeCache(
+        rawUsername,
+        hintRoomId,
+        bypassCache,
+        region,
+        url.origin,
+        env,
+        ctx,
+      );
+
+      console.log(
+        JSON.stringify({
+          component: "tiktok-resolver",
+          event: "resolved",
+          username: rawUsername,
+          is_live: result.is_live,
+          room_checked: result.room_checked,
+          streams: result.stream_urls.length,
+          cached: result.cached,
+          region,
+        }),
+      );
+
+      return jsonResponse(result, 200);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Unknown error";
+      console.error(
+        JSON.stringify({
+          component: "tiktok-resolver",
+          event: "unhandled_error",
+          error: msg,
+          region,
+        }),
+      );
+      return jsonResponse({ success: false, error: "Resolver error" }, 500);
+    }
+  },
+};
