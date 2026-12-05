@@ -30,7 +30,11 @@ def test_fonts_are_self_hosted_with_licenses():
     assert "font-weight: 400 700" in css  # variable font range, not 4 duplicate rules
 
     fonts = FRONTEND / "public/fonts"
-    assert len(list(fonts.glob("*.woff2"))) == 20
+    on_disk = {p.name for p in fonts.glob("*.woff2")}
+    # 6 Chakra Petch + 6 Plex Mono + 2 Plex Sans variable (1:1 with @font-face rules).
+    assert len(on_disk) == 14
+    referenced = set(re.findall(r"url\('/fonts/([^']+\.woff2)'\)", css))
+    assert referenced == on_disk, "public/fonts/*.woff2 must match fonts.css 1:1 with no orphaned copies"
     for family in ("chakrapetch", "ibmplexmono", "ibmplexsans"):
         license_text = (fonts / f"OFL-{family}.txt").read_text(encoding="utf-8")
         assert "SIL Open Font License" in license_text
@@ -41,8 +45,9 @@ def test_fonts_are_self_hosted_with_licenses():
 
 def test_font_weights_are_distinct_for_static_families_and_shared_for_variable():
     """F3 clarification: IBM Plex Sans is a variable font (fvar wght 100-700),
-    so identical bytes across its weights are CORRECT. Static families must
-    still have a distinct file per weight -- that is the real copy-error guard.
+    shipped as a single file per subset (400) without redundant 500/600/700 copies.
+    Static families must still have 3 distinct weight files per subset -- that is
+    the real copy-error guard.
     """
     fonts = FRONTEND / "public/fonts"
     by_group: dict[tuple[str, str], dict[str, str]] = defaultdict(dict)
@@ -64,9 +69,8 @@ def test_font_weights_are_distinct_for_static_families_and_shared_for_variable()
         groups = [v for (f, _), v in by_group.items() if f == family]
         assert len(groups) == 2  # latin + vietnamese
         for weights in groups:
-            assert set(weights) == {"400", "500", "600", "700"}
-            assert len(set(weights.values())) == 1, (
-                f"{family}: variable font must share one file per subset"
+            assert set(weights) == {"400"}, (
+                f"{family}: variable font should keep a single 400 file per subset (no duplicate copies)"
             )
 
     # Optional, non-required: verify the variable axis when fontTools is present.
