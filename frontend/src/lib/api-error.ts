@@ -83,9 +83,43 @@ export function formatIssues(issues: ValidationIssue[]): string {
     .join(" · ");
 }
 
-export function extractDetail(payload: unknown): { detail?: string; issues?: ValidationIssue[] } {
+const HTML_DOCUMENT_RE = /^\s*(?:<!doctype\s+html\b|<html[\s>]|<head[\s>]|<body[\s>])/i;
+const CLOUDFLARE_HTML_RE = /\bcloudflare\b|cf-error-details|cf-wrapper|attention required!/i;
+const CLOUDFLARE_RAY_RE = /Cloudflare\s+Ray\s+ID:\s*(?:<[^>]+>|\s)*([0-9a-f]{8,32})/i;
+const MAX_PLAIN_DETAIL_LEN = 300;
+
+export function extractDetail(
+  payload: unknown,
+  options?: { contentType?: string; status?: number },
+): { detail?: string; issues?: ValidationIssue[]; rayId?: string } {
   if (!payload || typeof payload !== "object") {
-    return typeof payload === "string" && payload.trim() ? { detail: payload.trim() } : {};
+    if (typeof payload !== "string") return {};
+    const trimmed = payload.trim();
+    if (!trimmed) return {};
+    const isHtml =
+      Boolean(options?.contentType?.toLowerCase().includes("text/html")) ||
+      HTML_DOCUMENT_RE.test(trimmed);
+    if (isHtml) {
+      if (CLOUDFLARE_HTML_RE.test(trimmed)) {
+        const rayId = CLOUDFLARE_RAY_RE.exec(trimmed)?.[1];
+        const status = options?.status;
+        const detail =
+          status === 403
+            ? "Yêu cầu bị tường lửa Cloudflare WAF chặn."
+            : status === 429
+              ? "Cloudflare đang tạm giới hạn tần suất yêu cầu, vui lòng thử lại sau."
+              : status && status >= 500
+                ? "Cloudflare không thể kết nối tới máy chủ gốc."
+                : "Yêu cầu bị lớp bảo vệ Cloudflare từ chối.";
+        return rayId ? { detail, rayId } : { detail };
+      }
+      return {};
+    }
+    const bounded =
+      trimmed.length > MAX_PLAIN_DETAIL_LEN
+        ? `${trimmed.slice(0, MAX_PLAIN_DETAIL_LEN).trimEnd()}…`
+        : trimmed;
+    return { detail: bounded };
   }
   const detail = (payload as { detail?: unknown }).detail;
   if (typeof detail === "string") return { detail };

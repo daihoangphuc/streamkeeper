@@ -18,6 +18,7 @@ export function PlayerOverlays({
   canSkipFailedSegment,
   failedSegmentEnd,
   seekFeedback,
+  isSpeedBoosted = false,
   resumePrompt,
   onTogglePlay,
   onRestartFromZero,
@@ -39,6 +40,7 @@ export function PlayerOverlays({
   canSkipFailedSegment: boolean;
   failedSegmentEnd: number | null;
   seekFeedback: string | null;
+  isSpeedBoosted?: boolean;
   resumePrompt: number | null;
   onTogglePlay: () => void;
   onRestartFromZero: () => void;
@@ -127,6 +129,18 @@ export function PlayerOverlays({
               aria-hidden="true"
               className="sk-spinner block h-7 w-7 rounded-full border-[3px] border-white/25 border-t-primary"
             />
+          </div>
+        </div>
+      ) : null}
+
+      {isSpeedBoosted ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none absolute inset-x-0 top-3 z-30 flex justify-center"
+        >
+          <div className="rounded-full bg-black/75 px-3 py-1 font-mono text-xs font-semibold text-white shadow-lg ring-1 ring-white/15 backdrop-blur-sm">
+            {labels.speedBoost2x} »
           </div>
         </div>
       ) : null}

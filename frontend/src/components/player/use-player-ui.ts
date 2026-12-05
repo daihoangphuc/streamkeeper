@@ -42,14 +42,32 @@ export function usePlayerUi({
   const lastPointerTypeRef = useRef<string>("mouse");
   const controlsHiddenOnTouchDownRef = useRef(false);
   const lastTouchTapRef = useRef<{ at: number; zone: "left" | "center" | "right" } | null>(null);
+  const speedBoostTimerRef = useRef<number | null>(null);
+  const speedBoostRestoreRateRef = useRef<number | null>(null);
+  const suppressNextClickRef = useRef(false);
 
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isPseudoFullscreen, setIsPseudoFullscreen] = useState(false);
   const [pipSupported, setPipSupported] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [isScrubbing, setIsScrubbing] = useState(false);
-  const [scrubPct, setScrubPct] = useState<number | null>(null);
+  const [isSpeedBoosted, setIsSpeedBoosted] = useState(false);
   const [seekFeedback, setSeekFeedback] = useState<string | null>(null);
+
+  const endSpeedBoost = useCallback(() => {
+    if (speedBoostTimerRef.current !== null) {
+      window.clearTimeout(speedBoostTimerRef.current);
+      speedBoostTimerRef.current = null;
+    }
+    if (speedBoostRestoreRateRef.current !== null) {
+      const prevRate = speedBoostRestoreRateRef.current;
+      speedBoostRestoreRateRef.current = null;
+      if (videoRef.current) {
+        videoRef.current.playbackRate = prevRate;
+      }
+      setIsSpeedBoosted(false);
+    }
+  }, [videoRef]);
 
   useEffect(() => {
     setPipSupported(typeof document !== "undefined" && Boolean(document.pictureInPictureEnabled));
@@ -57,8 +75,21 @@ export function usePlayerUi({
       if (hideTimerRef.current !== null) window.clearTimeout(hideTimerRef.current);
       if (clickTimerRef.current !== null) window.clearTimeout(clickTimerRef.current);
       if (seekTimerRef.current !== null) window.clearTimeout(seekTimerRef.current);
+      if (speedBoostTimerRef.current !== null) window.clearTimeout(speedBoostTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (!isSpeedBoosted) return;
+    window.addEventListener("pointerup", endSpeedBoost);
+    window.addEventListener("pointercancel", endSpeedBoost);
+    window.addEventListener("blur", endSpeedBoost);
+    return () => {
+      window.removeEventListener("pointerup", endSpeedBoost);
+      window.removeEventListener("pointercancel", endSpeedBoost);
+      window.removeEventListener("blur", endSpeedBoost);
+    };
+  }, [endSpeedBoost, isSpeedBoosted]);
 
   const scheduleControlsHide = useCallback(() => {
     if (hideTimerRef.current !== null) {
@@ -223,12 +254,36 @@ export function usePlayerUi({
     (event: PointerEvent<HTMLVideoElement>) => {
       lastPointerTypeRef.current = event.pointerType || "mouse";
       controlsHiddenOnTouchDownRef.current = !showControls;
+      suppressNextClickRef.current = false;
+      if (event.button !== 0 && event.pointerType === "mouse") return;
+      if (!isPlaying || isEnded || hasError) return;
+      if (speedBoostTimerRef.current !== null) {
+        window.clearTimeout(speedBoostTimerRef.current);
+      }
+      speedBoostTimerRef.current = window.setTimeout(() => {
+        speedBoostTimerRef.current = null;
+        const video = videoRef.current;
+        if (!video || video.paused || video.ended) return;
+        speedBoostRestoreRateRef.current = video.playbackRate;
+        video.playbackRate = 2;
+        suppressNextClickRef.current = true;
+        setIsSpeedBoosted(true);
+      }, 350);
     },
-    [showControls],
+    [hasError, isEnded, isPlaying, showControls, videoRef],
   );
+
+  const handleVideoPointerEnd = useCallback(() => {
+    endSpeedBoost();
+  }, [endSpeedBoost]);
 
   const handleVideoClick = useCallback(
     (event: React.MouseEvent<HTMLVideoElement>) => {
+      endSpeedBoost();
+      if (suppressNextClickRef.current) {
+        suppressNextClickRef.current = false;
+        return;
+      }
       if (lastPointerTypeRef.current === "touch") {
         if (controlsHiddenOnTouchDownRef.current) {
           controlsHiddenOnTouchDownRef.current = false;
@@ -276,7 +331,7 @@ export function usePlayerUi({
         onTogglePlay();
       }, 180);
     },
-    [isPlaying, onSeekBy, onTogglePlay, revealControls],
+    [endSpeedBoost, isPlaying, onSeekBy, onTogglePlay, revealControls],
   );
 
   const handleVideoDoubleClick = useCallback(() => {
@@ -295,14 +350,14 @@ export function usePlayerUi({
     setControlsVisible,
     isScrubbing,
     setIsScrubbing,
-    scrubPct,
-    setScrubPct,
+    isSpeedBoosted,
     seekFeedback,
     revealControls,
     showSeekFeedback,
     toggleFullscreen,
     togglePip,
     handleVideoPointerDown,
+    handleVideoPointerEnd,
     handleVideoClick,
     handleVideoDoubleClick,
   };

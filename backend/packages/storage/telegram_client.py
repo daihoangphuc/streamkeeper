@@ -134,7 +134,11 @@ class TelegramClient:
         self._max_retries = settings.telegram_max_retries
         self._request_timeout = settings.telegram_request_timeout
 
-        limits = httpx.Limits(max_connections=32, max_keepalive_connections=16)
+        limits = httpx.Limits(
+            max_connections=32,
+            max_keepalive_connections=16,
+            keepalive_expiry=30.0,
+        )
         timeout = httpx.Timeout(self._request_timeout, connect=15.0, pool=15.0)
         self._client = httpx.AsyncClient(timeout=timeout, limits=limits)
         self._get_file_timeout = httpx.Timeout(

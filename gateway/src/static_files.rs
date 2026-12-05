@@ -10,7 +10,8 @@ use std::time::UNIX_EPOCH;
 use tokio::fs::{self, File};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, SeekFrom};
 
-const STREAM_CHUNK_SIZE: usize = 64 * 1024;
+const STATIC_STREAM_CHUNK_SIZE: usize = 64 * 1024;
+const MEDIA_STREAM_CHUNK_SIZE: usize = 256 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Encoding {
@@ -200,6 +201,8 @@ pub fn mime_for_path(path: &Path) -> &'static str {
         "image/png"
     } else if ext.eq_ignore_ascii_case("ts") {
         "video/mp2t"
+    } else if ext.eq_ignore_ascii_case("m4s") {
+        "video/iso.segment"
     } else if ext.eq_ignore_ascii_case("mp4") {
         "video/mp4"
     } else if ext.eq_ignore_ascii_case("m3u8") {
@@ -292,6 +295,7 @@ pub fn media_cache_control(path: &Path) -> &'static str {
     if ext.eq_ignore_ascii_case("mp4") {
         "private, max-age=3600, stale-while-revalidate=86400"
     } else if ext.eq_ignore_ascii_case("ts")
+        || ext.eq_ignore_ascii_case("m4s")
         || ext.eq_ignore_ascii_case("webp")
         || ext.eq_ignore_ascii_case("jpg")
         || ext.eq_ignore_ascii_case("jpeg")
@@ -488,11 +492,16 @@ pub async fn serve_file(
         .write_response_header(Box::new(header), false)
         .await?;
 
+    let chunk_size = if opts.media_source_header.is_some() {
+        MEDIA_STREAM_CHUNK_SIZE
+    } else {
+        STATIC_STREAM_CHUNK_SIZE
+    };
     let mut remaining = content_len;
-    let initial_cap = (remaining as usize).min(STREAM_CHUNK_SIZE);
+    let initial_cap = (remaining as usize).min(chunk_size);
     let mut buf = BytesMut::with_capacity(initial_cap);
     while remaining > 0 {
-        let to_read = remaining.min(STREAM_CHUNK_SIZE as u64) as usize;
+        let to_read = remaining.min(chunk_size as u64) as usize;
         if buf.capacity() < to_read {
             buf.reserve(to_read);
         }

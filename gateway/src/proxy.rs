@@ -552,6 +552,9 @@ impl ProxyHttp for StreamKeeperGateway {
         let mut peer = HttpPeer::new(addr, false, String::new());
         peer.options.connection_timeout = Some(Duration::from_secs(5));
         peer.options.write_timeout = Some(Duration::from_secs(60));
+        // Recycle pooled keep-alive sockets slightly below Uvicorn's 30s keep-alive
+        // timeout to avoid half-closed socket races (spurious 502s under load).
+        peer.options.idle_timeout = Some(Duration::from_secs(25));
         if ctx.is_sse || ctx.is_media {
             // Long-lived SSE streams and cold Telegram downloads must never time out on idle read.
             peer.options.read_timeout = None;

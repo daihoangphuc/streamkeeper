@@ -117,7 +117,13 @@ export async function runEdgeUptimeCheck(
   nowMs: number = Date.now(),
 ): Promise<UptimeCheckResult> {
   if (!origin) {
-    console.warn("[uptime] skipped: ORIGIN_URL is not configured");
+    console.warn(
+      JSON.stringify({
+        component: "uptime",
+        event: "skipped",
+        reason: "origin_not_configured",
+      }),
+    );
     return {
       checked: false,
       healthy: false,
@@ -155,13 +161,17 @@ export async function runEdgeUptimeCheck(
     const shouldAlert =
       lastState !== "down" || lastDownAlertAtMs === 0 || nowMs - lastDownAlertAtMs >= cooldownMs;
     lastState = "down";
-    console.error("[uptime] origin unhealthy", {
-      origin: origin.origin,
-      healthzStatus: hz.status,
-      readyzStatus: rz.status,
-      reason,
-      latencyMs,
-    });
+    console.error(
+      JSON.stringify({
+        component: "uptime",
+        event: "origin_unhealthy",
+        origin: origin.origin,
+        healthzStatus: hz.status,
+        readyzStatus: rz.status,
+        reason,
+        latencyMs,
+      }),
+    );
     if (shouldAlert && canNotify) {
       const msg =
         `🔴 <b>${escapeHtml(serviceName)} Origin DOWN</b>\n\n` +
@@ -179,7 +189,14 @@ export async function runEdgeUptimeCheck(
     lastState = "up";
     if (wasDown) {
       lastDownAlertAtMs = 0;
-      console.log("[uptime] origin recovered", { origin: origin.origin, latencyMs });
+      console.log(
+        JSON.stringify({
+          component: "uptime",
+          event: "origin_recovered",
+          origin: origin.origin,
+          latencyMs,
+        }),
+      );
       if (canNotify) {
         const msg =
           `🟢 <b>${escapeHtml(serviceName)} Origin RECOVERED</b>\n\n` +

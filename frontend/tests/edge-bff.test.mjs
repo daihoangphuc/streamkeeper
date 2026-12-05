@@ -1245,6 +1245,46 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       assert.equal(forwardedCfIp, "203.0.113.99");
       assert.equal(forwardedXff, "203.0.113.99");
     }
+
+    // 14) Cloudflare Workers best-practices regressions (bounded chunked webhook body + observability traces)
+    {
+      const bq = await import(pathToFileURL(queueProbeFile).href);
+      const webhookUrl = new URL("https://streamkeeper.dpdns.org/api/v1/billing/webhook/polar");
+      let pulledChunks = 0;
+      let cancelledEarly = false;
+      const hugeChunkedStream = new ReadableStream({
+        pull(controller) {
+          pulledChunks += 1;
+          controller.enqueue(new Uint8Array(16_384));
+        },
+        cancel() {
+          cancelledEarly = true;
+        },
+      });
+      const hugeReq = new Request(webhookUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: hugeChunkedStream,
+        duplex: "half",
+      });
+      const res413 = await bq.handleEdgeBillingWebhook(hugeReq, webhookUrl, {
+        POLAR_WEBHOOK_SECRET: "polar_whs_test_secret",
+        BILLING_WEBHOOK_QUEUE: {
+          async send() {
+            throw new Error("oversized webhook must never enqueue");
+          },
+        },
+      });
+      assert.equal(res413.status, 413);
+      assert.equal(cancelledEarly, true, "chunked oversized webhook stream must cancel early");
+      assert.ok(
+        pulledChunks <= 6,
+        `expected stream to abort immediately past 64 KiB, pulled ${pulledChunks} chunks`,
+      );
+
+      const wranglerRaw = fs.readFileSync(path.resolve(root, "wrangler.jsonc"), "utf8");
+      assert.match(wranglerRaw, /"traces"\s*:\s*\{[\s\S]*"enabled"\s*:\s*true/);
+    }
   } finally {
     globalThis.fetch = origFetch;
     fs.rmSync(probeFile, { force: true });

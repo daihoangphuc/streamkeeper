@@ -290,7 +290,15 @@ export async function apiRequest<T = unknown>(
   }
 
   if (!response.ok) {
-    const { detail, issues } = extractDetail(parsed);
+    const {
+      detail,
+      issues,
+      rayId: bodyRayId,
+    } = extractDetail(parsed, {
+      contentType,
+      status: response.status,
+    });
+    const cfRay = response.headers.get("cf-ray")?.trim() || bodyRayId;
 
     if (response.status === 401) {
       // Do NOT wipe the persisted key on a single 401: a transient race during
@@ -306,6 +314,13 @@ export async function apiRequest<T = unknown>(
       STATUS_FALLBACK[response.status] ??
       `Backend trả về HTTP ${response.status}.`;
 
+    const hintParts = [
+      response.status === 401
+        ? "Phiên làm việc đã hết hạn hoặc không có quyền truy cập. Vui lòng đăng nhập lại."
+        : null,
+      cfRay ? `Cloudflare Ray ID: ${cfRay}` : null,
+    ].filter(Boolean);
+
     throw new ApiError({
       kind: "http",
       method,
@@ -315,10 +330,7 @@ export async function apiRequest<T = unknown>(
       issues,
       correlationId,
       message,
-      hint:
-        response.status === 401
-          ? "Phiên làm việc đã hết hạn hoặc không có quyền truy cập. Vui lòng đăng nhập lại."
-          : undefined,
+      hint: hintParts.length ? hintParts.join(" · ") : undefined,
     });
   }
 

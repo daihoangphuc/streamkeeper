@@ -106,6 +106,7 @@ const FORWARDED_WEBHOOK_HEADERS = [
 const PERMANENT_CLIENT_ERROR_STATUSES = new Set([400, 401, 403, 404, 413, 422]);
 
 const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
 
 function jsonResponse(status: number, body: Record<string, unknown>): Response {
   return new Response(JSON.stringify(body), {
@@ -139,15 +140,61 @@ function base64ToBytes(raw: string): Uint8Array | null {
   }
 }
 
-function timingSafeEqualStr(a: string, b: string): boolean {
-  const ba = textEncoder.encode(a);
-  const bb = textEncoder.encode(b);
-  if (ba.length !== bb.length) return false;
+async function timingSafeEqualSecret(a: string, b: string): Promise<boolean> {
+  // Hash both values to fixed 32-byte digests first so length differences never leak via timing.
+  const [digestA, digestB] = await Promise.all([
+    crypto.subtle.digest("SHA-256", textEncoder.encode(a) as BufferSource),
+    crypto.subtle.digest("SHA-256", textEncoder.encode(b) as BufferSource),
+  ]);
+  const subtleWithTimingSafe = crypto.subtle as SubtleCrypto & {
+    timingSafeEqual?: (left: BufferSource, right: BufferSource) => boolean;
+  };
+  if (typeof subtleWithTimingSafe.timingSafeEqual === "function") {
+    return subtleWithTimingSafe.timingSafeEqual(digestA, digestB);
+  }
+  const ba = new Uint8Array(digestA);
+  const bb = new Uint8Array(digestB);
   let diff = 0;
   for (let i = 0; i < ba.length; i += 1) {
     diff |= ba[i]! ^ bb[i]!;
   }
   return diff === 0;
+}
+
+/**
+ * Stream the webhook request body with a hard byte ceiling so chunked requests
+ * without Content-Length cannot exhaust the Worker's 128 MB memory limit.
+ */
+async function readBoundedText(request: Request, maxBytes: number): Promise<string | null> {
+  if (!request.body) {
+    const text = await request.text();
+    return textEncoder.encode(text).byteLength > maxBytes ? null : text;
+  }
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel("payload_too_large").catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return textDecoder.decode(merged);
 }
 
 function candidateStandardWebhookKeys(secret: string): Uint8Array[] {
@@ -229,7 +276,7 @@ export async function verifyPolarWebhookSignatureEdge(
     const provided = token.slice(comma + 1).trim();
     if (version !== "v1" || !provided) continue;
     for (const expected of expectedSigs) {
-      if (timingSafeEqualStr(provided, expected)) {
+      if (await timingSafeEqualSecret(provided, expected)) {
         return { ok: true };
       }
     }
@@ -275,8 +322,8 @@ export async function handleEdgeBillingWebhook(
     return jsonResponse(413, { detail: "Webhook payload too large" });
   }
 
-  const rawBody = await request.text();
-  if (textEncoder.encode(rawBody).byteLength > MAX_WEBHOOK_BODY_BYTES) {
+  const rawBody = await readBoundedText(request, MAX_WEBHOOK_BODY_BYTES);
+  if (rawBody === null) {
     return jsonResponse(413, { detail: "Webhook payload too large" });
   }
 
@@ -320,7 +367,7 @@ export async function handleEdgeBillingWebhook(
       return jsonResponse(503, { detail: "Billing webhook secret is not configured at Edge" });
     }
     const provided = extractLegacySharedSecret(request.headers);
-    if (!provided || !timingSafeEqualStr(provided, sharedSecret)) {
+    if (!provided || !(await timingSafeEqualSecret(provided, sharedSecret))) {
       recordBadSignatureHit(clientIp);
       return jsonResponse(401, { detail: "Invalid webhook secret" });
     }

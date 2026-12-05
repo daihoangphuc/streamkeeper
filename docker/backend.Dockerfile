@@ -98,4 +98,4 @@ USER 10001:10001
 EXPOSE 8000
 
 # Default entrypoint is the API; compose overrides `command` per service.
-CMD ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-server-header"]
+CMD ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-server-header", "--timeout-keep-alive", "30", "--limit-concurrency", "128", "--backlog", "256"]

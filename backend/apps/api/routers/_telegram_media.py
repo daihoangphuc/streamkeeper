@@ -1301,10 +1301,12 @@ async def warm_seek_cache(
                 except Exception as exc:  # noqa: BLE001
                     log.debug("seek.warm_one_failed", key=target_obj.storage_key, error=str(exc))
 
-            # Complete the exact target seek segment first, then warm look-ahead.
+            # Complete the exact target seek segment first so playback resumes
+            # immediately, then warm look-ahead segments concurrently within the
+            # bounded 2-slot seek gate to cut post-seek rebuffer risk in half.
             await one(to_warm[0])
-            for o in to_warm[1:]:
-                await one(o)
+            if len(to_warm) > 1:
+                await asyncio.gather(*(one(o) for o in to_warm[1:]))
             log.info("seek.warm_done", prefix=prefix, target=target_segment, warmed=len(to_warm))
         except Exception as exc:  # noqa: BLE001
             log.warning("seek.warm_failed", prefix=prefix, target=target_segment, error=str(exc))
@@ -2063,7 +2065,7 @@ async def serve_media_telegram(
                                     f"incomplete local segment ({local_size}/{obj.size_bytes} bytes)"
                                 )
                         if ext == ".ts":
-                            _spawn_prefetch_next(key, store, settings)
+                            _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
                         _schedule_cache_copy(key, resolved_path, store)
                         headers = _build_media_headers(key, dl, "origin-volume")
                         return _GuardedFileResponse(resolved_path, headers=headers, media_type=media_type)
@@ -2138,7 +2140,7 @@ async def serve_media_telegram(
                         break
             if await asyncio.to_thread(os.path.exists, cache_path):
                 if ext == ".ts":
-                    _spawn_prefetch_next(key, store, settings)
+                    _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
                 headers = _build_media_headers(key, dl, "origin-fetch")
                 return _GuardedFileResponse(cache_path, headers=headers, media_type=media_type)
 
@@ -2221,7 +2223,7 @@ async def serve_media_telegram(
     # Neu file co san tren local disk (tu volume telegram-bot-api), phuc vu truc tiep
     if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path):
         if ext == ".ts":
-            _spawn_prefetch_next(key, store, settings)
+            _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
         # Park file in tg_cache so Caddy's file_server can serve it directly on next request (0ms, 0% Python CPU)
         _schedule_cache_copy(key, file_path, store)
         headers = _build_media_headers(key, dl, "origin-volume")
@@ -2232,7 +2234,7 @@ async def serve_media_telegram(
         # 2-4 giây người dùng đang xem segment này, các segment tiếp theo đã được tải
         # về cache đĩa sẵn sàng, chấm dứt hoàn toàn tình trạng phát vài giây lại khựng đệm.
         if ext == ".ts":
-            _spawn_prefetch_next(key, store, settings)
+            _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
 
         async with _KeyLock(key):
             if await asyncio.to_thread(os.path.exists, cache_path):
@@ -2285,8 +2287,7 @@ async def serve_media_telegram(
                             yield chunk
                             if not write_failed and f:
                                 try:
-                                    # Synchronous write is acceptable because chunk size is small (256 KB max)
-                                    f.write(chunk)
+                                    await asyncio.to_thread(f.write, chunk)
                                 except OSError as err:
                                     log.warning("telegram.cache_write_failed", path=partial_path, error=str(err))
                                     write_failed = True

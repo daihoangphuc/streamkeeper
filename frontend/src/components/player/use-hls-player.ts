@@ -108,6 +108,7 @@ export function useHlsPlayer({
   const [isBuffering, setIsBuffering] = useState(false);
   const [isAudioOnly, setIsAudioOnly] = useState(false);
   const [audioOnlyRanges, setAudioOnlyRanges] = useState<TimeRange[]>([]);
+  const [bufferedRanges, setBufferedRanges] = useState<Array<{ start: number; end: number }>>([]);
   const [bufferedPct, setBufferedPct] = useState(0);
   const [playedPct, setPlayedPct] = useState(0);
   const [ttffMs, setTtffMs] = useState<number | null>(null);
@@ -213,6 +214,7 @@ export function useHlsPlayer({
     setCanSkipFailedSegment(false);
     resumeAfterRecoveryRef.current = false;
     setDuration(0);
+    setBufferedRanges([]);
     setBufferedPct(0);
     setPlayedPct(0);
     playedRef.current = 0;
@@ -452,7 +454,7 @@ export function useHlsPlayer({
         if (!destroyed && !isScrubbingRef.current) {
           dispatchSeekHint(target, true);
         }
-      }, 450);
+      }, 220);
     };
 
     sendSeekHintRef.current = (timeSec: number, immediate = false) => {
@@ -610,6 +612,7 @@ export function useHlsPlayer({
       setIsBuffering(false);
       setIsPlaying(false);
     };
+    let lastBufferedKey = "";
     const updateBufferBar = (force = false) => {
       try {
         const isControlsShown =
@@ -618,7 +621,7 @@ export function useHlsPlayer({
         const dur = video.duration;
         if (!dur || !Number.isFinite(dur) || dur <= 0) return;
         const played = Math.min(100, (video.currentTime / dur) * 100);
-        if (Math.abs(played - playedRef.current) >= 0.1 || played === 0 || played === 100) {
+        if (Math.abs(played - playedRef.current) >= 0.25 || played === 0 || played === 100) {
           playedRef.current = played;
           setPlayedPct(played);
         }
@@ -627,15 +630,25 @@ export function useHlsPlayer({
           const now = video.currentTime;
           let end = -1;
           let maxEnd = 0;
+          const nextRanges: Array<{ start: number; end: number }> = [];
+          let keyParts = "";
           for (let i = 0; i < buf.length; i++) {
             try {
-              const s = buf.start(i);
-              const e = buf.end(i);
+              const s = Math.max(0, Math.min(dur, buf.start(i)));
+              const e = Math.max(s, Math.min(dur, buf.end(i)));
               maxEnd = Math.max(maxEnd, e);
               if (s <= now && now < e) end = e;
+              if (e > s) {
+                nextRanges.push({ start: s, end: e });
+                keyParts += `${Math.round((s / dur) * 200)}-${Math.round((e / dur) * 200)},`;
+              }
             } catch {
               /* range evicted mid-seek */
             }
+          }
+          if (keyParts !== lastBufferedKey) {
+            lastBufferedKey = keyParts;
+            setBufferedRanges(nextRanges);
           }
           const buffered = Math.min(100, ((end >= 0 ? end : maxEnd) / dur) * 100);
           if (Math.abs(buffered - bufferedRef.current) >= 0.5) {
@@ -797,14 +810,19 @@ export function useHlsPlayer({
               enableWorker: true,
               lowLatencyMode: false,
               progressive: true,
-              // Cold segments come from a slow origin fetch. Keep a deeper
-              // buffer so an intentional seek lands on already-warmed media
-              // instead of paying that latency on every seek.
-              backBufferLength: 120,
+              // Cold segments come from a remote origin fetch. Keep a deep
+              // forward buffer (up to 90s when idle) and bounded 90s back-buffer
+              // so continuous playback and short rewinds stay YouTube-smooth
+              // without bloating browser RAM on multi-hour archives.
+              backBufferLength: 90,
               maxBufferLength: 30,
-              maxMaxBufferLength: 60,
-              maxBufferSize: 60 * 1000 * 1000,
+              maxMaxBufferLength: 90,
+              maxBufferSize: 80 * 1000 * 1000,
+              highBufferWatchdogPeriod: 2,
+              maxStarvationDelay: 2,
+              maxLoadingDelay: 2,
               startFragPrefetch: true,
+              testBandwidth: false,
               capLevelToPlayerSize: true,
               startLevel: -1,
               startPosition: mountStartPos > 0 ? mountStartPos : -1,
@@ -1383,6 +1401,7 @@ export function useHlsPlayer({
     isBuffering,
     isAudioOnly,
     audioOnlyRanges,
+    bufferedRanges,
     bufferedPct,
     playedPct,
     ttffMs,

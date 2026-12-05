@@ -57,13 +57,22 @@ await test("player and recordings regressions", async () => {
       "src/lib/ui-boot-hint.ts",
       "src/lib/__ui_boot_hint_probe.mjs",
     );
-    probeFiles.push(prefsProbe, storyProbe, queryProbe, recDisplayProbe, bootHintProbe);
+    const apiErrorProbe = transpileProbe("src/lib/api-error.ts", "src/lib/__api_error_probe.mjs");
+    probeFiles.push(
+      prefsProbe,
+      storyProbe,
+      queryProbe,
+      recDisplayProbe,
+      bootHintProbe,
+      apiErrorProbe,
+    );
 
     const prefs = await import(pathToFileURL(prefsProbe).href);
     const story = await import(pathToFileURL(storyProbe).href);
     const qc = await import(pathToFileURL(queryProbe).href);
     const recDisplay = await import(pathToFileURL(recDisplayProbe).href);
     const bootHint = await import(pathToFileURL(bootHintProbe).href);
+    const apiError = await import(pathToFileURL(apiErrorProbe).href);
 
     // 1) Player preferences load/save + validation + clamping + corrupt JSON safety
     const storage = makeMemoryStorage();
@@ -298,6 +307,33 @@ await test("player and recordings regressions", async () => {
     } finally {
       delete globalThis.window;
     }
+
+    // 10) HTML / Cloudflare WAF error sanitization must never leak raw markup into UI
+    const cfBlockHtml =
+      '<!DOCTYPE html><html lang="en-US"><head><title>Attention Required! | Cloudflare</title></head>' +
+      '<body><div id="cf-wrapper"><h1>Sorry, you have been blocked</h1>' +
+      '<span>Cloudflare Ray ID: <strong class="font-semibold">a652c423f805a990</strong></span>' +
+      "</div></body></html>";
+    const cfExtracted = apiError.extractDetail(cfBlockHtml, {
+      contentType: "text/html; charset=UTF-8",
+      status: 403,
+    });
+    assert.equal(cfExtracted.rayId, "a652c423f805a990");
+    assert.ok(cfExtracted.detail && !cfExtracted.detail.includes("<html"));
+    assert.match(cfExtracted.detail, /Cloudflare WAF/);
+
+    const genericHtml = "<!DOCTYPE html><html><body><h1>502 Bad Gateway</h1></body></html>";
+    assert.deepEqual(
+      apiError.extractDetail(genericHtml, { contentType: "text/html", status: 502 }),
+      {},
+    );
+
+    assert.deepEqual(apiError.extractDetail({ detail: "Invalid token" }), {
+      detail: "Invalid token",
+    });
+    const longPlain = "x".repeat(450);
+    const boundedPlain = apiError.extractDetail(longPlain);
+    assert.ok(boundedPlain.detail && boundedPlain.detail.length <= 301);
   } finally {
     for (const file of probeFiles) {
       fs.rmSync(file, { force: true });

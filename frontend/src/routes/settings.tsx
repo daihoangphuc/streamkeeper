@@ -11,8 +11,19 @@ import {
 } from "lucide-react";
 import { Topbar } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
-import { describeApiError, getApiBaseUrl, isApiBaseUrlConfigured } from "@/lib/api-client";
-import { fetchHealthz, fetchMetrics, fetchReadyz, type ProbeResult } from "@/lib/health-api";
+import {
+  ApiError,
+  describeApiError,
+  getApiBaseUrl,
+  isApiBaseUrlConfigured,
+} from "@/lib/api-client";
+import {
+  fetchAuthProbe,
+  fetchHealthz,
+  fetchReadyz,
+  type ProbeName,
+  type ProbeResult,
+} from "@/lib/health-api";
 import { useLang, useT } from "@/lib/i18n";
 import { AdminGuard } from "@/components/admin-guard";
 import { useBffSession } from "@/lib/bff-auth";
@@ -202,12 +213,81 @@ function AdminAccountPanel({ vi }: { vi: boolean }) {
 /* Diagnostics Panel                                                           */
 /* -------------------------------------------------------------------------- */
 
+type ProbeDisplayItem = {
+  name: ProbeName;
+  pathLabel: string;
+  ok: boolean;
+  status?: number;
+  latencyMs?: number;
+};
+
 type TestState =
   | { phase: "idle" }
   | { phase: "testing" }
-  | { phase: "ok"; probes: ProbeResult[] }
-  | { phase: "partial"; probes: ProbeResult[]; title: string; message: string; hint?: string }
+  | { phase: "ok"; probes: ProbeDisplayItem[] }
+  | {
+      phase: "partial";
+      probes: ProbeDisplayItem[];
+      title: string;
+      message: string;
+      hint?: string;
+    }
   | { phase: "error"; title: string; message: string; hint?: string };
+
+const PROBE_PATH_LABELS: Record<ProbeName, string> = {
+  healthz: "/healthz",
+  readyz: "/readyz",
+  auth: "/api/v1/users/me",
+  metrics: "/metrics",
+};
+
+function toDisplayItem(
+  name: ProbeName,
+  settled: PromiseSettledResult<ProbeResult>,
+): ProbeDisplayItem {
+  if (settled.status === "fulfilled") {
+    return {
+      name,
+      pathLabel: PROBE_PATH_LABELS[name],
+      ok: true,
+      status: settled.value.status,
+      latencyMs: settled.value.latencyMs,
+    };
+  }
+  const err = settled.reason;
+  return {
+    name,
+    pathLabel: PROBE_PATH_LABELS[name],
+    ok: false,
+    status: err instanceof ApiError ? err.status : undefined,
+  };
+}
+
+function ProbeCards({ probes, vi }: { probes: ProbeDisplayItem[]; vi: boolean }) {
+  return (
+    <div className="grid grid-cols-1 gap-2 pt-1 font-mono text-xs tabular-nums sm:grid-cols-3">
+      {probes.map((p) => (
+        <div
+          key={p.name}
+          className={`rounded border p-2 ${
+            p.ok ? "border-border/60 bg-background/50" : "border-destructive/40 bg-destructive/5"
+          }`}
+        >
+          <div className="data-label truncate">{p.pathLabel}</div>
+          <div className={`mt-0.5 font-semibold ${p.ok ? "text-foreground" : "text-destructive"}`}>
+            {p.ok
+              ? `HTTP ${p.status} (${p.latencyMs}ms)`
+              : p.status
+                ? `HTTP ${p.status}`
+                : vi
+                  ? "Lỗi kết nối"
+                  : "Failed"}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function BackendDiagnosticsPanel({ vi }: { vi: boolean }) {
   const [test, setTest] = useState<TestState>({ phase: "idle" });
@@ -217,22 +297,27 @@ function BackendDiagnosticsPanel({ vi }: { vi: boolean }) {
 
   const runTest = useCallback(async () => {
     setTest({ phase: "testing" });
-    const [healthzRes, readyzRes, metricsRes] = await Promise.allSettled([
+    const [healthzRes, readyzRes, authRes] = await Promise.allSettled([
       fetchHealthz(),
       fetchReadyz(),
-      fetchMetrics(),
+      fetchAuthProbe(),
     ]);
     if (healthzRes.status === "rejected") {
       const d = describeApiError(healthzRes.reason);
       setTest({ phase: "error", title: d.title, message: d.message, hint: d.hint });
       return;
     }
-    const probes: ProbeResult[] = [healthzRes.value];
-    let failure: unknown;
-    for (const r of [readyzRes, metricsRes]) {
-      if (r.status === "fulfilled") probes.push(r.value);
-      else failure ??= r.reason;
-    }
+    const probes: ProbeDisplayItem[] = [
+      toDisplayItem("healthz", healthzRes),
+      toDisplayItem("readyz", readyzRes),
+      toDisplayItem("auth", authRes),
+    ];
+    const failure =
+      readyzRes.status === "rejected"
+        ? readyzRes.reason
+        : authRes.status === "rejected"
+          ? authRes.reason
+          : undefined;
     if (failure) {
       const d = describeApiError(failure);
       setTest({ phase: "partial", probes, title: d.title, message: d.message, hint: d.hint });
@@ -284,6 +369,12 @@ function BackendDiagnosticsPanel({ vi }: { vi: boolean }) {
         </Button>
       </div>
 
+      <p className="text-[11px] text-muted-foreground">
+        {vi
+          ? "Kiểm tra lần lượt /healthz (liveness), /readyz (readiness) và /api/v1/users/me (xác thực Edge BFF → API → DB). Endpoint /metrics được khóa riêng ở tầng Cloudflare WAF cho scraper nội bộ."
+          : "Probes /healthz (liveness), /readyz (readiness), and /api/v1/users/me (end-to-end Edge BFF → API → DB auth). Public /metrics remains locked at Cloudflare WAF for internal scrapers."}
+      </p>
+
       {test.phase === "ok" && (
         <div
           role="status"
@@ -293,16 +384,7 @@ function BackendDiagnosticsPanel({ vi }: { vi: boolean }) {
             <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
             {vi ? "Backend đang trực tuyến và phản hồi tốt" : "Backend is online and healthy"}
           </div>
-          <div className="grid grid-cols-1 gap-2 pt-1 font-mono text-xs tabular-nums sm:grid-cols-3">
-            {test.probes.map((p) => (
-              <div key={p.name} className="rounded border border-border/60 bg-background/50 p-2">
-                <div className="data-label">/{p.name}</div>
-                <div className="mt-0.5 font-semibold text-foreground">
-                  HTTP {p.status} ({p.latencyMs}ms)
-                </div>
-              </div>
-            ))}
-          </div>
+          <ProbeCards probes={test.probes} vi={vi} />
         </div>
       )}
 
@@ -313,16 +395,7 @@ function BackendDiagnosticsPanel({ vi }: { vi: boolean }) {
             {test.title}
           </div>
           <p className="mt-1 text-xs text-muted-foreground">{test.message}</p>
-          <div className="grid grid-cols-1 gap-2 pt-1 font-mono text-xs tabular-nums sm:grid-cols-3">
-            {test.probes.map((p) => (
-              <div key={p.name} className="rounded border border-border/60 bg-background/50 p-2">
-                <div className="data-label">/{p.name}</div>
-                <div className="mt-0.5 font-semibold text-foreground">
-                  HTTP {p.status} ({p.latencyMs}ms)
-                </div>
-              </div>
-            ))}
-          </div>
+          <ProbeCards probes={test.probes} vi={vi} />
           {test.hint && (
             <div className="mt-2 font-mono text-[11px] text-muted-foreground">{test.hint}</div>
           )}

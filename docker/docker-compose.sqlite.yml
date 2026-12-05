@@ -42,10 +42,11 @@ services:
       - no-new-privileges:true
     logging: *default-logging
   api:
+    init: true
     build:
       context: ..
       dockerfile: docker/backend.Dockerfile
-    command: ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-server-header"]
+    command: ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-server-header", "--timeout-keep-alive", "30", "--limit-concurrency", "128", "--backlog", "256"]
     # Local Bot API writes documents as uid/gid 101 with mode 0640. Join that
     # group so UID 10001 can READ them directly from the shared volume; the
     # HTTP /file/bot<token>/ route answers 404 for every path form on this
@@ -269,6 +270,7 @@ services:
         condition: service_completed_successfully
     logging: *default-logging
   worker:
+    init: true
     extends:
       service: api
     command: ["python", "-m", "apps.worker.main"]
@@ -311,6 +313,7 @@ services:
       - no-new-privileges:true
     logging: *default-logging
   caddy:
+    init: true
     build:
       context: ..
       dockerfile: docker/frontend.Dockerfile

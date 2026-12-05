@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 
 import type { HoverPreview, PlayerLabels } from "@/components/player/player-types";
 import { formatPlayerTime, storyCueForTime, type StoryData } from "@/components/video-storyboard";
@@ -81,11 +81,13 @@ export function PlayerTimeline({
   cancelHoverSeekHintRef,
   duration,
   bufferedPct,
+  bufferedRanges,
   effectivePlayedPct,
+  isPlaying,
+  controlsShown,
   audioOnlyRanges,
   isScrubbing,
   setIsScrubbing,
-  setScrubPct,
   story,
   posterUrl,
   seekBy,
@@ -103,11 +105,13 @@ export function PlayerTimeline({
   cancelHoverSeekHintRef: RefObject<() => void>;
   duration: number;
   bufferedPct: number;
+  bufferedRanges: Array<{ start: number; end: number }>;
   effectivePlayedPct: number;
+  isPlaying: boolean;
+  controlsShown: boolean;
   audioOnlyRanges: TimeRange[];
   isScrubbing: boolean;
   setIsScrubbing: (v: boolean) => void;
-  setScrubPct: (v: number | null) => void;
   story: StoryData | null;
   posterUrl: string | null;
   seekBy: (deltaSec: number) => void;
@@ -116,15 +120,87 @@ export function PlayerTimeline({
 }) {
   const [hoverPreview, setHoverPreview] = useState<HoverPreview | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const playedBarRef = useRef<HTMLDivElement | null>(null);
+  const thumbWrapRef = useRef<HTMLDivElement | null>(null);
   const rectRef = useRef<DOMRect | null>(null);
+  const hoverRafRef = useRef<number | null>(null);
+  const pendingHoverRef = useRef<HoverPreview | null>(null);
+
+  const paintPlayheadRatio = useCallback((rawRatio: number) => {
+    const ratio = Number.isFinite(rawRatio) ? Math.min(1, Math.max(0, rawRatio)) : 0;
+    if (playedBarRef.current) {
+      playedBarRef.current.style.transform = `scaleX(${ratio.toFixed(5)})`;
+    }
+    if (thumbWrapRef.current) {
+      thumbWrapRef.current.style.transform = `translate3d(${(ratio * 100).toFixed(3)}%, 0, 0)`;
+    }
+  }, []);
+
+  const scheduleHoverPreview = useCallback((next: HoverPreview | null) => {
+    pendingHoverRef.current = next;
+    if (next === null) {
+      if (hoverRafRef.current !== null) {
+        window.cancelAnimationFrame(hoverRafRef.current);
+        hoverRafRef.current = null;
+      }
+      setHoverPreview(null);
+      return;
+    }
+    if (hoverRafRef.current !== null) return;
+    hoverRafRef.current = window.requestAnimationFrame(() => {
+      hoverRafRef.current = null;
+      setHoverPreview(pendingHoverRef.current);
+    });
+  }, []);
 
   useEffect(() => {
     const invalidateRect = () => {
       rectRef.current = null;
     };
     window.addEventListener("resize", invalidateRect, { passive: true });
-    return () => window.removeEventListener("resize", invalidateRect);
+    return () => {
+      window.removeEventListener("resize", invalidateRect);
+      if (hoverRafRef.current !== null) {
+        window.cancelAnimationFrame(hoverRafRef.current);
+        hoverRafRef.current = null;
+      }
+    };
   }, []);
+
+  // Sync playhead position from React state when paused/seeking/idle.
+  useEffect(() => {
+    if (!isScrubbingRef.current) {
+      paintPlayheadRatio(effectivePlayedPct / 100);
+    }
+  }, [effectivePlayedPct, isScrubbingRef, paintPlayheadRatio]);
+
+  // 60 FPS GPU-composited playhead animation while playing with controls visible (0 React re-renders).
+  useEffect(() => {
+    if (!isPlaying || !controlsShown || isScrubbing || duration <= 0) return;
+    let rafId = 0;
+    const tick = () => {
+      const video = videoRef.current;
+      if (
+        video &&
+        !isScrubbingRef.current &&
+        Number.isFinite(video.duration) &&
+        video.duration > 0
+      ) {
+        paintPlayheadRatio(video.currentTime / video.duration);
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [
+    controlsShown,
+    duration,
+    isPlaying,
+    isScrubbing,
+    isScrubbingRef,
+    paintPlayheadRatio,
+    videoRef,
+  ]);
 
   const getTrackRatio = (clientX: number, el: HTMLDivElement): number => {
     let rect = rectRef.current;
@@ -135,6 +211,8 @@ export function PlayerTimeline({
     if (rect.width <= 0) return 0;
     return Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
   };
+
+  const clampedPlayedRatio = Math.min(1, Math.max(0, effectivePlayedPct / 100));
 
   return (
     <div
@@ -178,7 +256,7 @@ export function PlayerTimeline({
       onPointerLeave={() => {
         rectRef.current = null;
         cancelHoverSeekHintRef.current();
-        if (!isScrubbing) setHoverPreview(null);
+        if (!isScrubbing) scheduleHoverPreview(null);
       }}
       onPointerDown={(e) => {
         const video = videoRef.current;
@@ -191,11 +269,11 @@ export function PlayerTimeline({
         pendingSeekRef.current = target;
         isScrubbingRef.current = true;
         setIsScrubbing(true);
-        setScrubPct(ratio * 100);
+        paintPlayheadRatio(ratio);
         if (timeDisplayRef.current) {
           timeDisplayRef.current.textContent = formatPlayerTime(Math.floor(target));
         }
-        setHoverPreview({ time: target, xPct: ratio * 100 });
+        scheduleHoverPreview({ time: target, xPct: ratio * 100 });
         sendSeekHintRef.current(target, false);
         revealControls();
       }}
@@ -204,8 +282,8 @@ export function PlayerTimeline({
         if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return;
         const ratio = getTrackRatio(e.clientX, e.currentTarget);
         const target = ratio * video.duration;
-        setHoverPreview({ time: target, xPct: ratio * 100 });
-        if (!isScrubbing && e.buttons === 0) {
+        scheduleHoverPreview({ time: target, xPct: ratio * 100 });
+        if (!isScrubbingRef.current && e.buttons === 0) {
           if (e.pointerType === "mouse") {
             scheduleHoverSeekHintRef.current(target);
           }
@@ -213,9 +291,11 @@ export function PlayerTimeline({
         }
         cancelHoverSeekHintRef.current();
         pendingSeekRef.current = target;
-        isScrubbingRef.current = true;
-        setIsScrubbing(true);
-        setScrubPct(ratio * 100);
+        if (!isScrubbingRef.current) {
+          isScrubbingRef.current = true;
+          setIsScrubbing(true);
+        }
+        paintPlayheadRatio(ratio);
         if (timeDisplayRef.current) {
           timeDisplayRef.current.textContent = formatPlayerTime(Math.floor(target));
         }
@@ -228,13 +308,13 @@ export function PlayerTimeline({
         isScrubbingRef.current = false;
         if (video && Number.isFinite(video.duration) && video.duration > 0) {
           const target = pendingSeekRef.current ?? ratio * video.duration;
+          paintPlayheadRatio(target / video.duration);
           seekToSecondsRef.current(target);
         }
         pendingSeekRef.current = null;
         setIsScrubbing(false);
-        setScrubPct(null);
         if (e.pointerType !== "mouse") {
-          setHoverPreview(null);
+          scheduleHoverPreview(null);
         }
         revealControls();
       }}
@@ -244,12 +324,12 @@ export function PlayerTimeline({
         isScrubbingRef.current = false;
         pendingSeekRef.current = null;
         setIsScrubbing(false);
-        setScrubPct(null);
+        paintPlayheadRatio(effectivePlayedPct / 100);
         if (timeDisplayRef.current) {
           timeDisplayRef.current.textContent = formatPlayerTime(currentTimeRef.current);
         }
         if (e.pointerType !== "mouse") {
-          setHoverPreview(null);
+          scheduleHoverPreview(null);
         }
       }}
     >
@@ -278,23 +358,46 @@ export function PlayerTimeline({
               );
             })
           : null}
+        {duration > 0 && bufferedRanges.length > 0 ? (
+          bufferedRanges.map((range, idx) => {
+            const startPct = Math.max(0, Math.min(100, (range.start / duration) * 100));
+            const widthRatio = Math.max(0, Math.min(1, (range.end - range.start) / duration));
+            if (widthRatio <= 0.0005) return null;
+            return (
+              <div
+                key={`${idx}-${Math.round(range.start)}`}
+                className="pointer-events-none absolute inset-0 origin-left rounded-full bg-white/35"
+                style={{
+                  transform: `translate3d(${startPct.toFixed(2)}%, 0, 0) scaleX(${widthRatio.toFixed(4)})`,
+                }}
+              />
+            );
+          })
+        ) : bufferedPct > 0 ? (
+          <div
+            className="pointer-events-none absolute inset-0 origin-left rounded-full bg-white/35"
+            style={{ transform: `scaleX(${(bufferedPct / 100).toFixed(4)})` }}
+          />
+        ) : null}
         <div
-          className="absolute inset-y-0 left-0 rounded-full bg-white/35"
-          style={{ width: `${bufferedPct.toFixed(1)}%` }}
+          ref={playedBarRef}
+          className="pointer-events-none absolute inset-0 origin-left rounded-full bg-primary"
+          style={{ transform: `scaleX(${clampedPlayedRatio.toFixed(5)})` }}
         />
         <div
-          className="absolute inset-y-0 left-0 rounded-full bg-primary"
-          style={{ width: `${effectivePlayedPct.toFixed(2)}%` }}
-        />
-        <div
-          className={cn(
-            "pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary shadow ring-2 ring-white/90 transition-transform duration-150 sm:h-3 sm:w-3",
-            isScrubbing
-              ? "scale-125 opacity-100"
-              : "scale-75 opacity-0 group-hover/scrub:scale-100 group-hover/scrub:opacity-100",
-          )}
-          style={{ left: `${effectivePlayedPct.toFixed(2)}%` }}
-        />
+          ref={thumbWrapRef}
+          className="pointer-events-none absolute inset-0"
+          style={{ transform: `translate3d(${(clampedPlayedRatio * 100).toFixed(3)}%, 0, 0)` }}
+        >
+          <div
+            className={cn(
+              "absolute left-0 top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary shadow ring-2 ring-white/90 transition-transform duration-150 sm:h-3 sm:w-3",
+              isScrubbing
+                ? "scale-125 opacity-100"
+                : "scale-75 opacity-0 group-hover/scrub:scale-100 group-hover/scrub:opacity-100",
+            )}
+          />
+        </div>
       </div>
 
       {hoverPreview ? (

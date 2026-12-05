@@ -56,6 +56,7 @@ export function getPlayerLabels(lang: Lang) {
       muteKey: "mute",
       bufferTitle: "Buffered video percentage",
       ttffTitle: "Time-to-First-Frame from player open or Play click to first rendered frame",
+      speedBoost2x: "2× speed",
     };
   }
   return {
@@ -94,6 +95,7 @@ export function getPlayerLabels(lang: Lang) {
     muteKey: "tắt tiếng",
     bufferTitle: "Phần trăm video đã đệm vào buffer",
     ttffTitle: "Time-to-First-Frame: từ lúc mở player hoặc bấm Phát đến frame đầu tiên",
+    speedBoost2x: "Tốc độ 2×",
   };
 }
 

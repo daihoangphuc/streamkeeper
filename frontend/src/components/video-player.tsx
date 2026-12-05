@@ -99,15 +99,13 @@ export function RecordingPlayer({
     labels,
   });
 
-  const effectivePlayedPct =
-    ui.isScrubbing && ui.scrubPct !== null ? ui.scrubPct : player.playedPct;
-
   return (
     <div
       ref={playerRef}
       onPointerMove={ui.revealControls}
       onPointerDown={ui.revealControls}
       onMouseLeave={() => {
+        ui.handleVideoPointerEnd();
         if (player.isPlaying && !ui.isScrubbing && !player.isEnded && !player.error) {
           ui.setControlsVisible(false);
         }
@@ -135,10 +133,27 @@ export function RecordingPlayer({
           preload="auto"
           poster={player.posterUrl ?? undefined}
           onPointerDown={ui.handleVideoPointerDown}
+          onPointerUp={ui.handleVideoPointerEnd}
+          onPointerCancel={ui.handleVideoPointerEnd}
           onClick={ui.handleVideoClick}
           onDoubleClick={ui.handleVideoDoubleClick}
           className="m-auto block h-full max-h-full w-full max-w-full bg-black object-contain"
         />
+
+        {!player.hasStarted && !player.error && player.posterUrl ? (
+          <img
+            src={player.posterUrl}
+            alt=""
+            width={1280}
+            height={720}
+            loading="eager"
+            fetchPriority="high"
+            decoding="async"
+            draggable={false}
+            referrerPolicy="no-referrer"
+            className="pointer-events-none absolute inset-0 z-10 h-full w-full object-contain"
+          />
+        ) : null}
 
         <PlayerOverlays
           recordingId={recordingId}
@@ -154,6 +169,7 @@ export function RecordingPlayer({
           canSkipFailedSegment={player.canSkipFailedSegment}
           failedSegmentEnd={player.failedSegmentEndRef.current}
           seekFeedback={ui.seekFeedback}
+          isSpeedBoosted={ui.isSpeedBoosted}
           resumePrompt={player.resumePrompt}
           onTogglePlay={player.togglePlay}
           onRestartFromZero={player.restartFromZero}
@@ -183,11 +199,13 @@ export function RecordingPlayer({
               cancelHoverSeekHintRef={player.cancelHoverSeekHintRef}
               duration={player.duration}
               bufferedPct={player.bufferedPct}
-              effectivePlayedPct={effectivePlayedPct}
+              bufferedRanges={player.bufferedRanges}
+              effectivePlayedPct={player.playedPct}
+              isPlaying={player.isPlaying}
+              controlsShown={ui.showControls}
               audioOnlyRanges={player.audioOnlyRanges}
               isScrubbing={ui.isScrubbing}
               setIsScrubbing={ui.setIsScrubbing}
-              setScrubPct={ui.setScrubPct}
               story={player.story}
               posterUrl={player.posterUrl}
               seekBy={player.seekBy}

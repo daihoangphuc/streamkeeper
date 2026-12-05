@@ -49,8 +49,9 @@ async def sqlite_maintenance_loop() -> None:
     log.info("sqlite_maintenance.loop_start", interval=interval)
 
     def _maintain(path: str) -> None:
-        conn = sqlite3.connect(path, timeout=15)
+        conn = sqlite3.connect(path, timeout=60)
         try:
+            conn.execute("PRAGMA busy_timeout=60000")
             conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             conn.execute("PRAGMA optimize")
         finally:
@@ -86,16 +87,18 @@ def sqlite_path_from_url(url: str) -> str | None:
 
 
 def _vacuum_into_sync(db_path: str, out_path: str) -> None:
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=60)
     try:
+        conn.execute("PRAGMA busy_timeout=60000")
         conn.execute(f"VACUUM INTO '{out_path.replace(chr(39), chr(39) * 2)}'")
     finally:
         conn.close()
 
 
 def _quick_check_sync(db_path: str) -> str:
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=30)
     try:
+        conn.execute("PRAGMA busy_timeout=30000")
         row = conn.execute("PRAGMA quick_check").fetchone()
         return str(row[0]) if row else "unknown"
     finally:
@@ -103,7 +106,7 @@ def _quick_check_sync(db_path: str) -> str:
 
 
 def _gzip_file_sync(source_path: str, target_path: str) -> None:
-    with open(source_path, "rb") as source, gzip.open(target_path, "wb", compresslevel=6) as target:
+    with open(source_path, "rb") as source, gzip.open(target_path, "wb", compresslevel=4) as target:
         shutil.copyfileobj(source, target)
 
 

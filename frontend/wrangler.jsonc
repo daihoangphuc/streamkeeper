@@ -10,6 +10,14 @@
   },
   "observability": {
     "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.05,
+    },
   },
   // Cloudflare Cron Triggers (Free tier: up to 5 crons at $0/mo):
   // Probes VPS /healthz + /readyz every 5 minutes from Cloudflare's Edge and

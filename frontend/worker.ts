@@ -35,7 +35,7 @@ interface ScheduledControllerLike {
 const PROXY_PATH =
   /^\/(api\/|media\/|healthz$|readyz$|metrics$|openapi\.json$|docs(\/|$)|redoc(\/|$))/;
 
-const IMMUTABLE_MEDIA_PATH = /^\/media\/.+\.(ts|webp|jpg|jpeg|png)$/i;
+const IMMUTABLE_MEDIA_PATH = /^\/media\/.+\.(ts|m4s|webp|jpg|jpeg|png)$/i;
 
 const HOP_BY_HOP_HEADERS = [
   "host",
@@ -88,7 +88,9 @@ function buildBrowserMediaHeaders(
  * the browser request, the Worker kept draining the full multi-MB segment from
  * the 1 GB VPS (and then discarded it anyway because of `Cache-Control: private`).
  */
-const MAX_EDGE_CACHE_BODY_BYTES = 16 * 1024 * 1024;
+// Match HLS_MAX_SEGMENT_MB (18 MB + muxer headroom) while still protecting the
+// Worker 128 MB RAM limit from oversized MP4 downloads (>=20 MB).
+const MAX_EDGE_CACHE_BODY_BYTES = 19 * 1024 * 1024;
 
 export function streamWithCancelAwareEdgeCache(
   upstream: Response,
@@ -401,7 +403,16 @@ export default {
         return res;
       }
       return upstream;
-    } catch {
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          component: "worker-proxy",
+          event: "upstream_unreachable",
+          method: request.method,
+          path: url.pathname,
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      );
       return jsonError(502, "Upstream origin unreachable");
     }
   },

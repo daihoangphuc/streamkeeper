@@ -14,7 +14,7 @@
 
 import { apiRequest, type ApiResponse } from "@/lib/api-client";
 
-export type ProbeName = "healthz" | "readyz" | "metrics";
+export type ProbeName = "healthz" | "readyz" | "auth" | "metrics";
 
 export type ProbeResult = {
   name: ProbeName;
@@ -70,7 +70,18 @@ export type MetricsResult = ProbeResult & {
   byteSize: number;
 };
 
-/** GET /metrics — Prometheus exposition text. */
+/** GET /api/v1/users/me — authenticated end-to-end BFF -> Tunnel -> Gateway -> API -> DB probe. */
+export async function fetchAuthProbe(signal?: AbortSignal): Promise<ProbeResult> {
+  const res = await apiRequest<unknown>("/api/v1/users/me", {
+    parse: "auto",
+    timeoutMs: 8000,
+    signal,
+    suppressUnauthorizedRedirect: true,
+  });
+  return toProbeResult("auth", res);
+}
+
+/** GET /metrics — Prometheus exposition text (internal/private scrape; blocked on public Cloudflare WAF). */
 export async function fetchMetrics(signal?: AbortSignal): Promise<MetricsResult> {
   const res = await apiRequest<string>("/metrics", {
     parse: "text",

@@ -74,19 +74,32 @@ else
   echo "✅ zram đã được bật sẵn."
 fi
 
-echo "⚙️ Đang tối ưu thông số kernel Linux..."
-# Best-effort runtime apply — kernel container hoá có thể từ chối ghi;
-# set -e ở đầu file sẽ abort nếu để sysctl trần, làm mất luôn bước persist.
-sysctl vm.swappiness=10 || echo "WARN: không set được vm.swappiness lúc chạy (có hiệu lực sau reboot)"
-sysctl vm.vfs_cache_pressure=50 || echo "WARN: không set được vm.vfs_cache_pressure lúc chạy (có hiệu lực sau reboot)"
+echo "⚙️ Đang tối ưu thông số kernel Linux (RAM, Disk I/O & TCP BBR video streaming)..."
+apply_sysctl() {
+  local key="$1"
+  local val="$2"
+  sysctl -w "${key}=${val}" >/dev/null 2>&1 || echo "WARN: không set được ${key}=${val} lúc chạy (có thể có hiệu lực sau reboot hoặc kernel container giới hạn)"
+  local escaped_key
+  escaped_key=$(printf '%s' "${key}" | sed 's/\./\\./g')
+  sed -i -E "/^[[:space:]]*#?[[:space:]]*${escaped_key}[[:space:]]*=/d" /etc/sysctl.conf
+  printf '%s=%s\n' "${key}" "${val}" >> /etc/sysctl.conf
+}
 
-# Xoá mọi dòng cũ (kể cả dòng bị comment / trùng) rồi ghi lại đúng 1 dòng active.
-# grep -q cũ khớp cả "#vm.swappiness=..." rồi sed không sửa được -> mất setting sau reboot.
-sed -i -E '/^[[:space:]]*#?[[:space:]]*vm\.swappiness[[:space:]]*=/d' /etc/sysctl.conf
-printf 'vm.swappiness=10\n' >> /etc/sysctl.conf
+# Bộ nhớ & Disk writeback mượt trên VPS 1 GB RAM (tránh khựng I/O khi FFmpeg/tg_cache ghi)
+apply_sysctl vm.swappiness 10
+apply_sysctl vm.vfs_cache_pressure 50
+apply_sysctl vm.dirty_background_ratio 5
+apply_sysctl vm.dirty_ratio 15
 
-sed -i -E '/^[[:space:]]*#?[[:space:]]*vm\.vfs_cache_pressure[[:space:]]*=/d' /etc/sysctl.conf
-printf 'vm.vfs_cache_pressure=50\n' >> /etc/sysctl.conf
+# Mạng & Video Streaming: TCP BBR + tắt slow-start sau idle để giữa các segment HLS không tụt tốc độ
+if modprobe tcp_bbr 2>/dev/null || grep -qw bbr /proc/sys/net/ipv4/tcp_available_congestion_control 2>/dev/null; then
+  apply_sysctl net.core.default_qdisc fq
+  apply_sysctl net.ipv4.tcp_congestion_control bbr
+else
+  echo "ℹ️ Kernel chưa hỗ trợ TCP BBR — giữ nguyên congestion control mặc định."
+fi
+apply_sysctl net.ipv4.tcp_slow_start_after_idle 0
+apply_sysctl net.core.somaxconn 1024
 
 echo ""
 echo "========================================================"

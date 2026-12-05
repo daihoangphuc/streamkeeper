@@ -402,5 +402,27 @@ await test("design system, a11y and modularity regressions", async () => {
     "wrangler.jsonc must bind Cloudflare Queue producer, consumer, and dead-letter queue",
   );
 
+  const settingsRouteSrc = fs.readFileSync(path.resolve(srcDir, "routes/settings.tsx"), "utf8");
+  assert.match(
+    settingsRouteSrc,
+    /fetchAuthProbe/,
+    "routes/settings.tsx must probe authenticated /api/v1/users/me instead of WAF-blocked /metrics",
+  );
+  assert.doesNotMatch(
+    settingsRouteSrc,
+    /\bfetchMetrics\b/,
+    "routes/settings.tsx must not call public /metrics (blocked with 403 by Cloudflare WAF)",
+  );
+
+  const timelineSrc = fs.readFileSync(
+    path.resolve(srcDir, "components/player/player-timeline.tsx"),
+    "utf8",
+  );
+  assert.match(
+    timelineSrc,
+    /requestAnimationFrame[\s\S]*scaleX\(/,
+    "player-timeline.tsx must drive the playhead via rAF and GPU-composited scaleX",
+  );
+
   console.log("design system, a11y & modularity regressions: OK");
 });
