@@ -110,6 +110,7 @@ let counter = 0;
 let closeStream: (() => void) | null = null;
 let knownTargets: TargetOut[] = [];
 let activeStream = false;
+let hasReceivedSnapshot = false;
 
 const pendingTimeouts = new Set<number>();
 
@@ -132,6 +133,7 @@ function teardown() {
     closeStream = null;
   }
   activeStream = false;
+  hasReceivedSnapshot = false;
 }
 
 registerCachePurger(() => {
@@ -322,7 +324,14 @@ async function start() {
   closeStream = openEventStream({
     onOpen: () => setFeed({ status: "open", error: null }),
     onSnapshot: (snapshot) => {
-      invalidateLiveQueries();
+      // Skip invalidation on the initial boot snapshot so mount queries are not
+      // immediately double-fetched; invalidate on subsequent reconnect snapshots
+      // to resync any state missed while disconnected.
+      if (hasReceivedSnapshot) {
+        invalidateLiveQueries();
+      } else {
+        hasReceivedSnapshot = true;
+      }
       push({
         id: `sse_snapshot_${Date.now()}`,
         at: new Date().toISOString(),

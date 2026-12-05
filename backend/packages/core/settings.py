@@ -448,6 +448,24 @@ class Settings(BaseSettings):
             raise ValueError(
                 "AUTH0_AUDIENCE must be set when AUTH0_DOMAIN is configured in production"
             )
+        allowed_asymmetric_algs = {
+            "RS256",
+            "RS384",
+            "RS512",
+            "ES256",
+            "ES384",
+            "ES512",
+            "PS256",
+            "PS384",
+            "PS512",
+        }
+        algs = [str(a).strip().upper() for a in (self.auth0_algorithms or ["RS256"]) if str(a).strip()]
+        if not algs or any(a not in allowed_asymmetric_algs for a in algs):
+            raise ValueError(
+                f"AUTH0_ALGORITHMS must contain only asymmetric JWS algorithms ({sorted(allowed_asymmetric_algs)}), "
+                f"got {self.auth0_algorithms!r}"
+            )
+        self.auth0_algorithms = algs
         fmt = (self.recording_format or "").strip().lower()
         if fmt not in ("hls", "mkv"):
             raise ValueError(

@@ -259,11 +259,13 @@ class TikTokClient:
         if not worker_url:
             return None
         u = username.lstrip("@").strip()
-        target_url = f"{worker_url}/?username={u}"
+        target_url = f"{worker_url}/"
         try:
             # Per-request timeout keeps the caller's budget; the connection pool
             # itself is shared across poll cycles (closed in TikTokClient.close).
-            resp = await self._get_resolver_client().get(target_url, timeout=timeout)
+            resp = await self._get_resolver_client().get(
+                target_url, params={"username": u}, timeout=timeout
+            )
             if resp.status_code == 200:
                 data = resp.json()
                 if isinstance(data, dict) and data.get("success"):

@@ -6,7 +6,7 @@ import { Topbar } from "@/components/app-shell";
 import { SystemConfigPanel } from "@/components/system/system-config-panel";
 import { SystemLogsView } from "@/components/system/system-logs-view";
 import { SystemStatusPanel } from "@/components/system/system-status-panel";
-import { describeApiError } from "@/lib/api-client";
+import { ApiError, describeApiError } from "@/lib/api-client";
 import { useT } from "@/lib/i18n";
 import { buildLogStreamUrl, fetchLogTicket, type SystemLogEvent } from "@/lib/system-api";
 
@@ -125,6 +125,10 @@ function LogPanel() {
     let source: EventSource | null = null;
     let retry: number | undefined;
     let cancelled = false;
+    let retryDelayMs = 3000;
+    let authFailures = 0;
+    const MAX_RETRY_DELAY_MS = 30_000;
+    const MAX_AUTH_FAILURES = 3;
 
     const flush = () => {
       rafIdRef.current = null;
@@ -139,12 +143,28 @@ function LogPanel() {
       });
     };
 
+    const scheduleReconnect = () => {
+      if (cancelled || authFailures >= MAX_AUTH_FAILURES) return;
+      if (document.visibilityState === "hidden") return;
+      if (retry !== undefined) window.clearTimeout(retry);
+      const delay = retryDelayMs;
+      retryDelayMs = Math.min(MAX_RETRY_DELAY_MS, retryDelayMs * 2);
+      retry = window.setTimeout(() => {
+        retry = undefined;
+        void connect();
+      }, delay);
+    };
+
     const connect = async () => {
+      if (cancelled || document.visibilityState === "hidden") return;
       try {
         const ticket = await fetchLogTicket();
         if (cancelled) return;
+        authFailures = 0;
         source = new EventSource(buildLogStreamUrl(ticket, { level, q: query }));
         source.onopen = () => {
+          retryDelayMs = 3000;
+          authFailures = 0;
           setConnected(true);
           setError(null);
         };
@@ -166,22 +186,38 @@ function LogPanel() {
           setConnected(false);
           if (!cancelled) {
             setError("Kết nối log bị ngắt, đang thử lại…");
-            retry = window.setTimeout(() => void connect(), 3000);
+            scheduleReconnect();
           }
         };
       } catch (err) {
         if (!cancelled) {
           setConnected(false);
           setError(errorText(err));
-          retry = window.setTimeout(() => void connect(), 3000);
+          if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+            authFailures += 1;
+            if (authFailures >= MAX_AUTH_FAILURES) {
+              return;
+            }
+          }
+          scheduleReconnect();
         }
       }
     };
 
+    const onVisibilityChange = () => {
+      if (cancelled || authFailures >= MAX_AUTH_FAILURES) return;
+      if (document.visibilityState === "visible" && !source && retry === undefined) {
+        retryDelayMs = 3000;
+        void connect();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
     void connect();
     return () => {
       cancelled = true;
-      if (retry) window.clearTimeout(retry);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      if (retry !== undefined) window.clearTimeout(retry);
       if (rafIdRef.current !== null) {
         window.cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = null;

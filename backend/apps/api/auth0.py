@@ -22,8 +22,10 @@ log = get_logger("auth0")
 
 # Cache JWKS public keys: domain -> (keys_dict, last_fetched_timestamp)
 _JWKS_CACHE: dict[str, tuple[dict[str, Any], float]] = {}
+_JWKS_LAST_FORCE_REFRESH: dict[str, float] = {}
 _RSA_KEY_CACHE: dict[tuple[str, str], Any] = {}
 _JWKS_TTL_SECONDS = 86400.0  # 24 hours
+_JWKS_FORCE_REFRESH_COOLDOWN_SECONDS = 60.0
 _RSA_KEY_CACHE_MAX = 64
 _jwks_lock = asyncio.Lock()
 
@@ -32,6 +34,7 @@ _TEST_JWKS_OVERRIDE: dict[str, Any] | None = None
 _channel_creation_in_progress: set[str] = set()
 _channel_creation_cooldown: dict[str, float] = {}
 _CHANNEL_CREATION_COOLDOWN_SECONDS = 3600.0
+_CHANNEL_CREATION_COOLDOWN_MAX = 2048
 _BG_TASKS: set[asyncio.Task[Any]] = set()
 
 
@@ -59,20 +62,31 @@ def _is_strict_email_verified(value: Any) -> bool:
     return type(value) is bool and value is True
 
 
-async def _fetch_jwks_url(cache_key: str, url: str) -> dict[str, Any]:
+async def _fetch_jwks_url(cache_key: str, url: str, *, force_refresh: bool = False) -> dict[str, Any]:
     if _TEST_JWKS_OVERRIDE is not None:
         return _TEST_JWKS_OVERRIDE
 
     now = time.monotonic()
     cached = _JWKS_CACHE.get(cache_key)
-    if cached and (now - cached[1] < _JWKS_TTL_SECONDS):
+    can_force = force_refresh and (
+        now - _JWKS_LAST_FORCE_REFRESH.get(cache_key, -_JWKS_FORCE_REFRESH_COOLDOWN_SECONDS)
+        >= _JWKS_FORCE_REFRESH_COOLDOWN_SECONDS
+    )
+    if cached and (now - cached[1] < _JWKS_TTL_SECONDS) and not can_force:
         return cached[0]
 
     async with _jwks_lock:
         # Double-check inside lock
+        now = time.monotonic()
         cached = _JWKS_CACHE.get(cache_key)
-        if cached and (now - cached[1] < _JWKS_TTL_SECONDS):
+        can_force = force_refresh and (
+            now - _JWKS_LAST_FORCE_REFRESH.get(cache_key, -_JWKS_FORCE_REFRESH_COOLDOWN_SECONDS)
+            >= _JWKS_FORCE_REFRESH_COOLDOWN_SECONDS
+        )
+        if cached and (now - cached[1] < _JWKS_TTL_SECONDS) and not can_force:
             return cached[0]
+        if can_force:
+            _JWKS_LAST_FORCE_REFRESH[cache_key] = now
 
         last_exc: Exception | None = None
         async with httpx.AsyncClient(timeout=10.0) as client:
@@ -98,11 +112,15 @@ async def _fetch_jwks_url(cache_key: str, url: str) -> dict[str, Any]:
         raise HTTPException(status_code=503, detail="Unable to verify token (OIDC JWKS unavailable)")
 
 
-async def _fetch_jwks(domain: str) -> dict[str, Any]:
+async def _fetch_jwks(domain: str, *, force_refresh: bool = False) -> dict[str, Any]:
     if _TEST_JWKS_OVERRIDE is not None:
         return _TEST_JWKS_OVERRIDE
     safe_domain = _validate_auth0_domain(domain)
-    return await _fetch_jwks_url(safe_domain, f"https://{safe_domain}/.well-known/jwks.json")
+    return await _fetch_jwks_url(
+        safe_domain,
+        f"https://{safe_domain}/.well-known/jwks.json",
+        force_refresh=force_refresh,
+    )
 
 
 def _get_rsa_public_key(cache_key: str, kid: str, jwk: dict[str, Any], error_prefix: str) -> Any:
@@ -114,7 +132,8 @@ def _get_rsa_public_key(cache_key: str, kid: str, jwk: dict[str, Any], error_pre
     try:
         public_key = jwt.algorithms.RSAAlgorithm.from_jwk(jwk)
     except Exception as exc:
-        raise HTTPException(status_code=401, detail=f"{error_prefix}: {exc}")
+        log.warning("oidc.invalid_public_key", cache_key=cache_key, kid=kid, error=str(exc))
+        raise HTTPException(status_code=401, detail=error_prefix)
     if _TEST_JWKS_OVERRIDE is None:
         if len(_RSA_KEY_CACHE) >= _RSA_KEY_CACHE_MAX:
             _RSA_KEY_CACHE.clear()
@@ -144,7 +163,8 @@ async def verify_google_id_token(token: str) -> dict[str, Any]:
     try:
         unverified_header = jwt.get_unverified_header(token)
     except jwt.PyJWTError as exc:
-        raise HTTPException(status_code=401, detail=f"Invalid token header: {exc}")
+        log.debug("google_oidc.invalid_token_header", error=str(exc))
+        raise HTTPException(status_code=401, detail="Invalid token header")
 
     kid = unverified_header.get("kid")
     if not kid:
@@ -152,6 +172,9 @@ async def verify_google_id_token(token: str) -> dict[str, Any]:
 
     jwks = await _fetch_jwks_url("google_oidc", GOOGLE_JWKS_URL)
     matching_key = next((k for k in jwks.get("keys", []) if k.get("kid") == kid), None)
+    if not matching_key and _TEST_JWKS_OVERRIDE is None:
+        jwks = await _fetch_jwks_url("google_oidc", GOOGLE_JWKS_URL, force_refresh=True)
+        matching_key = next((k for k in jwks.get("keys", []) if k.get("kid") == kid), None)
     if not matching_key:
         raise HTTPException(status_code=401, detail="Token signature key not found in Google JWKS")
 
@@ -179,7 +202,8 @@ async def verify_google_id_token(token: str) -> dict[str, Any]:
     except jwt.InvalidIssuerError:
         raise HTTPException(status_code=401, detail="Invalid Google token issuer")
     except jwt.PyJWTError as exc:
-        raise HTTPException(status_code=401, detail=f"Google token verification failed: {exc}")
+        log.debug("google_oidc.verification_failed", error=str(exc))
+        raise HTTPException(status_code=401, detail="Google token verification failed")
 
     raw_sub = str(payload.get("sub") or "").strip()
     if not raw_sub:
@@ -207,7 +231,8 @@ async def _decode_and_verify_rs256(
     try:
         unverified_header = jwt.get_unverified_header(token)
     except jwt.PyJWTError as exc:
-        raise HTTPException(status_code=401, detail=f"Invalid token header: {exc}")
+        log.debug("auth0.invalid_token_header", error=str(exc))
+        raise HTTPException(status_code=401, detail="Invalid token header")
 
     kid = unverified_header.get("kid")
     if not kid:
@@ -216,6 +241,10 @@ async def _decode_and_verify_rs256(
     jwks = await _fetch_jwks(domain)
     keys = jwks.get("keys", [])
     matching_key = next((k for k in keys if k.get("kid") == kid), None)
+    if not matching_key and _TEST_JWKS_OVERRIDE is None:
+        jwks = await _fetch_jwks(domain, force_refresh=True)
+        keys = jwks.get("keys", [])
+        matching_key = next((k for k in keys if k.get("kid") == kid), None)
     if not matching_key:
         raise HTTPException(status_code=401, detail="Token signature key not found in JWKS")
 
@@ -245,7 +274,8 @@ async def _decode_and_verify_rs256(
     except jwt.InvalidIssuerError:
         raise HTTPException(status_code=401, detail="Invalid token issuer")
     except jwt.PyJWTError as exc:
-        raise HTTPException(status_code=401, detail=f"Token verification failed: {exc}")
+        log.debug("auth0.verification_failed", error=str(exc))
+        raise HTTPException(status_code=401, detail="Token verification failed")
 
 
 async def verify_auth0_jwt(token: str) -> dict[str, Any]:
@@ -516,6 +546,15 @@ async def get_or_sync_auth0_user(
         and user_key not in _channel_creation_in_progress
         and (now_mono - last_attempt >= _CHANNEL_CREATION_COOLDOWN_SECONDS)
     ):
+        if len(_channel_creation_cooldown) >= _CHANNEL_CREATION_COOLDOWN_MAX:
+            expired = [
+                k for k, ts in _channel_creation_cooldown.items()
+                if now_mono - ts >= _CHANNEL_CREATION_COOLDOWN_SECONDS
+            ]
+            for k in expired:
+                _channel_creation_cooldown.pop(k, None)
+            while len(_channel_creation_cooldown) >= _CHANNEL_CREATION_COOLDOWN_MAX:
+                _channel_creation_cooldown.pop(next(iter(_channel_creation_cooldown)), None)
         _channel_creation_cooldown[user_key] = now_mono
         _channel_creation_in_progress.add(user_key)
         target_uid = user.id

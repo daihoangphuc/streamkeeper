@@ -49,7 +49,7 @@ from packages.db.models import (
     TelegramObject,
     UserRecording,
 )
-from packages.db.session import session_scope
+from packages.db.session import session_scope, storage_key_prefix_filter
 from packages.storage import get_storage
 from packages.storage.r2_offload import mirror_thumbnail_to_r2
 from packages.storage.telegram_client import TelegramFloodWaitError
@@ -135,8 +135,8 @@ async def uploaded_objects(base: str) -> dict[str, tuple[int, str]]:
                     TelegramObject.state,
                 ).where(
                     or_(
-                        TelegramObject.storage_key.like(f"{base}/seg_%"),
-                        TelegramObject.storage_key.like(f"{sid}/seg_%"),
+                        storage_key_prefix_filter(TelegramObject.storage_key, f"{base}/seg_"),
+                        storage_key_prefix_filter(TelegramObject.storage_key, f"{sid}/seg_"),
                     )
                 )
             )
@@ -974,8 +974,8 @@ async def storage_upload_complete(storage: object, base: str) -> bool:
         # "<sid>/%" của edge worker (xem uploaded_objects).
         sid = base.rsplit("/", 1)[-1]
         cond = or_(
-            TelegramObject.storage_key.like(f"{base}/%"),
-            TelegramObject.storage_key.like(f"{sid}/%"),
+            storage_key_prefix_filter(TelegramObject.storage_key, f"{base}/"),
+            storage_key_prefix_filter(TelegramObject.storage_key, f"{sid}/"),
         )
         async with session_scope() as session:
             stmt_total = select(func.count(TelegramObject.id)).where(cond)

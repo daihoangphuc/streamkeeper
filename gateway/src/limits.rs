@@ -79,7 +79,27 @@ impl EdgeLimiter {
         node_auth_header: Option<&str>,
         client_ip: &str,
     ) -> Result<(), isize> {
-        if self.rate_limit_per_min <= 0 || !Self::should_rate_limit(path) {
+        if self.rate_limit_per_min <= 0 {
+            return Ok(());
+        }
+
+        let norm = normalize_collapsed_path(path);
+        // Protect unauthenticated /api/v1/nodes/* requests (e.g. /register or brute-force
+        // missing x-node-auth) with IP rate limiting, while keeping authenticated edge node
+        // segment uploads unthrottled.
+        if norm.starts_with("/api/v1/nodes") {
+            let has_node_token = node_auth_header.map(str::trim).is_some_and(|s| s.len() >= 16);
+            if has_node_token {
+                return Ok(());
+            }
+            let ip_count = self.api_rate.observe(&("nodes_ip", client_ip), 1);
+            if ip_count > self.rate_limit_per_min {
+                return Err(self.rate_limit_per_min);
+            }
+            return Ok(());
+        }
+
+        if !Self::should_rate_limit(&norm) {
             return Ok(());
         }
 
@@ -141,23 +161,39 @@ pub fn check_node_upload_limit(path: &str, content_length: Option<&str>) -> bool
     }
 }
 
+fn is_base64url_segment(seg: &str) -> bool {
+    !seg.is_empty()
+        && seg
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'=')
+}
+
 fn is_plausible_bearer_token(token: &str) -> bool {
-    if token.starts_with("sk_") && token.len() >= 10 {
+    // StreamKeeper API key format (`sk_...`)
+    if token.starts_with("sk_") && token.len() >= 10 && is_base64url_segment(token) {
         return true;
     }
-    if token.len() >= 20 {
-        return true;
+    // Compact JWS/JWT format (`header.payload.signature`, e.g. Auth0 / Google OIDC)
+    if token.len() >= 40 {
+        let mut parts = token.split('.');
+        if let (Some(a), Some(b), Some(c), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        {
+            return a.len() >= 8
+                && b.len() >= 8
+                && c.len() >= 16
+                && is_base64url_segment(a)
+                && is_base64url_segment(b)
+                && is_base64url_segment(c);
+        }
     }
-    let mut parts = token.split('.');
-    matches!(
-        (parts.next(), parts.next(), parts.next(), parts.next()),
-        (Some(a), Some(b), Some(c), None) if !a.is_empty() && !b.is_empty() && !c.is_empty()
-    )
+    false
 }
 
 fn client_token_key(auth_header: Option<&str>, node_auth_header: Option<&str>) -> Option<[u8; 33]> {
     if let Some(auth) = auth_header {
-        if auth.len() >= 7 && auth[..7].eq_ignore_ascii_case("bearer ") {
+        let bytes = auth.as_bytes();
+        if bytes.len() >= 7 && bytes[..7].eq_ignore_ascii_case(b"bearer ") {
             let token = auth[7..].trim();
             if !token.is_empty() && is_plausible_bearer_token(token) {
                 return Some(tagged_sha256(b't', token));
@@ -201,5 +237,54 @@ mod tests {
             Some("10485760")
         ));
         assert!(EdgeLimiter::should_rate_limit("/api//v1/targets"));
+    }
+
+    #[test]
+    fn test_fake_bearer_cannot_amplify_ip_limit_and_unauthed_nodes_throttled() {
+        let limiter = EdgeLimiter::new(2, 4);
+        // Arbitrary random 20+ char Bearer strings must not be treated as valid tokens
+        // (prevents 5x per-IP rate-limit amplification on public endpoints).
+        assert!(!is_plausible_bearer_token("random_junk_string_over_20_chars"));
+        assert!(is_plausible_bearer_token("sk_test_token_123"));
+        assert!(is_plausible_bearer_token(
+            "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature_segment_abcdef"
+        ));
+
+        for _ in 0..2 {
+            assert!(limiter
+                .check_api_rate(
+                    "/api/v1/billing/plans",
+                    Some("Bearer random_junk_string_over_20_chars"),
+                    None,
+                    "198.51.100.10"
+                )
+                .is_ok());
+        }
+        assert!(limiter
+            .check_api_rate(
+                "/api/v1/billing/plans",
+                Some("Bearer different_random_junk_over_20_chars"),
+                None,
+                "198.51.100.10"
+            )
+            .is_err());
+
+        // Unauthenticated /api/v1/nodes/* is rate-limited; authenticated x-node-auth is exempt.
+        for _ in 0..2 {
+            assert!(limiter
+                .check_api_rate("/api/v1/nodes/register", None, None, "198.51.100.20")
+                .is_ok());
+        }
+        assert!(limiter
+            .check_api_rate("/api/v1/nodes/register", None, None, "198.51.100.20")
+            .is_err());
+        assert!(limiter
+            .check_api_rate(
+                "/api/v1/nodes/upload-segment",
+                None,
+                Some("valid-edge-node-token-123456"),
+                "198.51.100.20"
+            )
+            .is_ok());
     }
 }

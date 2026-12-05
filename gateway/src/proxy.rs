@@ -39,6 +39,8 @@ pub struct StreamKeeperGateway {
     config: Arc<GatewayConfig>,
     limiter: Arc<EdgeLimiter>,
     index_path: PathBuf,
+    canonical_static_root: Option<PathBuf>,
+    canonical_media_root: Option<PathBuf>,
     has_static_frontend: bool,
     static_upstream_addr: Option<SocketAddr>,
     upstream_cache: RwLock<Option<(SocketAddr, Instant)>>,
@@ -51,12 +53,16 @@ impl StreamKeeperGateway {
             config.sse_max_inflight_per_ip,
         ));
         let index_path = config.static_root.join("index.html");
+        let canonical_static_root = std::fs::canonicalize(&config.static_root).ok();
+        let canonical_media_root = std::fs::canonicalize(&config.media_cache_root).ok();
         let has_static_frontend = index_path.is_file();
         let static_upstream_addr = config.api_upstream.parse::<SocketAddr>().ok();
         Self {
             config: Arc::new(config),
             limiter,
             index_path,
+            canonical_static_root,
+            canonical_media_root,
             has_static_frontend,
             static_upstream_addr,
             upstream_cache: RwLock::new(None),
@@ -338,8 +344,9 @@ impl ProxyHttp for StreamKeeperGateway {
                         ) {
                             MediaAction::Deny
                         } else {
-                            let is_manifest = clean_key.len() >= 5
-                                && clean_key[clean_key.len() - 5..].eq_ignore_ascii_case(".m3u8");
+                            let key_bytes = clean_key.as_bytes();
+                            let is_manifest = key_bytes.len() >= 5
+                                && key_bytes[key_bytes.len() - 5..].eq_ignore_ascii_case(b".m3u8");
                             let is_download = matches!(params.dl.as_deref(), Some("1" | "true"));
                             if is_get_or_head && !is_manifest && !is_download {
                                 if let Some(cache_path) =
@@ -377,6 +384,7 @@ impl ProxyHttp for StreamKeeperGateway {
                             cache_control: cc,
                             allow_precompressed: false,
                             media_source_header: Some("local-cache"),
+                            allowed_root: self.canonical_media_root.as_deref(),
                         },
                     )
                     .await?;
@@ -425,6 +433,7 @@ impl ProxyHttp for StreamKeeperGateway {
                             cache_control: "public, max-age=31536000, immutable",
                             allow_precompressed: true,
                             media_source_header: None,
+                            allowed_root: self.canonical_static_root.as_deref(),
                         },
                     )
                     .await?
@@ -447,6 +456,7 @@ impl ProxyHttp for StreamKeeperGateway {
                             cache_control: "public, max-age=604800",
                             allow_precompressed: false,
                             media_source_header: None,
+                            allowed_root: self.canonical_static_root.as_deref(),
                         },
                     )
                     .await?
@@ -468,6 +478,7 @@ impl ProxyHttp for StreamKeeperGateway {
                         cache_control: "public, max-age=604800",
                         allow_precompressed: false,
                         media_source_header: None,
+                        allowed_root: self.canonical_static_root.as_deref(),
                     },
                 )
                 .await?
@@ -486,6 +497,7 @@ impl ProxyHttp for StreamKeeperGateway {
                         cache_control: "no-cache",
                         allow_precompressed: true,
                         media_source_header: None,
+                        allowed_root: self.canonical_static_root.as_deref(),
                     },
                 )
                 .await?
@@ -502,6 +514,7 @@ impl ProxyHttp for StreamKeeperGateway {
                 cache_control: "no-cache",
                 allow_precompressed: true,
                 media_source_header: None,
+                allowed_root: self.canonical_static_root.as_deref(),
             },
         )
         .await?
@@ -556,10 +569,12 @@ impl ProxyHttp for StreamKeeperGateway {
             Some(ip) => (ip, ctx.trust_forwarded),
             None => self.resolve_client_ip(session),
         };
+        // Always strip client forwarding headers that could diverge from Pingora's
+        // authoritative `client_ip` resolution, and only keep host/proto forwarding
+        // headers when the peer is trusted.
+        upstream_request.remove_header("cf-connecting-ip");
+        upstream_request.remove_header("x-real-ip");
         if !trust_forwarded {
-            // Strip spoofed client forwarding headers so FastAPI sees the real peer IP.
-            upstream_request.remove_header("cf-connecting-ip");
-            upstream_request.remove_header("x-real-ip");
             upstream_request.remove_header("x-forwarded-host");
             upstream_request.remove_header("x-forwarded-proto");
         }

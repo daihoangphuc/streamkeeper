@@ -19,9 +19,12 @@ from apps.api.auth0 import (
     verify_google_id_token,
 )
 from packages.core.i18n import t
+from packages.core.logging import get_logger
 from packages.core.settings import get_settings
 from packages.db.models import User
 from packages.db.session import get_session
+
+log = get_logger("api.auth")
 
 
 def hash_api_key(raw: str) -> str:
@@ -170,7 +173,8 @@ async def authenticate_credential(
             except HTTPException:
                 raise
             except Exception as exc:
-                raise HTTPException(status_code=401, detail=f"Google token verification failed: {exc}")
+                log.warning("auth.google_token_error", error=str(exc))
+                raise HTTPException(status_code=401, detail="Google token verification failed")
 
         if settings.auth0_domain.strip() or _TEST_JWKS_OVERRIDE is not None:
             try:
@@ -188,7 +192,8 @@ async def authenticate_credential(
             except HTTPException:
                 raise
             except Exception as exc:
-                raise HTTPException(status_code=401, detail=f"Token verification failed: {exc}")
+                log.warning("auth.oidc_token_error", error=str(exc))
+                raise HTTPException(status_code=401, detail="Token verification failed")
 
     # 2. Dual-Auth: Fallback về API-Key Authentication
     key_hash = hash_api_key(raw)

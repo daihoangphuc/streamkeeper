@@ -116,9 +116,11 @@ impl GatewayConfig {
             }
             if let Some(suffix) = allowed.strip_prefix('*') {
                 // Wildcard `*.example.com` matches subdomains `sub.example.com`, not bare `example.com`.
+                let host_b = host.as_bytes();
+                let suffix_b = suffix.as_bytes();
                 return suffix.starts_with('.')
-                    && host.len() > suffix.len()
-                    && host[host.len() - suffix.len()..].eq_ignore_ascii_case(suffix);
+                    && host_b.len() > suffix_b.len()
+                    && host_b[host_b.len() - suffix_b.len()..].eq_ignore_ascii_case(suffix_b);
             }
             allowed.eq_ignore_ascii_case(host)
         })
@@ -188,5 +190,7 @@ mod tests {
         assert!(cfg.is_host_allowed(Some("app.StreamKeeper.Example:443")));
         assert!(!cfg.is_host_allowed(Some("streamkeeper.example")));
         assert!(cfg.is_host_allowed(Some("[::1]:8080")));
+        // Non-ASCII Host header must reject safely without UTF-8 slicing panic
+        assert!(!cfg.is_host_allowed(Some("ééééééééééééééééééééé")));
     }
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 
 import type { PlaybackSource, RecordingPlayerProps } from "@/components/player/player-types";
 import {
@@ -66,6 +66,7 @@ export function useHlsPlayer({
   replayLabel,
   pauseLabel,
   controlsShown = true,
+  controlsShownRef: externalControlsShownRef,
 }: Pick<
   RecordingPlayerProps,
   | "recordingId"
@@ -83,10 +84,15 @@ export function useHlsPlayer({
   replayLabel: string;
   pauseLabel: string;
   controlsShown?: boolean;
+  controlsShownRef?: RefObject<boolean>;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const controlsShownRef = useRef(controlsShown);
-  controlsShownRef.current = controlsShown;
+  const externalControlsShownRefHolder = useRef(externalControlsShownRef);
+  useEffect(() => {
+    controlsShownRef.current = controlsShown;
+    externalControlsShownRefHolder.current = externalControlsShownRef;
+  }, [controlsShown, externalControlsShownRef]);
   const timeDisplayRef = useRef<HTMLSpanElement | null>(null);
   const currentTimeRef = useRef(0);
   const loadStartRef = useRef<number>(0);
@@ -606,7 +612,9 @@ export function useHlsPlayer({
     };
     const updateBufferBar = (force = false) => {
       try {
-        if (!force && !controlsShownRef.current && !isScrubbingRef.current) return;
+        const isControlsShown =
+          externalControlsShownRefHolder.current?.current ?? controlsShownRef.current;
+        if (!force && !isControlsShown && !isScrubbingRef.current) return;
         const dur = video.duration;
         if (!dur || !Number.isFinite(dur) || dur <= 0) return;
         const played = Math.min(100, (video.currentTime / dur) * 100);

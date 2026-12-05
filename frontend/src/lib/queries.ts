@@ -12,6 +12,7 @@
  * API tra ve giu DUNG shape cua useAsyncData (data/error/loading/initialLoading/
  * refetch) de route chi doi dong import, khong phai doi toan bo JSX.
  */
+import { useCallback, useMemo } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { ApiError } from "@/lib/api-error";
 import type { PlatformOut, TargetOut, WebhookOut } from "@/lib/api-types";
@@ -82,18 +83,8 @@ export type AsyncState<T> = {
   refetch: () => void;
 };
 
-function mapQuery<T>(result: UseQueryResult<T, Error>): AsyncState<T> {
-  return {
-    data: (result.data as T | undefined) ?? null,
-    error: result.error ?? null,
-    loading: result.isFetching,
-    initialLoading: result.isPending && result.data === undefined,
-    refetch: () => void result.refetch(),
-  };
-}
-
 export function useRepoQuery<T>(key: readonly unknown[], loader: () => Promise<T>): AsyncState<T> {
-  const result = useQuery<T, Error>({
+  const result: UseQueryResult<T, Error> = useQuery<T, Error>({
     queryKey: key,
     queryFn: loader,
     // Realtime invalidation duoc dieu phoi boi SSE stream qua invalidateLiveQueries
@@ -110,7 +101,20 @@ export function useRepoQuery<T>(key: readonly unknown[], loader: () => Promise<T
     },
     refetchOnWindowFocus: false,
   });
-  return mapQuery(result);
+  const rawRefetch = result.refetch;
+  const refetch = useCallback(() => {
+    void rawRefetch();
+  }, [rawRefetch]);
+  return useMemo(
+    () => ({
+      data: (result.data as T | undefined) ?? null,
+      error: result.error ?? null,
+      loading: result.isFetching,
+      initialLoading: result.isPending && result.data === undefined,
+      refetch,
+    }),
+    [result.data, result.error, result.isFetching, result.isPending, refetch],
+  );
 }
 
 /* --------------------------- domain hooks -------------------------------- */

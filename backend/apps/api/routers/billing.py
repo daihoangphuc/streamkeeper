@@ -12,12 +12,13 @@ import secrets
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import desc, func, select, update
+from sqlalchemy import desc, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,6 +30,7 @@ from apps.api.auth import (
     is_configured_super_admin,
     require_role,
 )
+from apps.api.middleware import extract_client_ip
 from apps.api.schemas import UtcDatetime
 from apps.api.target_service import enforce_user_target_cap
 from packages.billing import (
@@ -938,16 +940,36 @@ async def list_my_billing_orders(
 ) -> list[PaymentOrderOut]:
     """Return the authenticated user's 20 most recent billing orders."""
     settings = get_settings()
-    rows = (
-        await db.execute(
-            select(PaymentOrder)
-            .where(PaymentOrder.user_id == user.id)
-            .order_by(desc(PaymentOrder.created_at))
-            .limit(20)
+    rows = list(
+        (
+            await db.execute(
+                select(PaymentOrder)
+                .where(PaymentOrder.user_id == user.id)
+                .order_by(desc(PaymentOrder.created_at))
+                .limit(20)
+            )
+        ).scalars().all()
+    )
+    now = utc_now()
+    overdue_ids = [
+        row.id
+        for row in rows
+        if row.status == "pending"
+        and (exp := as_utc(row.expires_at)) is not None
+        and exp <= now
+    ]
+    if overdue_ids:
+        res = await db.execute(
+            update(PaymentOrder)
+            .where(PaymentOrder.id.in_(overdue_ids), PaymentOrder.status == "pending")
+            .values(status="expired")
         )
-    ).scalars().all()
-    for row in rows:
-        await _expire_if_overdue(db, row)
+        if res.rowcount:
+            await db.commit()
+            overdue_set = set(overdue_ids)
+            for row in rows:
+                if row.id in overdue_set:
+                    row.status = "expired"
     return [_serialize_order(row, settings) for row in rows]
 
 
@@ -1129,13 +1151,23 @@ async def get_admin_billing_summary(
     """Admin-only revenue, MRR, user-tier distribution, risk signals, and recent orders."""
     now = utc_now()
     cutoff_30d = now - timedelta(days=30)
+    cutoff_31d = cutoff_30d - timedelta(days=1)
     cutoff_24h = now - timedelta(hours=24)
+    cutoff_25h = cutoff_24h - timedelta(hours=1)
 
-    all_orders = (
-        await db.execute(select(PaymentOrder).order_by(desc(PaymentOrder.created_at)))
-    ).scalars().all()
-    all_users = (await db.execute(select(User))).scalars().all()
-    users_by_id = {u.id: u for u in all_users}
+    # 1. SQL aggregates for settled order counts & gross/net/refunded USD revenue (O(1) rows).
+    agg_rows = (
+        await db.execute(
+            select(
+                PaymentOrder.status,
+                func.upper(func.coalesce(PaymentOrder.currency, "")),
+                func.count(PaymentOrder.id),
+                func.coalesce(func.sum(PaymentOrder.amount_vnd), 0),
+            )
+            .where(PaymentOrder.status.in_(("paid", "refunded", "cancelled")))
+            .group_by(PaymentOrder.status, func.upper(func.coalesce(PaymentOrder.currency, "")))
+        )
+    ).all()
 
     net_revenue_usd_cents = 0
     refunded_usd_cents = 0
@@ -1145,43 +1177,100 @@ async def get_admin_billing_summary(
     refunded_orders_count = 0
     cancelled_orders_count = 0
 
-    latest_paid_cycle_by_user: dict[uuid.UUID, str] = {}
-    refunded_count_by_user: dict[uuid.UUID, int] = {}
-    abandoned_24h_by_user: dict[uuid.UUID, int] = {}
+    for st, cur, cnt, total_amt in agg_rows:
+        cnt_i = int(cnt or 0)
+        amt_i = int(total_amt or 0)
+        is_usd = (cur or "").upper() == "USD"
+        if st == "paid":
+            paid_orders_count += cnt_i
+            if is_usd:
+                net_revenue_usd_cents += amt_i
+        elif st == "refunded":
+            refunded_orders_count += cnt_i
+            if is_usd:
+                refunded_usd_cents += amt_i
+        elif st == "cancelled":
+            cancelled_orders_count += cnt_i
 
-    for o in all_orders:
-        is_usd = (o.currency or "").upper() == "USD"
-        amt = int(o.amount_vnd or 0)
-        eff_status = o.status
+    # 2. Trailing 30-day USD revenue (bounded window + exact UTC check).
+    paid_30d_rows = (
+        await db.execute(
+            select(PaymentOrder.amount_vnd, PaymentOrder.paid_at, PaymentOrder.created_at).where(
+                PaymentOrder.status == "paid",
+                func.upper(func.coalesce(PaymentOrder.currency, "")) == "USD",
+                or_(
+                    PaymentOrder.paid_at >= cutoff_31d,
+                    PaymentOrder.created_at >= cutoff_31d,
+                ),
+            )
+        )
+    ).all()
+    for amt, paid_at, created_at in paid_30d_rows:
+        paid_ts = as_utc(paid_at) or as_utc(created_at)
+        if paid_ts is not None and paid_ts >= cutoff_30d:
+            revenue_30d_usd_cents += int(amt or 0)
+
+    # 3. Refunded order counts per user (SQL GROUP BY).
+    refund_rows = (
+        await db.execute(
+            select(PaymentOrder.user_id, func.count(PaymentOrder.id))
+            .where(PaymentOrder.status == "refunded")
+            .group_by(PaymentOrder.user_id)
+        )
+    ).all()
+    refunded_count_by_user: dict[uuid.UUID, int] = {
+        uid: int(cnt or 0) for uid, cnt in refund_rows
+    }
+
+    # 4. Pending orders & recent 24h abandoned orders (bounded slice).
+    pending_or_abandoned_rows = (
+        await db.execute(
+            select(
+                PaymentOrder.user_id,
+                PaymentOrder.status,
+                PaymentOrder.expires_at,
+                PaymentOrder.created_at,
+            ).where(
+                or_(
+                    PaymentOrder.status == "pending",
+                    (
+                        PaymentOrder.status.in_(("cancelled", "expired"))
+                        & (PaymentOrder.created_at >= cutoff_25h)
+                    ),
+                )
+            )
+        )
+    ).all()
+    abandoned_24h_by_user: dict[uuid.UUID, int] = {}
+    for uid, st, exp_at, created_at in pending_or_abandoned_rows:
+        eff_status = st
         if eff_status == "pending":
-            exp = as_utc(o.expires_at)
+            exp = as_utc(exp_at)
             if exp is not None and exp <= now:
                 eff_status = "expired"
-
-        if eff_status == "paid":
-            paid_orders_count += 1
-            if o.user_id not in latest_paid_cycle_by_user:
-                latest_paid_cycle_by_user[o.user_id] = o.billing_cycle or "monthly"
-            if is_usd:
-                net_revenue_usd_cents += amt
-                paid_ts = as_utc(o.paid_at) or as_utc(o.created_at)
-                if paid_ts is not None and paid_ts >= cutoff_30d:
-                    revenue_30d_usd_cents += amt
-        elif eff_status == "pending":
+        if eff_status == "pending":
             pending_orders_count += 1
-        elif eff_status == "refunded":
-            refunded_orders_count += 1
-            refunded_count_by_user[o.user_id] = refunded_count_by_user.get(o.user_id, 0) + 1
-            if is_usd:
-                refunded_usd_cents += amt
         elif eff_status in ("cancelled", "expired"):
-            if eff_status == "cancelled":
-                cancelled_orders_count += 1
-            created_ts = as_utc(o.created_at)
+            created_ts = as_utc(created_at)
             if created_ts is not None and created_ts >= cutoff_24h:
-                abandoned_24h_by_user[o.user_id] = abandoned_24h_by_user.get(o.user_id, 0) + 1
+                abandoned_24h_by_user[uid] = abandoned_24h_by_user.get(uid, 0) + 1
 
     gross_revenue_usd_cents = net_revenue_usd_cents + refunded_usd_cents
+
+    # 5. Lightweight scalar projection on Users (avoids hydrating full User ORM rows).
+    user_rows = (
+        await db.execute(
+            select(
+                User.id,
+                User.email,
+                User.role,
+                User.plan_tier,
+                User.max_targets_override,
+                User.plan_expires_at,
+                User.is_suspended,
+            )
+        )
+    ).all()
 
     settings = get_settings()
     admin_users = 0
@@ -1192,40 +1281,78 @@ async def get_admin_billing_summary(
     suspended_users = 0
     flagged_users = 0
     mrr_estimate_usd_cents = 0
+    active_paid_tiers: list[tuple[uuid.UUID, str]] = []
 
-    for u in all_users:
-        ent = resolve_user_entitlements(u, settings)
-        is_susp = bool(getattr(u, "is_suspended", False)) and not is_configured_super_admin(u)
+    for u_id, u_email, u_role, u_plan, u_override, u_exp, u_susp in user_rows:
+        u_stub = SimpleNamespace(
+            id=u_id,
+            email=u_email,
+            role=u_role,
+            plan_tier=u_plan,
+            max_targets_override=u_override,
+            plan_expires_at=u_exp,
+            is_suspended=u_susp,
+        )
+        ent = resolve_user_entitlements(u_stub, settings)
+        is_susp = bool(u_susp) and not is_configured_super_admin(u_stub)
         if is_susp:
             suspended_users += 1
         flags = _compute_risk_flags(
             is_suspended=is_susp,
-            refunded_count=refunded_count_by_user.get(u.id, 0),
-            abandoned_24h_count=abandoned_24h_by_user.get(u.id, 0),
+            refunded_count=refunded_count_by_user.get(u_id, 0),
+            abandoned_24h_count=abandoned_24h_by_user.get(u_id, 0),
         )
         if flags:
             flagged_users += 1
 
-        if is_admin_user(u):
+        if is_admin_user(u_stub):
             admin_users += 1
         elif ent.plan_tier == PLAN_PRO:
             pro_users += 1
             if not is_susp:
-                cycle = latest_paid_cycle_by_user.get(u.id, "monthly")
-                mrr_estimate_usd_cents += _monthly_equivalent_cents(PLAN_PRO, cycle)
+                active_paid_tiers.append((u_id, PLAN_PRO))
         elif ent.plan_tier == PLAN_STUDIO:
             studio_users += 1
             if not is_susp:
-                cycle = latest_paid_cycle_by_user.get(u.id, "monthly")
-                mrr_estimate_usd_cents += _monthly_equivalent_cents(PLAN_STUDIO, cycle)
+                active_paid_tiers.append((u_id, PLAN_STUDIO))
         elif ent.plan_tier == PLAN_EXPIRED:
             expired_users += 1
         else:
             free_users += 1
 
+    # 6. Resolve latest paid billing cycle ONLY for active non-suspended paid subscribers.
+    latest_paid_cycle_by_user: dict[uuid.UUID, str] = {}
+    if active_paid_tiers:
+        paid_user_ids = [uid for uid, _ in active_paid_tiers]
+        cycle_rows = (
+            await db.execute(
+                select(PaymentOrder.user_id, PaymentOrder.billing_cycle)
+                .where(
+                    PaymentOrder.user_id.in_(paid_user_ids),
+                    PaymentOrder.status == "paid",
+                )
+                .order_by(desc(PaymentOrder.created_at))
+            )
+        ).all()
+        for uid, b_cycle in cycle_rows:
+            if uid not in latest_paid_cycle_by_user:
+                latest_paid_cycle_by_user[uid] = b_cycle or "monthly"
+        for uid, tier in active_paid_tiers:
+            cycle = latest_paid_cycle_by_user.get(uid, "monthly")
+            mrr_estimate_usd_cents += _monthly_equivalent_cents(tier, cycle)
+
+    # 7. Fetch ONLY the 20 most recent orders joined with their owners.
+    recent_rows = (
+        await db.execute(
+            select(PaymentOrder, User)
+            .outerjoin(User, User.id == PaymentOrder.user_id)
+            .order_by(desc(PaymentOrder.created_at))
+            .limit(20)
+        )
+    ).all()
+
     recent_out: list[AdminBillingOrderOut] = []
-    for o in all_orders[:20]:
-        owner = users_by_id.get(o.user_id)
+    for o, owner in recent_rows:
         is_usd = (o.currency or "").upper() == "USD"
         owner_susp = bool(getattr(owner, "is_suspended", False)) if owner else False
         eff_status = o.status
@@ -1279,7 +1406,7 @@ async def get_admin_billing_summary(
         refunded_orders_count=refunded_orders_count,
         cancelled_orders_count=cancelled_orders_count,
         users=AdminBillingUsersSummaryOut(
-            total_users=len(all_users),
+            total_users=len(user_rows),
             admin_users=admin_users,
             free_users=free_users,
             expired_users=expired_users,
@@ -1511,7 +1638,7 @@ async def refund_billing_order(
     target_user = await db.get(User, order.user_id)
     if target_user is None:
         raise HTTPException(status_code=404, detail="Order owner not found")
-    client_ip = request.client.host if request is not None and request.client else None
+    client_ip = extract_client_ip(request) if request is not None else None
     return await _execute_admin_revoke_and_refund(
         db,
         admin=admin,
@@ -1548,7 +1675,7 @@ async def revoke_user_subscription(
         )
     ).scalar_one_or_none()
 
-    client_ip = request.client.host if request is not None and request.client else None
+    client_ip = extract_client_ip(request) if request is not None else None
     return await _execute_admin_revoke_and_refund(
         db,
         admin=admin,

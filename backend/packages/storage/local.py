@@ -31,13 +31,16 @@ class LocalStorage(SignedUrlMixin):
 
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or get_settings()
-        self.root = os.path.abspath(self.settings.local_media_root)
+        self.root = os.path.realpath(self.settings.local_media_root)
         self._secret = (self.settings.secret_key or "change-me").encode("utf-8")
         self._expiry = self.settings.s3_presign_expiry_seconds
 
     def _abs(self, key: str) -> str:
-        """Resolve a storage key to an absolute path, refusing path traversal."""
-        path = os.path.abspath(os.path.join(self.root, key))
+        """Resolve a storage key to a canonical path, refusing traversal and symlink escapes."""
+        if not key or "\x00" in key:
+            raise ValueError("invalid storage key")
+        joined = os.path.join(self.root, key)
+        path = os.path.realpath(joined)
         if path == self.root or not path.startswith(self.root + os.sep):
             raise ValueError("invalid storage key")
         return path
@@ -91,7 +94,8 @@ class LocalStorage(SignedUrlMixin):
     ) -> UploadResult:
         dest = self._abs(key)
         await asyncio.to_thread(self._copy, path, dest)
-        return UploadResult(key=key, size_bytes=os.path.getsize(dest))
+        size_bytes = await asyncio.to_thread(os.path.getsize, dest)
+        return UploadResult(key=key, size_bytes=size_bytes)
 
 
 
@@ -133,10 +137,14 @@ class LocalStorage(SignedUrlMixin):
                 # manifest would orphan every .ts segment on disk forever --
                 # retention would silently stop reclaiming space.
                 directory = os.path.dirname(path)
-                if directory and directory.startswith(self.root + os.sep) and os.path.isdir(directory):
+                if (
+                    directory
+                    and directory.startswith(self.root + os.sep)
+                    and await asyncio.to_thread(os.path.isdir, directory)
+                ):
                     await asyncio.to_thread(shutil.rmtree, directory, True)
                     continue
-            if os.path.exists(path):
+            if await asyncio.to_thread(os.path.exists, path):
                 await asyncio.to_thread(os.remove, path)
             parent = os.path.dirname(path)
             if parent and parent != self.root and parent.startswith(self.root + os.sep):
@@ -146,7 +154,7 @@ class LocalStorage(SignedUrlMixin):
         # final.mp4 + thumb.jpg for a MKV recording). os.rmdir raises OSError
         # if the directory is not empty, so we swallow that silently.
         for directory in dirs_to_prune:
-            if os.path.isdir(directory):
+            if await asyncio.to_thread(os.path.isdir, directory):
                 try:
                     await asyncio.to_thread(os.rmdir, directory)
                 except OSError:

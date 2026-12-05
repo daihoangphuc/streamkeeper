@@ -50,7 +50,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
 
       - name: Install uv
         uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
@@ -96,10 +98,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
@@ -135,7 +139,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -200,7 +206,9 @@ jobs:
             image_name: streamkeeper-caddy
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
@@ -214,11 +222,14 @@ jobs:
 
       - name: Prepare image repository name
         id: prep
+        env:
+          REPO_NAME: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
         run: |
-          REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
-          echo "image_repo=${{ env.REGISTRY }}/${REPO_LOWER}" >> "$GITHUB_OUTPUT"
-          echo "image_tag=${{ github.sha }}" >> "$GITHUB_OUTPUT"
-          echo "os_security_epoch=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+          REPO_LOWER=$(printf '%s' "$REPO_NAME" | tr '[:upper:]' '[:lower:]')
+          printf 'image_repo=%s/%s\n' "$REGISTRY" "$REPO_LOWER" >> "$GITHUB_OUTPUT"
+          printf 'image_tag=%s\n' "$COMMIT_SHA" >> "$GITHUB_OUTPUT"
+          printf 'os_security_epoch=%s\n' "$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
 
       - name: Build and push ${{ matrix.component }} image
         id: build
@@ -272,9 +283,13 @@ jobs:
 
       - name: Resolve image ref
         id: img
+        env:
+          REPO_NAME: ${{ github.repository }}
+          IMAGE_NAME: ${{ matrix.image_name }}
+          COMMIT_SHA: ${{ github.sha }}
         run: |
-          REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
-          echo "ref=${{ env.REGISTRY }}/${REPO_LOWER}/${{ matrix.image_name }}:${{ github.sha }}" >> "$GITHUB_OUTPUT"
+          REPO_LOWER=$(printf '%s' "$REPO_NAME" | tr '[:upper:]' '[:lower:]')
+          printf 'ref=%s/%s/%s:%s\n' "$REGISTRY" "$REPO_LOWER" "$IMAGE_NAME" "$COMMIT_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Trivy image scan
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -308,7 +323,9 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
 
       - name: Resolve image tag to deploy
         id: resolve

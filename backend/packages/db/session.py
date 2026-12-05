@@ -46,12 +46,29 @@ if _is_sqlite:
             "PRAGMA busy_timeout=60000",
             "PRAGMA foreign_keys=ON",
             "PRAGMA temp_store=MEMORY",
+            "PRAGMA journal_size_limit=67108864",
             f"PRAGMA cache_size=-{cache_kb}",
             f"PRAGMA mmap_size={mmap_bytes}",
         ):
             cursor.execute(pragma)
         cursor.close()
 SessionFactory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+
+
+def storage_key_prefix_filter(column, prefix: str):  # noqa: ANN001, ANN201
+    """Return an index-friendly, wildcard-safe prefix predicate for TEXT storage_key columns.
+
+    SQLite's default case-insensitive ``LIKE`` cannot use the BINARY B-tree index on
+    ``storage_key`` and treats ``_`` in usernames as a single-character wildcard.
+    A half-open range ``>= prefix`` AND ``< next_prefix`` uses the B-tree index on
+    SQLite and avoids wildcard injection.
+    """
+    if not prefix:
+        return column.is_not(None)
+    if _is_sqlite and ord(prefix[-1]) < 0x10FFFF:
+        upper = prefix[:-1] + chr(ord(prefix[-1]) + 1)
+        return (column >= prefix) & (column < upper)
+    return column.startswith(prefix, autoescape=True)
 
 
 @asynccontextmanager
@@ -340,6 +357,25 @@ async def ensure_schema_compatibility() -> None:
                     " ON payment_orders(provider_tx_id)"
                 )
             )
+            sync_conn.execute(
+                sqlalchemy.text(
+                    "CREATE INDEX IF NOT EXISTS ix_payment_orders_user_created"
+                    " ON payment_orders(user_id, created_at)"
+                )
+            )
+            sync_conn.execute(
+                sqlalchemy.text(
+                    "CREATE INDEX IF NOT EXISTS ix_payment_orders_status_expires"
+                    " ON payment_orders(status, expires_at)"
+                )
+            )
+            if "audit_logs" in tables:
+                sync_conn.execute(
+                    sqlalchemy.text(
+                        "CREATE INDEX IF NOT EXISTS ix_audit_logs_user_created"
+                        " ON audit_logs(user_id, created_at)"
+                    )
+                )
             if "targets" in tables:
                 sync_conn.execute(sqlalchemy.text("UPDATE targets SET check_interval_seconds = 60 WHERE check_interval_seconds < 60"))
                 sync_conn.execute(sqlalchemy.text("CREATE INDEX IF NOT EXISTS idx_targets_status ON targets(status)"))
@@ -359,6 +395,11 @@ async def ensure_schema_compatibility() -> None:
                 sync_conn.execute(
                     sqlalchemy.text(
                         "CREATE INDEX IF NOT EXISTS idx_recording_sessions_worker_status ON recording_sessions(worker_id, status)"
+                    )
+                )
+                sync_conn.execute(
+                    sqlalchemy.text(
+                        "CREATE INDEX IF NOT EXISTS idx_recording_sessions_target_created ON recording_sessions(target_id, created_at)"
                     )
                 )
             if "recording_files" in tables:
@@ -407,6 +448,12 @@ async def ensure_schema_compatibility() -> None:
             if "user_recording_windows" not in tables:
                 from packages.db.models import UserRecordingWindow
                 UserRecordingWindow.__table__.create(sync_conn, checkfirst=True)
+            sync_conn.execute(
+                sqlalchemy.text(
+                    "CREATE INDEX IF NOT EXISTS idx_urw_recording_file_id"
+                    " ON user_recording_windows(recording_file_id)"
+                )
+            )
             if "processed_webhook_events" not in tables:
                 from packages.db.models import ProcessedWebhookEvent
                 ProcessedWebhookEvent.__table__.create(sync_conn, checkfirst=True)

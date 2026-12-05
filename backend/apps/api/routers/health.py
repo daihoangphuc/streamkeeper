@@ -39,6 +39,12 @@ def _is_internal_peer(host: str | None) -> bool:
     return is_trusted_proxy_peer(host, trust_all=False)
 
 
+def _disk_free_bytes_sync(scratch_dir: str) -> int:
+    scratch = Path(scratch_dir)
+    probe = scratch if scratch.exists() else Path(os.getcwd())
+    return shutil.disk_usage(probe).free
+
+
 @router.get("/healthz", include_in_schema=False)
 async def healthz():
     global _last_degraded_log_time
@@ -46,17 +52,25 @@ async def healthz():
     is_prod = get_settings().env == "production"
     try:
         async with engine.connect() as conn:
+            if is_prod:
+                result = await conn.execute(text("SELECT 1 FROM users LIMIT 1"))
+                has_user = result.fetchone() is not None
+                if not has_user:
+                    now = time.time()
+                    if now - _last_no_users_log_time >= 30.0:
+                        log.warning("healthz.no_users")
+                        _last_no_users_log_time = now
+                return {"status": "ok"}
+
             result = await conn.execute(text("SELECT COUNT(*) FROM users LIMIT 1"))
             row = result.fetchone()
             n = row[0] if row else 0
             if n >= 1:
-                return {"status": "ok"} if is_prod else {"status": "ok", "users": n}
+                return {"status": "ok", "users": n}
             now = time.time()
             if now - _last_no_users_log_time >= 30.0:
                 log.warning("healthz.no_users")
                 _last_no_users_log_time = now
-            if is_prod:
-                return {"status": "ok"}
             return {"status": "ok", "users": 0, "warning": "no users provisioned"}
     except Exception as exc:  # noqa: BLE001
         reason = str(exc)
@@ -141,13 +155,12 @@ async def metrics(request: Request, session: AsyncSession = Depends(get_session)
             raise HTTPException(status_code=401, detail="Unauthorized metrics access")
 
     # Keep scratch disk gauge fresh even when API is scraped independently of worker
-    scratch = Path(getattr(settings, "recorder_local_scratch_dir", os.getcwd()))
-    probe = scratch if scratch.exists() else Path(os.getcwd())
+    scratch_dir = getattr(settings, "recorder_local_scratch_dir", os.getcwd())
     try:
         from packages.core.metrics import disk_free_bytes
 
-        usage = await asyncio.to_thread(shutil.disk_usage, probe)
-        disk_free_bytes.set(usage.free)
+        free_bytes = await asyncio.to_thread(_disk_free_bytes_sync, scratch_dir)
+        disk_free_bytes.set(free_bytes)
     except OSError:
         pass
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)

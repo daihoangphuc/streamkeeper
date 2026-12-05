@@ -1,9 +1,10 @@
 use crate::signing::safe_key_parts;
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use http::StatusCode;
 use pingora_error::{Error, ErrorType, OrErr, Result};
 use pingora_http::ResponseHeader;
 use pingora_proxy::Session;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use tokio::fs::{self, File};
@@ -109,7 +110,8 @@ pub fn accepted_encodings_ordered(accept_encoding: Option<&str>) -> Vec<Encoding
         let mut q_zero = false;
         for param in parts {
             let p = param.trim();
-            if p.len() >= 2 && p[..2].eq_ignore_ascii_case("q=") {
+            let pb = p.as_bytes();
+            if pb.len() >= 2 && pb[..2].eq_ignore_ascii_case(b"q=") {
                 if let Ok(q) = p[2..].trim().parse::<f32>() {
                     if q <= 0.0 {
                         q_zero = true;
@@ -305,6 +307,29 @@ pub struct StaticServeOpts<'a> {
     pub cache_control: &'a str,
     pub allow_precompressed: bool,
     pub media_source_header: Option<&'a str>,
+    pub allowed_root: Option<&'a Path>,
+}
+
+async fn open_contained_file(
+    path: &Path,
+    allowed_root: Option<&Path>,
+) -> Option<(File, std::fs::Metadata)> {
+    if let Some(root) = allowed_root {
+        let canon = fs::canonicalize(path).await.ok()?;
+        if !canon.starts_with(root) {
+            return None;
+        }
+    }
+    let file = match File::open(path).await {
+        Ok(f) => f,
+        Err(e) if e.kind() == ErrorKind::NotFound => return None,
+        Err(_) => return None,
+    };
+    let meta = file.metadata().await.ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    Some((file, meta))
 }
 
 fn etag_matches(if_none_match: &str, etag: &str) -> bool {
@@ -320,19 +345,14 @@ fn etag_matches(if_none_match: &str, etag: &str) -> bool {
 }
 
 /// Serve a local file cleanly (GET/HEAD, precompressed .br/.zst/.gz, ETag 304, Range 206).
-/// Returns Ok(true) if served, Ok(false) if file does not exist.
+/// Opens the file descriptor first and reads `fstat` from it so concurrent cache evictions
+/// fall back cleanly (`Ok(false)`) instead of failing with a TOCTOU 502 error.
+/// Returns Ok(true) if served, Ok(false) if file does not exist or escapes `allowed_root`.
 pub async fn serve_file(
     session: &mut Session,
     disk_path: &Path,
     opts: StaticServeOpts<'_>,
 ) -> Result<bool> {
-    let Ok(base_meta) = fs::metadata(disk_path).await else {
-        return Ok(false);
-    };
-    if !base_meta.is_file() {
-        return Ok(false);
-    }
-
     let is_head = session.req_header().method == http::Method::HEAD;
     let range_hdr = session
         .req_header()
@@ -351,25 +371,29 @@ pub async fn serve_file(
         None
     };
 
-    let mut chosen_path = disk_path.to_path_buf();
-    let mut chosen_meta = base_meta;
-    let mut content_encoding: Option<&'static str> = None;
+    let mut chosen: Option<(File, std::fs::Metadata, Option<&'static str>)> = None;
 
     if let Some(ref enc_hdr) = accept_enc {
         for enc in accepted_encodings_ordered(Some(enc_hdr)) {
             let mut candidate = disk_path.as_os_str().to_os_string();
             candidate.push(enc.ext());
             let candidate_path = PathBuf::from(candidate);
-            if let Ok(meta) = fs::metadata(&candidate_path).await {
-                if meta.is_file() {
-                    chosen_path = candidate_path;
-                    chosen_meta = meta;
-                    content_encoding = Some(enc.header_value());
-                    break;
-                }
+            if let Some((file, meta)) =
+                open_contained_file(&candidate_path, opts.allowed_root).await
+            {
+                chosen = Some((file, meta, Some(enc.header_value())));
+                break;
             }
         }
     }
+
+    let (mut file, chosen_meta, content_encoding) = match chosen {
+        Some(pair) => pair,
+        None => match open_contained_file(disk_path, opts.allowed_root).await {
+            Some((file, meta)) => (file, meta, None),
+            None => return Ok(false),
+        },
+    };
 
     let total_len = chosen_meta.len();
     let mtime_secs = chosen_meta
@@ -454,9 +478,6 @@ pub async fn serve_file(
         return Ok(true);
     }
 
-    let mut file = File::open(&chosen_path)
-        .await
-        .or_err(ErrorType::ReadError, "failed to open static/media file")?;
     if start > 0 {
         file.seek(SeekFrom::Start(start))
             .await
@@ -468,13 +489,20 @@ pub async fn serve_file(
         .await?;
 
     let mut remaining = content_len;
-    let mut buf = vec![0u8; STREAM_CHUNK_SIZE];
+    let initial_cap = (remaining as usize).min(STREAM_CHUNK_SIZE);
+    let mut buf = BytesMut::with_capacity(initial_cap);
     while remaining > 0 {
         let to_read = remaining.min(STREAM_CHUNK_SIZE as u64) as usize;
-        let n = file
-            .read(&mut buf[..to_read])
-            .await
-            .or_err(ErrorType::ReadError, "failed to read static/media file")?;
+        if buf.capacity() < to_read {
+            buf.reserve(to_read);
+        }
+        let n = {
+            let mut limited = (&mut file).take(to_read as u64);
+            limited
+                .read_buf(&mut buf)
+                .await
+                .or_err(ErrorType::ReadError, "failed to read static/media file")?
+        };
         if n == 0 {
             return Error::e_explain(
                 ErrorType::ReadError,
@@ -483,9 +511,8 @@ pub async fn serve_file(
         }
         remaining -= n as u64;
         let is_eof = remaining == 0;
-        session
-            .write_response_body(Some(Bytes::copy_from_slice(&buf[..n])), is_eof)
-            .await?;
+        let chunk = buf.split().freeze();
+        session.write_response_body(Some(chunk), is_eof).await?;
     }
     Ok(true)
 }

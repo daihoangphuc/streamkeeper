@@ -378,6 +378,7 @@ def _input_stream_args(protocol: str | None) -> list[str]:
     alive across network blips.
     """
     args = [
+        "-protocol_whitelist", "http,https,tcp,tls,crypto",
         "-rw_timeout", "20000000",  # 20s I/O timeout (us): bail on a dead CDN read
         "-reconnect", "1", "-reconnect_streamed", "1",
         "-reconnect_delay_max", "10",
@@ -550,6 +551,7 @@ async def verify_stream_flowing(
     """
     cmd = [
         "ffprobe", "-v", "error",
+        "-protocol_whitelist", "http,https,tcp,tls,crypto",
         "-probesize", "1000000", "-analyzeduration", "2000000",
         *_ffmpeg_header_args(headers),
         "-rw_timeout", "8000000",  # 8s I/O timeout (us) -> fail fast if the CDN stalls

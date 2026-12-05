@@ -33,13 +33,14 @@ from packages.core.hls import SEGMENT_NAME_RE
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
 from packages.db.models import RecordingFile, RecordingSession, Target, TelegramObject
-from packages.db.session import session_scope
+from packages.db.session import session_scope, storage_key_prefix_filter
 from packages.db.storage_routing import get_session_storage_credentials
 from packages.storage import get_storage
 
 log = get_logger("edge_salvage")
 
 _THUMB_RE = re.compile(r"^thumb\.(?:jpg|jpeg|webp|png)$")
+_SALVAGE_LOCKS: dict[uuid.UUID, asyncio.Lock] = {}
 
 
 def _build_vod_manifest_text(segment_names: list[str], seg_duration: float) -> str:
@@ -66,16 +67,44 @@ def _write_temp_manifest(content: str) -> str:
         return tmp.name
 
 
+def _seg_sort_key(item: tuple[str, int]) -> tuple[int, str]:
+    match = SEGMENT_NAME_RE.match(item[0])
+    return (int(match.group(1)) if match else 0, item[0])
+
+
+def _scan_local_dir_artifacts(session_dir: str, prefix: str) -> tuple[list[tuple[str, int]], str | None]:
+    segments: list[tuple[str, int]] = []
+    thumb_key: str | None = None
+    if not os.path.isdir(session_dir):
+        return segments, thumb_key
+    try:
+        for entry in os.scandir(session_dir):
+            if not entry.is_file():
+                continue
+            name = entry.name
+            if SEGMENT_NAME_RE.match(name):
+                try:
+                    sz = entry.stat().st_size
+                except OSError:
+                    sz = 0
+                segments.append((name, int(sz)))
+            elif _THUMB_RE.match(name) and thumb_key is None:
+                thumb_key = f"{prefix}{name}"
+    except OSError:
+        return [], None
+    return segments, thumb_key
+
+
 async def _find_uploaded_edge_artifacts(
     session_id: uuid.UUID,
 ) -> tuple[list[tuple[str, int]], str | None]:
-    """Return sorted ``(segment_filename, size_bytes)`` pairs and optional thumb key."""
+    """Return numerically sorted ``(segment_filename, size_bytes)`` pairs and optional thumb key."""
     prefix = f"{session_id}/"
     async with session_scope() as db:
         rows = (
             await db.execute(
                 select(TelegramObject.storage_key, TelegramObject.size_bytes).where(
-                    TelegramObject.storage_key.like(f"{prefix}%"),
+                    storage_key_prefix_filter(TelegramObject.storage_key, prefix),
                     TelegramObject.state == "uploaded",
                 )
             )
@@ -90,7 +119,23 @@ async def _find_uploaded_edge_artifacts(
         elif _THUMB_RE.match(name) and thumb_key is None:
             thumb_key = storage_key
 
-    segments.sort(key=lambda item: item[0])
+    if not segments:
+        settings = get_settings()
+        storage = get_storage(settings)
+        if getattr(storage, "supports_local_path", False) and hasattr(storage, "resolve"):
+            try:
+                manifest_abs = storage.resolve(f"{prefix}index.m3u8")
+                session_dir = os.path.dirname(manifest_abs)
+                local_segs, local_thumb = await asyncio.to_thread(
+                    _scan_local_dir_artifacts, session_dir, prefix
+                )
+                segments.extend(local_segs)
+                if thumb_key is None:
+                    thumb_key = local_thumb
+            except Exception:  # noqa: BLE001
+                pass
+
+    segments.sort(key=_seg_sort_key)
     return segments, thumb_key
 
 
@@ -134,6 +179,25 @@ async def salvage_edge_session(
     ``False`` if no uploaded segments exist for ``session_id`` (caller should
     fall back to re-dispatching the session as ``pending``).
     """
+    lock = _SALVAGE_LOCKS.setdefault(session_id, asyncio.Lock())
+    async with lock:
+        try:
+            return await _salvage_edge_session_locked(
+                session_id,
+                reason=reason,
+                spawn_continuation=spawn_continuation,
+            )
+        finally:
+            if not lock.locked() and _SALVAGE_LOCKS.get(session_id) is lock:
+                _SALVAGE_LOCKS.pop(session_id, None)
+
+
+async def _salvage_edge_session_locked(
+    session_id: uuid.UUID,
+    *,
+    reason: str,
+    spawn_continuation: bool,
+) -> bool:
     settings = get_settings()
     async with session_scope() as db:
         sess = await db.get(RecordingSession, session_id)
@@ -149,7 +213,9 @@ async def salvage_edge_session(
                 .limit(1)
             )
         ).scalar_one_or_none()
-        if existing_file is not None or sess.status in ("finished", "completed"):
+        if existing_file is not None:
+            return True
+        if sess.status in ("finished", "completed"):
             return True
         target_id = sess.target_id
         stop_requested = bool(sess.stop_requested)
@@ -199,18 +265,8 @@ async def salvage_edge_session(
         if await asyncio.to_thread(os.path.exists, tmp_path):
             await asyncio.to_thread(os.unlink, tmp_path)
 
-    now = datetime.now(UTC)
-    async with session_scope() as db:
-        sess_row = await db.get(RecordingSession, session_id)
-        if sess_row is None:
-            return False
-        if sess_row.status in ("finished", "completed"):
-            return True
-        sess_row.status = "finished"
-        sess_row.phase = "finished"
-        sess_row.ended_at = sess_row.ended_at or now
-        sess_row.error_message = reason
-
+    # Finalize RecordingFile rows BEFORE marking the session terminal so a transient
+    # finalize error stays retryable rather than stranding orphaned segments.
     await finalize_session_recordings_for_windows(
         session_id,
         target_id=target_id,
@@ -222,6 +278,17 @@ async def salvage_edge_session(
         master_format="hls",
         master_segment_count=len(segments),
     )
+
+    now = datetime.now(UTC)
+    async with session_scope() as db:
+        sess_row = await db.get(RecordingSession, session_id)
+        if sess_row is None:
+            return False
+        if sess_row.status not in ("finished", "completed"):
+            sess_row.status = "finished"
+            sess_row.phase = "finished"
+            sess_row.ended_at = sess_row.ended_at or now
+            sess_row.error_message = reason
 
     cont_id: uuid.UUID | None = None
     if spawn_continuation and not stop_requested:

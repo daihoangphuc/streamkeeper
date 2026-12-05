@@ -247,6 +247,7 @@ export function UserAccountMenu({ className }: { className?: string }) {
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setImgBroken(false);
@@ -267,6 +268,25 @@ export function UserAccountMenu({ className }: { className?: string }) {
       if (event.key === "Escape") {
         setOpen(false);
         triggerRef.current?.focus();
+        return;
+      }
+      const items = menuRef.current
+        ? Array.from(menuRef.current.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+        : [];
+      if (items.length === 0) return;
+      const currentIdx = items.indexOf(document.activeElement as HTMLElement);
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        items[(currentIdx + 1 + items.length) % items.length]?.focus();
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        items[(currentIdx - 1 + items.length) % items.length]?.focus();
+      } else if (event.key === "Home") {
+        event.preventDefault();
+        items[0]?.focus();
+      } else if (event.key === "End") {
+        event.preventDefault();
+        items[items.length - 1]?.focus();
       }
     }
     document.addEventListener("pointerdown", onPointerDown);
@@ -353,6 +373,15 @@ export function UserAccountMenu({ className }: { className?: string }) {
         }
         title={email || displayName}
         onClick={() => setOpen((prev) => !prev)}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown" && !open) {
+            event.preventDefault();
+            setOpen(true);
+            window.requestAnimationFrame(() => {
+              menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+            });
+          }
+        }}
         className="touch-44 inline-flex h-9 w-9 shrink-0 items-center justify-center gap-2 rounded-full border border-border bg-surface px-0 text-sm transition-colors hover:border-primary/40 hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-auto sm:justify-start sm:pl-1 sm:pr-2.5"
       >
         <AccountAvatar
@@ -377,6 +406,7 @@ export function UserAccountMenu({ className }: { className?: string }) {
 
       {open ? (
         <div
+          ref={menuRef}
           role="menu"
           aria-label={vi ? "Menu tài khoản" : "Account menu"}
           className="sk-fade-in absolute right-0 top-[calc(100%+0.5rem)] z-50 w-72 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg"

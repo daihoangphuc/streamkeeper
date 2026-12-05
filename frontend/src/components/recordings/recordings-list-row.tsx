@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Link } from "@tanstack/react-router";
 
 import { PlatformDot } from "@/components/badges";
@@ -8,7 +9,7 @@ import type {
 import { Checkbox } from "@/components/ui/checkbox";
 import { DeleteProgressBar } from "@/components/upload-progress";
 import { fmtAgo, fmtBytes, fmtDuration } from "@/lib/format";
-import { useLang, useT } from "@/lib/i18n";
+import { type Lang, useLang, useT } from "@/lib/i18n";
 import {
   cancelPlaybackPrefetch,
   prefetchPlayback,
@@ -24,6 +25,93 @@ const USER_LIST_GRID =
 const LIST_CELL =
   "col-start-2 flex items-center justify-between gap-3 lg:col-start-auto lg:block lg:min-w-0";
 const LIST_LABEL = "data-label lg:hidden";
+
+const RecordingsListRow = memo(function RecordingsListRow({
+  row,
+  isSelected,
+  progress,
+  onToggle,
+  isAdmin,
+  gridClass,
+  lang,
+  unknownTargetLabel,
+}: {
+  row: JoinedRecording;
+  isSelected: boolean;
+  progress: DeleteProgressSnapshot | null;
+  onToggle: (id: string) => void;
+  isAdmin: boolean;
+  gridClass: string;
+  lang: Lang;
+  unknownTargetLabel: string;
+}) {
+  const vi = lang === "vi";
+  const title = formatRecordingTitle({
+    recording: row.recording,
+    session: row.session,
+    target: row.target,
+    lang,
+  });
+
+  return (
+    <div
+      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 68px" }}
+      className="px-4 py-3 transition-colors hover:bg-surface-2/40 sm:px-5"
+    >
+      <div className={gridClass}>
+        <Checkbox
+          checked={isSelected}
+          onCheckedChange={() => onToggle(row.recording.id)}
+          aria-label={vi ? `Chọn ${title}` : `Select ${title}`}
+          className="touch-expand"
+        />
+        <Link
+          to="/recordings/$id"
+          params={{ id: row.recording.id }}
+          onMouseEnter={() => schedulePlaybackPrefetch(row.recording.id)}
+          onMouseLeave={() => cancelPlaybackPrefetch(row.recording.id)}
+          onPointerDown={() => prefetchPlayback(row.recording.id)}
+          className="min-w-0"
+        >
+          <div className="truncate text-sm font-medium hover:text-primary">{title}</div>
+          <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
+            {row.target ? <PlatformDot platform={row.target.platform} /> : null}
+            <span className="min-w-0 truncate">
+              {row.target
+                ? row.target.display_name || `@${row.target.username}`
+                : unknownTargetLabel}
+            </span>
+          </div>
+        </Link>
+        <div className={LIST_CELL}>
+          <span className={LIST_LABEL}>{vi ? "Thời lượng" : "Duration"}</span>
+          <span className="font-mono text-xs tabular-nums text-muted-foreground">
+            {fmtDuration(row.recording.duration_seconds)}
+          </span>
+        </div>
+        <div className={LIST_CELL}>
+          <span className={LIST_LABEL}>{vi ? "Dung lượng" : "Size"}</span>
+          <span className="font-mono text-xs tabular-nums text-muted-foreground">
+            {fmtBytes(row.recording.file_size_bytes)}
+          </span>
+        </div>
+        {isAdmin ? (
+          <div className={LIST_CELL}>
+            <span className={LIST_LABEL}>format</span>
+            <span className="font-mono text-xs text-muted-foreground">{row.recording.format}</span>
+          </div>
+        ) : null}
+        <div className={LIST_CELL}>
+          <span className={LIST_LABEL}>{vi ? "Thời gian" : "Created"}</span>
+          <span className="font-mono text-xs tabular-nums text-muted-foreground">
+            {fmtAgo(row.recording.created_at)}
+          </span>
+        </div>
+      </div>
+      {progress ? <DeleteProgressBar progress={progress} className="mt-2" /> : null}
+    </div>
+  );
+});
 
 export function RecordingsListTable({
   rows,
@@ -42,6 +130,7 @@ export function RecordingsListTable({
   const lang = useLang();
   const vi = lang === "vi";
   const gridClass = isAdmin ? ADMIN_LIST_GRID : USER_LIST_GRID;
+  const unknownTargetLabel = tr("recordings.targetUnknown");
 
   return (
     <section className="panel overflow-hidden">
@@ -56,76 +145,19 @@ export function RecordingsListTable({
         <span>{vi ? "Thời gian" : "Created"}</span>
       </div>
       <div className="divide-y divide-border">
-        {rows.map((row) => {
-          const progress = deleteProgress[row.recording.id] ?? null;
-          const title = formatRecordingTitle({
-            recording: row.recording,
-            session: row.session,
-            target: row.target,
-            lang,
-          });
-          return (
-            <div
-              key={row.recording.id}
-              style={{ contentVisibility: "auto", containIntrinsicSize: "auto 68px" }}
-              className="px-4 py-3 transition-colors hover:bg-surface-2/40 sm:px-5"
-            >
-              <div className={gridClass}>
-                <Checkbox
-                  checked={selected.has(row.recording.id)}
-                  onCheckedChange={() => onToggle(row.recording.id)}
-                  aria-label={vi ? `Chọn ${title}` : `Select ${title}`}
-                  className="touch-expand"
-                />
-                <Link
-                  to="/recordings/$id"
-                  params={{ id: row.recording.id }}
-                  onMouseEnter={() => schedulePlaybackPrefetch(row.recording.id)}
-                  onMouseLeave={() => cancelPlaybackPrefetch(row.recording.id)}
-                  onPointerDown={() => prefetchPlayback(row.recording.id)}
-                  className="min-w-0"
-                >
-                  <div className="truncate text-sm font-medium hover:text-primary">{title}</div>
-                  <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
-                    {row.target ? <PlatformDot platform={row.target.platform} /> : null}
-                    <span className="min-w-0 truncate">
-                      {row.target
-                        ? row.target.display_name || `@${row.target.username}`
-                        : tr("recordings.targetUnknown")}
-                    </span>
-                  </div>
-                </Link>
-                <div className={LIST_CELL}>
-                  <span className={LIST_LABEL}>{vi ? "Thời lượng" : "Duration"}</span>
-                  <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                    {fmtDuration(row.recording.duration_seconds)}
-                  </span>
-                </div>
-                <div className={LIST_CELL}>
-                  <span className={LIST_LABEL}>{vi ? "Dung lượng" : "Size"}</span>
-                  <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                    {fmtBytes(row.recording.file_size_bytes)}
-                  </span>
-                </div>
-                {isAdmin ? (
-                  <div className={LIST_CELL}>
-                    <span className={LIST_LABEL}>format</span>
-                    <span className="font-mono text-xs text-muted-foreground">
-                      {row.recording.format}
-                    </span>
-                  </div>
-                ) : null}
-                <div className={LIST_CELL}>
-                  <span className={LIST_LABEL}>{vi ? "Thời gian" : "Created"}</span>
-                  <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                    {fmtAgo(row.recording.created_at)}
-                  </span>
-                </div>
-              </div>
-              {progress ? <DeleteProgressBar progress={progress} className="mt-2" /> : null}
-            </div>
-          );
-        })}
+        {rows.map((row) => (
+          <RecordingsListRow
+            key={row.recording.id}
+            row={row}
+            isSelected={selected.has(row.recording.id)}
+            progress={deleteProgress[row.recording.id] ?? null}
+            onToggle={onToggle}
+            isAdmin={isAdmin}
+            gridClass={gridClass}
+            lang={lang}
+            unknownTargetLabel={unknownTargetLabel}
+          />
+        ))}
       </div>
     </section>
   );

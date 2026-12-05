@@ -28,7 +28,7 @@ from packages.db.models import (
     UserTarget,
 )
 from packages.db.recording_windows import parse_seg_index
-from packages.db.session import session_scope
+from packages.db.session import session_scope, storage_key_prefix_filter
 from packages.storage import get_storage
 from packages.storage.r2_offload import delete_r2_objects_best_effort
 
@@ -203,7 +203,7 @@ async def _delete_recording_objects_locked(rec_uuid: UUID) -> None:
             exact_shared_keys: list[str] = []
             if prefix and rec_format == "hls":
                 stmt_tg = select(TelegramObject.id, TelegramObject.storage_key).where(
-                    TelegramObject.storage_key.like(f"{prefix}/%"),
+                    storage_key_prefix_filter(TelegramObject.storage_key, f"{prefix}/"),
                     TelegramObject.state != "deleted",
                 )
                 res_tg = await session.execute(stmt_tg)
@@ -212,7 +212,7 @@ async def _delete_recording_objects_locked(rec_uuid: UUID) -> None:
                     baseline_deleted = (
                         await session.execute(
                             select(func.count(TelegramObject.id)).where(
-                                TelegramObject.storage_key.like(f"{prefix}/%"),
+                                storage_key_prefix_filter(TelegramObject.storage_key, f"{prefix}/"),
                                 TelegramObject.state == "deleted",
                             )
                         )
@@ -333,7 +333,7 @@ async def _delete_recording_objects_locked(rec_uuid: UUID) -> None:
                         finalize_queue.touch("delete_recording", str(rec_uuid))
                         async with session_scope() as session:
                             stmt_cnt = select(func.count(TelegramObject.id)).where(
-                                TelegramObject.storage_key.like(f"{prefix}/%"),
+                                storage_key_prefix_filter(TelegramObject.storage_key, f"{prefix}/"),
                                 TelegramObject.state == "deleted",
                             )
                             raw_done = (await session.execute(stmt_cnt)).scalar() or 0
@@ -425,10 +425,12 @@ async def _delete_recording_objects_locked(rec_uuid: UUID) -> None:
                     r.deleted_at = datetime.now(UTC)
                     session.add(r)
                     log.info("delete_recording.complete", recording_id=str(rec_uuid))
-            if failed_count == 0 and first_error is None:
-                r2_thumb = thumbnail_key if thumbnail_key not in protected_keys else None
-                r2_story = storyboard_key if storyboard_key not in protected_keys else None
-                await delete_r2_objects_best_effort(settings, r2_thumb, r2_story)
+
+        # Step 4: Clean up R2 thumbnails/storyboards outside DB transaction scope
+        if failed_count == 0 and first_error is None:
+            r2_thumb = thumbnail_key if thumbnail_key not in protected_keys else None
+            r2_story = storyboard_key if storyboard_key not in protected_keys else None
+            await delete_r2_objects_best_effort(settings, r2_thumb, r2_story)
 
     except Exception as exc:  # noqa: BLE001
         log.error("delete_recording.failed", recording_id=str(rec_uuid), err=str(exc))

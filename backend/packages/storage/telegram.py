@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from packages.core.logging import _mask_string, get_logger
 from packages.core.settings import Settings
 from packages.db.models import TelegramObject
-from packages.db.session import session_scope
+from packages.db.session import session_scope, storage_key_prefix_filter
 from packages.media_errors import SubprocessFailedError, SubprocessTimeoutError
 from packages.storage import cache_accounting
 from packages.storage.base import UploadResult
@@ -259,14 +259,23 @@ class TelegramStorage(SignedUrlMixin):
         size = await asyncio.to_thread(os.path.getsize, path)
         sha = None if key.endswith(".ts") else await asyncio.to_thread(_calc_sha256_sync, path)
 
-        if sha is not None:
+        if sha is not None and not (chat_id or bot_token):
+            archive_chats = getattr(self.client, "_archive_chats", []) or []
+            target_chat_id = (
+                self.client.choose_chat_id(key)
+                if len(archive_chats) > 1
+                else getattr(self.client, "_chat_id", None)
+            )
             async with session_scope() as session:
-                stmt = select(TelegramObject).where(
+                dedup_filters = [
                     TelegramObject.sha256 == sha,
                     TelegramObject.size_bytes == size,
                     TelegramObject.state == "uploaded",
                     TelegramObject.file_id.isnot(None),
-                ).limit(1)
+                ]
+                if target_chat_id:
+                    dedup_filters.append(TelegramObject.chat_id == target_chat_id)
+                stmt = select(TelegramObject).where(*dedup_filters).limit(1)
                 res = await session.execute(stmt)
                 existing = res.scalar_one_or_none()
                 if existing:
@@ -279,6 +288,7 @@ class TelegramStorage(SignedUrlMixin):
                     obj.file_id = existing.file_id
                     obj.message_id = existing.message_id
                     obj.chat_id = existing.chat_id
+                    obj.bot_id = existing.bot_id
                     obj.size_bytes = size
                     obj.sha256 = sha
                     obj.content_type = content_type
@@ -512,7 +522,7 @@ class TelegramStorage(SignedUrlMixin):
                 prefix = self.prefix_of(key)
                 async with session_scope() as session:
                     stmt = select(TelegramObject).where(
-                        TelegramObject.storage_key.like(f"{prefix}/%"),
+                        storage_key_prefix_filter(TelegramObject.storage_key, f"{prefix}/"),
                         TelegramObject.state != "deleted",
                     )
                     res = await session.execute(stmt)
@@ -530,6 +540,8 @@ class TelegramStorage(SignedUrlMixin):
                     ]
                 await self._delete_object_rows(pending_objects)
             else:
+                obj_id: uuid.UUID | None = None
+                remote_target: tuple[str, int] | None = None
                 async with session_scope() as session:
                     stmt = select(TelegramObject).where(
                         TelegramObject.storage_key == key,
@@ -538,6 +550,26 @@ class TelegramStorage(SignedUrlMixin):
                     res = await session.execute(stmt)
                     obj = res.scalar_one_or_none()
                     if obj:
-                        await self._delete_remote_if_orphaned(session, obj)
-                        obj.state = "deleted"
-                        session.add(obj)
+                        obj_id = obj.id
+                        if obj.file_id and obj.message_id and obj.chat_id:
+                            others = (
+                                await session.execute(
+                                    select(func.count(TelegramObject.id)).where(
+                                        TelegramObject.file_id == obj.file_id,
+                                        TelegramObject.id != obj.id,
+                                        TelegramObject.state != "deleted",
+                                    )
+                                )
+                            ).scalar() or 0
+                            if others == 0:
+                                remote_target = (obj.chat_id, obj.message_id)
+
+                if obj_id is not None:
+                    # Perform network I/O outside SQLite transaction scope.
+                    if remote_target is not None:
+                        await self.client.delete_message(remote_target[0], remote_target[1])
+                    async with session_scope() as session:
+                        obj_row = await session.get(TelegramObject, obj_id)
+                        if obj_row and obj_row.state != "deleted":
+                            obj_row.state = "deleted"
+                            session.add(obj_row)

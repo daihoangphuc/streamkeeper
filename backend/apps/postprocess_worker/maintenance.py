@@ -223,14 +223,14 @@ async def prune_old_backups(settings: Settings) -> None:
         return
 
     from packages.db.models import TelegramObject
-    from packages.db.session import session_scope
+    from packages.db.session import session_scope, storage_key_prefix_filter
 
     cutoff = datetime.now(UTC) - timedelta(days=days)
     async with session_scope() as session:
         res = await session.execute(
             select(TelegramObject.storage_key, TelegramObject.created_at)
             .where(
-                TelegramObject.storage_key.like("backups/%"),
+                storage_key_prefix_filter(TelegramObject.storage_key, "backups/"),
                 TelegramObject.state != "deleted",
             )
             .order_by(TelegramObject.created_at.desc())

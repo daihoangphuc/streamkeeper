@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 
-from apps.api.auth import is_admin_user, require_role
+from apps.api.auth import is_admin_user, is_configured_super_admin, require_role
 from apps.api.routers.overview import (
     overview_archive_file_count,
     overview_counters,
@@ -403,10 +403,12 @@ async def _database_status(user: User) -> tuple[DatabaseOut, CountsOut, WorkersO
         return db, empty, WorkersOut(registered=0, online=0)
 
 
-# Short-lived snapshot cache. Auth is checked by the dependency BEFORE this
-# function runs, so nothing leaks between users. Single-flight lock prevents a
-# burst of dashboard polls from running psutil.cpu_percent(interval=0.15) N times.
-_status_cache: tuple[float, SystemStatusOut] | None = None
+# Short-lived snapshot cache keyed by (user_id, is_super_admin) so per-admin
+# overview counts never leak across admins with different visibility scopes.
+# Single-flight lock prevents a burst of dashboard polls from running
+# psutil.cpu_percent(interval=0.15) N times.
+_status_cache: dict[tuple[str, bool], tuple[float, SystemStatusOut]] | None = None
+_STATUS_CACHE_MAX = 32
 _status_cache_lock = asyncio.Lock()
 
 
@@ -417,14 +419,15 @@ async def system_status(
     """Live process/host/DB snapshot for the dashboard status cards."""
     global _status_cache
     settings = get_settings()
+    cache_key = (str(getattr(_user, "id", "") or ""), is_configured_super_admin(_user))
     now = time.monotonic()
-    cached = _status_cache
+    cached = _status_cache.get(cache_key) if isinstance(_status_cache, dict) else None
     if cached is not None and cached[0] > now:
         return cached[1]
 
     async with _status_cache_lock:
         now = time.monotonic()
-        cached = _status_cache
+        cached = _status_cache.get(cache_key) if isinstance(_status_cache, dict) else None
         if cached is not None and cached[0] > now:
             return cached[1]
 
@@ -456,7 +459,18 @@ async def system_status(
             recent_alerts_count=len(get_recent_alerts()),
         )
         ttl = float(settings.system_status_cache_ttl_seconds)
-        _status_cache = (now + ttl, result) if ttl > 0 else None
+        if ttl > 0:
+            if not isinstance(_status_cache, dict):
+                _status_cache = {}
+            elif len(_status_cache) >= _STATUS_CACHE_MAX:
+                expired = [k for k, v in _status_cache.items() if v[0] <= now]
+                for k in expired:
+                    _status_cache.pop(k, None)
+                while len(_status_cache) >= _STATUS_CACHE_MAX:
+                    _status_cache.pop(next(iter(_status_cache)), None)
+            _status_cache[cache_key] = (now + ttl, result)
+        else:
+            _status_cache = None
         return result
 
 
@@ -495,6 +509,8 @@ async def _authenticate_log_ticket(uid: str, exp: str, sig: str) -> User | None:
     async with session_scope() as session:
         user = await session.get(User, ticket_user)
         if user is None or not is_admin_user(user):
+            return None
+        if getattr(user, "is_suspended", False) and not is_configured_super_admin(user):
             return None
         return user
 

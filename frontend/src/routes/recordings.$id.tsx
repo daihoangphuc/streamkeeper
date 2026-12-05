@@ -314,7 +314,9 @@ function RecordingDetail() {
 
   const jobId = exportJob?.job_id ?? null;
   const exportCtxRef = useRef({ vi, isAdmin, finishExport });
-  exportCtxRef.current = { vi, isAdmin, finishExport };
+  useEffect(() => {
+    exportCtxRef.current = { vi, isAdmin, finishExport };
+  });
 
   useEffect(() => {
     if (!jobId) return;

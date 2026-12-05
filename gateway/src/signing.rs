@@ -147,17 +147,22 @@ pub fn parse_media_query(raw_query: &str) -> MediaQueryParams<'_> {
 
 fn is_safe_manifest_name(name: &str) -> bool {
     let trimmed = name.trim();
+    let bytes = trimmed.as_bytes();
     !trimmed.is_empty()
         && trimmed != ".."
         && !trimmed.contains('/')
         && !trimmed.contains('\\')
         && !trimmed.contains('\0')
-        && trimmed.len() > 5
-        && trimmed[trimmed.len() - 5..].eq_ignore_ascii_case(".m3u8")
+        && bytes.len() > 5
+        && bytes[bytes.len() - 5..].eq_ignore_ascii_case(b".m3u8")
 }
 
 fn is_clip_manifest_name(name: &str) -> bool {
-    is_safe_manifest_name(name) && name.len() > 10 && name[..5].eq_ignore_ascii_case("clip_")
+    let trimmed = name.trim();
+    let bytes = trimmed.as_bytes();
+    is_safe_manifest_name(trimmed)
+        && bytes.len() > 10
+        && bytes[..5].eq_ignore_ascii_case(b"clip_")
 }
 
 fn parse_seg_range(raw: &str) -> Option<(u64, u64)> {
@@ -569,6 +574,34 @@ mod tests {
         assert!(!verify_media_access(
             "tiktok/u/s/seg_00021.ts",
             &mq,
+            None,
+            secret,
+            "",
+            now
+        ));
+    }
+
+    #[test]
+    fn test_multibyte_utf8_manifest_and_path_never_panic() {
+        let secret = "super-secret-key";
+        let now = 1_700_000_000;
+        let exp = now + 3600;
+
+        // Multibyte UTF-8 strings where `len() - 5` or `..5` fall mid-codepoint.
+        assert!(!is_safe_manifest_name("ééé"));
+        assert!(!is_safe_manifest_name("🚀é"));
+        assert!(!is_clip_manifest_name("ééé.m3u8"));
+        assert!(!is_clip_manifest_name("🚀a.m3u8"));
+        assert!(is_safe_manifest_name("ééé.m3u8"));
+        assert!(is_clip_manifest_name("clip_é.m3u8"));
+
+        let q_m = parse_query_last(&format!("exp={exp}&sig=00&p=1&r=0-1&m=%C3%A9%C3%A9%C3%A9"));
+        assert!(!verify_media_access("a/b", &q_m, None, secret, "", now));
+
+        let q_r = parse_query_last(&format!("exp={exp}&sig=00&p=1&r=0-1"));
+        assert!(!verify_media_access(
+            "a/ééé.m3u8",
+            &q_r,
             None,
             secret,
             "",

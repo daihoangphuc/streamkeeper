@@ -94,15 +94,22 @@ function fmtUsdCents(cents: number): string {
   return `$${dollars.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+const ORDER_DATE_FMT_VI = new Intl.DateTimeFormat("vi-VN", {
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+});
+const ORDER_DATE_FMT_EN = new Intl.DateTimeFormat("en-US", {
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+});
+
 function fmtOrderShortDate(iso: string | null | undefined, vi: boolean): string {
   if (!iso) return "—";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
-  return new Intl.DateTimeFormat(vi ? "vi-VN" : "en-US", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  }).format(d);
+  return (vi ? ORDER_DATE_FMT_VI : ORDER_DATE_FMT_EN).format(d);
 }
 
 type OverviewData = {

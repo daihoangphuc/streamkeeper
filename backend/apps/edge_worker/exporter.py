@@ -4,13 +4,33 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import re
 import shutil
 import time
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
 from apps.edge_worker.config import SCRATCH_DIR, log
+
+_SAFE_JOB_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def _should_attach_node_auth(playlist_url: str, master_url: str) -> bool:
+    """Only attach x-node-auth when playlist_url targets the trusted master origin."""
+    try:
+        p_play = urlparse(playlist_url)
+        p_master = urlparse(master_url)
+    except ValueError:
+        return False
+    if p_play.scheme.lower() not in ("http", "https"):
+        return False
+    return (
+        p_play.scheme.lower() == p_master.scheme.lower()
+        and p_play.netloc.lower() == p_master.netloc.lower()
+        and bool(p_master.netloc)
+    )
 
 _EXPORT_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -87,8 +107,11 @@ async def _run_ffmpeg_remux(
 
 async def run_export_job(node: Any, job_data: dict[str, Any]) -> None:
     """Execute distributed MP4 remuxing on an edge worker node."""
-    job_id = job_data["job_id"]
-    playlist_path = job_data["playlist_url"]
+    job_id = str(job_data.get("job_id") or "").strip()
+    if not _SAFE_JOB_ID_RE.fullmatch(job_id):
+        log.warning("rejected_invalid_export_job_id", job_id=job_id[:64])
+        raise ValueError("Invalid export job_id")
+    playlist_path = str(job_data.get("playlist_url") or "").strip()
     if playlist_path.startswith("/media/"):
         playlist_path = f"/api/v1{playlist_path}"
     if playlist_path.startswith("/"):
@@ -110,7 +133,11 @@ async def run_export_job(node: Any, job_data: dict[str, Any]) -> None:
             json={"job_id": job_id, "percent": 5.0, "phase": "remuxing"},
         )
 
-        headers_str = f"x-node-auth: {node.token}\r\n" if node.token else ""
+        headers_str = (
+            f"x-node-auth: {node.token}\r\n"
+            if node.token and _should_attach_node_auth(playlist_url, str(getattr(node, "master_url", "") or ""))
+            else ""
+        )
         base_cmd = [
             "ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "warning",
             "-progress", "pipe:1", "-nostats",

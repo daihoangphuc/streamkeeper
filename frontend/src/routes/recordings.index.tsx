@@ -242,8 +242,33 @@ function RecordingsPage() {
     if (to) nextSearch.to = to;
     if (pageNum > 1) nextSearch.page = pageNum;
     if (limit !== uiPrefs.limit) nextSearch.limit = limit;
+    if (
+      (initialSearch.q ?? undefined) === nextSearch.q &&
+      (initialSearch.target ?? undefined) === nextSearch.target &&
+      (initialSearch.from ?? undefined) === nextSearch.from &&
+      (initialSearch.to ?? undefined) === nextSearch.to &&
+      (initialSearch.page ?? undefined) === nextSearch.page &&
+      (initialSearch.limit ?? undefined) === nextSearch.limit
+    ) {
+      return;
+    }
     void navigate({ search: nextSearch, replace: true });
-  }, [navigate, debouncedQuery, targetId, from, to, offset, limit, uiPrefs.limit]);
+  }, [
+    navigate,
+    debouncedQuery,
+    targetId,
+    from,
+    to,
+    offset,
+    limit,
+    uiPrefs.limit,
+    initialSearch.q,
+    initialSearch.target,
+    initialSearch.from,
+    initialSearch.to,
+    initialSearch.page,
+    initialSearch.limit,
+  ]);
 
   const state = useRecordingsPage({ limit, offset, targetId, q: debouncedQuery, from, to });
   const deleteProgress = useDeleteProgressMap();

@@ -368,6 +368,25 @@ async fn test_pingora_gateway_end_to_end_behaviors() {
     assert_eq!(r_media_denied.status, 403);
     assert_eq!(upstream_hits.load(Ordering::SeqCst), 0);
 
+    // Multibyte UTF-8 path and `m=` query param must return 403 cleanly (never panic)
+    let r_utf8_m = send_http(
+        gw_port,
+        &format!(
+            "GET /media/a/b?exp={exp}&sig=00&p=1&r=0-1&m=%C3%A9%C3%A9%C3%A9 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+        ),
+    )
+    .await;
+    assert_eq!(r_utf8_m.status, 403);
+    let r_utf8_path = send_http(
+        gw_port,
+        &format!(
+            "GET /media/a/%C3%A9%C3%A9%C3%A9.m3u8?exp={exp}&sig=00&p=1&r=0-1 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+        ),
+    )
+    .await;
+    assert_eq!(r_utf8_path.status, 403);
+    assert_eq!(upstream_hits.load(Ordering::SeqCst), 0);
+
     let r_media_hit = send_http(
         gw_port,
         &format!(
@@ -614,7 +633,7 @@ async fn test_untrusted_cf_connecting_ip_stripped_and_bounded_retry() {
     .await;
     assert_eq!(r_dead.status, 502);
 
-    // Untrusted/private peer forwarding sanity
+    // Untrusted/private peer forwarding sanity: authoritative X-Forwarded-For set, cf-connecting-ip stripped
     let r_fwd = send_http(
         gw_port,
         "GET /api/v1/targets HTTP/1.1\r\nHost: localhost\r\nCF-Connecting-IP: 203.0.113.5\r\nConnection: close\r\n\r\n",
@@ -622,7 +641,7 @@ async fn test_untrusted_cf_connecting_ip_stripped_and_bounded_retry() {
     .await;
     assert_eq!(r_fwd.status, 200);
     let body_str = String::from_utf8_lossy(&r_fwd.body);
-    assert!(body_str.contains("203.0.113.5"));
+    assert_eq!(body_str, r#"{"cf":"","xff":"203.0.113.5"}"#);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

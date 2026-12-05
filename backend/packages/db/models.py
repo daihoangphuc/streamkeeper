@@ -172,6 +172,10 @@ class AuditLog(Base):
     ip_address: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
 
+    __table_args__ = (
+        Index("ix_audit_logs_user_created", "user_id", "created_at"),
+    )
+
 
 class UserTarget(Base):
     __tablename__ = "user_targets"
@@ -252,6 +256,7 @@ class RecordingSession(Base):
         # turn that hot query into a full scan + sort on a 1-CPU VPS.
         Index("ix_recording_sessions_created_at", "created_at"),
         Index("idx_recording_sessions_target_id", "target_id"),
+        Index("idx_recording_sessions_target_created", "target_id", "created_at"),
         Index("idx_recording_sessions_status", "status"),
     )
 
@@ -347,6 +352,7 @@ class UserRecordingWindow(Base):
         Index("idx_urw_session_status", "session_id", "status"),
         Index("idx_urw_user_target_status", "user_id", "target_id", "status"),
         Index("idx_urw_status", "status"),
+        Index("idx_urw_recording_file_id", "recording_file_id"),
     )
 
 
@@ -459,6 +465,11 @@ class PaymentOrder(Base):
     refund_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    __table_args__ = (
+        Index("ix_payment_orders_user_created", "user_id", "created_at"),
+        Index("ix_payment_orders_status_expires", "status", "expires_at"),
+    )
 
 
 class ProcessedWebhookEvent(Base):

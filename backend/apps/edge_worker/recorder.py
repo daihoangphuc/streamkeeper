@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import re
 import shutil
 import time
 from typing import Any
@@ -33,6 +34,7 @@ from packages.core.hls import total_hls_duration_seconds
 
 # Repair TikTok HLS GOP packets missing PTS without disturbing B-frame order.
 _HLS_PTS_REPAIR_BSF = "setts=pts=if(eq(PTS\\,NOPTS)\\,PREV_OUTPTS+DURATION\\,PTS)"
+_SAFE_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
 def _list_ts_files(sdir: str) -> list[str]:
@@ -218,6 +220,7 @@ def _build_ffmpeg_record_cmd(
 
     cmd = [
         "ffmpeg", "-nostdin", "-loglevel", "warning",
+        "-protocol_whitelist", "http,https,tcp,tls,crypto",
         "-user_agent", BROWSER_USER_AGENT,
         "-referer", ref,
         "-headers", headers_str,
@@ -384,7 +387,10 @@ async def _retain_and_report(
 
 async def run_recording_job(node: Any, session_data: dict[str, Any]) -> None:
     """Execute one FFmpeg recording lifecycle on an edge worker node."""
-    session_id = session_data["id"]
+    session_id = str(session_data.get("id") or "").strip()
+    if not _SAFE_SESSION_ID_RE.fullmatch(session_id):
+        log.warning("rejected_invalid_session_id", session_id=session_id[:64])
+        raise ValueError("Invalid recording session_id")
     username = session_data.get("external_username", "unknown")
     room_id = session_data.get("room_id")
     platform_str = session_data.get("platform", "tiktok")

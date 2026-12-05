@@ -112,6 +112,22 @@ export function isBffConfigured(env: Pick<BffEnv, "BFF_COOKIE_SECRET">): boolean
 
 const SAFE_AUTH0_HOSTNAME_RE =
   /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
+const SAFE_OAUTH_ERROR_RE = /^[A-Za-z0-9_-]{1,64}$/;
+// Reject ASCII control chars (\x00-\x1f, \x7f) and backslashes in redirect paths.
+// eslint-disable-next-line no-control-regex
+const UNSAFE_REDIRECT_CHARS_RE = /[\x00-\x1f\x7f\\]/;
+
+function timingSafeEqualStr(a: string, b: string): boolean {
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  const maxLen = Math.max(ab.length, bb.length);
+  let diff = ab.length ^ bb.length;
+  for (let i = 0; i < maxLen; i += 1) {
+    diff |= (ab[i] ?? 0) ^ (bb[i] ?? 0);
+  }
+  return diff === 0;
+}
 
 function stripTrailingChar(value: string, charCode: number): string {
   let end = value.length;
@@ -460,11 +476,13 @@ function decodeJwtEmail(jwt?: string): string | undefined {
 
 export function sanitizeRedirectPath(raw: string | null): string {
   if (!raw) return "/dashboard";
+  if (UNSAFE_REDIRECT_CHARS_RE.test(raw)) return "/dashboard";
   const trimmed = raw.trim();
   if (
     !trimmed.startsWith("/") ||
     trimmed.startsWith("//") ||
     trimmed.startsWith("/\\") ||
+    UNSAFE_REDIRECT_CHARS_RE.test(trimmed) ||
     trimmed === "/login" ||
     trimmed.startsWith("/login?")
   ) {
@@ -776,14 +794,20 @@ async function handleLoginWithKey(request: Request, url: URL, env: BffEnv, origi
     }
   }
 
+  const upstreamHeaders: Record<string, string> = {
+    Authorization: `Bearer ${apiKey}`,
+    Accept: "application/json",
+  };
+  const cfIp = request.headers.get("cf-connecting-ip")?.trim();
+  if (cfIp) upstreamHeaders["CF-Connecting-IP"] = cfIp;
+  const xff = request.headers.get("x-forwarded-for")?.trim();
+  if (xff) upstreamHeaders["X-Forwarded-For"] = xff;
+
   let upstream: Response;
   try {
     upstream = await fetch(new URL("/api/v1/users/me", origin), {
       method: "GET",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        Accept: "application/json",
-      },
+      headers: upstreamHeaders,
     });
   } catch {
     return jsonResponse(502, { detail: "Upstream origin unreachable" });
@@ -950,9 +974,10 @@ async function handleOAuthCallback(request: Request, url: URL, env: BffEnv) {
 
   const oauthError = url.searchParams.get("error");
   if (oauthError) {
-    const desc = url.searchParams.get("error_description") || oauthError;
+    const cleanCode = oauthError.trim();
+    const safeCode = SAFE_OAUTH_ERROR_RE.test(cleanCode) ? cleanCode : "oauth_error";
     return redirectResponse(
-      `${url.origin}/login?error=${encodeURIComponent(desc)}`,
+      `${url.origin}/login?error=${encodeURIComponent(safeCode)}`,
       clearPkceCookies,
     );
   }
@@ -963,7 +988,7 @@ async function handleOAuthCallback(request: Request, url: URL, env: BffEnv) {
   const pkce = rawPkce
     ? await unsealJson<PkceCookiePayload>(rawPkce, env.BFF_COOKIE_SECRET!, PKCE_SEAL_AAD)
     : null;
-  if (!code || !state || !pkce || pkce.state !== state || pkce.exp <= nowSec()) {
+  if (!code || !state || !pkce || !timingSafeEqualStr(pkce.state, state) || pkce.exp <= nowSec()) {
     return redirectResponse(`${url.origin}/login?error=invalid_state`, clearPkceCookies);
   }
 
@@ -1180,6 +1205,8 @@ export async function handleBffRequest(
     return handleLoginAuth0(request, url, env);
   }
   if (url.pathname === "/bff/callback" && method === "GET") {
+    const limited = checkEdgeAuthRateLimit(request, "bff_oauth", 30);
+    if (limited) return limited;
     return handleOAuthCallback(request, url, env);
   }
   if (url.pathname === "/bff/logout" && method === "POST") {

@@ -15,6 +15,7 @@ from typing import Any
 
 from fastapi import (
     APIRouter,
+    BackgroundTasks,
     Depends,
     File,
     Form,
@@ -62,7 +63,7 @@ from packages.db.models import (
     User,
     WorkerNode,
 )
-from packages.db.session import get_session, session_scope
+from packages.db.session import get_session, session_scope, storage_key_prefix_filter
 from packages.storage.telegram_client import TelegramAPIError, TelegramFloodWaitError
 
 log = get_logger("api.nodes")
@@ -306,9 +307,64 @@ async def provision_node(
     }
 
 
+async def _reconcile_dropped_edge_sessions(
+    node_name: str,
+    dropped_for_salvage: list[tuple[uuid.UUID, bool]],
+    now: Any,
+) -> None:
+    from apps.postprocess_worker.edge_salvage import salvage_edge_session
+
+    for dropped_id, was_stopped in dropped_for_salvage:
+        salvaged = False
+        try:
+            salvaged = await salvage_edge_session(
+                dropped_id,
+                reason=f"recovered after node {node_name} restart/drop",
+                spawn_continuation=not was_stopped,
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.warning(
+                "heartbeat.salvage_failed",
+                session_id=str(dropped_id),
+                node_name=node_name,
+                err=str(exc),
+            )
+        if salvaged:
+            log.warning(
+                "heartbeat.salvaged_dropped_session",
+                session_id=str(dropped_id),
+                node_name=node_name,
+            )
+            continue
+        async with session_scope() as sdb:
+            row = await sdb.get(RecordingSession, dropped_id)
+            if row is not None and row.worker_id == node_name and row.status in ("claimed", "recording"):
+                if not row.stop_requested and row.phase != "failover_reassigned":
+                    row.status = "pending"
+                    row.worker_id = None
+                    row.phase = "failover_reassigned"
+                    row.heartbeat_at = now
+                    log.warning(
+                        "heartbeat.redispatched_dropped_session",
+                        session_id=str(dropped_id),
+                        node_name=node_name,
+                    )
+                else:
+                    row.status = "failed"
+                    row.phase = "failed"
+                    row.error_message = f"orphaned: dropped by node {node_name} after restart/crash"
+                    row.ended_at = now
+                    log.warning(
+                        "heartbeat.reconciled_orphaned_session",
+                        session_id=str(dropped_id),
+                        node_name=node_name,
+                    )
+
+
 @router.post("/heartbeat", response_model=dict[str, Any])
 async def heartbeat_node(
     req: NodeHeartbeatRequest,
+    background_tasks: BackgroundTasks,
     auth: AuthenticatedNode = Depends(require_node_auth),
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
@@ -369,53 +425,12 @@ async def heartbeat_node(
     await db.commit()
 
     if dropped_for_salvage:
-        from apps.postprocess_worker.edge_salvage import salvage_edge_session
-
-        for dropped_id, was_stopped in dropped_for_salvage:
-            salvaged = False
-            try:
-                salvaged = await salvage_edge_session(
-                    dropped_id,
-                    reason=f"recovered after node {node_name} restart/drop",
-                    spawn_continuation=not was_stopped,
-                )
-            except Exception as exc:  # noqa: BLE001
-                log.warning(
-                    "heartbeat.salvage_failed",
-                    session_id=str(dropped_id),
-                    node_name=node_name,
-                    err=str(exc),
-                )
-            if salvaged:
-                log.warning(
-                    "heartbeat.salvaged_dropped_session",
-                    session_id=str(dropped_id),
-                    node_name=node_name,
-                )
-                continue
-            async with session_scope() as sdb:
-                row = await sdb.get(RecordingSession, dropped_id)
-                if row is not None and row.worker_id == node_name and row.status in ("claimed", "recording"):
-                    if not row.stop_requested and row.phase != "failover_reassigned":
-                        row.status = "pending"
-                        row.worker_id = None
-                        row.phase = "failover_reassigned"
-                        row.heartbeat_at = now
-                        log.warning(
-                            "heartbeat.redispatched_dropped_session",
-                            session_id=str(dropped_id),
-                            node_name=node_name,
-                        )
-                    else:
-                        row.status = "failed"
-                        row.phase = "failed"
-                        row.error_message = f"orphaned: dropped by node {node_name} after restart/crash"
-                        row.ended_at = now
-                        log.warning(
-                            "heartbeat.reconciled_orphaned_session",
-                            session_id=str(dropped_id),
-                            node_name=node_name,
-                        )
+        background_tasks.add_task(
+            _reconcile_dropped_edge_sessions,
+            node_name,
+            dropped_for_salvage,
+            now,
+        )
     return {
         "status": "ok",
         "ack_at": now.isoformat(),
@@ -667,7 +682,8 @@ async def upload_segment(
         if detected_type == "video/mp2t" and total_len % 188 != 0:
             raise HTTPException(status_code=415, detail="Invalid media content")
 
-        storage_key = f"{session_id}/{filename}"
+        canonical_sid = str(session_uuid)
+        storage_key = f"{canonical_sid}/{filename}"
         from packages.db.storage_routing import get_session_storage_credentials
         from packages.storage import get_storage
 
@@ -727,7 +743,8 @@ async def upload_manifest(
         )
         raise HTTPException(status_code=415, detail="Invalid HLS manifest")
 
-    storage_key = f"{session_id}/index.m3u8"
+    canonical_sid = str(session_uuid)
+    storage_key = f"{canonical_sid}/index.m3u8"
     from apps.postprocess_worker.finalize import close_playlist
     from packages.db.storage_routing import get_session_storage_credentials
     from packages.storage import get_storage
@@ -746,7 +763,7 @@ async def upload_manifest(
             seg_rows = (
                 await db.execute(
                     select(TelegramObject.storage_key, TelegramObject.size_bytes).where(
-                        TelegramObject.storage_key.like(f"{session_id}/seg_%"),
+                        storage_key_prefix_filter(TelegramObject.storage_key, f"{canonical_sid}/seg_"),
                         TelegramObject.state == "uploaded",
                     )
                 )

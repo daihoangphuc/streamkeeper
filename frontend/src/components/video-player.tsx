@@ -57,7 +57,7 @@ export function RecordingPlayer({
     playLabel: labels.playShort,
     replayLabel: labels.replay,
     pauseLabel: labels.pause,
-    controlsShown: controlsShownStateRef.current,
+    controlsShownRef: controlsShownStateRef,
   });
 
   const ui = usePlayerUi({
@@ -70,7 +70,10 @@ export function RecordingPlayer({
     onTogglePlay: player.togglePlay,
     onSeekBy: player.seekBy,
   });
-  controlsShownStateRef.current = ui.showControls;
+
+  useEffect(() => {
+    controlsShownStateRef.current = ui.showControls;
+  }, [ui.showControls]);
 
   useEffect(() => {
     revealRef.current = ui.revealControls;

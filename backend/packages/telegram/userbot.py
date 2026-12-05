@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import os
+import re
 
-from packages.core.logging import get_logger
+from packages.core.logging import _mask_string, get_logger
 from packages.core.settings import get_settings
 from packages.storage.telegram_client import TelegramClient
 
 log = get_logger(__name__)
+_VALID_CHAT_ID_RE = re.compile(r"^(?:-?\d{3,20}|@[A-Za-z0-9_]{4,64})$")
+_VALID_BOT_TOKEN_RE = re.compile(r"^\d{3,20}:[A-Za-z0-9_-]{6,128}$")
 
 
 async def _fetch_bot_info(client: TelegramClient, bot_token: str | None = None) -> dict:
@@ -45,19 +48,26 @@ async def _fetch_all_bot_usernames(
 
 async def verify_channel_access(chat_id: str, bot_token: str | None = None) -> dict:
     """Verifies that the bot can post into the specified Telegram channel/chat."""
+    clean_chat_id = (chat_id or "").strip()
+    if not _VALID_CHAT_ID_RE.fullmatch(clean_chat_id):
+        return {"ok": False, "error": "Invalid storage channel ID format"}
+    clean_bot_token = bot_token.strip() if isinstance(bot_token, str) and bot_token.strip() else None
+    if clean_bot_token is not None and not _VALID_BOT_TOKEN_RE.fullmatch(clean_bot_token):
+        return {"ok": False, "error": "Invalid storage bot token format"}
+
     settings = get_settings()
     client = TelegramClient(settings)
     try:
-        chat = await client.get_chat(chat_id, bot_token=bot_token)
+        chat = await client.get_chat(clean_chat_id, bot_token=clean_bot_token)
         test_msg = await client.send_message(
-            chat_id=chat_id,
+            chat_id=clean_chat_id,
             text="StreamKeeper: Kết nối kênh lưu trữ thành công! (Storage Connected)",
-            bot_token=bot_token,
+            bot_token=clean_bot_token,
         )
         msg_id = test_msg.get("message_id")
         if msg_id:
             try:
-                await client.delete_message(chat_id, msg_id, bot_token=bot_token)
+                await client.delete_message(clean_chat_id, msg_id, bot_token=clean_bot_token)
             except Exception:
                 pass
 
@@ -68,10 +78,11 @@ async def verify_channel_access(chat_id: str, bot_token: str | None = None) -> d
             "type": chat.get("type", "channel"),
         }
     except Exception as exc:
-        log.warning("verify_channel_access.failed", chat_id=chat_id, error=str(exc))
+        masked_err = _mask_string(str(exc))
+        log.warning("verify_channel_access.failed", chat_id=clean_chat_id, error=masked_err)
         return {
             "ok": False,
-            "error": str(exc),
+            "error": masked_err,
         }
     finally:
         await client.close()

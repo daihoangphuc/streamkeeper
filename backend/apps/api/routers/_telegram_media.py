@@ -31,7 +31,7 @@ from packages.core.hls import (
 from packages.core.logging import _mask_string, get_logger
 from packages.core.settings import Settings
 from packages.db.models import RecordingFile, RecordingSession, TelegramObject
-from packages.db.session import session_scope
+from packages.db.session import session_scope, storage_key_prefix_filter
 from packages.db.storage_routing import get_session_storage_credentials
 from packages.storage import cache_accounting
 from packages.storage.r2_offload import fetch_r2_thumbnail_to_file, is_r2_thumbnail_key
@@ -891,7 +891,7 @@ async def _prefetch_next(
         stmt = (
             select(TelegramObject.storage_key)
             .where(
-                TelegramObject.storage_key.like(f"{prefix}/seg_%"),
+                storage_key_prefix_filter(TelegramObject.storage_key, f"{prefix}/seg_"),
                 TelegramObject.storage_key > key,
                 TelegramObject.state == "uploaded",
             )
@@ -1099,7 +1099,7 @@ async def warm_playback_cache(
                     await session.execute(
                         select(TelegramObject)
                         .where(
-                            TelegramObject.storage_key.like(f"{prefix}/seg_%"),
+                            storage_key_prefix_filter(TelegramObject.storage_key, f"{prefix}/seg_"),
                             TelegramObject.state == "uploaded",
                         )
                         .order_by(TelegramObject.storage_key)
@@ -1251,7 +1251,7 @@ async def warm_seek_cache(
                         .where(
                             TelegramObject.storage_key >= seg_start,
                             TelegramObject.storage_key <= seg_end,
-                            TelegramObject.storage_key.like(f"{prefix}/seg_%"),
+                            storage_key_prefix_filter(TelegramObject.storage_key, f"{prefix}/seg_"),
                             TelegramObject.state == "uploaded",
                         )
                         .order_by(TelegramObject.storage_key)
@@ -1338,7 +1338,7 @@ async def warm_export_cache(
         stmt = (
             select(TelegramObject)
             .where(
-                TelegramObject.storage_key.like(f"{prefix}/seg_%"),
+                storage_key_prefix_filter(TelegramObject.storage_key, f"{prefix}/seg_"),
                 TelegramObject.state == "uploaded",
             )
             .order_by(TelegramObject.storage_key)
@@ -1448,7 +1448,7 @@ async def _synthesize_manifest_body(
             (
                 await session.execute(
                     select(TelegramObject.storage_key).where(
-                        TelegramObject.storage_key.like(f"{prefix}/seg_%"),
+                        storage_key_prefix_filter(TelegramObject.storage_key, f"{prefix}/seg_"),
                         TelegramObject.state == "uploaded",
                         TelegramObject.file_id.isnot(None),
                     )
@@ -1740,9 +1740,9 @@ async def _load_clean_manifest_body(
     rows = []
     try:
         async with session_scope() as session:
-            cond = TelegramObject.storage_key.like(f"{prefix}/seg_%")
+            cond = storage_key_prefix_filter(TelegramObject.storage_key, f"{prefix}/seg_")
             if sid and sid != prefix:
-                cond = or_(cond, TelegramObject.storage_key.like(f"{sid}/seg_%"))
+                cond = or_(cond, storage_key_prefix_filter(TelegramObject.storage_key, f"{sid}/seg_"))
             rows = (
                 await session.execute(
                     select(TelegramObject.storage_key, TelegramObject.size_bytes).where(
@@ -1888,7 +1888,7 @@ async def segment_index_for_time(
                         select(func.count())
                         .select_from(TelegramObject)
                         .where(
-                            TelegramObject.storage_key.like(f"{prefix}/seg_%"),
+                            storage_key_prefix_filter(TelegramObject.storage_key, f"{prefix}/seg_"),
                             TelegramObject.state == "uploaded",
                         )
                     )

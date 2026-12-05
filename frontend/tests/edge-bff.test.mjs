@@ -1280,6 +1280,97 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         fs.rmSync(workerProbeFile, { force: true });
       }
     }
+
+    // 14) Security audit regressions: redirect hardening, callback error sanitization & rate-limit, IP forwarding
+    {
+      // Control characters and backslashes in redirect path must fall back to /dashboard
+      assert.equal(bff.sanitizeRedirectPath("/\t/evil.example.com"), "/dashboard");
+      assert.equal(bff.sanitizeRedirectPath("/targets\r\nSet-Cookie: a=1"), "/dashboard");
+      assert.equal(bff.sanitizeRedirectPath("/targets\\evil.example.com"), "/dashboard");
+      assert.equal(bff.sanitizeRedirectPath("/recordings?page=3"), "/recordings?page=3");
+
+      // /bff/callback must never reflect arbitrary error_description text
+      bff.resetBffRateLimits();
+      const errCb = await bff.handleBffRequest(
+        new Request(
+          "https://streamkeeper.phucndh.tech/bff/callback?error=access_denied&error_description=Phishing+link+evil.com",
+          { headers: { "CF-Connecting-IP": "198.51.100.77" } },
+        ),
+        BASE_ENV,
+        ORIGIN,
+      );
+      assert.equal(errCb.status, 302);
+      assert.equal(
+        errCb.headers.get("location"),
+        "https://streamkeeper.phucndh.tech/login?error=access_denied",
+      );
+
+      const weirdErrCb = await bff.handleBffRequest(
+        new Request("https://streamkeeper.phucndh.tech/bff/callback?error=bad%20space%20error!", {
+          headers: { "CF-Connecting-IP": "198.51.100.77" },
+        }),
+        BASE_ENV,
+        ORIGIN,
+      );
+      assert.equal(weirdErrCb.status, 302);
+      assert.equal(
+        weirdErrCb.headers.get("location"),
+        "https://streamkeeper.phucndh.tech/login?error=oauth_error",
+      );
+
+      // /bff/callback enforces edge OAuth rate limit (30/min per IP)
+      bff.resetBffRateLimits();
+      for (let i = 0; i < 30; i += 1) {
+        const res = await bff.handleBffRequest(
+          new Request("https://streamkeeper.phucndh.tech/bff/callback?error=access_denied", {
+            headers: { "CF-Connecting-IP": "198.51.100.88" },
+          }),
+          BASE_ENV,
+          ORIGIN,
+        );
+        assert.equal(res.status, 302);
+      }
+      const limitedCb = await bff.handleBffRequest(
+        new Request("https://streamkeeper.phucndh.tech/bff/callback?error=access_denied", {
+          headers: { "CF-Connecting-IP": "198.51.100.88" },
+        }),
+        BASE_ENV,
+        ORIGIN,
+      );
+      assert.equal(limitedCb.status, 429);
+
+      // POST /bff/login/key forwards real client IP headers to origin /api/v1/users/me
+      bff.resetBffRateLimits();
+      let forwardedCfIp = null;
+      let forwardedXff = null;
+      globalThis.fetch = async (_url, init) => {
+        const hdrs = new Headers(init?.headers);
+        forwardedCfIp = hdrs.get("cf-connecting-ip");
+        forwardedXff = hdrs.get("x-forwarded-for");
+        return new Response(JSON.stringify({ email: "ipcheck@example.com" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      };
+      const ipLoginRes = await bff.handleBffRequest(
+        new Request("https://streamkeeper.phucndh.tech/bff/login/key", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: "https://streamkeeper.phucndh.tech",
+            "X-Requested-With": "StreamKeeper",
+            "CF-Connecting-IP": "203.0.113.99",
+            "X-Forwarded-For": "203.0.113.99",
+          },
+          body: JSON.stringify({ apiKey: "sk_live_ip_test" }),
+        }),
+        BASE_ENV,
+        ORIGIN,
+      );
+      assert.equal(ipLoginRes.status, 200);
+      assert.equal(forwardedCfIp, "203.0.113.99");
+      assert.equal(forwardedXff, "203.0.113.99");
+    }
   } finally {
     globalThis.fetch = origFetch;
     fs.rmSync(probeFile, { force: true });

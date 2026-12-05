@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import ensure_writer, get_current_user, is_admin_user
 from apps.api.auth0 import record_audit_log
+from apps.api.middleware import extract_client_ip
 from apps.api.schemas import UtcDatetime
 from packages.db.models import Organization, OrganizationMember, User
 from packages.db.session import get_session
@@ -106,7 +107,7 @@ async def create_organization(
         action="organization:create",
         resource_type="organization",
         resource_id=str(org.id),
-        ip_address=request.client.host if request.client else None,
+        ip_address=extract_client_ip(request),
         payload_json={"name": org.name, "slug": org.slug},
     )
 

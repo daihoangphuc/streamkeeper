@@ -100,6 +100,55 @@ def _decode_header_map(scope) -> dict[str, str]:  # noqa: ANN001 - ASGI scope
     }
 
 
+def _extract_client_ip_from_scope(scope, header_map: dict[str, str]) -> str:  # noqa: ANN001
+    """Resolve the true client IP, honoring proxy headers only from trusted proxy peers."""
+    from packages.core.net import parse_ip_literal
+
+    client = scope.get("client")
+    peer_ip = client[0] if client else ""
+    trust_proxy = bool(getattr(get_settings(), "trust_proxy_headers", False))
+    ip = ""
+    if is_trusted_proxy_peer(peer_ip, trust_all=trust_proxy):
+        cf = (header_map.get("cf-connecting-ip") or "").strip()
+        if cf:
+            cf_parsed = parse_ip_literal(cf)
+            if cf_parsed is not None:
+                ip = str(cf_parsed)
+        if not ip:
+            raw_xff = header_map.get("x-forwarded-for", "")
+            fallback_ip = ""
+            for part in reversed(raw_xff.split(",")):
+                parsed_ip = parse_ip_literal(part)
+                if parsed_ip is None:
+                    continue
+                candidate = str(parsed_ip)
+                if not fallback_ip:
+                    fallback_ip = candidate
+                if not is_trusted_proxy_peer(candidate):
+                    ip = candidate
+                    break
+            if not ip:
+                ip = fallback_ip
+    return ip or peer_ip or "unknown"
+
+
+def extract_client_ip(request) -> str:  # noqa: ANN001 - Starlette/FastAPI Request
+    """Extract the verified client IP for audit logs and security telemetry."""
+    raw_scope = getattr(request, "scope", None)
+    scope: dict = dict(raw_scope) if isinstance(raw_scope, dict) else {}
+    if not scope.get("client"):
+        client_obj = getattr(request, "client", None)
+        client_host = getattr(client_obj, "host", None) if client_obj is not None else None
+        if client_host:
+            scope["client"] = (client_host, getattr(client_obj, "port", 0) or 0)
+    raw_headers = getattr(request, "headers", None)
+    if raw_headers is not None:
+        header_map = {k.lower(): v for k, v in raw_headers.items()}
+    else:
+        header_map = _decode_header_map(scope)
+    return _extract_client_ip_from_scope(scope, header_map)
+
+
 class ContextMiddleware:
     def __init__(self, app) -> None:  # noqa: ANN001 - ASGI app
         self.app = app
@@ -215,36 +264,7 @@ class RateLimitMiddleware:
 
     @staticmethod
     def _get_ip_key(scope, header_map: dict[str, str]) -> str:
-        from packages.core.net import parse_ip_literal
-
-        client = scope.get("client")
-        peer_ip = client[0] if client else ""
-        trust_proxy = bool(getattr(get_settings(), "trust_proxy_headers", False))
-        ip = ""
-        if is_trusted_proxy_peer(peer_ip, trust_all=trust_proxy):
-            cf = (header_map.get("cf-connecting-ip") or "").strip()
-            if cf:
-                cf_parsed = parse_ip_literal(cf)
-                if cf_parsed is not None:
-                    ip = str(cf_parsed)
-            if not ip:
-                raw_xff = header_map.get("x-forwarded-for", "")
-                fallback_ip = ""
-                for part in reversed(raw_xff.split(",")):
-                    parsed_ip = parse_ip_literal(part)
-                    if parsed_ip is None:
-                        continue
-                    candidate = str(parsed_ip)
-                    if not fallback_ip:
-                        fallback_ip = candidate
-                    if not is_trusted_proxy_peer(candidate):
-                        ip = candidate
-                        break
-                if not ip:
-                    ip = fallback_ip
-        if not ip:
-            ip = peer_ip or "unknown"
-        return f"ip:{ip}"
+        return f"ip:{_extract_client_ip_from_scope(scope, header_map)}"
 
     @staticmethod
     def _prune_deque(store: dict[str, deque[float]], key: str, cutoff: float) -> deque[float]:
@@ -367,7 +387,7 @@ class RateLimitMiddleware:
         ):
             await _send_json_status(send, 400, "Invalid request path")
             return
-        # Skip non-API routes, health checks, signed media playback, SSE streams, and scoped edge nodes
+        # Skip non-API routes, health checks, signed media playback, and SSE streams
         if (
             not path.startswith("/api/")
             or path == "/api/healthz"
@@ -375,7 +395,6 @@ class RateLimitMiddleware:
             or path.startswith("/api/v1/media/")
             or path.startswith("/api/v1/events/stream")
             or path.startswith("/api/v1/system/logs/stream")
-            or path.startswith("/api/v1/nodes")
         ):
             await self.app(scope, receive, send)
             return
@@ -403,6 +422,35 @@ class RateLimitMiddleware:
         if self._cleanup_counter >= 200:
             self._cleanup_counter = 0
             self._cleanup_stale(now, window)
+
+        # Edge node routes: allow authenticated worker traffic (x-node-auth present)
+        # without throttling segment uploads, while STILL enforcing 401 brute-force
+        # lockout per IP and rate-limiting unauthenticated probes/missing-token traffic.
+        is_node_route = path.startswith("/api/v1/nodes")
+        node_auth_hdr = (header_map.get("x-node-auth") or "").strip()
+        auth_fail_limit = int(getattr(settings, "rate_limit_auth_failures_per_minute", 30) or 0)
+        if is_node_route and len(node_auth_hdr) >= 8:
+            if auth_fail_limit > 0:
+                fail_dq = self._prune_deque(self._auth_failures, ip_key, cutoff)
+                if len(fail_dq) >= auth_fail_limit:
+                    retry_after = int(window - (now - fail_dq[0])) if fail_dq else 60
+                    detail = (
+                        f"Rate limit exceeded. Too many failed authentication attempts "
+                        f"(maximum {auth_fail_limit} per minute). Please retry after {max(1, retry_after)}s."
+                    )
+                    await self._send_429(send, detail, auth_fail_limit, retry_after)
+                    return
+
+            async def send_node_auth_track(message) -> None:  # noqa: ANN001
+                if message["type"] == "http.response.start":
+                    if int(message.get("status", 200)) == 401 and auth_fail_limit > 0:
+                        self._record_hit(
+                            self._auth_failures, ip_key, time.monotonic(), time.monotonic() - window
+                        )
+                await send(message)
+
+            await self.app(scope, receive, send_node_auth_track)
+            return
 
         tier_name, per_client_limit, per_ip_limit = self._classify_route(
             method, path, header_map, settings, limit
@@ -456,7 +504,6 @@ class RateLimitMiddleware:
                 earliest_ts = dq[0] if dq else now
 
         # Auth-failure brute-force lockout per IP (triggers on repeated 401 responses)
-        auth_fail_limit = int(getattr(settings, "rate_limit_auth_failures_per_minute", 30) or 0)
         if auth_fail_limit > 0 and tier_name != "billing_webhook":
             fail_dq = self._prune_deque(self._auth_failures, ip_key, cutoff)
             if len(fail_dq) >= auth_fail_limit:
@@ -498,8 +545,12 @@ class RateLimitMiddleware:
         await self.app(scope, receive, send_with_ratelimit)
 
 
+class _UploadTooLargeError(Exception):
+    """Internal signal raised when streamed request body exceeds route byte limit."""
+
+
 class NodeUploadLimitMiddleware:
-    """Reject oversized declared node uploads before multipart parsing/spooling."""
+    """Reject oversized node uploads (both declared Content-Length and chunked streams)."""
 
     _LIMITS: ClassVar[dict[str, int]] = {
         "/api/v1/nodes/upload-segment": 65 * 1024 * 1024,
@@ -511,27 +562,55 @@ class NodeUploadLimitMiddleware:
         self.app = app
 
     async def __call__(self, scope, receive, send) -> None:  # noqa: ANN001
-        if scope["type"] == "http":
-            raw_path = _extract_raw_path(scope)
-            norm_path = _normalize_api_path(scope.get("path", ""))
-            if (norm_path.startswith("/api/") or norm_path.startswith("/media/")) and (
-                _has_unsafe_api_path(raw_path) or _has_unsafe_api_path(norm_path)
-            ):
-                await _send_json_status(send, 400, "Invalid request path")
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        raw_path = _extract_raw_path(scope)
+        norm_path = _normalize_api_path(scope.get("path", ""))
+        if (norm_path.startswith("/api/") or norm_path.startswith("/media/")) and (
+            _has_unsafe_api_path(raw_path) or _has_unsafe_api_path(norm_path)
+        ):
+            await _send_json_status(send, 400, "Invalid request path")
+            return
+
+        max_bytes = self._LIMITS.get(norm_path)
+        if max_bytes is None:
+            await self.app(scope, receive, send)
+            return
+
+        headers = {k.lower(): v for k, v in scope.get("headers", [])}
+        raw_length = headers.get(b"content-length")
+        if raw_length:
+            try:
+                too_large = int(raw_length) > max_bytes
+            except ValueError:
+                too_large = True
+            if too_large:
+                await _send_json_status(send, 413, "Upload too large")
                 return
-            if norm_path in self._LIMITS:
-                headers = {k.lower(): v for k, v in scope.get("headers", [])}
-                raw_length = headers.get(b"content-length")
-                if raw_length:
-                    try:
-                        too_large = int(raw_length) > self._LIMITS[norm_path]
-                    except ValueError:
-                        too_large = True
-                    if too_large:
-                        body = b'{"detail":"Upload too large"}'
-                        await send({"type": "http.response.start", "status": 413,
-                                    "headers": [(b"content-type", b"application/json"),
-                                                (b"content-length", str(len(body)).encode())]})
-                        await send({"type": "http.response.body", "body": body})
-                        return
-        await self.app(scope, receive, send)
+
+        received_bytes = 0
+        response_started = False
+
+        async def limited_receive():  # noqa: ANN202
+            nonlocal received_bytes
+            message = await receive()
+            if message.get("type") == "http.request":
+                chunk = message.get("body") or b""
+                received_bytes += len(chunk)
+                if received_bytes > max_bytes:
+                    raise _UploadTooLargeError()
+            return message
+
+        async def tracking_send(message) -> None:  # noqa: ANN001
+            nonlocal response_started
+            if message.get("type") == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, tracking_send)
+        except _UploadTooLargeError:
+            if not response_started:
+                await _send_json_status(send, 413, "Upload too large")

@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -105,16 +105,24 @@ function TargetsPage() {
   } = useCurrentUser();
   const gridClass = isAdmin ? ADMIN_GRID : USER_GRID;
   const [query, setQuery] = useState(initialSearch.q ?? "");
+  const [debouncedQuery, setDebouncedQuery] = useState((initialSearch.q ?? "").trim());
   const [statusFilter, setStatusFilter] = useState<string>(initialSearch.status ?? "all");
   const [pageSize, setPageSize] = useState<number>(10);
   const [page, setPage] = useState(Math.max(0, (initialSearch.page ?? 1) - 1));
   const targetsState = useTargets();
   const platformsState = usePlatforms();
+  const refetchTargets = targetsState.refetch;
 
   const refreshTargetsAndQuota = useCallback(() => {
-    targetsState.refetch();
+    refetchTargets();
     void queryClient.invalidateQueries({ queryKey: qk.currentUser() });
-  }, [queryClient, targetsState]);
+  }, [queryClient, refetchTargets]);
+
+  useEffect(() => {
+    const trimmed = query.trim();
+    const timer = window.setTimeout(() => setDebouncedQuery(trimmed), 200);
+    return () => window.clearTimeout(timer);
+  }, [query]);
 
   const targets = useMemo(() => targetsState.data ?? [], [targetsState.data]);
   const needle = query.trim().toLowerCase();
@@ -144,11 +152,26 @@ function TargetsPage() {
 
   useEffect(() => {
     const nextSearch: TargetsSearch = {};
-    if (query.trim()) nextSearch.q = query.trim();
+    if (debouncedQuery) nextSearch.q = debouncedQuery;
     if (statusFilter !== "all") nextSearch.status = statusFilter;
     if (safePage > 0) nextSearch.page = safePage + 1;
+    if (
+      (initialSearch.q ?? undefined) === nextSearch.q &&
+      (initialSearch.status ?? undefined) === nextSearch.status &&
+      (initialSearch.page ?? undefined) === nextSearch.page
+    ) {
+      return;
+    }
     void navigate({ search: nextSearch, replace: true });
-  }, [navigate, query, statusFilter, safePage]);
+  }, [
+    navigate,
+    debouncedQuery,
+    statusFilter,
+    safePage,
+    initialSearch.q,
+    initialSearch.status,
+    initialSearch.page,
+  ]);
 
   const planExpired = !canRecord || isPlanExpired || planTier === "expired";
   const atQuotaLimit = planExpired || (!isUnlimited && targets.length >= maxTargets);
@@ -431,7 +454,7 @@ function TargetsPage() {
   );
 }
 
-function TargetRow({
+const TargetRow = memo(function TargetRow({
   target,
   isAdmin,
   gridClass,
@@ -662,7 +685,7 @@ function TargetRow({
       {upload ? <UploadProgressBar progress={upload} className="mt-3" /> : null}
     </div>
   );
-}
+});
 
 function TargetRowsSkeleton({ isAdmin, gridClass }: { isAdmin: boolean; gridClass: string }) {
   return (

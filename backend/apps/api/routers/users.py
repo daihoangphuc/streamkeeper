@@ -1,12 +1,13 @@
 """User management and personal storage settings endpoints."""
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import and_, delete, distinct, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -139,9 +140,37 @@ async def get_current_user_profile(
     )
 
 
+_TG_CHAT_ID_RE = re.compile(r"^(?:-?\d{3,20}|@[A-Za-z0-9_]{4,64})$")
+_TG_BOT_TOKEN_RE = re.compile(r"^\d{3,20}:[A-Za-z0-9_-]{6,128}$")
+
+
 class UserStorageUpdateIn(BaseModel):
     telegram_chat_id: str | None = None
     telegram_bot_token: str | None = None
+
+    @field_validator("telegram_chat_id")
+    @classmethod
+    def _validate_chat_id(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        clean = v.strip()
+        if not clean:
+            return ""
+        if not _TG_CHAT_ID_RE.fullmatch(clean):
+            raise ValueError("Invalid storage channel ID format")
+        return clean
+
+    @field_validator("telegram_bot_token")
+    @classmethod
+    def _validate_bot_token(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        clean = v.strip()
+        if not clean:
+            return ""
+        if not _TG_BOT_TOKEN_RE.fullmatch(clean):
+            raise ValueError("Invalid storage bot token format")
+        return clean
 
 
 TestStorageIn = UserStorageUpdateIn
@@ -394,6 +423,53 @@ def _user_counts_subqueries(user_ref: Any):
     return targets_sub, recs_sub
 
 
+async def _load_user_counts(
+    db: AsyncSession,
+    user_ids: list[uuid.UUID],
+) -> tuple[dict[uuid.UUID, int], dict[uuid.UUID, int]]:
+    """Batch-load (targets_count, recordings_count) for a page of users in 2 GROUP BY queries."""
+    if not user_ids:
+        return {}, {}
+    target_rows = (
+        await db.execute(
+            select(UserTarget.user_id, func.count(UserTarget.target_id))
+            .where(UserTarget.user_id.in_(user_ids))
+            .group_by(UserTarget.user_id)
+        )
+    ).all()
+    targets_map = {uid: int(cnt or 0) for uid, cnt in target_rows}
+
+    has_user_rec = (
+        select(literal(1))
+        .select_from(UserRecording)
+        .where(UserRecording.recording_file_id == RecordingFile.id)
+        .correlate(RecordingFile)
+        .exists()
+    )
+    rec_rows = (
+        await db.execute(
+            select(UserTarget.user_id, func.count(distinct(RecordingFile.id)))
+            .select_from(UserTarget)
+            .join(RecordingSession, RecordingSession.target_id == UserTarget.target_id)
+            .join(RecordingFile, RecordingFile.session_id == RecordingSession.id)
+            .outerjoin(
+                UserRecording,
+                (UserRecording.recording_file_id == RecordingFile.id)
+                & (UserRecording.user_id == UserTarget.user_id),
+            )
+            .where(
+                UserTarget.user_id.in_(user_ids),
+                RecordingFile.state != "deleted",
+                or_(RecordingFile.file_size_bytes.is_(None), RecordingFile.file_size_bytes > 0),
+                or_(UserRecording.user_id.isnot(None), ~has_user_rec),
+            )
+            .group_by(UserTarget.user_id)
+        )
+    ).all()
+    recs_map = {uid: int(cnt or 0) for uid, cnt in rec_rows}
+    return targets_map, recs_map
+
+
 async def _load_user_order_stats(
     db: AsyncSession,
     user_ids: list[uuid.UUID],
@@ -558,9 +634,8 @@ async def list_users(
         count_stmt = count_stmt.where(*base_filter)
     total = (await db.execute(count_stmt)).scalar() or 0
 
-    targets_sub, recs_sub = _user_counts_subqueries(User.id)
     query = (
-        select(User, targets_sub.label("targets_count"), recs_sub.label("recordings_count"))
+        select(User)
         .order_by(User.created_at.desc())
         .offset((page - 1) * page_size)
         .limit(page_size)
@@ -568,18 +643,20 @@ async def list_users(
     if base_filter:
         query = query.where(*base_filter)
 
-    rows = (await db.execute(query)).all()
-    order_stats = await _load_user_order_stats(db, [u.id for u, _, _ in rows])
+    users_page = list((await db.execute(query)).scalars().all())
+    page_ids = [u.id for u in users_page]
+    targets_map, recs_map = await _load_user_counts(db, page_ids)
+    order_stats = await _load_user_order_stats(db, page_ids)
     items = [
         _to_user_admin_out(
             u,
-            t_cnt,
-            r_cnt,
+            targets_map.get(u.id, 0),
+            recs_map.get(u.id, 0),
             paid_orders_count=order_stats.get(u.id, (0, 0, 0))[0],
             refunded_orders_count=order_stats.get(u.id, (0, 0, 0))[1],
             abandoned_24h_count=order_stats.get(u.id, (0, 0, 0))[2],
         )
-        for u, t_cnt, r_cnt in rows
+        for u in users_page
     ]
     return UserListResponse(items=items, total=total, page=page, page_size=page_size)
 
