@@ -32,3 +32,6 @@ graphify-out/
 
 # Rust Pingora gateway build artifacts
 gateway/target/
+
+# Cloudflare Wrangler local cache/state
+.wrangler/

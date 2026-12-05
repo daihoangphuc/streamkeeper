@@ -5,6 +5,13 @@
   "compatibility_date": "2026-12-05",
   "compatibility_flags": ["nodejs_compat"],
   "keep_vars": true,
+  "preview_urls": false,
+  "routes": [
+    {
+      "pattern": "resolver.streamkeeper.dpdns.org",
+      "custom_domain": true
+    }
+  ],
   "vars": {
     "CACHE_TTL_LIVE_SECONDS": "15",
     "CACHE_TTL_OFFLINE_SECONDS": "30"
