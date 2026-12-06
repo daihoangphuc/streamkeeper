@@ -1,0 +1,1243 @@
+//! FFmpeg live recording supervisor for StreamKeeper Edge Worker.
+//!
+//! Full parity with Python `apps/edge_worker/recorder.py`, enhanced with:
+//! - Zero-copy streaming segment uploads (`64 KiB` chunk buffer)
+//! - Cooperative `CancellationToken` graceful drain (salvage + flush + finish-job)
+//! - Non-blocking filesystem & subprocess orchestration with `kill_on_drop(true)`
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+
+use tokio::process::{Child, Command};
+use tokio::time::timeout;
+use tokio_util::sync::CancellationToken;
+use tracing::{error, info, warn};
+
+use crate::api_types::{
+    ClaimedSession, FinishJobRequest, ProgressReportRequest, ProgressReportResponse,
+    RefreshStreamRequest, RefreshStreamResponse, StreamCandidate,
+};
+use crate::config::{
+    is_safe_id, BROWSER_USER_AGENT, FLOOD_MAX_RESPECT_SECONDS, MAX_FAILED_SPAWNS,
+    NO_DATA_WATCHDOG_SECONDS,
+};
+use crate::error::{EdgeError, Result};
+use crate::exporter::terminate_child;
+use crate::hls::{append_salvaged_playlist_entry, measure_hls_duration, parse_segment_number};
+use crate::master_client::{MasterClient, MultipartUpload};
+use crate::retained::{
+    list_ts_files, parse_retry_after_from_body, post_segment, save_retained_state, FloodGate,
+    UploadOutcome,
+};
+use crate::tiktok_resolver::{resolve_candidates_via_worker_url, resolve_tiktok_direct};
+
+/// Repair TikTok HLS GOP packets missing PTS without disturbing B-frame order.
+const HLS_PTS_REPAIR_BSF: &str = "setts=pts=if(eq(PTS\\,NOPTS)\\,PREV_OUTPTS+DURATION\\,PTS)";
+const TIKTOK_REFERER: &str = "https://www.tiktok.com/";
+
+/// Shared dependencies & runtime configuration for a recording session.
+pub struct RecordingContext<'a> {
+    pub client: &'a MasterClient,
+    pub public_client: &'a reqwest::Client,
+    pub flood_gate: &'a FloodGate,
+    pub node_name: &'a str,
+    pub scratch_dir: &'a Path,
+    pub hls_segment_seconds: u32,
+    pub resolver_url: &'a str,
+    pub resolver_key: &'a str,
+}
+
+async fn list_finished_segs(sdir: &Path) -> Vec<String> {
+    let mut rd = match tokio::fs::read_dir(sdir).await {
+        Ok(rd) => rd,
+        Err(_) => return Vec::new(),
+    };
+    let mut names = Vec::new();
+    while let Ok(Some(entry)) = rd.next_entry().await {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if parse_segment_number(&name).is_some() {
+            names.push(name);
+        }
+    }
+    names.sort();
+    names
+}
+
+async fn probe_duration(path: &Path, probe_timeout: Duration) -> f64 {
+    let child = match Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+        ])
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(_) => return 0.0,
+    };
+
+    match timeout(probe_timeout, child.wait_with_output()).await {
+        Ok(Ok(out)) => String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(0.0),
+        _ => 0.0,
+    }
+}
+
+/// Rescue playable `.ts.tmp` segments left behind when FFmpeg stops mid-segment.
+pub async fn salvage_tmp_segments(sdir: &Path, playlist_path: &Path) -> usize {
+    let mut rd = match tokio::fs::read_dir(sdir).await {
+        Ok(rd) => rd,
+        Err(_) => return 0,
+    };
+    let mut entries = Vec::new();
+    while let Ok(Some(entry)) = rd.next_entry().await {
+        entries.push(entry.file_name().to_string_lossy().into_owned());
+    }
+    entries.sort();
+
+    let mut rescued = 0usize;
+    for name in entries {
+        let Some(final_name) = name.strip_suffix(".ts.tmp") else {
+            continue;
+        };
+        let final_name = format!("{final_name}.ts");
+        if parse_segment_number(&final_name).is_none() {
+            continue;
+        }
+        let tmp_path = sdir.join(&name);
+        let final_path = sdir.join(&final_name);
+        let duration = probe_duration(&tmp_path, Duration::from_secs(10)).await;
+        if duration <= 0.0 {
+            let _ = tokio::fs::remove_file(&tmp_path).await;
+            continue;
+        }
+        if tokio::fs::rename(&tmp_path, &final_path).await.is_err() {
+            continue;
+        }
+        if tokio::fs::try_exists(playlist_path).await.unwrap_or(false) {
+            let pl = playlist_path.to_path_buf();
+            let fname = final_name.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                append_salvaged_playlist_entry(&pl, &fname, duration)
+            })
+            .await;
+        }
+        rescued += 1;
+    }
+    rescued
+}
+
+async fn extract_and_upload_thumbnail(
+    client: &MasterClient,
+    session_id: &str,
+    sdir: &Path,
+    seg_file: &Path,
+    seg_filename: &str,
+) -> Option<String> {
+    let thumb_file = sdir.join("thumb.jpg");
+    let attempts: [&[&str]; 2] = [&["-ss", "0.5"], &[]];
+
+    for ss_args in attempts {
+        let mut cmd = Command::new("ffmpeg");
+        cmd.args(["-y", "-nostdin", "-hide_banner", "-loglevel", "error"])
+            .args(ss_args)
+            .arg("-i")
+            .arg(seg_file)
+            .args(["-frames:v", "1", "-q:v", "2"])
+            .arg(&thumb_file)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+
+        if let Ok(mut child) = cmd.spawn() {
+            if timeout(Duration::from_secs(15), child.wait())
+                .await
+                .is_err()
+            {
+                terminate_child(&mut child, Duration::from_secs(1)).await;
+            }
+        }
+
+        if tokio::fs::metadata(&thumb_file)
+            .await
+            .is_ok_and(|m| m.len() > 0)
+        {
+            break;
+        }
+    }
+
+    let result = if tokio::fs::metadata(&thumb_file)
+        .await
+        .is_ok_and(|m| m.len() > 0)
+    {
+        match tokio::fs::read(&thumb_file).await {
+            Ok(bytes) => {
+                let upload = MultipartUpload {
+                    path: "/api/v1/nodes/upload-segment",
+                    text_fields: &[("session_id", session_id), ("filename", "thumb.jpg")],
+                    file_field: "file",
+                    filename: "thumb.jpg",
+                    mime_type: "image/jpeg",
+                    timeout: Duration::from_secs(30),
+                };
+                match client.post_multipart_bytes(&upload, bytes).await {
+                    Ok(resp) if resp.status().is_success() => {
+                        info!(
+                            session_id = session_id,
+                            seg = seg_filename,
+                            "thumbnail_extracted_and_uploaded"
+                        );
+                        Some(format!("{session_id}/thumb.jpg"))
+                    }
+                    Ok(resp) => {
+                        warn!(
+                            session_id = session_id,
+                            status = resp.status().as_u16(),
+                            "thumbnail_upload_rejected"
+                        );
+                        None
+                    }
+                    Err(err) => {
+                        warn!(session_id = session_id, error = %err, "thumbnail_error");
+                        None
+                    }
+                }
+            }
+            Err(err) => {
+                warn!(session_id = session_id, error = %err, "thumbnail_error");
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    let _ = tokio::fs::remove_file(&thumb_file).await;
+    result
+}
+
+/// Build FFmpeg argument vector for live FLV/HLS recording into MPEG-TS HLS segments.
+#[allow(clippy::too_many_arguments)]
+pub fn build_ffmpeg_record_args(
+    stream_url: &str,
+    is_hls: bool,
+    sdir: &Path,
+    out_m3u8: &Path,
+    next_start: u64,
+    hls_segment_seconds: u32,
+    headers_str: &str,
+    referer: &str,
+) -> Vec<String> {
+    let mut seg_flags = String::from("append_list+omit_endlist+independent_segments+temp_file");
+    if next_start > 0 {
+        seg_flags.push_str("+discont_start");
+    }
+
+    let mut args: Vec<String> = vec![
+        "-nostdin".into(),
+        "-loglevel".into(),
+        "warning".into(),
+        "-protocol_whitelist".into(),
+        "http,https,tcp,tls,crypto".into(),
+        "-user_agent".into(),
+        BROWSER_USER_AGENT.into(),
+        "-referer".into(),
+        referer.into(),
+        "-headers".into(),
+        headers_str.into(),
+        "-rw_timeout".into(),
+        "15000000".into(),
+        "-reconnect".into(),
+        "1".into(),
+        "-reconnect_streamed".into(),
+        "1".into(),
+        "-reconnect_delay_max".into(),
+        "10".into(),
+    ];
+
+    if is_hls {
+        args.extend(["-allowed_extensions".into(), "ALL".into()]);
+    } else {
+        args.extend(["-reconnect_at_eof".into(), "1".into()]);
+    }
+
+    args.extend(["-i".into(), stream_url.into(), "-c".into(), "copy".into()]);
+
+    if is_hls {
+        args.extend(["-bsf:v".into(), HLS_PTS_REPAIR_BSF.into()]);
+    }
+
+    let seg_pattern = sdir.join("seg_%05d.ts").to_string_lossy().into_owned();
+    let m3u8_str = out_m3u8.to_string_lossy().into_owned();
+
+    args.extend([
+        "-f".into(),
+        "hls".into(),
+        "-hls_time".into(),
+        hls_segment_seconds.to_string(),
+        "-hls_list_size".into(),
+        "0".into(),
+        "-hls_segment_type".into(),
+        "mpegts".into(),
+        "-hls_flags".into(),
+        seg_flags,
+        "-hls_start_number_source".into(),
+        "generic".into(),
+        "-start_number".into(),
+        next_start.to_string(),
+        "-hls_segment_filename".into(),
+        seg_pattern,
+        m3u8_str,
+    ]);
+
+    args
+}
+
+async fn gather_initial_candidates(
+    ctx: &RecordingContext<'_>,
+    session: &ClaimedSession,
+    platform_str: &str,
+    username: &str,
+    initial_room_id: Option<String>,
+    session_id: &str,
+) -> (Vec<StreamCandidate>, Option<String>) {
+    let mut room_id = initial_room_id;
+    let mut candidates: Vec<StreamCandidate> = Vec::new();
+
+    if !session.stream_urls.is_empty() {
+        for entry in &session.stream_urls {
+            if !entry.url.trim().is_empty() {
+                candidates.push(entry.clone());
+            }
+        }
+    } else if let Some(ref u) = session.stream_url {
+        let trimmed = u.trim();
+        if !trimmed.is_empty() {
+            candidates.push(StreamCandidate {
+                url: trimmed.to_owned(),
+                protocol: if trimmed.contains(".m3u8") {
+                    "hls".to_owned()
+                } else {
+                    "flv".to_owned()
+                },
+                quality: "source".to_owned(),
+            });
+        }
+    }
+
+    let is_tiktok = platform_str.is_empty() || platform_str.eq_ignore_ascii_case("tiktok");
+
+    if candidates.is_empty() && !ctx.resolver_url.is_empty() && is_tiktok {
+        let (worker_cands, worker_room, _) = resolve_candidates_via_worker_url(
+            ctx.public_client,
+            ctx.resolver_url,
+            username,
+            room_id.as_deref(),
+            ctx.resolver_key,
+            false,
+        )
+        .await;
+        if !worker_cands.is_empty() {
+            candidates.extend(worker_cands);
+            if room_id.is_none() {
+                room_id = worker_room;
+            }
+            info!(
+                session_id = session_id,
+                count = candidates.len(),
+                room_id = room_id.as_deref().unwrap_or(""),
+                "worker_resolver_edge_resolution_succeeded"
+            );
+        }
+    }
+
+    if candidates.is_empty() && is_tiktok {
+        let (direct_cands, new_room_id) =
+            resolve_tiktok_direct(ctx.public_client, username, room_id.as_deref()).await;
+        if !direct_cands.is_empty() {
+            candidates.extend(direct_cands);
+            if room_id.is_none() {
+                room_id = new_room_id;
+            }
+            info!(
+                session_id = session_id,
+                count = candidates.len(),
+                room_id = room_id.as_deref().unwrap_or(""),
+                "direct_edge_resolution_succeeded"
+            );
+        }
+    }
+
+    // Prefer FLV over HLS while preserving relative quality ordering
+    candidates.sort_by_key(|c| if c.is_flv() { 0_u8 } else { 1_u8 });
+    (candidates, room_id)
+}
+
+async fn refresh_candidates(
+    ctx: &RecordingContext<'_>,
+    session_id: &str,
+    platform_str: &str,
+    username: &str,
+    room_id: Option<&str>,
+) -> (Vec<StreamCandidate>, Option<bool>) {
+    let mut cands: Vec<StreamCandidate> = Vec::new();
+    let mut live: Option<bool> = None;
+
+    let req = RefreshStreamRequest {
+        node_name: ctx.node_name.to_owned(),
+        session_id: session_id.to_owned(),
+    };
+    match ctx
+        .client
+        .post_json(
+            "/api/v1/nodes/refresh-stream",
+            &req,
+            Duration::from_secs(20),
+        )
+        .await
+    {
+        Ok(resp) if resp.status().is_success() => {
+            if let Ok(data) = resp.json::<RefreshStreamResponse>().await {
+                cands = data
+                    .candidates
+                    .into_iter()
+                    .filter(|c| !c.url.trim().is_empty())
+                    .collect();
+                live = data.is_live;
+            }
+        }
+        Ok(resp) => {
+            warn!(
+                session_id = session_id,
+                status = resp.status().as_u16(),
+                "refresh_stream_rejected"
+            );
+        }
+        Err(err) => {
+            warn!(session_id = session_id, error = %err, "refresh_stream_error");
+        }
+    }
+
+    let is_tiktok = platform_str.is_empty() || platform_str.eq_ignore_ascii_case("tiktok");
+
+    if cands.is_empty() && live != Some(false) && !ctx.resolver_url.is_empty() && is_tiktok {
+        let (worker_cands, _, w_live) = resolve_candidates_via_worker_url(
+            ctx.public_client,
+            ctx.resolver_url,
+            username,
+            room_id,
+            ctx.resolver_key,
+            true,
+        )
+        .await;
+        if !worker_cands.is_empty() {
+            cands = worker_cands;
+            live = Some(true);
+            info!(
+                session_id = session_id,
+                count = cands.len(),
+                "refresh_stream_worker_recovered"
+            );
+        } else if w_live == Some(false) {
+            live = Some(false);
+        }
+    }
+
+    if cands.is_empty() && live != Some(false) && is_tiktok {
+        let (direct_cands, _) = resolve_tiktok_direct(ctx.public_client, username, room_id).await;
+        if !direct_cands.is_empty() {
+            cands = direct_cands;
+            live = Some(true);
+            info!(
+                session_id = session_id,
+                count = cands.len(),
+                "refresh_stream_direct_recovered"
+            );
+        }
+    }
+
+    (cands, live)
+}
+
+async fn upload_manifest_to_master(
+    client: &MasterClient,
+    session_id: &str,
+    out_m3u8: &Path,
+) -> (bool, f64) {
+    if !tokio::fs::try_exists(out_m3u8).await.unwrap_or(false) {
+        return (false, 0.0);
+    }
+
+    let manifest_content = match tokio::fs::read_to_string(out_m3u8).await {
+        Ok(c) => c,
+        Err(err) => {
+            warn!(
+                session_id = session_id,
+                error = %err,
+                "upload_manifest_read_error"
+            );
+            return (false, 0.0);
+        }
+    };
+
+    for attempt in 1_u64..=3 {
+        let form = [
+            ("session_id", session_id),
+            ("manifest_content", manifest_content.as_str()),
+        ];
+        match client
+            .post_form(
+                "/api/v1/nodes/upload-manifest",
+                &form,
+                Duration::from_secs(60),
+            )
+            .await
+        {
+            Ok(resp) => {
+                let status = resp.status();
+                if status.is_success() {
+                    return (true, 0.0);
+                }
+                let body = resp.text().await.unwrap_or_default();
+                if status.as_u16() == 429 {
+                    return (false, parse_retry_after_from_body(&body, 0.0));
+                }
+                let detail: String = body.chars().take(200).collect();
+                warn!(
+                    session_id = session_id,
+                    status = status.as_u16(),
+                    detail = %detail,
+                    attempt = attempt,
+                    "upload_manifest_rejected"
+                );
+                if status.as_u16() < 500 {
+                    return (false, 0.0);
+                }
+            }
+            Err(err) => {
+                let snippet: String = err.to_string().chars().take(200).collect();
+                warn!(
+                    session_id = session_id,
+                    error = %snippet,
+                    attempt = attempt,
+                    "upload_manifest_error"
+                );
+            }
+        }
+        if attempt < 3 {
+            tokio::time::sleep(Duration::from_secs(attempt)).await;
+        }
+    }
+
+    (false, 0.0)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn retain_and_report(
+    ctx: &RecordingContext<'_>,
+    sdir: &Path,
+    session_id: &str,
+    uploaded_sizes: &BTreeMap<String, u64>,
+    duration_seconds: u64,
+    thumbnail_key: Option<&str>,
+    manifest_uploaded: bool,
+    unuploaded_count: usize,
+    reason: &str,
+) {
+    if let Err(err) = save_retained_state(
+        sdir,
+        session_id,
+        ctx.node_name,
+        uploaded_sizes,
+        duration_seconds,
+        thumbnail_key,
+        reason,
+        manifest_uploaded,
+        None,
+    )
+    .await
+    {
+        error!(session_id = session_id, error = %err, "write_retained_marker_failed");
+    }
+
+    let mut total_local_bytes = 0_u64;
+    for seg in list_ts_files(sdir).await {
+        if let Ok(meta) = tokio::fs::metadata(sdir.join(&seg)).await {
+            total_local_bytes = total_local_bytes.saturating_add(meta.len());
+        }
+    }
+
+    warn!(
+        session_id = session_id,
+        unuploaded_segments = unuploaded_count,
+        uploaded_segments = uploaded_sizes.len(),
+        local_bytes = total_local_bytes,
+        "recording_footage_retained"
+    );
+
+    let fail_req = FinishJobRequest {
+        session_id: session_id.to_owned(),
+        node_name: ctx.node_name.to_owned(),
+        status: "failed",
+        error_message: Some(format!(
+            "{reason}: {unuploaded_count} unuploaded segments retained on node scratch"
+        )),
+        file_size_bytes: None,
+        duration_seconds: None,
+        resolution: None,
+        storage_key: None,
+        thumbnail_key: None,
+        format: None,
+        segment_count: None,
+    };
+    let _ = ctx
+        .client
+        .post_json(
+            "/api/v1/nodes/finish-job",
+            &fail_req,
+            Duration::from_secs(15),
+        )
+        .await;
+}
+
+/// Mutable state for segment tracking & flood control inside a single recording session.
+struct SessionUploadState {
+    uploaded_segments: HashSet<String>,
+    uploaded_sizes: BTreeMap<String, u64>,
+    thumbnail_key: Option<String>,
+    total_bytes: u64,
+    local_flood_until: Option<Instant>,
+}
+
+impl SessionUploadState {
+    fn new() -> Self {
+        Self {
+            uploaded_segments: HashSet::new(),
+            uploaded_sizes: BTreeMap::new(),
+            thumbnail_key: None,
+            total_bytes: 0,
+            local_flood_until: None,
+        }
+    }
+
+    fn is_flood_paused(&self) -> bool {
+        self.local_flood_until
+            .is_some_and(|until| Instant::now() < until)
+    }
+
+    fn record_flood(&mut self, retry_after: f64, global_gate: &FloodGate) {
+        let pause = global_gate.record_flood(retry_after);
+        if pause <= 0.0 {
+            return;
+        }
+        let target = Instant::now() + Duration::from_secs_f64(pause);
+        self.local_flood_until = Some(match self.local_flood_until {
+            Some(existing) if existing > target => existing,
+            _ => target,
+        });
+    }
+
+    async fn upload_segment(
+        &mut self,
+        ctx: &RecordingContext<'_>,
+        session_id: &str,
+        sdir: &Path,
+        seg_filename: &str,
+    ) -> bool {
+        let seg_file = sdir.join(seg_filename);
+        if self.is_flood_paused() {
+            return false;
+        }
+        let Ok(meta) = tokio::fs::metadata(&seg_file).await else {
+            return false;
+        };
+        let seg_size = meta.len();
+
+        if self.thumbnail_key.is_none() {
+            self.thumbnail_key =
+                extract_and_upload_thumbnail(ctx.client, session_id, sdir, &seg_file, seg_filename)
+                    .await;
+        }
+
+        match post_segment(ctx.client, session_id, &seg_file, seg_filename).await {
+            UploadOutcome::Ok => {
+                self.uploaded_segments.insert(seg_filename.to_owned());
+                self.uploaded_sizes
+                    .insert(seg_filename.to_owned(), seg_size);
+                self.total_bytes = self.total_bytes.saturating_add(seg_size);
+                let _ = tokio::fs::remove_file(&seg_file).await;
+                true
+            }
+            UploadOutcome::Flood(retry_after) => {
+                self.record_flood(retry_after, ctx.flood_gate);
+                let clamped = retry_after.min(FLOOD_MAX_RESPECT_SECONDS);
+                warn!(
+                    session_id = session_id,
+                    seg = seg_filename,
+                    pause_seconds = (clamped * 10.0).round() / 10.0,
+                    "upload_paused_flood_wait"
+                );
+                false
+            }
+            UploadOutcome::Fail => {
+                warn!(
+                    session_id = session_id,
+                    seg = seg_filename,
+                    "realtime_upload_segment_error"
+                );
+                false
+            }
+        }
+    }
+}
+
+/// Execute one complete FFmpeg live recording lifecycle on this edge worker node.
+pub async fn run_recording_job(
+    ctx: &RecordingContext<'_>,
+    session: ClaimedSession,
+    cancel: CancellationToken,
+) -> Result<()> {
+    let session_id = session.id.trim().to_owned();
+    if !is_safe_id(&session_id) {
+        let preview: String = session_id.chars().take(64).collect();
+        warn!(session_id = %preview, "rejected_invalid_session_id");
+        return Err(EdgeError::InvalidIdentifier {
+            kind: "session_id",
+            value: preview,
+        });
+    }
+
+    let username = session
+        .external_username
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("unknown")
+        .to_owned();
+    let platform_str = session.platform.as_deref().unwrap_or("tiktok").to_owned();
+
+    info!(
+        session_id = %session_id,
+        target = %username,
+        room_id = session.room_id.as_deref().unwrap_or(""),
+        "starting_recording_job"
+    );
+
+    let sdir = ctx.scratch_dir.join(&session_id);
+    tokio::fs::create_dir_all(&sdir)
+        .await
+        .map_err(|source| EdgeError::Io {
+            context: "create_recording_scratch_dir",
+            source,
+        })?;
+    let out_m3u8 = sdir.join("index.m3u8");
+
+    let mut state = SessionUploadState::new();
+    let mut recorded_seconds: u64 = 0;
+    let mut last_exit_code: Option<i32> = None;
+    let mut was_cancelled = false;
+
+    let init_progress = ProgressReportRequest {
+        session_id: session_id.clone(),
+        node_name: ctx.node_name.to_owned(),
+        phase: "recording".to_owned(),
+        progress_done: 1,
+        progress_total: Some(100),
+        progress_bytes_done: None,
+    };
+    let _ = ctx
+        .client
+        .post_json(
+            "/api/v1/nodes/report-progress",
+            &init_progress,
+            Duration::from_secs(15),
+        )
+        .await;
+
+    let (mut candidates, room_id) = gather_initial_candidates(
+        ctx,
+        &session,
+        &platform_str,
+        &username,
+        session.room_id.clone(),
+        &session_id,
+    )
+    .await;
+
+    if candidates.is_empty() {
+        warn!(
+            session_id = %session_id,
+            target = %username,
+            "initial_candidates_empty"
+        );
+    }
+    info!(
+        session_id = %session_id,
+        count = candidates.len(),
+        "stream_candidates_ready"
+    );
+
+    let headers_str = format!("User-Agent: {BROWSER_USER_AGENT}\r\nReferer: {TIKTOK_REFERER}\r\n");
+    let mut failed_urls: HashSet<String> = HashSet::new();
+    let mut known_segs: HashSet<String> = HashSet::new();
+    let mut next_start: u64 = 0;
+    let mut failed_spawns: usize = 0;
+    let mut respawns: usize = 0;
+    let mut stopped = false;
+
+    loop {
+        if cancel.is_cancelled() {
+            was_cancelled = true;
+            break;
+        }
+
+        let mut usable: Vec<StreamCandidate> = candidates
+            .iter()
+            .filter(|c| !failed_urls.contains(&c.url))
+            .cloned()
+            .collect();
+
+        if usable.is_empty() {
+            let (refreshed, is_live_now) = refresh_candidates(
+                ctx,
+                &session_id,
+                &platform_str,
+                &username,
+                room_id.as_deref(),
+            )
+            .await;
+            if is_live_now == Some(false) {
+                info!(
+                    session_id = %session_id,
+                    respawns = respawns,
+                    "live_ended_by_master"
+                );
+                break;
+            }
+            if !refreshed.is_empty() {
+                candidates = refreshed;
+                usable = candidates
+                    .iter()
+                    .filter(|c| !failed_urls.contains(&c.url))
+                    .cloned()
+                    .collect();
+            }
+            if usable.is_empty() {
+                warn!(
+                    session_id = %session_id,
+                    respawns = respawns,
+                    "no_usable_stream_candidates"
+                );
+                break;
+            }
+        }
+
+        let cand = usable[0].clone();
+        let stream_url = cand.url.clone();
+        let is_hls = cand.is_hls();
+        let args = build_ffmpeg_record_args(
+            &stream_url,
+            is_hls,
+            &sdir,
+            &out_m3u8,
+            next_start,
+            ctx.hls_segment_seconds,
+            &headers_str,
+            TIKTOK_REFERER,
+        );
+
+        let mut child: Child = match Command::new("ffmpeg")
+            .args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit())
+            .kill_on_drop(true)
+            .spawn()
+        {
+            Ok(c) => c,
+            Err(err) => {
+                error!(
+                    session_id = %session_id,
+                    error = %err,
+                    "ffmpeg_spawn_failed"
+                );
+                failed_spawns += 1;
+                failed_urls.insert(stream_url);
+                if failed_spawns >= MAX_FAILED_SPAWNS {
+                    break;
+                }
+                continue;
+            }
+        };
+
+        let spawn_known = known_segs.clone();
+        info!(
+            session_id = %session_id,
+            pid = child.id().unwrap_or(0),
+            attempt = respawns + 1,
+            protocol = %cand.protocol,
+            start_number = next_start,
+            "ffmpeg_process_started"
+        );
+
+        // Initial 4s startup grace (cancellable)
+        tokio::select! {
+            () = cancel.cancelled() => {
+                was_cancelled = true;
+                info!(session_id = %session_id, "recording_job_cancelled");
+                terminate_child(&mut child, Duration::from_secs(5)).await;
+                break;
+            }
+            () = tokio::time::sleep(Duration::from_secs(4)) => {}
+        }
+
+        let disk_segs = list_finished_segs(&sdir).await;
+        if let Ok(Some(exit_status)) = child.try_wait() {
+            last_exit_code = exit_status.code();
+            if !exit_status.success() && disk_segs.is_empty() {
+                let preview: String = stream_url.chars().take(70).collect();
+                warn!(
+                    url = %preview,
+                    exit_code = last_exit_code.unwrap_or(-1),
+                    "candidate_failed_early"
+                );
+                failed_urls.insert(stream_url);
+                failed_spawns += 1;
+                if failed_spawns >= MAX_FAILED_SPAWNS {
+                    warn!(session_id = %session_id, "spawn_fail_cap_reached");
+                    break;
+                }
+                continue;
+            }
+        }
+
+        for fname in &disk_segs {
+            known_segs.insert(fname.clone());
+            if let Some(idx) = parse_segment_number(fname) {
+                next_start = next_start.max(idx.saturating_add(1));
+            }
+        }
+
+        let mut last_seg_count = known_segs.len();
+        let mut last_seg_progress = Instant::now();
+
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    last_exit_code = status.code();
+                    break;
+                }
+                Ok(None) => {}
+                Err(_) => break,
+            }
+
+            tokio::select! {
+                () = cancel.cancelled() => {
+                    was_cancelled = true;
+                    info!(session_id = %session_id, "recording_job_cancelled");
+                    terminate_child(&mut child, Duration::from_secs(5)).await;
+                    break;
+                }
+                () = tokio::time::sleep(Duration::from_secs(4)) => {}
+            }
+
+            recorded_seconds = recorded_seconds.saturating_add(4);
+
+            let disk_segs = list_finished_segs(&sdir).await;
+            for fname in &disk_segs {
+                known_segs.insert(fname.clone());
+                if let Some(idx) = parse_segment_number(fname) {
+                    next_start = next_start.max(idx.saturating_add(1));
+                }
+            }
+
+            if known_segs.len() > last_seg_count {
+                last_seg_count = known_segs.len();
+                last_seg_progress = Instant::now();
+            } else if last_seg_progress.elapsed().as_secs_f64() > NO_DATA_WATCHDOG_SECONDS {
+                warn!(
+                    session_id = %session_id,
+                    no_data_seconds = NO_DATA_WATCHDOG_SECONDS,
+                    segments_so_far = last_seg_count,
+                    "ffmpeg_no_data_watchdog"
+                );
+                terminate_child(&mut child, Duration::from_secs(10)).await;
+                break;
+            }
+
+            for seg in &disk_segs {
+                if !state.uploaded_segments.contains(seg) {
+                    state.upload_segment(ctx, &session_id, &sdir, seg).await;
+                }
+            }
+
+            let prog_req = ProgressReportRequest {
+                session_id: session_id.clone(),
+                node_name: ctx.node_name.to_owned(),
+                phase: "recording".to_owned(),
+                progress_done: recorded_seconds,
+                progress_total: None,
+                progress_bytes_done: Some(state.total_bytes),
+            };
+            match ctx
+                .client
+                .post_json(
+                    "/api/v1/nodes/report-progress",
+                    &prog_req,
+                    Duration::from_secs(15),
+                )
+                .await
+            {
+                Ok(resp) => {
+                    let code = resp.status().as_u16();
+                    let should_stop = if code == 400 || code == 404 {
+                        true
+                    } else {
+                        resp.json::<ProgressReportResponse>()
+                            .await
+                            .is_ok_and(|p| p.should_stop)
+                    };
+                    if should_stop {
+                        info!(session_id = %session_id, "stop_signal_received");
+                        stopped = true;
+                        terminate_child(&mut child, Duration::from_secs(10)).await;
+                        break;
+                    }
+                }
+                Err(err) => {
+                    warn!(session_id = %session_id, error = %err, "report_progress_failed");
+                }
+            }
+        }
+
+        if was_cancelled || stopped {
+            break;
+        }
+
+        let new_count = known_segs.difference(&spawn_known).count();
+        if new_count > 0 {
+            failed_spawns = 0;
+        } else {
+            failed_spawns += 1;
+            failed_urls.insert(stream_url);
+        }
+
+        if failed_spawns >= MAX_FAILED_SPAWNS {
+            warn!(
+                session_id = %session_id,
+                failed_spawns = failed_spawns,
+                "spawn_fail_cap_reached"
+            );
+            break;
+        }
+
+        respawns += 1;
+        let (refreshed, is_live_now) = refresh_candidates(
+            ctx,
+            &session_id,
+            &platform_str,
+            &username,
+            room_id.as_deref(),
+        )
+        .await;
+        if is_live_now == Some(false) {
+            info!(
+                session_id = %session_id,
+                respawns = respawns,
+                "live_ended_by_master"
+            );
+            break;
+        }
+        if !refreshed.is_empty() {
+            candidates = refreshed;
+        }
+
+        tokio::select! {
+            () = cancel.cancelled() => {
+                was_cancelled = true;
+                info!(session_id = %session_id, "recording_job_cancelled");
+                break;
+            }
+            () = tokio::time::sleep(Duration::from_secs(3)) => {}
+        }
+    }
+
+    // ── Finalization (runs identically for normal stop AND graceful shutdown) ──
+    salvage_tmp_segments(&sdir, &out_m3u8).await;
+
+    for seg in list_ts_files(&sdir).await {
+        if !state.uploaded_segments.contains(&seg) {
+            state.upload_segment(ctx, &session_id, &sdir, &seg).await;
+        }
+    }
+
+    let m3u8_for_dur = out_m3u8.clone();
+    let duration_seconds =
+        tokio::task::spawn_blocking(move || measure_hls_duration(&m3u8_for_dur, recorded_seconds))
+            .await
+            .unwrap_or(recorded_seconds);
+
+    let local_segs = list_ts_files(&sdir).await;
+    let unuploaded_segs: Vec<String> = local_segs
+        .into_iter()
+        .filter(|s| !state.uploaded_segments.contains(s))
+        .collect();
+
+    let m3u8_exists = tokio::fs::try_exists(&out_m3u8).await.unwrap_or(false);
+    let mut manifest_uploaded = false;
+    if unuploaded_segs.is_empty() && !state.uploaded_segments.is_empty() && m3u8_exists {
+        let (ok, m_retry) = upload_manifest_to_master(ctx.client, &session_id, &out_m3u8).await;
+        manifest_uploaded = ok;
+        if m_retry > 0.0 {
+            state.record_flood(m_retry, ctx.flood_gate);
+        }
+    }
+
+    let must_retain = !unuploaded_segs.is_empty()
+        || (!state.uploaded_segments.is_empty() && m3u8_exists && !manifest_uploaded);
+
+    if must_retain {
+        let reason = match (was_cancelled, state.is_flood_paused()) {
+            (true, true) => "telegram flood wait (cancelled)",
+            (true, false) => "cancelled with unuploaded segments",
+            (false, true) => "telegram flood wait",
+            (false, false) => "incomplete segment/manifest upload",
+        };
+        retain_and_report(
+            ctx,
+            &sdir,
+            &session_id,
+            &state.uploaded_sizes,
+            duration_seconds,
+            state.thumbnail_key.as_deref(),
+            manifest_uploaded,
+            unuploaded_segs.len(),
+            reason,
+        )
+        .await;
+        return Ok(());
+    }
+
+    if state.uploaded_segments.is_empty() || state.total_bytes == 0 {
+        warn!(session_id = %session_id, "recording_produced_zero_bytes");
+        let err_msg = if was_cancelled {
+            "Cancelled before segments captured".to_owned()
+        } else {
+            let code_str = last_exit_code
+                .map(|c| c.to_string())
+                .unwrap_or_else(|| "unknown".to_owned());
+            format!("FFmpeg exited with code {code_str}; 0 segments captured")
+        };
+        let fail_req = FinishJobRequest {
+            session_id: session_id.clone(),
+            node_name: ctx.node_name.to_owned(),
+            status: "failed",
+            error_message: Some(err_msg),
+            file_size_bytes: Some(0),
+            duration_seconds: Some(duration_seconds),
+            resolution: None,
+            storage_key: None,
+            thumbnail_key: state.thumbnail_key.clone(),
+            format: Some("hls"),
+            segment_count: Some(0),
+        };
+        let _ = ctx
+            .client
+            .post_json(
+                "/api/v1/nodes/finish-job",
+                &fail_req,
+                Duration::from_secs(15),
+            )
+            .await;
+    } else {
+        let ok_req = FinishJobRequest {
+            session_id: session_id.clone(),
+            node_name: ctx.node_name.to_owned(),
+            status: "finished",
+            error_message: None,
+            file_size_bytes: Some(state.total_bytes),
+            duration_seconds: Some(duration_seconds),
+            resolution: None,
+            storage_key: Some(format!("{session_id}/index.m3u8")),
+            thumbnail_key: state.thumbnail_key.clone(),
+            format: Some("hls"),
+            segment_count: Some(state.uploaded_segments.len()),
+        };
+        let _ = ctx
+            .client
+            .post_json("/api/v1/nodes/finish-job", &ok_req, Duration::from_secs(15))
+            .await;
+        info!(
+            session_id = %session_id,
+            duration = duration_seconds,
+            size_bytes = state.total_bytes,
+            segments = state.uploaded_segments.len(),
+            thumbnail = state.thumbnail_key.is_some(),
+            "recording_job_finished"
+        );
+    }
+
+    let _ = tokio::fs::remove_dir_all(&sdir).await;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn build_ffmpeg_record_args_differs_correctly_for_flv_vs_hls() {
+        let sdir = PathBuf::from("/tmp/sk/session-1");
+        let out_m3u8 = sdir.join("index.m3u8");
+        let headers = "User-Agent: test\r\nReferer: https://www.tiktok.com/\r\n";
+
+        let flv_args = build_ffmpeg_record_args(
+            "https://pull.example.com/live.flv",
+            false,
+            &sdir,
+            &out_m3u8,
+            0,
+            10,
+            headers,
+            TIKTOK_REFERER,
+        );
+        assert!(flv_args.contains(&"-reconnect_at_eof".to_owned()));
+        assert!(!flv_args.contains(&"-allowed_extensions".to_owned()));
+        assert!(!flv_args.contains(&"-bsf:v".to_owned()));
+        assert!(flv_args
+            .iter()
+            .any(|a| a == "append_list+omit_endlist+independent_segments+temp_file"));
+
+        let hls_args = build_ffmpeg_record_args(
+            "https://pull.example.com/live.m3u8",
+            true,
+            &sdir,
+            &out_m3u8,
+            5,
+            8,
+            headers,
+            TIKTOK_REFERER,
+        );
+        assert!(hls_args.contains(&"-allowed_extensions".to_owned()));
+        assert!(hls_args.contains(&"-bsf:v".to_owned()));
+        assert!(hls_args.contains(&HLS_PTS_REPAIR_BSF.to_owned()));
+        assert!(hls_args.iter().any(|a| a.contains("+discont_start")));
+        assert!(hls_args.contains(&"8".to_owned()));
+        assert!(hls_args.contains(&"5".to_owned()));
+    }
+}

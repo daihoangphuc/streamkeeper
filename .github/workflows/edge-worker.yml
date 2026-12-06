@@ -1,0 +1,197 @@
+name: Build & Verify Rust Edge Worker
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "edge-worker/**"
+      - "docker/edge-worker.Dockerfile"
+      - ".github/workflows/edge-worker.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "edge-worker/**"
+      - "docker/edge-worker.Dockerfile"
+      - ".github/workflows/edge-worker.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  # ────────────────────────────────────────────────────────────────
+  # QUALITY GATE — fmt, strict clippy (warnings + perf), tests, RustSec audit
+  # ────────────────────────────────────────────────────────────────
+  edge_worker_quality:
+    name: Rust Edge Worker quality (fmt, clippy, test, audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: edge-worker
+
+      - name: Cargo fmt check
+        run: cargo fmt --manifest-path edge-worker/Cargo.toml -- --check
+
+      - name: Clippy (warnings + perf)
+        run: cargo clippy --manifest-path edge-worker/Cargo.toml --locked --all-targets -- -D warnings -D clippy::perf
+
+      - name: Cargo test
+        run: cargo test --manifest-path edge-worker/Cargo.toml --locked
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
+        with:
+          tool: cargo-audit
+
+      - name: RustSec vulnerability audit
+        run: cargo audit --file edge-worker/Cargo.lock
+
+  # ────────────────────────────────────────────────────────────────
+  # RELEASE BINARY VERIFICATION — Linux x86_64 (native) & ARM64 (cross)
+  # ────────────────────────────────────────────────────────────────
+  build_release_binaries:
+    name: Build release binary (${{ matrix.arch }})
+    needs: [edge_worker_quality]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: linux-amd64
+            target: x86_64-unknown-linux-gnu
+            cross: "false"
+          - arch: linux-arm64
+            target: aarch64-unknown-linux-gnu
+            cross: "true"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install ARM64 cross-linker
+        if: matrix.cross == 'true'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: edge-worker
+          key: edge-worker-${{ matrix.arch }}
+
+      - name: Build optimized release binary
+        env:
+          CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+        run: cargo build --manifest-path edge-worker/Cargo.toml --release --locked --target ${{ matrix.target }}
+
+      - name: Smoke test & measure binary size
+        run: |
+          BIN="edge-worker/target/${{ matrix.target }}/release/streamkeeper-edge-worker"
+          if [ "${{ matrix.cross }}" = "false" ]; then
+            "$BIN" --version
+            "$BIN" --help >/dev/null
+          else
+            file "$BIN"
+          fi
+          SIZE_BYTES=$(stat -c%s "$BIN")
+          SIZE_MB=$(awk "BEGIN { printf \"%.2f\", $SIZE_BYTES / 1048576 }")
+          echo "Binary (${{ matrix.arch }}): ${SIZE_MB} MiB (${SIZE_BYTES} bytes)" >> "$GITHUB_STEP_SUMMARY"
+
+  # ────────────────────────────────────────────────────────────────
+  # DOCKER BUILD & TRIVY SCAN — push GHCR image on main / dispatch
+  # ────────────────────────────────────────────────────────────────
+  docker_build:
+    name: Build Docker image & Trivy scan
+    needs: [edge_worker_quality]
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: build-edge-worker-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Prepare image metadata
+        id: prep
+        env:
+          REPO_NAME: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          REPO_LOWER=$(printf '%s' "$REPO_NAME" | tr '[:upper:]' '[:lower:]')
+          printf 'image_repo=%s/%s\n' "$REGISTRY" "$REPO_LOWER" >> "$GITHUB_OUTPUT"
+          printf 'image_ref=%s/%s/streamkeeper-edge-worker:%s\n' "$REGISTRY" "$REPO_LOWER" "$COMMIT_SHA" >> "$GITHUB_OUTPUT"
+          printf 'os_security_epoch=%s\n' "$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+      - name: Build (and push on main) edge-worker image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: docker/edge-worker.Dockerfile
+          platforms: linux/amd64
+          pull: true
+          push: ${{ github.event_name != 'pull_request' }}
+          load: ${{ github.event_name == 'pull_request' }}
+          build-args: |
+            OS_SECURITY_EPOCH=${{ steps.prep.outputs.os_security_epoch }}
+          tags: |
+            ${{ steps.prep.outputs.image_repo }}/streamkeeper-edge-worker:latest
+            ${{ steps.prep.outputs.image_repo }}/streamkeeper-edge-worker:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=edge-worker
+          cache-to: type=gha,mode=max,scope=edge-worker
+
+      - name: Trivy image scan
+        if: github.event_name != 'pull_request'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.prep.outputs.image_ref }}
+          format: table
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"

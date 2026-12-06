@@ -1,0 +1,74 @@
+[package]
+name = "streamkeeper-edge-worker"
+version = "2.0.0"
+edition = "2021"
+rust-version = "1.82"
+description = "Standalone ultra-lightweight Rust Edge Worker daemon for StreamKeeper"
+publish = false
+
+[lib]
+name = "streamkeeper_edge_worker"
+path = "src/lib.rs"
+
+[[bin]]
+name = "streamkeeper-edge-worker"
+path = "src/main.rs"
+
+[dependencies]
+# Async runtime & process/FS primitives (bounded threads configured in main.rs)
+tokio = { version = "1.44", features = [
+    "rt-multi-thread",
+    "macros",
+    "signal",
+    "fs",
+    "io-util",
+    "process",
+    "time",
+    "sync",
+] }
+tokio-util = { version = "0.7", features = ["io"] }
+
+# Pure-Rust HTTP client (rustls + webpki roots, zero OpenSSL, streaming multipart)
+reqwest = { version = "0.12", default-features = false, features = [
+    "rustls-tls",
+    "http2",
+    "json",
+    "multipart",
+    "stream",
+    "gzip",
+] }
+
+# Serialization & data parsing
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+regex = "1.11"
+url = "2.5"
+uuid = { version = "1.16", features = ["v4"] }
+thiserror = "2.0"
+
+# Structured JSON / pretty logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+
+# Lightweight cross-platform CPU/RAM/Disk telemetry (only system + disk features)
+sysinfo = { version = "0.33", default-features = false, features = ["system", "disk"] }
+
+[dev-dependencies]
+tempfile = "3.19"
+tokio = { version = "1.44", features = ["net"] }
+axum = { version = "0.8", default-features = false, features = [
+    "http1",
+    "json",
+    "multipart",
+    "query",
+    "tokio",
+    "form",
+] }
+
+[profile.release]
+# Optimize for small binary footprint & high I/O efficiency on constrained edge VPS / ARM nodes
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"

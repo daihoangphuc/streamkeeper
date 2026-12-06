@@ -1,0 +1,540 @@
+//! Zero-copy segment upload, Telegram FloodWait handling, and retained-footage sweeper.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tokio_util::sync::CancellationToken;
+use tracing::{error, info, warn};
+use uuid::Uuid;
+
+use crate::api_types::FinishJobRequest;
+use crate::config::{
+    is_safe_id, FLOOD_DEFAULT_PAUSE_SECONDS, FLOOD_MAX_RESPECT_SECONDS, RETAINED_MAX_AGE_SECONDS,
+};
+use crate::master_client::{MasterClient, MultipartUpload};
+
+/// Outcome of attempting to upload a single `.ts` segment to Master.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum UploadOutcome {
+    Ok,
+    Flood(f64),
+    Fail,
+}
+
+/// Shared monotonic FloodWait pause gate (sync mutex, never held across `.await`).
+#[derive(Debug, Default)]
+pub struct FloodGate {
+    until: Mutex<Option<Instant>>,
+}
+
+impl FloodGate {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Record a FloodWait pause clamped to [`FLOOD_MAX_RESPECT_SECONDS`].
+    pub fn record_flood(&self, retry_after_secs: f64) -> f64 {
+        let pause = if retry_after_secs.is_finite() && retry_after_secs > 0.0 {
+            retry_after_secs.min(FLOOD_MAX_RESPECT_SECONDS)
+        } else {
+            0.0
+        };
+        if pause <= 0.0 {
+            return 0.0;
+        }
+        let target = Instant::now() + Duration::from_secs_f64(pause);
+        if let Ok(mut guard) = self.until.lock() {
+            let next = match *guard {
+                Some(existing) if existing > target => existing,
+                _ => target,
+            };
+            *guard = Some(next);
+        }
+        pause
+    }
+
+    /// Returns true if uploads are currently paused due to an active FloodWait.
+    pub fn is_paused(&self) -> bool {
+        self.until
+            .lock()
+            .ok()
+            .and_then(|guard| *guard)
+            .is_some_and(|deadline| Instant::now() < deadline)
+    }
+}
+
+/// On-disk atomic marker (`retained.json`) enabling crash-safe sweeper recovery.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RetainedMarker {
+    pub session_id: String,
+    pub node_name: String,
+    pub reason: String,
+    pub created_at: f64,
+    pub duration_seconds: u64,
+    pub thumbnail_key: Option<String>,
+    #[serde(default)]
+    pub manifest_uploaded: bool,
+    #[serde(default)]
+    pub segments: BTreeMap<String, u64>,
+}
+
+/// Extract Telegram `retry_after` seconds from a Master HTTP 429 JSON response body.
+pub fn parse_retry_after_from_body(body: &str, default_pause: f64) -> f64 {
+    let mut retry_after = 0.0_f64;
+    if let Ok(val) = serde_json::from_str::<Value>(body) {
+        if let Some(detail) = val.get("detail").and_then(Value::as_object) {
+            if let Some(ra) = detail.get("retry_after") {
+                if let Some(f) = ra.as_f64() {
+                    if f.is_finite() {
+                        retry_after = f;
+                    }
+                } else if let Some(s) = ra.as_str() {
+                    if let Ok(f) = s.trim().parse::<f64>() {
+                        if f.is_finite() {
+                            retry_after = f;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if retry_after <= 0.0 && default_pause > 0.0 {
+        default_pause
+    } else {
+        retry_after
+    }
+}
+
+/// Stream-upload a single MPEG-TS segment to Master `/api/v1/nodes/upload-segment`.
+pub async fn post_segment(
+    client: &MasterClient,
+    session_id: &str,
+    seg_path: &Path,
+    seg_filename: &str,
+) -> UploadOutcome {
+    let upload = MultipartUpload {
+        path: "/api/v1/nodes/upload-segment",
+        text_fields: &[("session_id", session_id), ("filename", seg_filename)],
+        file_field: "file",
+        filename: seg_filename,
+        mime_type: "video/mp2t",
+        timeout: Duration::from_secs(60),
+    };
+    let resp = match client.post_multipart_file(&upload, seg_path).await {
+        Ok(r) => r,
+        Err(err) => {
+            let msg = err.to_string();
+            let snippet: String = msg.chars().take(200).collect();
+            warn!(
+                session_id = session_id,
+                seg = seg_filename,
+                error = %snippet,
+                "upload_segment_request_error"
+            );
+            return UploadOutcome::Fail;
+        }
+    };
+
+    let status = resp.status();
+    if status.is_success() {
+        return UploadOutcome::Ok;
+    }
+
+    let body = resp.text().await.unwrap_or_default();
+    if status.as_u16() == 429 {
+        let retry = parse_retry_after_from_body(&body, FLOOD_DEFAULT_PAUSE_SECONDS);
+        return UploadOutcome::Flood(retry);
+    }
+
+    let detail: String = body.chars().take(200).collect();
+    warn!(
+        session_id = session_id,
+        seg = seg_filename,
+        status = status.as_u16(),
+        detail = %detail,
+        "upload_segment_rejected"
+    );
+    UploadOutcome::Fail
+}
+
+fn unix_timestamp_secs() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}
+
+/// Atomically persist `retained.json` (`retained.json.tmp` -> `rename`).
+pub async fn write_retained_marker(sdir: &Path, marker: &RetainedMarker) -> std::io::Result<()> {
+    let payload = serde_json::to_vec(marker)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    let tmp = sdir.join("retained.json.tmp");
+    let final_path = sdir.join("retained.json");
+    tokio::fs::write(&tmp, payload).await?;
+    tokio::fs::rename(&tmp, &final_path).await?;
+    Ok(())
+}
+
+/// Convenience builder + atomic writer for `retained.json`.
+#[allow(clippy::too_many_arguments)]
+pub async fn save_retained_state(
+    sdir: &Path,
+    session_id: &str,
+    node_name: &str,
+    uploaded: &BTreeMap<String, u64>,
+    duration_seconds: u64,
+    thumbnail_key: Option<&str>,
+    reason: &str,
+    manifest_uploaded: bool,
+    created_at_override: Option<f64>,
+) -> std::io::Result<()> {
+    let marker = RetainedMarker {
+        session_id: session_id.to_owned(),
+        node_name: node_name.to_owned(),
+        reason: reason.to_owned(),
+        created_at: created_at_override.unwrap_or_else(unix_timestamp_secs),
+        duration_seconds,
+        thumbnail_key: thumbnail_key.map(str::to_owned),
+        manifest_uploaded,
+        segments: uploaded.clone(),
+    };
+    write_retained_marker(sdir, &marker).await
+}
+
+/// Load and validate `retained.json` from a scratch session directory.
+pub async fn load_retained_marker(sdir: &Path) -> Option<RetainedMarker> {
+    let path = sdir.join("retained.json");
+    let bytes = tokio::fs::read(&path).await.ok()?;
+    let marker: RetainedMarker = serde_json::from_slice(&bytes).ok()?;
+    if !is_safe_id(&marker.session_id) {
+        return None;
+    }
+    Uuid::parse_str(&marker.session_id).ok()?;
+    Some(marker)
+}
+
+/// List sorted `.ts` segment filenames inside `sdir`.
+pub async fn list_ts_files(sdir: &Path) -> Vec<String> {
+    let mut entries = match tokio::fs::read_dir(sdir).await {
+        Ok(rd) => rd,
+        Err(_) => return Vec::new(),
+    };
+    let mut names = Vec::new();
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".ts") {
+            names.push(name);
+        }
+    }
+    names.sort();
+    names
+}
+
+/// Flush one retained session directory: upload remaining `.ts` segments, `index.m3u8`, and `finish-job`.
+///
+/// Returns `(completed_and_safe_to_delete, retry_after_if_429)`.
+pub async fn flush_retained_dir(
+    client: &MasterClient,
+    node_name: &str,
+    sdir: &Path,
+) -> (bool, f64) {
+    let Some(mut marker) = load_retained_marker(sdir).await else {
+        return (false, 0.0);
+    };
+    let session_id = marker.session_id.clone();
+    let original_created_at = marker.created_at;
+
+    let local_segs = list_ts_files(sdir).await;
+    for seg in &local_segs {
+        if marker.segments.contains_key(seg) {
+            continue;
+        }
+        let seg_path = sdir.join(seg);
+        let Ok(meta) = tokio::fs::metadata(&seg_path).await else {
+            continue;
+        };
+        let seg_size = meta.len();
+
+        match post_segment(client, &session_id, &seg_path, seg).await {
+            UploadOutcome::Ok => {
+                marker.segments.insert(seg.clone(), seg_size);
+                let _ = tokio::fs::remove_file(&seg_path).await;
+                marker.node_name = node_name.to_owned();
+                marker.created_at = original_created_at;
+                if let Err(err) = write_retained_marker(sdir, &marker).await {
+                    warn!(session_id = %session_id, error = %err, "retained_marker_update_failed");
+                }
+            }
+            UploadOutcome::Flood(retry_after) => {
+                return (false, retry_after);
+            }
+            UploadOutcome::Fail => {}
+        }
+    }
+
+    if local_segs.iter().any(|s| !marker.segments.contains_key(s)) {
+        return (false, 0.0);
+    }
+
+    let playlist = sdir.join("index.m3u8");
+    if !marker.manifest_uploaded {
+        if !tokio::fs::try_exists(&playlist).await.unwrap_or(false) {
+            error!(session_id = %session_id, "retained_manifest_missing");
+            let fail_req = FinishJobRequest {
+                session_id: session_id.clone(),
+                node_name: node_name.to_owned(),
+                status: "failed",
+                error_message: Some(
+                    "retained flush aborted: index.m3u8 missing on node scratch".to_owned(),
+                ),
+                file_size_bytes: None,
+                duration_seconds: None,
+                resolution: None,
+                storage_key: None,
+                thumbnail_key: None,
+                format: None,
+                segment_count: None,
+            };
+            let _ = client
+                .post_json(
+                    "/api/v1/nodes/finish-job",
+                    &fail_req,
+                    Duration::from_secs(30),
+                )
+                .await;
+            return (true, 0.0);
+        }
+
+        let manifest_content = match tokio::fs::read_to_string(&playlist).await {
+            Ok(content) => content,
+            Err(err) => {
+                warn!(session_id = %session_id, error = %err, "retained_manifest_error");
+                return (false, 0.0);
+            }
+        };
+
+        let form = [
+            ("session_id", session_id.as_str()),
+            ("manifest_content", manifest_content.as_str()),
+        ];
+        let resp = match client
+            .post_form(
+                "/api/v1/nodes/upload-manifest",
+                &form,
+                Duration::from_secs(60),
+            )
+            .await
+        {
+            Ok(r) => r,
+            Err(err) => {
+                let snippet: String = err.to_string().chars().take(200).collect();
+                warn!(session_id = %session_id, error = %snippet, "retained_manifest_error");
+                return (false, 0.0);
+            }
+        };
+
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        if status.as_u16() == 429 {
+            return (false, parse_retry_after_from_body(&body, 0.0));
+        }
+        if !status.is_success() {
+            let detail: String = body.chars().take(200).collect();
+            warn!(
+                session_id = %session_id,
+                status = status.as_u16(),
+                detail = %detail,
+                "retained_manifest_rejected"
+            );
+            return (false, 0.0);
+        }
+
+        marker.manifest_uploaded = true;
+        marker.node_name = node_name.to_owned();
+        marker.created_at = original_created_at;
+        let _ = write_retained_marker(sdir, &marker).await;
+    }
+
+    let total_bytes: u64 = marker.segments.values().copied().sum();
+    let finish_req = FinishJobRequest {
+        session_id: session_id.clone(),
+        node_name: node_name.to_owned(),
+        status: "finished",
+        error_message: None,
+        file_size_bytes: Some(total_bytes),
+        duration_seconds: Some(marker.duration_seconds),
+        resolution: None,
+        storage_key: Some(format!("{session_id}/index.m3u8")),
+        thumbnail_key: marker.thumbnail_key.clone(),
+        format: Some("hls"),
+        segment_count: Some(marker.segments.len()),
+    };
+
+    let resp = match client
+        .post_json(
+            "/api/v1/nodes/finish-job",
+            &finish_req,
+            Duration::from_secs(30),
+        )
+        .await
+    {
+        Ok(r) => r,
+        Err(_) => return (false, 0.0),
+    };
+
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+    if status.as_u16() == 429 {
+        return (false, parse_retry_after_from_body(&body, 0.0));
+    }
+    if status.is_success() {
+        info!(
+            session_id = %session_id,
+            segments = marker.segments.len(),
+            size_bytes = total_bytes,
+            "retained_session_flushed"
+        );
+        return (true, 0.0);
+    }
+
+    let detail: String = body.chars().take(200).collect();
+    warn!(
+        session_id = %session_id,
+        status = status.as_u16(),
+        detail = %detail,
+        "retained_finish_job_rejected"
+    );
+    (false, 0.0)
+}
+
+/// Run a single sweep pass across `scratch_dir` to recover or expire retained directories.
+pub async fn sweep_retained_once(
+    client: &MasterClient,
+    node_name: &str,
+    scratch_dir: &Path,
+    flood_gate: &FloodGate,
+) {
+    if flood_gate.is_paused() {
+        return;
+    }
+
+    let mut rd = match tokio::fs::read_dir(scratch_dir).await {
+        Ok(rd) => rd,
+        Err(_) => return,
+    };
+
+    let mut subdirs: Vec<PathBuf> = Vec::new();
+    while let Ok(Some(entry)) = rd.next_entry().await {
+        if entry.file_type().await.is_ok_and(|ft| ft.is_dir()) {
+            subdirs.push(entry.path());
+        }
+    }
+    subdirs.sort();
+
+    for sdir in subdirs {
+        let Some(marker) = load_retained_marker(&sdir).await else {
+            continue;
+        };
+
+        let age = (unix_timestamp_secs() - marker.created_at).max(0.0);
+        if age > RETAINED_MAX_AGE_SECONDS {
+            error!(
+                session_id = %marker.session_id,
+                age_hours = ((age / 3600.0) * 10.0).round() / 10.0,
+                reason = "older than 24h without successful flush; disk reclaim",
+                "retained_session_abandoned"
+            );
+            let _ = tokio::fs::remove_dir_all(&sdir).await;
+            continue;
+        }
+
+        let (done, retry_after) = flush_retained_dir(client, node_name, &sdir).await;
+        if done {
+            let _ = tokio::fs::remove_dir_all(&sdir).await;
+        } else if retry_after > 0.0 {
+            let pause = flood_gate.record_flood(retry_after);
+            warn!(
+                session_id = %marker.session_id,
+                pause_seconds = (pause * 10.0).round() / 10.0,
+                "retained_flush_paused_flood"
+            );
+            break;
+        }
+    }
+}
+
+/// Periodic sweeper loop recovering retained footage once FloodWait lifts.
+pub async fn retained_sweeper_loop(
+    client: &MasterClient,
+    node_name: &str,
+    scratch_dir: &Path,
+    flood_gate: &FloodGate,
+    interval: Duration,
+    cancel: CancellationToken,
+) {
+    loop {
+        tokio::select! {
+            () = cancel.cancelled() => break,
+            () = tokio::time::sleep(interval) => {
+                sweep_retained_once(client, node_name, scratch_dir, flood_gate).await;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_retry_after_handles_valid_and_fallback() {
+        let body = r#"{"detail":{"status":"flood_wait","retry_after":45}}"#;
+        assert!((parse_retry_after_from_body(body, 300.0) - 45.0).abs() < 1e-6);
+
+        let missing = r#"{"detail":"Rate limited"}"#;
+        assert!((parse_retry_after_from_body(missing, 300.0) - 300.0).abs() < 1e-6);
+        assert!((parse_retry_after_from_body("not-json", 0.0) - 0.0).abs() < 1e-6);
+    }
+
+    #[tokio::test]
+    async fn retained_marker_atomic_roundtrip_and_uuid_validation() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let valid_sid = Uuid::new_v4().to_string();
+        let mut uploaded = BTreeMap::new();
+        uploaded.insert("seg_00000.ts".to_owned(), 1880);
+
+        save_retained_state(
+            dir.path(),
+            &valid_sid,
+            "edge-test-01",
+            &uploaded,
+            120,
+            Some(&format!("{valid_sid}/thumb.jpg")),
+            "telegram flood wait",
+            false,
+            Some(1_700_000_000.0),
+        )
+        .await
+        .expect("save marker");
+
+        let loaded = load_retained_marker(dir.path()).await.expect("load marker");
+        assert_eq!(loaded.session_id, valid_sid);
+        assert_eq!(loaded.duration_seconds, 120);
+        assert_eq!(loaded.segments.get("seg_00000.ts"), Some(&1880));
+        assert!(!dir.path().join("retained.json.tmp").exists());
+
+        // Reject non-UUID session_id
+        let bad_marker = RetainedMarker {
+            session_id: "../escape".to_owned(),
+            ..loaded
+        };
+        write_retained_marker(dir.path(), &bad_marker)
+            .await
+            .expect("write bad");
+        assert!(load_retained_marker(dir.path()).await.is_none());
+    }
+}

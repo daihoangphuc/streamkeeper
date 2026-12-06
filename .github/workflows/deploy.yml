@@ -8,7 +8,10 @@ on:
     # lên Cloudflare (~50s), không rebuild hay restart VPS 1GB/2vCPU đang ghi live.
     paths-ignore:
       - "frontend/**"
+      - "edge-worker/**"
+      - "docker/edge-worker.Dockerfile"
       - ".github/workflows/deploy-cloudflare.yml"
+      - ".github/workflows/edge-worker.yml"
   pull_request:
     branches:
       - main
