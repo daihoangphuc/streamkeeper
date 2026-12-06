@@ -19,7 +19,7 @@
 ### Các service/process
 - `apps.api.main`: HTTP API (FastAPI).
 - `apps.worker.main`: unified worker hợp nhất chạy poller (`apps.poller.main`), recorder (`apps.recorder_worker`), postprocess/retention/backup/reconcile loops (`apps.postprocess_worker.*`, dùng như thư viện, không còn entrypoint `apps.postprocess_worker.main`).
-- `apps.edge_worker.main`: standalone edge agent 8 module (`config`, `telemetry`, `tiktok_resolver`, `retained`, `exporter`, `recorder`, `node`, `main`) không phụ thuộc `packages.core.settings` hoặc `packages.db`.
+- `edge-worker` (`streamkeeper-edge-worker`): standalone Rust edge agent tại `edge-worker/`, tách biệt hoàn toàn với `packages.core.settings` hoặc `packages.db`, giao tiếp qua Node API với scoped token (`x-node-auth`).
 - `gateway` (service `caddy`): Cloudflare Pingora HTTP edge gateway bằng Rust.
 
 ### Cấu trúc thư mục

@@ -1,8 +1,8 @@
-"""Edge respawn: refresh-stream endpoint + segment numbering helpers.
+"""Edge respawn: Master `/api/v1/nodes/refresh-stream` endpoint tests.
 
-Khi CDN ngat luong giua live, edge worker phai respawn ffmpeg NGOAI cung
-session voi URL moi cap boi master (refresh-stream) va so segment tiep tuc —
-thay vi ket thuc session lam ban ghi vue thanh manh ngan.
+Khi CDN ngat luong giua live, Rust edge worker respawn ffmpeg trong cung
+session voi URL moi cap boi master (`refresh-stream`) thay vi ket thuc
+session lam ban ghi vo thanh manh ngan.
 """
 from __future__ import annotations
 
@@ -150,25 +150,3 @@ def test_refresh_stream_rejects_foreign_node(monkeypatch, _db):
     )
     assert resp.status_code == 200
     assert resp.json() == {"candidates": [], "is_live": False}
-
-
-def test_seg_regex():
-    from apps.edge_worker.main import _SEG_RE
-
-    assert _SEG_RE.match("seg_00042.ts").group(1) == "00042"
-    assert _SEG_RE.match("seg_00000.ts").group(1) == "00000"
-    # File dang ghi (temp_file) va file khac phai khong khop
-    assert _SEG_RE.match("seg_00042.ts.tmp") is None
-    assert _SEG_RE.match("thumb.jpg") is None
-    assert _SEG_RE.match("index.m3u8") is None
-
-
-def test_edge_recorder_watchdog_tracks_known_segments():
-    """Watchdog must compare len(known_segs) across ticks because streaming upload unlinks disk_segs."""
-    from pathlib import Path
-
-    recorder_src = Path(__file__).resolve().parents[1] / "apps" / "edge_worker" / "recorder.py"
-    src = recorder_src.read_text(encoding="utf-8")
-    assert "last_seg_count = len(known_segs)" in src
-    assert "if len(known_segs) > last_seg_count:" in src
-    assert "len(disk_segs) > last_seg_count" not in src

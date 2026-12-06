@@ -67,6 +67,10 @@ def test_local_storage_abs_root_rejected(tmp_path: Path) -> None:
 
 
 def test_logging_secret_masking() -> None:
+    import time
+
+    from packages.core.logging import _mask_string
+
     event_dict = {
         "event": "test_event",
         "api_key": "sk_supersecret12345678901234567890",
@@ -75,6 +79,10 @@ def test_logging_secret_masking() -> None:
             "token": "token-1234",
             "msg": "URL with bot123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11 in string",
             "key_ref": "using sk_abcdefghijklmnopqrstuvwxyz123456 to auth",
+            "proxy": "http://proxyuser:supersecret@10.0.0.1:8080/path",
+            "db": "postgresql+asyncpg://admin:pass:with:colons@db.local:5432/app",
+            "token_only_url": "https://:onlytoken@api.example.com/v1",
+            "safe_url": "https://host.example:8080/path contact@example.com",
         },
     }
     processed = _mask_secrets(None, "info", event_dict)
@@ -83,6 +91,16 @@ def test_logging_secret_masking() -> None:
     assert processed["nested"]["token"] == "***"
     assert "bot[REDACTED]" in processed["nested"]["msg"]
     assert "sk_[REDACTED]" in processed["nested"]["key_ref"]
+    assert processed["nested"]["proxy"] == "http://proxyuser:****@10.0.0.1:8080/path"
+    assert processed["nested"]["db"] == "postgresql+asyncpg://admin:****@db.local:5432/app"
+    assert processed["nested"]["token_only_url"] == "https://:****@api.example.com/v1"
+    assert processed["nested"]["safe_url"] == "https://host.example:8080/path contact@example.com"
+
+    # Verify linear-time performance on backtracking-adversarial inputs (python:S8786)
+    t0 = time.monotonic()
+    _mask_string("a" * 50_000)
+    _mask_string("http://" + "a:" * 25_000)
+    assert (time.monotonic() - t0) < 0.5
 
 
 @pytest.mark.asyncio

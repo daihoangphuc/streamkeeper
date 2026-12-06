@@ -109,9 +109,9 @@ uv run --locked pytest
   (`packages/core/timeutil.py`), and crypto/masking (`packages/core/security.py`)
   utilities; decomposed API services (`target_service`, `sse_broadcaster`,
   `export_engine`, `runtime_probes`); chunking logic in
-  `packages/storage/telegram_splitter.py`; and a standalone 8-module
-  `apps/edge_worker/` agent (`config`, `telemetry`, `tiktok_resolver`, `retained`,
-  `exporter`, `recorder`, `node`, `main`) with zero DB/master-settings coupling.
+  `packages/storage/telegram_splitter.py`; while remote distributed edge nodes
+  run the standalone Rust binary in `../edge-worker/` with zero DB/master-settings
+  coupling.
 - **Storage**: production uses Telegram as cold storage and a bounded local
   playback cache. Local and S3-compatible adapters remain available in code.
 - **Recorder scale**: one unified worker is the default for the 1 CPU / 1 GB

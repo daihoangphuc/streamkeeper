@@ -87,7 +87,7 @@ _BARE_BOT_TOKEN_RE = re.compile(r"\b\d{6,12}:[A-Za-z0-9_-]{24,}\b")
 _API_KEY_RE = re.compile(r"sk_[A-Za-z0-9_-]{20,}")
 _BEARER_RE = re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{16,}")
 _JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")
-_URL_CRED_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://)([^/@\s]*):([^/@\s]+)@")
+_URL_CRED_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]{0,31}://)([^/:@\s]*+):([^/@\s]++)@")
 
 
 def _is_sensitive_key(key: str) -> bool:

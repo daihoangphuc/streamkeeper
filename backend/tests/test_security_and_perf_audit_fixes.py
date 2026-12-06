@@ -22,8 +22,6 @@ from apps.api.middleware import NodeUploadLimitMiddleware, reset_rate_limit_stat
 from apps.api.routers import billing as billing_module
 from apps.api.routers import system as system_module
 from apps.api.routers.users import UserStorageUpdateIn
-from apps.edge_worker.exporter import _should_attach_node_auth, run_export_job
-from apps.edge_worker.recorder import _build_ffmpeg_record_cmd, run_recording_job
 from apps.postprocess_worker import edge_salvage
 from apps.recorder_worker.supervisor import _input_stream_args
 from packages.adapters.tiktok.client import TikTokClient
@@ -49,7 +47,7 @@ async def _ensure_tables() -> None:
         await conn.run_sync(Base.metadata.create_all)
 
 
-def test_ffmpeg_protocol_whitelist_present_in_supervisor_and_edge_recorder() -> None:
+def test_ffmpeg_protocol_whitelist_present_in_supervisor() -> None:
     sup_args = _input_stream_args("hls")
     assert "-protocol_whitelist" in sup_args
     assert sup_args[sup_args.index("-protocol_whitelist") + 1] == "http,https,tcp,tls,crypto"
@@ -57,49 +55,6 @@ def test_ffmpeg_protocol_whitelist_present_in_supervisor_and_edge_recorder() -> 
     sup_flv_args = _input_stream_args("flv")
     assert "-protocol_whitelist" in sup_flv_args
     assert sup_flv_args[sup_flv_args.index("-protocol_whitelist") + 1] == "http,https,tcp,tls,crypto"
-
-    edge_cmd = _build_ffmpeg_record_cmd(
-        "https://cdn.example.com/live/stream.m3u8",
-        True,
-        "/tmp/sdir",
-        "/tmp/sdir/index.m3u8",
-        0,
-        "User-Agent: UA\r\n",
-        "https://www.tiktok.com/",
-    )
-    assert "-protocol_whitelist" in edge_cmd
-    wl_idx = edge_cmd.index("-protocol_whitelist")
-    in_idx = edge_cmd.index("-i")
-    assert wl_idx < in_idx
-    assert edge_cmd[wl_idx + 1] == "http,https,tcp,tls,crypto"
-
-
-@pytest.mark.asyncio
-async def test_edge_worker_rejects_traversal_ids_and_scopes_node_auth() -> None:
-    dummy_node = SimpleNamespace(
-        master_url="https://master.example.com",
-        token="secret-node-token",
-        node_name="edge-test",
-        _get_client=lambda: None,
-    )
-    with pytest.raises(ValueError, match="Invalid export job_id"):
-        await run_export_job(dummy_node, {"job_id": "../../etc/passwd", "playlist_url": "/media/a.m3u8"})
-
-    with pytest.raises(ValueError, match="Invalid recording session_id"):
-        await run_recording_job(dummy_node, {"id": "../escape"})
-
-    assert _should_attach_node_auth(
-        "https://master.example.com/api/v1/media/s/index.m3u8",
-        "https://master.example.com",
-    )
-    assert not _should_attach_node_auth(
-        "https://evil.example.com/api/v1/media/s/index.m3u8",
-        "https://master.example.com",
-    )
-    assert not _should_attach_node_auth(
-        "file:///etc/passwd",
-        "https://master.example.com",
-    )
 
 
 @pytest.mark.asyncio

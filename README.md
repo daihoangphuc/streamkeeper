@@ -74,7 +74,8 @@ flowchart LR
 
 ```text
 streamkeeper/
-├── backend/     # FastAPI API + unified worker + 8-module standalone edge_worker (Python 3.13)
+├── backend/     # FastAPI API + unified worker (Python 3.13)
+├── edge-worker/ # Standalone distributed Edge Worker binary (Rust)
 ├── frontend/    # React 19 + Vite SPA (TanStack Router/Query, clean DAG 0-cycle)
 ├── gateway/     # Cloudflare Pingora HTTP-only edge gateway (Rust)
 ├── docker/      # SQLite Compose stack, Dockerfiles
@@ -83,6 +84,7 @@ streamkeeper/
 ```
 
 - **`backend/`** — REST API stateless, live poller, recorder workers, post-processing. Xem [`backend/README.md`](backend/README.md).
+- **`edge-worker/`** — binary Edge Worker độc lập viết bằng 100% safe Rust (`streamkeeper-edge-worker`), chạy phân tán qua Node API. Xem [`edge-worker/README.md`](edge-worker/README.md).
 - **`frontend/`** — SPA giao tiếp same-origin qua Bearer API key (Pingora gateway ở production, Vite dev server ở local).
 - **`gateway/`** — service `caddy` trong Compose: SPA nén sẵn, HMAC media in-process, `Range` 206 từ disk, edge rate/upload limit, reverse-proxy `/api` + SSE.
 - **`docker/`** — multi-stage images cho backend và gateway+SPA, kèm SQLite compose stack.
@@ -278,7 +280,7 @@ python scripts/rehearse_rollback.py                                    # diễn 
 ### Dual-Auth & Edge nodes
 
 - **Dual-Auth** — Google OIDC (RS256 JWKS) song song API key `sk_...` hash SHA-256, kèm phân quyền `owner` / `admin`.
-- **Edge Worker độc lập** (`backend/apps/edge_worker/`) — 8 module tách biệt hoàn toàn với DB/master settings, chỉ giao tiếp qua Node API với scoped token (`x-node-auth`).
+- **Edge Worker độc lập** (`edge-worker/`) — binary Rust (`#![forbid(unsafe_code)]`) tách biệt hoàn toàn với DB/master settings, chỉ giao tiếp qua Node API với scoped token (`x-node-auth`).
 
 ---
 

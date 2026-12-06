@@ -1,6 +1,6 @@
 //! FFmpeg live recording supervisor for StreamKeeper Edge Worker.
 //!
-//! Full parity with Python `apps/edge_worker/recorder.py`, enhanced with:
+//! Async FFmpeg recording supervisor with:
 //! - Zero-copy streaming segment uploads (`64 KiB` chunk buffer)
 //! - Cooperative `CancellationToken` graceful drain (salvage + flush + finish-job)
 //! - Non-blocking filesystem & subprocess orchestration with `kill_on_drop(true)`

@@ -1,4 +1,4 @@
-"""Pure-stdlib UTC datetime utilities (safe for import by edge_worker without DB/settings)."""
+"""Pure-stdlib UTC datetime utilities (zero DB/settings dependencies)."""
 from __future__ import annotations
 
 from datetime import UTC, datetime

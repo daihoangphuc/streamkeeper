@@ -72,7 +72,7 @@ export type NodeAuthSecretOut = {
 /**
  * Ngoại lệ giữ tay (đồng bộ với file chính): `system_info` trên BE là
  * `dict[str, Any]` nên codegen chỉ thấy `unknown`. Shape dưới đây là contract
- * thực tế do edge worker đẩy lên (apps/edge_worker/main.py) — chỉ TRUY CẬP
+ * thực tế do Rust edge worker đẩy lên (edge-worker/src/telemetry.rs) — chỉ TRUY CẬP
  * tuỳ chọn bằng `?.`, không giả định field nào bắt buộc phải có.
  */
 export interface NodeSystemCpu {

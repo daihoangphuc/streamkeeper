@@ -5,7 +5,7 @@
 > Production dùng `docker/docker-compose.sqlite.yml` +
 > `docker/docker-compose.sqlite.prod.yml`: SQLite WAL, Telegram cold storage,
 > một unified worker, Rust Pingora Gateway (`caddy` service) và Local Bot API Server;
-> Edge Worker từ xa (8 module độc lập tại `apps/edge_worker/`) là tùy chọn.
+> Edge Worker từ xa (binary Rust độc lập tại `edge-worker/`) là tùy chọn.
 
 Tài liệu này bổ sung cho `README.md` (tiếng Anh) và tập trung vào **vận hành, triển khai, cấu hình và khắc phục sự cố** thực tế.
 

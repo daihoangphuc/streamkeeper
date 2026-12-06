@@ -1,4 +1,4 @@
-"""Pure-stdlib HLS playlist and segment utilities (safe for edge_worker)."""
+"""Pure-stdlib HLS playlist and segment utilities."""
 from __future__ import annotations
 
 import math

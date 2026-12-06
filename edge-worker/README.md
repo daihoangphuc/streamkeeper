@@ -1,6 +1,6 @@
 # StreamKeeper Edge Worker (Rust)
 
-Binary agent độc lập viết bằng **100% safe Rust** (`#![forbid(unsafe_code)]`) thay thế drop-in cho `backend/apps/edge_worker/` Python, tương thích hoàn toàn với Master Control Plane (`/api/v1/nodes/*`).
+Binary agent độc lập viết bằng **100% safe Rust** (`#![forbid(unsafe_code)]`) thay thế hoàn toàn edge worker Python trước đây, tương thích đầy đủ với Master Control Plane (`/api/v1/nodes/*`).
 
 ## Vì sao dùng bản Rust cho Edge Node?
 

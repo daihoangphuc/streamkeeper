@@ -1,7 +1,7 @@
 """Shared pure-Python TikTok HTML/JSON parsers & per-target circuit breaker.
 
-Kept free of `packages.db` and `get_settings()` imports so standalone workers
-(including `apps.edge_worker`) can reuse rendition/room-id parsing cleanly.
+Kept free of `packages.db` and `get_settings()` imports so lightweight workers
+and offline tests can reuse rendition/room-id parsing cleanly.
 """
 from __future__ import annotations
 
