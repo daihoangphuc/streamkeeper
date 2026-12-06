@@ -283,7 +283,7 @@ export function NodeSystemTab({
           </h4>
           <div className="space-y-2 text-xs divide-y divide-border/40">
             <div className="flex items-center justify-between py-1">
-              <span className="text-muted-foreground">Python Runtime:</span>
+              <span className="text-muted-foreground">Agent Runtime:</span>
               <strong className="text-foreground font-mono">
                 {runtime?.python_version || "--"}
               </strong>

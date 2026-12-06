@@ -142,8 +142,8 @@ export function NodeSetupModal({
             <TabsContent value="docker" className="mt-0 space-y-3">
               <p className="text-xs text-muted-foreground">
                 {lang === "vi"
-                  ? "Chạy container Docker chính thức trên bất kỳ máy chủ VPS (Codespaces, DigitalOcean, Oracle, PC ở nhà). Tự động ghi hình và đồng bộ thẳng về Cloud Archive."
-                  : "Run this lightweight Docker container on any remote host. Recorded streams are sliced and synced directly to Cloud Archive."}
+                  ? "Chạy container Docker Rust siêu nhẹ (~10MB RAM idle, tích hợp sẵn FFmpeg 7.1) trên bất kỳ máy chủ VPS (Codespaces, DigitalOcean, Oracle, PC ở nhà). Tự động ghi hình và đồng bộ thẳng về Cloud Archive."
+                  : "Run this ultra-lightweight Rust Docker container (~10MB idle RAM, bundled static FFmpeg 7.1) on any remote host. Recorded streams are sliced and synced directly to Cloud Archive."}
               </p>
 
               <div className="space-y-2 rounded-xl border border-warn/30 bg-warn/5 p-3">
@@ -294,7 +294,7 @@ export function NodeSetupModal({
                       const tokenLine = trimmedToken
                         ? `  -e WORKER_AUTH_TOKEN="${trimmedToken}" \\\n`
                         : "";
-                      const cmd = `docker rm -f streamkeeper-edge 2>/dev/null || true\ndocker pull ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest\ndocker run -d --name streamkeeper-edge \\\n  --restart unless-stopped \\\n  -e MASTER_API_URL="${getNodeApiOrigin()}" \\\n  -e NODE_NAME=${dockerNodeNameArg} \\\n  -e NODE_REGION="${dockerRegionArg}" \\\n  -e MAX_CONCURRENT_SLOTS=${safeSlots} \\\n${tokenLine}  ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest \\\n  python -m apps.edge_worker.main\ndocker logs -f streamkeeper-edge`;
+                      const cmd = `docker rm -f streamkeeper-edge 2>/dev/null || true\ndocker pull ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest\ndocker run -d --name streamkeeper-edge \\\n  --restart unless-stopped \\\n  -e MASTER_API_URL="${getNodeApiOrigin()}" \\\n  -e NODE_NAME=${dockerNodeNameArg} \\\n  -e NODE_REGION="${dockerRegionArg}" \\\n  -e MAX_CONCURRENT_SLOTS=${safeSlots} \\\n${tokenLine}  ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest\ndocker logs -f streamkeeper-edge`;
                       void navigator.clipboard.writeText(cmd);
                       toast.success(
                         lang === "vi"
@@ -311,7 +311,7 @@ export function NodeSetupModal({
                 <code className="block select-all text-[11px] leading-relaxed">
                   docker rm -f streamkeeper-edge 2&gt;/dev/null || true
                   <br />
-                  docker pull ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest
+                  docker pull ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest
                   <br />
                   docker run -d --name streamkeeper-edge \<br />
                   &nbsp;&nbsp;--restart unless-stopped \<br />
@@ -326,9 +326,7 @@ export function NodeSetupModal({
                       " \<br />
                     </span>
                   ) : null}
-                  &nbsp;&nbsp;ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest \
-                  <br />
-                  &nbsp;&nbsp;python -m apps.edge_worker.main
+                  &nbsp;&nbsp;ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest
                   <br />
                   docker logs -f streamkeeper-edge
                 </code>
@@ -398,7 +396,7 @@ export function NodeSetupModal({
                       const tokenEnv = trimmedToken
                         ? `    WORKER_AUTH_TOKEN="${trimmedToken}" \\\n`
                         : "";
-                      const code = `FROM ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest\n\nENV MASTER_API_URL="${getNodeApiOrigin()}" \\\n${tokenEnv}    NODE_NAME="${hfNodeName}" \\\n    NODE_REGION="${hfRegion}" \\\n    MAX_CONCURRENT_SLOTS=${hfSlots}\n\nCMD ["python", "-m", "apps.edge_worker.main"]`;
+                      const code = `FROM ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest\n\nENV MASTER_API_URL="${getNodeApiOrigin()}" \\\n${tokenEnv}    NODE_NAME="${hfNodeName}" \\\n    NODE_REGION="${hfRegion}" \\\n    MAX_CONCURRENT_SLOTS=${hfSlots}`;
                       void navigator.clipboard.writeText(code);
                       toast.success(
                         lang === "vi"
@@ -413,7 +411,7 @@ export function NodeSetupModal({
                   </Button>
                 </div>
                 <code className="block text-[11px] leading-relaxed">
-                  FROM ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest
+                  FROM ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest
                   <br />
                   <br />
                   ENV MASTER_API_URL="{getNodeApiOrigin()}" \<br />
@@ -427,9 +425,6 @@ export function NodeSetupModal({
                   &nbsp;&nbsp;&nbsp;&nbsp;NODE_NAME="{hfNodeName}" \<br />
                   &nbsp;&nbsp;&nbsp;&nbsp;NODE_REGION="{hfRegion}" \<br />
                   &nbsp;&nbsp;&nbsp;&nbsp;MAX_CONCURRENT_SLOTS={hfSlots}
-                  <br />
-                  <br />
-                  CMD ["python", "-m", "apps.edge_worker.main"]
                 </code>
               </div>
             </TabsContent>
@@ -454,7 +449,7 @@ export function NodeSetupModal({
                       const tokenLine = trimmedToken
                         ? `os.environ["WORKER_AUTH_TOKEN"] = "${trimmedToken}"\n`
                         : "";
-                      const code = `!pip install httpx psutil\n!git clone --depth 1 https://github.com/daihoangphuc/streamkeeper.git /tmp/sk\n%cd /tmp/sk/backend\n!pip install -e .\nimport os\nos.environ["MASTER_API_URL"] = "${getNodeApiOrigin()}"\n${tokenLine}os.environ["NODE_NAME"] = "${colabNodeName}"\nos.environ["NODE_REGION"] = "${colabRegion}"\nos.environ["MAX_CONCURRENT_SLOTS"] = "${colabSlots}"\n!python -m apps.edge_worker.main`;
+                      const code = `!curl -fsSL https://github.com/daihoangphuc/streamkeeper/releases/download/edge-worker-latest/streamkeeper-edge-worker-linux-amd64 -o /tmp/streamkeeper-edge-worker\n!chmod +x /tmp/streamkeeper-edge-worker\nimport os\nos.environ["MASTER_API_URL"] = "${getNodeApiOrigin()}"\n${tokenLine}os.environ["NODE_NAME"] = "${colabNodeName}"\nos.environ["NODE_REGION"] = "${colabRegion}"\nos.environ["MAX_CONCURRENT_SLOTS"] = "${colabSlots}"\n!/tmp/streamkeeper-edge-worker`;
                       void navigator.clipboard.writeText(code);
                       toast.success(lang === "vi" ? "Đã sao chép mã Colab!" : "Copied Colab code!");
                     }}
@@ -465,13 +460,12 @@ export function NodeSetupModal({
                   </Button>
                 </div>
                 <code className="block text-[11px] leading-relaxed">
-                  !pip install httpx psutil
+                  !curl -fsSL
+                  https://github.com/daihoangphuc/streamkeeper/releases/download/edge-worker-latest/streamkeeper-edge-worker-linux-amd64
+                  -o /tmp/streamkeeper-edge-worker
                   <br />
-                  !git clone --depth 1 https://github.com/daihoangphuc/streamkeeper.git /tmp/sk
+                  !chmod +x /tmp/streamkeeper-edge-worker
                   <br />
-                  %cd /tmp/sk/backend
-                  <br />
-                  !pip install -e .<br />
                   import os
                   <br />
                   os.environ["MASTER_API_URL"] = "{getNodeApiOrigin()}"<br />
@@ -488,7 +482,7 @@ export function NodeSetupModal({
                   <br />
                   os.environ["MAX_CONCURRENT_SLOTS"] = "{colabSlots}"
                   <br />
-                  !python -m apps.edge_worker.main
+                  !/tmp/streamkeeper-edge-worker
                 </code>
               </div>
             </TabsContent>
@@ -510,12 +504,16 @@ export function NodeSetupModal({
                   <li>
                     <strong>Image:</strong>{" "}
                     <code className="font-mono text-primary">
-                      ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest
+                      ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest
                     </code>
                   </li>
                   <li>
                     <strong>Command / Entrypoint:</strong>{" "}
-                    <code className="font-mono text-primary">python -m apps.edge_worker.main</code>
+                    <code className="font-mono text-primary">
+                      {lang === "vi"
+                        ? "(Để trống — dùng Rust entrypoint mặc định)"
+                        : "(Leave empty — built-in Rust entrypoint)"}
+                    </code>
                   </li>
                   <li>
                     <strong>Environment Variable 1:</strong>{" "}
@@ -523,11 +521,21 @@ export function NodeSetupModal({
                   </li>
                   <li>
                     <strong>Environment Variable 2:</strong>{" "}
+                    <code className="font-mono">
+                      NODE_NAME={resolvedNodeName || "edge-koyeb-1"}
+                    </code>
+                  </li>
+                  <li>
+                    <strong>Environment Variable 3:</strong>{" "}
+                    <code className="font-mono">NODE_REGION={dockerRegionArg}</code>
+                  </li>
+                  <li>
+                    <strong>Environment Variable 4:</strong>{" "}
                     <code className="font-mono">MAX_CONCURRENT_SLOTS={safeSlots}</code>
                   </li>
                   {trimmedToken ? (
                     <li>
-                      <strong>Environment Variable 3:</strong>{" "}
+                      <strong>Environment Variable 5:</strong>{" "}
                       <code className="font-mono">
                         WORKER_AUTH_TOKEN=
                         {showPlainToken ? trimmedToken : shortMaskedToken}

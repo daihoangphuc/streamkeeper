@@ -182,10 +182,7 @@ async fn run_ffmpeg_remux(
         }
     }
 
-    match child.wait().await {
-        Ok(status) => status.code(),
-        Err(_) => None,
-    }
+    child.wait().await.ok().and_then(|s| s.code())
 }
 
 /// Execute one distributed MP4 remuxing job on this edge worker node.

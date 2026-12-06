@@ -125,6 +125,7 @@ export function NodeDetailModal({
   const regBadge = getRegionBadge(geo?.country_code || node.region);
 
   const dockerCmd = `docker rm -f streamkeeper-edge 2>/dev/null || true
+docker pull ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest
 docker run -d --name streamkeeper-edge \
   --restart unless-stopped \
   -e MASTER_API_URL="${getNodeApiOrigin()}" \
@@ -136,8 +137,7 @@ docker run -d --name streamkeeper-edge \
       ? `-e WORKER_AUTH_TOKEN="${workerAuthToken}" \
   `
       : ""
-  }ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest \
-  python -m apps.edge_worker.main`;
+  }ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest`;
 
   return (
     <Dialog

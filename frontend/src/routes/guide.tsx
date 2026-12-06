@@ -400,8 +400,7 @@ function GuidePage() {
                   <pre className="terminal overflow-x-auto whitespace-pre p-3 text-[11px] leading-relaxed text-success sm:p-4 sm:text-xs">
                     {`services:
   edge-worker:
-    image: ghcr.io/daihoangphuc/streamkeeper/streamkeeper-backend:latest
-    command: python -m apps.edge_worker.main
+    image: ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest
     restart: unless-stopped
     environment:
       - MASTER_API_URL=${getNodeApiOrigin()}

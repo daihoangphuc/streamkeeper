@@ -44,7 +44,8 @@ RUN : "${OS_SECURITY_EPOCH}" && \
     addgroup -g 10001 -S streamkeeper && \
     adduser -u 10001 -S -G streamkeeper -h /app streamkeeper && \
     mkdir -p /tmp/streamkeeper-edge && \
-    chown -R 10001:10001 /tmp/streamkeeper-edge
+    chown -R 10001:10001 /tmp/streamkeeper-edge && \
+    chmod 1777 /tmp/streamkeeper-edge
 
 COPY --from=ffmpeg-bin /usr/local/bin/ffmpeg /usr/local/bin/ffprobe /usr/local/bin/
 COPY --from=builder /app/edge-worker/target/release/streamkeeper-edge-worker /usr/local/bin/streamkeeper-edge-worker

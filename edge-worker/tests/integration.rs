@@ -157,20 +157,13 @@ async fn handle_upload_segment(
             Json(json!({ "detail": "missing auth" })),
         );
     }
-    if st.flood_active.load(Ordering::SeqCst) {
-        return (
-            StatusCode::TOO_MANY_REQUESTS,
-            Json(json!({
-                "detail": { "status": "flood_wait", "retry_after": 120 }
-            })),
-        );
-    }
-
     let mut session_id = String::new();
     let mut filename = String::new();
     let mut content_type = String::new();
     let mut byte_len = 0usize;
 
+    // Drain multipart body first (mirrors real FastAPI `upload_segment`, which reads
+    // the uploaded file before calling Telegram and returning 429 FloodWait).
     while let Some(field) = multipart.next_field().await.expect("multipart field") {
         match field.name() {
             Some("session_id") => {
@@ -186,6 +179,15 @@ async fn handle_upload_segment(
             }
             _ => {}
         }
+    }
+
+    if st.flood_active.load(Ordering::SeqCst) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({
+                "detail": { "status": "flood_wait", "retry_after": 120 }
+            })),
+        );
     }
 
     st.uploaded_segments.lock().expect("lock").push((
