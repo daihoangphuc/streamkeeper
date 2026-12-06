@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -318,7 +319,8 @@ async def create_target(
     if not username:
         raise HTTPException(status_code=422, detail=t("error.target_username_required", lang))
     allow_client_meta = is_admin_user(user)
-    safe_avatar_input = body.avatar_url
+    safe_avatar_input = _sanitize_client_avatar_url(body.avatar_url, allow_any_https=allow_client_meta)
+    safe_display_name = body.display_name
 
     async with _user_quota_lock(user.id):
         await _lock_user_row_for_quota(session, user.id)
@@ -335,7 +337,7 @@ async def create_target(
                 external_username=username,
                 status="active",
                 avatar_url=safe_avatar_input,
-                display_name=body.display_name,
+                display_name=safe_display_name,
             )
             session.add(target)
             await session.flush()
@@ -437,6 +439,39 @@ async def refresh_target_profile(
         await session.commit()
     is_live = await is_target_live(session, target)
     return TargetOut.from_model(target, target.platform.code, is_live, user_target=user_target)
+
+
+_TRUSTED_AVATAR_HOST_SUFFIXES = (
+    ".tiktokcdn.com",
+    ".tiktokcdn-us.com",
+    ".tiktokcdn-eu.com",
+    ".tiktokv.com",
+    ".muscdn.com",
+    ".ibytedtos.com",
+    ".byteimg.com",
+)
+
+
+def _sanitize_client_avatar_url(
+    raw_url: str | None, *, allow_any_https: bool
+) -> str | None:
+    """Prevent non-admin users from poisoning shared Target.avatar_url with
+    arbitrary third-party tracking pixel URLs while preserving TikTok CDN avatars
+    forwarded by the Discovery UI."""
+    if not raw_url:
+        return None
+    if allow_any_https:
+        return raw_url
+    try:
+        parsed = urlsplit(raw_url)
+    except ValueError:
+        return None
+    if parsed.scheme != "https" or not parsed.hostname:
+        return None
+    host = parsed.hostname.lower().rstrip(".")
+    if any(host.endswith(suffix) for suffix in _TRUSTED_AVATAR_HOST_SUFFIXES):
+        return raw_url
+    return None
 
 
 @router.get("", response_model=list[TargetOut])

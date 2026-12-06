@@ -742,11 +742,11 @@ class TelegramClient:
         """Upload one file as a Telegram document, failing over across bot pool on auth/chat errors."""
         candidate_tokens = self._candidate_upload_tokens(bot_token)
         chosen_chat_id = chat_id or self._chat_id
-        file_bytes = await asyncio.to_thread(_read_bytes_sync, file_path)
 
         last_exc: Exception | None = None
         last_retry_after: float | None = None
         async with self._upload_slots:
+            file_bytes = await asyncio.to_thread(_read_bytes_sync, file_path)
             for token_idx, chosen_token in enumerate(candidate_tokens):
                 res, err, retry_after, should_failover = await self._send_document_with_token(
                     chosen_token,

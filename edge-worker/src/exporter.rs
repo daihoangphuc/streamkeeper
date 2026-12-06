@@ -18,7 +18,7 @@ use tracing::{debug, error, info, warn};
 use url::Url;
 
 use crate::api_types::{ExportFailRequest, ExportJobInfo, ExportProgressRequest};
-use crate::config::{is_safe_id, EXPORT_USER_AGENT};
+use crate::config::{is_safe_id, is_safe_public_url, redact_url_for_log, EXPORT_USER_AGENT};
 use crate::error::{EdgeError, Result};
 use crate::master_client::{MasterClient, MultipartUpload};
 
@@ -54,10 +54,10 @@ pub async fn terminate_child(child: &mut Child, wait_timeout: Duration) {
             .stderr(Stdio::null())
             .status()
             .await;
-        if tokio::time::timeout(wait_timeout, child.wait())
-            .await
-            .is_ok()
-        {
+        if matches!(
+            tokio::time::timeout(wait_timeout, child.wait()).await,
+            Ok(Ok(_))
+        ) {
             return;
         }
     }
@@ -154,19 +154,24 @@ async fn run_ffmpeg_remux(
                                         out_time_seconds: Some(us / 1_000_000.0),
                                         phase: "remuxing",
                                     };
-                                    if let Err(err) = client
-                                        .post_json(
+                                    tokio::select! {
+                                        () = cancel.cancelled() => {
+                                            terminate_child(&mut child, Duration::from_secs(5)).await;
+                                            return None;
+                                        }
+                                        res = client.post_json(
                                             "/api/v1/nodes/report-export-progress",
                                             &req,
-                                            Duration::from_secs(10),
-                                        )
-                                        .await
-                                    {
-                                        debug!(
-                                            job_id = job_id,
-                                            error = %err,
-                                            "edge.export_progress_report_failed"
-                                        );
+                                            Duration::from_secs(3),
+                                        ) => {
+                                            if let Err(err) = res {
+                                                debug!(
+                                                    job_id = job_id,
+                                                    error = %err,
+                                                    "edge.export_progress_report_failed"
+                                                );
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -203,7 +208,22 @@ pub async fn run_export_job(
     }
 
     let playlist_url = resolve_export_playlist_url(&job_data.playlist_url, client.base_url());
-    info!(job_id = %job_id, playlist_url = %playlist_url, "starting_distributed_export_job");
+    let matches_master = should_attach_node_auth(&playlist_url, client.base_url());
+    if !matches_master && !is_safe_public_url(&playlist_url, false) {
+        warn!(
+            job_id = %job_id,
+            playlist_url = %redact_url_for_log(&playlist_url),
+            "rejected_unsafe_export_playlist_url"
+        );
+        return Err(EdgeError::Ffmpeg(
+            "unsafe export playlist_url rejected".to_owned(),
+        ));
+    }
+    info!(
+        job_id = %job_id,
+        playlist_url = %redact_url_for_log(&playlist_url),
+        "starting_distributed_export_job"
+    );
 
     let edir = scratch_dir.join(format!("export-{job_id}"));
     if let Err(source) = tokio::fs::create_dir_all(&edir).await {
@@ -232,12 +252,15 @@ pub async fn run_export_job(
             .await;
 
         let token = client.current_token();
-        let headers_str =
-            if !token.is_empty() && should_attach_node_auth(&playlist_url, client.base_url()) {
-                format!("x-node-auth: {token}\r\n")
-            } else {
-                String::new()
-            };
+        let token_safe = !token.is_empty()
+            && !token
+                .bytes()
+                .any(|b| b == b'\r' || b == b'\n' || b == b'\0');
+        let headers_str = if token_safe && matches_master {
+            format!("x-node-auth: {token}\r\n")
+        } else {
+            String::new()
+        };
 
         let mut base_args: Vec<String> = vec![
             "-y".into(),

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Copy, Eye, EyeOff, Terminal, X } from "lucide-react";
-import { toast } from "sonner";
+import { lazyToast as toast } from "@/lib/lazy-toast";
 
 import type { IssueTokenOverrides } from "@/components/nodes/use-node-provisioning";
 import { Button } from "@/components/ui/button";
@@ -76,6 +76,17 @@ export function NodeSetupModal({
   const colabRegion = draftRegion.trim() || "us";
   const colabSlots =
     Number.isFinite(parsedSlots) && parsedSlots > 0 ? Math.min(100, parsedSlots) : 20;
+
+  const copySnippet = (text: string, okMessage: string) => {
+    void navigator.clipboard
+      .writeText(text)
+      .then(() => toast.success(okMessage))
+      .catch(() =>
+        toast.error(
+          lang === "vi" ? "Không thể sao chép vào bộ nhớ tạm." : "Failed to copy to clipboard.",
+        ),
+      );
+  };
 
   return (
     <Dialog
@@ -295,8 +306,8 @@ export function NodeSetupModal({
                         ? `  -e WORKER_AUTH_TOKEN="${trimmedToken}" \\\n`
                         : "";
                       const cmd = `docker rm -f streamkeeper-edge 2>/dev/null || true\ndocker pull ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest\ndocker run -d --name streamkeeper-edge \\\n  --restart unless-stopped \\\n  -e MASTER_API_URL="${getNodeApiOrigin()}" \\\n  -e NODE_NAME=${dockerNodeNameArg} \\\n  -e NODE_REGION="${dockerRegionArg}" \\\n  -e MAX_CONCURRENT_SLOTS=${safeSlots} \\\n${tokenLine}  ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest\ndocker logs -f streamkeeper-edge`;
-                      void navigator.clipboard.writeText(cmd);
-                      toast.success(
+                      copySnippet(
+                        cmd,
                         lang === "vi"
                           ? "Đã sao chép lệnh Edge Worker!"
                           : "Copied Edge Worker command!",
@@ -346,10 +357,8 @@ export function NodeSetupModal({
                     size="xs"
                     onClick={() => {
                       const cmd = `docker run -d \\\n  --name watchtower \\\n  --restart unless-stopped \\\n  -e DOCKER_API_VERSION=1.44 \\\n  -v /var/run/docker.sock:/var/run/docker.sock \\\n  containrrr/watchtower \\\n  --interval 300 \\\n  --cleanup \\\n  --include-restarting \\\n  streamkeeper-edge`;
-                      void navigator.clipboard.writeText(
+                      copySnippet(
                         `docker rm -f watchtower 2>/dev/null || true\n${cmd}`,
-                      );
-                      toast.success(
                         lang === "vi"
                           ? "Đã sao chép lệnh Watchtower!"
                           : "Copied Watchtower command!",
@@ -397,8 +406,8 @@ export function NodeSetupModal({
                         ? `    WORKER_AUTH_TOKEN="${trimmedToken}" \\\n`
                         : "";
                       const code = `FROM ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest\n\nENV MASTER_API_URL="${getNodeApiOrigin()}" \\\n${tokenEnv}    NODE_NAME="${hfNodeName}" \\\n    NODE_REGION="${hfRegion}" \\\n    MAX_CONCURRENT_SLOTS=${hfSlots}`;
-                      void navigator.clipboard.writeText(code);
-                      toast.success(
+                      copySnippet(
+                        code,
                         lang === "vi"
                           ? "Đã sao chép Dockerfile cho Hugging Face!"
                           : "Copied Dockerfile!",
@@ -450,8 +459,10 @@ export function NodeSetupModal({
                         ? `os.environ["WORKER_AUTH_TOKEN"] = "${trimmedToken}"\n`
                         : "";
                       const code = `!curl -fsSL https://github.com/daihoangphuc/streamkeeper/releases/download/edge-worker-latest/streamkeeper-edge-worker-linux-amd64 -o /tmp/streamkeeper-edge-worker\n!chmod +x /tmp/streamkeeper-edge-worker\nimport os\nos.environ["MASTER_API_URL"] = "${getNodeApiOrigin()}"\n${tokenLine}os.environ["NODE_NAME"] = "${colabNodeName}"\nos.environ["NODE_REGION"] = "${colabRegion}"\nos.environ["MAX_CONCURRENT_SLOTS"] = "${colabSlots}"\n!/tmp/streamkeeper-edge-worker`;
-                      void navigator.clipboard.writeText(code);
-                      toast.success(lang === "vi" ? "Đã sao chép mã Colab!" : "Copied Colab code!");
+                      copySnippet(
+                        code,
+                        lang === "vi" ? "Đã sao chép mã Colab!" : "Copied Colab code!",
+                      );
                     }}
                     className="font-semibold text-primary hover:underline"
                   >

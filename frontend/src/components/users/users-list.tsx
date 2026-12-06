@@ -473,18 +473,35 @@ export function UsersList({
           {/* Desktop table view */}
           <div className="scroll-x hidden md:block">
             <table className="w-full text-left text-sm">
+              <caption className="sr-only">
+                {lang === "vi" ? "Danh sách người dùng hệ thống" : "System users list"}
+              </caption>
               <thead>
                 <tr className="border-b border-border bg-muted/30 data-label">
-                  <th className="px-4 py-3">{lang === "vi" ? "Người dùng" : "User"}</th>
-                  <th className="px-4 py-3">{lang === "vi" ? "Vai trò" : "Role"}</th>
-                  <th className="px-4 py-3">{lang === "vi" ? "Gói / Hạn" : "Plan"}</th>
-                  <th className="px-4 py-3">{lang === "vi" ? "Đăng nhập" : "Sign-in"}</th>
-                  <th className="px-4 py-3">
+                  <th scope="col" className="px-4 py-3">
+                    {lang === "vi" ? "Người dùng" : "User"}
+                  </th>
+                  <th scope="col" className="px-4 py-3">
+                    {lang === "vi" ? "Vai trò" : "Role"}
+                  </th>
+                  <th scope="col" className="px-4 py-3">
+                    {lang === "vi" ? "Gói / Hạn" : "Plan"}
+                  </th>
+                  <th scope="col" className="px-4 py-3">
+                    {lang === "vi" ? "Đăng nhập" : "Sign-in"}
+                  </th>
+                  <th scope="col" className="px-4 py-3">
                     {lang === "vi" ? "Targets & Bản ghi" : "Targets & Recs"}
                   </th>
-                  <th className="px-4 py-3">{lang === "vi" ? "Kênh lưu trữ" : "Storage ID"}</th>
-                  <th className="px-4 py-3">{lang === "vi" ? "Ngày tạo" : "Joined"}</th>
-                  <th className="px-4 py-3 text-right">{lang === "vi" ? "Thao tác" : "Actions"}</th>
+                  <th scope="col" className="px-4 py-3">
+                    {lang === "vi" ? "Kênh lưu trữ" : "Storage ID"}
+                  </th>
+                  <th scope="col" className="px-4 py-3">
+                    {lang === "vi" ? "Ngày tạo" : "Joined"}
+                  </th>
+                  <th scope="col" className="px-4 py-3 text-right">
+                    {lang === "vi" ? "Thao tác" : "Actions"}
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border tabular-nums">

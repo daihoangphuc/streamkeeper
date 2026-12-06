@@ -237,10 +237,10 @@ export function NodeSystemTab({
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-3">
-          <h4 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+          <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
             <Box className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
             {isVi ? "Hệ điều hành & Máy chủ Host" : "Host Operating System"}
-          </h4>
+          </h3>
           <div className="space-y-2 text-xs divide-y divide-border/40">
             <div className="flex items-center justify-between py-1">
               <span className="text-muted-foreground">
@@ -277,10 +277,10 @@ export function NodeSystemTab({
         </div>
 
         <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-3">
-          <h4 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+          <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
             <Terminal className="h-3.5 w-3.5 text-success" aria-hidden="true" />
             {isVi ? "Công cụ & Thời gian Chạy (Uptime)" : "Software Stack & Uptime"}
-          </h4>
+          </h3>
           <div className="space-y-2 text-xs divide-y divide-border/40">
             <div className="flex items-center justify-between py-1">
               <span className="text-muted-foreground">Agent Runtime:</span>
@@ -318,10 +318,10 @@ export function NodeSystemTab({
       </div>
 
       <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-3">
-        <h4 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+        <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
           <Globe className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
           {isVi ? "Vị trí Địa lý & Kết nối Mạng" : "Host & Geo Network Identity"}
-        </h4>
+        </h3>
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
           <div className="space-y-1">
             <span className="text-muted-foreground">
@@ -374,10 +374,10 @@ export function NodeWorkloadsTab({
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <h4 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+        <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
           <Activity className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
           {isVi ? "Các Luồng Ghi Đang Hoạt Động Trên Node" : "Active Recording Sessions"}
-        </h4>
+        </h3>
         <span className="font-mono text-xs tabular-nums text-muted-foreground">
           {activeSessions.length} {isVi ? "luồng đang ghi" : "active streams"}
         </span>
@@ -515,10 +515,10 @@ export function NodeSettingsTab({
     <div className="space-y-5">
       <div className="rounded-xl border border-border bg-surface-2/30 p-4 space-y-4">
         <div>
-          <h4 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+          <h3 className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
             <Sliders className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
             {isVi ? "Điều chỉnh Vận hành Node" : "Operational Controls"}
-          </h4>
+          </h3>
           <p className="text-[11px] text-muted-foreground mt-0.5">
             {isVi
               ? "Cập nhật trực tiếp trạng thái và khả năng tiếp nhận tải mà không cần restart container."

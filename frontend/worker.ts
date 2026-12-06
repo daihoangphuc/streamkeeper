@@ -355,7 +355,11 @@ export default {
 
     // Pingora tin cf-connecting-ip / x-forwarded-for khi TRUST_PROXY_HEADERS=true.
     // Luon ghi de x-forwarded-for bang CF-Connecting-IP (khong noi existingXff)
-    // de client khong the gia mao IP dau danh sach nham vuot rate limit.
+    // va luon loai bo/ghi de cac header forwarding de client khong the gia mao.
+    headers.delete("forwarded");
+    headers.delete("true-client-ip");
+    headers.set("x-forwarded-host", url.host);
+    headers.set("x-forwarded-proto", url.protocol === "https:" ? "https" : "http");
     const clientIp = request.headers.get("cf-connecting-ip")?.trim();
     if (clientIp) {
       headers.set("cf-connecting-ip", clientIp);
@@ -365,8 +369,6 @@ export default {
       headers.delete("cf-connecting-ip");
       headers.delete("x-real-ip");
       headers.delete("x-forwarded-for");
-      headers.delete("x-forwarded-host");
-      headers.delete("x-forwarded-proto");
     }
 
     const hasBody = request.method !== "GET" && request.method !== "HEAD" && request.body !== null;
@@ -394,12 +396,17 @@ export default {
         return streamWithCancelAwareEdgeCache(upstream, cacheKey, mediaEdgeTtl, edgeCache, ctx);
       }
 
-      if (proxyAuth.setCookies.length > 0) {
+      if (proxyAuth.setCookies.length > 0 || !upstream.headers.has("x-content-type-options")) {
         const res = new Response(upstream.body, upstream);
-        for (const cookie of proxyAuth.setCookies) {
-          res.headers.append("Set-Cookie", cookie);
+        if (!res.headers.has("x-content-type-options")) {
+          res.headers.set("X-Content-Type-Options", "nosniff");
         }
-        res.headers.set("Cache-Control", "private, no-store");
+        if (proxyAuth.setCookies.length > 0) {
+          for (const cookie of proxyAuth.setCookies) {
+            res.headers.append("Set-Cookie", cookie);
+          }
+          res.headers.set("Cache-Control", "private, no-store");
+        }
         return res;
       }
       return upstream;

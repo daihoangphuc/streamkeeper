@@ -20,8 +20,10 @@
 interface ResolverEnv {
   CACHE_TTL_LIVE_SECONDS?: string;
   CACHE_TTL_OFFLINE_SECONDS?: string;
-  /** Optional shared secret (wrangler secret put RESOLVER_API_KEY). */
+  /** Required shared secret (wrangler secret put RESOLVER_API_KEY) unless ALLOW_UNAUTHENTICATED_DEV="true". */
   RESOLVER_API_KEY?: string;
+  /** Explicit dev-only opt-in to run without RESOLVER_API_KEY; never set in production. */
+  ALLOW_UNAUTHENTICATED_DEV?: string;
   /** Optional TikTok cookie jar for gated rooms (wrangler secret put TIKTOK_COOKIE_SESSION). */
   TIKTOK_COOKIE_SESSION?: string;
 }
@@ -68,6 +70,8 @@ const USERNAME_RE = /^[A-Za-z0-9._]{1,64}$/;
 const ROOM_ID_RE = /^[1-9][0-9]{4,24}$/;
 const UPSTREAM_TIMEOUT_MS = 5_500;
 const MAX_HTML_BYTES = 512 * 1024;
+const MAX_JSON_BYTES = 2 * 1024 * 1024;
+const MAX_BATCH_BODY_BYTES = 16 * 1024;
 const MAX_BATCH_SIZE = 10;
 
 const QUALITY_MAP: Record<string, string> = {
@@ -149,8 +153,17 @@ function parseIntOrNull(value: unknown): number | null {
   return null;
 }
 
+function trimChar(input: string, ch: string): string {
+  let start = 0;
+  let end = input.length;
+  while (start < end && input[start] === ch) start += 1;
+  while (end > start && input[end - 1] === ch) end -= 1;
+  return input.slice(start, end);
+}
+
 function buildCookieHeader(rawCookie: string | undefined): string | null {
-  const clean = (rawCookie ?? "").trim().replace(/^;+|;+$/g, "");
+  const sanitized = (rawCookie ?? "").replace(/[\r\n]/g, "").trim();
+  const clean = trimChar(sanitized, ";").trim();
   if (!clean) return null;
   if (clean.includes("=")) return clean;
   return `sessionid=${clean}; sessionid_ss=${clean}; sid_tt=${clean}`;
@@ -191,6 +204,49 @@ async function verifyResolverKey(provided: string, expected: string): Promise<bo
   return diff === 0;
 }
 
+async function readBoundedStream(
+  body: ReadableStream<Uint8Array>,
+  maxBytes: number,
+  rejectOnOverflow = false,
+): Promise<string | null> {
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      if (received + value.byteLength > maxBytes) {
+        if (rejectOnOverflow) {
+          await reader.cancel("payload_too_large").catch(() => {});
+          return null;
+        }
+        const remaining = maxBytes - received;
+        if (remaining > 0) {
+          chunks.push(value.subarray(0, remaining));
+          received += remaining;
+        }
+        break;
+      }
+      chunks.push(value);
+      received += value.byteLength;
+      if (received >= maxBytes && !rejectOnOverflow) {
+        break;
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  const merged = new Uint8Array(received);
+  let offset = 0;
+  for (const c of chunks) {
+    merged.set(c, offset);
+    offset += c.byteLength;
+  }
+  return new TextDecoder("utf-8", { fatal: false }).decode(merged);
+}
+
 async function fetchJsonWithTimeout(
   url: string,
   headers: HeadersInit,
@@ -202,12 +258,17 @@ async function fetchJsonWithTimeout(
     const res = await fetch(url, {
       method: "GET",
       headers,
-      redirect: "follow",
+      redirect: "manual",
       signal: controller.signal,
     });
-    if (!res.ok) return null;
-    const text = await res.text();
-    if (!text.trim()) return null;
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      return null;
+    }
+    const text = res.body
+      ? await readBoundedStream(res.body, MAX_JSON_BYTES, true)
+      : await res.text();
+    if (!text || !text.trim() || text.length > MAX_JSON_BYTES) return null;
     const parsed: unknown = JSON.parse(text);
     return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
   } catch {
@@ -229,34 +290,14 @@ async function fetchBoundedText(
     const res = await fetch(url, {
       method: "GET",
       headers,
-      redirect: "follow",
+      redirect: "manual",
       signal: controller.signal,
     });
-    if (!res.ok || !res.body) return null;
-    const reader = res.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let received = 0;
-    try {
-      while (received < maxBytes) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) {
-          const remaining = maxBytes - received;
-          const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
-          chunks.push(slice);
-          received += slice.byteLength;
-        }
-      }
-    } finally {
-      await reader.cancel().catch(() => {});
+    if (!res.ok || !res.body) {
+      await res.body?.cancel().catch(() => {});
+      return null;
     }
-    const merged = new Uint8Array(received);
-    let offset = 0;
-    for (const c of chunks) {
-      merged.set(c, offset);
-      offset += c.byteLength;
-    }
-    return new TextDecoder("utf-8", { fatal: false }).decode(merged);
+    return await readBoundedStream(res.body, maxBytes, false);
   } catch {
     return null;
   } finally {
@@ -355,6 +396,7 @@ async function resolveTikTokUser(
   let followerCount: number | null = null;
   let title: string | null = null;
   let streamUrls: StreamCandidate[] = [];
+  let upstreamResponded = false;
 
   const jsonHeaders = buildUpstreamHeaders(env, true);
 
@@ -365,6 +407,7 @@ async function resolveTikTokUser(
   );
 
   if (userRoomPayload) {
+    upstreamResponded = true;
     const data = (userRoomPayload.data ?? {}) as Record<string, unknown>;
     const user = (data.user ?? {}) as Record<string, unknown>;
     const liveRoom = (data.liveRoom ?? {}) as Record<string, unknown>;
@@ -401,6 +444,7 @@ async function resolveTikTokUser(
       buildUpstreamHeaders(env, false),
     );
     if (html) {
+      upstreamResponded = true;
       const scrapedId = extractRoomIdFromHtml(html);
       if (scrapedId) roomId = scrapedId;
     }
@@ -413,6 +457,7 @@ async function resolveTikTokUser(
       jsonHeaders,
     );
     if (roomPayload) {
+      upstreamResponded = true;
       const rData = (roomPayload.data ?? {}) as Record<string, unknown>;
       if (typeof rData.status === "number") {
         roomChecked = true;
@@ -448,7 +493,7 @@ async function resolveTikTokUser(
   }
 
   return {
-    success: true,
+    success: upstreamResponded,
     username,
     is_live: isLive,
     room_id: roomId,
@@ -462,6 +507,7 @@ async function resolveTikTokUser(
     checked_from_region: region,
     timestamp,
     cached: false,
+    ...(upstreamResponded ? {} : { error: "Upstream resolution unavailable" }),
   };
 }
 
@@ -532,12 +578,19 @@ export default {
         status: "ok",
         version: "2.0.0",
         region,
-        auth_enabled: Boolean((env.RESOLVER_API_KEY ?? "").trim()),
       });
     }
 
     const expectedKey = (env.RESOLVER_API_KEY ?? "").trim();
-    if (expectedKey) {
+    const allowUnauthDev = (env.ALLOW_UNAUTHENTICATED_DEV ?? "").trim().toLowerCase() === "true";
+    if (!expectedKey) {
+      if (!allowUnauthDev) {
+        return jsonResponse(
+          { success: false, error: "Resolver authentication is not configured" },
+          503,
+        );
+      }
+    } else {
       const providedKey = (request.headers.get("X-Resolver-Key") ?? "").trim();
       if (!providedKey || !(await verifyResolverKey(providedKey, expectedKey))) {
         console.error(
@@ -555,9 +608,19 @@ export default {
     try {
       // Batch check: POST /batch { "targets": [{ "username": "a", "room_id": "..." }, ...] }
       if (url.pathname === "/batch" && request.method === "POST") {
+        const contentLen = Number(request.headers.get("content-length") ?? "0");
+        if (Number.isFinite(contentLen) && contentLen > MAX_BATCH_BODY_BYTES) {
+          return jsonResponse({ success: false, error: "Request body too large" }, 413);
+        }
+        const rawBatchText = request.body
+          ? await readBoundedStream(request.body, MAX_BATCH_BODY_BYTES, true)
+          : await request.text();
+        if (rawBatchText === null || rawBatchText.length > MAX_BATCH_BODY_BYTES) {
+          return jsonResponse({ success: false, error: "Request body too large" }, 413);
+        }
         let body: unknown;
         try {
-          body = await request.json();
+          body = JSON.parse(rawBatchText);
         } catch {
           return jsonResponse({ success: false, error: "Invalid JSON body" }, 400);
         }

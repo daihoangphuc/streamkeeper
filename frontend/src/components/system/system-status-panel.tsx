@@ -133,7 +133,7 @@ export function SystemStatusPanel() {
           </div>
         ) : null}
         {!data && !error ? (
-          <div aria-busy="true" aria-label="Đang tải trạng thái server">
+          <div role="status" aria-busy="true" aria-label="Đang tải trạng thái server">
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
               {Array.from({ length: 4 }).map((_, i) => (
                 <div key={i} className="panel p-4">

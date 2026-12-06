@@ -41,6 +41,7 @@ def test_compose_reallocated_for_2cpu_1gb_and_pingora_gateway():
     assert 'API_UPSTREAM: "api:8000"' in base
     assert "GATEWAY_THREADS: ${GATEWAY_THREADS:-1}" in base
     assert "http://127.0.0.1:80/" in prod
+    assert "--healthcheck" in prod
 
 
 def test_frontend_dockerfile_builds_pingora_gateway_without_xcaddy():
@@ -48,6 +49,7 @@ def test_frontend_dockerfile_builds_pingora_gateway_without_xcaddy():
     assert "streamkeeper-gateway" in df
     assert "cargo build --release --locked" in df
     assert "xcaddy" not in df
+    assert "wget" not in df
     # FE SPA is deployed separately to Cloudflare Workers; VPS image stays API/media-only.
     assert "node:22-alpine" not in df
     assert "npm run build" not in df

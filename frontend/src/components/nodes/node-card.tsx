@@ -348,7 +348,9 @@ export const NodeCard = memo(function NodeCard({
                 onBlur={() => setTempSlotsValue(String(parseTempSlots()))}
                 className="w-14 rounded border border-primary/50 bg-background px-1.5 py-0.5 font-mono text-xs font-bold tabular-nums text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                   if (e.key === "Enter") {
+                    e.preventDefault();
                     onUpdateNode({ id: node.id, max_slots: parseTempSlots() });
                     setEditingSlots(false);
                   } else if (e.key === "Escape") {

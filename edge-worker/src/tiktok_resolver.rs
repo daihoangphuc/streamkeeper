@@ -35,6 +35,32 @@ pub fn build_public_client() -> Result<reqwest::Client> {
         })
 }
 
+/// Shared no-redirect client used for Worker Resolver requests so `X-Resolver-Key`
+/// can never leak across HTTP 3xx redirects.
+fn no_redirect_resolver_client() -> Option<&'static reqwest::Client> {
+    static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(Duration::from_secs(8))
+                .timeout(Duration::from_secs(15))
+                .pool_max_idle_per_host(4)
+                .tcp_keepalive(Duration::from_secs(30))
+                .build()
+                .ok()
+        })
+        .as_ref()
+}
+
+fn is_safe_tiktok_username(username: &str) -> bool {
+    !username.is_empty()
+        && username.len() <= 64
+        && username
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_')
+}
+
 fn public_tiktok_headers() -> HeaderMap {
     let mut headers = HeaderMap::new();
     if let Ok(ua) = HeaderValue::from_str(BROWSER_USER_AGENT) {
@@ -45,7 +71,7 @@ fn public_tiktok_headers() -> HeaderMap {
 }
 
 /// Read an HTTP response body into UTF-8 text while strictly capping total bytes in RAM.
-async fn read_bounded_text(
+pub async fn read_bounded_text(
     mut resp: reqwest::Response,
     max_bytes: usize,
 ) -> std::result::Result<String, reqwest::Error> {
@@ -244,16 +270,16 @@ fn room_id_regexes() -> &'static [Regex] {
     static PATTERNS: OnceLock<Vec<Regex>> = OnceLock::new();
     PATTERNS.get_or_init(|| {
         const RAW: &[&str] = &[
-            r#""roomId"\s*:\s*"(\d{6,})""#,
-            r#""roomId"\s*:\s*(\d{6,})"#,
-            r#""room_id"\s*:\s*"(\d{6,})""#,
-            r#""room_id"\s*:\s*(\d{6,})"#,
-            r"room_id=(\d{6,})",
-            r"roomId=(\d{6,})",
-            r#""liveRoomId"\s*:\s*"(\d{6,})""#,
-            r#""liveRoomId"\s*:\s*(\d{6,})"#,
-            r"/live/(\d{15,})",
-            r"live\.tiktok\.com/(\d{15,})",
+            r#""roomId"[ \t\r\n]*:[ \t\r\n]*"([0-9]{6,})""#,
+            r#""roomId"[ \t\r\n]*:[ \t\r\n]*([0-9]{6,})"#,
+            r#""room_id"[ \t\r\n]*:[ \t\r\n]*"([0-9]{6,})""#,
+            r#""room_id"[ \t\r\n]*:[ \t\r\n]*([0-9]{6,})"#,
+            r"room_id=([0-9]{6,})",
+            r"roomId=([0-9]{6,})",
+            r#""liveRoomId"[ \t\r\n]*:[ \t\r\n]*"([0-9]{6,})""#,
+            r#""liveRoomId"[ \t\r\n]*:[ \t\r\n]*([0-9]{6,})"#,
+            r"/live/([0-9]{15,})",
+            r"live\.tiktok\.com/([0-9]{15,})",
         ];
         RAW.iter().filter_map(|p| Regex::new(p).ok()).collect()
     })
@@ -268,16 +294,20 @@ fn script_tag_regex() -> Option<&'static Regex> {
 fn universal_data_regex() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r#"(?s)<script\s+id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>(.*?)</script>"#)
-            .ok()
+        Regex::new(
+            r#"(?s)<script[ \t\r\n]+id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>(.*?)</script>"#,
+        )
+        .ok()
     })
     .as_ref()
 }
 
 fn sigi_state_regex() -> Option<&'static Regex> {
     static RE: OnceLock<Option<Regex>> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r#"(?s)<script\s+id="SIGI_STATE"[^>]*>(.*?)</script>"#).ok())
-        .as_ref()
+    RE.get_or_init(|| {
+        Regex::new(r#"(?s)<script[ \t\r\n]+id="SIGI_STATE"[^>]*>(.*?)</script>"#).ok()
+    })
+    .as_ref()
 }
 
 /// Extract numeric TikTok `room_id` from live/profile HTML or embedded JSON blobs.
@@ -450,10 +480,11 @@ pub async fn resolve_candidates_via_worker_url(
     }
 
     let clean_key = resolver_key.trim();
+    let resolver_http = no_redirect_resolver_client().unwrap_or(public_client);
 
     for base_url in urls {
         let target_url = format!("{base_url}/");
-        let mut req = public_client
+        let mut req = resolver_http
             .get(&target_url)
             .query(&params)
             .timeout(Duration::from_secs(15));
@@ -588,7 +619,7 @@ pub async fn resolve_tiktok_direct_with_bases(
     }
 
     let clean_user = username.trim().trim_start_matches('@').trim();
-    if clean_user.is_empty() {
+    if !is_safe_tiktok_username(clean_user) {
         return (Vec::new(), resolved_room_id);
     }
 

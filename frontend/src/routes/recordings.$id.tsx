@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, Download, FileVideo, Loader2, Lock, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { toast } from "sonner";
+import { lazyToast as toast } from "@/lib/lazy-toast";
 
 import { Topbar } from "@/components/app-shell";
 import { PlatformDot } from "@/components/badges";

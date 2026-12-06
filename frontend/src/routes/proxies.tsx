@@ -368,7 +368,11 @@ function ProxiesPage() {
                   return (
                     <div
                       key={p.url || idx}
-                      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 68px" }}
+                      style={
+                        idx >= 8
+                          ? { contentVisibility: "auto", containIntrinsicSize: "auto 68px" }
+                          : undefined
+                      }
                       className={`${PROXY_LIST_GRID} px-4 py-3 text-xs transition-colors hover:bg-accent/20`}
                     >
                       <div className="flex min-w-0 items-center gap-2">

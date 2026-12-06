@@ -198,50 +198,58 @@ async def check_operational_alerts(
             seconds=max(90, int(getattr(settings, "edge_node_heartbeat_timeout_seconds", 45) or 45) * 3)
         )
         err_window = datetime.now(UTC) - timedelta(minutes=5)
+        stale_nodes: list[str] = []
+        recent_failed_sessions = 0
         async with session_scope() as session:
-            stale_nodes = (
-                await session.execute(
-                    select(WorkerNode.node_name).where(
-                        WorkerNode.status == "online",
-                        WorkerNode.last_heartbeat_at.is_not(None),
-                        WorkerNode.last_heartbeat_at < stale_cutoff,
+            stale_nodes = list(
+                (
+                    await session.execute(
+                        select(WorkerNode.node_name).where(
+                            WorkerNode.status == "online",
+                            WorkerNode.last_heartbeat_at.is_not(None),
+                            WorkerNode.last_heartbeat_at < stale_cutoff,
+                        )
+                    )
+                ).scalars().all()
+            )
+            recent_failed_sessions = int(
+                (
+                    await session.scalar(
+                        select(func.count())
+                        .select_from(RecordingSession)
+                        .where(
+                            RecordingSession.status == "failed",
+                            RecordingSession.ended_at.is_not(None),
+                            RecordingSession.ended_at >= err_window,
+                        )
                     )
                 )
-            ).scalars().all()
-            if stale_nodes:
-                did_fire = await emit_alert(
-                    settings,
-                    "worker_dead",
-                    severity="critical",
-                    title="Edge worker heartbeat stale",
-                    details=f"nodes={','.join(stale_nodes[:10])}",
-                )
-                if did_fire:
-                    fired.append("worker_dead")
+                or 0
+            )
 
-            recent_failed_sessions = (
-                await session.scalar(
-                    select(func.count())
-                    .select_from(RecordingSession)
-                    .where(
-                        RecordingSession.status == "failed",
-                        RecordingSession.ended_at.is_not(None),
-                        RecordingSession.ended_at >= err_window,
-                    )
-                )
-            ) or 0
-            total_recent_errors = error_count_last_window(300.0) + int(recent_failed_sessions)
-            threshold = int(getattr(settings, "alert_error_rate_threshold", 10) or 10)
-            if threshold > 0 and total_recent_errors >= threshold:
-                did_fire = await emit_alert(
-                    settings,
-                    "high_error_rate",
-                    severity="warning",
-                    title="Elevated 5-minute error rate",
-                    details=f"errors_5m={total_recent_errors} threshold={threshold}",
-                )
-                if did_fire:
-                    fired.append("high_error_rate")
+        if stale_nodes:
+            did_fire = await emit_alert(
+                settings,
+                "worker_dead",
+                severity="critical",
+                title="Edge worker heartbeat stale",
+                details=f"nodes={','.join(stale_nodes[:10])}",
+            )
+            if did_fire:
+                fired.append("worker_dead")
+
+        total_recent_errors = error_count_last_window(300.0) + recent_failed_sessions
+        threshold = int(getattr(settings, "alert_error_rate_threshold", 10) or 10)
+        if threshold > 0 and total_recent_errors >= threshold:
+            did_fire = await emit_alert(
+                settings,
+                "high_error_rate",
+                severity="warning",
+                title="Elevated 5-minute error rate",
+                details=f"errors_5m={total_recent_errors} threshold={threshold}",
+            )
+            if did_fire:
+                fired.append("high_error_rate")
     except Exception as exc:  # noqa: BLE001
         log.warning("alerts.db_check_failed", error=str(exc))
 

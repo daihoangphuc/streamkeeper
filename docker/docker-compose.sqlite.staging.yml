@@ -11,6 +11,8 @@ services:
     build: !reset null
     image: ${IMAGE_REPO}/streamkeeper-backend:${IMAGE_TAG:-staging}
     cpus: 0.50
+    mem_reservation: 48m
+    mem_limit: 160m
     environment:
       ENV: staging
       LOG_LEVEL: ${LOG_LEVEL:-DEBUG}
@@ -28,6 +30,8 @@ services:
     build: !reset null
     image: ${IMAGE_REPO}/streamkeeper-backend:${IMAGE_TAG:-staging}
     cpus: 0.75
+    mem_reservation: 96m
+    mem_limit: 256m
     environment:
       ENV: staging
       RECORDER_MAX_CONCURRENT_SESSIONS: 2
@@ -53,12 +57,15 @@ services:
       TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-true}
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:80/ || exit 1"]
+      test: ["CMD", "/usr/local/bin/streamkeeper-gateway", "--healthcheck"]
       interval: 15s
       timeout: 5s
       retries: 6
+      start_period: 10s
 
   telegram-bot-api:
     image: aiogram/telegram-bot-api:10.3
     cpus: 0.25
+    mem_reservation: 32m
+    mem_limit: 64m
     restart: unless-stopped

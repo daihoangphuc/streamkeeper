@@ -9,9 +9,14 @@
 #   diff -u /tmp/sk-measure-before.txt /tmp/sk-measure-after.txt
 
 set -uo pipefail
+umask 077
 
 LABEL="${1:-run}"
-OUT="/tmp/sk-measure-${LABEL}.txt"
+if [[ ! "$LABEL" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
+  echo "ERROR: Invalid label (allowed: [A-Za-z0-9._-], max 64 chars)" >&2
+  exit 2
+fi
+OUT="$(mktemp "/tmp/sk-measure-${LABEL}.XXXXXX.txt")"
 BASE="http://127.0.0.1:8080"
 COMPOSE="docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.prod.yml"
 
@@ -88,7 +93,7 @@ measure_url() {
 
   echo
   echo "--- 8. Dung luong log Docker (phai bi chan boi max-size 10m x 3) ---"
-  sudo du -sh /var/lib/docker/containers 2>/dev/null || du -sh /var/lib/docker/containers 2>/dev/null || echo "  (can quyen root)"
+  sudo -n du -sh /var/lib/docker/containers 2>/dev/null || du -sh /var/lib/docker/containers 2>/dev/null || echo "  (can quyen root)"
 
   echo
   echo "--- 9. Dia ---"

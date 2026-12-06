@@ -45,6 +45,7 @@ impl MasterClient {
             .unwrap_or_else(|_| HeaderValue::from_static("StreamKeeper-EdgeWorker"));
 
         let http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(20))
             .pool_max_idle_per_host(8)

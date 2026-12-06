@@ -87,6 +87,13 @@ export function useHlsPlayer({
   controlsShownRef?: RefObject<boolean>;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const controlsShownRef = useRef(controlsShown);
   const externalControlsShownRefHolder = useRef(externalControlsShownRef);
   useEffect(() => {
@@ -1340,6 +1347,7 @@ export function useHlsPlayer({
       void recordingsRepository
         .playback(recordingId)
         .then((pb) => {
+          if (!mountedRef.current) return;
           const url = (pb as { url?: string })?.url;
           if (!url) {
             setError("Backend không trả về URL phát.");
@@ -1356,10 +1364,12 @@ export function useHlsPlayer({
           });
         })
         .catch((err) => {
+          if (!mountedRef.current) return;
           const described = describeApiError(err);
           setError(`${described.title}: ${described.message}`);
         })
         .finally(() => {
+          if (!mountedRef.current) return;
           setLoading(false);
           setRetrying(false);
         });

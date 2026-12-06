@@ -13,14 +13,18 @@
  * exception once a patched picomatch is published or it leaves the graph.
  */
 import { execSync } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const ALLOWED_ADVISORIES = new Set(["GHSA-fc5q-39xc-vjpf"]);
+const FRONTEND_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 let stdout = "";
 try {
   // execSync uses a shell, so this works with npm.cmd on Windows as well as
   // with npm on the Ubuntu runner.
   stdout = execSync("npm audit --json", {
+    cwd: FRONTEND_DIR,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   });

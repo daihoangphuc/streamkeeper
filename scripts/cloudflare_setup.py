@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -25,10 +26,36 @@ from typing import Any
 
 CF_API_BASE = "https://api.cloudflare.com/client/v4"
 MANAGED_RULE_PREFIX = "[StreamKeeper] "
+HOSTNAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
+CF_HEX_ID_RE = re.compile(r"^[A-Fa-f0-9]{32}$")
+R2_BUCKET_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
+
+
+class CloudflareApiError(RuntimeError):
+    """Structured error carrying HTTP status code from Cloudflare API."""
+
+    def __init__(self, message: str, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def _validate_hostname(value: str, label: str) -> str:
+    clean = value.strip().lower()
+    if not clean or len(clean) > 253 or not HOSTNAME_RE.fullmatch(clean):
+        raise ValueError(f"Invalid {label}: {value!r}")
+    return clean
+
+
+def _validate_cf_id(value: str, label: str) -> str:
+    clean = value.strip()
+    if not CF_HEX_ID_RE.fullmatch(clean):
+        raise ValueError(f"Invalid {label} (expected 32-char hex ID)")
+    return clean
 
 
 def build_waf_custom_rules(prod_host: str) -> list[dict[str, Any]]:
     """Return exactly 5 Cloudflare Free-Tier WAF Custom Rules (Wirefilter syntax)."""
+    prod_host = _validate_hostname(prod_host, "prod_host")
     return [
         {
             "description": f"{MANAGED_RULE_PREFIX}Block public metrics and OpenAPI docs",
@@ -111,6 +138,7 @@ def build_edge_rate_limit_rules() -> list[dict[str, Any]]:
 
 def build_zero_trust_staging_app(staging_host: str, admin_emails: list[str]) -> dict[str, Any]:
     """Build Cloudflare Zero Trust Access App + Allow Policy payload for Staging."""
+    staging_host = _validate_hostname(staging_host, "staging_host")
     include_rules = [{"email": {"email": e.strip().lower()}} for e in admin_emails if e.strip()]
     return {
         "application": {
@@ -154,7 +182,10 @@ def _cf_request(
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"Cloudflare API {method} {path} -> HTTP {exc.code}: {body}") from exc
+        raise CloudflareApiError(
+            f"Cloudflare API {method} {path} -> HTTP {exc.code}: {body}",
+            status_code=exc.code,
+        ) from exc
 
 
 def _upsert_phase_ruleset(
@@ -167,8 +198,13 @@ def _upsert_phase_ruleset(
     try:
         current = _cf_request("GET", f"/zones/{zone_id}/rulesets/phases/{phase}/entrypoint", token)
         existing_rules = current.get("result", {}).get("rules", []) or []
-    except RuntimeError:
-        existing_rules = []
+    except CloudflareApiError as exc:
+        # Only treat 404 (phase entrypoint does not exist yet) as empty ruleset;
+        # abort on 429/5xx/401/403 so transient API errors never wipe existing rules.
+        if exc.status_code == 404:
+            existing_rules = []
+        else:
+            raise
 
     preserved = [
         r
@@ -301,6 +337,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    try:
+        prod_host = _validate_hostname(args.prod_host, "--prod-host")
+        staging_host = _validate_hostname(args.staging_host, "--staging-host")
+        if not R2_BUCKET_RE.fullmatch(args.r2_bucket.strip()):
+            raise ValueError(f"Invalid --r2-bucket: {args.r2_bucket!r}")
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    args.prod_host = prod_host
+    args.staging_host = staging_host
+    args.r2_bucket = args.r2_bucket.strip()
     admin_emails = [e.strip() for e in args.admin_emails.split(",") if e.strip()]
     waf_rules = build_waf_custom_rules(args.prod_host)
     rl_rules = build_edge_rate_limit_rules()
@@ -332,6 +379,12 @@ def main(argv: list[str] | None = None) -> int:
             "ERROR: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, and CLOUDFLARE_ZONE_ID are required for --apply.",
             file=sys.stderr,
         )
+        return 2
+    try:
+        account_id = _validate_cf_id(account_id, "CLOUDFLARE_ACCOUNT_ID")
+        zone_id = _validate_cf_id(zone_id, "CLOUDFLARE_ZONE_ID")
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
     had_error = False

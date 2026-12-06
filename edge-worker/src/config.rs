@@ -4,10 +4,13 @@
 //! `WORKER_AUTH_TOKEN` — zero dependency on backend DB or `SECRET_KEY`.
 
 use std::env;
+use std::fmt;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 use std::time::Duration;
 
 use sysinfo::{MemoryRefreshKind, RefreshKind, System};
+use url::{Host, Url};
 use uuid::Uuid;
 
 /// Agent version reported to the Master Control Plane in `/register` & telemetry.
@@ -46,7 +49,7 @@ pub const EXPORT_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) \
     AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
 
 /// Validated runtime configuration for an Edge Worker node.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct EdgeConfig {
     pub master_api_url: String,
     pub worker_auth_token: String,
@@ -62,6 +65,41 @@ pub struct EdgeConfig {
     pub has_local_resolver_url: bool,
     pub enable_distributed_export: bool,
     pub sweeper_interval: Duration,
+}
+
+impl fmt::Debug for EdgeConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EdgeConfig")
+            .field("master_api_url", &self.master_api_url)
+            .field(
+                "worker_auth_token",
+                &if self.worker_auth_token.is_empty() {
+                    "<empty>"
+                } else {
+                    "[REDACTED]"
+                },
+            )
+            .field("node_name", &self.node_name)
+            .field("node_region", &self.node_region)
+            .field("max_concurrent_slots", &self.max_concurrent_slots)
+            .field("scratch_dir", &self.scratch_dir)
+            .field("heartbeat_interval", &self.heartbeat_interval)
+            .field("claim_poll_interval", &self.claim_poll_interval)
+            .field("hls_segment_seconds", &self.hls_segment_seconds)
+            .field("resolver_url", &self.resolver_url)
+            .field(
+                "resolver_key",
+                &if self.resolver_key.is_empty() {
+                    "<empty>"
+                } else {
+                    "[REDACTED]"
+                },
+            )
+            .field("has_local_resolver_url", &self.has_local_resolver_url)
+            .field("enable_distributed_export", &self.enable_distributed_export)
+            .field("sweeper_interval", &self.sweeper_interval)
+            .finish()
+    }
 }
 
 impl EdgeConfig {
@@ -210,6 +248,128 @@ pub fn is_safe_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+fn is_disallowed_ipv4(v4: Ipv4Addr) -> bool {
+    let o = v4.octets();
+    v4.is_private()
+        || v4.is_loopback()
+        || v4.is_link_local()
+        || v4.is_broadcast()
+        || v4.is_documentation()
+        || v4.is_unspecified()
+        || v4.is_multicast()
+        || o[0] == 0
+        || (o[0] == 100 && (o[1] & 0b1100_0000) == 64) // 100.64.0.0/10 CGNAT
+        || (o[0] == 198 && (o[1] == 18 || o[1] == 19)) // 198.18.0.0/15 benchmark
+        || o[0] >= 240 // 240.0.0.0/4 reserved
+}
+
+fn is_disallowed_ipv6(v6: Ipv6Addr) -> bool {
+    if let Some(v4) = v6.to_ipv4_mapped().or_else(|| v6.to_ipv4()) {
+        return is_disallowed_ipv4(v4);
+    }
+    let segs = v6.segments();
+    v6.is_loopback()
+        || v6.is_unspecified()
+        || v6.is_multicast()
+        || (segs[0] & 0xfe00) == 0xfc00 // fc00::/7 unique local
+        || (segs[0] & 0xffc0) == 0xfe80 // fe80::/10 link-local
+        || (segs[0] == 0x2001 && segs[1] == 0x0db8) // documentation
+}
+
+/// Validate that a URL is safe for external media/resolver access (anti-SSRF & option-injection).
+pub fn is_safe_public_url(raw: &str, require_https: bool) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('-')
+        || trimmed
+            .bytes()
+            .any(|b| b == b'\r' || b == b'\n' || b == b'\0')
+    {
+        return false;
+    }
+    let Ok(parsed) = Url::parse(trimmed) else {
+        return false;
+    };
+    let scheme_ok = if require_https {
+        parsed.scheme() == "https"
+    } else {
+        matches!(parsed.scheme(), "http" | "https")
+    };
+    if !scheme_ok {
+        return false;
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return false;
+    }
+    match parsed.host() {
+        Some(Host::Ipv4(v4)) => !is_disallowed_ipv4(v4),
+        Some(Host::Ipv6(v6)) => !is_disallowed_ipv6(v6),
+        Some(Host::Domain(domain)) => {
+            let lower = domain.trim_end_matches('.').to_ascii_lowercase();
+            if lower.is_empty()
+                || lower == "localhost"
+                || lower == "metadata"
+                || lower.ends_with(".localhost")
+                || lower.ends_with(".local")
+                || lower.ends_with(".internal")
+                || lower.ends_with(".home.arpa")
+            {
+                return false;
+            }
+            if let Ok(ip) = lower.parse::<IpAddr>() {
+                return match ip {
+                    IpAddr::V4(v4) => !is_disallowed_ipv4(v4),
+                    IpAddr::V6(v6) => !is_disallowed_ipv6(v6),
+                };
+            }
+            true
+        }
+        None => false,
+    }
+}
+
+/// Validate a comma-separated list of Master-pushed resolver URLs (all must be HTTPS public URLs).
+pub fn is_safe_master_resolver_list(raw: &str) -> bool {
+    let mut count = 0usize;
+    for part in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        if !is_safe_public_url(part, true) {
+            return false;
+        }
+        count += 1;
+    }
+    count > 0
+}
+
+/// Return true if a URL points to a loopback address (`localhost`, `127.0.0.1`, `::1`).
+pub fn is_loopback_url(raw: &str) -> bool {
+    let Ok(parsed) = Url::parse(raw.trim()) else {
+        return false;
+    };
+    match parsed.host() {
+        Some(Host::Ipv4(v4)) => v4.is_loopback(),
+        Some(Host::Ipv6(v6)) => v6.is_loopback(),
+        Some(Host::Domain(d)) => {
+            let l = d.trim_end_matches('.').to_ascii_lowercase();
+            l == "localhost" || l.ends_with(".localhost")
+        }
+        None => false,
+    }
+}
+
+/// Redact query parameters, fragments, and credentials from a URL before structured logging.
+pub fn redact_url_for_log(raw: &str) -> String {
+    match Url::parse(raw.trim()) {
+        Ok(mut parsed) => {
+            let _ = parsed.set_username("");
+            let _ = parsed.set_password(None);
+            parsed.set_query(None);
+            parsed.set_fragment(None);
+            parsed.to_string()
+        }
+        Err(_) => "<redacted-url>".to_owned(),
+    }
 }
 
 #[cfg(test)]

@@ -139,7 +139,12 @@ async def metrics(request: Request, session: AsyncSession = Depends(get_session)
             elif raw_token:
                 try:
                     user, _ = await authenticate_credential(session, raw_token)
-                    if is_admin_user(user):
+                    from apps.api.auth import is_configured_super_admin
+
+                    if is_admin_user(user) and (
+                        not getattr(user, "is_suspended", False)
+                        or is_configured_super_admin(user)
+                    ):
                         authorized = True
                 except HTTPException:
                     authorized = False

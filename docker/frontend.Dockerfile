@@ -28,13 +28,12 @@ ARG OS_SECURITY_EPOCH=default
 # against newer Trivy vulnerability databases while keeping gateway-builder cached.
 RUN : "${OS_SECURITY_EPOCH}" && \
     apk upgrade --no-cache --available && \
-    apk add --no-cache ca-certificates libgcc wget && \
+    apk add --no-cache ca-certificates libgcc && \
     addgroup -g 10001 -S appgroup && \
     adduser -u 10001 -S -G appgroup -h /app appuser && \
-    mkdir -p /srv && \
-    chown -R 10001:10001 /srv
+    mkdir -p /srv
 COPY --from=gateway-builder /app/gateway/target/release/streamkeeper-gateway /usr/local/bin/streamkeeper-gateway
-RUN /usr/local/bin/streamkeeper-gateway --version
 USER 10001:10001
+RUN /usr/local/bin/streamkeeper-gateway --version
 EXPOSE 80
 CMD ["/usr/local/bin/streamkeeper-gateway"]

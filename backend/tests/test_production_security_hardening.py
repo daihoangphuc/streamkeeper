@@ -623,13 +623,27 @@ async def test_f07_target_avatar_validation_and_shared_profile_protection():
         await session.commit()
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        # Untrusted third-party avatar_url from non-admin on a brand-new target is stripped (anti tracking-pixel)
+        r_tracker = await client.post(
+            "/api/v1/targets",
+            headers={"Authorization": f"Bearer {key_a}"},
+            json={
+                "platform": "tiktok",
+                "username": f"tracker_{uname}",
+                "avatar_url": "https://tracker.attacker.example/pixel.png",
+                "display_name": "Tracker Test",
+            },
+        )
+        assert r_tracker.status_code == 201
+        assert r_tracker.json()["avatar_url"] is None
+
         r1 = await client.post(
             "/api/v1/targets",
             headers={"Authorization": f"Bearer {key_a}"},
             json={
                 "platform": "tiktok",
                 "username": uname,
-                "avatar_url": "https://cdn.example.com/original.jpg",
+                "avatar_url": "https://p16-sign-sg.tiktokcdn.com/original.jpg",
                 "display_name": "Original Creator",
             },
         )
@@ -647,7 +661,7 @@ async def test_f07_target_avatar_validation_and_shared_profile_protection():
         )
         assert r2.status_code == 201
         data = r2.json()
-        assert data["avatar_url"] == "https://cdn.example.com/original.jpg"
+        assert data["avatar_url"] == "https://p16-sign-sg.tiktokcdn.com/original.jpg"
         assert data["display_name"] == "Original Creator"
 
 

@@ -369,6 +369,7 @@ jobs:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_KEY }}
+          fingerprint: ${{ secrets.VPS_SSH_FINGERPRINT }}
           source: "docker/docker-compose.sqlite.yml,docker/docker-compose.sqlite.prod.yml,docker/docker-compose.sqlite.staging.yml,docker/scripts/cleanup_images.sh,scripts/measure.sh,scripts/healthcheck.sh,scripts/setup_vps_swap.sh"
           target: "${{ (github.event.inputs.environment || 'production') == 'staging' && 'streamkeeper-staging' || 'streamkeeper' }}"
           overwrite: true
@@ -389,10 +390,12 @@ jobs:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_KEY }}
+          fingerprint: ${{ secrets.VPS_SSH_FINGERPRINT }}
           command_timeout: 20m
           envs: GHCR_ACTOR,GHCR_TOKEN,IMAGE_REPO,IMAGE_TAG,TARGET_ENV,ENV_DOCKER,ENV_BACKEND,ENV_FRONTEND
           script: |
             set -euo pipefail
+            trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
 
             # Đo thời gian từng bước: nhìn log là biết chính xác bước nào
             # đang ngốn thời gian (pull? migrate? healthcheck?) thay vì đoán.
@@ -414,16 +417,26 @@ jobs:
             mkdir -p "$APP_DIR/docker/scripts" "$APP_DIR/backend" "$APP_DIR/frontend" "$APP_DIR/docker/media" "$APP_DIR/scripts"
             cd "$APP_DIR"
 
-            printf '%s\n' "$ENV_DOCKER"   > docker/.env
-            printf '%s\n' "$ENV_BACKEND"  > backend/.env
-            printf '%s\n' "$ENV_FRONTEND" > frontend/.env
+            (
+              umask 077
+              printf '%s\n' "$ENV_DOCKER"   > docker/.env.tmp && mv -f docker/.env.tmp docker/.env
+              printf '%s\n' "$ENV_BACKEND"  > backend/.env.tmp && mv -f backend/.env.tmp backend/.env
+              printf '%s\n' "$ENV_FRONTEND" > frontend/.env.tmp && mv -f frontend/.env.tmp frontend/.env
+            )
             chmod 600 docker/.env backend/.env frontend/.env
             step "env files written ($TARGET_ENV)"
 
             # Tag healthy lần deploy thành công gần nhất — dùng làm mục tiêu
             # rollback tự động nếu deploy này fail.
             PREV_TAG=""
-            [ -f docker/.last_good_tag ] && PREV_TAG="$(cat docker/.last_good_tag)"
+            if [ -f docker/.last_good_tag ]; then
+              CANDIDATE_PREV="$(tr -d '[:space:]' < docker/.last_good_tag)"
+              if printf '%s' "$CANDIDATE_PREV" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'; then
+                PREV_TAG="$CANDIDATE_PREV"
+              else
+                echo "WARN: Ignoring malformed .last_good_tag"
+              fi
+            fi
 
             if ! printf '%s' "$IMAGE_TAG" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'; then
               echo "ERROR: Invalid IMAGE_TAG format"
@@ -465,12 +478,17 @@ jobs:
 
             BK="streamkeeper-$(date +%Y%m%d_%H%M%S).db"
             BK_PATH="/data/streamkeeper/backups/${BK}"
-            if $COMPOSE run --rm --no-deps --entrypoint python api -c "import os, sqlite3; os.makedirs('/data/streamkeeper/backups', exist_ok=True); db='/data/streamkeeper/streamkeeper.db'; os.path.exists(db) or exit(2); s=sqlite3.connect(db); d=sqlite3.connect('${BK_PATH}'); s.backup(d); d.close(); s.close(); c=sqlite3.connect('${BK_PATH}'); assert c.execute('PRAGMA quick_check').fetchone()[0]=='ok'; c.close()" 2>/dev/null; then
+            BK_RC=0
+            $COMPOSE run --rm --no-deps --entrypoint python api -c "import os, sqlite3; os.makedirs('/data/streamkeeper/backups', exist_ok=True); db='/data/streamkeeper/streamkeeper.db'; os.path.exists(db) or exit(2); s=sqlite3.connect(db); d=sqlite3.connect('${BK_PATH}'); s.backup(d); d.close(); s.close(); c=sqlite3.connect('${BK_PATH}'); assert c.execute('PRAGMA quick_check').fetchone()[0]=='ok'; c.close()" || BK_RC=$?
+            if [ "$BK_RC" -eq 0 ]; then
               echo "Clean offline DB backup verified: ${BK}"
               $COMPOSE run --rm --no-deps --entrypoint sh api -c "ls -1t /data/streamkeeper/backups/streamkeeper-*.db 2>/dev/null | tail -n +8 | xargs -r rm -f" 2>/dev/null || true
-            else
+            elif [ "$BK_RC" -eq 2 ]; then
               BK=""
-              echo "WARN: Offline DB backup skipped (first deploy or empty DB)."
+              echo "INFO: Offline DB backup skipped (first deploy — database file does not exist yet)."
+            else
+              echo "ERROR: Offline DB backup failed (exit code ${BK_RC}); aborting deploy to protect existing data."
+              exit 1
             fi
             step "offline db backup"
 
@@ -504,6 +522,14 @@ jobs:
                 return 1
               fi
 
+              # Verify no compose service entered a restart loop before declaring healthy
+              STAT="$($COMPOSE ps --format '{{.Service}} {{.Status}}' | grep -Ev '^NAME ' || true)"
+              echo "$STAT"
+              if echo "$STAT" | grep -qi "restarting"; then
+                echo "ERROR: A container is restarting after deploy!"
+                return 1
+              fi
+
               # Smoke test sau deploy: API /healthz, /readyz, Worker healthcheck, và Gateway / + /api/healthz
               for i in $(seq 1 15); do
                 if $COMPOSE exec -T api curl -fsS -H 'Host: localhost' http://127.0.0.1:8000/healthz >/dev/null 2>&1 \
@@ -532,16 +558,6 @@ jobs:
               docker rm -f watchtower streamkeeper-watchtower-1 >/dev/null 2>&1 || true
               step "stale watchtower removed"
 
-              # Chỉ check các service app đang chạy.
-              STAT="$($COMPOSE ps --format '{{.Service}} {{.Status}}' | grep -Ev '^NAME ' || true)"
-              echo "$STAT"
-              if echo "$STAT" | grep -qi "restarting"; then
-                echo "A container is restarting after deploy!"
-                $COMPOSE logs --tail=120
-                exit 1
-              fi
-
-              docker logout ghcr.io || true
               echo "Deploy completed successfully (env: ${TARGET_ENV}, tag: ${IMAGE_TAG})."
 
             else
@@ -557,11 +573,10 @@ jobs:
                 $COMPOSE pull
                 if [ -n "$BK" ] && [ "$MIGRATED" -eq 1 ]; then
                   echo "Schema revision changed during failed deploy (${PRE_REV} -> ${POST_REV}); restoring pre-deploy SQLite snapshot ${BK}..."
-                  if ! $COMPOSE run --rm --no-deps --user 0:0 api python -m apps.bootstrap restore-backup "${BK_PATH}"; then
+                  if ! $COMPOSE run --rm --no-deps api python -m apps.bootstrap restore-backup "${BK_PATH}"; then
                     echo "WARN: restore-backup CLI unavailable in rollback image; falling back to atomic Python restore."
-                    $COMPOSE run --rm --no-deps --user 0:0 --entrypoint python api -c "import os, shutil, sqlite3; c=sqlite3.connect('${BK_PATH}'); assert c.execute('PRAGMA integrity_check').fetchone()[0]=='ok'; c.close(); db='/data/streamkeeper/streamkeeper.db'; tmp='/data/streamkeeper/streamkeeper.db.restore.tmp'; shutil.copy2('${BK_PATH}', tmp); [os.path.exists(p) and os.remove(p) for p in (db+'-wal', db+'-shm')]; os.replace(tmp, db)" || true
+                    $COMPOSE run --rm --no-deps --entrypoint python api -c "import os, shutil, sqlite3; c=sqlite3.connect('${BK_PATH}'); assert c.execute('PRAGMA integrity_check').fetchone()[0]=='ok'; c.close(); db='/data/streamkeeper/streamkeeper.db'; tmp='/data/streamkeeper/streamkeeper.db.restore.tmp'; shutil.copy2('${BK_PATH}', tmp); [os.path.exists(p) and os.remove(p) for p in (db+'-wal', db+'-shm')]; os.replace(tmp, db)"
                   fi
-                  $COMPOSE run --rm --no-deps --user 0:0 --entrypoint chown api -R 10001:10001 /data/streamkeeper || true
                 fi
                 if $COMPOSE up -d --no-build --no-deps --wait --wait-timeout 300 api; then
                   $COMPOSE up -d --no-build --no-deps --remove-orphans --wait --wait-timeout 300 worker telegram-bot-api caddy || true
@@ -572,7 +587,6 @@ jobs:
                 echo "No previous known-good tag available — nothing to roll back to."
               fi
 
-              docker logout ghcr.io || true
               exit 1
             fi
 

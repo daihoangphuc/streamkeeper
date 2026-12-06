@@ -32,6 +32,7 @@ import math
 import os
 import sqlite3
 import time
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
@@ -93,6 +94,9 @@ def estimate(rows: list[tuple[str, int, int, float]], viewers: int) -> tuple[flo
 def read_metrics_total() -> float | None:
     if not METRICS_URL:
         return None
+    parsed = urllib.parse.urlparse(METRICS_URL)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"Unsupported METRICS_URL scheme: {parsed.scheme!r}")
     req = urllib.request.Request(METRICS_URL)
     if METRICS_TOKEN:
         req.add_header("Authorization", f"Bearer {METRICS_TOKEN}")
@@ -151,7 +155,7 @@ def main() -> None:
                     daily = rate * 86400
                     print(f"  streamkeeper_http_requests_total: {fmt(before)} -> {fmt(after)}")
                     print(f"  ty le: {rate:.2f} req/s  ->  {fmt(daily)} req/ngay (fastapi)")
-                    print(f"  Luu y: cong them media do Pingora serve truc tiep de ra tong that.")
+                    print("  Luu y: cong them media do Pingora serve truc tiep de ra tong that.")
         except Exception as exc:  # noqa: BLE001 - script chuan doan, khong lam crash VPS
             print(f"  Khong doc duoc /metrics: {exc}")
 

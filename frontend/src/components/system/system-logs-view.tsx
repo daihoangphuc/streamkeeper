@@ -37,7 +37,7 @@ const SystemLogRow = memo(function SystemLogRow({
   return (
     <div
       className="flex gap-2 border-b border-border/50 py-0.5"
-      style={{ contentVisibility: "auto", containIntrinsicSize: "0 20px" }}
+      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 20px" }}
     >
       <span className="shrink-0 tabular-nums text-muted-foreground">{time}</span>
       <span className={cn("w-16 shrink-0 font-semibold", color)}>{ev.level}</span>

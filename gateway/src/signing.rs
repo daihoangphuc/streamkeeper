@@ -149,10 +149,11 @@ fn is_safe_manifest_name(name: &str) -> bool {
     let trimmed = name.trim();
     let bytes = trimmed.as_bytes();
     !trimmed.is_empty()
-        && trimmed != ".."
+        && !trimmed.contains("..")
         && !trimmed.contains('/')
         && !trimmed.contains('\\')
         && !trimmed.contains('\0')
+        && !trimmed.contains(':')
         && bytes.len() > 5
         && bytes[bytes.len() - 5..].eq_ignore_ascii_case(b".m3u8")
 }
@@ -212,7 +213,7 @@ pub fn current_unix_seconds() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+        .unwrap_or(i64::MAX)
 }
 
 pub fn verify_media_access(
@@ -284,6 +285,10 @@ pub fn verify_media_access_parts(
         return false;
     }
 
+    if secret_key.is_empty() {
+        return false;
+    }
+
     let is_prefix = matches!(p_param, Some("1" | "true"));
     let is_dl = matches!(dl_param, Some("1" | "true"));
 
@@ -291,6 +296,10 @@ pub fn verify_media_access_parts(
         // Prefix grants are strictly for HLS streaming; reject dl=1 so clients cannot
         // bypass Pingora's zero-hop disk cache or turn prefix grants into attachments.
         if is_dl {
+            return false;
+        }
+        let prefix = prefix_of(clean_key);
+        if prefix.is_empty() {
             return false;
         }
         if let Some(raw_r) = r_param.map(str::trim).filter(|s| !s.is_empty()) {
@@ -308,18 +317,15 @@ pub fn verify_media_access_parts(
                 if filename != raw_m && !in_range_ts {
                     return false;
                 }
-                format!(
-                    "prefix:{}:{exp_i}:{start_i}-{end_i}:{raw_m}",
-                    prefix_of(clean_key)
-                )
+                format!("prefix:{prefix}:{exp_i}:{start_i}-{end_i}:{raw_m}")
             } else {
                 if !is_clip_manifest_name(filename) && !in_range_ts {
                     return false;
                 }
-                format!("prefix:{}:{exp_i}:{start_i}-{end_i}", prefix_of(clean_key))
+                format!("prefix:{prefix}:{exp_i}:{start_i}-{end_i}")
             }
         } else {
-            format!("prefix:{}:{exp_i}", prefix_of(clean_key))
+            format!("prefix:{}:{exp_i}", prefix)
         }
     } else {
         format!("{clean_key}:{exp_i}:{}", if is_dl { 1 } else { 0 })

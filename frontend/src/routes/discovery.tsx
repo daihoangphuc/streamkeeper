@@ -57,6 +57,16 @@ export const Route = createFileRoute("/discovery")({
 // Giới hạn 5 kết quả giống nhất để tối ưu tốc độ realtime typeahead
 const SEARCH_LIMIT = 5;
 
+function safeExternalHttpUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 function DiscoveryPage() {
   const tr = useT();
   const lang = useLang();
@@ -180,7 +190,11 @@ function DiscoveryPage() {
                     maxLength={API_LIMITS.discoveryQueryMaxLength}
                     onChange={(e) => setQ(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") runSearch();
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        runSearch();
+                      }
                     }}
                     placeholder={tr("page.discovery.inputPlaceholder")}
                     className="h-10 bg-surface pl-9 pr-10 font-mono"
@@ -424,9 +438,9 @@ function SuggestionCard({
       ) : null}
 
       <div className="flex gap-2">
-        {p.profile_url ? (
+        {safeExternalHttpUrl(p.profile_url) ? (
           <a
-            href={p.profile_url}
+            href={safeExternalHttpUrl(p.profile_url) ?? undefined}
             target="_blank"
             rel="noopener noreferrer"
             aria-label={vi ? `Mở profile của @${p.username}` : `Open @${p.username} profile`}

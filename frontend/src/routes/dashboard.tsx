@@ -470,15 +470,30 @@ function DashboardPage() {
             />
             <div className="overflow-x-auto">
               <table className="w-full min-w-[680px] text-left text-xs">
+                <caption className="sr-only">
+                  {vi ? "Danh sách đơn hàng thanh toán gần đây" : "Recent billing orders"}
+                </caption>
                 <thead>
                   <tr className="border-b border-border bg-surface-2/50 text-[11px] text-muted-foreground">
-                    <th className="px-4 py-2.5 font-semibold">{vi ? "Mã đơn" : "Order"}</th>
-                    <th className="px-4 py-2.5 font-semibold">{vi ? "Khách hàng" : "Customer"}</th>
-                    <th className="px-4 py-2.5 font-semibold">{vi ? "Gói" : "Plan"}</th>
-                    <th className="px-4 py-2.5 font-semibold">{vi ? "Số tiền" : "Amount"}</th>
-                    <th className="px-4 py-2.5 font-semibold">{vi ? "Trạng thái" : "Status"}</th>
-                    <th className="px-4 py-2.5 font-semibold">{vi ? "Ngày" : "Date"}</th>
-                    <th className="px-4 py-2.5 text-right font-semibold">
+                    <th scope="col" className="px-4 py-2.5 font-semibold">
+                      {vi ? "Mã đơn" : "Order"}
+                    </th>
+                    <th scope="col" className="px-4 py-2.5 font-semibold">
+                      {vi ? "Khách hàng" : "Customer"}
+                    </th>
+                    <th scope="col" className="px-4 py-2.5 font-semibold">
+                      {vi ? "Gói" : "Plan"}
+                    </th>
+                    <th scope="col" className="px-4 py-2.5 font-semibold">
+                      {vi ? "Số tiền" : "Amount"}
+                    </th>
+                    <th scope="col" className="px-4 py-2.5 font-semibold">
+                      {vi ? "Trạng thái" : "Status"}
+                    </th>
+                    <th scope="col" className="px-4 py-2.5 font-semibold">
+                      {vi ? "Ngày" : "Date"}
+                    </th>
+                    <th scope="col" className="px-4 py-2.5 text-right font-semibold">
                       {vi ? "Kiểm soát" : "Action"}
                     </th>
                   </tr>

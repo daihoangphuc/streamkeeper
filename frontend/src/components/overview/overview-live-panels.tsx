@@ -86,35 +86,37 @@ function OverviewEventStreamPanel() {
           {tr("overview.streamLive").replace("{status}", status)}
         </div>
       )}
-      <ol className="relative max-h-[420px] space-y-3 overflow-y-auto px-4 pb-5 pt-3 sm:px-5">
+      <div className="relative">
         <span
-          className="absolute bottom-3 left-[22px] top-4 w-px bg-border sm:left-[26px]"
+          className="pointer-events-none absolute bottom-3 left-[22px] top-4 w-px bg-border sm:left-[26px]"
           aria-hidden="true"
         />
-        {events.slice(0, 20).map((e) => (
-          <li key={e.id} className="relative flex gap-3">
-            <span className="mt-1 grid h-3 w-3 shrink-0 place-items-center rounded-full border border-border bg-surface">
-              <span className={`h-1.5 w-1.5 rounded-full ${eventColor(e.type)}`} />
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2 text-xs">
-                <span className="data-label tabular-nums">{fmtTime(e.at)}</span>
-                <span className="font-mono text-[10px] text-primary">{e.type}</span>
+        <ol className="relative max-h-[420px] space-y-3 overflow-y-auto px-4 pb-5 pt-3 sm:px-5">
+          {events.slice(0, 20).map((e) => (
+            <li key={e.id} className="relative flex gap-3">
+              <span className="mt-1 grid h-3 w-3 shrink-0 place-items-center rounded-full border border-border bg-surface">
+                <span className={`h-1.5 w-1.5 rounded-full ${eventColor(e.type)}`} />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="data-label tabular-nums">{fmtTime(e.at)}</span>
+                  <span className="font-mono text-[10px] text-primary">{e.type}</span>
+                </div>
+                <div className="mt-0.5 truncate text-xs">
+                  {e.target ? <span className="font-medium">@{e.target.username}</span> : null}
+                  {e.target ? <span className="text-muted-foreground"> · </span> : null}
+                  <span className="text-muted-foreground">{e.message}</span>
+                </div>
               </div>
-              <div className="mt-0.5 truncate text-xs">
-                {e.target ? <span className="font-medium">@{e.target.username}</span> : null}
-                {e.target ? <span className="text-muted-foreground"> · </span> : null}
-                <span className="text-muted-foreground">{e.message}</span>
-              </div>
-            </div>
-          </li>
-        ))}
-        {events.length === 0 ? (
-          <li className="py-10 text-center text-xs text-muted-foreground">
-            {tr("overview.empty.events")}
-          </li>
-        ) : null}
-      </ol>
+            </li>
+          ))}
+          {events.length === 0 ? (
+            <li className="py-10 text-center text-xs text-muted-foreground">
+              {tr("overview.empty.events")}
+            </li>
+          ) : null}
+        </ol>
+      </div>
     </section>
   );
 }

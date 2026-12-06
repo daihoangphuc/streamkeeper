@@ -17,16 +17,14 @@ from fastapi import (
     APIRouter,
     BackgroundTasks,
     Depends,
-    File,
-    Form,
     Header,
     HTTPException,
     Request,
-    UploadFile,
     status,
 )
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from apps.api.auth import require_role
 from apps.api.export_jobs import export_jobs
@@ -610,124 +608,163 @@ def _create_upload_tempfile():
 
 @router.post("/upload-segment", response_model=dict[str, Any])
 async def upload_segment(
-    session_id: str = Form(...),
-    filename: str = Form(...),
-    file: UploadFile = File(...),
+    request: Request,
     auth: AuthenticatedNode = Depends(require_node_auth),
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
-    """Receives a recorded .ts segment or thumbnail from an Edge Node and stores it."""
-    session_uuid = _parse_uuid_or_400(session_id, "session UUID")
-    if not _SEG_FILENAME_RE.match(filename):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid segment filename")
+    """Receives a recorded .ts segment or thumbnail from an Edge Node and stores it.
 
-    max_size = 64 * 1024 * 1024
-    # Peek first chunk in RAM to validate file magic BEFORE spooling full payload to disk.
-    first_chunk = await file.read(256 * 1024)
-    head_bytes = first_chunk[: 5 * 188]
-    ts_magic_head = (
-        len(head_bytes) >= 188
-        and all(
-            head_bytes[offset] == 0x47
-            for offset in range(0, len(head_bytes) - (len(head_bytes) % 188), 188)
-        )
-    )
-    detected_type = (
-        "video/mp2t" if ts_magic_head else
-        "image/jpeg" if head_bytes.startswith(b"\xff\xd8\xff") else
-        "image/png" if head_bytes.startswith(b"\x89PNG\r\n\x1a\n") else
-        "image/webp" if len(head_bytes) >= 12 and head_bytes[:4] == b"RIFF" and head_bytes[8:12] == b"WEBP" else
-        None
-    )
-    expected_exts = {
-        "video/mp2t": {".ts"},
-        "image/jpeg": {".jpg", ".jpeg"},
-        "image/png": {".png"},
-        "image/webp": {".webp"},
-    }
-    detected_ext = os.path.splitext(filename)[1].lower()
-    if (
-        detected_type is None
-        or file.content_type != detected_type
-        or detected_ext not in expected_exts[detected_type]
-    ):
-        raise HTTPException(status_code=415, detail="Invalid media content")
-
-    owned_session = (
-        await db.execute(select(RecordingSession).where(RecordingSession.id == session_uuid))
-    ).scalar_one_or_none()
-    if owned_session is None or owned_session.worker_id != auth.node.node_name:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
-    if owned_session.status not in ("claimed", "recording", "finalizing"):
-        raise HTTPException(status_code=409, detail="Session is not active")
-
-    total_len = len(first_chunk)
-    size_limit = 8 * 1024 * 1024 if detected_type.startswith("image/") else max_size
-    if total_len > size_limit:
-        raise HTTPException(status_code=413 if total_len > max_size else 415, detail="Upload too large")
-
-    tmp_path, fh = await asyncio.to_thread(_create_upload_tempfile)
+    Multipart parsing is intentionally performed AFTER `require_node_auth` succeeds
+    so unauthenticated clients cannot trigger pre-auth SpooledTemporaryFile disk/RAM
+    exhaustion.
+    """
+    form = await request.form()
+    file: StarletteUploadFile | None = None
     try:
-        try:
-            await asyncio.to_thread(fh.write, first_chunk)
-            while True:
-                chunk = await file.read(256 * 1024)
-                if not chunk:
-                    break
-                total_len += len(chunk)
-                if total_len > max_size:
-                    raise HTTPException(status_code=413, detail="Upload too large")
-                if detected_type.startswith("image/") and total_len > 8 * 1024 * 1024:
-                    raise HTTPException(status_code=415, detail="Invalid media content")
-                await asyncio.to_thread(fh.write, chunk)
-        finally:
-            await asyncio.to_thread(fh.close)
+        raw_sid = form.get("session_id")
+        raw_filename = form.get("filename")
+        raw_file = form.get("file")
+        if (
+            not isinstance(raw_sid, str)
+            or not isinstance(raw_filename, str)
+            or not isinstance(raw_file, StarletteUploadFile)
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Missing required form fields: session_id, filename, file",
+            )
+        session_id = raw_sid
+        filename = raw_filename
+        file = raw_file
+        session_uuid = _parse_uuid_or_400(session_id, "session UUID")
+        if not _SEG_FILENAME_RE.match(filename):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid segment filename"
+            )
 
-        if detected_type == "video/mp2t" and total_len % 188 != 0:
+        max_size = 64 * 1024 * 1024
+        # Peek first chunk in RAM to validate file magic BEFORE spooling full payload to disk.
+        first_chunk = await file.read(256 * 1024)
+        head_bytes = first_chunk[: 5 * 188]
+        ts_magic_head = (
+            len(head_bytes) >= 188
+            and all(
+                head_bytes[offset] == 0x47
+                for offset in range(0, len(head_bytes) - (len(head_bytes) % 188), 188)
+            )
+        )
+        detected_type = (
+            "video/mp2t" if ts_magic_head else
+            "image/jpeg" if head_bytes.startswith(b"\xff\xd8\xff") else
+            "image/png" if head_bytes.startswith(b"\x89PNG\r\n\x1a\n") else
+            "image/webp" if len(head_bytes) >= 12 and head_bytes[:4] == b"RIFF" and head_bytes[8:12] == b"WEBP" else
+            None
+        )
+        expected_exts = {
+            "video/mp2t": {".ts"},
+            "image/jpeg": {".jpg", ".jpeg"},
+            "image/png": {".png"},
+            "image/webp": {".webp"},
+        }
+        detected_ext = os.path.splitext(filename)[1].lower()
+        if (
+            detected_type is None
+            or file.content_type != detected_type
+            or detected_ext not in expected_exts[detected_type]
+        ):
             raise HTTPException(status_code=415, detail="Invalid media content")
 
-        canonical_sid = str(session_uuid)
-        storage_key = f"{canonical_sid}/{filename}"
-        from packages.db.storage_routing import get_session_storage_credentials
-        from packages.storage import get_storage
+        owned_session = (
+            await db.execute(select(RecordingSession).where(RecordingSession.id == session_uuid))
+        ).scalar_one_or_none()
+        if owned_session is None or owned_session.worker_id != auth.node.node_name:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+        if owned_session.status not in ("claimed", "recording", "finalizing"):
+            raise HTTPException(status_code=409, detail="Session is not active")
 
-        storage = get_storage()
-        chat_id, bot_token = await get_session_storage_credentials(db, session_uuid)
-        res = await storage.upload_file(
-            tmp_path, storage_key, content_type=detected_type, chat_id=chat_id, bot_token=bot_token
-        )
-        return {"status": "ok", "key": storage_key, "size_bytes": res.size_bytes}
-    except TelegramFloodWaitError as exc:
-        log.warning("upload_segment.flood_wait", session_id=session_id, retry_after=int(exc.retry_after))
-        raise HTTPException(
-            status_code=429,
-            detail={"status": "flood_wait", "retry_after": int(exc.retry_after)},
-        )
-    except TelegramAPIError as exc:
-        log.error(
-            "upload_segment.telegram_error",
-            session_id=session_id,
-            filename=filename,
-            status_code=exc.status_code,
-            description=exc.description,
-        )
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Telegram storage error ({exc.status_code}): {exc.description or 'upstream rejected'}",
-        )
+        total_len = len(first_chunk)
+        size_limit = 8 * 1024 * 1024 if detected_type.startswith("image/") else max_size
+        if total_len > size_limit:
+            raise HTTPException(status_code=413 if total_len > max_size else 415, detail="Upload too large")
+
+        tmp_path, fh = await asyncio.to_thread(_create_upload_tempfile)
+        try:
+            try:
+                await asyncio.to_thread(fh.write, first_chunk)
+                while True:
+                    chunk = await file.read(256 * 1024)
+                    if not chunk:
+                        break
+                    total_len += len(chunk)
+                    if total_len > max_size:
+                        raise HTTPException(status_code=413, detail="Upload too large")
+                    if detected_type.startswith("image/") and total_len > 8 * 1024 * 1024:
+                        raise HTTPException(status_code=415, detail="Invalid media content")
+                    await asyncio.to_thread(fh.write, chunk)
+            finally:
+                await asyncio.to_thread(fh.close)
+
+            if detected_type == "video/mp2t" and total_len % 188 != 0:
+                raise HTTPException(status_code=415, detail="Invalid media content")
+
+            canonical_sid = str(session_uuid)
+            storage_key = f"{canonical_sid}/{filename}"
+            from packages.db.storage_routing import get_session_storage_credentials
+            from packages.storage import get_storage
+
+            storage = get_storage()
+            chat_id, bot_token = await get_session_storage_credentials(db, session_uuid)
+            res = await storage.upload_file(
+                tmp_path, storage_key, content_type=detected_type, chat_id=chat_id, bot_token=bot_token
+            )
+            return {"status": "ok", "key": storage_key, "size_bytes": res.size_bytes}
+        except TelegramFloodWaitError as exc:
+            log.warning("upload_segment.flood_wait", session_id=session_id, retry_after=int(exc.retry_after))
+            raise HTTPException(
+                status_code=429,
+                detail={"status": "flood_wait", "retry_after": int(exc.retry_after)},
+            )
+        except TelegramAPIError as exc:
+            log.error(
+                "upload_segment.telegram_error",
+                session_id=session_id,
+                filename=filename,
+                status_code=exc.status_code,
+                description=exc.description,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Telegram storage error ({exc.status_code}): {exc.description or 'upstream rejected'}",
+            )
+        finally:
+            if await asyncio.to_thread(os.path.exists, tmp_path):
+                await asyncio.to_thread(os.unlink, tmp_path)
     finally:
-        if await asyncio.to_thread(os.path.exists, tmp_path):
-            await asyncio.to_thread(os.unlink, tmp_path)
+        if file is not None:
+            await file.close()
+        await form.close()
 
 
 @router.post("/upload-manifest", response_model=dict[str, Any])
 async def upload_manifest(
-    session_id: str = Form(...),
-    manifest_content: str = Form(...),
+    request: Request,
     auth: AuthenticatedNode = Depends(require_node_auth),
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Receives the final index.m3u8 manifest from an Edge Node and uploads to storage."""
+    form = await request.form()
+    try:
+        raw_sid = form.get("session_id")
+        raw_manifest = form.get("manifest_content")
+        if not isinstance(raw_sid, str) or not isinstance(raw_manifest, str):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Missing required form fields: session_id, manifest_content",
+            )
+        session_id = raw_sid
+        manifest_content = raw_manifest
+    finally:
+        await form.close()
     session_uuid = _parse_uuid_or_400(session_id, "session UUID")
     owned_session = (
         await db.execute(select(RecordingSession).where(RecordingSession.id == session_uuid))
@@ -1006,57 +1043,76 @@ async def report_export_progress(
 
 @router.post("/upload-export-file", response_model=dict[str, Any])
 async def upload_export_file(
-    job_id: str = Form(...),
-    file: UploadFile = File(...),
+    request: Request,
     auth: AuthenticatedNode = Depends(require_node_auth),
 ) -> dict[str, Any]:
-    """Receives completed remuxed MP4 from an Edge Node."""
-    job = export_jobs.get(job_id)
-    if not job or job.worker_id != auth.node.node_name:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
-    if job.state != "running":
-        raise HTTPException(status_code=409, detail=f"Export job is {job.state}")
+    """Receives completed remuxed MP4 from an Edge Node.
 
-    if file.content_type not in ("video/mp4", "application/mp4"):
-        raise HTTPException(status_code=415, detail="Invalid MP4 content type")
-
-    first_chunk = await file.read(1024 * 1024)
-    if len(first_chunk) < 12 or first_chunk[4:8] != b"ftyp":
-        raise HTTPException(status_code=415, detail="Invalid MP4 content")
-
-    tmp_dir = await asyncio.to_thread(tempfile.mkdtemp, prefix="sk-export-", dir=tempfile.gettempdir())
-    export_jobs.set_work_dir(job_id, tmp_dir)
-    out_path = os.path.join(tmp_dir, f"recording-{job.recording_id}.mp4")
-
-    max_export_bytes = 1024 * 1024 * 1024
-    written = len(first_chunk)
-    fh = None
+    Multipart parsing runs strictly AFTER `require_node_auth` succeeds to block
+    pre-auth 1 GiB disk/RAM exhaustion.
+    """
+    form = await request.form()
+    file: StarletteUploadFile | None = None
     try:
-        fh = await asyncio.to_thread(open, out_path, "wb")
-        await asyncio.to_thread(fh.write, first_chunk)
-        while True:
-            chunk = await file.read(1024 * 1024)
-            if not chunk:
-                break
-            written += len(chunk)
-            if written > max_export_bytes:
-                raise HTTPException(status_code=413, detail="Upload too large")
-            await asyncio.to_thread(fh.write, chunk)
-        await asyncio.to_thread(fh.close)
-        fh = None
-    except Exception:
-        if fh is not None:
-            try:
-                await asyncio.to_thread(fh.close)
-            except Exception:  # noqa: BLE001
-                pass
-        await asyncio.to_thread(shutil.rmtree, tmp_dir, ignore_errors=True)
-        raise
+        raw_job_id = form.get("job_id")
+        raw_file = form.get("file")
+        if not isinstance(raw_job_id, str) or not isinstance(raw_file, StarletteUploadFile):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Missing required form fields: job_id, file",
+            )
+        job_id = raw_job_id
+        file = raw_file
+        job = export_jobs.get(job_id)
+        if not job or job.worker_id != auth.node.node_name:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+        if job.state != "running":
+            raise HTTPException(status_code=409, detail=f"Export job is {job.state}")
 
-    file_size = await asyncio.to_thread(os.path.getsize, out_path)
-    export_jobs.set_done(job_id, out_path, file_size)
-    log.info("distributed_export_received", job_id=job_id, size_bytes=file_size)
-    return {"status": "ok", "size_bytes": file_size}
+        if file.content_type not in ("video/mp4", "application/mp4"):
+            raise HTTPException(status_code=415, detail="Invalid MP4 content type")
+
+        first_chunk = await file.read(1024 * 1024)
+        if len(first_chunk) < 12 or first_chunk[4:8] != b"ftyp":
+            raise HTTPException(status_code=415, detail="Invalid MP4 content")
+
+        tmp_dir = await asyncio.to_thread(tempfile.mkdtemp, prefix="sk-export-", dir=tempfile.gettempdir())
+        export_jobs.set_work_dir(job_id, tmp_dir)
+        out_path = os.path.join(tmp_dir, f"recording-{job.recording_id}.mp4")
+
+        max_export_bytes = 1024 * 1024 * 1024
+        written = len(first_chunk)
+        fh = None
+        try:
+            fh = await asyncio.to_thread(open, out_path, "wb")
+            await asyncio.to_thread(fh.write, first_chunk)
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > max_export_bytes:
+                    raise HTTPException(status_code=413, detail="Upload too large")
+                await asyncio.to_thread(fh.write, chunk)
+            await asyncio.to_thread(fh.close)
+            fh = None
+        except Exception:
+            if fh is not None:
+                try:
+                    await asyncio.to_thread(fh.close)
+                except Exception:  # noqa: BLE001
+                    pass
+            await asyncio.to_thread(shutil.rmtree, tmp_dir, ignore_errors=True)
+            raise
+
+        file_size = await asyncio.to_thread(os.path.getsize, out_path)
+        export_jobs.set_done(job_id, out_path, file_size)
+        log.info("distributed_export_received", job_id=job_id, size_bytes=file_size)
+        return {"status": "ok", "size_bytes": file_size}
+    finally:
+        if file is not None:
+            await file.close()
+        await form.close()
 
 
 @router.post("/fail-export-job", response_model=dict[str, Any])

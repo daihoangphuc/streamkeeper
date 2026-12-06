@@ -1,8 +1,8 @@
 //! Zero-copy segment upload, Telegram FloodWait handling, and retained-footage sweeper.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -411,6 +411,9 @@ pub async fn flush_retained_dir(
     (false, 0.0)
 }
 
+/// Maximum age for orphaned `export-*` scratch directories before automatic reclaim (2 hours).
+const ORPHAN_EXPORT_MAX_AGE_SECS: u64 = 2 * 3600;
+
 /// Run a single sweep pass across `scratch_dir` to recover or expire retained directories.
 pub async fn sweep_retained_once(
     client: &MasterClient,
@@ -418,10 +421,18 @@ pub async fn sweep_retained_once(
     scratch_dir: &Path,
     flood_gate: &FloodGate,
 ) {
-    if flood_gate.is_paused() {
-        return;
-    }
+    let empty = HashSet::new();
+    sweep_retained_once_excluding(client, node_name, scratch_dir, flood_gate, &empty).await;
+}
 
+/// Run a single sweep pass skipping currently active job IDs and reclaiming orphaned `export-*` dirs.
+pub async fn sweep_retained_once_excluding(
+    client: &MasterClient,
+    node_name: &str,
+    scratch_dir: &Path,
+    flood_gate: &FloodGate,
+    active_ids: &HashSet<String>,
+) {
     let mut rd = match tokio::fs::read_dir(scratch_dir).await {
         Ok(rd) => rd,
         Err(_) => return,
@@ -435,10 +446,42 @@ pub async fn sweep_retained_once(
     }
     subdirs.sort();
 
+    // Always reclaim stale orphaned `export-*` directories (even while FloodWait pauses uploads).
+    let now_sys = SystemTime::now();
+    for sdir in &subdirs {
+        let Some(dir_name) = sdir.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !dir_name.starts_with("export-") || active_ids.contains(dir_name) {
+            continue;
+        }
+        if let Ok(meta) = tokio::fs::metadata(sdir).await {
+            if let Ok(mtime) = meta.modified() {
+                if let Ok(elapsed) = now_sys.duration_since(mtime) {
+                    if elapsed.as_secs() > ORPHAN_EXPORT_MAX_AGE_SECS {
+                        warn!(
+                            dir = dir_name,
+                            age_secs = elapsed.as_secs(),
+                            "orphaned_export_scratch_reclaimed"
+                        );
+                        let _ = tokio::fs::remove_dir_all(sdir).await;
+                    }
+                }
+            }
+        }
+    }
+
+    if flood_gate.is_paused() {
+        return;
+    }
+
     for sdir in subdirs {
         let Some(marker) = load_retained_marker(&sdir).await else {
             continue;
         };
+        if active_ids.contains(&marker.session_id) {
+            continue;
+        }
 
         let age = (unix_timestamp_secs() - marker.created_at).max(0.0);
         if age > RETAINED_MAX_AGE_SECONDS {
@@ -473,6 +516,7 @@ pub async fn retained_sweeper_loop(
     node_name: &str,
     scratch_dir: &Path,
     flood_gate: &FloodGate,
+    active_ids: Arc<Mutex<HashSet<String>>>,
     interval: Duration,
     cancel: CancellationToken,
 ) {
@@ -480,7 +524,18 @@ pub async fn retained_sweeper_loop(
         tokio::select! {
             () = cancel.cancelled() => break,
             () = tokio::time::sleep(interval) => {
-                sweep_retained_once(client, node_name, scratch_dir, flood_gate).await;
+                let snapshot = active_ids
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_default();
+                sweep_retained_once_excluding(
+                    client,
+                    node_name,
+                    scratch_dir,
+                    flood_gate,
+                    &snapshot,
+                )
+                .await;
             }
         }
     }

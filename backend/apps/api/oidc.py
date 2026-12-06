@@ -9,13 +9,24 @@ from uuid import UUID
 import httpx
 import jwt
 from fastapi import HTTPException
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.logging import get_logger
 from packages.core.plans import PLAN_FREE, PLAN_UNLIMITED, default_trial_expires_at
 from packages.core.settings import get_settings
-from packages.db.models import AuditLog, User, UserRecording, UserTarget
+from packages.db.models import (
+    AuditLog,
+    OrganizationMember,
+    PaymentOrder,
+    RecordingFile,
+    User,
+    UserRecording,
+    UserRecordingWindow,
+    UserTarget,
+    Webhook,
+)
 
 log = get_logger("oidc")
 
@@ -258,9 +269,22 @@ async def get_or_sync_oidc_user(
             api_key_hash=None,
         )
         session.add(user)
-        await session.commit()
-        await session.refresh(user)
-        log.info("oidc.user_provisioned", sub=sub, email=user_email, role=initial_role)
+        try:
+            await session.commit()
+            await session.refresh(user)
+            log.info("oidc.user_provisioned", sub=sub, email=user_email, role=initial_role)
+        except IntegrityError:
+            await session.rollback()
+            existing_user = (
+                await session.execute(select(User).where(User.auth_subject == sub))
+            ).scalar_one_or_none()
+            if existing_user is None and trusted_email:
+                existing_user = (
+                    await session.execute(select(User).where(User.email == trusted_email))
+                ).scalar_one_or_none()
+            if existing_user is None:
+                raise
+            user = existing_user
     else:
         updated = False
         if trusted_email and user.email != trusted_email and _is_placeholder_email(user.email):
@@ -275,6 +299,9 @@ async def get_or_sync_oidc_user(
                 )
             ).scalar_one_or_none()
             if old_user is not None:
+                from apps.api.auth import invalidate_api_key_cache
+
+                old_id = old_user.id
                 existing_target_ids = set(
                     (
                         await session.execute(
@@ -284,7 +311,7 @@ async def get_or_sync_oidc_user(
                 )
                 old_targets = (
                     await session.execute(
-                        select(UserTarget).where(UserTarget.user_id == old_user.id)
+                        select(UserTarget).where(UserTarget.user_id == old_id)
                     )
                 ).scalars().all()
                 for ut in old_targets:
@@ -310,7 +337,7 @@ async def get_or_sync_oidc_user(
                 )
                 old_recs = (
                     await session.execute(
-                        select(UserRecording).where(UserRecording.user_id == old_user.id)
+                        select(UserRecording).where(UserRecording.user_id == old_id)
                     )
                 ).scalars().all()
                 for ur in old_recs:
@@ -323,10 +350,68 @@ async def get_or_sync_oidc_user(
                             )
                         )
 
-                await session.execute(delete(UserTarget).where(UserTarget.user_id == old_user.id))
-                await session.execute(delete(UserRecording).where(UserRecording.user_id == old_user.id))
+                # Transfer all other FK-linked records BEFORE deleting old_user so
+                # PaymentOrder is never lost via ON DELETE CASCADE and Webhook never
+                # raises IntegrityError under PRAGMA foreign_keys=ON.
+                await session.execute(
+                    update(Webhook).where(Webhook.user_id == old_id).values(user_id=user.id)
+                )
+                await session.execute(
+                    update(PaymentOrder).where(PaymentOrder.user_id == old_id).values(user_id=user.id)
+                )
+                await session.execute(
+                    update(AuditLog).where(AuditLog.user_id == old_id).values(user_id=user.id)
+                )
+                await session.execute(
+                    update(UserRecordingWindow)
+                    .where(UserRecordingWindow.user_id == old_id)
+                    .values(user_id=user.id)
+                )
+                await session.execute(
+                    update(RecordingFile)
+                    .where(RecordingFile.owner_user_id == old_id)
+                    .values(owner_user_id=user.id)
+                )
+                existing_org_ids = set(
+                    (
+                        await session.execute(
+                            select(OrganizationMember.organization_id).where(
+                                OrganizationMember.user_id == user.id
+                            )
+                        )
+                    ).scalars().all()
+                )
+                old_orgs = (
+                    await session.execute(
+                        select(OrganizationMember).where(OrganizationMember.user_id == old_id)
+                    )
+                ).scalars().all()
+                for om in old_orgs:
+                    if om.organization_id not in existing_org_ids:
+                        existing_org_ids.add(om.organization_id)
+                        session.add(
+                            OrganizationMember(
+                                organization_id=om.organization_id,
+                                user_id=user.id,
+                                role=om.role,
+                                joined_at=om.joined_at,
+                            )
+                        )
+                await session.execute(
+                    delete(OrganizationMember).where(OrganizationMember.user_id == old_id)
+                )
+                if not (user.telegram_chat_id or "").strip() and (old_user.telegram_chat_id or "").strip():
+                    user.telegram_chat_id = old_user.telegram_chat_id.strip()
+                if not (user.telegram_bot_token or "").strip() and (old_user.telegram_bot_token or "").strip():
+                    user.telegram_bot_token = old_user.telegram_bot_token.strip()
+
+                await session.execute(delete(UserTarget).where(UserTarget.user_id == old_id))
+                await session.execute(delete(UserRecording).where(UserRecording.user_id == old_id))
+                await session.flush()
                 await session.delete(old_user)
                 await session.flush()
+                invalidate_api_key_cache(old_id)
+                invalidate_api_key_cache(user.id)
 
             user.email = trusted_email
             updated = True

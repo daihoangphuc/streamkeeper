@@ -551,14 +551,22 @@ export function EditUserDialog({
                 {lang === "vi" ? "Tạm khóa tài khoản này (Suspend)" : "Suspend this account"}
               </label>
               {isSuspended ? (
-                <Input
-                  placeholder={
-                    lang === "vi" ? "Lý do tạm khóa (tuỳ chọn)…" : "Suspension reason (optional)…"
-                  }
-                  value={suspendedReason}
-                  onChange={(e) => setSuspendedReason(e.target.value)}
-                  disabled={loading}
-                />
+                <div>
+                  <label htmlFor="edit-user-suspended-reason" className="sr-only">
+                    {lang === "vi" ? "Lý do tạm khóa" : "Suspension reason"}
+                  </label>
+                  <Input
+                    id="edit-user-suspended-reason"
+                    name="suspendedReason"
+                    autoComplete="off"
+                    placeholder={
+                      lang === "vi" ? "Lý do tạm khóa (tuỳ chọn)…" : "Suspension reason (optional)…"
+                    }
+                    value={suspendedReason}
+                    onChange={(e) => setSuspendedReason(e.target.value)}
+                    disabled={loading}
+                  />
+                </div>
               ) : null}
             </div>
           ) : null}

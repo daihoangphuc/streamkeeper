@@ -233,7 +233,9 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         "https://streamkeeper.dpdns.org/bff/callback",
       );
       const state = authUrl.searchParams.get("state");
+      const nonce = authUrl.searchParams.get("nonce");
       assert.ok(state && state.length > 10);
+      assert.ok(nonce && nonce.length > 10, "Google OAuth login URL must include OIDC nonce");
       const pkceCookie = setCookiesToCookieHeader(getSetCookies(loginRes));
       assert.match(pkceCookie, /^__Host-sk_pkce=/);
 
@@ -251,11 +253,64 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         "https://streamkeeper.dpdns.org/login?error=invalid_state",
       );
 
+      // Mismatched OIDC nonce / aud / unverified email rejects safely
+      for (const badClaims of [
+        {
+          iss: "https://accounts.google.com",
+          aud: GOOGLE_ENV.GOOGLE_CLIENT_ID,
+          sub: "100200300",
+          email: "creator@gmail.com",
+          email_verified: true,
+          nonce: "wrong-nonce",
+        },
+        {
+          iss: "https://accounts.google.com",
+          aud: "other-client.apps.googleusercontent.com",
+          sub: "100200300",
+          email: "creator@gmail.com",
+          email_verified: true,
+          nonce,
+        },
+        {
+          iss: "https://accounts.google.com",
+          aud: GOOGLE_ENV.GOOGLE_CLIENT_ID,
+          sub: "100200300",
+          email: "creator@gmail.com",
+          email_verified: false,
+          nonce,
+        },
+      ]) {
+        globalThis.fetch = async () =>
+          new Response(
+            JSON.stringify({
+              id_token: makeFakeJwt(badClaims),
+              expires_in: 3600,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        const badClaimRes = await bff.handleBffRequest(
+          new Request(
+            `https://streamkeeper.dpdns.org/bff/callback?code=g_code_bad&state=${encodeURIComponent(state)}`,
+            { headers: { Cookie: pkceCookie } },
+          ),
+          GOOGLE_ENV,
+          ORIGIN,
+        );
+        assert.equal(badClaimRes.status, 302);
+        assert.equal(
+          badClaimRes.headers.get("location"),
+          "https://streamkeeper.dpdns.org/login?error=invalid_id_token",
+        );
+      }
+
       // Huge Google ID token (> 4KB) chunks seamlessly across __Host-sk_session, .1, ...
       const hugeGoogleIdToken = makeFakeJwt({
         iss: "https://accounts.google.com",
+        aud: GOOGLE_ENV.GOOGLE_CLIENT_ID,
         sub: "100200300",
         email: "creator@gmail.com",
+        email_verified: true,
+        nonce,
         pad: "g".repeat(2600),
       });
       let exchangedForm = null;
@@ -750,8 +805,40 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       assert.equal(secRes.headers.get("x-content-type-options"), "nosniff");
       assert.equal(secRes.headers.get("x-frame-options"), "DENY");
       assert.equal(secRes.headers.get("referrer-policy"), "strict-origin-when-cross-origin");
+      assert.equal(secRes.headers.get("cross-origin-resource-policy"), "same-origin");
       assert.match(secRes.headers.get("permissions-policy") ?? "", /camera=\(\)/);
       assert.match(secRes.headers.get("strict-transport-security") ?? "", /includeSubDomains/);
+
+      // /bff/login/key never forwards client-spoofed X-Forwarded-For to origin
+      let capturedXff = null;
+      let capturedCfIp = null;
+      globalThis.fetch = async (_url, init) => {
+        const hdrs = new Headers(init?.headers);
+        capturedXff = hdrs.get("x-forwarded-for");
+        capturedCfIp = hdrs.get("cf-connecting-ip");
+        return new Response(JSON.stringify({ email: "safe@example.com" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      };
+      const spoofRes = await bff.handleBffRequest(
+        new Request("https://streamkeeper.dpdns.org/bff/login/key", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: "https://streamkeeper.dpdns.org",
+            "X-Requested-With": "StreamKeeper",
+            "CF-Connecting-IP": "198.51.100.42",
+            "X-Forwarded-For": "127.0.0.1, 10.0.0.1",
+          },
+          body: JSON.stringify({ apiKey: "sk_live_2" }),
+        }),
+        BASE_ENV,
+        ORIGIN,
+      );
+      assert.equal(spoofRes.status, 200);
+      assert.equal(capturedCfIp, "198.51.100.42");
+      assert.equal(capturedXff, "198.51.100.42");
 
       // Google logout performs best-effort refresh_token revocation
       const googleSession = await bff.sealJson(
@@ -784,6 +871,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       );
       assert.equal(gLogout.status, 200);
       assert.equal(revokedToken, "1//revoke_me_rt");
+      assert.match(gLogout.headers.get("clear-site-data") ?? "", /"cookies"/);
     }
 
     // 12) Cloudflare Free-Tier Upgrades: Turnstile, Web Analytics, Cron Uptime, and R2 Edge Serve

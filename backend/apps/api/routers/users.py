@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import (
     ensure_writer,
-    get_current_user,
+    get_current_user_allow_suspended,
     invalidate_api_key_cache,
     is_admin_user,
     is_configured_super_admin,
@@ -101,7 +101,7 @@ def _build_storage_settings_out(u: User) -> UserStorageSettingsOut:
 @router.get("/me", response_model=UserProfileOut)
 async def get_current_user_profile(
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_current_user_allow_suspended),
     db: AsyncSession = Depends(get_session),
 ) -> UserProfileOut:
     auth_type = getattr(request.state, "auth_type", "api_key")

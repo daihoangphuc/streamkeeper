@@ -54,15 +54,32 @@ async def latest_uploaded_seg_index(
     session_id: uuid.UUID,
 ) -> int | None:
     """Return the highest uploaded segment index for `session_id`, or None."""
+    from packages.db.models import Platform, Target
+    from packages.db.session import storage_key_prefix_filter
+
     sid = str(session_id)
+    filters = [storage_key_prefix_filter(TelegramObject.storage_key, f"{sid}/seg_")]
+    meta_row = (
+        await session.execute(
+            select(Platform.code, Target.external_username)
+            .select_from(RecordingSession)
+            .join(Target, Target.id == RecordingSession.target_id)
+            .join(Platform, Platform.id == Target.platform_id)
+            .where(RecordingSession.id == session_id)
+            .limit(1)
+        )
+    ).first()
+    if meta_row is not None and meta_row[0] and meta_row[1]:
+        base = f"{meta_row[0]}/{meta_row[1]}/{sid}"
+        filters.append(storage_key_prefix_filter(TelegramObject.storage_key, f"{base}/seg_"))
+    else:
+        filters.append(TelegramObject.storage_key.like(f"%/{sid}/seg_%"))
+
     keys = (
         await session.execute(
             select(TelegramObject.storage_key)
             .where(
-                or_(
-                    TelegramObject.storage_key.like(f"{sid}/seg_%"),
-                    TelegramObject.storage_key.like(f"%/{sid}/seg_%"),
-                ),
+                or_(*filters),
                 TelegramObject.state == "uploaded",
             )
             .order_by(TelegramObject.storage_key.desc())

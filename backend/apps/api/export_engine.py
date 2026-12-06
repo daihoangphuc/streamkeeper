@@ -211,26 +211,65 @@ def parse_ffmpeg_progress_line(line: str) -> float | None:
     return None
 
 
-async def run_export_ffmpeg(job_id: str, args: list[str]):
-    """Run ffmpeg and report `-progress` seconds; returns `(proc, stderr_bytes)`."""
+def _read_tail_bytes(path: str, max_bytes: int = 16384) -> bytes:
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as fh:
+            if size > max_bytes:
+                fh.seek(size - max_bytes)
+            return fh.read(max_bytes)
+    except OSError:
+        return b""
+
+
+async def run_export_ffmpeg(job_id: str, args: list[str], *, timeout: float | None = None):
+    """Run ffmpeg and report `-progress` seconds; returns `(proc, stderr_bytes)`.
+
+    Redirects `stderr` to a temporary log file instead of an unread OS `PIPE`
+    so verbose FFmpeg warnings (>64 KiB) can never deadlock `stdout.readline()`.
+    """
+    from apps.api.export_jobs import EXPORT_JOB_MAX_RUNTIME_SECONDS
+
+    effective_timeout = (
+        timeout if timeout is not None else float(EXPORT_JOB_MAX_RUNTIME_SECONDS)
+    )
+    job = export_jobs.get(job_id)
+    log_dir = job.work_dir if (job and job.work_dir and os.path.isdir(job.work_dir)) else None
+
+    def _open_stderr_log() -> tuple[str, Any]:
+        fh = tempfile.NamedTemporaryFile(
+            mode="wb", delete=False, prefix="ffmpeg-export-", suffix=".log", dir=log_dir
+        )
+        return fh.name, fh
+
+    stderr_path, stderr_fh = await asyncio.to_thread(_open_stderr_log)
     proc = None
     try:
-        proc = await asyncio.create_subprocess_exec(
-            *args,
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        last_written = -1.0
-        while True:
-            line_bytes = await proc.stdout.readline()
-            if not line_bytes:
-                break
-            secs = parse_ffmpeg_progress_line(line_bytes.decode("utf-8", "replace"))
-            if secs is not None and secs - last_written >= 1.0:
-                export_jobs.set_progress(job_id, secs)
-                last_written = secs
-        _, err = await proc.communicate()
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *args,
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=stderr_fh,
+            )
+        finally:
+            await asyncio.to_thread(stderr_fh.close)
+
+        async def _pump_progress() -> None:
+            last_written = -1.0
+            assert proc is not None and proc.stdout is not None
+            while True:
+                line_bytes = await proc.stdout.readline()
+                if not line_bytes:
+                    break
+                secs = parse_ffmpeg_progress_line(line_bytes.decode("utf-8", "replace"))
+                if secs is not None and secs - last_written >= 1.0:
+                    export_jobs.set_progress(job_id, secs)
+                    last_written = secs
+            await proc.wait()
+
+        await asyncio.wait_for(_pump_progress(), timeout=effective_timeout)
+        err = await asyncio.to_thread(_read_tail_bytes, stderr_path)
         return proc, err
     except BaseException:
         if proc is not None and proc.returncode is None:
@@ -240,6 +279,11 @@ async def run_export_ffmpeg(job_id: str, args: list[str]):
                 pass
             await proc.wait()
         raise
+    finally:
+        try:
+            await asyncio.to_thread(os.unlink, stderr_path)
+        except OSError:
+            pass
 
 
 def _write_text_sync(path: str, content: str) -> None:

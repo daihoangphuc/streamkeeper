@@ -65,10 +65,81 @@ jobs:
         run: cargo audit --file edge-worker/Cargo.lock
 
   # ────────────────────────────────────────────────────────────────
-  # RELEASE BINARY VERIFICATION — static Linux amd64 (musl) & arm64
+  # RELEASE BINARY VERIFICATION (PRs: read-only, zero write permissions)
+  # ────────────────────────────────────────────────────────────────
+  verify_release_binaries:
+    name: Verify release binaries (${{ matrix.arch }})
+    if: github.event_name == 'pull_request'
+    needs: [edge_worker_quality]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: linux-amd64
+            runner: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            mode: musl
+          - arch: linux-arm64
+            runner: ubuntu-latest
+            target: aarch64-unknown-linux-gnu
+            mode: arm64-gnu
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install static musl toolchain (amd64)
+        if: matrix.mode == 'musl'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+
+      - name: Install ARM64 cross-linker
+        if: matrix.mode == 'arm64-gnu'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: edge-worker
+          key: edge-worker-${{ matrix.arch }}-${{ matrix.target }}
+
+      - name: Build optimized release binary
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+          CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
+          AR_aarch64_unknown_linux_gnu: aarch64-linux-gnu-ar
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+        run: cargo build --manifest-path edge-worker/Cargo.toml --release --locked --target ${{ matrix.target }}
+
+      - name: Smoke test & measure binary size
+        run: |
+          BIN="edge-worker/target/${{ matrix.target }}/release/streamkeeper-edge-worker"
+          if [ "${{ matrix.mode }}" = "musl" ]; then
+            "$BIN" --version
+            "$BIN" --help >/dev/null
+          else
+            file "$BIN"
+          fi
+          SIZE_BYTES=$(stat -c%s "$BIN")
+          SIZE_MB=$(awk "BEGIN { printf \"%.2f\", $SIZE_BYTES / 1048576 }")
+          echo "Binary (${{ matrix.arch }}): ${SIZE_MB} MiB (${SIZE_BYTES} bytes)" >> "$GITHUB_STEP_SUMMARY"
+
+  # ────────────────────────────────────────────────────────────────
+  # RELEASE BINARY PUBLISH (main / dispatch only: isolated contents:write)
   # ────────────────────────────────────────────────────────────────
   build_release_binaries:
     name: Build & publish release binaries (${{ matrix.arch }})
+    if: github.event_name != 'pull_request'
     needs: [edge_worker_quality]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
@@ -133,14 +204,14 @@ jobs:
           SIZE_MB=$(awk "BEGIN { printf \"%.2f\", $SIZE_BYTES / 1048576 }")
           echo "Binary (${{ matrix.arch }}): ${SIZE_MB} MiB (${SIZE_BYTES} bytes)" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Publish rolling binary to GitHub Release (edge-worker-latest)
-        if: github.event_name != 'pull_request'
+      - name: Publish rolling binary & SHA-256 checksum to GitHub Release (edge-worker-latest)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ASSET_NAME: streamkeeper-edge-worker-${{ matrix.arch }}
           BIN_PATH: edge-worker/target/${{ matrix.target }}/release/streamkeeper-edge-worker
         run: |
           cp "$BIN_PATH" "/tmp/$ASSET_NAME"
+          (cd /tmp && sha256sum "$ASSET_NAME" > "${ASSET_NAME}.sha256")
           if ! gh release view edge-worker-latest >/dev/null 2>&1; then
             gh release create edge-worker-latest \
               --title "StreamKeeper Edge Worker (Rust) — Latest" \
@@ -149,7 +220,7 @@ jobs:
           fi
           uploaded=0
           for attempt in 1 2 3; do
-            if gh release upload edge-worker-latest "/tmp/$ASSET_NAME" --clobber; then
+            if gh release upload edge-worker-latest "/tmp/$ASSET_NAME" "/tmp/${ASSET_NAME}.sha256" --clobber; then
               uploaded=1
               break
             fi
@@ -158,10 +229,54 @@ jobs:
           [ "$uploaded" -eq 1 ]
 
   # ────────────────────────────────────────────────────────────────
-  # DOCKER BUILD & TRIVY SCAN — push GHCR image on main / dispatch
+  # DOCKER BUILD VERIFICATION (PRs: read-only, no packages:write, no cache-to)
+  # ────────────────────────────────────────────────────────────────
+  docker_verify_pr:
+    name: Verify Docker build & Trivy scan (PR)
+    if: github.event_name == 'pull_request'
+    needs: [edge_worker_quality]
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Build local edge-worker image for scan
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: docker/edge-worker.Dockerfile
+          platforms: linux/amd64
+          pull: true
+          push: false
+          load: true
+          tags: streamkeeper-edge-worker:pr-${{ github.sha }}
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=edge-worker
+
+      - name: Trivy image scan (local)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: streamkeeper-edge-worker:pr-${{ github.sha }}
+          format: table
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+  # ────────────────────────────────────────────────────────────────
+  # DOCKER BUILD, TRIVY SCAN & GHCR PUBLISH (scan BEFORE pushing :latest)
   # ────────────────────────────────────────────────────────────────
   docker_build:
-    name: Build Docker image & Trivy scan
+    name: Build, scan & push Docker image
+    if: github.event_name != 'pull_request'
     needs: [edge_worker_quality]
     permissions:
       contents: read
@@ -180,14 +295,6 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
-      - name: Log in to GitHub Container Registry
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Prepare image metadata
         id: prep
         env:
@@ -196,23 +303,21 @@ jobs:
         run: |
           REPO_LOWER=$(printf '%s' "$REPO_NAME" | tr '[:upper:]' '[:lower:]')
           printf 'image_repo=%s/%s\n' "$REGISTRY" "$REPO_LOWER" >> "$GITHUB_OUTPUT"
-          printf 'image_ref=%s/%s/streamkeeper-edge-worker:%s\n' "$REGISTRY" "$REPO_LOWER" "$COMMIT_SHA" >> "$GITHUB_OUTPUT"
+          printf 'local_tag=streamkeeper-edge-worker:scan-%s\n' "$COMMIT_SHA" >> "$GITHUB_OUTPUT"
           printf 'os_security_epoch=%s\n' "$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
 
-      - name: Build (and push on main) edge-worker image
+      - name: Build local edge-worker image before scanning
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: docker/edge-worker.Dockerfile
           platforms: linux/amd64
           pull: true
-          push: ${{ github.event_name != 'pull_request' }}
-          load: ${{ github.event_name == 'pull_request' }}
+          push: false
+          load: true
           build-args: |
             OS_SECURITY_EPOCH=${{ steps.prep.outputs.os_security_epoch }}
-          tags: |
-            ${{ steps.prep.outputs.image_repo }}/streamkeeper-edge-worker:latest
-            ${{ steps.prep.outputs.image_repo }}/streamkeeper-edge-worker:${{ github.sha }}
+          tags: ${{ steps.prep.outputs.local_tag }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -221,12 +326,29 @@ jobs:
           cache-from: type=gha,scope=edge-worker
           cache-to: type=gha,mode=max,scope=edge-worker
 
-      - name: Trivy image scan
-        if: github.event_name != 'pull_request'
+      - name: Trivy image scan (gate before GHCR push)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: ${{ steps.prep.outputs.image_ref }}
+          image-ref: ${{ steps.prep.outputs.local_tag }}
           format: table
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: "1"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push verified edge-worker image to GHCR
+        env:
+          LOCAL_TAG: ${{ steps.prep.outputs.local_tag }}
+          IMAGE_REPO: ${{ steps.prep.outputs.image_repo }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          docker tag "$LOCAL_TAG" "${IMAGE_REPO}/streamkeeper-edge-worker:${COMMIT_SHA}"
+          docker tag "$LOCAL_TAG" "${IMAGE_REPO}/streamkeeper-edge-worker:latest"
+          docker push "${IMAGE_REPO}/streamkeeper-edge-worker:${COMMIT_SHA}"
+          docker push "${IMAGE_REPO}/streamkeeper-edge-worker:latest"

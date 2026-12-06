@@ -17,8 +17,9 @@ jobs:
     name: Prune old Docker images
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    environment: production
     concurrency:
-      group: docker-cleanup-production
+      group: deploy-production
       cancel-in-progress: false
     steps:
       - name: Checkout code
@@ -32,6 +33,7 @@ jobs:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_KEY }}
+          fingerprint: ${{ secrets.VPS_SSH_FINGERPRINT }}
           source: "docker/scripts/cleanup_images.sh"
           target: "streamkeeper"
           overwrite: true
@@ -42,6 +44,7 @@ jobs:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_KEY }}
+          fingerprint: ${{ secrets.VPS_SSH_FINGERPRINT }}
           command_timeout: 5m
           script: |
             set -euo pipefail

@@ -469,7 +469,7 @@ export function LegalDocumentPage({
             {/* Related navigation callout */}
             <div className="panel flex flex-col items-start justify-between gap-4 bg-surface-2/50 p-5 sm:flex-row sm:items-center sm:p-6 print:hidden">
               <div>
-                <h3 className="text-sm font-semibold text-foreground">{relatedTitle}</h3>
+                <h2 className="text-sm font-semibold text-foreground">{relatedTitle}</h2>
                 <p className="mt-1 text-xs text-muted-foreground">{relatedDesc}</p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -502,7 +502,7 @@ export function LegalDocumentPage({
         >
           <button
             type="button"
-            tabIndex={showFloatingDock ? 0 : -1}
+            tabIndex={showFloatingDock ? undefined : -1}
             onClick={() => {
               setSheetMounted(true);
               setSheetOpen(true);
@@ -524,7 +524,7 @@ export function LegalDocumentPage({
 
           <button
             type="button"
-            tabIndex={showFloatingDock ? 0 : -1}
+            tabIndex={showFloatingDock ? undefined : -1}
             onClick={scrollToTop}
             aria-label={vi ? "Về đầu trang" : "Back to top"}
             title={vi ? "Về đầu trang" : "Back to top"}

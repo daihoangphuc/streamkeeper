@@ -423,13 +423,27 @@ class RateLimitMiddleware:
             self._cleanup_counter = 0
             self._cleanup_stale(now, window)
 
-        # Edge node routes: allow authenticated worker traffic (x-node-auth present)
-        # without throttling segment uploads, while STILL enforcing 401 brute-force
-        # lockout per IP and rate-limiting unauthenticated probes/missing-token traffic.
-        is_node_route = path.startswith("/api/v1/nodes")
+        # Edge node data-plane routes: allow authenticated worker traffic (x-node-auth
+        # present) without throttling segment/manifest/heartbeat uploads, while STILL
+        # enforcing failure lockout per IP across 400/401/403/404/405/422 and never
+        # exempting admin /api/v1/nodes management routes.
+        _node_dataplane_paths = (
+            "/api/v1/nodes/register",
+            "/api/v1/nodes/heartbeat",
+            "/api/v1/nodes/claim-job",
+            "/api/v1/nodes/claim-export-job",
+            "/api/v1/nodes/report-progress",
+            "/api/v1/nodes/report-export-progress",
+            "/api/v1/nodes/finish-job",
+            "/api/v1/nodes/fail-export-job",
+            "/api/v1/nodes/upload-segment",
+            "/api/v1/nodes/upload-manifest",
+            "/api/v1/nodes/upload-export-file",
+        )
+        is_node_dataplane = path in _node_dataplane_paths
         node_auth_hdr = (header_map.get("x-node-auth") or "").strip()
         auth_fail_limit = int(getattr(settings, "rate_limit_auth_failures_per_minute", 30) or 0)
-        if is_node_route and len(node_auth_hdr) >= 8:
+        if is_node_dataplane and len(node_auth_hdr) >= 8:
             if auth_fail_limit > 0:
                 fail_dq = self._prune_deque(self._auth_failures, ip_key, cutoff)
                 if len(fail_dq) >= auth_fail_limit:
@@ -443,7 +457,8 @@ class RateLimitMiddleware:
 
             async def send_node_auth_track(message) -> None:  # noqa: ANN001
                 if message["type"] == "http.response.start":
-                    if int(message.get("status", 200)) == 401 and auth_fail_limit > 0:
+                    status_code = int(message.get("status", 200))
+                    if status_code in (400, 401, 403, 404, 405, 422) and auth_fail_limit > 0:
                         self._record_hit(
                             self._auth_failures, ip_key, time.monotonic(), time.monotonic() - window
                         )

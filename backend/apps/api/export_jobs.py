@@ -50,6 +50,7 @@ class ExportJob:
     work_dir: str | None = None
     playlist_url: str | None = None
     worker_id: str | None = None
+    task: asyncio.Task | None = None
 
 class ExportJobRegistry:
     def __init__(self) -> None:
@@ -208,6 +209,8 @@ class ExportJobRegistry:
                 job.phase = "failed"
                 job.error = "export timed out"
                 job.updated_at = now
+                if job.task is not None and not job.task.done():
+                    job.task.cancel()
                 log.warning("export.job_stalled", job_id=job_id, error="export timed out")
                 stalled_ids.append(job_id)
         return stalled_ids

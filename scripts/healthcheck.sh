@@ -7,20 +7,22 @@ set -uo pipefail
 TARGET_ENV="${TARGET_ENV:-production}"
 if [[ "$TARGET_ENV" = "staging" ]]; then
   COMPOSE="docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.staging.yml"
+  PROJECT_NAME="streamkeeper-staging"
   EDGE_PORT="${EDGE_PORT:-8088}"
 else
   COMPOSE="docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.prod.yml"
+  PROJECT_NAME="streamkeeper"
   EDGE_PORT="${EDGE_PORT:-8080}"
 fi
 
 PASS=0
 FAIL=0
-ok()   { echo -e "  [ OK ]  $1"; PASS=$((PASS+1)); }
-bad()  { echo -e "  [FAIL]  $1"; FAIL=$((FAIL+1)); }
-info() { echo -e "\n=== $1 ==="; }
+ok()   { printf '  [ OK ]  %s\n' "$1"; PASS=$((PASS+1)); }
+bad()  { printf '  [FAIL]  %s\n' "$1"; FAIL=$((FAIL+1)); }
+info() { printf '\n=== %s ===\n' "$1"; }
 
 info "1. Container status"
-services="api worker caddy"
+services="api worker telegram-bot-api caddy"
 for s in $services; do
   status=$($COMPOSE ps --format '{{.Service}} {{.Status}}' 2>/dev/null | grep -w "$s" || true)
   if echo "$status" | grep -qi "up"; then
@@ -106,7 +108,7 @@ else
 fi
 
 info "7. SQLite DB sẵn sàng"
-db=$($COMPOSE exec -T api python -c "import sqlite3;c=sqlite3.connect('/data/streamkeeper/streamkeeper.db',timeout=5);print('users=%d files=%d tg=%d'%(c.execute('select count(*) from users').fetchone()[0],c.execute('select count(*) from recording_files').fetchone()[0],c.execute('select count(*) from telegram_objects').fetchone()[0]))" 2>/dev/null || true)
+db=$($COMPOSE exec -T api python -c "import sqlite3;c=sqlite3.connect('file:/data/streamkeeper/streamkeeper.db?mode=ro',uri=True,timeout=5);print('users=%d files=%d tg=%d'%(c.execute('select count(*) from users').fetchone()[0],c.execute('select count(*) from recording_files').fetchone()[0],c.execute('select count(*) from telegram_objects').fetchone()[0]))" 2>/dev/null || true)
 if echo "$db" | grep -q "users="; then
   ok "SQLite: $db"
 else
@@ -126,7 +128,7 @@ fi
 
 info "9. RAM theo container (giới hạn thấp)"
 docker stats --no-stream --format '  {{.Name}}: {{.MemUsage}} ({{.MemPerc}})' \
-  | grep streamkeeper || echo "  (không lấy được stats)"
+  | grep -E "^  ${PROJECT_NAME}-" || echo "  (không lấy được stats)"
 
 info "10. RAM & disk hệ thống"
 free -h | sed 's/^/  /'

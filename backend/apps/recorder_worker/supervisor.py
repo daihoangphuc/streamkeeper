@@ -338,7 +338,7 @@ async def _probe_duration(path: str, timeout: float = 10.0) -> float:
         "ffprobe", "-v", "error",
         "-show_entries", "format=duration",
         "-of", "default=noprint_wrappers=1:nokey=1",
-        path,
+        "-i", path,
     ]
     proc = None
     try:
@@ -549,6 +549,8 @@ async def verify_stream_flowing(
     """Quick ffprobe head-check that bytes are actually flowing before we commit
     to a recording -- avoids saving 0-byte / blank files (spec section 6.4).
     """
+    if not isinstance(url, str) or not url.startswith(("http://", "https://")):
+        return False
     cmd = [
         "ffprobe", "-v", "error",
         "-protocol_whitelist", "http,https,tcp,tls,crypto",
@@ -558,7 +560,7 @@ async def verify_stream_flowing(
         "-select_streams", "v",
         "-show_entries", "stream=codec_type",
         "-of", "csv=p=0",
-        url,
+        "-i", url,
     ]
     host = urlsplit(url).netloc or "?"
     proc = None

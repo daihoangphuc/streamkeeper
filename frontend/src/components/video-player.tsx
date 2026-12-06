@@ -130,8 +130,8 @@ export function RecordingPlayer({
           height={720}
           controls={false}
           playsInline
-          preload="auto"
-          poster={player.posterUrl ?? undefined}
+          preload="metadata"
+          poster={player.hasStarted || player.error ? (player.posterUrl ?? undefined) : undefined}
           onPointerDown={ui.handleVideoPointerDown}
           onPointerUp={ui.handleVideoPointerEnd}
           onPointerCancel={ui.handleVideoPointerEnd}

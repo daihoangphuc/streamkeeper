@@ -743,9 +743,9 @@ async def run_recording_job(node: Any, session_data: dict[str, Any]) -> None:
 
     except asyncio.CancelledError:
         log.info("recording_job_cancelled", session_id=session_id)
-        await _terminate_proc(proc, wait_seconds=5.0)
 
         async def _cleanup_and_finish() -> None:
+            await _terminate_proc(proc, wait_seconds=5.0)
             await _salvage_tmp_segments(sdir, out_m3u8)
             for seg in _list_ts_files(sdir):
                 if seg not in uploaded_segments:
@@ -774,27 +774,26 @@ async def run_recording_job(node: Any, session_data: dict[str, Any]) -> None:
                     unuploaded_count=len(unuploaded_now),
                     reason="telegram flood wait (cancelled)" if time.monotonic() < flood_until else "cancelled with unuploaded segments",
                 )
-                return
-
-            has_data = bool(uploaded_segments) and total_bytes > 0
-            with contextlib.suppress(Exception):
-                await client.post(
-                    "/api/v1/nodes/finish-job",
-                    json={
-                        "session_id": session_id,
-                        "node_name": node.node_name,
-                        "status": "finished" if has_data else "failed",
-                        "file_size_bytes": total_bytes,
-                        "duration_seconds": duration_seconds,
-                        "storage_key": f"{session_id}/index.m3u8" if has_data else None,
-                        "thumbnail_key": thumbnail_key,
-                        "format": "hls" if has_data else None,
-                        "segment_count": len(uploaded_segments),
-                        "error_message": None if has_data else "Cancelled before segments captured",
-                    },
-                    timeout=15.0,
-                )
-            await asyncio.to_thread(shutil.rmtree, sdir, True)
+            else:
+                has_data = bool(uploaded_segments) and total_bytes > 0
+                with contextlib.suppress(Exception):
+                    await client.post(
+                        "/api/v1/nodes/finish-job",
+                        json={
+                            "session_id": session_id,
+                            "node_name": node.node_name,
+                            "status": "finished" if has_data else "failed",
+                            "file_size_bytes": total_bytes,
+                            "duration_seconds": duration_seconds,
+                            "storage_key": f"{session_id}/index.m3u8" if has_data else None,
+                            "thumbnail_key": thumbnail_key,
+                            "format": "hls" if has_data else None,
+                            "segment_count": len(uploaded_segments),
+                            "error_message": None if has_data else "Cancelled before segments captured",
+                        },
+                        timeout=15.0,
+                    )
+                await asyncio.to_thread(shutil.rmtree, sdir, True)
 
         try:
             await asyncio.shield(_cleanup_and_finish())

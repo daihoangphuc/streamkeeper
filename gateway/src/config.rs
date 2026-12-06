@@ -1,7 +1,8 @@
 use std::env;
+use std::fmt;
 use std::path::PathBuf;
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct GatewayConfig {
     pub env: String,
     pub listen_addr: String,
@@ -15,6 +16,25 @@ pub struct GatewayConfig {
     pub rate_limit_per_min: isize,
     pub sse_max_inflight_per_ip: isize,
     pub threads: usize,
+}
+
+impl fmt::Debug for GatewayConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GatewayConfig")
+            .field("env", &self.env)
+            .field("listen_addr", &self.listen_addr)
+            .field("api_upstream", &self.api_upstream)
+            .field("static_root", &self.static_root)
+            .field("media_cache_root", &self.media_cache_root)
+            .field("secret_key", &"[REDACTED]")
+            .field("edge_node_auth_secret", &"[REDACTED]")
+            .field("trusted_hosts", &self.trusted_hosts)
+            .field("trust_proxy_headers", &self.trust_proxy_headers)
+            .field("rate_limit_per_min", &self.rate_limit_per_min)
+            .field("sse_max_inflight_per_ip", &self.sse_max_inflight_per_ip)
+            .field("threads", &self.threads)
+            .finish()
+    }
 }
 
 impl GatewayConfig {
@@ -73,8 +93,13 @@ impl GatewayConfig {
         }
     }
 
+    pub fn is_dev_or_test(&self) -> bool {
+        self.env.eq_ignore_ascii_case("development") || self.env.eq_ignore_ascii_case("test")
+    }
+
     pub fn validate(&self) -> Result<(), String> {
-        if self.env.eq_ignore_ascii_case("production") {
+        // Fail-closed for production, staging, or any mistyped non-dev environment.
+        if !self.is_dev_or_test() {
             let trimmed = self.secret_key.trim();
             let lower = trimmed.to_ascii_lowercase();
             let is_placeholder = matches!(
@@ -91,7 +116,7 @@ impl GatewayConfig {
                 || lower.starts_with("change-me");
             if trimmed.len() < 16 || is_placeholder {
                 return Err(
-                    "SECRET_KEY must be set to a strong random value (>=16 chars) in production"
+                    "SECRET_KEY must be set to a strong random value (>=16 chars) outside development/test"
                         .to_string(),
                 );
             }
@@ -154,14 +179,29 @@ pub fn parse_trusted_hosts(raw: &str) -> Vec<String> {
 
 fn strip_port(host: &str) -> &str {
     if host.starts_with('[') {
-        if let Some(end) = host.find(']') {
+        let Some(end) = host.find(']') else {
+            return "";
+        };
+        let rest = &host[end + 1..];
+        if rest.is_empty() {
             return &host[..=end];
         }
-        return host;
+        if let Some(port) = rest.strip_prefix(':') {
+            if !port.is_empty() && port.parse::<u16>().is_ok() {
+                return &host[..=end];
+            }
+        }
+        return "";
     }
     match host.rsplit_once(':') {
-        Some((name, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => name,
-        _ => host,
+        Some((name, port)) => {
+            if !port.is_empty() && port.parse::<u16>().is_ok() {
+                name
+            } else {
+                ""
+            }
+        }
+        None => host,
     }
 }
 

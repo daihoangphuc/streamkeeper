@@ -7,8 +7,10 @@ keep it replaceable.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import time
+from collections import OrderedDict
 
 import httpx
 from tenacity import (
@@ -18,7 +20,7 @@ from tenacity import (
     wait_exponential_jitter,
 )
 
-from packages.core.logging import get_logger
+from packages.core.logging import _mask_string, get_logger
 from packages.core.proxy_manager import ProxyEntry, get_proxy_pool
 from packages.core.settings import Settings, get_settings
 
@@ -49,8 +51,9 @@ class TikTokClient:
         # Keyed by (proxy, with_cookie): the cookie jar helps on the JSON
         # endpoints but gets the HTML pages 403'd, so we keep one authenticated
         # client and one anonymous client side by side.
-        self._clients: dict[tuple[str | None, bool], httpx.AsyncClient] = {}
+        self._clients: OrderedDict[tuple[str | None, bool], httpx.AsyncClient] = OrderedDict()
         self._retired_clients: list[httpx.AsyncClient] = []
+        self._retire_tasks: set[asyncio.Task[None]] = set()
         # The Worker Edge Resolver used to create a fresh AsyncClient (and TLS
         # handshake) on every check_live attempt. One pooled client per adapter
         # is reused instead; closed in close() together with the others.
@@ -93,27 +96,56 @@ class TikTokClient:
             headers["Cookie"] = cookie
         return headers
 
+    def _schedule_close_retired(self, client: httpx.AsyncClient) -> None:
+        """Close an evicted httpx.AsyncClient after a short grace period so in-flight
+        requests complete without leaking sockets/TLS contexts forever."""
+        self._retired_clients.append(client)
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+
+        async def _close_later() -> None:
+            try:
+                await asyncio.sleep(20.0)
+                if not client.is_closed:
+                    await client.aclose()
+            except Exception:  # noqa: BLE001
+                pass
+            finally:
+                try:
+                    self._retired_clients.remove(client)
+                except ValueError:
+                    pass
+
+        task = loop.create_task(_close_later())
+        self._retire_tasks.add(task)
+        task.add_done_callback(self._retire_tasks.discard)
+
     def _get_client(
         self, proxy: str | ProxyEntry | None, with_cookie: bool = True
     ) -> httpx.AsyncClient:
         proxy_url = proxy.url if isinstance(proxy, ProxyEntry) else proxy
         key = (proxy_url, with_cookie)
         client = self._clients.get(key)
-        if client is None or client.is_closed:
-            if len(self._clients) >= self._MAX_CACHED_CLIENTS:
-                oldest_key = next(iter(self._clients))
-                old = self._clients.pop(oldest_key)
-                if not old.is_closed:
-                    self._retired_clients.append(old)
-            headers = self._headers() if with_cookie else dict(_DEFAULT_HEADERS)
-            client = httpx.AsyncClient(
-                headers=headers,
-                timeout=15.0,
-                proxy=proxy_url,
-                follow_redirects=True,
-                limits=httpx.Limits(max_keepalive_connections=20, max_connections=50),
-            )
-            self._clients[key] = client
+        if client is not None and not client.is_closed:
+            self._clients.move_to_end(key)
+            return client
+        if key in self._clients:
+            self._clients.pop(key, None)
+        if len(self._clients) >= self._MAX_CACHED_CLIENTS:
+            _, old = self._clients.popitem(last=False)
+            if not old.is_closed:
+                self._schedule_close_retired(old)
+        headers = self._headers() if with_cookie else dict(_DEFAULT_HEADERS)
+        client = httpx.AsyncClient(
+            headers=headers,
+            timeout=15.0,
+            proxy=proxy_url,
+            follow_redirects=True,
+            limits=httpx.Limits(max_keepalive_connections=20, max_connections=50),
+        )
+        self._clients[key] = client
         return client
 
     def _get_resolver_client(self) -> httpx.AsyncClient:
@@ -127,7 +159,10 @@ class TikTokClient:
         return client
 
     async def close(self) -> None:
-        for client in list(self._clients.values()) + self._retired_clients:
+        for task in list(self._retire_tasks):
+            task.cancel()
+        self._retire_tasks.clear()
+        for client in list(self._clients.values()) + list(self._retired_clients):
             if not client.is_closed:
                 await client.aclose()
         self._clients.clear()
@@ -208,7 +243,7 @@ class TikTokClient:
             raise
         except Exception as exc:
             if proxy:
-                self.proxy_pool.record_failure(proxy, error_msg=str(exc))
+                self.proxy_pool.record_failure(proxy, error_msg=_mask_string(str(exc)))
             raise
 
     @retry(

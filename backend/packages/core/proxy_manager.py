@@ -78,7 +78,13 @@ class ProxyEntry:
                 tags=tags or [],
             )
         except Exception as exc:
-            log.warning("failed_to_parse_proxy_url", raw=raw_url, error=str(exc))
+            from packages.core.logging import _mask_string
+
+            log.warning(
+                "failed_to_parse_proxy_url",
+                raw=_mask_string(str(raw_url)),
+                error=_mask_string(str(exc)),
+            )
             return None
 
     @property
@@ -120,18 +126,25 @@ class ProxyEntry:
             "cooldown_remaining_seconds": max(0, int(self.cooldown_until - time.monotonic()))
             if self.status == ProxyStatus.COOLDOWN
             else 0,
-            "last_error": self.last_error,
+            "last_error": self._safe_error(),
             "region": self.region,
             "tags": self.tags,
         }
+
+    def _safe_error(self) -> str | None:
+        if not self.last_error:
+            return self.last_error
+        from packages.core.logging import _mask_string
+
+        return _mask_string(self.last_error)
 
     def _safe_url(self) -> str:
         """Returns proxy URL with masked password for safe logging and UI display."""
         if not self.password:
             return self.url
-        if self.username:
-            return self.url.replace(f":{self.password}@", ":****@")
-        return self.url
+        auth = f"{self.username}:****@" if self.username else ":****@"
+        host_fmt = f"[{self.host}]" if ":" in self.host and not self.host.startswith("[") else self.host
+        return f"{self.protocol}://{auth}{host_fmt}:{self.port}"
 
 
 class SmartProxyPool:
@@ -317,7 +330,9 @@ class SmartProxyPool:
                 self.record_failure(entry, status_code=res.status_code, error_msg=f"HTTP {res.status_code}")
                 return False
         except Exception as exc:
-            self.record_failure(entry, error_msg=str(exc))
+            from packages.core.logging import _mask_string
+
+            self.record_failure(entry, error_msg=_mask_string(str(exc)))
             return False
 
     async def test_all_proxies(self, test_url: str = "https://httpbin.org/ip", concurrency: int = 5) -> list[dict[str, Any]]:

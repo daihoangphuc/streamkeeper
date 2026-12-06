@@ -41,7 +41,7 @@ reqwest = { version = "0.12", default-features = false, features = [
 # Serialization & data parsing
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-regex = "1.11"
+regex = { version = "1.11", default-features = false, features = ["std", "perf"] }
 url = "2.5"
 uuid = { version = "1.16", features = ["v4"] }
 thiserror = "2.0"

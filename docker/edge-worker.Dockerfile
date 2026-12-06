@@ -40,19 +40,15 @@ ARG OS_SECURITY_EPOCH=default
 
 RUN : "${OS_SECURITY_EPOCH}" && \
     apk upgrade --no-cache --available && \
-    apk add --no-cache ca-certificates libgcc && \
+    apk add --no-cache ca-certificates libgcc tini && \
     addgroup -g 10001 -S streamkeeper && \
     adduser -u 10001 -S -G streamkeeper -h /app streamkeeper && \
     mkdir -p /tmp/streamkeeper-edge && \
     chown -R 10001:10001 /tmp/streamkeeper-edge && \
-    chmod 1777 /tmp/streamkeeper-edge
+    chmod 0750 /tmp/streamkeeper-edge
 
 COPY --from=ffmpeg-bin /usr/local/bin/ffmpeg /usr/local/bin/ffprobe /usr/local/bin/
 COPY --from=builder /app/edge-worker/target/release/streamkeeper-edge-worker /usr/local/bin/streamkeeper-edge-worker
-
-# Verify binary and FFmpeg execute cleanly during build
-RUN /usr/local/bin/streamkeeper-edge-worker --version && \
-    /usr/local/bin/ffmpeg -version | head -n 1
 
 ENV SCRATCH_DIR=/tmp/streamkeeper-edge \
     RUST_LOG=info
@@ -60,4 +56,8 @@ ENV SCRATCH_DIR=/tmp/streamkeeper-edge \
 USER 10001:10001
 WORKDIR /tmp/streamkeeper-edge
 
-ENTRYPOINT ["/usr/local/bin/streamkeeper-edge-worker"]
+# Verify binary and FFmpeg execute cleanly as unprivileged UID 10001 during build
+RUN /usr/local/bin/streamkeeper-edge-worker --version && \
+    /usr/local/bin/ffmpeg -version | head -n 1
+
+ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/streamkeeper-edge-worker"]

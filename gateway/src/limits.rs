@@ -44,6 +44,23 @@ pub fn normalize_collapsed_path(path: &str) -> String {
     out
 }
 
+pub fn is_node_dataplane_path(norm: &str) -> bool {
+    matches!(
+        norm,
+        "/api/v1/nodes/register"
+            | "/api/v1/nodes/heartbeat"
+            | "/api/v1/nodes/claim-job"
+            | "/api/v1/nodes/claim-export-job"
+            | "/api/v1/nodes/report-progress"
+            | "/api/v1/nodes/report-export-progress"
+            | "/api/v1/nodes/finish-job"
+            | "/api/v1/nodes/fail-export-job"
+            | "/api/v1/nodes/upload-segment"
+            | "/api/v1/nodes/upload-manifest"
+            | "/api/v1/nodes/upload-export-file"
+    )
+}
+
 impl EdgeLimiter {
     pub fn new(rate_limit_per_min: isize, sse_max_inflight_per_ip: isize) -> Self {
         Self {
@@ -61,7 +78,7 @@ impl EdgeLimiter {
         }
         if norm.starts_with("/api/v1/events/stream")
             || norm.starts_with("/api/v1/system/logs/stream")
-            || norm.starts_with("/api/v1/nodes")
+            || is_node_dataplane_path(&norm)
             || norm.starts_with("/api/media/")
             || norm.starts_with("/api/v1/media/")
             || norm == "/api/healthz"
@@ -84,16 +101,22 @@ impl EdgeLimiter {
         }
 
         let norm = normalize_collapsed_path(path);
-        // Protect unauthenticated /api/v1/nodes/* requests (e.g. /register or brute-force
-        // missing x-node-auth) with IP rate limiting, while keeping authenticated edge node
-        // segment uploads unthrottled.
-        if norm.starts_with("/api/v1/nodes") {
+        // Protect unauthenticated /api/v1/nodes/<dataplane> requests (e.g. /register or
+        // missing x-node-auth) with standard IP rate limiting, while allowing authenticated
+        // edge node uploads under a high protective per-IP ceiling (never unlimited bypass).
+        // Admin /api/v1/nodes management routes always fall through to normal API rate limits.
+        if is_node_dataplane_path(&norm) {
             let has_node_token = node_auth_header.map(str::trim).is_some_and(|s| s.len() >= 16);
             if has_node_token {
+                let dp_ceiling = self.rate_limit_per_min.saturating_mul(20).max(2000);
+                let dp_count = self.api_rate.observe(&("nodes_dp_ip", client_ip), 1);
+                if dp_count < 0 || dp_count > dp_ceiling {
+                    return Err(dp_ceiling);
+                }
                 return Ok(());
             }
             let ip_count = self.api_rate.observe(&("nodes_ip", client_ip), 1);
-            if ip_count > self.rate_limit_per_min {
+            if ip_count < 0 || ip_count > self.rate_limit_per_min {
                 return Err(self.rate_limit_per_min);
             }
             return Ok(());
@@ -103,22 +126,24 @@ impl EdgeLimiter {
             return Ok(());
         }
 
-        let token_key = client_token_key(auth_header, node_auth_header);
+        // Only Bearer credentials participate in general API token bucketing; never let
+        // arbitrary X-Node-Auth headers amplify per-IP limits on regular API endpoints.
+        let token_key = client_token_key(auth_header);
         if let Some(ref tk) = token_key {
             let count = self.api_rate.observe(tk, 1);
-            if count > self.rate_limit_per_min {
+            if count < 0 || count > self.rate_limit_per_min {
                 return Err(self.rate_limit_per_min);
             }
         }
 
         let ip_limit = if token_key.is_some() {
             self.rate_limit_per_min
-                .max((self.rate_limit_per_min * 5).min(900))
+                .max(self.rate_limit_per_min.saturating_mul(5).min(900))
         } else {
             self.rate_limit_per_min
         };
         let ip_count = self.api_rate.observe(&("ip", client_ip), 1);
-        if ip_count > ip_limit {
+        if ip_count < 0 || ip_count > ip_limit {
             return Err(ip_limit);
         }
         Ok(())
@@ -134,9 +159,8 @@ impl EdgeLimiter {
         {
             return Ok(None);
         }
-        let key = format!("sse:{client_ip}");
-        let (guard, current) = self.sse_inflight.incr(key, 1);
-        if current > self.sse_max_inflight_per_ip {
+        let (guard, current) = self.sse_inflight.incr(("sse", client_ip), 1);
+        if current < 0 || current > self.sse_max_inflight_per_ip {
             drop(guard);
             return Err(self.sse_max_inflight_per_ip);
         }
@@ -144,13 +168,20 @@ impl EdgeLimiter {
     }
 }
 
-pub fn check_node_upload_limit(path: &str, content_length: Option<&str>) -> bool {
+pub fn max_upload_bytes(path: &str) -> Option<u64> {
     let norm = normalize_collapsed_path(path);
-    let max_bytes = match norm.as_str() {
-        "/api/v1/nodes/upload-segment" => 65 * MB,
-        "/api/v1/nodes/upload-export-file" => 1025 * MB,
-        "/api/v1/nodes/upload-manifest" => 3 * MB,
-        _ => return true,
+    match norm.as_str() {
+        "/api/v1/nodes/upload-segment" => Some(65 * MB),
+        "/api/v1/nodes/upload-export-file" => Some(1025 * MB),
+        "/api/v1/nodes/upload-manifest" => Some(3 * MB),
+        p if p.starts_with("/api/") => Some(16 * MB),
+        _ => None,
+    }
+}
+
+pub fn check_node_upload_limit(path: &str, content_length: Option<&str>) -> bool {
+    let Some(max_bytes) = max_upload_bytes(path) else {
+        return true;
     };
     let Some(raw) = content_length else {
         return true;
@@ -190,7 +221,7 @@ fn is_plausible_bearer_token(token: &str) -> bool {
     false
 }
 
-fn client_token_key(auth_header: Option<&str>, node_auth_header: Option<&str>) -> Option<[u8; 33]> {
+fn client_token_key(auth_header: Option<&str>) -> Option<[u8; 33]> {
     if let Some(auth) = auth_header {
         let bytes = auth.as_bytes();
         if bytes.len() >= 7 && bytes[..7].eq_ignore_ascii_case(b"bearer ") {
@@ -199,9 +230,6 @@ fn client_token_key(auth_header: Option<&str>, node_auth_header: Option<&str>) -
                 return Some(tagged_sha256(b't', token));
             }
         }
-    }
-    if let Some(node) = node_auth_header.map(str::trim).filter(|s| s.len() >= 16) {
-        return Some(tagged_sha256(b'n', node));
     }
     None
 }

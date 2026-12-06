@@ -114,6 +114,8 @@ function jsonResponse(status: number, body: Record<string, unknown>): Response {
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
     },
   });
 }
@@ -339,6 +341,8 @@ export async function handleEdgeBillingWebhook(
         headers: {
           "Content-Type": "application/json; charset=utf-8",
           "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+          "X-Frame-Options": "DENY",
           "Retry-After": String(throttledRetry),
           "X-RateLimit-Limit": String(BAD_SIG_MAX_PER_IP),
           "X-RateLimit-Remaining": "0",
@@ -395,13 +399,17 @@ export async function handleEdgeBillingWebhook(
     traceId = `${Date.now()}-${hex}`;
   }
 
-  await env.BILLING_WEBHOOK_QUEUE.send({
-    provider,
-    rawBody,
-    headers: forwardedHeaders,
-    receivedAt: Date.now(),
-    traceId,
-  });
+  try {
+    await env.BILLING_WEBHOOK_QUEUE.send({
+      provider,
+      rawBody,
+      headers: forwardedHeaders,
+      receivedAt: Date.now(),
+      traceId,
+    });
+  } catch {
+    return jsonResponse(503, { detail: "Failed to enqueue billing webhook" });
+  }
 
   return jsonResponse(200, { ok: true, status: "queued", trace_id: traceId });
 }
@@ -455,16 +463,26 @@ export async function consumeBillingWebhookBatch(
     }
 
     try {
+      const signal =
+        typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+          ? AbortSignal.timeout(15_000)
+          : undefined;
       const res = await fetch(target.toString(), {
         method: "POST",
         headers,
         body: payload.rawBody,
+        redirect: "manual",
+        signal,
       });
 
-      if (res.ok || PERMANENT_CLIENT_ERROR_STATUSES.has(res.status)) {
-        message.ack();
-      } else {
-        message.retry({ delaySeconds: computeRetryDelaySeconds(message.attempts) });
+      try {
+        if (res.ok || PERMANENT_CLIENT_ERROR_STATUSES.has(res.status)) {
+          message.ack();
+        } else {
+          message.retry({ delaySeconds: computeRetryDelaySeconds(message.attempts) });
+        }
+      } finally {
+        await res.body?.cancel().catch(() => {});
       }
     } catch {
       message.retry({ delaySeconds: computeRetryDelaySeconds(message.attempts) });

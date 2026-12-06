@@ -81,15 +81,8 @@ jobs:
           ORIGIN="${ORIGIN%"${ORIGIN##*[![:space:]]}"}"
           ORIGIN="${ORIGIN%/}"
           if [ -n "$ORIGIN" ]; then
-            case "$ORIGIN" in
-              http://*|https://*) ;;
-              *)
-                echo "::error::CF_ORIGIN_URL must start with http:// or https://"
-                exit 1
-                ;;
-            esac
-            if printf '%s' "$ORIGIN" | grep -qE '[[:space:]"'\''`$();&|<>\\]'; then
-              echo "::error::CF_ORIGIN_URL contains invalid characters"
+            if [[ ! "$ORIGIN" =~ ^https?://[A-Za-z0-9._:/-]+$ ]]; then
+              echo "::error::CF_ORIGIN_URL must be a single-line http(s):// URL without whitespace or shell metacharacters"
               exit 1
             fi
             case "$ORIGIN" in
@@ -98,7 +91,7 @@ jobs:
                 exit 1
                 ;;
             esac
-            echo "command=deploy --var ORIGIN_URL:${ORIGIN}" >> "$GITHUB_OUTPUT"
+            printf 'command=deploy --var ORIGIN_URL:%s\n' "$ORIGIN" >> "$GITHUB_OUTPUT"
           else
             echo "::notice::CF_ORIGIN_URL is unset; running wrangler deploy without --var (Workers Routes bypass or Dashboard keep_vars)."
             echo "command=deploy" >> "$GITHUB_OUTPUT"

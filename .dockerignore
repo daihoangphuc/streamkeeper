@@ -35,12 +35,22 @@ frontend/openapi.json
 # Test suite khong can co trong image runtime.
 backend/tests
 gateway/tests
-# Khong can trong build context cua image gateway.
+edge-worker/tests
+# Khong can trong build context cua image gateway / backend.
 frontend/.tanstack
 frontend/.output
+**/.wrangler
+cloudflare
+.agents
+**/data
+**/tmp
+**/*.session
+**/*.session-journal
+**/*.pem
+**/*.key
 
 # Rust build artifacts (keep Cargo.toml, Cargo.lock, src/ in build context)
-gateway/target
+**/target
 
 # Large documentation & metadata folders not needed in Docker build context
 graphify-out

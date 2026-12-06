@@ -15,7 +15,8 @@ use tokio::process::Command;
 use tokio::sync::OnceCell;
 use tokio::time::timeout;
 
-use crate::config::AGENT_VERSION;
+use crate::config::{AGENT_VERSION, MAX_JSON_BODY_BYTES};
+use crate::tiktok_resolver::read_bounded_text;
 
 /// Lightweight dynamic telemetry pushed on every heartbeat.
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -50,10 +51,11 @@ struct StaticHostInfo {
     ffmpeg_ver: String,
 }
 
-/// Stateful telemetry collector keeping a single `sysinfo::System` instance
-/// for accurate CPU utilization deltas without per-tick heap churn.
+/// Stateful telemetry collector keeping a single `sysinfo::System` and `Disks`
+/// instance for accurate CPU/disk deltas without per-tick heap churn.
 pub struct TelemetryCollector {
     sys: Arc<Mutex<System>>,
+    disks: Arc<Mutex<Disks>>,
     static_info: OnceLock<StaticHostInfo>,
     geo_info: OnceCell<GeoInfo>,
 }
@@ -72,8 +74,10 @@ impl TelemetryCollector {
             .with_memory(MemoryRefreshKind::everything());
         let mut sys = System::new_with_specifics(refresh);
         sys.refresh_cpu_usage();
+        let disks = Disks::new_with_refreshed_list();
         Self {
             sys: Arc::new(Mutex::new(sys)),
+            disks: Arc::new(Mutex::new(disks)),
             static_info: OnceLock::new(),
             geo_info: OnceCell::new(),
         }
@@ -82,8 +86,9 @@ impl TelemetryCollector {
     /// Return dynamic CPU %, RAM %, and free scratch disk GB offloaded to a blocking thread.
     pub async fn sample_telemetry(&self, scratch_dir: &Path) -> SystemTelemetry {
         let sys = Arc::clone(&self.sys);
+        let disks = Arc::clone(&self.disks);
         let scratch = scratch_dir.to_path_buf();
-        tokio::task::spawn_blocking(move || sample_telemetry_sync(&sys, &scratch))
+        tokio::task::spawn_blocking(move || sample_telemetry_sync(&sys, &disks, &scratch))
             .await
             .unwrap_or(SystemTelemetry {
                 cpu: 0.0,
@@ -111,10 +116,12 @@ impl TelemetryCollector {
         let geo = self.detect_geo(public_client, region).await;
 
         let sys = Arc::clone(&self.sys);
+        let disks = Arc::clone(&self.disks);
         let scratch = scratch_dir.to_path_buf();
-        let snap = tokio::task::spawn_blocking(move || sample_full_snapshot_sync(&sys, &scratch))
-            .await
-            .unwrap_or_default();
+        let snap =
+            tokio::task::spawn_blocking(move || sample_full_snapshot_sync(&sys, &disks, &scratch))
+                .await
+                .unwrap_or_default();
 
         let (uptime_secs, uptime_human) = (snap.uptime_secs, snap.uptime_human);
         let distro_label = format!(
@@ -224,9 +231,8 @@ fn round2(v: f64) -> f64 {
     }
 }
 
-fn disk_usage_for_path(scratch_dir: &Path) -> (f64, f64) {
+fn disk_usage_from_disks(disks: &Disks, scratch_dir: &Path) -> (f64, f64) {
     let target = std::fs::canonicalize(scratch_dir).unwrap_or_else(|_| scratch_dir.to_path_buf());
-    let disks = Disks::new_with_refreshed_list();
     let mut best_match: Option<(usize, u64, u64)> = None;
 
     for disk in disks.list() {
@@ -257,7 +263,27 @@ fn disk_usage_for_path(scratch_dir: &Path) -> (f64, f64) {
     (30.0, 20.0)
 }
 
-fn sample_telemetry_sync(sys_lock: &Mutex<System>, scratch_dir: &Path) -> SystemTelemetry {
+fn disk_usage_for_path(disks_lock: &Mutex<Disks>, scratch_dir: &Path) -> (f64, f64) {
+    match disks_lock.lock() {
+        Ok(mut disks) => {
+            disks.refresh(false);
+            disk_usage_from_disks(&disks, scratch_dir)
+        }
+        Err(_) => (30.0, 20.0),
+    }
+}
+
+/// Measure available free disk space in GiB for `scratch_dir` (blocking).
+pub fn scratch_free_gb_sync(scratch_dir: &Path) -> f64 {
+    let disks = Disks::new_with_refreshed_list();
+    disk_usage_from_disks(&disks, scratch_dir).1
+}
+
+fn sample_telemetry_sync(
+    sys_lock: &Mutex<System>,
+    disks_lock: &Mutex<Disks>,
+    scratch_dir: &Path,
+) -> SystemTelemetry {
     let (cpu, mem) = match sys_lock.lock() {
         Ok(mut sys) => {
             sys.refresh_cpu_usage();
@@ -276,7 +302,7 @@ fn sample_telemetry_sync(sys_lock: &Mutex<System>, scratch_dir: &Path) -> System
         Err(_) => (0.0, 0.0),
     };
 
-    let (_, free_gb) = disk_usage_for_path(scratch_dir);
+    let (_, free_gb) = disk_usage_for_path(disks_lock, scratch_dir);
     SystemTelemetry {
         cpu,
         mem,
@@ -284,7 +310,11 @@ fn sample_telemetry_sync(sys_lock: &Mutex<System>, scratch_dir: &Path) -> System
     }
 }
 
-fn sample_full_snapshot_sync(sys_lock: &Mutex<System>, scratch_dir: &Path) -> HardwareSnapshot {
+fn sample_full_snapshot_sync(
+    sys_lock: &Mutex<System>,
+    disks_lock: &Mutex<Disks>,
+    scratch_dir: &Path,
+) -> HardwareSnapshot {
     let gib = 1024.0 * 1024.0 * 1024.0;
     let mut snap = HardwareSnapshot::default();
 
@@ -313,7 +343,7 @@ fn sample_full_snapshot_sync(sys_lock: &Mutex<System>, scratch_dir: &Path) -> Ha
         snap.used_swap_gb = round2(used_swap as f64 / gib);
     }
 
-    let (total_disk, free_disk) = disk_usage_for_path(scratch_dir);
+    let (total_disk, free_disk) = disk_usage_for_path(disks_lock, scratch_dir);
     snap.total_disk_gb = round2(total_disk);
     snap.free_disk_gb = round2(free_disk);
     snap.used_disk_gb = round2((total_disk - free_disk).max(0.0));
@@ -470,7 +500,7 @@ async fn fetch_geo_once(public_client: &reqwest::Client, region: &str) -> GeoInf
         .await
     {
         if resp.status().is_success() {
-            if let Ok(text) = resp.text().await {
+            if let Ok(text) = read_bounded_text(resp, 4096).await {
                 let zone = text
                     .trim()
                     .rsplit('/')
@@ -520,29 +550,31 @@ async fn fetch_geo_once(public_client: &reqwest::Client, region: &str) -> GeoInf
         .await
     {
         if resp.status().is_success() {
-            if let Ok(data) = resp.json::<Value>().await {
-                if let Some(code) = data.get("country_iso").and_then(Value::as_str) {
-                    return GeoInfo {
-                        country: data
-                            .get("country")
-                            .and_then(Value::as_str)
-                            .unwrap_or("Unknown")
-                            .to_owned(),
-                        country_code: code.to_owned(),
-                        city: data
-                            .get("city")
-                            .and_then(Value::as_str)
-                            .unwrap_or("Cloud")
-                            .to_owned(),
-                        ip: data.get("ip").and_then(Value::as_str).map(str::to_owned),
-                        isp: data
-                            .get("asn_org")
-                            .and_then(Value::as_str)
-                            .filter(|s| !s.is_empty())
-                            .unwrap_or("Cloud VPS")
-                            .to_owned(),
-                        zone: None,
-                    };
+            if let Ok(body) = read_bounded_text(resp, MAX_JSON_BODY_BYTES).await {
+                if let Ok(data) = serde_json::from_str::<Value>(&body) {
+                    if let Some(code) = data.get("country_iso").and_then(Value::as_str) {
+                        return GeoInfo {
+                            country: data
+                                .get("country")
+                                .and_then(Value::as_str)
+                                .unwrap_or("Unknown")
+                                .to_owned(),
+                            country_code: code.to_owned(),
+                            city: data
+                                .get("city")
+                                .and_then(Value::as_str)
+                                .unwrap_or("Cloud")
+                                .to_owned(),
+                            ip: data.get("ip").and_then(Value::as_str).map(str::to_owned),
+                            isp: data
+                                .get("asn_org")
+                                .and_then(Value::as_str)
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or("Cloud VPS")
+                                .to_owned(),
+                            zone: None,
+                        };
+                    }
                 }
             }
         }
@@ -556,38 +588,40 @@ async fn fetch_geo_once(public_client: &reqwest::Client, region: &str) -> GeoInf
         .await
     {
         if resp.status().is_success() {
-            if let Ok(data) = resp.json::<Value>().await {
-                if data.get("success").and_then(Value::as_bool) == Some(true) {
-                    let conn = data.get("connection");
-                    let isp = conn
-                        .and_then(|c| c.get("isp").and_then(Value::as_str))
-                        .filter(|s| !s.is_empty())
-                        .or_else(|| {
-                            conn.and_then(|c| c.get("org").and_then(Value::as_str))
-                                .filter(|s| !s.is_empty())
-                        })
-                        .unwrap_or("Cloud VPS")
-                        .to_owned();
-                    return GeoInfo {
-                        country: data
-                            .get("country")
-                            .and_then(Value::as_str)
-                            .unwrap_or("Unknown")
-                            .to_owned(),
-                        country_code: data
-                            .get("country_code")
-                            .and_then(Value::as_str)
-                            .unwrap_or(&region.to_ascii_uppercase())
-                            .to_owned(),
-                        city: data
-                            .get("city")
-                            .and_then(Value::as_str)
-                            .unwrap_or("Cloud")
-                            .to_owned(),
-                        ip: data.get("ip").and_then(Value::as_str).map(str::to_owned),
-                        isp,
-                        zone: None,
-                    };
+            if let Ok(body) = read_bounded_text(resp, MAX_JSON_BODY_BYTES).await {
+                if let Ok(data) = serde_json::from_str::<Value>(&body) {
+                    if data.get("success").and_then(Value::as_bool) == Some(true) {
+                        let conn = data.get("connection");
+                        let isp = conn
+                            .and_then(|c| c.get("isp").and_then(Value::as_str))
+                            .filter(|s| !s.is_empty())
+                            .or_else(|| {
+                                conn.and_then(|c| c.get("org").and_then(Value::as_str))
+                                    .filter(|s| !s.is_empty())
+                            })
+                            .unwrap_or("Cloud VPS")
+                            .to_owned();
+                        return GeoInfo {
+                            country: data
+                                .get("country")
+                                .and_then(Value::as_str)
+                                .unwrap_or("Unknown")
+                                .to_owned(),
+                            country_code: data
+                                .get("country_code")
+                                .and_then(Value::as_str)
+                                .unwrap_or(&region.to_ascii_uppercase())
+                                .to_owned(),
+                            city: data
+                                .get("city")
+                                .and_then(Value::as_str)
+                                .unwrap_or("Cloud")
+                                .to_owned(),
+                            ip: data.get("ip").and_then(Value::as_str).map(str::to_owned),
+                            isp,
+                            zone: None,
+                        };
+                    }
                 }
             }
         }

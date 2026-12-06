@@ -481,7 +481,13 @@ async def run_session(registry, settings, session_id) -> None:
         sdir = supervisor.session_dir(settings.recorder_local_scratch_dir, session_id)
         proxy = _pick_proxy(settings)
         if proxy:
-            log.info("recorder.proxy_enabled", host=urlsplit(proxy).netloc or "?")
+            parsed_proxy = urlsplit(proxy)
+            safe_host = (
+                f"{parsed_proxy.hostname}:{parsed_proxy.port}"
+                if parsed_proxy.hostname and parsed_proxy.port
+                else (parsed_proxy.hostname or "?")
+            )
+            log.info("recorder.proxy_enabled", host=safe_host)
         log.info("session.dir_ready", session_id=str(session_id))
         await _set_status(session_id, "recording")
         log.info("session.recording", session_id=str(session_id))

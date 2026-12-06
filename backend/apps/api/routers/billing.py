@@ -581,7 +581,8 @@ async def _fulfill_order(
 
         current_tier = (user.plan_tier or PLAN_FREE).strip().lower()
         current_exp = as_utc(user.plan_expires_at)
-        if current_tier == order.plan_tier and current_exp is not None and current_exp > now:
+        current_is_active = current_exp is not None and current_exp > now
+        if current_tier == order.plan_tier and current_is_active:
             base_time = current_exp
         else:
             base_time = now
@@ -625,8 +626,20 @@ async def _fulfill_order(
                 email=user.email,
             )
         elif not is_admin_user(user):
-            user.plan_tier = order.plan_tier
-            user.plan_expires_at = next_exp
+            from packages.core.plans import PLAN_TIER_RANK
+
+            cur_rank = PLAN_TIER_RANK.get(current_tier, 0)
+            new_rank = PLAN_TIER_RANK.get((order.plan_tier or PLAN_FREE).strip().lower(), 0)
+            if current_is_active and cur_rank > new_rank:
+                # Never downgrade an active higher tier via a lower-tier order.paid webhook.
+                if current_exp is not None and next_exp > current_exp:
+                    user.plan_expires_at = next_exp
+            else:
+                user.plan_tier = order.plan_tier
+                if current_is_active and current_exp is not None and next_exp < current_exp:
+                    user.plan_expires_at = current_exp
+                else:
+                    user.plan_expires_at = next_exp
 
         await db.commit()
     except IntegrityError:
@@ -886,6 +899,9 @@ async def create_billing_order(
         )
 
     order_code = await _allocate_order_code(db)
+    # Release SQLite write lock from stale-order expiration before performing
+    # up-to-15s external HTTP I/O to the payment gateway.
+    await db.commit()
     ttl_seconds = _resolved_order_ttl_seconds(settings)
     if adapter.name == "polar":
         ttl_seconds = max(ttl_seconds, _POLAR_ORDER_MIN_TTL_SECONDS)
@@ -1845,7 +1861,7 @@ async def _handle_polar_webhook(
                 order_code=verification.order_code,
             )
 
-        target_user = await _resolve_user_from_webhook(db, verification)
+        target_user, is_trusted_link = await _resolve_user_with_trust(db, verification)
         if target_user is None:
             log.warning(
                 "billing.polar_user_not_found",
@@ -1856,6 +1872,19 @@ async def _handle_polar_webhook(
             return WebhookResultOut(
                 ok=True,
                 status="user_not_found",
+                order_code=verification.order_code,
+            )
+
+        if not is_trusted_link and resolve_user_entitlements(target_user, settings).is_paid_active:
+            log.warning(
+                "billing.polar_untrusted_email_order_ignored",
+                order_code=verification.order_code,
+                user_id=str(target_user.id),
+                email=target_user.email,
+            )
+            return WebhookResultOut(
+                ok=True,
+                status="ignored",
                 order_code=verification.order_code,
             )
 
@@ -2154,17 +2183,47 @@ async def billing_webhook(
 
     if isinstance(adapter, PolarProvider):
         if verification.webhook_id:
-            try:
-                async with db.begin_nested():
-                    db.add(
-                        ProcessedWebhookEvent(
-                            provider="polar",
-                            webhook_id=verification.webhook_id,
-                            event_type=(verification.event_type or "unknown")[:64],
-                        )
-                    )
-                    await db.flush()
-            except IntegrityError:
+            # Use atomic INSERT ... ON CONFLICT DO NOTHING instead of SAVEPOINT:
+            # under pysqlite's default implicit transactions, a SAVEPOINT issued
+            # before any DML becomes an outermost transaction and commits early
+            # on RELEASE SAVEPOINT before `_handle_polar_webhook` completes.
+            # Core INSERT starts the outer transaction cleanly and rolls back
+            # atomically if `_handle_polar_webhook` raises.
+            dialect_name = db.bind.dialect.name if db.bind is not None else ""
+            is_duplicate = False
+            event_values = {
+                "id": uuid.uuid4(),
+                "provider": "polar",
+                "webhook_id": verification.webhook_id,
+                "event_type": (verification.event_type or "unknown")[:64],
+            }
+            if dialect_name == "sqlite":
+                from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
+                res_ins = await db.execute(
+                    sqlite_insert(ProcessedWebhookEvent)
+                    .values(**event_values)
+                    .on_conflict_do_nothing(index_elements=["provider", "webhook_id"])
+                )
+                is_duplicate = (res_ins.rowcount or 0) == 0
+            elif dialect_name == "postgresql":
+                from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+                res_ins = await db.execute(
+                    pg_insert(ProcessedWebhookEvent)
+                    .values(**event_values)
+                    .on_conflict_do_nothing(index_elements=["provider", "webhook_id"])
+                )
+                is_duplicate = (res_ins.rowcount or 0) == 0
+            else:
+                try:
+                    async with db.begin_nested():
+                        db.add(ProcessedWebhookEvent(**event_values))
+                        await db.flush()
+                except IntegrityError:
+                    is_duplicate = True
+
+            if is_duplicate:
                 if (verification.event_type or "").lower() == "order.paid" and verification.provider_tx_id:
                     existing_tx = (
                         await db.execute(
@@ -2191,8 +2250,7 @@ async def billing_webhook(
                     order_code=verification.order_code,
                 )
         res = await _handle_polar_webhook(db, verification, settings)
-        if db.new or db.dirty or db.deleted:
-            await db.commit()
+        await db.commit()
         return res
 
     order_code = verification.order_code

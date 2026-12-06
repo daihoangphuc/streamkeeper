@@ -58,9 +58,6 @@ pub fn parse_byte_range(header: &str, total_len: u64) -> Option<ByteRange> {
     if spec.contains(',') || spec.is_empty() {
         return None;
     }
-    if total_len == 0 {
-        return Some(ByteRange::Unsatisfiable);
-    }
     let (start_s, end_s) = spec.split_once('-')?;
     let start_s = start_s.trim();
     let end_s = end_s.trim();
@@ -70,25 +67,26 @@ pub fn parse_byte_range(header: &str, total_len: u64) -> Option<ByteRange> {
     if start_s.is_empty() {
         // Suffix range: bytes=-N
         let suffix = parse_ascii_u64(end_s)?;
-        if suffix == 0 {
+        if total_len == 0 || suffix == 0 {
             return Some(ByteRange::Unsatisfiable);
         }
         let start = total_len.saturating_sub(suffix);
         return Some(ByteRange::Range(start, total_len - 1));
     }
     let start = parse_ascii_u64(start_s)?;
-    if start >= total_len {
-        return Some(ByteRange::Unsatisfiable);
-    }
-    let end = if end_s.is_empty() {
-        total_len - 1
+    let parsed_end = if end_s.is_empty() {
+        None
     } else {
-        let parsed_end = parse_ascii_u64(end_s)?;
-        if parsed_end < start {
+        let e = parse_ascii_u64(end_s)?;
+        if e < start {
             return None;
         }
-        parsed_end.min(total_len - 1)
+        Some(e)
     };
+    if total_len == 0 || start >= total_len {
+        return Some(ByteRange::Unsatisfiable);
+    }
+    let end = parsed_end.map_or(total_len - 1, |e| e.min(total_len - 1));
     Some(ByteRange::Range(start, end))
 }
 
@@ -231,14 +229,35 @@ pub fn apply_security_headers(header: &mut ResponseHeader, strict_csp: bool) -> 
         "geolocation=(), camera=(), microphone=(), payment=()",
     )?;
     header.insert_header("X-Permitted-Cross-Domain-Policies", "none")?;
+    header.insert_header("Cross-Origin-Opener-Policy", "same-origin-allow-popups")?;
+    header.insert_header("Cross-Origin-Resource-Policy", "same-site")?;
     if strict_csp {
         header.insert_header(
             "Content-Security-Policy",
-            "default-src 'self'; script-src 'self' 'sha256-g5ilR/Fo01cQ4hCcETeHUmEYApEGTuaOa11fDLb4eKs=' https://challenges.cloudflare.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' https://cloudflareinsights.com; font-src 'self' data:; frame-src 'self' https://challenges.cloudflare.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+            "default-src 'self'; script-src 'self' 'sha256-g5ilR/Fo01cQ4hCcETeHUmEYApEGTuaOa11fDLb4eKs=' https://challenges.cloudflare.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' https://cloudflareinsights.com; font-src 'self' data:; frame-src 'self' https://challenges.cloudflare.com; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         )?;
     }
     header.insert_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")?;
     Ok(())
+}
+
+fn escape_json_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                use std::fmt::Write as _;
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 pub async fn send_json_error(
@@ -247,12 +266,16 @@ pub async fn send_json_error(
     detail: &str,
     extra_headers: &[(&str, &str)],
 ) -> Result<()> {
-    let escaped = detail.replace('\\', "\\\\").replace('"', "\\\"");
+    // Disable HTTP/1.1 keep-alive on error responses so Pingora does not stall
+    // draining an attacker-controlled oversized/chunked request body after 413/4xx.
+    session.set_keepalive(None);
+    let escaped = escape_json_str(detail);
     let body = Bytes::from(format!("{{\"detail\":\"{escaped}\"}}"));
     let mut header = ResponseHeader::build(status, None)?;
     apply_security_headers(&mut header, true)?;
     header.insert_header("Content-Type", "application/json")?;
     header.insert_header("Content-Length", body.len().to_string())?;
+    header.insert_header("Cache-Control", "no-store")?;
     for (k, v) in extra_headers {
         header.insert_header(k.to_string(), *v)?;
     }
@@ -312,19 +335,29 @@ pub struct StaticServeOpts<'a> {
     pub allow_precompressed: bool,
     pub media_source_header: Option<&'a str>,
     pub allowed_root: Option<&'a Path>,
+    pub raw_root: &'a Path,
 }
 
 async fn open_contained_file(
     path: &Path,
     allowed_root: Option<&Path>,
+    raw_root: &Path,
 ) -> Option<(File, std::fs::Metadata)> {
-    if let Some(root) = allowed_root {
-        let canon = fs::canonicalize(path).await.ok()?;
-        if !canon.starts_with(root) {
-            return None;
+    // Fail-closed symlink containment: canonicalize root on-demand if it did not
+    // exist at startup, and open the canonicalized target path directly.
+    let owned_root;
+    let root = match allowed_root {
+        Some(r) => r,
+        None => {
+            owned_root = fs::canonicalize(raw_root).await.ok()?;
+            owned_root.as_path()
         }
+    };
+    let canon = fs::canonicalize(path).await.ok()?;
+    if !canon.starts_with(root) {
+        return None;
     }
-    let file = match File::open(path).await {
+    let file = match File::open(&canon).await {
         Ok(f) => f,
         Err(e) if e.kind() == ErrorKind::NotFound => return None,
         Err(_) => return None,
@@ -383,7 +416,7 @@ pub async fn serve_file(
             candidate.push(enc.ext());
             let candidate_path = PathBuf::from(candidate);
             if let Some((file, meta)) =
-                open_contained_file(&candidate_path, opts.allowed_root).await
+                open_contained_file(&candidate_path, opts.allowed_root, opts.raw_root).await
             {
                 chosen = Some((file, meta, Some(enc.header_value())));
                 break;
@@ -393,7 +426,7 @@ pub async fn serve_file(
 
     let (mut file, chosen_meta, content_encoding) = match chosen {
         Some(pair) => pair,
-        None => match open_contained_file(disk_path, opts.allowed_root).await {
+        None => match open_contained_file(disk_path, opts.allowed_root, opts.raw_root).await {
             Some((file, meta)) => (file, meta, None),
             None => return Ok(false),
         },
@@ -498,7 +531,7 @@ pub async fn serve_file(
         STATIC_STREAM_CHUNK_SIZE
     };
     let mut remaining = content_len;
-    let initial_cap = (remaining as usize).min(chunk_size);
+    let initial_cap = remaining.min(chunk_size as u64) as usize;
     let mut buf = BytesMut::with_capacity(initial_cap);
     while remaining > 0 {
         let to_read = remaining.min(chunk_size as u64) as usize;

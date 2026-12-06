@@ -54,6 +54,7 @@ services:
     group_add: ["101"]
     environment:
       ENV: production
+      TMPDIR: /data/tmp
       # Always allow the local names used by Docker healthchecks, even when
       # production overrides TRUSTED_HOSTS with only the public domain.
       TRUSTED_HOSTS: ${TRUSTED_HOSTS:-streamkeeper.dpdns.org,origin.streamkeeper.dpdns.org},localhost,127.0.0.1,api
@@ -255,7 +256,10 @@ services:
       - scratch:/data/tmp
       - ./media:/data/media
       - tg_cache:/data/tg-cache
-      - tg_bot_api_data:/var/lib/telegram-bot-api
+      - tg_bot_api_data:/var/lib/telegram-bot-api:ro
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=16m
     # Tổng giới hạn mặc định: API 256m + worker 448m + Bot API 96m
     # + Gateway (Pingora) 32m = 832 MiB, giữ ~192 MiB + swap cho kernel, Docker và
     # OS page cache trên VPS 2 vCPU / 1 GiB. Đã nâng API lên 256m cho nhiều user & SSE.
@@ -283,7 +287,10 @@ services:
       - scratch:/data/tmp
       - ./media:/data/media
       - tg_cache:/data/tg-cache
-      - tg_bot_api_data:/var/lib/telegram-bot-api
+      - tg_bot_api_data:/var/lib/telegram-bot-api:ro
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=16m
     mem_reservation: ${WORKER_MEM_RESERVATION:-160m}
     mem_limit: ${WORKER_MEM_LIMIT:-448m}
     # 448m + pids_limit 256 đủ headroom cho 8-10 phiên FFmpeg (-threads 1)
@@ -295,6 +302,7 @@ services:
     cpus: ${WORKER_CPUS:-1.75}
     logging: *default-logging
   telegram-bot-api:
+    init: true
     image: aiogram/telegram-bot-api:10.3
     environment:
       TELEGRAM_API_ID: ${TELEGRAM_API_ID:-}
@@ -303,13 +311,18 @@ services:
       TELEGRAM_STAT: "1"
     volumes:
       - tg_bot_api_data:/var/lib/telegram-bot-api
-      - tg_cache:/data/tg-cache
-      - scratch:/data/tmp
     expose:
       - "8081"
     mem_reservation: ${TG_BOT_API_MEM_RESERVATION:-40m}
     mem_limit: ${TG_BOT_API_MEM_LIMIT:-96m}
     pids_limit: ${TG_BOT_API_PIDS_LIMIT:-128}
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - SETUID
+      - SETGID
     security_opt:
       - no-new-privileges:true
     logging: *default-logging
@@ -340,6 +353,7 @@ services:
     # HMAC-SHA256 in-process and serves cached media bytes directly off disk.
     volumes:
       - tg_cache:/srv/media:ro
+    read_only: true
     mem_reservation: ${CADDY_MEM_RESERVATION:-16m}
     mem_limit: ${CADDY_MEM_LIMIT:-32m}
     pids_limit: ${CADDY_PIDS_LIMIT:-64}

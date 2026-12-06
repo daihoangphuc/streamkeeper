@@ -45,10 +45,12 @@ services:
       TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-true}
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:80/ || exit 1"]
+      # In-process Pingora TCP/HTTP probe against http://127.0.0.1:80/ (no wget needed)
+      test: ["CMD", "/usr/local/bin/streamkeeper-gateway", "--healthcheck"]
       interval: 15s
       timeout: 5s
       retries: 6
+      start_period: 10s
 
   # Image công khai của Docker Hub (KHÔNG phải image của dự án nên GHCR/CI
   # không có). Prod overlay pin bản cụ thể thay vì :latest trong base compose

@@ -15,7 +15,7 @@ use crate::api_types::{
     ClaimJobRequest, ClaimJobResponse, ExportJobClaimRequest, ExportJobClaimResponse,
     NodeHeartbeatRequest, NodeHeartbeatResponse, NodeRegisterRequest, NodeRegisterResponse,
 };
-use crate::config::{EdgeConfig, AGENT_VERSION};
+use crate::config::{is_loopback_url, is_safe_master_resolver_list, EdgeConfig, AGENT_VERSION};
 use crate::error::{EdgeError, Result};
 use crate::exporter::run_export_job;
 use crate::master_client::MasterClient;
@@ -59,6 +59,14 @@ impl EdgeWorkerNode {
             context: "create_scratch_dir",
             source,
         })?;
+
+        if config.master_api_url.starts_with("http://") && !is_loopback_url(&config.master_api_url)
+        {
+            warn!(
+                master = %config.master_api_url,
+                "master_api_url_uses_plaintext_http_on_non_loopback_host"
+            );
+        }
 
         let master = MasterClient::new(
             config.master_api_url.clone(),
@@ -205,8 +213,12 @@ impl EdgeWorkerNode {
                                     .map(str::trim)
                                     .filter(|s| !s.is_empty())
                                 {
-                                    if let Ok(mut guard) = self.resolver_url.write() {
-                                        *guard = master_res.to_owned();
+                                    if is_safe_master_resolver_list(master_res) {
+                                        if let Ok(mut guard) = self.resolver_url.write() {
+                                            *guard = master_res.to_owned();
+                                        }
+                                    } else {
+                                        warn!("rejected_unsafe_master_resolver_url");
                                     }
                                 }
                             }
@@ -233,7 +245,7 @@ impl EdgeWorkerNode {
                 } else if matches!(code, 502..=504) {
                     warn!(
                         status_code = code,
-                        message = "Master server is deploying or temporarily unreachable behind reverse proxy",
+                        hint = "Master server is deploying or temporarily unreachable behind reverse proxy",
                         "edge_node_register_waiting_for_master"
                     );
                     false
@@ -307,21 +319,25 @@ impl EdgeWorkerNode {
                     }
                     if !self.config.has_local_resolver_url {
                         let master_res = hb.resolver_url.as_deref().unwrap_or("").trim().to_owned();
-                        let changed = if let Ok(mut guard) = self.resolver_url.write() {
-                            if *guard != master_res {
-                                *guard = master_res;
-                                true
+                        if !master_res.is_empty() && !is_safe_master_resolver_list(&master_res) {
+                            warn!("rejected_unsafe_master_resolver_url_heartbeat");
+                        } else {
+                            let changed = if let Ok(mut guard) = self.resolver_url.write() {
+                                if *guard != master_res {
+                                    *guard = master_res;
+                                    true
+                                } else {
+                                    false
+                                }
                             } else {
                                 false
+                            };
+                            if changed {
+                                info!(
+                                    resolver_enabled = !self.current_resolver_url().is_empty(),
+                                    "sync_resolver_url_from_master"
+                                );
                             }
-                        } else {
-                            false
-                        };
-                        if changed {
-                            info!(
-                                resolver_enabled = !self.current_resolver_url().is_empty(),
-                                "sync_resolver_url_from_master"
-                            );
                         }
                     }
                 }
@@ -419,6 +435,9 @@ impl EdgeWorkerNode {
                                                 .await;
                                             });
                                             self.track_handle(handle);
+                                            if loop_cancel.is_cancelled() {
+                                                break;
+                                            }
                                             continue;
                                         }
                                     }
@@ -555,6 +574,7 @@ impl EdgeWorkerNode {
                 &sweep_node.config.node_name,
                 &sweep_node.config.scratch_dir,
                 &sweep_node.flood_gate,
+                Arc::clone(&sweep_node.active_ids),
                 sweep_node.config.sweeper_interval,
                 sweep_cancel,
             )
@@ -578,6 +598,10 @@ impl EdgeWorkerNode {
                 "waiting_for_active_jobs_to_finalize"
             );
             job_cancel.cancel();
+            let abort_handles: Vec<tokio::task::AbortHandle> = pending_handles
+                .iter()
+                .map(JoinHandle::abort_handle)
+                .collect();
             let drain_fut = async {
                 for handle in pending_handles {
                     let _ = handle.await;
@@ -587,7 +611,13 @@ impl EdgeWorkerNode {
                 .await
                 .is_err()
             {
-                warn!("active_jobs_shutdown_drain_timeout_exceeded");
+                warn!(
+                    count = abort_handles.len(),
+                    "active_jobs_shutdown_drain_timeout_exceeded"
+                );
+                for ah in abort_handles {
+                    ah.abort();
+                }
             }
         }
     }

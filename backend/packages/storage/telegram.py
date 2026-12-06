@@ -28,7 +28,7 @@ async def _get_duration(path: str, *, timeout: float = 60.0) -> float:
     """Probe duration cua mot segment; tra ve 0.0 khi khong doc duoc."""
     cmd = [
         "ffprobe", "-v", "error", "-show_entries", "format=duration",
-        "-of", "default=noprint_wrappers=1:nokey=1", path,
+        "-of", "default=noprint_wrappers=1:nokey=1", "-i", path,
     ]
     proc = await asyncio.create_subprocess_exec(
         *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE

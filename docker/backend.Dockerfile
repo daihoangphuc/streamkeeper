@@ -1,4 +1,11 @@
-# Stage 1: Builder
+# Stage 1a: Pull & strip static FFmpeg + FFprobe independently so application code edits
+# never invalidate the ~100MB FFmpeg strip layer in Docker build cache.
+FROM debian:bookworm-slim AS ffmpeg-bin
+RUN apt-get update && apt-get install -y --no-install-recommends binutils && rm -rf /var/lib/apt/lists/*
+COPY --from=mwader/static-ffmpeg:7.1 /ffmpeg /ffprobe /usr/local/bin/
+RUN strip /usr/local/bin/ffmpeg /usr/local/bin/ffprobe
+
+# Stage 1b: Builder
 FROM python:3.13-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -43,11 +50,6 @@ COPY backend/ ./
 # Precompile bytecode to optimize container startup time
 RUN python -m compileall -q /opt/venv /app
 
-# Install binutils, copy static ffmpeg/ffprobe and strip them to reduce size
-RUN apt-get update && apt-get install -y --no-install-recommends binutils && rm -rf /var/lib/apt/lists/*
-COPY --from=mwader/static-ffmpeg:7.1 /ffmpeg /ffprobe /usr/local/bin/
-RUN strip /usr/local/bin/ffmpeg /usr/local/bin/ffprobe
-
 # Stage 2: Runtime
 FROM python:3.13-slim AS runtime
 ARG OS_SECURITY_EPOCH=default
@@ -86,7 +88,7 @@ RUN addgroup --system --gid 10001 streamkeeper \
     && mkdir -p /data/streamkeeper /data/media /data/tmp /data/tg-cache \
     && chown -R 10001:10001 /data/streamkeeper /data/media /data/tmp /data/tg-cache
 
-COPY --from=builder /usr/local/bin/ffmpeg /usr/local/bin/ffprobe /usr/local/bin/
+COPY --from=ffmpeg-bin /usr/local/bin/ffmpeg /usr/local/bin/ffprobe /usr/local/bin/
 
 COPY --from=builder /opt/venv /opt/venv
 

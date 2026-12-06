@@ -1,7 +1,9 @@
 use crate::config::GatewayConfig;
 use crate::limits::{
-    check_node_upload_limit, has_unsafe_api_path, normalize_collapsed_path, EdgeLimiter,
+    check_node_upload_limit, has_unsafe_api_path, max_upload_bytes, normalize_collapsed_path,
+    EdgeLimiter,
 };
+use bytes::Bytes;
 use crate::signing::{
     current_unix_seconds, decode_path_key, parse_media_query, verify_media_access_parts,
 };
@@ -29,6 +31,9 @@ pub struct GatewayCtx {
     pub is_sse: bool,
     pub is_media: bool,
     pub is_docs: bool,
+    pub is_node_upload: bool,
+    pub upload_max_bytes: Option<u64>,
+    pub upload_bytes_seen: u64,
     pub connect_retries: u8,
     pub trust_forwarded: bool,
     pub client_ip: Option<String>,
@@ -81,15 +86,21 @@ impl StreamKeeperGateway {
                 }
             }
         }
-        let mut addrs = lookup_host(&self.config.api_upstream)
+        let addrs: Vec<SocketAddr> = lookup_host(&self.config.api_upstream)
             .await
-            .or_err(ErrorType::ConnectProxyFailure, "upstream DNS lookup failed")?;
-        let addr = addrs.next().ok_or_else(|| {
-            Error::explain(
-                ErrorType::ConnectProxyFailure,
-                "upstream resolved to no addresses",
-            )
-        })?;
+            .or_err(ErrorType::ConnectProxyFailure, "upstream DNS lookup failed")?
+            .collect();
+        let addr = addrs
+            .iter()
+            .copied()
+            .find(SocketAddr::is_ipv4)
+            .or_else(|| addrs.into_iter().next())
+            .ok_or_else(|| {
+                Error::explain(
+                    ErrorType::ConnectProxyFailure,
+                    "upstream resolved to no addresses",
+                )
+            })?;
         let mut guard = self.upstream_cache.write().await;
         *guard = Some((addr, Instant::now()));
         Ok(addr)
@@ -106,9 +117,20 @@ impl StreamKeeperGateway {
 
     fn is_internal_hop_ip(ip: IpAddr) -> bool {
         match ip.to_canonical() {
-            IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+            IpAddr::V4(v4) => {
+                let octets = v4.octets();
+                let is_cgnat = octets[0] == 100 && (octets[1] & 0xc0) == 64;
+                v4.is_loopback()
+                    || v4.is_private()
+                    || v4.is_link_local()
+                    || v4.is_unspecified()
+                    || is_cgnat
+            }
             IpAddr::V6(v6) => {
-                v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local()
+                v6.is_loopback()
+                    || v6.is_unique_local()
+                    || v6.is_unicast_link_local()
+                    || v6.is_unspecified()
             }
         }
     }
@@ -122,18 +144,23 @@ impl StreamKeeperGateway {
             self.config.trust_proxy_headers || peer_ip.is_some_and(Self::is_trusted_proxy_peer);
         if trust_forwarded {
             let headers = &session.req_header().headers;
-            if let Some(cf) = headers
-                .get("cf-connecting-ip")
-                .and_then(|v| v.to_str().ok())
-            {
-                if let Ok(parsed) = cf.trim().parse::<IpAddr>() {
-                    return (parsed.to_string(), true);
+            // Read all CF-Connecting-IP headers and use only when unambiguous (single header)
+            // or fall back to right-to-left X-Forwarded-For across ALL XFF headers.
+            let mut cf_vals = headers.get_all("cf-connecting-ip").iter();
+            if let (Some(cf_hdr), None) = (cf_vals.next(), cf_vals.next()) {
+                if let Ok(cf) = cf_hdr.to_str() {
+                    if let Ok(parsed) = cf.trim().parse::<IpAddr>() {
+                        return (parsed.to_string(), true);
+                    }
                 }
             }
-            if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
-                // Walk right-to-left (proxy-appended order) and pick the right-most untrusted
-                // public IP so client-supplied left-side XFF values cannot spoof identity.
-                let mut fallback_ip: Option<IpAddr> = None;
+            let mut fallback_ip: Option<IpAddr> = None;
+            let xff_headers: Vec<&str> = headers
+                .get_all("x-forwarded-for")
+                .iter()
+                .filter_map(|v| v.to_str().ok())
+                .collect();
+            for xff in xff_headers.into_iter().rev() {
                 for raw_part in xff.rsplit(',') {
                     if let Ok(parsed) = raw_part.trim().parse::<IpAddr>() {
                         if fallback_ip.is_none() {
@@ -144,9 +171,9 @@ impl StreamKeeperGateway {
                         }
                     }
                 }
-                if let Some(ip) = fallback_ip {
-                    return (ip.to_string(), true);
-                }
+            }
+            if let Some(ip) = fallback_ip {
+                return (ip.to_string(), true);
             }
         }
         (
@@ -158,17 +185,21 @@ impl StreamKeeperGateway {
     }
 }
 
+fn is_docs_route(path: &str) -> bool {
+    path == "/docs" || path == "/redoc" || path == "/docs/oauth2-redirect"
+}
+
+fn is_docs_prefix(path: &str) -> bool {
+    is_docs_route(path) || path.starts_with("/docs/") || path.starts_with("/redoc/")
+}
+
 fn is_api_or_backend_route(path: &str) -> bool {
     path.starts_with("/api/")
         || path == "/healthz"
         || path == "/readyz"
         || path == "/metrics"
         || path == "/openapi.json"
-        || is_docs_route(path)
-}
-
-fn is_docs_route(path: &str) -> bool {
-    path == "/docs" || path.starts_with("/docs/") || path == "/redoc" || path.starts_with("/redoc/")
+        || is_docs_prefix(path)
 }
 
 fn is_sse_path(path: &str) -> bool {
@@ -184,6 +215,9 @@ impl ProxyHttp for StreamKeeperGateway {
             is_sse: false,
             is_media: false,
             is_docs: false,
+            is_node_upload: false,
+            upload_max_bytes: None,
+            upload_bytes_seen: 0,
             connect_retries: 0,
             trust_forwarded: false,
             client_ip: None,
@@ -206,11 +240,11 @@ impl ProxyHttp for StreamKeeperGateway {
             return Ok(true);
         }
 
-        // 0.5. Reject path-traversal / dot-segment / encoded-slash smuggling on API & media routes
+        // 0.5. Reject path-traversal / dot-segment / encoded-slash smuggling on ALL backend & media routes
         let (norm_path, unsafe_api_path) = {
             let raw_path = session.req_header().uri.path();
             let norm = normalize_collapsed_path(raw_path);
-            let guarded = norm.starts_with("/api/") || norm.starts_with("/media/");
+            let guarded = is_api_or_backend_route(&norm) || norm.starts_with("/media/");
             (norm, guarded && has_unsafe_api_path(raw_path))
         };
         if unsafe_api_path {
@@ -218,7 +252,14 @@ impl ProxyHttp for StreamKeeperGateway {
             return Ok(true);
         }
 
-        // 1. Edge Upload Guard (mirrors NodeUploadLimitMiddleware)
+        // 1. Edge Upload Guard (Content-Length check + streaming body limit for Transfer-Encoding: chunked)
+        ctx.upload_max_bytes = max_upload_bytes(&norm_path);
+        ctx.is_node_upload = matches!(
+            norm_path.as_str(),
+            "/api/v1/nodes/upload-segment"
+                | "/api/v1/nodes/upload-export-file"
+                | "/api/v1/nodes/upload-manifest"
+        );
         let upload_ok = {
             let req = session.req_header();
             let content_len = req
@@ -302,7 +343,8 @@ impl ProxyHttp for StreamKeeperGateway {
             // 5. /media/* -> Verify HMAC-SHA256 IN-PROCESS (0 HTTP hop to Python!).
             ctx.is_media = true;
             if path == "/media/media-auth" {
-                return Ok(false);
+                send_json_error(session, StatusCode::NOT_FOUND, "Not found", &[]).await?;
+                return Ok(true);
             }
 
             enum MediaAction {
@@ -323,12 +365,11 @@ impl ProxyHttp for StreamKeeperGateway {
                     None => MediaAction::Deny,
                     Some(clean_key) => {
                         let params = parse_media_query(raw_query);
-                        let effective_edge_secret =
-                            if self.config.env.eq_ignore_ascii_case("production") {
-                                ""
-                            } else {
-                                self.config.edge_node_auth_secret.as_str()
-                            };
+                        let effective_edge_secret = if !self.config.is_dev_or_test() {
+                            ""
+                        } else {
+                            self.config.edge_node_auth_secret.as_str()
+                        };
                         if !verify_media_access_parts(
                             &clean_key,
                             params.exp.as_deref(),
@@ -385,6 +426,7 @@ impl ProxyHttp for StreamKeeperGateway {
                             allow_precompressed: false,
                             media_source_header: Some("local-cache"),
                             allowed_root: self.canonical_media_root.as_deref(),
+                            raw_root: &self.config.media_cache_root,
                         },
                     )
                     .await?;
@@ -395,14 +437,14 @@ impl ProxyHttp for StreamKeeperGateway {
         }
 
         // 6. Static SPA & Assets (GET/HEAD only) or API-only mode when no index.html is present
-        let (is_get, is_head, path_owned) = {
+        let (is_get, is_head) = {
             let req = session.req_header();
             (
                 req.method == http::Method::GET,
                 req.method == http::Method::HEAD,
-                req.uri.path().to_string(),
             )
         };
+        let path_owned = norm_path;
         if !(is_get || is_head) {
             send_json_error(session, StatusCode::NOT_FOUND, "Not found", &[]).await?;
             return Ok(true);
@@ -434,6 +476,7 @@ impl ProxyHttp for StreamKeeperGateway {
                             allow_precompressed: true,
                             media_source_header: None,
                             allowed_root: self.canonical_static_root.as_deref(),
+                            raw_root: &self.config.static_root,
                         },
                     )
                     .await?
@@ -457,6 +500,7 @@ impl ProxyHttp for StreamKeeperGateway {
                             allow_precompressed: false,
                             media_source_header: None,
                             allowed_root: self.canonical_static_root.as_deref(),
+                            raw_root: &self.config.static_root,
                         },
                     )
                     .await?
@@ -479,6 +523,7 @@ impl ProxyHttp for StreamKeeperGateway {
                         allow_precompressed: true,
                         media_source_header: None,
                         allowed_root: self.canonical_static_root.as_deref(),
+                        raw_root: &self.config.static_root,
                     },
                 )
                 .await?
@@ -498,6 +543,7 @@ impl ProxyHttp for StreamKeeperGateway {
                         allow_precompressed: false,
                         media_source_header: None,
                         allowed_root: self.canonical_static_root.as_deref(),
+                        raw_root: &self.config.static_root,
                     },
                 )
                 .await?
@@ -517,6 +563,7 @@ impl ProxyHttp for StreamKeeperGateway {
                         allow_precompressed: true,
                         media_source_header: None,
                         allowed_root: self.canonical_static_root.as_deref(),
+                        raw_root: &self.config.static_root,
                     },
                 )
                 .await?
@@ -534,6 +581,7 @@ impl ProxyHttp for StreamKeeperGateway {
                 allow_precompressed: true,
                 media_source_header: None,
                 allowed_root: self.canonical_static_root.as_deref(),
+                raw_root: &self.config.static_root,
             },
         )
         .await?
@@ -541,6 +589,26 @@ impl ProxyHttp for StreamKeeperGateway {
             send_json_error(session, StatusCode::NOT_FOUND, "index.html not found", &[]).await?;
         }
         Ok(true)
+    }
+
+    async fn request_body_filter(
+        &self,
+        session: &mut Session,
+        body: &mut Option<Bytes>,
+        _end_of_stream: bool,
+        ctx: &mut Self::CTX,
+    ) -> Result<()> {
+        if let (Some(max_bytes), Some(chunk)) = (ctx.upload_max_bytes, body.as_ref()) {
+            ctx.upload_bytes_seen = ctx.upload_bytes_seen.saturating_add(chunk.len() as u64);
+            if ctx.upload_bytes_seen > max_bytes {
+                session.set_keepalive(None);
+                return Error::e_explain(
+                    ErrorType::HTTPStatus(413),
+                    "Request body exceeded gateway upload limit",
+                );
+            }
+        }
+        Ok(())
     }
 
     async fn upstream_peer(
@@ -555,9 +623,13 @@ impl ProxyHttp for StreamKeeperGateway {
         // Recycle pooled keep-alive sockets slightly below Uvicorn's 30s keep-alive
         // timeout to avoid half-closed socket races (spurious 502s under load).
         peer.options.idle_timeout = Some(Duration::from_secs(25));
-        if ctx.is_sse || ctx.is_media {
-            // Long-lived SSE streams and cold Telegram downloads must never time out on idle read.
-            peer.options.read_timeout = None;
+        if ctx.is_node_upload {
+            peer.options.read_timeout = Some(Duration::from_secs(600));
+        } else if ctx.is_sse {
+            // Backend SSE heartbeat fires every 10s; 120s bounds stuck/half-open sockets.
+            peer.options.read_timeout = Some(Duration::from_secs(120));
+        } else if ctx.is_media {
+            peer.options.read_timeout = Some(Duration::from_secs(180));
         } else {
             peer.options.read_timeout = Some(Duration::from_secs(60));
         }
@@ -587,17 +659,27 @@ impl ProxyHttp for StreamKeeperGateway {
         upstream_request: &mut RequestHeader,
         ctx: &mut Self::CTX,
     ) -> Result<()> {
-        let (client_ip, trust_forwarded) = match ctx.client_ip.take() {
-            Some(ip) => (ip, ctx.trust_forwarded),
+        let (client_ip, trust_forwarded) = match ctx.client_ip.as_deref() {
+            Some(ip) => (ip.to_string(), ctx.trust_forwarded),
             None => self.resolve_client_ip(session),
         };
         // Always strip client forwarding headers that could diverge from Pingora's
-        // authoritative `client_ip` resolution, and only keep host/proto forwarding
-        // headers when the peer is trusted.
+        // authoritative `client_ip` resolution, and only keep validated host/proto
+        // forwarding headers when the peer is trusted.
         upstream_request.remove_header("cf-connecting-ip");
         upstream_request.remove_header("x-real-ip");
-        if !trust_forwarded {
+        upstream_request.remove_header("forwarded");
+        upstream_request.remove_header("true-client-ip");
+        let xfh_valid = trust_forwarded
+            && upstream_request
+                .headers
+                .get("x-forwarded-host")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|h| self.config.is_host_allowed(Some(h)));
+        if !xfh_valid {
             upstream_request.remove_header("x-forwarded-host");
+        }
+        if !trust_forwarded {
             upstream_request.remove_header("x-forwarded-proto");
         }
         upstream_request.insert_header("X-Forwarded-For", client_ip)?;

@@ -128,7 +128,7 @@ function PublicPageShellInner({
               >
                 <img
                   src="/logo.svg"
-                  alt="StreamKeeper"
+                  alt=""
                   width={160}
                   height={40}
                   decoding="async"
@@ -137,7 +137,7 @@ function PublicPageShellInner({
               </Link>
 
               <nav
-                aria-label={vi ? "Điều hướng chính" : "Main navigation"}
+                aria-label={vi ? "Chính" : "Primary"}
                 className="hidden items-center gap-1 lg:flex"
               >
                 {navLinks.map((item) => {
@@ -221,7 +221,7 @@ function PublicPageShellInner({
           {/* Mobile & tablet sub-navigation bar */}
           <div className="border-t border-border bg-surface/60 lg:hidden">
             <nav
-              aria-label={vi ? "Điều hướng di động" : "Mobile navigation"}
+              aria-label={vi ? "Di động" : "Mobile"}
               className="scroll-x mx-auto flex items-center gap-1 px-4 py-1.5 sm:px-6"
             >
               {navLinks.map((item) => {
@@ -334,30 +334,51 @@ function PublicPageShellInner({
                   : "Automated livestream archiving platform"}
               </span>
             </div>
-            <div className="flex flex-wrap items-center gap-4">
-              <Link to="/" className="transition-colors hover:text-foreground">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <Link
+                to="/"
+                className="inline-flex min-h-6 items-center py-0.5 transition-colors hover:text-foreground"
+              >
                 {vi ? "Trang chủ" : "Home"}
               </Link>
               {showUserWorkspaceNav ? (
                 <>
-                  <Link to="/discovery" className="transition-colors hover:text-foreground">
+                  <Link
+                    to="/discovery"
+                    className="inline-flex min-h-6 items-center py-0.5 transition-colors hover:text-foreground"
+                  >
                     {vi ? "Khám phá" : "Discovery"}
                   </Link>
-                  <Link to="/targets" className="transition-colors hover:text-foreground">
+                  <Link
+                    to="/targets"
+                    className="inline-flex min-h-6 items-center py-0.5 transition-colors hover:text-foreground"
+                  >
                     {vi ? "Kênh theo dõi" : "Channels"}
                   </Link>
-                  <Link to="/recordings" className="transition-colors hover:text-foreground">
+                  <Link
+                    to="/recordings"
+                    className="inline-flex min-h-6 items-center py-0.5 transition-colors hover:text-foreground"
+                  >
                     {vi ? "Bản ghi" : "Recordings"}
                   </Link>
                 </>
               ) : null}
-              <Link to="/pricing" className="transition-colors hover:text-foreground">
+              <Link
+                to="/pricing"
+                className="inline-flex min-h-6 items-center py-0.5 transition-colors hover:text-foreground"
+              >
                 {vi ? "Bảng giá" : "Pricing"}
               </Link>
-              <Link to="/privacy" className="transition-colors hover:text-foreground">
+              <Link
+                to="/privacy"
+                className="inline-flex min-h-6 items-center py-0.5 transition-colors hover:text-foreground"
+              >
                 {vi ? "Chính sách bảo mật" : "Privacy Policy"}
               </Link>
-              <Link to="/terms" className="transition-colors hover:text-foreground">
+              <Link
+                to="/terms"
+                className="inline-flex min-h-6 items-center py-0.5 transition-colors hover:text-foreground"
+              >
                 {vi ? "Điều khoản dịch vụ" : "Terms of Service"}
               </Link>
             </div>

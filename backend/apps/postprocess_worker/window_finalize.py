@@ -144,7 +144,7 @@ async def _maybe_build_clip_thumbnail(
 
     tmp_dir = await asyncio.to_thread(tempfile.mkdtemp, prefix="sk-clip-thumb-")
     try:
-        thumb_path, _default_key, thumb_type, ok, _probe = await make_thumbnail(
+        thumb_path, _default_key, thumb_type, ok = await make_thumbnail(
             tmp_dir, prefix, cached_seg, settings, with_metadata=False
         )
         if not ok or not thumb_path or not await asyncio.to_thread(os.path.isfile, thumb_path):
@@ -288,14 +288,30 @@ async def finalize_user_window(
 
         sid = str(rec_sess.id)
         clip_chat_id, clip_bot_token = await get_session_storage_credentials(session, rec_sess.id)
+        from packages.db.session import storage_key_prefix_filter
+
+        seg_key_filters = [storage_key_prefix_filter(TelegramObject.storage_key, f"{sid}/seg_")]
+        meta_row = (
+            await session.execute(
+                select(Platform.code, Target.external_username)
+                .select_from(Target)
+                .join(Platform, Platform.id == Target.platform_id)
+                .where(Target.id == rec_sess.target_id)
+                .limit(1)
+            )
+        ).first()
+        if meta_row is not None and meta_row[0] and meta_row[1]:
+            sess_prefix = f"{meta_row[0]}/{meta_row[1]}/{sid}"
+            seg_key_filters.append(
+                storage_key_prefix_filter(TelegramObject.storage_key, f"{sess_prefix}/seg_")
+            )
+        else:
+            seg_key_filters.append(TelegramObject.storage_key.like(f"%/{sid}/seg_%"))
         seg_rows = (
             await session.execute(
                 select(TelegramObject)
                 .where(
-                    or_(
-                        TelegramObject.storage_key.like(f"{sid}/seg_%"),
-                        TelegramObject.storage_key.like(f"%/{sid}/seg_%"),
-                    ),
+                    or_(*seg_key_filters),
                     TelegramObject.state == "uploaded",
                     TelegramObject.file_id.is_not(None),
                 )

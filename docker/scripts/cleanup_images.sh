@@ -23,7 +23,7 @@ LAST_GOOD_FILE="$APP_DIR/docker/.last_good_tag"
 get_env_from() {
   local file="$1" key="$2"
   [[ -f "$file" ]] || return 0
-  grep -E "^${key}=" "$file" | tail -n 1 | cut -d= -f2- | tr -d '\042\047'
+  (grep -E "^${key}=" "$file" || true) | tail -n 1 | cut -d= -f2- | tr -d '\042\047'
 }
 
 IMAGE_REPO="$(get_env_from "$ENV_FILE" IMAGE_REPO)"
@@ -58,9 +58,9 @@ if [[ -n "$IMAGE_REPO" && -n "$IMAGE_TAG" ]]; then
     docker image ls \
       --filter "reference=${IMAGE_REPO}/streamkeeper-backend:*" \
       --filter "reference=${IMAGE_REPO}/streamkeeper-caddy:*" \
-      --format '{{.Tag}} {{.ID}}' \
+      --format '{{.Tag}} {{.Repository}}:{{.Tag}}' \
       | awk -v cur="$IMAGE_TAG" -v prev="$PREV_TAG" -v ocur="$OTHER_TAG" -v oprev="$OTHER_PREV_TAG" \
-          '$1 != cur && $1 != prev && $1 != ocur && $1 != oprev && $1 != "latest" {print $2}' \
+          '$1 != cur && $1 != prev && $1 != ocur && $1 != oprev && $1 != "latest" && $1 != "<none>" {print $2}' \
       | sort -u || true
   )
   if [[ -n "$REMOVED" ]]; then
@@ -68,10 +68,14 @@ if [[ -n "$IMAGE_REPO" && -n "$IMAGE_TAG" ]]; then
     docker container prune -f \
       --filter "label=com.docker.compose.project=${PROJECT_NAME}" >/dev/null 2>&1 || true
     DELETED=0
-    for id in $REMOVED; do
-      docker rmi "$id" >/dev/null 2>&1 && DELETED=$((DELETED + 1))
+    TOTAL=0
+    for ref in $REMOVED; do
+      TOTAL=$((TOTAL + 1))
+      if docker rmi "$ref" >/dev/null 2>&1; then
+        DELETED=$((DELETED + 1))
+      fi
     done
-    echo "Đã xoá ${DELETED}/$(echo "$REMOVED" | wc -l) image dự án cũ."
+    echo "Đã xoá ${DELETED}/${TOTAL} image dự án cũ."
   else
     echo "Không có image dự án cũ cần xoá."
   fi

@@ -20,8 +20,8 @@ use crate::api_types::{
     RefreshStreamRequest, RefreshStreamResponse, StreamCandidate,
 };
 use crate::config::{
-    is_safe_id, BROWSER_USER_AGENT, FLOOD_MAX_RESPECT_SECONDS, MAX_FAILED_SPAWNS,
-    NO_DATA_WATCHDOG_SECONDS,
+    is_safe_id, is_safe_public_url, redact_url_for_log, BROWSER_USER_AGENT,
+    FLOOD_MAX_RESPECT_SECONDS, MAX_FAILED_SPAWNS, NO_DATA_WATCHDOG_SECONDS,
 };
 use crate::error::{EdgeError, Result};
 use crate::exporter::terminate_child;
@@ -31,7 +31,11 @@ use crate::retained::{
     list_ts_files, parse_retry_after_from_body, post_segment, save_retained_state, FloodGate,
     UploadOutcome,
 };
+use crate::telemetry::scratch_free_gb_sync;
 use crate::tiktok_resolver::{resolve_candidates_via_worker_url, resolve_tiktok_direct};
+
+/// Minimum free scratch disk space (GiB) required to keep recording while segments are retained locally.
+const MIN_SCRATCH_FREE_GB: f64 = 0.5;
 
 /// Repair TikTok HLS GOP packets missing PTS without disturbing B-frame order.
 const HLS_PTS_REPAIR_BSF: &str = "setts=pts=if(eq(PTS\\,NOPTS)\\,PREV_OUTPTS+DURATION\\,PTS)";
@@ -74,6 +78,7 @@ async fn probe_duration(path: &Path, probe_timeout: Duration) -> f64 {
             "format=duration",
             "-of",
             "default=noprint_wrappers=1:nokey=1",
+            "-i",
         ])
         .arg(path)
         .stdin(Stdio::null())
@@ -271,7 +276,10 @@ pub fn build_ffmpeg_record_args(
     ];
 
     if is_hls {
-        args.extend(["-allowed_extensions".into(), "ALL".into()]);
+        args.extend([
+            "-allowed_extensions".into(),
+            "ts,m3u8,m4s,mp4,aac,key".into(),
+        ]);
     } else {
         args.extend(["-reconnect_at_eof".into(), "1".into()]);
     }
@@ -660,7 +668,7 @@ impl SessionUploadState {
         seg_filename: &str,
     ) -> bool {
         let seg_file = sdir.join(seg_filename);
-        if self.is_flood_paused() {
+        if self.is_flood_paused() || ctx.flood_gate.is_paused() {
             return false;
         }
         let Ok(meta) = tokio::fs::metadata(&seg_file).await else {
@@ -848,6 +856,19 @@ pub async fn run_recording_job(
 
         let cand = usable[0].clone();
         let stream_url = cand.url.clone();
+        if !is_safe_public_url(&stream_url, false) {
+            warn!(
+                session_id = %session_id,
+                url = %redact_url_for_log(&stream_url),
+                "rejected_unsafe_stream_url"
+            );
+            failed_urls.insert(stream_url);
+            failed_spawns += 1;
+            if failed_spawns >= MAX_FAILED_SPAWNS {
+                break;
+            }
+            continue;
+        }
         let is_hls = cand.is_hls();
         let args = build_ffmpeg_record_args(
             &stream_url,
@@ -864,7 +885,7 @@ pub async fn run_recording_job(
             .args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::inherit())
+            .stderr(Stdio::null())
             .kill_on_drop(true)
             .spawn()
         {
@@ -884,7 +905,7 @@ pub async fn run_recording_job(
             }
         };
 
-        let spawn_known = known_segs.clone();
+        let spawn_known_len = known_segs.len();
         info!(
             session_id = %session_id,
             pid = child.id().unwrap_or(0),
@@ -909,9 +930,8 @@ pub async fn run_recording_job(
         if let Ok(Some(exit_status)) = child.try_wait() {
             last_exit_code = exit_status.code();
             if !exit_status.success() && disk_segs.is_empty() {
-                let preview: String = stream_url.chars().take(70).collect();
                 warn!(
-                    url = %preview,
+                    url = %redact_url_for_log(&stream_url),
                     exit_code = last_exit_code.unwrap_or(-1),
                     "candidate_failed_early"
                 );
@@ -934,6 +954,7 @@ pub async fn run_recording_job(
 
         let mut last_seg_count = known_segs.len();
         let mut last_seg_progress = Instant::now();
+        let mut last_disk_check = Instant::now();
 
         loop {
             match child.try_wait() {
@@ -985,6 +1006,30 @@ pub async fn run_recording_job(
                 }
             }
 
+            // Guard scratch filesystem from filling up when uploads are paused/failing.
+            let has_local_backlog = disk_segs
+                .iter()
+                .any(|s| !state.uploaded_segments.contains(s));
+            if has_local_backlog && last_disk_check.elapsed() >= Duration::from_secs(20) {
+                last_disk_check = Instant::now();
+                let scratch_check_dir = ctx.scratch_dir.to_path_buf();
+                let free_gb =
+                    tokio::task::spawn_blocking(move || scratch_free_gb_sync(&scratch_check_dir))
+                        .await
+                        .unwrap_or(MIN_SCRATCH_FREE_GB + 1.0);
+                if free_gb < MIN_SCRATCH_FREE_GB {
+                    error!(
+                        session_id = %session_id,
+                        free_gb = free_gb,
+                        min_free_gb = MIN_SCRATCH_FREE_GB,
+                        "scratch_disk_low_stopping_recording"
+                    );
+                    stopped = true;
+                    terminate_child(&mut child, Duration::from_secs(10)).await;
+                    break;
+                }
+            }
+
             let prog_req = ProgressReportRequest {
                 session_id: session_id.clone(),
                 node_name: ctx.node_name.to_owned(),
@@ -1028,7 +1073,7 @@ pub async fn run_recording_job(
             break;
         }
 
-        let new_count = known_segs.difference(&spawn_known).count();
+        let new_count = known_segs.len().saturating_sub(spawn_known_len);
         if new_count > 0 {
             failed_spawns = 0;
         } else {

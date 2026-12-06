@@ -399,12 +399,13 @@ function TargetsPage() {
             </div>
           ) : (
             <div className="sk-fade-in divide-y divide-border">
-              {paged.map((t) => (
+              {paged.map((t, idx) => (
                 <TargetRow
                   key={t.id}
                   target={t}
                   isAdmin={isAdmin}
                   gridClass={gridClass}
+                  deferRender={idx >= 8}
                   onChanged={refreshTargetsAndQuota}
                 />
               ))}
@@ -458,11 +459,13 @@ const TargetRow = memo(function TargetRow({
   target,
   isAdmin,
   gridClass,
+  deferRender = false,
   onChanged,
 }: {
   target: TargetOut;
   isAdmin: boolean;
   gridClass: string;
+  deferRender?: boolean;
   onChanged: () => void;
 }) {
   const tr = useT();
@@ -514,7 +517,9 @@ const TargetRow = memo(function TargetRow({
 
   return (
     <div
-      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 64px" }}
+      style={
+        deferRender ? { contentVisibility: "auto", containIntrinsicSize: "auto 64px" } : undefined
+      }
       className="px-5 py-3 transition-colors hover:bg-surface-2/40"
     >
       <div className={gridClass}>

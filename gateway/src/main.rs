@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use env_logger::Env;
 use pingora_core::server::configuration::ServerConf;
 use pingora_core::server::Server;

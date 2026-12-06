@@ -2,6 +2,7 @@
 name = "streamkeeper-gateway"
 version = "0.1.0"
 edition = "2021"
+publish = false
 description = "Lightweight HTTP-only Cloudflare Pingora edge gateway for StreamKeeper"
 
 [dependencies]

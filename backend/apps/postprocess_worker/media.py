@@ -54,7 +54,7 @@ async def run(cmd: list[str], *, timeout: float | None = None) -> None:
 async def ffprobe(path: str, *, timeout: float | None = None) -> dict:
     cmd = [
         "ffprobe", "-v", "error", "-print_format", "json",
-        "-show_format", "-show_streams", path,
+        "-show_format", "-show_streams", "-i", path,
     ]
     proc = await asyncio.create_subprocess_exec(
         *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE

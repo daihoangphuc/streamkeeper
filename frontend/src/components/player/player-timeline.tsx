@@ -35,8 +35,7 @@ function StoryboardTooltip({
     >
       {canCrop && spriteCue && story?.sheet ? (
         <div
-          role="img"
-          aria-label=""
+          aria-hidden="true"
           style={{
             width: 112,
             height: spriteCue.h * scale,

@@ -300,7 +300,7 @@ export function LandingPage() {
           </div>
 
           {/* Automated Capture Pipeline Panel */}
-          <div
+          <section
             aria-label={vi ? "Quy trình ghi hình tự động" : "Automated recording workflow"}
             className="panel overflow-hidden"
           >
@@ -344,7 +344,7 @@ export function LandingPage() {
                 </div>
               ))}
             </div>
-          </div>
+          </section>
         </section>
 
         {/* 3-Step Workflow */}

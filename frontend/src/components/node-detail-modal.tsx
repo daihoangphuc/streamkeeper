@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock, RefreshCw, Server, X } from "lucide-react";
-import { useEffect, useState } from "react";
-import { toast } from "sonner";
+import { useEffect, useRef, useState } from "react";
+import { lazyToast as toast } from "@/lib/lazy-toast";
 
 import {
   NodeSettingsTab,
@@ -43,6 +43,15 @@ export function NodeDetailModal({
 
   const [activeTab, setActiveTab] = useState<"system" | "workloads" | "settings">("system");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const [editStatus, setEditStatus] = useState<string>("online");
   const [editRegion, setEditRegion] = useState<string>("default");
@@ -108,12 +117,22 @@ export function NodeDetailModal({
   });
 
   const handleCopy = (text: string, key: string) => {
-    void navigator.clipboard.writeText(text);
-    setCopiedKey(key);
-    toast.success(isVi ? "Đã sao chép vào bộ nhớ tạm!" : "Copied to clipboard!");
-    setTimeout(() => {
-      setCopiedKey((curr) => (curr === key ? null : curr));
-    }, 2000);
+    void navigator.clipboard
+      .writeText(text)
+      .then(() => {
+        setCopiedKey(key);
+        toast.success(isVi ? "Đã sao chép vào bộ nhớ tạm!" : "Copied to clipboard!");
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current);
+        }
+        copyTimerRef.current = window.setTimeout(() => {
+          copyTimerRef.current = null;
+          setCopiedKey((curr) => (curr === key ? null : curr));
+        }, 2000);
+      })
+      .catch(() => {
+        toast.error(isVi ? "Không thể sao chép vào bộ nhớ tạm." : "Failed to copy to clipboard.");
+      });
   };
 
   if (!node) return null;

@@ -18,13 +18,19 @@ TIMEOUT="${TIMEOUT:-10}"
 API_KEY="${API_KEY:-}"
 INCLUDE_HEAVY="${INCLUDE_HEAVY:-0}"
 
-AUTH_HEADER=()
-if [[ -n "$API_KEY" ]]; then
-  AUTH_HEADER=(-H "Authorization: Bearer ${API_KEY}")
-fi
-
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
+
+AUTH_ARGS=()
+if [[ -n "$API_KEY" ]]; then
+  AUTH_CFG="$WORK_DIR/curl-auth.cfg"
+  (
+    umask 077
+    printf 'header = "Authorization: Bearer %s"\n' "$API_KEY" > "$AUTH_CFG"
+  )
+  chmod 600 "$AUTH_CFG"
+  AUTH_ARGS=(-K "$AUTH_CFG")
+fi
 
 pct() {
   # $1 = file chứa các số đã sort, $2 = percentile (vd 50, 95, 99)
@@ -49,8 +55,8 @@ run_batch() {
     curl -s -o /dev/null \
       --max-time "$TIMEOUT" \
       -w '%{time_total} %{http_code}\n' \
-      "${AUTH_HEADER[@]}" \
-      "${BASE_URL}${path}" >> "$out"
+      "${AUTH_ARGS[@]}" \
+      "${BASE_URL}${path}" >> "$out" || true
   END=$(date +%s%N)
 
   local total=$(( (END - START) / 1000000 ))
@@ -89,13 +95,15 @@ fi
 echo "Heavy mode : $INCLUDE_HEAVY (discovery search – tốn request TikTok, chỉ bật khi cần)"
 echo ""
 
-for path in ${PATHS//,/ }; do
+IFS=',' read -ra PATH_LIST <<< "$PATHS"
+IFS=',' read -ra LEVEL_LIST <<< "$LEVELS"
+for path in "${PATH_LIST[@]}"; do
   if [[ "$path" == *"/api/v1/"* && -z "$API_KEY" ]]; then
     echo "--- SKIP $path (cần API_KEY) ---"
     continue
   fi
   echo "=== PATH $path ==="
-  for c in ${LEVELS//,/ }; do
+  for c in "${LEVEL_LIST[@]}"; do
     run_batch "$path" "$c" "$REQUESTS"
   done
   echo ""

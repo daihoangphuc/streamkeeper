@@ -1,5 +1,7 @@
 //! Strongly-typed Master Control Plane API payloads (`/api/v1/nodes/*`).
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -28,7 +30,7 @@ impl StreamCandidate {
 }
 
 /// `POST /api/v1/nodes/register` request payload.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Clone, Serialize)]
 pub struct NodeRegisterRequest {
     pub node_name: String,
     pub hostname: String,
@@ -39,8 +41,22 @@ pub struct NodeRegisterRequest {
     pub system_info: Value,
 }
 
+impl fmt::Debug for NodeRegisterRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NodeRegisterRequest")
+            .field("node_name", &self.node_name)
+            .field("hostname", &self.hostname)
+            .field("region", &self.region)
+            .field("max_slots", &self.max_slots)
+            .field("version", &self.version)
+            .field("auth_token", &"[REDACTED]")
+            .field("system_info", &self.system_info)
+            .finish()
+    }
+}
+
 /// `POST /api/v1/nodes/register` response payload.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 pub struct NodeRegisterResponse {
     #[serde(default)]
     pub status: String,
@@ -56,6 +72,26 @@ pub struct NodeRegisterResponse {
     pub resolver_url: Option<String>,
     #[serde(default)]
     pub worker_token: Option<String>,
+}
+
+impl fmt::Debug for NodeRegisterResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NodeRegisterResponse")
+            .field("status", &self.status)
+            .field("node_id", &self.node_id)
+            .field("node_name", &self.node_name)
+            .field("region", &self.region)
+            .field(
+                "heartbeat_interval_seconds",
+                &self.heartbeat_interval_seconds,
+            )
+            .field("resolver_url", &self.resolver_url)
+            .field(
+                "worker_token",
+                &self.worker_token.as_ref().map(|_| "[REDACTED]"),
+            )
+            .finish()
+    }
 }
 
 /// `POST /api/v1/nodes/heartbeat` request payload.

@@ -52,6 +52,23 @@ function notifyToast(kind: "success" | "error" | "info", message: string) {
   void import("sonner").then(({ toast }) => toast[kind](message));
 }
 
+function isSafeBillingRedirectUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === "https:") return parsed.toString();
+    if (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
+    ) {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 function fmtOrderDate(iso: string, vi: boolean): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
@@ -211,8 +228,9 @@ function PricingPage() {
   const openPortalMutation = useMutation({
     mutationFn: () => createBillingPortalSession(),
     onSuccess: (res) => {
-      if (res.portal_url) {
-        window.location.assign(res.portal_url);
+      const safeUrl = isSafeBillingRedirectUrl(res.portal_url);
+      if (safeUrl) {
+        window.location.assign(safeUrl);
         return;
       }
       notifyToast(
@@ -250,8 +268,9 @@ function PricingPage() {
       }),
     onSuccess: (order) => {
       void queryClient.invalidateQueries({ queryKey: ["billing", "orders", "me"] });
-      if (order.checkout_url) {
-        window.location.assign(order.checkout_url);
+      const safeUrl = isSafeBillingRedirectUrl(order.checkout_url);
+      if (safeUrl) {
+        window.location.assign(safeUrl);
         return;
       }
       notifyToast(
@@ -1033,21 +1052,27 @@ function PricingPage() {
             <div className="panel overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[560px] text-left text-sm">
+                  <caption className="sr-only">
+                    {vi ? "Lịch sử đơn hàng của bạn" : "Your recent billing orders"}
+                  </caption>
                   <thead>
                     <tr className="border-b border-border bg-surface-2/60">
-                      <th className="px-5 py-3 font-semibold text-foreground">
+                      <th scope="col" className="px-5 py-3 font-semibold text-foreground">
                         {vi ? "Mã đơn" : "Order code"}
                       </th>
-                      <th className="px-4 py-3 font-semibold text-foreground">
+                      <th scope="col" className="px-4 py-3 font-semibold text-foreground">
                         {vi ? "Gói" : "Plan"}
                       </th>
-                      <th className="px-4 py-3 font-semibold text-foreground">
+                      <th scope="col" className="px-4 py-3 font-semibold text-foreground">
                         {vi ? "Số tiền" : "Amount"}
                       </th>
-                      <th className="px-4 py-3 font-semibold text-foreground">
+                      <th scope="col" className="px-4 py-3 font-semibold text-foreground">
                         {vi ? "Trạng thái" : "Status"}
                       </th>
-                      <th className="px-4 py-3 text-right font-semibold text-foreground">
+                      <th
+                        scope="col"
+                        className="px-4 py-3 text-right font-semibold text-foreground"
+                      >
                         {vi ? "Thao tác" : "Action"}
                       </th>
                     </tr>
@@ -1151,16 +1176,27 @@ function PricingPage() {
           <div className="panel overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full min-w-[540px] text-left text-sm">
+                <caption className="sr-only">
+                  {vi ? "So sánh chi tiết các gói dịch vụ" : "Detailed plan comparison"}
+                </caption>
                 <thead>
                   <tr className="border-b border-border bg-surface-2/60">
-                    <th className="px-5 py-3.5 font-semibold text-foreground">
+                    <th scope="col" className="px-5 py-3.5 font-semibold text-foreground">
                       {vi ? "Tính năng" : "Feature"}
                     </th>
-                    <th className="px-4 py-3.5 text-center font-semibold text-foreground">
+                    <th
+                      scope="col"
+                      className="px-4 py-3.5 text-center font-semibold text-foreground"
+                    >
                       {vi ? "Dùng thử (7 ngày)" : "Free Trial (7d)"}
                     </th>
-                    <th className="px-4 py-3.5 text-center font-semibold text-primary">Pro</th>
-                    <th className="px-4 py-3.5 text-center font-semibold text-foreground">
+                    <th scope="col" className="px-4 py-3.5 text-center font-semibold text-primary">
+                      Pro
+                    </th>
+                    <th
+                      scope="col"
+                      className="px-4 py-3.5 text-center font-semibold text-foreground"
+                    >
                       Studio
                     </th>
                   </tr>
@@ -1168,7 +1204,9 @@ function PricingPage() {
                 <tbody className="divide-y divide-border/70">
                   {comparisonRows.map((row) => (
                     <tr key={row.label} className="transition-colors hover:bg-muted/30">
-                      <td className="px-5 py-3.5 font-medium text-foreground">{row.label}</td>
+                      <th scope="row" className="px-5 py-3.5 font-medium text-foreground">
+                        {row.label}
+                      </th>
                       {(["free", "pro", "studio"] as const).map((col) => {
                         const val = row[col];
                         return (

@@ -42,7 +42,11 @@ const LazyToaster = lazy(() =>
 function NotFoundComponent() {
   const tr = useT();
   return (
-    <div className="min-app-frame flex items-center justify-center px-4">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="min-app-frame flex items-center justify-center px-4 focus:outline-none"
+    >
       <div className="max-w-md text-center">
         <div className="section-eyebrow mb-4">{tr("notFound.eyebrow")}</div>
         <h1 className="text-7xl font-black tracking-tighter">{tr("notFound.title")}</h1>
@@ -51,7 +55,7 @@ function NotFoundComponent() {
           <Link to="/">{tr("notFound.action")}</Link>
         </Button>
       </div>
-    </div>
+    </main>
   );
 }
 
@@ -61,7 +65,11 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
   const tr = useT();
 
   return (
-    <div className="min-app-frame flex items-center justify-center px-4">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="min-app-frame flex items-center justify-center px-4 focus:outline-none"
+    >
       <div className="max-w-md text-center">
         <h1 className="text-xl font-semibold tracking-tight">{tr("errorBoundary.title")}</h1>
         <p className="mt-2 text-sm text-muted-foreground">{tr("errorBoundary.description")}</p>
@@ -80,7 +88,7 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
           </Button>
         </div>
       </div>
-    </div>
+    </main>
   );
 }
 

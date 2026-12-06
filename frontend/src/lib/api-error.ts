@@ -85,8 +85,34 @@ export function formatIssues(issues: ValidationIssue[]): string {
 
 const HTML_DOCUMENT_RE = /^\s*(?:<!doctype\s+html\b|<html[\s>]|<head[\s>]|<body[\s>])/i;
 const CLOUDFLARE_HTML_RE = /\bcloudflare\b|cf-error-details|cf-wrapper|attention required!/i;
-const CLOUDFLARE_RAY_RE = /Cloudflare\s+Ray\s+ID:\s*(?:<[^>]+>|\s)*([0-9a-f]{8,32})/i;
+const CLOUDFLARE_RAY_LABEL_RE = /Cloudflare\s+Ray\s+ID:/i;
+const RAY_ID_HEX_RE = /^[0-9a-f]{8,32}/i;
+const MAX_HTML_SCAN_LEN = 65_536;
 const MAX_PLAIN_DETAIL_LEN = 300;
+
+/** Linear-time Cloudflare Ray ID extractor avoiding nested-quantifier ReDoS on large HTML. */
+function extractCloudflareRayId(html: string): string | undefined {
+  const sample = html.length > MAX_HTML_SCAN_LEN ? html.slice(0, MAX_HTML_SCAN_LEN) : html;
+  const labelMatch = CLOUDFLARE_RAY_LABEL_RE.exec(sample);
+  if (!labelMatch) return undefined;
+  let pos = labelMatch.index + labelMatch[0].length;
+  const limit = Math.min(sample.length, pos + 256);
+  while (pos < limit) {
+    const ch = sample[pos];
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+      pos += 1;
+      continue;
+    }
+    if (ch === "<") {
+      const close = sample.indexOf(">", pos + 1);
+      if (close === -1 || close >= limit) return undefined;
+      pos = close + 1;
+      continue;
+    }
+    break;
+  }
+  return RAY_ID_HEX_RE.exec(sample.slice(pos, pos + 32))?.[0];
+}
 
 export function extractDetail(
   payload: unknown,
@@ -101,7 +127,7 @@ export function extractDetail(
       HTML_DOCUMENT_RE.test(trimmed);
     if (isHtml) {
       if (CLOUDFLARE_HTML_RE.test(trimmed)) {
-        const rayId = CLOUDFLARE_RAY_RE.exec(trimmed)?.[1];
+        const rayId = extractCloudflareRayId(trimmed);
         const status = options?.status;
         const detail =
           status === 403

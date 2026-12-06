@@ -64,7 +64,7 @@ export function SystemConfigPanel() {
           </div>
         ) : null}
         {!data && !error ? (
-          <div aria-busy="true" aria-label="Đang tải cấu hình server">
+          <div role="status" aria-busy="true" aria-label="Đang tải cấu hình server">
             <div className="mb-4 flex flex-wrap gap-2">
               {Array.from({ length: 6 }).map((_, i) => (
                 <div key={i} className="sk-shimmer h-8 w-28 rounded-md bg-surface-2" />

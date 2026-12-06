@@ -100,6 +100,19 @@ class UserEntitlements:
     can_record: bool = True
     trial_days_remaining: int | None = None
 
+    @property
+    def is_paid_active(self) -> bool:
+        """True when the user currently holds a non-expired paid subscription tier."""
+        return self.plan_tier in PAID_PLAN_TIERS and not self.is_plan_expired
+
+
+PLAN_TIER_RANK: dict[str, int] = {
+    PLAN_FREE: 0,
+    PLAN_PRO: 1,
+    PLAN_STUDIO: 2,
+    PLAN_UNLIMITED: 3,
+}
+
 
 def is_privileged_role(user: User | Any, settings: Settings | None = None) -> bool:
     """Return True if the user holds owner/admin role or matches ADMIN_EMAILS."""

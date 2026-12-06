@@ -133,6 +133,7 @@ export function TurnstileWidget({
   return (
     <div
       ref={containerRef}
+      role="group"
       aria-label={
         lang === "vi"
           ? "Xác minh bảo mật Cloudflare Turnstile"

@@ -759,6 +759,7 @@ async def create_export_job(
             seg_range=seg_range,
         )
     )
+    job.task = task
     _ACTIVE_EXPORT_TASKS.add(task)
     task.add_done_callback(_ACTIVE_EXPORT_TASKS.discard)
     return {

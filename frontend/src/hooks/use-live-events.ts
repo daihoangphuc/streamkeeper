@@ -111,6 +111,8 @@ let closeStream: (() => void) | null = null;
 let knownTargets: TargetOut[] = [];
 let activeStream = false;
 let hasReceivedSnapshot = false;
+let activeConsumers = 0;
+let teardownTimer: number | null = null;
 
 const pendingTimeouts = new Set<number>();
 
@@ -124,6 +126,10 @@ function safeSetTimeout(fn: () => void, ms: number): number {
 }
 
 function teardown() {
+  if (teardownTimer !== null) {
+    window.clearTimeout(teardownTimer);
+    teardownTimer = null;
+  }
   for (const id of pendingTimeouts) {
     window.clearTimeout(id);
   }
@@ -414,7 +420,24 @@ export function useEnsureLiveEvents(enabled = true): void {
   );
   useEffect(() => {
     if (!enabled) return;
+    activeConsumers += 1;
+    if (teardownTimer !== null) {
+      window.clearTimeout(teardownTimer);
+      teardownTimer = null;
+    }
     void start();
+    return () => {
+      activeConsumers = Math.max(0, activeConsumers - 1);
+      if (activeConsumers === 0 && typeof window !== "undefined") {
+        teardownTimer = window.setTimeout(() => {
+          teardownTimer = null;
+          if (activeConsumers === 0) {
+            teardown();
+            setFeed({ status: "disabled", error: null });
+          }
+        }, 300);
+      }
+    };
   }, [enabled, hasAuth]);
 }
 

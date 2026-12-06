@@ -234,11 +234,12 @@ def ensure_writer(user: User) -> User:
     return user
 
 
-async def get_current_user(
+async def get_current_user_allow_suspended(
     request: Request,
     authorization: str | None = Header(default=None),
     session: AsyncSession = Depends(get_session),
 ) -> User:
+    """Authenticate caller without rejecting suspended accounts (for `/users/me`)."""
     lang = getattr(request.state, "lang", "en")
     if not authorization:
         raise HTTPException(status_code=401, detail=t("error.unauthorized", lang))
@@ -256,6 +257,19 @@ async def get_current_user(
         raise
     except Exception:
         raise HTTPException(status_code=401, detail=t("error.unauthorized", lang))
+
+
+async def get_current_user(
+    request: Request,
+    authorization: str | None = Header(default=None),
+    session: AsyncSession = Depends(get_session),
+) -> User:
+    lang = getattr(request.state, "lang", "en")
+    user = await get_current_user_allow_suspended(
+        request=request, authorization=authorization, session=session
+    )
+    ensure_not_suspended(user, lang)
+    return user
 
 
 def require_role(allowed_roles: list[str] | str) -> Callable:

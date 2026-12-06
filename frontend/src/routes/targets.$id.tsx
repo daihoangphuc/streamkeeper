@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { ArrowLeft, Loader2, Pause, Play, Square, Trash2 } from "lucide-react";
 import { Topbar } from "@/components/app-shell";
 import { LiveBadge, PlatformDot, StatusPill } from "@/components/badges";
-import { toast } from "sonner";
+import { lazyToast as toast } from "@/lib/lazy-toast";
 import { LoadError } from "@/components/load-error";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { RecordingThumb } from "@/components/recording-thumb";

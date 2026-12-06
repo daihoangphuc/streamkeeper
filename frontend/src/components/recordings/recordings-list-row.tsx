@@ -35,6 +35,7 @@ const RecordingsListRow = memo(function RecordingsListRow({
   gridClass,
   lang,
   unknownTargetLabel,
+  deferRender = false,
 }: {
   row: JoinedRecording;
   isSelected: boolean;
@@ -44,6 +45,7 @@ const RecordingsListRow = memo(function RecordingsListRow({
   gridClass: string;
   lang: Lang;
   unknownTargetLabel: string;
+  deferRender?: boolean;
 }) {
   const vi = lang === "vi";
   const title = formatRecordingTitle({
@@ -55,7 +57,9 @@ const RecordingsListRow = memo(function RecordingsListRow({
 
   return (
     <div
-      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 68px" }}
+      style={
+        deferRender ? { contentVisibility: "auto", containIntrinsicSize: "auto 68px" } : undefined
+      }
       className="px-4 py-3 transition-colors hover:bg-surface-2/40 sm:px-5"
     >
       <div className={gridClass}>
@@ -145,7 +149,7 @@ export function RecordingsListTable({
         <span>{vi ? "Thời gian" : "Created"}</span>
       </div>
       <div className="divide-y divide-border">
-        {rows.map((row) => (
+        {rows.map((row, idx) => (
           <RecordingsListRow
             key={row.recording.id}
             row={row}
@@ -156,6 +160,7 @@ export function RecordingsListTable({
             gridClass={gridClass}
             lang={lang}
             unknownTargetLabel={unknownTargetLabel}
+            deferRender={idx >= 8}
           />
         ))}
       </div>

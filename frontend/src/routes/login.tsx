@@ -140,25 +140,25 @@ function Login() {
 
   return (
     <div className="grid-lines min-app-frame relative flex w-full items-center justify-center overflow-y-auto bg-background px-4 py-10">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+      >
+        {vi ? "Bỏ qua tới nội dung chính" : "Skip to main content"}
+      </a>
       <div className="absolute right-4 top-4 flex items-center gap-2">
         <LangToggle />
         <ThemeToggle />
       </div>
 
-      <div className="w-full max-w-md">
+      <main id="main-content" tabIndex={-1} className="w-full max-w-md focus:outline-none">
         <div className="mb-6 flex items-center justify-between">
           <Link
             to="/"
             aria-label="StreamKeeper"
             className="inline-flex items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <img
-              src="/logo.svg"
-              alt="StreamKeeper"
-              width={160}
-              height={40}
-              className="h-10 w-auto"
-            />
+            <img src="/logo.svg" alt="" width={160} height={40} className="h-10 w-auto" />
           </Link>
         </div>
 
@@ -289,21 +289,33 @@ function Login() {
           ) : null}
         </div>
 
-        <div className="mt-5 flex flex-wrap items-center justify-center gap-4 text-xs text-muted-foreground">
-          <Link to="/" className="hover:text-foreground hover:underline">
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+          <Link
+            to="/"
+            className="inline-flex min-h-6 items-center py-0.5 hover:text-foreground hover:underline"
+          >
             {vi ? "Trang chủ" : "Home"}
           </Link>
-          <Link to="/pricing" className="hover:text-foreground hover:underline">
+          <Link
+            to="/pricing"
+            className="inline-flex min-h-6 items-center py-0.5 hover:text-foreground hover:underline"
+          >
             {vi ? "Bảng giá" : "Pricing"}
           </Link>
-          <Link to="/privacy" className="hover:text-foreground hover:underline">
+          <Link
+            to="/privacy"
+            className="inline-flex min-h-6 items-center py-0.5 hover:text-foreground hover:underline"
+          >
             {vi ? "Bảo mật" : "Privacy"}
           </Link>
-          <Link to="/terms" className="hover:text-foreground hover:underline">
+          <Link
+            to="/terms"
+            className="inline-flex min-h-6 items-center py-0.5 hover:text-foreground hover:underline"
+          >
             {vi ? "Điều khoản" : "Terms"}
           </Link>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

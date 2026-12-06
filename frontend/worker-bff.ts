@@ -34,6 +34,7 @@ export type BffSessionPayload = {
 type PkceCookiePayload = {
   provider?: "google";
   state: string;
+  nonce?: string;
   codeVerifier: string;
   redirect: string;
   exp: number;
@@ -111,16 +112,31 @@ const SAFE_OAUTH_ERROR_RE = /^[A-Za-z0-9_-]{1,64}$/;
 // eslint-disable-next-line no-control-regex
 const UNSAFE_REDIRECT_CHARS_RE = /[\x00-\x1f\x7f\\]/;
 
-function timingSafeEqualStr(a: string, b: string): boolean {
+async function timingSafeEqualStr(a: string, b: string): Promise<boolean> {
   const enc = new TextEncoder();
-  const ab = enc.encode(a);
-  const bb = enc.encode(b);
-  const maxLen = Math.max(ab.length, bb.length);
-  let diff = ab.length ^ bb.length;
-  for (let i = 0; i < maxLen; i += 1) {
-    diff |= (ab[i] ?? 0) ^ (bb[i] ?? 0);
+  const [da, db] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(a)),
+    crypto.subtle.digest("SHA-256", enc.encode(b)),
+  ]);
+  const subtle = crypto.subtle as SubtleCrypto & {
+    timingSafeEqual?: (x: ArrayBuffer, y: ArrayBuffer) => boolean;
+  };
+  if (typeof subtle.timingSafeEqual === "function") {
+    return subtle.timingSafeEqual(da, db);
+  }
+  const ab = new Uint8Array(da);
+  const bb = new Uint8Array(db);
+  let diff = 0;
+  for (let i = 0; i < ab.length; i += 1) {
+    diff |= ab[i]! ^ bb[i]!;
   }
   return diff === 0;
+}
+
+function timeoutSignal(ms: number): AbortSignal | undefined {
+  return typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+    ? AbortSignal.timeout(ms)
+    : undefined;
 }
 
 function stripTrailingChar(value: string, charCode: number): string {
@@ -176,6 +192,8 @@ export async function verifyTurnstileToken(
         Accept: "application/json",
       },
       body: form.toString(),
+      redirect: "manual",
+      signal: timeoutSignal(10_000),
     });
     if (!res.ok) return false;
     const data = (await res.json()) as { success?: unknown; hostname?: unknown };
@@ -201,6 +219,7 @@ const BFF_SECURITY_HEADERS: Record<string, string> = {
   "X-Frame-Options": "DENY",
   "Referrer-Policy": "strict-origin-when-cross-origin",
   "Permissions-Policy": "geolocation=(), camera=(), microphone=(), payment=()",
+  "Cross-Origin-Resource-Policy": "same-origin",
   "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
 };
 const SESSION_SEAL_AAD = "bff-session";
@@ -439,19 +458,41 @@ function pkceCookieName(isHttps: boolean): string {
   return isHttps ? "__Host-sk_pkce" : "sk_pkce";
 }
 
-function decodeJwtEmail(jwt?: string): string | undefined {
-  if (!jwt) return undefined;
+type JwtClaims = {
+  email?: string;
+  email_verified?: boolean;
+  iss?: string;
+  aud?: string | string[];
+  nonce?: string;
+};
+
+function decodeJwtClaims(jwt?: string): JwtClaims | null {
+  if (!jwt) return null;
   const parts = jwt.split(".");
-  if (parts.length !== 3) return undefined;
+  if (parts.length !== 3) return null;
   try {
     const json = new TextDecoder().decode(fromBase64Url(parts[1]));
-    const claims = JSON.parse(json) as { email?: unknown };
-    return typeof claims.email === "string" && claims.email.trim()
-      ? claims.email.trim()
-      : undefined;
+    const parsed = JSON.parse(json) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") return null;
+    return {
+      email:
+        typeof parsed.email === "string" && parsed.email.trim() ? parsed.email.trim() : undefined,
+      email_verified:
+        typeof parsed.email_verified === "boolean" ? parsed.email_verified : undefined,
+      iss: typeof parsed.iss === "string" ? parsed.iss : undefined,
+      aud:
+        typeof parsed.aud === "string" || Array.isArray(parsed.aud)
+          ? (parsed.aud as string | string[])
+          : undefined,
+      nonce: typeof parsed.nonce === "string" ? parsed.nonce : undefined,
+    };
   } catch {
-    return undefined;
+    return null;
   }
+}
+
+function decodeJwtEmail(jwt?: string): string | undefined {
+  return decodeJwtClaims(jwt)?.email;
 }
 
 export function sanitizeRedirectPath(raw: string | null): string {
@@ -560,10 +601,13 @@ async function readAndRefreshSession(
           Accept: "application/json",
         },
         body: form.toString(),
+        redirect: "manual",
+        signal: timeoutSignal(10_000),
       });
       if (tokenRes.ok) {
         const tokenData = (await tokenRes.json()) as {
           id_token?: string;
+          refresh_token?: string;
           expires_in?: number;
         };
         if (tokenData.id_token) {
@@ -575,7 +619,7 @@ async function readAndRefreshSession(
             mode: "google",
             token: tokenData.id_token,
             idToken: tokenData.id_token,
-            refreshToken: parsed.refreshToken,
+            refreshToken: tokenData.refresh_token || parsed.refreshToken,
             email: decodeJwtEmail(tokenData.id_token) ?? parsed.email,
             exp: now + expiresIn,
           };
@@ -721,15 +765,19 @@ async function handleLoginWithKey(request: Request, url: URL, env: BffEnv, origi
     Accept: "application/json",
   };
   const cfIp = request.headers.get("cf-connecting-ip")?.trim();
-  if (cfIp) upstreamHeaders["CF-Connecting-IP"] = cfIp;
-  const xff = request.headers.get("x-forwarded-for")?.trim();
-  if (xff) upstreamHeaders["X-Forwarded-For"] = xff;
+  if (cfIp) {
+    upstreamHeaders["CF-Connecting-IP"] = cfIp;
+    upstreamHeaders["X-Real-IP"] = cfIp;
+    upstreamHeaders["X-Forwarded-For"] = cfIp;
+  }
 
   let upstream: Response;
   try {
     upstream = await fetch(new URL("/api/v1/users/me", origin), {
       method: "GET",
       headers: upstreamHeaders,
+      redirect: "manual",
+      signal: timeoutSignal(10_000),
     });
   } catch {
     return jsonResponse(502, { detail: "Upstream origin unreachable" });
@@ -798,6 +846,7 @@ async function handleLoginGoogle(request: Request, url: URL, env: BffEnv) {
   const clientId = env.GOOGLE_CLIENT_ID!.trim();
   const redirect = sanitizeRedirectPath(url.searchParams.get("redirect"));
   const state = randomBase64Url(24);
+  const nonce = randomBase64Url(24);
   const codeVerifier = randomBase64Url(32);
   const codeChallenge = await sha256Base64Url(codeVerifier);
 
@@ -807,6 +856,7 @@ async function handleLoginGoogle(request: Request, url: URL, env: BffEnv) {
     {
       provider: "google",
       state,
+      nonce,
       codeVerifier,
       redirect,
       exp: nowSec() + PKCE_COOKIE_TTL_SEC,
@@ -830,6 +880,7 @@ async function handleLoginGoogle(request: Request, url: URL, env: BffEnv) {
   authUrl.searchParams.set("code_challenge", codeChallenge);
   authUrl.searchParams.set("code_challenge_method", "S256");
   authUrl.searchParams.set("state", state);
+  authUrl.searchParams.set("nonce", nonce);
 
   return redirectResponse(authUrl.toString(), setCookies);
 }
@@ -869,7 +920,7 @@ async function handleOAuthCallback(request: Request, url: URL, env: BffEnv) {
     !state ||
     !pkce ||
     pkce.provider !== "google" ||
-    !timingSafeEqualStr(pkce.state, state) ||
+    !(await timingSafeEqualStr(pkce.state, state)) ||
     pkce.exp <= nowSec()
   ) {
     return redirectResponse(`${url.origin}/login?error=invalid_state`, clearPkceCookies);
@@ -879,9 +930,10 @@ async function handleOAuthCallback(request: Request, url: URL, env: BffEnv) {
     return redirectResponse(`${url.origin}/login?error=google_not_configured`, clearPkceCookies);
   }
 
+  const clientId = env.GOOGLE_CLIENT_ID!.trim();
   const form = new URLSearchParams({
     grant_type: "authorization_code",
-    client_id: env.GOOGLE_CLIENT_ID!.trim(),
+    client_id: clientId,
     client_secret: env.GOOGLE_CLIENT_SECRET!.trim(),
     code,
     code_verifier: pkce.codeVerifier,
@@ -896,6 +948,8 @@ async function handleOAuthCallback(request: Request, url: URL, env: BffEnv) {
         Accept: "application/json",
       },
       body: form.toString(),
+      redirect: "manual",
+      signal: timeoutSignal(10_000),
     });
   } catch {
     return redirectResponse(`${url.origin}/login?error=google_unreachable`, clearPkceCookies);
@@ -911,6 +965,19 @@ async function handleOAuthCallback(request: Request, url: URL, env: BffEnv) {
   if (!tokenData.id_token) {
     return redirectResponse(`${url.origin}/login?error=missing_id_token`, clearPkceCookies);
   }
+  const claims = decodeJwtClaims(tokenData.id_token);
+  const validIss =
+    claims?.iss === "https://accounts.google.com" || claims?.iss === "accounts.google.com";
+  const validAud =
+    typeof claims?.aud === "string"
+      ? claims.aud === clientId
+      : Array.isArray(claims?.aud) && claims.aud.includes(clientId);
+  const validNonce =
+    !pkce.nonce ||
+    (typeof claims?.nonce === "string" && (await timingSafeEqualStr(pkce.nonce, claims.nonce)));
+  if (!claims || !validIss || !validAud || !validNonce || claims.email_verified !== true) {
+    return redirectResponse(`${url.origin}/login?error=invalid_id_token`, clearPkceCookies);
+  }
   const expiresIn =
     typeof tokenData.expires_in === "number" && tokenData.expires_in > 0
       ? tokenData.expires_in
@@ -920,7 +987,7 @@ async function handleOAuthCallback(request: Request, url: URL, env: BffEnv) {
     token: tokenData.id_token,
     idToken: tokenData.id_token,
     refreshToken: tokenData.refresh_token,
-    email: decodeJwtEmail(tokenData.id_token),
+    email: claims.email,
     exp: nowSec() + expiresIn,
   };
   const sealedSession = await sealJson(session, env.BFF_COOKIE_SECRET!.trim());
@@ -956,6 +1023,8 @@ async function handleLogout(request: Request, url: URL, env: BffEnv) {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({ token: googleRefreshToken }).toString(),
+        redirect: "manual",
+        signal: timeoutSignal(10_000),
       });
     } catch {
       /* best-effort upstream token revocation */
@@ -975,7 +1044,12 @@ async function handleLogout(request: Request, url: URL, env: BffEnv) {
     }),
   ];
 
-  return jsonResponse(200, { ok: true }, undefined, clearCookies);
+  return jsonResponse(
+    200,
+    { ok: true },
+    { "Clear-Site-Data": '"cookies", "storage", "cache"' },
+    clearCookies,
+  );
 }
 
 export async function handleBffRequest(
