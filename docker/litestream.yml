@@ -25,6 +25,7 @@ dbs:
         endpoint: https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com
         region: auto
         force-path-style: true
+        sign-payload: true
         sync-interval: 60s
         snapshot-interval: 24h
         retention: 168h

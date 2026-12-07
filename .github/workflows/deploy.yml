@@ -375,7 +375,7 @@ jobs:
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_KEY }}
           fingerprint: ${{ secrets.VPS_SSH_FINGERPRINT }}
-          source: "docker/docker-compose.sqlite.yml,docker/docker-compose.sqlite.prod.yml,docker/docker-compose.sqlite.staging.yml,docker/scripts/cleanup_images.sh,scripts/measure.sh,scripts/healthcheck.sh,scripts/setup_vps_swap.sh"
+          source: "docker/docker-compose.sqlite.yml,docker/docker-compose.sqlite.prod.yml,docker/docker-compose.sqlite.staging.yml,docker/docker-compose.litestream.yml,docker/litestream.yml,docker/scripts/cleanup_images.sh,scripts/measure.sh,scripts/healthcheck.sh,scripts/setup_vps_swap.sh"
           target: "${{ (github.event.inputs.environment || 'production') == 'staging' && 'streamkeeper-staging' || 'streamkeeper' }}"
           overwrite: true
 
@@ -467,6 +467,20 @@ jobs:
             echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
 
             COMPOSE="docker compose -f docker/docker-compose.sqlite.yml -f ${OVERLAY}"
+            EXTRA_SERVICES=""
+            if [ "${TARGET_ENV}" = "production" ] \
+               && [ -f docker/docker-compose.litestream.yml ] \
+               && [ -f docker/litestream.yml ] \
+               && grep -Eq '^LITESTREAM_ENABLED=(true|1|yes)$' docker/.env \
+               && grep -Eq '^R2_ACCOUNT_ID=.+' docker/.env \
+               && grep -Eq '^R2_BUCKET=.+' docker/.env \
+               && grep -Eq '^R2_ACCESS_KEY_ID=.+' docker/.env \
+               && grep -Eq '^R2_SECRET_ACCESS_KEY=.+' docker/.env; then
+              chmod 644 docker/litestream.yml
+              COMPOSE="${COMPOSE} -f docker/docker-compose.litestream.yml"
+              EXTRA_SERVICES="litestream"
+              echo "Litestream 60s RPO overlay enabled for production."
+            fi
 
             # Fail fast nếu compose file lỗi thay vì fail giữa chừng
             $COMPOSE config -q
@@ -477,8 +491,8 @@ jobs:
 
             PRE_REV="$($COMPOSE exec -T api alembic current 2>/dev/null | awk '{print $1}' | head -n1 || true)"
 
-            # Dừng api + worker TRƯỚC khi backup và migrate để không còn writer giữ khóa WAL
-            $COMPOSE stop --timeout 120 api worker
+            # Dừng api + worker (+ litestream nếu bật) TRƯỚC khi backup và migrate để không còn writer/replicator giữ khóa WAL
+            $COMPOSE stop --timeout 120 api worker ${EXTRA_SERVICES}
             step "old api and worker stopped for clean snapshot & migration"
 
             BK="streamkeeper-$(date +%Y%m%d_%H%M%S).db"
@@ -522,7 +536,7 @@ jobs:
                 return 1
               fi
 
-              if ! $COMPOSE up -d --no-build --no-deps --remove-orphans --wait --wait-timeout 300 worker telegram-bot-api caddy; then
+              if ! $COMPOSE up -d --no-build --no-deps --remove-orphans --wait --wait-timeout 300 worker telegram-bot-api caddy ${EXTRA_SERVICES}; then
                 echo "ERROR: remaining compose services failed to start or become healthy."
                 return 1
               fi
@@ -568,9 +582,9 @@ jobs:
             else
               echo "Smoke test FAILED for tag ${IMAGE_TAG}"
               docker inspect "${PROJECT_NAME}-api-1" --format '{{json .State.Health}}' || true
-              $COMPOSE logs --tail=150 api worker caddy sqlite-bootstrap || true
+              $COMPOSE logs --tail=150 api worker caddy sqlite-bootstrap ${EXTRA_SERVICES} || true
 
-              $COMPOSE stop --timeout 60 api worker || true
+              $COMPOSE stop --timeout 60 api worker ${EXTRA_SERVICES} || true
               if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$IMAGE_TAG" ]; then
                 echo "Rolling back automatically to last known-good tag: ${PREV_TAG}"
                 sed -i '/^IMAGE_TAG=/d' docker/.env
@@ -584,7 +598,7 @@ jobs:
                   fi
                 fi
                 if $COMPOSE up -d --no-build --no-deps --wait --wait-timeout 300 api; then
-                  $COMPOSE up -d --no-build --no-deps --remove-orphans --wait --wait-timeout 300 worker telegram-bot-api caddy || true
+                  $COMPOSE up -d --no-build --no-deps --remove-orphans --wait --wait-timeout 300 worker telegram-bot-api caddy ${EXTRA_SERVICES} || true
                 else
                   echo "ERROR: API did not become healthy after rollback."
                 fi

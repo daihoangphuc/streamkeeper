@@ -33,8 +33,9 @@ B2_OFFLOAD_BACKUPS=true
   - `DB_PRUNE_WEBHOOK_EVENTS_DAYS=30`: nhật ký webhook thanh toán đã xử lý quá 30 ngày.
   - `DB_PRUNE_AUDIT_LOGS_DAYS=180`: `audit_logs` quá 180 ngày.
 
-### C. Litestream WAL Replication liên tục (RPO 60 giây, giới hạn 48 MB RAM)
-- Kích hoạt overlay `docker/docker-compose.litestream.yml` (chạy non-root `10001:10001`, không cần thay đổi ứng dụng):
+### C. Litestream WAL Replication liên tục (RPO 60 giây, giới hạn 96 MB RAM)
+- Cách đơn giản nhất (không cần SSH tay, tự giữ sống qua mọi lần CI deploy): thêm dòng `LITESTREAM_ENABLED=true` vào GitHub Secret `ENV_DOCKER` (cùng bộ `R2_*` đã có). Workflow `.github/workflows/deploy.yml` sẽ tự động copy `docker/litestream.yml` + `docker/docker-compose.litestream.yml`, dừng gọn khi migrate và bật lại `litestream` tự động.
+- Hoặc bật thủ công bằng tay trên VPS:
 
 ```bash
 docker compose \

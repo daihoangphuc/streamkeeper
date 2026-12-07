@@ -24,8 +24,8 @@ services:
     read_only: true
     tmpfs:
       - /tmp:noexec,nosuid,size=16m
-    mem_reservation: 12m
-    mem_limit: 48m
+    mem_reservation: 16m
+    mem_limit: 96m
     pids_limit: 32
     cpus: 0.25
     cap_drop:
