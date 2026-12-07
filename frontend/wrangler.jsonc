@@ -38,6 +38,15 @@
       "bucket_name": "streamkeeper-assets",
     },
   ],
+  // Cloudflare Workers KV (Free tier: 1 GB, 100k reads/day, 1k writes/day):
+  // Durable Edge state for Cron uptime transition tracking, instant /bff/logout
+  // session revocation, and immediate Edge email banlist enforcement.
+  "kv_namespaces": [
+    {
+      "binding": "SK_EDGE_STATE",
+      "id": "eaef9d172eb54ba9b74f5a097f348025",
+    },
+  ],
   // Cloudflare Queues (Free tier: 10,000 ops/day, 24h retention) dung de hung
   // webhook Polar.sh tai Edge va tu retry khi VPS dang restart/deploy.
   // Truoc khi deploy lan dau, tao 2 queue tren Cloudflare:
