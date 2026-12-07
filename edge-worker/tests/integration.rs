@@ -683,3 +683,116 @@ async fn test_daemon_register_heartbeat_claim_and_graceful_shutdown() {
     assert!(state.heartbeat_calls.load(Ordering::SeqCst) >= 1);
     assert!(state.claim_calls.load(Ordering::SeqCst) >= 1);
 }
+
+#[tokio::test]
+async fn test_retained_sweeper_reclaims_on_terminal_409_and_caps_transient_502() {
+    use std::sync::atomic::AtomicUsize;
+
+    // 1. Master returns 409 Session is not active -> sweeper must abort on 1st segment and reclaim dir.
+    let hits_409 = Arc::new(AtomicUsize::new(0));
+    let h409 = Arc::clone(&hits_409);
+    let app_409 = Router::new().route(
+        "/api/v1/nodes/upload-segment",
+        post(move |_body: axum::body::Bytes| {
+            let h409 = Arc::clone(&h409);
+            async move {
+                h409.fetch_add(1, Ordering::SeqCst);
+                (
+                    StatusCode::CONFLICT,
+                    Json(json!({ "detail": "Session is not active" })),
+                )
+            }
+        }),
+    );
+    let url_409 = spawn_router(app_409).await;
+    let tmp_409 = tempfile::tempdir().expect("tempdir");
+    let sid_409 = Uuid::new_v4().to_string();
+    let sdir_409 = tmp_409.path().join(&sid_409);
+    tokio::fs::create_dir_all(&sdir_409).await.expect("mkdir");
+    let payload = fake_mpegts_bytes(4);
+    for i in 0..5 {
+        tokio::fs::write(sdir_409.join(format!("seg_{i:05}.ts")), &payload)
+            .await
+            .expect("write seg");
+    }
+    save_retained_state(
+        &sdir_409,
+        &sid_409,
+        "edge-409",
+        &BTreeMap::new(),
+        50,
+        None,
+        "retained before close",
+        false,
+        None,
+    )
+    .await
+    .expect("save marker");
+
+    let client_409 =
+        MasterClient::new(url_409, "edge-409", "tok-valid".to_owned()).expect("client");
+    let gate = FloodGate::new();
+    sweep_retained_once(&client_409, "edge-409", tmp_409.path(), &gate).await;
+    assert_eq!(
+        hits_409.load(Ordering::SeqCst),
+        1,
+        "must stop on first 409 instead of looping all segments"
+    );
+    assert!(
+        !sdir_409.exists(),
+        "dead 409 retained dir must be reclaimed immediately"
+    );
+
+    // 2. Master returns transient 502 -> sweeper must cap at 3 consecutive failures and KEEP dir.
+    let hits_502 = Arc::new(AtomicUsize::new(0));
+    let h502 = Arc::clone(&hits_502);
+    let app_502 = Router::new().route(
+        "/api/v1/nodes/upload-segment",
+        post(move |_body: axum::body::Bytes| {
+            let h502 = Arc::clone(&h502);
+            async move {
+                h502.fetch_add(1, Ordering::SeqCst);
+                (
+                    StatusCode::BAD_GATEWAY,
+                    Json(json!({ "detail": "Telegram upstream 502" })),
+                )
+            }
+        }),
+    );
+    let url_502 = spawn_router(app_502).await;
+    let tmp_502 = tempfile::tempdir().expect("tempdir");
+    let sid_502 = Uuid::new_v4().to_string();
+    let sdir_502 = tmp_502.path().join(&sid_502);
+    tokio::fs::create_dir_all(&sdir_502).await.expect("mkdir");
+    for i in 0..6 {
+        tokio::fs::write(sdir_502.join(format!("seg_{i:05}.ts")), &payload)
+            .await
+            .expect("write seg");
+    }
+    save_retained_state(
+        &sdir_502,
+        &sid_502,
+        "edge-502",
+        &BTreeMap::new(),
+        60,
+        None,
+        "transient upstream error",
+        false,
+        None,
+    )
+    .await
+    .expect("save marker");
+
+    let client_502 =
+        MasterClient::new(url_502, "edge-502", "tok-valid".to_owned()).expect("client");
+    sweep_retained_once(&client_502, "edge-502", tmp_502.path(), &gate).await;
+    assert_eq!(
+        hits_502.load(Ordering::SeqCst),
+        3,
+        "must stop after 3 consecutive transient failures"
+    );
+    assert!(
+        sdir_502.exists(),
+        "transient 502 retained dir must be kept for next sweep"
+    );
+}

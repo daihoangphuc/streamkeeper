@@ -463,7 +463,10 @@ class RateLimitMiddleware:
             async def send_node_auth_track(message) -> None:  # noqa: ANN001
                 if message["type"] == "http.response.start":
                     status_code = int(message.get("status", 200))
-                    if status_code in (400, 401, 403, 404, 405, 422) and auth_fail_limit > 0:
+                    # Note: 404/409 on exact _node_dataplane_paths can only occur AFTER
+                    # require_node_auth succeeds (e.g. a valid node sweeping an already-closed
+                    # session), so never count them as auth brute-force failures.
+                    if status_code in (400, 401, 403, 405, 422) and auth_fail_limit > 0:
                         self._record_hit(
                             self._auth_failures, ip_key, time.monotonic(), time.monotonic() - window
                         )

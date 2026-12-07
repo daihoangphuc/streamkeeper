@@ -17,13 +17,26 @@ use crate::config::{
 };
 use crate::master_client::{MasterClient, MultipartUpload};
 
-/// Outcome of attempting to upload a single `.ts` segment to Master.
+/// Outcome of attempting to upload a single `.ts` segment or manifest to Master.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum UploadOutcome {
     Ok,
     Flood(f64),
+    /// Permanent session rejection (HTTP 404/409/410: session not found or no longer active).
+    /// Retrying would burn bandwidth and Master CPU forever, so stop immediately and reclaim disk.
+    Terminal(u16),
     Fail,
 }
+
+/// Returns true when Master's HTTP status means the session can never accept uploads again.
+#[inline]
+pub fn is_terminal_session_status(code: u16) -> bool {
+    matches!(code, 404 | 409 | 410)
+}
+
+/// Stop a retained flush pass after this many consecutive transient errors (e.g. 502/timeout)
+/// instead of hammering Master with hundreds of segments while an upstream outage is active.
+const MAX_CONSECUTIVE_TRANSIENT_FAILS: usize = 3;
 
 /// Shared monotonic FloodWait pause gate (sync mutex, never held across `.await`).
 #[derive(Debug, Default)]
@@ -144,17 +157,29 @@ pub async fn post_segment(
         return UploadOutcome::Ok;
     }
 
+    let code = status.as_u16();
     let body = resp.text().await.unwrap_or_default();
-    if status.as_u16() == 429 {
+    if code == 429 {
         let retry = parse_retry_after_from_body(&body, FLOOD_DEFAULT_PAUSE_SECONDS);
         return UploadOutcome::Flood(retry);
     }
 
     let detail: String = body.chars().take(200).collect();
+    if is_terminal_session_status(code) {
+        warn!(
+            session_id = session_id,
+            seg = seg_filename,
+            status = code,
+            detail = %detail,
+            "upload_segment_terminal_rejected"
+        );
+        return UploadOutcome::Terminal(code);
+    }
+
     warn!(
         session_id = session_id,
         seg = seg_filename,
-        status = status.as_u16(),
+        status = code,
         detail = %detail,
         "upload_segment_rejected"
     );
@@ -249,6 +274,7 @@ pub async fn flush_retained_dir(
     let original_created_at = marker.created_at;
 
     let local_segs = list_ts_files(sdir).await;
+    let mut consecutive_fails: usize = 0;
     for seg in &local_segs {
         if marker.segments.contains_key(seg) {
             continue;
@@ -261,6 +287,7 @@ pub async fn flush_retained_dir(
 
         match post_segment(client, &session_id, &seg_path, seg).await {
             UploadOutcome::Ok => {
+                consecutive_fails = 0;
                 marker.segments.insert(seg.clone(), seg_size);
                 let _ = tokio::fs::remove_file(&seg_path).await;
                 marker.node_name = node_name.to_owned();
@@ -272,7 +299,26 @@ pub async fn flush_retained_dir(
             UploadOutcome::Flood(retry_after) => {
                 return (false, retry_after);
             }
-            UploadOutcome::Fail => {}
+            UploadOutcome::Terminal(code) => {
+                warn!(
+                    session_id = %session_id,
+                    status = code,
+                    unuploaded_segments = local_segs.iter().filter(|s| !marker.segments.contains_key(*s)).count(),
+                    "retained_session_permanently_rejected_reclaiming"
+                );
+                return (true, 0.0);
+            }
+            UploadOutcome::Fail => {
+                consecutive_fails += 1;
+                if consecutive_fails >= MAX_CONSECUTIVE_TRANSIENT_FAILS {
+                    warn!(
+                        session_id = %session_id,
+                        consecutive_fails = consecutive_fails,
+                        "retained_flush_paused_after_consecutive_failures"
+                    );
+                    return (false, 0.0);
+                }
+            }
         }
     }
 
@@ -338,15 +384,25 @@ pub async fn flush_retained_dir(
         };
 
         let status = resp.status();
+        let code = status.as_u16();
         let body = resp.text().await.unwrap_or_default();
-        if status.as_u16() == 429 {
+        if code == 429 {
             return (false, parse_retry_after_from_body(&body, 0.0));
         }
         if !status.is_success() {
             let detail: String = body.chars().take(200).collect();
+            if is_terminal_session_status(code) {
+                warn!(
+                    session_id = %session_id,
+                    status = code,
+                    detail = %detail,
+                    "retained_manifest_permanently_rejected_reclaiming"
+                );
+                return (true, 0.0);
+            }
             warn!(
                 session_id = %session_id,
-                status = status.as_u16(),
+                status = code,
                 detail = %detail,
                 "retained_manifest_rejected"
             );
@@ -387,8 +443,9 @@ pub async fn flush_retained_dir(
     };
 
     let status = resp.status();
+    let code = status.as_u16();
     let body = resp.text().await.unwrap_or_default();
-    if status.as_u16() == 429 {
+    if code == 429 {
         return (false, parse_retry_after_from_body(&body, 0.0));
     }
     if status.is_success() {
@@ -402,9 +459,18 @@ pub async fn flush_retained_dir(
     }
 
     let detail: String = body.chars().take(200).collect();
+    if is_terminal_session_status(code) {
+        warn!(
+            session_id = %session_id,
+            status = code,
+            detail = %detail,
+            "retained_finish_job_permanently_rejected_reclaiming"
+        );
+        return (true, 0.0);
+    }
     warn!(
         session_id = %session_id,
-        status = status.as_u16(),
+        status = code,
         detail = %detail,
         "retained_finish_job_rejected"
     );

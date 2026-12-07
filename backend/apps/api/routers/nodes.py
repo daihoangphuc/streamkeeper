@@ -597,17 +597,28 @@ async def report_progress(
         "progress_updated_at": now,
         "heartbeat_at": now,
     }
-    if sess.status == "claimed":
+    status_after: str | None = None
+    if req.phase == "retrying" and sess.status in ("claimed", "recording"):
+        # Edge worker retained unuploaded segments locally (e.g. Telegram FloodWait
+        # or graceful shutdown). Transition to `finalizing` so the 180s stale-recording
+        # reaper does NOT kill it while the sweeper retries, keeping upload-segment,
+        # upload-manifest, and finish-job open.
+        values["status"] = "finalizing"
+        if sess.ended_at is None:
+            values["ended_at"] = now
+        status_after = "finalizing"
+    elif sess.status == "claimed":
         values["status"] = "recording"
+        status_after = "recording"
     await db.execute(update(RecordingSession).where(RecordingSession.id == session_uuid).values(**values))
     await db.commit()
-    if sess.status == "claimed":
+    if status_after is not None:
         log.info(
             "edge_job.status_transition",
             node_id=str(auth.node.id),
             session_id=req.session_id,
-            status_before="claimed",
-            status_after="recording",
+            status_before=sess.status,
+            status_after=status_after,
             committed=True,
             at=now.isoformat(),
         )

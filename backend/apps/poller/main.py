@@ -418,6 +418,37 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
             if stale_fin.rowcount:
                 log.warning("poller.reaped_stale_finalizing_sessions", count=stale_fin.rowcount)
 
+        # Hard cap 24h cho ca phien finalizing dang phase="retrying"/flood-wait
+        # (khop RETAINED_MAX_AGE_SECONDS=24h cua edge worker) de mot node chet han
+        # khong bao gio khoa target vinh vien.
+        retrying_hard_cutoff = now - timedelta(hours=24)
+        retrying_hard_conds = [
+            RecordingSession.status == "finalizing",
+            RecordingSession.ended_at.is_not(None),
+            RecordingSession.ended_at < retrying_hard_cutoff,
+            or_(
+                RecordingSession.progress_updated_at.is_(None),
+                RecordingSession.progress_updated_at < retrying_hard_cutoff,
+            ),
+        ]
+        if (
+            await session.execute(
+                select(RecordingSession.id).where(*retrying_hard_conds).limit(1)
+            )
+        ).first() is not None:
+            hard_fin = await session.execute(
+                update(RecordingSession)
+                .where(*retrying_hard_conds)
+                .values(
+                    status="failed",
+                    phase="failed",
+                    error_message="abandoned retrying finalizing session (>24h): freed for active live streams",
+                    ended_at=now,
+                )
+            )
+            if hard_fin.rowcount:
+                log.warning("poller.reaped_abandoned_retrying_sessions", count=hard_fin.rowcount)
+
         active_ids = set(
             (
                 await session.execute(

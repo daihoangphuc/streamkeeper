@@ -33,8 +33,8 @@ use crate::exporter::terminate_child;
 use crate::hls::{append_salvaged_playlist_entry, measure_hls_duration, parse_segment_number};
 use crate::master_client::{MasterClient, MultipartUpload};
 use crate::retained::{
-    list_ts_files, parse_retry_after_from_body, post_segment, save_retained_state, FloodGate,
-    UploadOutcome,
+    is_terminal_session_status, list_ts_files, parse_retry_after_from_body, post_segment,
+    save_retained_state, FloodGate, UploadOutcome,
 };
 use crate::telemetry::scratch_free_gb_sync;
 use crate::tiktok_resolver::{resolve_candidates_via_worker_url, resolve_tiktok_direct};
@@ -602,9 +602,9 @@ async fn upload_manifest_to_master(
     client: &MasterClient,
     session_id: &str,
     out_m3u8: &Path,
-) -> (bool, f64) {
+) -> UploadOutcome {
     if !tokio::fs::try_exists(out_m3u8).await.unwrap_or(false) {
-        return (false, 0.0);
+        return UploadOutcome::Fail;
     }
 
     let manifest_content = match tokio::fs::read_to_string(out_m3u8).await {
@@ -615,7 +615,7 @@ async fn upload_manifest_to_master(
                 error = %err,
                 "upload_manifest_read_error"
             );
-            return (false, 0.0);
+            return UploadOutcome::Fail;
         }
     };
 
@@ -635,22 +635,26 @@ async fn upload_manifest_to_master(
             Ok(resp) => {
                 let status = resp.status();
                 if status.is_success() {
-                    return (true, 0.0);
+                    return UploadOutcome::Ok;
                 }
+                let code = status.as_u16();
                 let body = resp.text().await.unwrap_or_default();
-                if status.as_u16() == 429 {
-                    return (false, parse_retry_after_from_body(&body, 0.0));
+                if code == 429 {
+                    return UploadOutcome::Flood(parse_retry_after_from_body(&body, 0.0));
                 }
                 let detail: String = body.chars().take(200).collect();
                 warn!(
                     session_id = session_id,
-                    status = status.as_u16(),
+                    status = code,
                     detail = %detail,
                     attempt = attempt,
                     "upload_manifest_rejected"
                 );
-                if status.as_u16() < 500 {
-                    return (false, 0.0);
+                if is_terminal_session_status(code) {
+                    return UploadOutcome::Terminal(code);
+                }
+                if code < 500 {
+                    return UploadOutcome::Fail;
                 }
             }
             Err(err) => {
@@ -668,7 +672,7 @@ async fn upload_manifest_to_master(
         }
     }
 
-    (false, 0.0)
+    UploadOutcome::Fail
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -711,29 +715,27 @@ async fn retain_and_report(
         unuploaded_segments = unuploaded_count,
         uploaded_segments = uploaded_sizes.len(),
         local_bytes = total_local_bytes,
+        reason = reason,
         "recording_footage_retained"
     );
 
-    let fail_req = FinishJobRequest {
+    // Report `phase="retrying"` instead of `finish-job(status="failed")`:
+    // marking the session `failed` would permanently close it on Master and cause every
+    // subsequent sweeper upload to fail with 409 Session is not active. `phase="retrying"`
+    // transitions the session to `finalizing` so uploads stay open while the sweeper flushes.
+    let retry_req = ProgressReportRequest {
         session_id: session_id.to_owned(),
         node_name: ctx.node_name.to_owned(),
-        status: "failed",
-        error_message: Some(format!(
-            "{reason}: {unuploaded_count} unuploaded segments retained on node scratch"
-        )),
-        file_size_bytes: None,
-        duration_seconds: None,
-        resolution: None,
-        storage_key: None,
-        thumbnail_key: None,
-        format: None,
-        segment_count: None,
+        phase: "retrying".to_owned(),
+        progress_done: uploaded_sizes.len() as u64,
+        progress_total: Some((uploaded_sizes.len() + unuploaded_count) as u64),
+        progress_bytes_done: Some(uploaded_sizes.values().copied().sum()),
     };
     let _ = ctx
         .client
         .post_json(
-            "/api/v1/nodes/finish-job",
-            &fail_req,
+            "/api/v1/nodes/report-progress",
+            &retry_req,
             Duration::from_secs(15),
         )
         .await;
@@ -746,6 +748,8 @@ struct SessionUploadState {
     thumbnail_key: Option<String>,
     total_bytes: u64,
     local_flood_until: Option<Instant>,
+    /// Set when Master returns 404/409/410 (session already closed/reaped/deleted on Master).
+    session_terminated: bool,
 }
 
 impl SessionUploadState {
@@ -756,6 +760,7 @@ impl SessionUploadState {
             thumbnail_key: None,
             total_bytes: 0,
             local_flood_until: None,
+            session_terminated: false,
         }
     }
 
@@ -815,6 +820,16 @@ impl SessionUploadState {
                     seg = seg_filename,
                     pause_seconds = (clamped * 10.0).round() / 10.0,
                     "upload_paused_flood_wait"
+                );
+                false
+            }
+            UploadOutcome::Terminal(code) => {
+                self.session_terminated = true;
+                warn!(
+                    session_id = session_id,
+                    seg = seg_filename,
+                    status = code,
+                    "realtime_upload_session_terminated"
                 );
                 false
             }
@@ -1200,9 +1215,21 @@ pub async fn run_recording_job(
             }
 
             for seg in &disk_segs {
+                if state.session_terminated {
+                    break;
+                }
                 if !state.uploaded_segments.contains(seg) {
                     state.upload_segment(ctx, &session_id, &sdir, seg).await;
                 }
+            }
+            if state.session_terminated {
+                warn!(
+                    session_id = %session_id,
+                    "stopping_recording_session_terminated_on_master"
+                );
+                stopped = true;
+                capture.stop_graceful(Duration::from_secs(10)).await;
+                break;
             }
 
             // Guard scratch filesystem from filling up when uploads are paused/failing.
@@ -1330,12 +1357,33 @@ pub async fn run_recording_job(
     }
 
     // ── Finalization (runs identically for normal stop AND graceful shutdown) ──
+    if state.session_terminated {
+        warn!(
+            session_id = %session_id,
+            "recording_discarded_session_terminated_on_master"
+        );
+        let _ = tokio::fs::remove_dir_all(&sdir).await;
+        return Ok(());
+    }
+
     salvage_tmp_segments(&sdir, &out_m3u8).await;
 
     for seg in list_ts_files(&sdir).await {
+        if state.session_terminated {
+            break;
+        }
         if !state.uploaded_segments.contains(&seg) {
             state.upload_segment(ctx, &session_id, &sdir, &seg).await;
         }
+    }
+
+    if state.session_terminated {
+        warn!(
+            session_id = %session_id,
+            "recording_discarded_session_terminated_on_master"
+        );
+        let _ = tokio::fs::remove_dir_all(&sdir).await;
+        return Ok(());
     }
 
     let m3u8_for_dur = out_m3u8.clone();
@@ -1353,11 +1401,27 @@ pub async fn run_recording_job(
     let m3u8_exists = tokio::fs::try_exists(&out_m3u8).await.unwrap_or(false);
     let mut manifest_uploaded = false;
     if unuploaded_segs.is_empty() && !state.uploaded_segments.is_empty() && m3u8_exists {
-        let (ok, m_retry) = upload_manifest_to_master(ctx.client, &session_id, &out_m3u8).await;
-        manifest_uploaded = ok;
-        if m_retry > 0.0 {
-            state.record_flood(m_retry, ctx.flood_gate);
+        match upload_manifest_to_master(ctx.client, &session_id, &out_m3u8).await {
+            UploadOutcome::Ok => manifest_uploaded = true,
+            UploadOutcome::Flood(m_retry) => {
+                if m_retry > 0.0 {
+                    state.record_flood(m_retry, ctx.flood_gate);
+                }
+            }
+            UploadOutcome::Terminal(_) => {
+                state.session_terminated = true;
+            }
+            UploadOutcome::Fail => {}
         }
+    }
+
+    if state.session_terminated {
+        warn!(
+            session_id = %session_id,
+            "recording_discarded_session_terminated_on_master"
+        );
+        let _ = tokio::fs::remove_dir_all(&sdir).await;
+        return Ok(());
     }
 
     let must_retain = !unuploaded_segs.is_empty()

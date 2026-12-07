@@ -483,6 +483,13 @@ chmod 755 "$BASE/stop.sh"
 if [ -n "${HOME:-}" ]; then
   mkdir -p "$HOME/.local/bin" 2>/dev/null || true
   ln -sf "$BASE/sk-edge" "$HOME/.local/bin/sk-edge" 2>/dev/null || true
+  # On proot / Pterodactyl containers where /usr/local/bin isn't writable and
+  # ~/.local/bin isn't on PATH, add $BASE to ~/.bashrc / ~/.profile idempotently.
+  for rc in "$HOME/.bashrc" "$HOME/.profile"; do
+    if [ -w "$rc" ] && ! grep -Fq "$BASE" "$rc" 2>/dev/null; then
+      printf '\nexport PATH="%s:$PATH"\n' "$BASE" >> "$rc" 2>/dev/null || true
+    fi
+  done
 fi
 if [ -d /usr/local/bin ] && [ -w /usr/local/bin ]; then
   ln -sf "$BASE/sk-edge" /usr/local/bin/sk-edge 2>/dev/null || true
@@ -494,4 +501,9 @@ sleep 5
 echo "=== STARTUP LOG ($BASE/logs/edge.log) ==="
 tail -n 20 "$BASE/logs/edge.log" 2>/dev/null || true
 echo "========================================="
-echo "Quick CLI: sk-edge status | sk-edge logs | sk-edge restart | sk-edge stop"
+if command -v sk-edge >/dev/null 2>&1; then
+  echo "Quick CLI: sk-edge status | sk-edge logs | sk-edge restart | sk-edge stop"
+else
+  echo "Quick CLI: $BASE/sk-edge status | $BASE/sk-edge logs | $BASE/sk-edge restart | $BASE/sk-edge stop"
+  echo "   (hoac: export PATH=\"$BASE:\$PATH\" de go ngan sk-edge)"
+fi
