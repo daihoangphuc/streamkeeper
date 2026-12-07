@@ -11,7 +11,7 @@ import json
 import os
 import platform
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -374,13 +374,23 @@ async def _database_status(user: User) -> tuple[DatabaseOut, CountsOut, WorkersO
     settings = get_settings()
     raw_url = settings.database_url or ""
     backend = raw_url.split("+", 1)[0].split(":", 1)[0] if raw_url else "unknown"
+    timeout_s = max(1, int(getattr(settings, "edge_node_heartbeat_timeout_seconds", 45) or 45))
+    hb_cutoff = datetime.now(UTC) - timedelta(seconds=timeout_s)
     started = time.perf_counter()
     try:
         async with session_scope() as session:
             stmt = select(
                 select(func.count()).select_from(User).scalar_subquery().label("users"),
                 select(func.count()).select_from(WorkerNode).scalar_subquery().label("nodes"),
-                select(func.count()).select_from(WorkerNode).where(WorkerNode.status == "online").scalar_subquery().label("online"),
+                select(func.count())
+                .select_from(WorkerNode)
+                .where(
+                    WorkerNode.status != "offline",
+                    WorkerNode.last_heartbeat_at.is_not(None),
+                    WorkerNode.last_heartbeat_at >= hb_cutoff,
+                )
+                .scalar_subquery()
+                .label("online"),
                 select(func.max(WorkerNode.last_heartbeat_at)).scalar_subquery().label("last_hb"),
             )
             row = (await session.execute(stmt)).one()

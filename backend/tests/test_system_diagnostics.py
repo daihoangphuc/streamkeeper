@@ -153,3 +153,88 @@ def test_log_ticket_rbac_and_stream_hello():
     chunks = asyncio.run(read_stream())
     assert chunks
     assert '"type": "hello"' in chunks[0]
+
+
+def test_offline_nodes_zero_live_metrics_and_are_excluded_from_system_online_count():
+    from datetime import UTC, datetime, timedelta
+
+    from apps.api.routers import system as system_router
+    from packages.db.models import WorkerNode
+
+    stale_name = f"stale-node-{uuid.uuid4().hex[:6]}"
+    fresh_name = f"fresh-node-{uuid.uuid4().hex[:6]}"
+    now = datetime.now(UTC)
+
+    async def seed_nodes() -> tuple[str, str]:
+        async with session_scope() as db:
+            stale = WorkerNode(
+                node_name=stale_name,
+                region="default",
+                status="online",
+                max_slots=25,
+                active_slots=7,
+                cpu_usage_pct=3.1,
+                memory_usage_pct=41.0,
+                disk_free_gb=100.0,
+                last_heartbeat_at=now - timedelta(hours=2),
+            )
+            fresh = WorkerNode(
+                node_name=fresh_name,
+                region="default",
+                status="online",
+                max_slots=10,
+                active_slots=2,
+                cpu_usage_pct=12.5,
+                memory_usage_pct=25.0,
+                disk_free_gb=50.0,
+                last_heartbeat_at=now,
+            )
+            db.add_all([stale, fresh])
+            await db.flush()
+            return str(stale.id), str(fresh.id)
+
+    async def cleanup_nodes(ids: list[str]) -> None:
+        from sqlalchemy import delete
+
+        async with session_scope() as db:
+            await db.execute(
+                delete(WorkerNode).where(WorkerNode.id.in_([uuid.UUID(i) for i in ids]))
+            )
+
+    stale_id, fresh_id = asyncio.run(seed_nodes())
+    try:
+        client = TestClient(app)
+
+        # 1. GET /api/v1/nodes must report 0 slots/CPU/RAM for the offline node
+        listed = client.get("/api/v1/nodes", headers=ADMIN)
+        assert listed.status_code == 200, listed.text
+        by_id = {n["id"]: n for n in listed.json()}
+        assert by_id[stale_id]["is_online"] is False
+        assert by_id[stale_id]["status"] == "offline"
+        assert by_id[stale_id]["active_slots"] == 0
+        assert by_id[stale_id]["cpu_usage_pct"] == 0.0
+        assert by_id[stale_id]["memory_usage_pct"] == 0.0
+        assert by_id[fresh_id]["is_online"] is True
+        assert by_id[fresh_id]["active_slots"] == 2
+        assert by_id[fresh_id]["cpu_usage_pct"] == 12.5
+
+        # 2. GET /api/v1/nodes/{id} must also zero live metrics when offline
+        detail = client.get(f"/api/v1/nodes/{stale_id}", headers=ADMIN)
+        assert detail.status_code == 200, detail.text
+        d_body = detail.json()
+        assert d_body["is_online"] is False
+        assert d_body["status"] == "offline"
+        assert d_body["active_slots"] == 0
+        assert d_body["cpu_usage_pct"] == 0.0
+        assert d_body["memory_usage_pct"] == 0.0
+
+        # 3. GET /api/v1/system/status must count only heartbeat-fresh nodes as online
+        system_router._status_cache = None
+        sys_resp = client.get("/api/v1/system/status", headers=ADMIN)
+        assert sys_resp.status_code == 200, sys_resp.text
+        workers = sys_resp.json()["workers"]
+        assert workers["registered"] >= 2
+        assert workers["online"] < workers["registered"]
+    finally:
+        system_router._status_cache = None
+        asyncio.run(cleanup_nodes([stale_id, fresh_id]))

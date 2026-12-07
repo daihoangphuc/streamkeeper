@@ -151,17 +151,30 @@ def test_storage_scope_matches_recordings_list():
     assert storage["storage_duration_seconds"] == sum(r["duration_seconds"] or 0 for r in rows)
 
 
-def test_per_day_offsets_move_a_record_across_a_dst_boundary():
+def test_per_day_offsets_move_a_record_across_a_dst_boundary(monkeypatch: pytest.MonkeyPatch):
     """One offset per day must be used, not the viewer's offset 'today'.
 
     A record at 23:30 UTC yesterday belongs to yesterday in UTC, but to today
     when tomorrow's local midnight moves one hour earlier (UTC+1). This is the
     DST case the old single-offset implementation got wrong.
     """
+    from apps.api.routers import overview as overview_module
+
+    today = datetime.now(timezone.utc).date()
+
+    class _NoonUtcDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            fixed = datetime.combine(today, time(12, 0), tzinfo=timezone.utc)
+            return fixed.astimezone(tz) if tz is not None else fixed.replace(tzinfo=None)
+
+    # Pin wall clock to 12:00 UTC so UTC+1 (offset -60) stays on the same
+    # calendar date as UTC even when tests run between 23:00 and 23:59 UTC.
+    monkeypatch.setattr(overview_module, "datetime", _NoonUtcDatetime)
+
     client = TestClient(app)
     headers = {"Authorization": f"Bearer {API_KEY}"}
     params = {"days": 2}
-    today = datetime.now(timezone.utc).date()
     today_key = today.isoformat()
     yesterday_key = (today - timedelta(days=1)).isoformat()
 
@@ -171,6 +184,10 @@ def test_per_day_offsets_move_a_record_across_a_dst_boundary():
     baseline = client.get("/api/v1/overview/storage", params=params, headers=headers)
     assert baseline.status_code == 200
     base = bucket_bytes(baseline)
+    shifted_params = {**params, "tz_offsets_minutes": [0, -60, -60]}
+    shifted_baseline = client.get("/api/v1/overview/storage", params=shifted_params, headers=headers)
+    assert shifted_baseline.status_code == 200
+    shifted_base = bucket_bytes(shifted_baseline)
 
     async def seed():
         created = datetime.combine(today - timedelta(days=1), time(23, 30), tzinfo=timezone.utc)
@@ -211,9 +228,9 @@ def test_per_day_offsets_move_a_record_across_a_dst_boundary():
     shifted = bucket_bytes(
         client.get(
             "/api/v1/overview/storage",
-            params={**params, "tz_offsets_minutes": [0, -60, -60]},
+            params=shifted_params,
             headers=headers,
         )
     )
-    assert shifted[today_key] - base[today_key] == 4242
-    assert shifted[yesterday_key] - base[yesterday_key] == 0
+    assert shifted[today_key] - shifted_base[today_key] == 4242
+    assert shifted[yesterday_key] - shifted_base[yesterday_key] == 0
