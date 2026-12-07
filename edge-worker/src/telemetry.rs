@@ -6,7 +6,7 @@
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -51,11 +51,63 @@ struct StaticHostInfo {
     ffmpeg_ver: String,
 }
 
-/// Stateful telemetry collector keeping a single `sysinfo::System` and `Disks`
-/// instance for accurate CPU/disk deltas without per-tick heap churn.
+/// Stateful cgroup v2 CPU usage delta tracker.
+#[derive(Debug, Default)]
+struct CgroupCpuSampler {
+    last_at: Option<Instant>,
+    last_usage_usec: Option<u64>,
+    last_pct: f64,
+}
+
+impl CgroupCpuSampler {
+    fn new(cgroup_root: &Path) -> Self {
+        let mut sampler = Self::default();
+        if let Some(usage_usec) = read_cgroup_cpu_usage_usec(cgroup_root) {
+            sampler.last_at = Some(Instant::now());
+            sampler.last_usage_usec = Some(usage_usec);
+        }
+        sampler
+    }
+
+    /// Sample container CPU % against its cgroup v2 `cpu.max` quota.
+    ///
+    /// Returns `None` when no finite cgroup v2 CPU quota is active so the caller
+    /// falls back to host `sysinfo::System::global_cpu_usage()`.
+    fn sample_at(&mut self, cgroup_root: &Path, now: Instant, host_cores: usize) -> Option<f64> {
+        let quota_cores = read_cgroup_cpu_quota_cores(cgroup_root, host_cores)?;
+        let usage_usec = read_cgroup_cpu_usage_usec(cgroup_root)?;
+
+        match (self.last_at, self.last_usage_usec) {
+            (Some(prev_at), Some(prev_usage)) => {
+                let elapsed_usec =
+                    now.saturating_duration_since(prev_at).as_secs_f64() * 1_000_000.0;
+                // Reuse the last smooth reading when sampled back-to-back (<0.5s),
+                // e.g. `sample_telemetry` immediately followed by `collect_hardware_system_info`.
+                if elapsed_usec < 500_000.0 {
+                    return Some(self.last_pct);
+                }
+                let delta_usec = usage_usec.saturating_sub(prev_usage) as f64;
+                let pct = ((delta_usec / (elapsed_usec * quota_cores)) * 100.0).clamp(0.0, 100.0);
+                self.last_at = Some(now);
+                self.last_usage_usec = Some(usage_usec);
+                self.last_pct = pct;
+                Some(pct)
+            }
+            _ => {
+                self.last_at = Some(now);
+                self.last_usage_usec = Some(usage_usec);
+                Some(self.last_pct)
+            }
+        }
+    }
+}
+
+/// Stateful telemetry collector keeping a single `sysinfo::System`, `Disks`,
+/// and cgroup v2 CPU delta sampler without per-tick heap churn.
 pub struct TelemetryCollector {
     sys: Arc<Mutex<System>>,
     disks: Arc<Mutex<Disks>>,
+    cgroup_cpu: Arc<Mutex<CgroupCpuSampler>>,
     static_info: OnceLock<StaticHostInfo>,
     geo_info: OnceCell<GeoInfo>,
 }
@@ -75,9 +127,11 @@ impl TelemetryCollector {
         let mut sys = System::new_with_specifics(refresh);
         sys.refresh_cpu_usage();
         let disks = Disks::new_with_refreshed_list();
+        let cgroup_cpu = CgroupCpuSampler::new(Path::new(CGROUP_V2_ROOT));
         Self {
             sys: Arc::new(Mutex::new(sys)),
             disks: Arc::new(Mutex::new(disks)),
+            cgroup_cpu: Arc::new(Mutex::new(cgroup_cpu)),
             static_info: OnceLock::new(),
             geo_info: OnceCell::new(),
         }
@@ -87,14 +141,17 @@ impl TelemetryCollector {
     pub async fn sample_telemetry(&self, scratch_dir: &Path) -> SystemTelemetry {
         let sys = Arc::clone(&self.sys);
         let disks = Arc::clone(&self.disks);
+        let cgroup_cpu = Arc::clone(&self.cgroup_cpu);
         let scratch = scratch_dir.to_path_buf();
-        tokio::task::spawn_blocking(move || sample_telemetry_sync(&sys, &disks, &scratch))
-            .await
-            .unwrap_or(SystemTelemetry {
-                cpu: 0.0,
-                mem: 0.0,
-                disk_free: 10.0,
-            })
+        tokio::task::spawn_blocking(move || {
+            sample_telemetry_sync(&sys, &disks, &cgroup_cpu, &scratch)
+        })
+        .await
+        .unwrap_or(SystemTelemetry {
+            cpu: 0.0,
+            mem: 0.0,
+            disk_free: 10.0,
+        })
     }
 
     /// Detect public IP / cloud zone once per process using an unauthenticated HTTP client.
@@ -117,11 +174,13 @@ impl TelemetryCollector {
 
         let sys = Arc::clone(&self.sys);
         let disks = Arc::clone(&self.disks);
+        let cgroup_cpu = Arc::clone(&self.cgroup_cpu);
         let scratch = scratch_dir.to_path_buf();
-        let snap =
-            tokio::task::spawn_blocking(move || sample_full_snapshot_sync(&sys, &disks, &scratch))
-                .await
-                .unwrap_or_default();
+        let snap = tokio::task::spawn_blocking(move || {
+            sample_full_snapshot_sync(&sys, &disks, &cgroup_cpu, &scratch)
+        })
+        .await
+        .unwrap_or_default();
 
         let (uptime_secs, uptime_human) = (snap.uptime_secs, snap.uptime_human);
         let distro_label = format!(
@@ -279,21 +338,181 @@ pub fn scratch_free_gb_sync(scratch_dir: &Path) -> f64 {
     disk_usage_from_disks(&disks, scratch_dir).1
 }
 
+const CGROUP_V2_ROOT: &str = "/sys/fs/cgroup";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct EffectiveMemory {
+    total: u64,
+    used: u64,
+    avail: u64,
+    swap_total: u64,
+    swap_used: u64,
+    swap_free: u64,
+}
+
+fn parse_cgroup_limit_u64(raw: &str) -> Option<u64> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("max") {
+        return None;
+    }
+    trimmed.parse::<u64>().ok()
+}
+
+fn parse_cgroup_stat_field(raw: &str, key: &str) -> Option<u64> {
+    for line in raw.lines() {
+        let mut parts = line.split_whitespace();
+        if parts.next() == Some(key) {
+            return parts.next().and_then(|v| v.parse::<u64>().ok());
+        }
+    }
+    None
+}
+
+fn parse_cgroup_cpu_quota_cores(raw: &str, host_cores: usize) -> Option<f64> {
+    let mut parts = raw.split_whitespace();
+    let quota_str = parts.next()?;
+    let period_str = parts.next()?;
+    if quota_str.eq_ignore_ascii_case("max") {
+        return None;
+    }
+    let quota = quota_str.parse::<u64>().ok()?;
+    let period = period_str.parse::<u64>().ok()?;
+    if quota == 0 || period == 0 {
+        return None;
+    }
+    let cores = quota as f64 / period as f64;
+    if !cores.is_finite() || cores <= 0.0 {
+        return None;
+    }
+    let cap = (host_cores.max(1)) as f64;
+    Some(cores.min(cap))
+}
+
+fn read_cgroup_cpu_quota_cores(cgroup_root: &Path, host_cores: usize) -> Option<f64> {
+    let raw = std::fs::read_to_string(cgroup_root.join("cpu.max")).ok()?;
+    parse_cgroup_cpu_quota_cores(&raw, host_cores)
+}
+
+fn read_cgroup_cpu_usage_usec(cgroup_root: &Path) -> Option<u64> {
+    let raw = std::fs::read_to_string(cgroup_root.join("cpu.stat")).ok()?;
+    parse_cgroup_stat_field(&raw, "usage_usec")
+}
+
+/// Return the effective memory limit in bytes, preferring cgroup v2 `memory.max` when capped below host RAM.
+pub fn effective_total_memory_bytes(host_total_bytes: u64) -> u64 {
+    effective_total_memory_bytes_at(Path::new(CGROUP_V2_ROOT), host_total_bytes)
+}
+
+fn effective_total_memory_bytes_at(cgroup_root: &Path, host_total_bytes: u64) -> u64 {
+    let cgroup_max = std::fs::read_to_string(cgroup_root.join("memory.max"))
+        .ok()
+        .and_then(|raw| parse_cgroup_limit_u64(&raw))
+        .filter(|&limit| limit > 0);
+
+    match (cgroup_max, host_total_bytes) {
+        (Some(limit), host) if host == 0 || limit < host => limit,
+        (_, host) => host,
+    }
+}
+
+fn resolve_effective_memory(
+    cgroup_root: &Path,
+    host_total: u64,
+    host_avail: u64,
+    host_swap_total: u64,
+    host_swap_free: u64,
+) -> EffectiveMemory {
+    let cgroup_max = std::fs::read_to_string(cgroup_root.join("memory.max"))
+        .ok()
+        .and_then(|raw| parse_cgroup_limit_u64(&raw))
+        .filter(|&limit| limit > 0 && (host_total == 0 || limit < host_total));
+
+    if let Some(limit) = cgroup_max {
+        if let Some(current) = std::fs::read_to_string(cgroup_root.join("memory.current"))
+            .ok()
+            .and_then(|raw| parse_cgroup_limit_u64(&raw))
+        {
+            // Match Docker/cAdvisor working-set calculation by subtracting reclaimable inactive_file cache.
+            let inactive_file = std::fs::read_to_string(cgroup_root.join("memory.stat"))
+                .ok()
+                .and_then(|raw| parse_cgroup_stat_field(&raw, "inactive_file"))
+                .unwrap_or(0);
+            let used = current.saturating_sub(inactive_file).min(limit);
+            let avail = limit.saturating_sub(used);
+
+            let swap_total = std::fs::read_to_string(cgroup_root.join("memory.swap.max"))
+                .ok()
+                .and_then(|raw| parse_cgroup_limit_u64(&raw))
+                .unwrap_or(0);
+            let swap_used = if swap_total > 0 {
+                std::fs::read_to_string(cgroup_root.join("memory.swap.current"))
+                    .ok()
+                    .and_then(|raw| parse_cgroup_limit_u64(&raw))
+                    .unwrap_or(0)
+                    .min(swap_total)
+            } else {
+                0
+            };
+            let swap_free = swap_total.saturating_sub(swap_used);
+
+            return EffectiveMemory {
+                total: limit,
+                used,
+                avail,
+                swap_total,
+                swap_used,
+                swap_free,
+            };
+        }
+    }
+
+    let used = host_total.saturating_sub(host_avail);
+    let swap_used = host_swap_total.saturating_sub(host_swap_free);
+    EffectiveMemory {
+        total: host_total,
+        used,
+        avail: host_avail,
+        swap_total: host_swap_total,
+        swap_used,
+        swap_free: host_swap_free,
+    }
+}
+
+fn sample_cpu_pct(
+    cgroup_cpu_lock: &Mutex<CgroupCpuSampler>,
+    sys: &System,
+    cgroup_root: &Path,
+) -> f64 {
+    let host_cores = sys.cpus().len().max(1);
+    if let Ok(mut sampler) = cgroup_cpu_lock.lock() {
+        if let Some(cg_pct) = sampler.sample_at(cgroup_root, Instant::now(), host_cores) {
+            return cg_pct;
+        }
+    }
+    f64::from(sys.global_cpu_usage()).clamp(0.0, 100.0)
+}
+
 fn sample_telemetry_sync(
     sys_lock: &Mutex<System>,
     disks_lock: &Mutex<Disks>,
+    cgroup_cpu_lock: &Mutex<CgroupCpuSampler>,
     scratch_dir: &Path,
 ) -> SystemTelemetry {
+    let cgroup_root = Path::new(CGROUP_V2_ROOT);
     let (cpu, mem) = match sys_lock.lock() {
         Ok(mut sys) => {
             sys.refresh_cpu_usage();
             sys.refresh_memory();
-            let cpu_pct = f64::from(sys.global_cpu_usage()).clamp(0.0, 100.0);
-            let total = sys.total_memory();
-            let avail = sys.available_memory();
-            let mem_pct = if total > 0 {
-                let used = total.saturating_sub(avail);
-                ((used as f64 / total as f64) * 100.0).clamp(0.0, 100.0)
+            let cpu_pct = sample_cpu_pct(cgroup_cpu_lock, &sys, cgroup_root);
+            let eff_mem = resolve_effective_memory(
+                cgroup_root,
+                sys.total_memory(),
+                sys.available_memory(),
+                sys.total_swap(),
+                sys.free_swap(),
+            );
+            let mem_pct = if eff_mem.total > 0 {
+                ((eff_mem.used as f64 / eff_mem.total as f64) * 100.0).clamp(0.0, 100.0)
             } else {
                 0.0
             };
@@ -313,34 +532,37 @@ fn sample_telemetry_sync(
 fn sample_full_snapshot_sync(
     sys_lock: &Mutex<System>,
     disks_lock: &Mutex<Disks>,
+    cgroup_cpu_lock: &Mutex<CgroupCpuSampler>,
     scratch_dir: &Path,
 ) -> HardwareSnapshot {
     let gib = 1024.0 * 1024.0 * 1024.0;
+    let cgroup_root = Path::new(CGROUP_V2_ROOT);
     let mut snap = HardwareSnapshot::default();
 
     if let Ok(mut sys) = sys_lock.lock() {
         sys.refresh_cpu_usage();
         sys.refresh_memory();
-        snap.cpu_pct = round1(f64::from(sys.global_cpu_usage()).clamp(0.0, 100.0));
+        snap.cpu_pct = round1(sample_cpu_pct(cgroup_cpu_lock, &sys, cgroup_root));
 
-        let total_mem = sys.total_memory();
-        let avail_mem = sys.available_memory();
-        let used_mem = total_mem.saturating_sub(avail_mem);
-        snap.total_ram_gb = round2(total_mem as f64 / gib);
-        snap.avail_ram_gb = round2(avail_mem as f64 / gib);
-        snap.used_ram_gb = round2(used_mem as f64 / gib);
-        snap.ram_pct = if total_mem > 0 {
-            round1((used_mem as f64 / total_mem as f64) * 100.0)
+        let eff_mem = resolve_effective_memory(
+            cgroup_root,
+            sys.total_memory(),
+            sys.available_memory(),
+            sys.total_swap(),
+            sys.free_swap(),
+        );
+        snap.total_ram_gb = round2(eff_mem.total as f64 / gib);
+        snap.avail_ram_gb = round2(eff_mem.avail as f64 / gib);
+        snap.used_ram_gb = round2(eff_mem.used as f64 / gib);
+        snap.ram_pct = if eff_mem.total > 0 {
+            round1((eff_mem.used as f64 / eff_mem.total as f64) * 100.0)
         } else {
             0.0
         };
 
-        let total_swap = sys.total_swap();
-        let free_swap = sys.free_swap();
-        let used_swap = total_swap.saturating_sub(free_swap);
-        snap.total_swap_gb = round2(total_swap as f64 / gib);
-        snap.free_swap_gb = round2(free_swap as f64 / gib);
-        snap.used_swap_gb = round2(used_swap as f64 / gib);
+        snap.total_swap_gb = round2(eff_mem.swap_total as f64 / gib);
+        snap.free_swap_gb = round2(eff_mem.swap_free as f64 / gib);
+        snap.used_swap_gb = round2(eff_mem.swap_used as f64 / gib);
     }
 
     let (total_disk, free_disk) = disk_usage_for_path(disks_lock, scratch_dir);
@@ -398,18 +620,40 @@ fn build_static_host_info(ffmpeg_ver: String) -> StaticHostInfo {
         }
     }
 
-    let is_container = Path::new("/.dockerenv").exists();
-    let container_env = if is_container {
+    let cgroup_root = Path::new(CGROUP_V2_ROOT);
+    let has_cgroup_cap = std::fs::read_to_string(cgroup_root.join("memory.max"))
+        .ok()
+        .and_then(|raw| parse_cgroup_limit_u64(&raw))
+        .is_some()
+        || read_cgroup_cpu_quota_cores(cgroup_root, usize::MAX).is_some();
+    let is_proot = std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|raw| parse_cgroup_stat_field(&raw, "TracerPid:"))
+        .is_some_and(|pid| pid > 0);
+    let is_container = Path::new("/.dockerenv").exists()
+        || Path::new("/run/.containerenv").exists()
+        || has_cgroup_cap
+        || is_proot;
+    let container_env = if Path::new("/.dockerenv").exists() {
         "Docker Container"
+    } else if Path::new("/run/.containerenv").exists() {
+        "OCI Container"
+    } else if is_proot {
+        "Container (proot)"
+    } else if has_cgroup_cap {
+        "Container (cgroup)"
     } else {
         "VPS Native"
     }
     .to_owned();
 
     let cpu_model = detect_cpu_model();
-    let cpu_cores = std::thread::available_parallelism()
+    let avail_cores = std::thread::available_parallelism()
         .map(usize::from)
         .unwrap_or(1);
+    let cpu_cores = read_cgroup_cpu_quota_cores(cgroup_root, avail_cores)
+        .map(|q| (q.ceil() as usize).max(1))
+        .map_or(avail_cores, |q| q.min(avail_cores));
 
     StaticHostInfo {
         cpu_model,
@@ -656,5 +900,99 @@ mod tests {
         assert!((0.0..=100.0).contains(&t.cpu));
         assert!((0.0..=100.0).contains(&t.mem));
         assert!(t.disk_free >= 0.0);
+    }
+
+    #[test]
+    fn cgroup_v2_memory_overrides_host_when_capped_and_subtracts_inactive_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let limit = 6_764_572_672_u64; // 6.30 GiB container cap
+        let current = 100_000_000_u64;
+        let inactive_file = 20_000_000_u64;
+        std::fs::write(dir.path().join("memory.max"), format!("{limit}\n")).expect("write max");
+        std::fs::write(dir.path().join("memory.current"), format!("{current}\n"))
+            .expect("write current");
+        std::fs::write(
+            dir.path().join("memory.stat"),
+            format!("anon 80000000\ninactive_file {inactive_file}\n"),
+        )
+        .expect("write stat");
+        std::fs::write(dir.path().join("memory.swap.max"), "max\n").expect("write swap max");
+
+        let host_total = 128 * 1024 * 1024 * 1024_u64;
+        let host_avail = 40 * 1024 * 1024 * 1024_u64;
+        let host_swap = 512 * 1024 * 1024 * 1024_u64;
+
+        let mem =
+            resolve_effective_memory(dir.path(), host_total, host_avail, host_swap, host_swap);
+        assert_eq!(mem.total, limit);
+        assert_eq!(mem.used, 80_000_000);
+        assert_eq!(mem.avail, limit - 80_000_000);
+        assert_eq!(mem.swap_total, 0);
+        assert_eq!(
+            effective_total_memory_bytes_at(dir.path(), host_total),
+            limit
+        );
+    }
+
+    #[test]
+    fn cgroup_v2_memory_falls_back_to_host_when_unbounded_or_missing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("memory.max"), "max\n").expect("write max");
+
+        let host_total = 4 * 1024 * 1024 * 1024_u64;
+        let host_avail = 2 * 1024 * 1024 * 1024_u64;
+        let host_swap = 2 * 1024 * 1024 * 1024_u64;
+        let host_swap_free = 1024 * 1024 * 1024_u64;
+
+        let mem = resolve_effective_memory(
+            dir.path(),
+            host_total,
+            host_avail,
+            host_swap,
+            host_swap_free,
+        );
+        assert_eq!(mem.total, host_total);
+        assert_eq!(mem.used, host_total - host_avail);
+        assert_eq!(mem.avail, host_avail);
+        assert_eq!(mem.swap_total, host_swap);
+        assert_eq!(mem.swap_used, host_swap - host_swap_free);
+    }
+
+    #[test]
+    fn cgroup_v2_cpu_sampler_computes_quota_delta_and_smooths_rapid_polls() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("cpu.max"), "200000 100000\n").expect("write cpu.max");
+        std::fs::write(
+            dir.path().join("cpu.stat"),
+            "usage_usec 10000000\nuser_usec 6000000\nsystem_usec 4000000\n",
+        )
+        .expect("write cpu.stat");
+
+        let t0 = Instant::now();
+        let mut sampler = CgroupCpuSampler::default();
+        assert_eq!(sampler.sample_at(dir.path(), t0, 80), Some(0.0));
+
+        // 10s wall time on 2.0 vCPU quota = 20_000_000 usec capacity; 5_000_000 usec used = 25.0%
+        std::fs::write(dir.path().join("cpu.stat"), "usage_usec 15000000\n")
+            .expect("update cpu.stat");
+        let t1 = t0 + Duration::from_secs(10);
+        let pct = sampler
+            .sample_at(dir.path(), t1, 80)
+            .expect("cgroup cpu reading");
+        assert!((pct - 25.0).abs() < 0.01);
+
+        // Rapid follow-up (<0.5s) reuses smooth 25.0% instead of dropping to 0%
+        let t2 = t1 + Duration::from_millis(50);
+        let smooth = sampler
+            .sample_at(dir.path(), t2, 80)
+            .expect("smooth reading");
+        assert!((smooth - 25.0).abs() < 0.01);
+
+        // Unlimited quota falls back to None (host sysinfo)
+        std::fs::write(dir.path().join("cpu.max"), "max 100000\n").expect("write max");
+        assert_eq!(
+            sampler.sample_at(dir.path(), t1 + Duration::from_secs(20), 80),
+            None
+        );
     }
 }

@@ -192,12 +192,12 @@ impl EdgeConfig {
     }
 }
 
-/// Calculate safe concurrent recording slots based on host physical RAM to avoid OOM.
+/// Calculate safe concurrent recording slots based on effective RAM (cgroup v2 or host) to avoid OOM.
 pub fn detect_safe_default_slots() -> usize {
     let sys = System::new_with_specifics(
         RefreshKind::nothing().with_memory(MemoryRefreshKind::nothing().with_ram()),
     );
-    let total_bytes = sys.total_memory();
+    let total_bytes = crate::telemetry::effective_total_memory_bytes(sys.total_memory());
     if total_bytes == 0 {
         return 3;
     }
