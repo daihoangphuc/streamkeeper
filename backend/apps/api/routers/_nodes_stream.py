@@ -52,7 +52,7 @@ def renditions_to_candidates(renditions) -> list[dict[str, Any]]:
 
 
 async def resolve_session_stream_candidates(
-    db: AsyncSession,
+    db: AsyncSession | None,
     target: Target,
     session_id: UUID,
     room_id: str | None,
@@ -87,8 +87,13 @@ async def resolve_session_stream_candidates(
     try:
         if target.platform is not None:
             from apps.api.routers.discovery import get_adapter
+            from packages.db.session import session_scope
 
-            adapter = await get_adapter(db, target.platform)
+            if db is not None:
+                adapter = await get_adapter(db, target.platform)
+            else:
+                async with session_scope() as short_db:
+                    adapter = await get_adapter(short_db, target.platform)
         if adapter is None:
             from packages.adapters.tiktok.adapter import TikTokAdapter
 
@@ -116,12 +121,22 @@ async def resolve_session_stream_candidates(
                 candidates = renditions_to_candidates(fresh_renditions)
                 if candidates and fresh_resolved.room_id:
                     updated_room_id = fresh_resolved.room_id
-                    await db.execute(
-                        update(RecordingSession)
-                        .where(RecordingSession.id == session_id)
-                        .values(room_external_id=fresh_resolved.room_id)
-                    )
-                    await db.commit()
+                    if db is not None:
+                        await db.execute(
+                            update(RecordingSession)
+                            .where(RecordingSession.id == session_id)
+                            .values(room_external_id=fresh_resolved.room_id)
+                        )
+                        await db.commit()
+                    else:
+                        from packages.db.session import session_scope
+
+                        async with session_scope() as short_db:
+                            await short_db.execute(
+                                update(RecordingSession)
+                                .where(RecordingSession.id == session_id)
+                                .values(room_external_id=fresh_resolved.room_id)
+                            )
                     log.info(
                         f"{log_prefix}.fresh_room_id_recovered",
                         session_id=str(session_id),

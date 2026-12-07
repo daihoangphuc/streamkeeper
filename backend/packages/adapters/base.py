@@ -10,7 +10,7 @@ import asyncio
 from datetime import datetime
 from typing import Literal, Protocol, runtime_checkable
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 
 class AdapterError(Exception):
@@ -60,6 +60,32 @@ class ProfileSuggestion(BaseModel):
     verified: bool = False
 
 
+_QUALITY_ALIASES: dict[str, Literal["source", "fhd", "hd", "sd", "audio_only"]] = {
+    "source": "source",
+    "origin": "source",
+    "original": "source",
+    "raw": "source",
+    "fhd": "fhd",
+    "full_hd": "fhd",
+    "full_hd1": "fhd",
+    "uhd": "fhd",
+    "uhd_60": "fhd",
+    "1080p": "fhd",
+    "hd": "hd",
+    "hd1": "hd",
+    "720p": "hd",
+    "sd": "sd",
+    "sd1": "sd",
+    "sd2": "sd",
+    "ld": "sd",
+    "480p": "sd",
+    "360p": "sd",
+    "audio_only": "audio_only",
+    "audio": "audio_only",
+    "ao": "audio_only",
+}
+
+
 class StreamRendition(BaseModel):
     quality: Literal["source", "fhd", "hd", "sd", "audio_only"]
     protocol: Literal["flv", "hls"]
@@ -68,6 +94,18 @@ class StreamRendition(BaseModel):
     # CDN URLs stall/403 without a browser User-Agent + Referer (+ cookie).
     headers: dict[str, str] | None = None
     expires_at: datetime | None = None  # signed-URL expiry, when known
+
+    @field_validator("quality", mode="before")
+    @classmethod
+    def _normalize_quality(cls, v: object) -> str:
+        raw = str(v or "source").strip().lower()
+        return _QUALITY_ALIASES.get(raw, "sd")
+
+    @field_validator("protocol", mode="before")
+    @classmethod
+    def _normalize_protocol(cls, v: object) -> str:
+        raw = str(v or "flv").strip().lower()
+        return "hls" if raw == "hls" else "flv"
 
 
 @runtime_checkable

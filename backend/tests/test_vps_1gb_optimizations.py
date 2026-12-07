@@ -141,3 +141,45 @@ def test_runtime_docker_and_kernel_1gb_optimizations_present():
     assert "vm.page-cluster 0" in swap_script
     assert "net.ipv4.tcp_notsent_lowat 16384" in swap_script
     assert "net.ipv4.tcp_mem" in swap_script
+    assert "dev-zram0.swap" in swap_script
+
+
+def test_stream_rendition_normalizes_worker_audio_and_aliases():
+    from packages.adapters.base import StreamRendition
+
+    assert (
+        StreamRendition(quality="audio", protocol="flv", url="https://cdn.test/a.flv").quality
+        == "audio_only"
+    )
+    assert (
+        StreamRendition(quality="origin", protocol="HLS", url="https://cdn.test/s.m3u8").quality
+        == "source"
+    )
+    assert (
+        StreamRendition(quality="full_hd1", protocol="flv", url="https://cdn.test/f.flv").quality
+        == "fhd"
+    )
+    assert (
+        StreamRendition(quality="unknown_tier", protocol="flv", url="https://cdn.test/x.flv").quality
+        == "sd"
+    )
+
+
+def test_node_upload_and_auth_do_not_hold_depends_get_session_across_io():
+    """Guard against AB-BA SQLite QueuePool self-deadlock when upload_segment/upload_manifest
+    calls storage.upload_file (which opens its own session_scope) or claim_job resolves HTTP."""
+    import inspect
+
+    from apps.api.routers import nodes
+
+    for fn in (
+        nodes.require_node_auth,
+        nodes.claim_job_for_node,
+        nodes.refresh_stream_for_node,
+        nodes.upload_segment,
+        nodes.upload_manifest,
+    ):
+        sig = inspect.signature(fn)
+        assert "db" not in sig.parameters, (
+            f"{fn.__name__} must not hold Depends(get_session) across external I/O"
+        )

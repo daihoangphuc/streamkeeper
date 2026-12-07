@@ -69,30 +69,36 @@ fi
 COMP_MODE="none"
 ZSWAP_PARAMS="/sys/module/zswap/parameters"
 if [[ -d "${ZSWAP_PARAMS}" && -w "${ZSWAP_PARAMS}/enabled" ]]; then
-  echo "⚙️ Phát hiện kernel hỗ trợ zswap — kích hoạt zswap (zstd + zsmalloc + shrinker)..."
-  modprobe zstd_compress 2>/dev/null || true
-  modprobe zsmalloc 2>/dev/null || true
-  echo zsmalloc > "${ZSWAP_PARAMS}/zpool" 2>/dev/null || true
-  echo zstd > "${ZSWAP_PARAMS}/compressor" 2>/dev/null || echo lz4 > "${ZSWAP_PARAMS}/compressor" 2>/dev/null || true
-  echo 35 > "${ZSWAP_PARAMS}/max_pool_percent" 2>/dev/null || true
-  if [[ -w "${ZSWAP_PARAMS}/shrinker_enabled" ]]; then
-    echo Y > "${ZSWAP_PARAMS}/shrinker_enabled" 2>/dev/null || true
+  echo "⚙️ Phát hiện kernel hỗ trợ zswap — kiểm tra xung đột zram trước khi kích hoạt..."
+  # Tắt & mask mọi unit zram (kể cả systemd-zram-generator `dev-zram0.swap` của Ubuntu 22.04)
+  # để tránh systemd tự bật lại /dev/zram0 gây nén kép với zswap.
+  for zsvc in streamkeeper-zram.service zram-config.service zramswap.service systemd-zram-setup@zram0.service dev-zram0.swap; do
+    systemctl disable --now "${zsvc}" >/dev/null 2>&1 || true
+  done
+  systemctl mask dev-zram0.swap systemd-zram-setup@zram0.service >/dev/null 2>&1 || true
+  if swapon --show=NAME 2>/dev/null | grep -q "zram"; then
+    if swapoff /dev/zram0 2>/dev/null; then
+      echo 1 > /sys/block/zram0/reset 2>/dev/null || true
+      echo "✅ Đã tắt /dev/zram0 cũ (và mask dev-zram0.swap) để tránh nén kép."
+    else
+      echo "⚠️ /dev/zram0 đang bận chưa swapoff ngay được — tạm giữ zswap=N để TUYỆT ĐỐI tránh nén kép (sẽ sạch sau reboot)."
+      echo N > "${ZSWAP_PARAMS}/enabled" 2>/dev/null || true
+      COMP_MODE="zram"
+    fi
   fi
-  if echo Y > "${ZSWAP_PARAMS}/enabled" 2>/dev/null; then
-    COMP_MODE="zswap"
-    echo "✅ Đã kích hoạt zswap (compressor=$(cat "${ZSWAP_PARAMS}/compressor" 2>/dev/null || echo '?'), zpool=$(cat "${ZSWAP_PARAMS}/zpool" 2>/dev/null || echo '?'), pool=35%)."
-    # Bật zswap TRƯỚC rồi mới swapoff /dev/zram0 để các trang dữ liệu xả từ zram0
-    # chảy êm sang zswap + /swapfile thay vì báo hết RAM, đồng thời tắt hẳn service zram cũ.
-    for zsvc in streamkeeper-zram.service zram-config.service zramswap.service; do
-      systemctl disable --now "${zsvc}" >/dev/null 2>&1 || true
-    done
-    if swapon --show=NAME 2>/dev/null | grep -q "zram"; then
-      if swapoff /dev/zram0 2>/dev/null; then
-        echo 1 > /sys/block/zram0/reset 2>/dev/null || true
-        echo "✅ Đã tắt /dev/zram0 cũ để tránh nén kép với zswap."
-      else
-        echo "⚠️ Không thể swapoff /dev/zram0 ngay lúc đang có tải; đã tắt service zram để sạch sau reboot."
-      fi
+
+  if [[ "${COMP_MODE}" == "none" ]] && ! swapon --show=NAME 2>/dev/null | grep -q "zram"; then
+    modprobe zstd_compress 2>/dev/null || true
+    modprobe zsmalloc 2>/dev/null || true
+    echo zsmalloc > "${ZSWAP_PARAMS}/zpool" 2>/dev/null || true
+    echo zstd > "${ZSWAP_PARAMS}/compressor" 2>/dev/null || echo lz4 > "${ZSWAP_PARAMS}/compressor" 2>/dev/null || true
+    echo 35 > "${ZSWAP_PARAMS}/max_pool_percent" 2>/dev/null || true
+    if [[ -w "${ZSWAP_PARAMS}/shrinker_enabled" ]]; then
+      echo Y > "${ZSWAP_PARAMS}/shrinker_enabled" 2>/dev/null || true
+    fi
+    if echo Y > "${ZSWAP_PARAMS}/enabled" 2>/dev/null; then
+      COMP_MODE="zswap"
+      echo "✅ Đã kích hoạt zswap (compressor=$(cat "${ZSWAP_PARAMS}/compressor" 2>/dev/null || echo '?'), zpool=$(cat "${ZSWAP_PARAMS}/zpool" 2>/dev/null || echo '?'), pool=35%)."
     fi
   fi
 fi
@@ -173,13 +179,17 @@ ExecStart=/bin/sh -c '\
       swapoff /dev/zram0 2>/dev/null || true; \
       echo 1 > /sys/block/zram0/reset 2>/dev/null || true; \
     fi; \
-    modprobe zstd_compress 2>/dev/null || true; \
-    modprobe zsmalloc 2>/dev/null || true; \
-    echo zsmalloc > /sys/module/zswap/parameters/zpool 2>/dev/null || true; \
-    (echo zstd > /sys/module/zswap/parameters/compressor 2>/dev/null || echo lz4 > /sys/module/zswap/parameters/compressor 2>/dev/null || true); \
-    echo 35 > /sys/module/zswap/parameters/max_pool_percent 2>/dev/null || true; \
-    [ -w /sys/module/zswap/parameters/shrinker_enabled ] && echo Y > /sys/module/zswap/parameters/shrinker_enabled 2>/dev/null || true; \
-    echo Y > /sys/module/zswap/parameters/enabled 2>/dev/null || true; \
+    if swapon --show=NAME 2>/dev/null | grep -q zram; then \
+      echo N > /sys/module/zswap/parameters/enabled 2>/dev/null || true; \
+    else \
+      modprobe zstd_compress 2>/dev/null || true; \
+      modprobe zsmalloc 2>/dev/null || true; \
+      echo zsmalloc > /sys/module/zswap/parameters/zpool 2>/dev/null || true; \
+      (echo zstd > /sys/module/zswap/parameters/compressor 2>/dev/null || echo lz4 > /sys/module/zswap/parameters/compressor 2>/dev/null || true); \
+      echo 35 > /sys/module/zswap/parameters/max_pool_percent 2>/dev/null || true; \
+      [ -w /sys/module/zswap/parameters/shrinker_enabled ] && echo Y > /sys/module/zswap/parameters/shrinker_enabled 2>/dev/null || true; \
+      echo Y > /sys/module/zswap/parameters/enabled 2>/dev/null || true; \
+    fi; \
   fi; \
   if [ -w /sys/kernel/mm/lru_gen/enabled ]; then \
     echo y > /sys/kernel/mm/lru_gen/enabled 2>/dev/null || true; \
@@ -226,13 +236,13 @@ apply_sysctl() {
   printf '%s=%s\n' "${key}" "${val}" >> "${SYSCTL_DROPIN}"
 }
 
-# Swappiness cao khi có bộ nhớ nén (zswap=100, zram=130) để nén heap Python nguội
-# sớm thay vì đuổi SQLite/tg_cache ra khỏi file page cache; page-cluster=0 chỉ giải
+# Swappiness vừa phải (60) khi có bộ nhớ nén để nén heap Python nguội mà không
+# gây thrashing working-set của uvicorn trên VPS 956 MiB; page-cluster=0 chỉ giải
 # nén đúng 1 trang 4KB mỗi page fault thay vì đọc thừa 8 trang (32KB).
 if [[ "${COMP_MODE}" == "zram" ]]; then
-  apply_sysctl vm.swappiness 130
+  apply_sysctl vm.swappiness 60
 elif [[ "${COMP_MODE}" == "zswap" ]]; then
-  apply_sysctl vm.swappiness 100
+  apply_sysctl vm.swappiness 60
 else
   apply_sysctl vm.swappiness 15
 fi

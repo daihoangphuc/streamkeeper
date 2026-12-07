@@ -62,7 +62,12 @@ from packages.db.models import (
     User,
     WorkerNode,
 )
-from packages.db.session import get_session, session_scope, storage_key_prefix_filter
+from packages.db.session import (
+    SessionFactory,
+    get_session,
+    session_scope,
+    storage_key_prefix_filter,
+)
 from packages.storage.telegram_client import TelegramAPIError, TelegramFloodWaitError
 
 log = get_logger("api.nodes")
@@ -132,45 +137,60 @@ def _node_is_online(last_heartbeat_at, timeout_seconds: float) -> tuple[bool, An
 async def require_node_auth(
     request: Request,
     x_node_auth: str | None = Header(None),
-    db: AsyncSession = Depends(get_session),
 ) -> AuthenticatedNode:
-    """Authenticate a per-node bearer token; shared bootstrap keys never authorize work."""
+    """Authenticate a per-node bearer token; shared bootstrap keys never authorize work.
+
+    Opens a short-lived `SessionFactory()` session instead of `Depends(get_session)`
+    so the SQLite QueuePool connection is closed and returned in <1 ms BEFORE route
+    handlers perform long-running external HTTP I/O (Telegram uploads, stream resolution),
+    and only commits when `last_used_at` actually changes.
+    """
     clean = (x_node_auth or "").strip()
     if not clean:
         raise HTTPException(status_code=401, detail="Invalid node auth token")
-    token_row = (
-        await db.execute(
-            select(EdgeNodeToken).where(
-                EdgeNodeToken.token_hash == _hash_node_token(clean),
-                EdgeNodeToken.revoked_at.is_(None),
-                EdgeNodeToken.expires_at > utc_now(),
+
+    db = SessionFactory()
+    try:
+        token_row = (
+            await db.execute(
+                select(EdgeNodeToken).where(
+                    EdgeNodeToken.token_hash == _hash_node_token(clean),
+                    EdgeNodeToken.revoked_at.is_(None),
+                    EdgeNodeToken.expires_at > utc_now(),
+                )
             )
-        )
-    ).scalar_one_or_none()
-    if token_row is None:
-        log.warning("node_auth_unauthorized", token_provided=True)
-        raise HTTPException(status_code=401, detail="Invalid node auth token")
-    node = await db.get(WorkerNode, token_row.node_id)
-    if node is None:
-        raise HTTPException(status_code=401, detail="Invalid node auth token")
+        ).scalar_one_or_none()
+        if token_row is None:
+            log.warning("node_auth_unauthorized", token_provided=True)
+            raise HTTPException(status_code=401, detail="Invalid node auth token")
+        node = await db.get(WorkerNode, token_row.node_id)
+        if node is None:
+            raise HTTPException(status_code=401, detail="Invalid node auth token")
+        scopes = list(token_row.scopes or [])
 
-    now_mono = time.monotonic()
-    cutoff = now_mono - 60
-    _prune_stale_rate_keys(cutoff)
-    recent = [t for t in _NODE_RATE.get(str(node.id), []) if t > cutoff]
-    if request.url.path.endswith(("/heartbeat", "/claim-job", "/claim-export-job")):
-        limit = 120 if request.url.path.endswith("/heartbeat") else 60
-        if len(recent) >= limit:
-            raise HTTPException(status_code=429, detail="Node rate limit exceeded", headers={"Retry-After": "60"})
-        recent.append(now_mono)
-        _NODE_RATE[str(node.id)] = recent
+        now_mono = time.monotonic()
+        cutoff = now_mono - 60
+        _prune_stale_rate_keys(cutoff)
+        recent = [t for t in _NODE_RATE.get(str(node.id), []) if t > cutoff]
+        if request.url.path.endswith(("/heartbeat", "/claim-job", "/claim-export-job")):
+            limit = 120 if request.url.path.endswith("/heartbeat") else 60
+            if len(recent) >= limit:
+                raise HTTPException(
+                    status_code=429,
+                    detail="Node rate limit exceeded",
+                    headers={"Retry-After": "60"},
+                )
+            recent.append(now_mono)
+            _NODE_RATE[str(node.id)] = recent
 
-    now_utc = utc_now()
-    last_used = as_utc(token_row.last_used_at)
-    flush_after = float(get_settings().node_token_last_used_flush_seconds)
-    if last_used is None or flush_after <= 0 or (now_utc - last_used).total_seconds() >= flush_after:
-        token_row.last_used_at = now_utc
-        await db.commit()
+        now_utc = utc_now()
+        last_used = as_utc(token_row.last_used_at)
+        flush_after = float(get_settings().node_token_last_used_flush_seconds)
+        if last_used is None or flush_after <= 0 or (now_utc - last_used).total_seconds() >= flush_after:
+            token_row.last_used_at = now_utc
+            await db.commit()
+    finally:
+        await db.close()
 
     path = request.url.path
     required_scope = (
@@ -180,7 +200,7 @@ async def require_node_auth(
         "upload" if path.endswith(("/upload-segment", "/upload-manifest", "/upload-export-file", "/complete-export-job")) else
         "export" if path.endswith(("/report-export-progress", "/fail-export-job")) else None
     )
-    if required_scope is None or required_scope not in (token_row.scopes or []):
+    if required_scope is None or required_scope not in scopes:
         raise HTTPException(status_code=403, detail="Node token scope does not allow this action")
     if path.endswith(
         (
@@ -195,7 +215,7 @@ async def require_node_auth(
         log.debug("edge_node.request", node_id=str(node.id), node_name=node.node_name, path=path)
     else:
         log.info("edge_node.request", node_id=str(node.id), node_name=node.node_name, path=path)
-    return AuthenticatedNode(node, list(token_row.scopes or []))
+    return AuthenticatedNode(node, scopes)
 
 
 @router.get("/auth-secret", response_model=dict[str, Any])
@@ -386,15 +406,20 @@ async def heartbeat_node(
     node = auth.node
     node_name = node.node_name
 
-    node.cpu_usage_pct = req.cpu_usage_pct
-    node.memory_usage_pct = req.memory_usage_pct
-    node.disk_free_gb = req.disk_free_gb
-    node.active_slots = req.active_slots
+    new_status = "online" if node.status == "offline" else node.status
+    node_values: dict[str, Any] = {
+        "cpu_usage_pct": req.cpu_usage_pct,
+        "memory_usage_pct": req.memory_usage_pct,
+        "disk_free_gb": req.disk_free_gb,
+        "active_slots": req.active_slots,
+        "last_heartbeat_at": now,
+    }
     if req.system_info:
-        node.system_info = req.system_info
-    node.last_heartbeat_at = now
-    if node.status == "offline":
-        node.status = "online"
+        node_values["system_info"] = req.system_info
+    if new_status != node.status:
+        node_values["status"] = new_status
+    await db.execute(update(WorkerNode).where(WorkerNode.id == node.id).values(**node_values))
+    node.status = new_status
 
     valid_uuids: list[uuid.UUID] = []
     for sid in req.active_session_ids:
@@ -458,7 +483,6 @@ async def heartbeat_node(
 async def claim_job_for_node(
     req: ClaimJobRequest,
     auth: AuthenticatedNode = Depends(require_node_auth),
-    db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Allows an Edge Worker to atomically claim the oldest pending recording session."""
     now = utc_now()
@@ -467,42 +491,46 @@ async def claim_job_for_node(
     if node.status in ("paused", "draining", "offline"):
         return {"has_job": False, "reason": f"node is {node.status}"}
 
-    query = select(RecordingSession).where(
-        RecordingSession.status == "pending",
-        RecordingSession.stop_requested.is_(False),
-        or_(RecordingSession.worker_id.is_(None), RecordingSession.worker_id == node_name),
-    )
-    if node.region and node.region != "default":
-        query = query.where(
-            or_(RecordingSession.node_region == node.region, RecordingSession.node_region.is_(None))
-        )
-    row = (await db.execute(query.order_by(RecordingSession.created_at).limit(1))).scalar_one_or_none()
-    if not row:
-        return {"has_job": False}
-
-    session_id = row.id
-    update_res = await db.execute(
-        update(RecordingSession)
-        .where(
-            RecordingSession.id == session_id,
+    async with session_scope() as db:
+        query = select(RecordingSession).where(
             RecordingSession.status == "pending",
             RecordingSession.stop_requested.is_(False),
+            or_(RecordingSession.worker_id.is_(None), RecordingSession.worker_id == node_name),
         )
-        .values(
-            status="claimed",
-            phase="claimed",
-            worker_id=node_name,
-            heartbeat_at=now,
-            started_at=now,
-        )
-    )
-    if update_res.rowcount == 0:
-        await db.rollback()
-        return {"has_job": False}
-    from packages.db.storage_routing import pin_session_storage_routing
+        if node.region and node.region != "default":
+            query = query.where(
+                or_(RecordingSession.node_region == node.region, RecordingSession.node_region.is_(None))
+            )
+        row = (await db.execute(query.order_by(RecordingSession.created_at).limit(1))).scalar_one_or_none()
+        if not row:
+            return {"has_job": False}
 
-    await pin_session_storage_routing(db, row)
-    await db.commit()
+        session_id = row.id
+        target_id = row.target_id
+        initial_room_id = row.room_external_id
+        update_res = await db.execute(
+            update(RecordingSession)
+            .where(
+                RecordingSession.id == session_id,
+                RecordingSession.status == "pending",
+                RecordingSession.stop_requested.is_(False),
+            )
+            .values(
+                status="claimed",
+                phase="claimed",
+                worker_id=node_name,
+                heartbeat_at=now,
+                started_at=now,
+            )
+        )
+        if update_res.rowcount == 0:
+            await db.rollback()
+            return {"has_job": False}
+        from packages.db.storage_routing import pin_session_storage_routing
+
+        await pin_session_storage_routing(db, row)
+        target = (await db.execute(select(Target).where(Target.id == target_id))).scalar_one_or_none()
+
     log.info(
         "edge_node.job_claimed",
         node_id=str(node.id),
@@ -511,15 +539,16 @@ async def claim_job_for_node(
         at=now.isoformat(),
     )
 
-    target = (await db.execute(select(Target).where(Target.id == row.target_id))).scalar_one_or_none()
+    # DB session is now closed; resolve stream candidates over external HTTP without
+    # holding a SQLite QueuePool connection across 7-12s network I/O.
     stream_candidates: list[dict[str, Any]] = []
-    effective_room_id = row.room_external_id
+    effective_room_id = initial_room_id
     if target and target.external_username:
         stream_candidates, effective_room_id, _ = await resolve_session_stream_candidates(
-            db,
+            None,
             target,
             session_id,
-            row.room_external_id,
+            initial_room_id,
             include_live_check=False,
             resolve_timeout=7.0,
             fallback_timeout=5.0,
@@ -530,7 +559,7 @@ async def claim_job_for_node(
         "has_job": True,
         "session": {
             "id": str(session_id),
-            "target_id": str(row.target_id),
+            "target_id": str(target_id),
             "external_username": target.external_username if target else "unknown",
             "platform": target.platform.code if target and target.platform else "tiktok",
             "quality_pref": target.quality_pref if target else "source",
@@ -545,21 +574,21 @@ async def claim_job_for_node(
 async def refresh_stream_for_node(
     req: RefreshStreamRequest,
     auth: AuthenticatedNode = Depends(require_node_auth),
-    db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Resolve fresh stream candidates for a currently recording session on this edge node."""
     session_uuid = _parse_uuid_or_400(req.session_id, "session UUID")
-    sess = (await db.execute(select(RecordingSession).where(RecordingSession.id == session_uuid))).scalar_one_or_none()
-    if not sess or sess.status not in ("claimed", "recording") or sess.worker_id != auth.node.node_name:
-        return {"candidates": [], "is_live": False}
+    async with session_scope() as db:
+        sess = (await db.execute(select(RecordingSession).where(RecordingSession.id == session_uuid))).scalar_one_or_none()
+        if not sess or sess.status not in ("claimed", "recording") or sess.worker_id != auth.node.node_name:
+            return {"candidates": [], "is_live": False}
 
-    target = (await db.execute(select(Target).where(Target.id == sess.target_id))).scalar_one_or_none()
-    if target is None or target.platform is None:
-        return {"candidates": [], "is_live": False}
+        target = (await db.execute(select(Target).where(Target.id == sess.target_id))).scalar_one_or_none()
+        if target is None or target.platform is None:
+            return {"candidates": [], "is_live": False}
+        room_hint = sess.room_external_id or (target.metadata_json or {}).get("room_id")
 
-    room_hint = sess.room_external_id or (target.metadata_json or {}).get("room_id")
     candidates, _updated_room, is_live = await resolve_session_stream_candidates(
-        db,
+        None,
         target,
         session_uuid,
         room_hint,
@@ -634,13 +663,14 @@ def _create_upload_tempfile():
 async def upload_segment(
     request: Request,
     auth: AuthenticatedNode = Depends(require_node_auth),
-    db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Receives a recorded .ts segment or thumbnail from an Edge Node and stores it.
 
     Multipart parsing is intentionally performed AFTER `require_node_auth` succeeds
     so unauthenticated clients cannot trigger pre-auth SpooledTemporaryFile disk/RAM
-    exhaustion.
+    exhaustion. DB lookup uses a short-lived `session_scope()` released BEFORE
+    `storage.upload_file(...)` so concurrent Telegram uploads can NEVER deadlock the
+    bounded SQLite QueuePool.
     """
     form = await request.form()
     file: StarletteUploadFile | None = None
@@ -698,13 +728,17 @@ async def upload_segment(
         ):
             raise HTTPException(status_code=415, detail="Invalid media content")
 
-        owned_session = (
-            await db.execute(select(RecordingSession).where(RecordingSession.id == session_uuid))
-        ).scalar_one_or_none()
-        if owned_session is None or owned_session.worker_id != auth.node.node_name:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
-        if owned_session.status not in ("claimed", "recording", "finalizing"):
-            raise HTTPException(status_code=409, detail="Session is not active")
+        from packages.db.storage_routing import get_session_storage_credentials
+
+        async with session_scope() as db:
+            owned_session = (
+                await db.execute(select(RecordingSession).where(RecordingSession.id == session_uuid))
+            ).scalar_one_or_none()
+            if owned_session is None or owned_session.worker_id != auth.node.node_name:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+            if owned_session.status not in ("claimed", "recording", "finalizing"):
+                raise HTTPException(status_code=409, detail="Session is not active")
+            chat_id, bot_token = await get_session_storage_credentials(db, session_uuid)
 
         total_len = len(first_chunk)
         size_limit = 8 * 1024 * 1024 if detected_type.startswith("image/") else max_size
@@ -733,11 +767,9 @@ async def upload_segment(
 
             canonical_sid = str(session_uuid)
             storage_key = f"{canonical_sid}/{filename}"
-            from packages.db.storage_routing import get_session_storage_credentials
             from packages.storage import get_storage
 
             storage = get_storage()
-            chat_id, bot_token = await get_session_storage_credentials(db, session_uuid)
             res = await storage.upload_file(
                 tmp_path, storage_key, content_type=detected_type, chat_id=chat_id, bot_token=bot_token
             )
@@ -773,7 +805,6 @@ async def upload_segment(
 async def upload_manifest(
     request: Request,
     auth: AuthenticatedNode = Depends(require_node_auth),
-    db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     """Receives the final index.m3u8 manifest from an Edge Node and uploads to storage."""
     form = await request.form()
@@ -790,40 +821,30 @@ async def upload_manifest(
     finally:
         await form.close()
     session_uuid = _parse_uuid_or_400(session_id, "session UUID")
-    owned_session = (
-        await db.execute(select(RecordingSession).where(RecordingSession.id == session_uuid))
-    ).scalar_one_or_none()
-    if owned_session is None or owned_session.worker_id != auth.node.node_name:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
-    if owned_session.status not in ("claimed", "recording", "finalizing"):
-        raise HTTPException(status_code=409, detail="Session is not active")
-    if (
-        len(manifest_content.encode("utf-8")) > 2 * 1024 * 1024
-        or not validate_safe_hls_manifest(manifest_content)
-    ):
-        log.warning(
-            "upload_manifest.invalid_manifest",
-            session_id=session_id,
-            size_bytes=len(manifest_content.encode("utf-8")),
-        )
-        raise HTTPException(status_code=415, detail="Invalid HLS manifest")
-
     canonical_sid = str(session_uuid)
-    storage_key = f"{canonical_sid}/index.m3u8"
-    from apps.postprocess_worker.finalize import close_playlist
+
     from packages.db.storage_routing import get_session_storage_credentials
-    from packages.storage import get_storage
 
-    storage = get_storage()
+    seg_sizes: dict[str, int] = {}
+    async with session_scope() as db:
+        owned_session = (
+            await db.execute(select(RecordingSession).where(RecordingSession.id == session_uuid))
+        ).scalar_one_or_none()
+        if owned_session is None or owned_session.worker_id != auth.node.node_name:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+        if owned_session.status not in ("claimed", "recording", "finalizing"):
+            raise HTTPException(status_code=409, detail="Session is not active")
+        if (
+            len(manifest_content.encode("utf-8")) > 2 * 1024 * 1024
+            or not validate_safe_hls_manifest(manifest_content)
+        ):
+            log.warning(
+                "upload_manifest.invalid_manifest",
+                session_id=session_id,
+                size_bytes=len(manifest_content.encode("utf-8")),
+            )
+            raise HTTPException(status_code=415, detail="Invalid HLS manifest")
 
-    def _write_temp_manifest(content: str) -> str:
-        with tempfile.NamedTemporaryFile(delete=False, suffix=".m3u8", mode="w", encoding="utf-8") as tmp:
-            tmp.write(content)
-            return tmp.name
-
-    tmp_path = await asyncio.to_thread(_write_temp_manifest, manifest_content)
-    try:
-        seg_sizes: dict[str, int] = {}
         try:
             seg_rows = (
                 await db.execute(
@@ -840,10 +861,24 @@ async def upload_manifest(
             }
         except Exception:  # noqa: BLE001
             seg_sizes = {}
+        chat_id, bot_token = await get_session_storage_credentials(db, session_uuid)
+
+    storage_key = f"{canonical_sid}/index.m3u8"
+    from apps.postprocess_worker.finalize import close_playlist
+    from packages.storage import get_storage
+
+    storage = get_storage()
+
+    def _write_temp_manifest(content: str) -> str:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".m3u8", mode="w", encoding="utf-8") as tmp:
+            tmp.write(content)
+            return tmp.name
+
+    tmp_path = await asyncio.to_thread(_write_temp_manifest, manifest_content)
+    try:
         await asyncio.to_thread(
             close_playlist, tmp_path, extra_segment_sizes=seg_sizes or None
         )
-        chat_id, bot_token = await get_session_storage_credentials(db, session_uuid)
         res = await storage.upload_file(
             tmp_path,
             storage_key,
