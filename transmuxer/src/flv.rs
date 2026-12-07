@@ -54,19 +54,21 @@ impl AacConfig {
             return Err(TransmuxError::Parse("truncated AAC AudioSpecificConfig".into()));
         }
         let mut aot = (asc[0] >> 3) & 0x1F;
-        let sampling_freq_index;
-        let channel_config;
-        if aot == 31 {
+        let (sampling_freq_index, channel_config) = if aot == 31 {
             if asc.len() < 3 {
                 return Err(TransmuxError::Parse("truncated extended AAC AudioSpecificConfig".into()));
             }
             aot = 32 + (((asc[0] & 0x07) << 3) | ((asc[1] >> 5) & 0x07));
-            sampling_freq_index = (asc[1] >> 1) & 0x0F;
-            channel_config = ((asc[1] & 0x01) << 3) | ((asc[2] >> 5) & 0x07);
+            (
+                (asc[1] >> 1) & 0x0F,
+                ((asc[1] & 0x01) << 3) | ((asc[2] >> 5) & 0x07),
+            )
         } else {
-            sampling_freq_index = ((asc[0] & 0x07) << 1) | ((asc[1] >> 7) & 0x01);
-            channel_config = (asc[1] >> 3) & 0x0F;
-        }
+            (
+                ((asc[0] & 0x07) << 1) | ((asc[1] >> 7) & 0x01),
+                (asc[1] >> 3) & 0x0F,
+            )
+        };
         if sampling_freq_index >= 13 {
             return Err(TransmuxError::Unsupported(format!(
                 "unsupported AAC sampling_freq_index {sampling_freq_index}"

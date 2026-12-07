@@ -376,8 +376,7 @@ impl MpegTsMuxer {
             let remaining = total_len - cursor;
             let need_first_af = first && (random_access || pcr_90k.is_some());
 
-            let payload_offset: usize;
-            if need_first_af {
+            let payload_offset: usize = if need_first_af {
                 let has_pcr = pcr_90k.is_some();
                 // Minimum adaptation field payload: 1 flags byte + (6 bytes if PCR).
                 let min_af_body = 1 + if has_pcr { 6 } else { 0 };
@@ -401,7 +400,7 @@ impl MpegTsMuxer {
                     encode_pcr(&mut pkt[6..12], pcr);
                 }
                 // Stuffing bytes are already 0xFF from array init.
-                payload_offset = 5 + af_len;
+                5 + af_len
             } else if remaining < TS_PACKET_SIZE - 4 {
                 let stuffing = (TS_PACKET_SIZE - 4) - remaining;
                 pkt[3] = 0x30 | (cc & 0x0F);
@@ -411,11 +410,11 @@ impl MpegTsMuxer {
                     pkt[4] = (stuffing - 1) as u8;
                     pkt[5] = 0x00; // adaptation flags = 0
                 }
-                payload_offset = 4 + stuffing;
+                4 + stuffing
             } else {
                 pkt[3] = 0x10 | (cc & 0x0F); // payload only
-                payload_offset = 4;
-            }
+                4
+            };
 
             let copy_len = TS_PACKET_SIZE - payload_offset;
             copy_from_two_slices(&mut pkt[payload_offset..TS_PACKET_SIZE], pes_hdr, payload, cursor);
