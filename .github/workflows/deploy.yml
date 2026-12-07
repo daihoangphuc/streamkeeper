@@ -98,7 +98,7 @@ jobs:
             exit 0
           fi
 
-          has_match() { printf '%s\n' "$FILES" | grep -Eq "$1"; }
+          has_match() { grep -Eq "$1" <<< "$FILES"; }
 
           BACKEND_CODE=false
           BACKEND_IMAGE=false
@@ -154,16 +154,6 @@ jobs:
         run: uv sync --locked --extra dev --no-install-project
 
       - name: Run pytest, ruff, pip-audit & compose validation in parallel
-        env:
-          SECRET_KEY: ci-validation-secret-placeholder-32chars
-          TELEGRAM_BOT_TOKEN: 123456:ci-placeholder-token
-          TELEGRAM_CHAT_ID: "-1001234567890"
-          IMAGE_REPO: ghcr.io/example
-          IMAGE_TAG: ci
-          R2_ACCOUNT_ID: 0123456789abcdef0123456789abcdef
-          R2_BUCKET: streamkeeper-assets
-          R2_ACCESS_KEY_ID: ci-r2-access-key
-          R2_SECRET_ACCESS_KEY: ci-r2-secret-key
         run: |
           set -euo pipefail
 
@@ -178,7 +168,18 @@ jobs:
           ) > /tmp/ci-audit.log 2>&1 &
           PID_AUDIT=$!
 
+          # Scope dummy Docker Compose env vars strictly inside this subshell so they
+          # NEVER leak into pytest (e.g. R2_* would break unconfigured-R2 unit tests).
           (
+            export SECRET_KEY=ci-validation-secret-placeholder-32chars
+            export TELEGRAM_BOT_TOKEN=123456:ci-placeholder-token
+            export TELEGRAM_CHAT_ID="-1001234567890"
+            export IMAGE_REPO=ghcr.io/example
+            export IMAGE_TAG=ci
+            export R2_ACCOUNT_ID=0123456789abcdef0123456789abcdef
+            export R2_BUCKET=streamkeeper-assets
+            export R2_ACCESS_KEY_ID=ci-r2-access-key
+            export R2_SECRET_ACCESS_KEY=ci-r2-secret-key
             docker compose -f docker/docker-compose.sqlite.yml config -q
             docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.prod.yml config -q
             docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.staging.yml config -q
@@ -417,7 +418,7 @@ jobs:
           provenance: false
           sbom: false
           cache-from: type=gha,scope=${{ matrix.component }}
-          cache-to: type=gha,mode=max,compression=zstd,scope=${{ matrix.component }}
+          cache-to: type=gha,mode=max,ignore-error=true,scope=${{ matrix.component }}
 
       - name: Trivy image scan (in-line gate before GHCR push)
         if: steps.prep.outputs.changed == 'true' || steps.retag.outputs.retagged != 'true'
@@ -448,9 +449,9 @@ jobs:
   # ────────────────────────────────────────────────────────────────
   deploy:
     name: Deploy to VPS (${{ github.event.inputs.environment || 'production' }})
-    needs: [build, backend_quality, gateway_quality]
+    needs: [changes, build, backend_quality, gateway_quality]
     # Chạy sau khi build+quality success HOẶC khi rollback-only dispatch; never on PR.
-    if: always() && !cancelled() && github.event_name != 'pull_request' && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.backend_quality.result == 'success' || needs.backend_quality.result == 'skipped') && (needs.gateway_quality.result == 'success' || needs.gateway_quality.result == 'skipped')
+    if: always() && !cancelled() && github.event_name != 'pull_request' && (needs.changes.result == 'success' || needs.changes.result == 'skipped') && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.backend_quality.result == 'success' || needs.backend_quality.result == 'skipped') && (needs.gateway_quality.result == 'success' || needs.gateway_quality.result == 'skipped')
     permissions:
       contents: read
       packages: read
@@ -633,7 +634,7 @@ jobs:
             BK="streamkeeper-$(date +%Y%m%d_%H%M%S).db"
             BK_PATH="/data/streamkeeper/backups/${BK}"
             BK_RC=0
-            $COMPOSE run --rm --no-deps --entrypoint python api -c "import glob, os, sqlite3; bkdir='/data/streamkeeper/backups'; os.makedirs(bkdir, exist_ok=True); db='/data/streamkeeper/streamkeeper.db'; os.path.exists(db) or exit(2); s=sqlite3.connect(db); d=sqlite3.connect('${BK_PATH}'); s.backup(d); d.close(); s.close(); c=sqlite3.connect('${BK_PATH}'); assert c.execute('PRAGMA quick_check').fetchone()[0]=='ok'; c.close(); old=sorted(glob.glob(bkdir+'/streamkeeper-*.db'), key=os.path.getmtime, reverse=True)[7:]; [os.remove(p) for p in old]" || BK_RC=$?
+            $COMPOSE run -T --rm --no-deps --entrypoint python api -c "import glob, os, sqlite3, sys; bkdir='/data/streamkeeper/backups'; os.makedirs(bkdir, exist_ok=True); db='/data/streamkeeper/streamkeeper.db'; os.path.exists(db) or sys.exit(2); s=sqlite3.connect(db); d=sqlite3.connect('${BK_PATH}'); s.backup(d); d.close(); s.close(); c=sqlite3.connect('${BK_PATH}'); assert c.execute('PRAGMA quick_check').fetchone()[0]=='ok'; c.close(); old=sorted(glob.glob(bkdir+'/streamkeeper-*.db'), key=os.path.getmtime, reverse=True)[7:]; [os.remove(p) for p in old]" || BK_RC=$?
             if [ "$BK_RC" -eq 0 ]; then
               echo "Clean offline DB backup verified: ${BK}"
             elif [ "$BK_RC" -eq 2 ]; then
@@ -656,8 +657,8 @@ jobs:
                 return 1
               fi
 
-              # Gộp alembic upgrade head + alembic current trong 1 lần boot container
-              POST_REV="$($COMPOSE run --rm --no-deps --entrypoint sh api -c 'alembic upgrade head >&2 && alembic current | awk "{print \$1}" | head -n1')" || {
+              # Gộp alembic upgrade head + alembic current trong 1 lần boot container (-T tách bạch stdout/stderr)
+              POST_REV="$($COMPOSE run -T --rm --no-deps --entrypoint sh api -c 'alembic upgrade head >&2 && alembic current' | awk 'NR==1 {print $1}')" || {
                 echo "ERROR: database migration failed; aborting deployment."
                 return 1
               }
