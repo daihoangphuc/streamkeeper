@@ -127,7 +127,7 @@ def test_orjson_logging_middleware_header_cache_and_mask_fastpath():
 
 def test_runtime_docker_and_kernel_1gb_optimizations_present():
     df = (ROOT / "docker/backend.Dockerfile").read_text(encoding="utf-8")
-    assert "libmimalloc2.0" in df
+    assert "libmimalloc3" in df
     assert "LD_PRELOAD=/usr/local/lib/libmimalloc.so" in df
     assert '"--loop", "uvloop", "--http", "httptools"' in df
 

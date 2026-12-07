@@ -87,9 +87,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # layer so CVEs in shared libs (curl/openssl/glibc/...) do not block deploy.
 RUN : "${OS_SECURITY_EPOCH}" \
     && apt-get update \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl libmimalloc2.0 \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl libmimalloc3 \
     && DEBIAN_FRONTEND=noninteractive apt-get dist-upgrade -y \
-    && ln -sf "$(find /usr/lib -name 'libmimalloc.so.2*' -type f | head -n 1)" /usr/local/lib/libmimalloc.so \
+    && MI_LIB="$(find /usr/lib -name 'libmimalloc.so.*' -type f | head -n 1)" \
+    && test -n "${MI_LIB}" \
+    && ln -sf "${MI_LIB}" /usr/local/lib/libmimalloc.so \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 # Dùng dist-upgrade (không phải upgrade) để lấy cả bản vá cần đổi dependency.
@@ -127,7 +129,8 @@ ENV LD_PRELOAD=/usr/local/lib/libmimalloc.so \
     MIMALLOC_EAGER_COMMIT=0
 
 USER 10001:10001
-RUN /usr/local/bin/streamkeeper-transmuxer --version
+RUN /usr/local/bin/streamkeeper-transmuxer --version \
+    && python -c "import orjson, uvloop, httptools; print('runtime ok')"
 
 EXPOSE 8000
 
