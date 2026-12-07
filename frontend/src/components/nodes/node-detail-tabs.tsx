@@ -487,6 +487,8 @@ export function NodeSettingsTab({
   isSaving,
   onSave,
   dockerCmd,
+  linuxOneShotCmd,
+  linuxOneShotDisplayCmd,
   copiedKey,
   onCopy,
 }: {
@@ -502,6 +504,8 @@ export function NodeSettingsTab({
   isSaving: boolean;
   onSave: () => void;
   dockerCmd: string;
+  linuxOneShotCmd: string;
+  linuxOneShotDisplayCmd: string;
   copiedKey: string | null;
   onCopy: (text: string, key: string) => void;
 }) {
@@ -662,6 +666,34 @@ export function NodeSettingsTab({
         </div>
         <pre className="text-[11px] leading-relaxed select-all whitespace-pre-wrap">
           {dockerCmd}
+        </pre>
+      </div>
+
+      <div className="terminal p-4 text-signal">
+        <div className="mb-2 flex items-center justify-between border-b border-border pb-2 data-label">
+          <span className="flex items-center gap-1.5">
+            <Terminal className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+            {isVi
+              ? "Lệnh 1-Shot Linux SSH / Container (No-Docker)"
+              : "1-Shot Linux SSH / Container (No-Docker)"}
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={() => onCopy(linuxOneShotCmd, "linux-cmd")}
+            className="text-primary hover:underline font-semibold"
+          >
+            {copiedKey === "linux-cmd" ? (
+              <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
+            ) : (
+              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            {isVi ? "Sao chép lệnh" : "Copy Command"}
+          </Button>
+        </div>
+        <pre className="text-[11px] leading-relaxed select-all whitespace-pre-wrap">
+          {linuxOneShotDisplayCmd}
         </pre>
       </div>
     </div>

@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Copy, Eye, EyeOff, Terminal, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Check, Copy, Eye, EyeOff, Terminal, X } from "lucide-react";
 import { lazyToast as toast } from "@/lib/lazy-toast";
 
 import type { IssueTokenOverrides } from "@/components/nodes/use-node-provisioning";
@@ -7,6 +7,14 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { getNodeApiOrigin } from "@/lib/api-client";
+import {
+  buildLinuxOneShotCommand,
+  buildLinuxOpsSnippet,
+  getEdgeInstallScriptUrl,
+  maskWorkerToken,
+} from "@/lib/node-deploy-commands";
+
+type SetupPlatformTab = "docker" | "linux" | "hf" | "colab" | "koyeb";
 
 export function NodeSetupModal({
   open,
@@ -41,11 +49,13 @@ export function NodeSetupModal({
   setCustomMaxSlots: (v: number) => void;
   onIssueToken: (overrides?: IssueTokenOverrides) => void;
 }) {
-  const [setupTab, setSetupTab] = useState<"docker" | "hf" | "colab" | "koyeb">("docker");
+  const [setupTab, setSetupTab] = useState<SetupPlatformTab>("docker");
   const [showPlainToken, setShowPlainToken] = useState(false);
   const [draftNodeName, setDraftNodeName] = useState(customNodeName);
   const [draftRegion, setDraftRegion] = useState(customNodeRegion);
   const [draftMaxSlots, setDraftMaxSlots] = useState(String(customMaxSlots));
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -54,19 +64,50 @@ export function NodeSetupModal({
     setDraftMaxSlots(String(customMaxSlots));
   }, [open, customNodeName, customNodeRegion, customMaxSlots]);
 
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
   const parsedSlots = Number.parseInt(draftMaxSlots, 10);
   const safeSlots =
     Number.isFinite(parsedSlots) && parsedSlots > 0 ? Math.min(100, parsedSlots) : 10;
 
   const trimmedToken = workerAuthToken.trim();
-  const maskedToken = `${trimmedToken.slice(0, 8)}…${trimmedToken.slice(-6)}`;
-  const shortMaskedToken = `${trimmedToken.slice(0, 8)}…`;
+  const maskedToken = maskWorkerToken(trimmedToken);
+  const shortMaskedToken = maskWorkerToken(trimmedToken, true);
 
   const resolvedNodeName = trimmedToken && issuedNodeName ? issuedNodeName : draftNodeName.trim();
   const dockerNodeNameArg = resolvedNodeName
     ? `"${resolvedNodeName}"`
     : '"edge-vps-$(hostname)-$(date +%H%M%S)"';
   const dockerRegionArg = draftRegion.trim() || "default";
+
+  const nodeApiOrigin = getNodeApiOrigin();
+  const installScriptUrl = getEdgeInstallScriptUrl();
+
+  const linuxCopyCmd = buildLinuxOneShotCommand({
+    scriptUrl: installScriptUrl,
+    masterApiUrl: nodeApiOrigin,
+    nodeName: resolvedNodeName,
+    region: dockerRegionArg,
+    maxSlots: safeSlots,
+    workerAuthToken: trimmedToken,
+    maskToken: false,
+  });
+  const linuxDisplayCmd = buildLinuxOneShotCommand({
+    scriptUrl: installScriptUrl,
+    masterApiUrl: nodeApiOrigin,
+    nodeName: resolvedNodeName,
+    region: dockerRegionArg,
+    maxSlots: safeSlots,
+    workerAuthToken: trimmedToken,
+    maskToken: !showPlainToken,
+  });
+  const linuxOpsSnippet = buildLinuxOpsSnippet();
 
   const hfNodeName = resolvedNodeName || "hf-worker-eu";
   const hfRegion = draftRegion.trim() || "hf-eu";
@@ -77,16 +118,33 @@ export function NodeSetupModal({
   const colabSlots =
     Number.isFinite(parsedSlots) && parsedSlots > 0 ? Math.min(100, parsedSlots) : 20;
 
-  const copySnippet = (text: string, okMessage: string) => {
+  const copySnippet = (key: string, text: string, okMessage: string) => {
     void navigator.clipboard
       .writeText(text)
-      .then(() => toast.success(okMessage))
+      .then(() => {
+        setCopiedKey(key);
+        toast.success(okMessage);
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current);
+        }
+        copyTimerRef.current = window.setTimeout(() => {
+          copyTimerRef.current = null;
+          setCopiedKey((curr) => (curr === key ? null : curr));
+        }, 2000);
+      })
       .catch(() =>
         toast.error(
           lang === "vi" ? "Không thể sao chép vào bộ nhớ tạm." : "Failed to copy to clipboard.",
         ),
       );
   };
+
+  const renderCopyIcon = (key: string) =>
+    copiedKey === key ? (
+      <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
+    ) : (
+      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+    );
 
   return (
     <Dialog
@@ -107,8 +165,8 @@ export function NodeSetupModal({
               </DialogTitle>
               <DialogDescription className="text-xs text-muted-foreground">
                 {lang === "vi"
-                  ? "Chọn nền tảng máy chủ đám mây miễn phí để kết nối vào cụm ghi hình phân tán"
-                  : "Choose a free cloud platform to attach as a distributed recording worker"}
+                  ? "Chọn nền tảng máy chủ hoặc container SSH để kết nối vào cụm ghi hình phân tán"
+                  : "Choose a cloud host, Docker VPS, or bare Linux SSH container to attach as a worker"}
               </DialogDescription>
             </div>
           </div>
@@ -126,7 +184,7 @@ export function NodeSetupModal({
 
         <Tabs
           value={setupTab}
-          onValueChange={(v) => setSetupTab(v as "docker" | "hf" | "colab" | "koyeb")}
+          onValueChange={(v) => setSetupTab(v as SetupPlatformTab)}
           className="mt-4 flex min-h-0 flex-1 flex-col"
         >
           <TabsList
@@ -135,6 +193,7 @@ export function NodeSetupModal({
           >
             {[
               { id: "docker", label: "🐳 Docker (VPS / Codespaces / PC)" },
+              { id: "linux", label: "🐚 Linux SSH / Container (No-Docker)" },
               { id: "hf", label: "🤗 Hugging Face Spaces (Free 24/7)" },
               { id: "colab", label: "🧠 Google Colab & Kaggle (30GB RAM)" },
               { id: "koyeb", label: "⚡ Koyeb & PaaS Cloud" },
@@ -142,7 +201,13 @@ export function NodeSetupModal({
               <TabsTrigger
                 key={tab.id}
                 value={tab.id}
-                className="touch-44 shrink-0 whitespace-nowrap rounded-lg bg-accent/60 px-3 py-2 text-xs font-semibold text-muted-foreground hover:bg-accent hover:text-foreground data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+                onClick={(e) =>
+                  e.currentTarget.scrollIntoView({
+                    block: "nearest",
+                    inline: "nearest",
+                  })
+                }
+                className="touch-44 shrink-0 whitespace-nowrap rounded-lg border border-transparent bg-accent/60 px-3 py-2 text-xs font-semibold text-muted-foreground hover:bg-accent hover:text-foreground data-[state=active]:border-primary data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
               >
                 {tab.label}
               </TabsTrigger>
@@ -150,13 +215,8 @@ export function NodeSetupModal({
           </TabsList>
 
           <div className="mt-4 flex-1 space-y-4 overflow-y-auto pr-1">
-            <TabsContent value="docker" className="mt-0 space-y-3">
-              <p className="text-xs text-muted-foreground">
-                {lang === "vi"
-                  ? "Chạy container Docker Rust siêu nhẹ (~10MB RAM idle, tích hợp sẵn FFmpeg 7.1) trên bất kỳ máy chủ VPS (Codespaces, DigitalOcean, Oracle, PC ở nhà). Tự động ghi hình và đồng bộ thẳng về Cloud Archive."
-                  : "Run this ultra-lightweight Rust Docker container (~10MB idle RAM, bundled static FFmpeg 7.1) on any remote host. Recorded streams are sliced and synced directly to Cloud Archive."}
-              </p>
-
+            {/* Shared per-node token provisioning & identity settings across all platforms */}
+            <div className="space-y-3">
               <div className="space-y-2 rounded-xl border border-warn/30 bg-warn/5 p-3">
                 <div className="flex items-center justify-between gap-2">
                   <label htmlFor="setup-worker-token" className="text-xs font-semibold text-warn">
@@ -192,6 +252,7 @@ export function NodeSetupModal({
                     : "Each node needs its own Master-issued token. It is shown once and expires after 90 days."}
                 </p>
                 <Button
+                  type="button"
                   size="sm"
                   onClick={() => {
                     setCustomNodeName(draftNodeName);
@@ -245,7 +306,11 @@ export function NodeSetupModal({
                     type="text"
                     autoComplete="off"
                     spellCheck={false}
-                    placeholder="edge-vps-$(hostname)-$(date +%H%M%S)"
+                    placeholder={
+                      setupTab === "linux"
+                        ? "edge-us-la-01"
+                        : "edge-vps-$(hostname)-$(date +%H%M%S)"
+                    }
                     value={draftNodeName}
                     onChange={(e) => setDraftNodeName(e.target.value)}
                     className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground placeholder:text-muted-foreground/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -264,7 +329,7 @@ export function NodeSetupModal({
                     type="text"
                     autoComplete="off"
                     spellCheck={false}
-                    placeholder="auto (tự detect)…"
+                    placeholder="default (nhận mọi kênh)…"
                     value={draftRegion}
                     onChange={(e) => setDraftRegion(e.target.value)}
                     className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground placeholder:text-muted-foreground/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -291,6 +356,14 @@ export function NodeSetupModal({
                   />
                 </div>
               </div>
+            </div>
+
+            <TabsContent value="docker" className="mt-0 space-y-3">
+              <p className="text-xs text-muted-foreground">
+                {lang === "vi"
+                  ? "Chạy container Docker Rust siêu nhẹ (~10MB RAM idle, tích hợp sẵn FFmpeg 7.1) trên bất kỳ máy chủ VPS (Codespaces, DigitalOcean, Oracle, PC ở nhà). Tự động ghi hình và đồng bộ thẳng về Cloud Archive."
+                  : "Run this ultra-lightweight Rust Docker container (~10MB idle RAM, bundled static FFmpeg 7.1) on any remote host. Recorded streams are sliced and synced directly to Cloud Archive."}
+              </p>
 
               <div className="terminal p-4 text-success">
                 <div className="data-label flex items-center justify-between pb-2">
@@ -305,8 +378,9 @@ export function NodeSetupModal({
                       const tokenLine = trimmedToken
                         ? `  -e WORKER_AUTH_TOKEN="${trimmedToken}" \\\n`
                         : "";
-                      const cmd = `docker rm -f streamkeeper-edge 2>/dev/null || true\ndocker pull ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest\ndocker run -d --name streamkeeper-edge \\\n  --restart unless-stopped \\\n  -e MASTER_API_URL="${getNodeApiOrigin()}" \\\n  -e NODE_NAME=${dockerNodeNameArg} \\\n  -e NODE_REGION="${dockerRegionArg}" \\\n  -e MAX_CONCURRENT_SLOTS=${safeSlots} \\\n${tokenLine}  ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest\ndocker logs -f streamkeeper-edge`;
+                      const cmd = `docker rm -f streamkeeper-edge 2>/dev/null || true\ndocker pull ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest\ndocker run -d --name streamkeeper-edge \\\n  --restart unless-stopped \\\n  -e MASTER_API_URL="${nodeApiOrigin}" \\\n  -e NODE_NAME=${dockerNodeNameArg} \\\n  -e NODE_REGION="${dockerRegionArg}" \\\n  -e MAX_CONCURRENT_SLOTS=${safeSlots} \\\n${tokenLine}  ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest\ndocker logs -f streamkeeper-edge`;
                       copySnippet(
+                        "docker-launch",
                         cmd,
                         lang === "vi"
                           ? "Đã sao chép lệnh Edge Worker!"
@@ -315,8 +389,7 @@ export function NodeSetupModal({
                     }}
                     className="font-semibold text-primary hover:underline"
                   >
-                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />{" "}
-                    {lang === "vi" ? "Sao chép 1-Click" : "Copy"}
+                    {renderCopyIcon("docker-launch")} {lang === "vi" ? "Sao chép 1-Click" : "Copy"}
                   </Button>
                 </div>
                 <code className="block select-all text-[11px] leading-relaxed">
@@ -326,7 +399,7 @@ export function NodeSetupModal({
                   <br />
                   docker run -d --name streamkeeper-edge \<br />
                   &nbsp;&nbsp;--restart unless-stopped \<br />
-                  &nbsp;&nbsp;-e MASTER_API_URL="{getNodeApiOrigin()}" \<br />
+                  &nbsp;&nbsp;-e MASTER_API_URL="{nodeApiOrigin}" \<br />
                   &nbsp;&nbsp;-e NODE_NAME={dockerNodeNameArg} \<br />
                   &nbsp;&nbsp;-e NODE_REGION="{dockerRegionArg}" \<br />
                   &nbsp;&nbsp;-e MAX_CONCURRENT_SLOTS={safeSlots} \<br />
@@ -358,6 +431,7 @@ export function NodeSetupModal({
                     onClick={() => {
                       const cmd = `docker run -d \\\n  --name watchtower \\\n  --restart unless-stopped \\\n  -e DOCKER_API_VERSION=1.44 \\\n  -v /var/run/docker.sock:/var/run/docker.sock \\\n  containrrr/watchtower \\\n  --interval 300 \\\n  --cleanup \\\n  --include-restarting \\\n  streamkeeper-edge`;
                       copySnippet(
+                        "docker-watchtower",
                         `docker rm -f watchtower 2>/dev/null || true\n${cmd}`,
                         lang === "vi"
                           ? "Đã sao chép lệnh Watchtower!"
@@ -366,8 +440,7 @@ export function NodeSetupModal({
                     }}
                     className="font-semibold text-primary hover:underline"
                   >
-                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />{" "}
-                    {lang === "vi" ? "Sao chép" : "Copy"}
+                    {renderCopyIcon("docker-watchtower")} {lang === "vi" ? "Sao chép" : "Copy"}
                   </Button>
                 </div>
                 <code className="block text-[11px] leading-relaxed">
@@ -384,6 +457,81 @@ export function NodeSetupModal({
                   &nbsp;&nbsp;--include-restarting \<br />
                   &nbsp;&nbsp;streamkeeper-edge
                 </code>
+              </div>
+            </TabsContent>
+
+            <TabsContent value="linux" className="mt-0 space-y-3">
+              <p className="text-xs text-muted-foreground">
+                {lang === "vi"
+                  ? "Cài đặt và chạy 1-Shot binary Rust tĩnh (~5MB) kèm static FFmpeg — không cần Docker, không cần quyền root, không cần apt hay systemd. Tối ưu cho SSH container (Pterodactyl / proot / LXC), Oracle ARM hoặc VPS tối giản; tự tránh /tmp tmpfs và tự khởi động lại."
+                  : "1-shot static Rust binary (~5MB) + static FFmpeg installer with zero Docker, root, apt, or systemd required. Ideal for SSH containers (Pterodactyl / proot / LXC), Oracle ARM, or bare Linux VPS; keeps scratch off tmpfs and auto-restarts."}
+              </p>
+
+              <div className="rounded-xl border border-primary/20 bg-primary/5 px-3 py-2 text-[11px] text-muted-foreground">
+                {lang === "vi"
+                  ? "💡 Gợi ý: Với container proot / Pterodactyl 2 vCPU, đặt 4–6 slots trước khi bấm Tạo node; VPS/VM thường có thể đặt 8–10 slots. Dán lệnh 1 lần là tự tải, xác minh SHA-256 và chạy nền ngay."
+                  : "💡 Tip: For 2-vCPU proot / Pterodactyl containers, set 4–6 slots before issuing a token; native VPS/VMs can use 8–10 slots. Paste once to download, verify SHA-256, and run detached."}
+              </div>
+
+              <div className="terminal p-4 text-success">
+                <div className="data-label flex items-center justify-between pb-2">
+                  <span>
+                    1.{" "}
+                    {lang === "vi"
+                      ? "Lệnh cài đặt & chạy nền 1-Shot (No-Docker)"
+                      : "1-Shot Install & Launch (No-Docker)"}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    onClick={() =>
+                      copySnippet(
+                        "linux-oneshot",
+                        linuxCopyCmd,
+                        lang === "vi"
+                          ? "Đã sao chép lệnh 1-Shot Linux SSH!"
+                          : "Copied 1-Shot Linux SSH command!",
+                      )
+                    }
+                    className="font-semibold text-primary hover:underline"
+                  >
+                    {renderCopyIcon("linux-oneshot")}{" "}
+                    {lang === "vi" ? "Sao chép 1-Click" : "Copy 1-Click"}
+                  </Button>
+                </div>
+                <pre className="select-all whitespace-pre-wrap text-[11px] leading-relaxed">
+                  {linuxDisplayCmd}
+                </pre>
+              </div>
+
+              <div className="terminal p-4 text-signal">
+                <div className="data-label flex items-center justify-between pb-2">
+                  <span>
+                    2.{" "}
+                    {lang === "vi"
+                      ? "Lệnh tiện ích (Xem log / Dừng an toàn / Kiểm tra đĩa tạm)"
+                      : "Utility Commands (Logs / Graceful Stop / Scratch Check)"}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    onClick={() =>
+                      copySnippet(
+                        "linux-ops",
+                        linuxOpsSnippet,
+                        lang === "vi" ? "Đã sao chép lệnh tiện ích!" : "Copied utility commands!",
+                      )
+                    }
+                    className="font-semibold text-primary hover:underline"
+                  >
+                    {renderCopyIcon("linux-ops")} {lang === "vi" ? "Sao chép" : "Copy"}
+                  </Button>
+                </div>
+                <pre className="select-all whitespace-pre-wrap text-[11px] leading-relaxed">
+                  {linuxOpsSnippet}
+                </pre>
               </div>
             </TabsContent>
 
@@ -405,8 +553,9 @@ export function NodeSetupModal({
                       const tokenEnv = trimmedToken
                         ? `    WORKER_AUTH_TOKEN="${trimmedToken}" \\\n`
                         : "";
-                      const code = `FROM ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest\n\nENV MASTER_API_URL="${getNodeApiOrigin()}" \\\n${tokenEnv}    NODE_NAME="${hfNodeName}" \\\n    NODE_REGION="${hfRegion}" \\\n    MAX_CONCURRENT_SLOTS=${hfSlots}`;
+                      const code = `FROM ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest\n\nENV MASTER_API_URL="${nodeApiOrigin}" \\\n${tokenEnv}    NODE_NAME="${hfNodeName}" \\\n    NODE_REGION="${hfRegion}" \\\n    MAX_CONCURRENT_SLOTS=${hfSlots}`;
                       copySnippet(
+                        "hf-dockerfile",
                         code,
                         lang === "vi"
                           ? "Đã sao chép Dockerfile cho Hugging Face!"
@@ -415,7 +564,7 @@ export function NodeSetupModal({
                     }}
                     className="font-semibold text-primary hover:underline"
                   >
-                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />{" "}
+                    {renderCopyIcon("hf-dockerfile")}{" "}
                     {lang === "vi" ? "Sao chép Dockerfile" : "Copy"}
                   </Button>
                 </div>
@@ -423,7 +572,7 @@ export function NodeSetupModal({
                   FROM ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest
                   <br />
                   <br />
-                  ENV MASTER_API_URL="{getNodeApiOrigin()}" \<br />
+                  ENV MASTER_API_URL="{nodeApiOrigin}" \<br />
                   {trimmedToken ? (
                     <>
                       &nbsp;&nbsp;&nbsp;&nbsp;WORKER_AUTH_TOKEN="
@@ -458,15 +607,16 @@ export function NodeSetupModal({
                       const tokenLine = trimmedToken
                         ? `os.environ["WORKER_AUTH_TOKEN"] = "${trimmedToken}"\n`
                         : "";
-                      const code = `!curl -fsSL https://github.com/daihoangphuc/streamkeeper/releases/download/edge-worker-latest/streamkeeper-edge-worker-linux-amd64 -o /tmp/streamkeeper-edge-worker\n!chmod +x /tmp/streamkeeper-edge-worker\nimport os\nos.environ["MASTER_API_URL"] = "${getNodeApiOrigin()}"\n${tokenLine}os.environ["NODE_NAME"] = "${colabNodeName}"\nos.environ["NODE_REGION"] = "${colabRegion}"\nos.environ["MAX_CONCURRENT_SLOTS"] = "${colabSlots}"\n!/tmp/streamkeeper-edge-worker`;
+                      const code = `!curl -fsSL https://github.com/daihoangphuc/streamkeeper/releases/download/edge-worker-latest/streamkeeper-edge-worker-linux-amd64 -o /tmp/streamkeeper-edge-worker\n!chmod +x /tmp/streamkeeper-edge-worker\nimport os\nos.environ["MASTER_API_URL"] = "${nodeApiOrigin}"\n${tokenLine}os.environ["NODE_NAME"] = "${colabNodeName}"\nos.environ["NODE_REGION"] = "${colabRegion}"\nos.environ["MAX_CONCURRENT_SLOTS"] = "${colabSlots}"\n!/tmp/streamkeeper-edge-worker`;
                       copySnippet(
+                        "colab-notebook",
                         code,
                         lang === "vi" ? "Đã sao chép mã Colab!" : "Copied Colab code!",
                       );
                     }}
                     className="font-semibold text-primary hover:underline"
                   >
-                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />{" "}
+                    {renderCopyIcon("colab-notebook")}{" "}
                     {lang === "vi" ? "Sao chép mã Colab" : "Copy"}
                   </Button>
                 </div>
@@ -479,7 +629,7 @@ export function NodeSetupModal({
                   <br />
                   import os
                   <br />
-                  os.environ["MASTER_API_URL"] = "{getNodeApiOrigin()}"<br />
+                  os.environ["MASTER_API_URL"] = "{nodeApiOrigin}"<br />
                   {trimmedToken ? (
                     <>
                       os.environ["WORKER_AUTH_TOKEN"] = "
@@ -528,7 +678,7 @@ export function NodeSetupModal({
                   </li>
                   <li>
                     <strong>Environment Variable 1:</strong>{" "}
-                    <code className="font-mono">MASTER_API_URL={getNodeApiOrigin()}</code>
+                    <code className="font-mono">MASTER_API_URL={nodeApiOrigin}</code>
                   </li>
                   <li>
                     <strong>Environment Variable 2:</strong>{" "}

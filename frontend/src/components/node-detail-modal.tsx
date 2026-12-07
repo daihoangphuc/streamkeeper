@@ -16,6 +16,7 @@ import { describeApiError, getNodeApiOrigin } from "@/lib/api-client";
 import type { WorkerNodeDetailWithInfo, WorkerNodeWithInfo } from "@/lib/api-types";
 import { fmtAgo } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
+import { buildLinuxOneShotCommand, getEdgeInstallScriptUrl } from "@/lib/node-deploy-commands";
 import { qk } from "@/lib/queries";
 import { nodesRepository } from "@/lib/repositories/nodes";
 
@@ -143,20 +144,42 @@ export function NodeDetailModal({
   const geo = sysInfo?.geo;
   const regBadge = getRegionBadge(geo?.country_code || node.region);
 
+  const nodeApiOrigin = getNodeApiOrigin();
+  const installScriptUrl = getEdgeInstallScriptUrl();
+
   const dockerCmd = `docker rm -f streamkeeper-edge 2>/dev/null || true
 docker pull ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest
-docker run -d --name streamkeeper-edge \
-  --restart unless-stopped \
-  -e MASTER_API_URL="${getNodeApiOrigin()}" \
-  -e NODE_NAME="${node.node_name}" \
-  -e NODE_REGION="${node.region}" \
-  -e MAX_CONCURRENT_SLOTS=${node.max_slots} \
+docker run -d --name streamkeeper-edge \\
+  --restart unless-stopped \\
+  -e MASTER_API_URL="${nodeApiOrigin}" \\
+  -e NODE_NAME="${node.node_name}" \\
+  -e NODE_REGION="${node.region}" \\
+  -e MAX_CONCURRENT_SLOTS=${node.max_slots} \\
   ${
     workerAuthToken
-      ? `-e WORKER_AUTH_TOKEN="${workerAuthToken}" \
+      ? `-e WORKER_AUTH_TOKEN="${workerAuthToken}" \\
   `
       : ""
   }ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest`;
+
+  const linuxOneShotCmd = buildLinuxOneShotCommand({
+    scriptUrl: installScriptUrl,
+    masterApiUrl: nodeApiOrigin,
+    nodeName: node.node_name,
+    region: node.region,
+    maxSlots: node.max_slots,
+    workerAuthToken,
+    maskToken: false,
+  });
+  const linuxOneShotDisplayCmd = buildLinuxOneShotCommand({
+    scriptUrl: installScriptUrl,
+    masterApiUrl: nodeApiOrigin,
+    nodeName: node.node_name,
+    region: node.region,
+    maxSlots: node.max_slots,
+    workerAuthToken,
+    maskToken: true,
+  });
 
   return (
     <Dialog
@@ -319,6 +342,8 @@ docker run -d --name streamkeeper-edge \
                   });
                 }}
                 dockerCmd={dockerCmd}
+                linuxOneShotCmd={linuxOneShotCmd}
+                linuxOneShotDisplayCmd={linuxOneShotDisplayCmd}
                 copiedKey={copiedKey}
                 onCopy={handleCopy}
               />

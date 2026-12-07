@@ -1,0 +1,159 @@
+// Regression tests for Linux SSH 1-shot edge-worker installer & command builders.
+// Run with: npm test (from frontend/)
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import ts from "typescript";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(here, "..");
+
+await test("node-deploy-commands builders quote safely and mask tokens", async () => {
+  const srcPath = path.resolve(root, "src/lib/node-deploy-commands.ts");
+  const source = fs.readFileSync(srcPath, "utf8");
+  const js = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+
+  const outFile = path.resolve(root, "src/lib/__node_deploy_commands_probe.mjs");
+  fs.writeFileSync(outFile, js);
+  try {
+    const mod = await import(pathToFileURL(outFile).href);
+
+    assert.equal(mod.shellSingleQuote("edge-us-la-01"), "'edge-us-la-01'");
+    assert.equal(
+      mod.shellSingleQuote("o'brien$(whoami)"),
+      "'o'\\''brien$(whoami)'",
+      "must safely escape single quotes and neutralize subshells",
+    );
+
+    assert.equal(
+      mod.getEdgeInstallScriptUrl("https://streamkeeper.dpdns.org///"),
+      "https://streamkeeper.dpdns.org/install-edge.sh",
+    );
+
+    const token = "tok_abcdefghijklmnopqrstuvwxyz123456";
+    const copyCmd = mod.buildLinuxOneShotCommand({
+      scriptUrl: "https://streamkeeper.dpdns.org/install-edge.sh",
+      masterApiUrl: "https://origin.streamkeeper.dpdns.org/",
+      nodeName: "edge-us-la-01",
+      region: "default",
+      maxSlots: 4,
+      workerAuthToken: token,
+      maskToken: false,
+    });
+    assert.match(
+      copyCmd,
+      /^curl -fsSL 'https:\/\/streamkeeper\.dpdns\.org\/install-edge\.sh' \| \\/,
+    );
+    assert.match(copyCmd, /MASTER_API_URL='https:\/\/origin\.streamkeeper\.dpdns\.org' \\/);
+    assert.match(copyCmd, /NODE_NAME='edge-us-la-01' \\/);
+    assert.match(copyCmd, /NODE_REGION='default' \\/);
+    assert.match(copyCmd, /MAX_CONCURRENT_SLOTS=4 \\/);
+    assert.match(copyCmd, new RegExp(`WORKER_AUTH_TOKEN='${token}' \\\\`));
+    assert.match(copyCmd, /\n {2}bash$/);
+
+    const maskedCmd = mod.buildLinuxOneShotCommand({
+      scriptUrl: "https://streamkeeper.dpdns.org/install-edge.sh",
+      masterApiUrl: "https://origin.streamkeeper.dpdns.org",
+      nodeName: "edge-us-la-01",
+      region: "us",
+      maxSlots: 999,
+      workerAuthToken: token,
+      maskToken: true,
+    });
+    assert.equal(maskedCmd.includes(token), false, "masked preview must never expose full token");
+    assert.match(maskedCmd, /MAX_CONCURRENT_SLOTS=100 \\/, "slots must clamp to 100");
+    assert.match(maskedCmd, /WORKER_AUTH_TOKEN='tok_abcd…123456' \\/);
+
+    const defaultNameCmd = mod.buildLinuxOneShotCommand({
+      scriptUrl: "https://streamkeeper.dpdns.org/install-edge.sh",
+      masterApiUrl: "https://origin.streamkeeper.dpdns.org",
+      nodeName: "   ",
+      region: "",
+      maxSlots: 0,
+      workerAuthToken: "",
+    });
+    assert.match(defaultNameCmd, /NODE_NAME="edge-ssh-\$\(hostname\)-\$\(date \+%H%M%S\)" \\/);
+    assert.match(defaultNameCmd, /NODE_REGION='default' \\/);
+    assert.match(defaultNameCmd, /MAX_CONCURRENT_SLOTS=4 \\/);
+    assert.equal(defaultNameCmd.includes("WORKER_AUTH_TOKEN="), false);
+
+    const ops = mod.buildLinuxOpsSnippet();
+    assert.match(ops, /\/home\/container\/streamkeeper/);
+    assert.match(ops, /stop\.sh/);
+  } finally {
+    fs.rmSync(outFile, { force: true });
+  }
+});
+
+await test("install-edge.sh static asset & modal integration regressions", () => {
+  const scriptPath = path.resolve(root, "public/install-edge.sh");
+  const rawBytes = fs.readFileSync(scriptPath);
+  assert.equal(
+    rawBytes.includes(0x0d),
+    false,
+    "public/install-edge.sh must use pure LF line endings (zero CR bytes)",
+  );
+
+  const scriptText = rawBytes.toString("utf8");
+  assert.match(scriptText, /^#!\/usr\/bin\/env bash\n/, "must start with bash shebang");
+  assert.match(scriptText, /set -euo pipefail/, "must enable strict mode");
+  assert.match(
+    scriptText,
+    /\/home\/container\/streamkeeper/,
+    "must prefer Pterodactyl persistent volume",
+  );
+  assert.match(scriptText, /TracerPid/, "must detect proot TracerPid for safe slot default");
+  assert.match(scriptText, /verify_sha256/, "must verify SHA-256 of downloaded worker binary");
+  assert.match(scriptText, /umask 077/, "must lock down .env permissions before writing token");
+  assert.match(scriptText, /ENABLE_DISTRIBUTED_EXPORT="\$\{ENABLE_DISTRIBUTED_EXPORT:-false\}"/);
+  assert.match(
+    scriptText,
+    /trap handle_stop SIGTERM SIGINT/,
+    "supervisor must forward SIGTERM cleanly",
+  );
+  assert.equal(
+    /apt-get\s+install/i.test(scriptText),
+    false,
+    "install-edge.sh must not depend on apt-get",
+  );
+
+  const headersText = fs.readFileSync(path.resolve(root, "public/_headers"), "utf8");
+  assert.match(
+    headersText,
+    /\/install-edge\.sh[\s\S]*Cache-Control:\s*public,\s*max-age=300/,
+    "public/_headers must configure short cache TTL for /install-edge.sh",
+  );
+
+  const setupModalSrc = fs.readFileSync(
+    path.resolve(root, "src/components/nodes/node-setup-modal.tsx"),
+    "utf8",
+  );
+  assert.match(setupModalSrc, /value="linux"/, "NodeSetupModal must render Linux SSH 1-shot tab");
+  assert.match(
+    setupModalSrc,
+    /buildLinuxOneShotCommand\(/,
+    "NodeSetupModal must build the 1-shot command via node-deploy-commands",
+  );
+  const tokenIdx = setupModalSrc.indexOf('id="setup-worker-token"');
+  const dockerTabIdx = setupModalSrc.indexOf('<TabsContent value="docker"');
+  assert.ok(
+    tokenIdx > 0 && dockerTabIdx > tokenIdx,
+    "shared WORKER_AUTH_TOKEN provisioning block must appear above TabsContent for all tabs",
+  );
+
+  const detailTabsSrc = fs.readFileSync(
+    path.resolve(root, "src/components/nodes/node-detail-tabs.tsx"),
+    "utf8",
+  );
+  assert.match(
+    detailTabsSrc,
+    /linuxOneShotCmd/,
+    "NodeSettingsTab must expose 1-shot Linux SSH command alongside Docker command",
+  );
+
+  console.log("node-deploy-commands & install-edge.sh regressions: OK");
+});
