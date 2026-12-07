@@ -126,6 +126,11 @@ await test("install-edge.sh static asset & modal integration regressions", () =>
     false,
     "install-edge.sh must not depend on apt-get",
   );
+  assert.equal(
+    /\btmux\s+new\b/.test(scriptText),
+    false,
+    "install-edge.sh must use setsid/nohup instead of tmux (avoids tmux 3.3+ proot ACL rejection)",
+  );
 
   const headersText = fs.readFileSync(path.resolve(root, "public/_headers"), "utf8");
   assert.match(

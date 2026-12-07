@@ -394,20 +394,24 @@ fi
 STOPEOF
 chmod 755 "$BASE/stop.sh"
 
-# --- 10. Launch detached daemon ---
-if command -v tmux >/dev/null 2>&1; then
-  tmux kill-session -t sk-edge 2>/dev/null || true
-  tmux new -d -s sk-edge "$BASE/run.sh"
-  echo "==> Started in background tmux session: sk-edge"
-elif command -v setsid >/dev/null 2>&1; then
+# --- 10. Launch detached daemon (avoid tmux 3.3+ SO_PEERCRED ACL bugs under proot) ---
+rm -f "$BASE/run.pid"
+if command -v setsid >/dev/null 2>&1; then
   setsid nohup "$BASE/run.sh" </dev/null >/dev/null 2>&1 &
-  echo "==> Started detached via setsid/nohup (PID $!)"
+  SUP_PID=$!
+  echo "==> Started detached supervisor via setsid/nohup (PID $SUP_PID)"
 else
   nohup "$BASE/run.sh" </dev/null >/dev/null 2>&1 &
-  echo "==> Started detached via nohup (PID $!)"
+  SUP_PID=$!
+  echo "==> Started detached supervisor via nohup (PID $SUP_PID)"
 fi
 
 sleep 4
+if [ ! -f "$BASE/run.pid" ] || ! kill -0 "$(cat "$BASE/run.pid" 2>/dev/null || echo 0)" 2>/dev/null; then
+  echo "ERROR: Edge worker supervisor failed to stay running. Recent log:" >&2
+  tail -n 30 "$BASE/logs/edge.log" 2>/dev/null || true
+  exit 1
+fi
 echo "=== STARTUP LOG ($BASE/logs/edge.log) ==="
 tail -n 20 "$BASE/logs/edge.log" 2>/dev/null || true
 echo "========================================="
