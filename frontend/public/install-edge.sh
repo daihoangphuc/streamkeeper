@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # StreamKeeper Standalone Rust Edge Worker — 1-Shot Linux / Container Installer
-# - Zero apt/dpkg/Docker/root required (safe for Pterodactyl, proot, LXC, Termux, VPS)
-# - Bundles static FFmpeg/FFprobe + musl Rust binary (~5 MB, ~10 MB idle RAM)
+# - Zero apt/dpkg/Docker/root/GH_TOKEN required (safe for Pterodactyl, proot, LXC, VPS)
+# - Pulls static musl Rust binary (~2.1 MB layer) straight from public GHCR OCI registry
+#   with strict OCI SHA-256 digest verification + bundles static FFmpeg/FFprobe
 # - Auto-avoids /tmp tmpfs OOM trap by placing scratch on persistent disk
 # - Auto-restarts with log rotation (<20 MB) and graceful SIGTERM drain
 set -euo pipefail
@@ -16,6 +17,8 @@ HEARTBEAT_INTERVAL="${HEARTBEAT_INTERVAL:-10}"
 ENABLE_DISTRIBUTED_EXPORT="${ENABLE_DISTRIBUTED_EXPORT:-false}"
 LOG_FORMAT="${LOG_FORMAT:-pretty}"
 RUST_LOG="${RUST_LOG:-info}"
+GHCR_IMAGE="${GHCR_IMAGE:-daihoangphuc/streamkeeper/streamkeeper-edge-worker}"
+GHCR_TAG="${GHCR_TAG:-latest}"
 REL_BASE="${EDGE_WORKER_RELEASE_BASE:-https://github.com/daihoangphuc/streamkeeper/releases/download/edge-worker-latest}"
 
 if [ -z "$MASTER_API_URL" ]; then
@@ -84,6 +87,93 @@ verify_sha256() {
   fi
 }
 
+download_worker_from_ghcr() {
+  local dest="$1"
+  local want_arch="$2"
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "ERROR: python3 is required to extract static edge-worker from GHCR OCI image." >&2
+    return 1
+  fi
+  GHCR_IMAGE="$GHCR_IMAGE" GHCR_TAG="$GHCR_TAG" OCI_ARCH="$want_arch" BIN_DEST="$dest" python3 -c '
+import hashlib, io, json, os, sys, tarfile, urllib.request
+
+repo = os.environ["GHCR_IMAGE"]
+tag = os.environ["GHCR_TAG"]
+want_arch = os.environ["OCI_ARCH"]
+dest = os.environ["BIN_DEST"]
+
+ACCEPT = ", ".join([
+    "application/vnd.oci.image.index.v1+json",
+    "application/vnd.docker.distribution.manifest.list.v2+json",
+    "application/vnd.oci.image.manifest.v1+json",
+    "application/vnd.docker.distribution.manifest.v2+json",
+])
+
+def get_json(url, headers=None):
+    req = urllib.request.Request(url, headers=headers or {})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+tok = get_json(f"https://ghcr.io/token?service=ghcr.io&scope=repository:{repo}:pull")["token"]
+auth = {"Authorization": f"Bearer {tok}", "Accept": ACCEPT}
+
+manifest = get_json(f"https://ghcr.io/v2/{repo}/manifests/{tag}", auth)
+if "manifests" in manifest:
+    chosen = None
+    for m in manifest["manifests"]:
+        plat = m.get("platform") or {}
+        if plat.get("os") == "linux" and plat.get("architecture") == want_arch:
+            chosen = m["digest"]
+            break
+    if not chosen:
+        sys.exit(f"ERROR: No linux/{want_arch} manifest in ghcr.io/{repo}:{tag}")
+    manifest = get_json(f"https://ghcr.io/v2/{repo}/manifests/{chosen}", auth)
+else:
+    cfg_digest = (manifest.get("config") or {}).get("digest")
+    if cfg_digest:
+        cfg = get_json(
+            f"https://ghcr.io/v2/{repo}/blobs/{cfg_digest}",
+            {"Authorization": f"Bearer {tok}"},
+        )
+        img_arch = cfg.get("architecture")
+        if img_arch and img_arch != want_arch:
+            sys.exit(f"ERROR: ghcr.io/{repo}:{tag} is linux/{img_arch}, host needs linux/{want_arch}")
+
+layers = manifest.get("layers") or []
+candidates = [l for l in reversed(layers) if 50_000 <= int(l.get("size", 0)) <= 35_000_000]
+for layer in candidates:
+    digest = layer.get("digest", "")
+    if not digest.startswith("sha256:"):
+        continue
+    expected = digest.split(":", 1)[1]
+    req = urllib.request.Request(
+        f"https://ghcr.io/v2/{repo}/blobs/{digest}",
+        headers={"Authorization": f"Bearer {tok}"},
+    )
+    with urllib.request.urlopen(req, timeout=60) as r:
+        blob = r.read()
+    actual = hashlib.sha256(blob).hexdigest()
+    if actual != expected:
+        sys.exit(f"ERROR: OCI layer SHA-256 mismatch for {digest}")
+    try:
+        with tarfile.open(fileobj=io.BytesIO(blob), mode="r:*") as tf:
+            for member in tf.getmembers():
+                if member.isfile() and os.path.basename(member.name) == "streamkeeper-edge-worker":
+                    data = tf.extractfile(member).read()
+                    if not data.startswith(b"\x7fELF"):
+                        sys.exit("ERROR: Extracted streamkeeper-edge-worker is not a valid ELF binary")
+                    with open(dest, "wb") as out:
+                        out.write(data)
+                    os.chmod(dest, 0o755)
+                    print(f"    Verified GHCR OCI layer {digest[:19]}... ({len(data)} bytes)")
+                    sys.exit(0)
+    except tarfile.TarError:
+        continue
+
+sys.exit(f"ERROR: streamkeeper-edge-worker binary not found in ghcr.io/{repo}:{tag}")
+'
+}
+
 # --- 3. Detect persistent base dir, architecture & proot environment ---
 if [ -n "${INSTALL_DIR:-}" ]; then
   BASE="$INSTALL_DIR"
@@ -97,10 +187,12 @@ SCRATCH_DIR="${SCRATCH_DIR:-$BASE/scratch}"
 case "$(uname -m)" in
   x86_64|amd64)
     SK_ARCH="linux-amd64"
+    OCI_ARCH="amd64"
     FF_ARCH="linux64"
     ;;
   aarch64|arm64)
     SK_ARCH="linux-arm64"
+    OCI_ARCH="arm64"
     FF_ARCH="linuxarm64"
     ;;
   *)
@@ -175,21 +267,31 @@ with tarfile.open(os.environ["FF_ARCHIVE_PATH"], "r:xz") as tf:
   fi
   rm -f "$FF_ARCHIVE"
   TMP_CLEANUP=""
+else
+  echo "==> Static FFmpeg/FFprobe already installed in $BASE/bin"
 fi
 
 # --- 6. Download & verify Rust Edge Worker static binary ---
-echo "==> Downloading streamkeeper-edge-worker ($SK_ARCH)..."
 BIN_NEW="$BASE/bin/streamkeeper-edge-worker.new"
-BIN_SHA="$BASE/bin/streamkeeper-edge-worker.sha256"
-fetch_to "$REL_BASE/streamkeeper-edge-worker-$SK_ARCH" "$BIN_NEW"
-fetch_to "$REL_BASE/streamkeeper-edge-worker-$SK_ARCH.sha256" "$BIN_SHA"
+TMP_CLEANUP="$BIN_NEW"
 
-EXPECTED_SHA="$(awk '{print $1; exit}' "$BIN_SHA")"
-if [ -n "$EXPECTED_SHA" ]; then
-  verify_sha256 "$BIN_NEW" "$EXPECTED_SHA"
+if [ -n "${EDGE_WORKER_RELEASE_BASE:-}" ] || [ -n "${GH_TOKEN:-}" ]; then
+  echo "==> Downloading streamkeeper-edge-worker ($SK_ARCH) from GitHub Releases..."
+  BIN_SHA="$BASE/bin/streamkeeper-edge-worker.sha256"
+  fetch_to "$REL_BASE/streamkeeper-edge-worker-$SK_ARCH" "$BIN_NEW"
+  fetch_to "$REL_BASE/streamkeeper-edge-worker-$SK_ARCH.sha256" "$BIN_SHA"
+  EXPECTED_SHA="$(awk '{print $1; exit}' "$BIN_SHA")"
+  if [ -n "$EXPECTED_SHA" ]; then
+    verify_sha256 "$BIN_NEW" "$EXPECTED_SHA"
+  fi
+else
+  echo "==> Downloading static streamkeeper-edge-worker ($OCI_ARCH) from public GHCR..."
+  download_worker_from_ghcr "$BIN_NEW" "$OCI_ARCH"
 fi
+
 chmod 755 "$BIN_NEW"
 mv -f "$BIN_NEW" "$BASE/bin/streamkeeper-edge-worker"
+TMP_CLEANUP=""
 
 echo "==> Verifying binaries..."
 "$BASE/bin/streamkeeper-edge-worker" --version

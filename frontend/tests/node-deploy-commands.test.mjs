@@ -108,6 +108,12 @@ await test("install-edge.sh static asset & modal integration regressions", () =>
   );
   assert.match(scriptText, /TracerPid/, "must detect proot TracerPid for safe slot default");
   assert.match(scriptText, /verify_sha256/, "must verify SHA-256 of downloaded worker binary");
+  assert.match(
+    scriptText,
+    /download_worker_from_ghcr/,
+    "must pull static worker binary from public GHCR OCI registry by default",
+  );
+  assert.match(scriptText, /ghcr\.io\/v2\//, "must verify OCI layer SHA-256 from GHCR v2 API");
   assert.match(scriptText, /umask 077/, "must lock down .env permissions before writing token");
   assert.match(scriptText, /ENABLE_DISTRIBUTED_EXPORT="\$\{ENABLE_DISTRIBUTED_EXPORT:-false\}"/);
   assert.match(
