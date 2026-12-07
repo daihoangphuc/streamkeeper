@@ -272,9 +272,64 @@ def verify_sqlite_backup_file(path: Path) -> dict[str, Any]:
             conn.close()
 
 
+_ENV_BLOB_ALLOWLIST = frozenset(
+    {
+        "R2_ACCOUNT_ID",
+        "R2_ENDPOINT_URL",
+        "R2_BUCKET",
+        "R2_ACCESS_KEY_ID",
+        "R2_SECRET_ACCESS_KEY",
+        "B2_ENDPOINT_URL",
+        "B2_REGION",
+        "B2_BUCKET",
+        "B2_ACCESS_KEY_ID",
+        "B2_SECRET_ACCESS_KEY",
+        "UPTIME_TELEGRAM_BOT_TOKEN",
+        "UPTIME_TELEGRAM_CHAT_ID",
+        "ALERT_TELEGRAM_BOT_TOKEN",
+        "ALERT_TELEGRAM_CHAT_ID",
+        "TELEGRAM_BOT_TOKEN",
+        "TELEGRAM_CHAT_ID",
+    }
+)
+
+
+def _apply_env_blob_fallback(blob: str) -> None:
+    """Populate unset allowlisted env vars from a dotenv-formatted ENV_DOCKER secret blob."""
+    if not blob:
+        return
+    for raw_line in blob.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        if line.startswith("export "):
+            line = line[7:].strip()
+        key, val = line.split("=", 1)
+        key = key.strip()
+        if key not in _ENV_BLOB_ALLOWLIST:
+            continue
+        if os.environ.get(key, "").strip():
+            continue
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+            val = val[1:-1]
+        if val:
+            os.environ[key] = val
+
+
 def _send_telegram_failure_alert(message: str) -> None:
-    token = os.environ.get("UPTIME_TELEGRAM_BOT_TOKEN") or os.environ.get("TELEGRAM_BOT_TOKEN") or ""
-    chat_id = os.environ.get("UPTIME_TELEGRAM_CHAT_ID") or os.environ.get("ALERT_TELEGRAM_CHAT_ID") or ""
+    token = (
+        os.environ.get("UPTIME_TELEGRAM_BOT_TOKEN")
+        or os.environ.get("ALERT_TELEGRAM_BOT_TOKEN")
+        or os.environ.get("TELEGRAM_BOT_TOKEN")
+        or ""
+    )
+    chat_id = (
+        os.environ.get("UPTIME_TELEGRAM_CHAT_ID")
+        or os.environ.get("ALERT_TELEGRAM_CHAT_ID")
+        or os.environ.get("TELEGRAM_CHAT_ID")
+        or ""
+    )
     if not token.strip() or not chat_id.strip():
         return
     payload = json.dumps(
@@ -378,12 +433,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--r2", action="store_true", help="Verify newest backup in Cloudflare R2 (R2_* env)")
     p.add_argument("--b2", action="store_true", help="Verify newest backup in Backblaze B2 / S3 (B2_* env)")
     p.add_argument("--max-age-hours", type=float, default=24.0, help="Max allowed age for remote backups")
+    p.add_argument(
+        "--skip-if-unconfigured",
+        action="store_true",
+        help="Skip --r2/--b2 cleanly (exit 0) when provider credentials are not configured",
+    )
     p.add_argument("--alert-on-failure", action="store_true", help="Send Telegram alert if verification fails")
     return p.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    _apply_env_blob_fallback(os.environ.get("ENV_DOCKER", ""))
     results: list[dict[str, Any]] = []
     try:
         if args.self_test:
@@ -399,10 +460,14 @@ def main(argv: list[str] | None = None) -> int:
             ak = os.environ.get("R2_ACCESS_KEY_ID", "").strip()
             sk = os.environ.get("R2_SECRET_ACCESS_KEY", "").strip()
             if not (ep and bucket and ak and sk):
-                raise RuntimeError("Missing R2_* environment variables for --r2 check")
-            results.append(
-                _verify_remote_provider("r2", ep, bucket, ak, sk, "auto", args.max_age_hours)
-            )
+                if args.skip_if_unconfigured:
+                    results.append({"mode": "r2", "skipped": True, "reason": "R2 credentials not configured"})
+                else:
+                    raise RuntimeError("Missing R2_* environment variables for --r2 check")
+            else:
+                results.append(
+                    _verify_remote_provider("r2", ep, bucket, ak, sk, "auto", args.max_age_hours)
+                )
         if args.b2:
             ep = os.environ.get("B2_ENDPOINT_URL", "").strip()
             bucket = os.environ.get("B2_BUCKET", "").strip()
@@ -410,10 +475,14 @@ def main(argv: list[str] | None = None) -> int:
             sk = os.environ.get("B2_SECRET_ACCESS_KEY", "").strip()
             reg = infer_region(ep, os.environ.get("B2_REGION", "auto"))
             if not (ep and bucket and ak and sk):
-                raise RuntimeError("Missing B2_* environment variables for --b2 check")
-            results.append(
-                _verify_remote_provider("b2", ep, bucket, ak, sk, reg, args.max_age_hours)
-            )
+                if args.skip_if_unconfigured:
+                    results.append({"mode": "b2", "skipped": True, "reason": "B2 credentials not configured"})
+                else:
+                    raise RuntimeError("Missing B2_* environment variables for --b2 check")
+            else:
+                results.append(
+                    _verify_remote_provider("b2", ep, bucket, ak, sk, reg, args.max_age_hours)
+                )
         if not results:
             print("Specify one of --self-test, --file, --r2, or --b2.", file=sys.stderr)
             return 2
