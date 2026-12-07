@@ -70,15 +70,6 @@ COMP_MODE="none"
 ZSWAP_PARAMS="/sys/module/zswap/parameters"
 if [[ -d "${ZSWAP_PARAMS}" && -w "${ZSWAP_PARAMS}/enabled" ]]; then
   echo "⚙️ Phát hiện kernel hỗ trợ zswap — kích hoạt zswap (zstd + zsmalloc + shrinker)..."
-  # Nếu trước đó đã cài zram kèm swapfile, tắt zram hoàn toàn (kể cả service Ubuntu)
-  # để tránh kernel nén kép zswap -> zram0 gây phản tác dụng.
-  if swapon --show=NAME 2>/dev/null | grep -q "zram"; then
-    swapoff /dev/zram0 2>/dev/null || true
-    echo 1 > /sys/block/zram0/reset 2>/dev/null || true
-  fi
-  for zsvc in streamkeeper-zram.service zram-config.service zramswap.service; do
-    systemctl disable --now "${zsvc}" >/dev/null 2>&1 || true
-  done
   modprobe zstd_compress 2>/dev/null || true
   modprobe zsmalloc 2>/dev/null || true
   echo zsmalloc > "${ZSWAP_PARAMS}/zpool" 2>/dev/null || true
@@ -90,6 +81,19 @@ if [[ -d "${ZSWAP_PARAMS}" && -w "${ZSWAP_PARAMS}/enabled" ]]; then
   if echo Y > "${ZSWAP_PARAMS}/enabled" 2>/dev/null; then
     COMP_MODE="zswap"
     echo "✅ Đã kích hoạt zswap (compressor=$(cat "${ZSWAP_PARAMS}/compressor" 2>/dev/null || echo '?'), zpool=$(cat "${ZSWAP_PARAMS}/zpool" 2>/dev/null || echo '?'), pool=35%)."
+    # Bật zswap TRƯỚC rồi mới swapoff /dev/zram0 để các trang dữ liệu xả từ zram0
+    # chảy êm sang zswap + /swapfile thay vì báo hết RAM, đồng thời tắt hẳn service zram cũ.
+    for zsvc in streamkeeper-zram.service zram-config.service zramswap.service; do
+      systemctl disable --now "${zsvc}" >/dev/null 2>&1 || true
+    done
+    if swapon --show=NAME 2>/dev/null | grep -q "zram"; then
+      if swapoff /dev/zram0 2>/dev/null; then
+        echo 1 > /sys/block/zram0/reset 2>/dev/null || true
+        echo "✅ Đã tắt /dev/zram0 cũ để tránh nén kép với zswap."
+      else
+        echo "⚠️ Không thể swapoff /dev/zram0 ngay lúc đang có tải; đã tắt service zram để sạch sau reboot."
+      fi
+    fi
   fi
 fi
 
@@ -258,13 +262,22 @@ apply_sysctl net.ipv4.tcp_rmem "4096 65536 1048576"
 apply_sysctl net.ipv4.tcp_wmem "4096 65536 1048576"
 apply_sysctl net.ipv4.tcp_mem "4096 6144 8192"
 
-sysctl --system >/dev/null 2>&1 || sysctl -p "${SYSCTL_DROPIN}" >/dev/null 2>&1 || echo "WARN: không áp dụng được toàn bộ sysctl lúc chạy"
+# Dọn các dòng cũ do phiên bản setup_vps_swap.sh trước ghi vào /etc/sysctl.conf
+# (trên Ubuntu 22.04, sysctl --system nạp /etc/sysctl.conf SAU CÙNG nên từng ghi đè
+# vm.swappiness=10 lên 99-streamkeeper.conf).
+if [[ -f /etc/sysctl.conf ]]; then
+  sed -i -E '/^[[:space:]]*(vm\.swappiness|vm\.vfs_cache_pressure|vm\.dirty_background_ratio|vm\.dirty_ratio|vm\.page-cluster|net\.core\.default_qdisc|net\.ipv4\.tcp_congestion_control|net\.ipv4\.tcp_slow_start_after_idle|net\.ipv4\.tcp_notsent_lowat|net\.ipv4\.tcp_fastopen|net\.ipv4\.tcp_mtu_probing|net\.ipv4\.tcp_tw_reuse|net\.core\.somaxconn|net\.core\.rmem_max|net\.core\.wmem_max|net\.ipv4\.tcp_rmem|net\.ipv4\.tcp_wmem|net\.ipv4\.tcp_mem)[[:space:]]*=/d' /etc/sysctl.conf
+fi
+
+sysctl --system >/dev/null 2>&1 || true
+sysctl -p "${SYSCTL_DROPIN}" >/dev/null 2>&1 || echo "WARN: không áp dụng được toàn bộ sysctl lúc chạy"
 
 echo ""
 echo "========================================================"
 echo "🎉 HOÀN TẤT TỐI ƯU VPS! THÔNG TIN TÀI NGUYÊN HIỆN TẠI: "
 echo "========================================================"
 free -h
+swapon --show 2>/dev/null || true
 echo "  Chế độ bộ nhớ nén: ${COMP_MODE}"
 echo "  vm.swappiness    : $(cat /proc/sys/vm/swappiness 2>/dev/null || echo '?')"
 echo "  vm.page-cluster  : $(cat /proc/sys/vm/page-cluster 2>/dev/null || echo '?')"

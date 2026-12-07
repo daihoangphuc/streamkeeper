@@ -47,7 +47,9 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: edge-worker
+          workspaces: |
+            edge-worker
+            transmuxer
 
       - name: Cargo fmt check
         run: cargo fmt --manifest-path edge-worker/Cargo.toml -- --check
@@ -111,7 +113,9 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: edge-worker
+          workspaces: |
+            edge-worker
+            transmuxer
           key: edge-worker-${{ matrix.arch }}-${{ matrix.target }}
 
       - name: Build optimized release binary
@@ -181,7 +185,9 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: edge-worker
+          workspaces: |
+            edge-worker
+            transmuxer
           key: edge-worker-${{ matrix.arch }}-${{ matrix.target }}
 
       - name: Build optimized release binary
@@ -326,7 +332,7 @@ jobs:
           provenance: false
           sbom: false
           cache-from: type=gha,scope=edge-worker
-          cache-to: type=gha,mode=max,scope=edge-worker
+          cache-to: type=gha,mode=max,compression=zstd,scope=edge-worker
 
       - name: Trivy image scan (gate before GHCR push)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0

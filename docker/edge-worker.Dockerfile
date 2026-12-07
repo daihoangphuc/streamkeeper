@@ -1,6 +1,6 @@
 # Multi-stage Dockerfile for StreamKeeper Standalone Rust Edge Worker (`edge-worker/`)
 # - Pure safe Rust (`#![forbid(unsafe_code)]`) + `rustls` (zero OpenSSL dependency)
-# - Bundles static `ffmpeg` + `ffprobe` (`mwader/static-ffmpeg:7.1`, amd64 & arm64)
+# - Bundles static `ffmpeg` + `ffprobe` (`mwader/static-ffmpeg:8.0.1`, amd64 & arm64)
 # - Runs as unprivileged UID/GID 10001 on hardened Alpine 3.23 (~35-45 MB total incl. FFmpeg)
 
 # Stage 1: Compile Rust edge worker binary with cached dependency layer
@@ -33,7 +33,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 # Stage 2: Pull & strip static FFmpeg + FFprobe (multi-arch: amd64 & arm64)
 FROM alpine:3.23 AS ffmpeg-bin
 RUN apk add --no-cache binutils
-COPY --from=mwader/static-ffmpeg:7.1 /ffmpeg /ffprobe /usr/local/bin/
+COPY --from=mwader/static-ffmpeg:8.0.1 /ffmpeg /ffprobe /usr/local/bin/
 RUN strip /usr/local/bin/ffmpeg /usr/local/bin/ffprobe || true
 
 # Stage 3: Minimal non-root runtime image

@@ -5,7 +5,7 @@ on:
     branches:
       - main
     # Thay đổi chỉ nằm trong frontend/ hoặc workflow Cloudflare sẽ deploy riêng
-    # lên Cloudflare (~50s), không rebuild hay restart VPS 1GB/2vCPU đang ghi live.
+    # lên Cloudflare (~40s), không rebuild hay restart VPS 1GB/2vCPU đang ghi live.
     paths-ignore:
       - "frontend/**"
       - "edge-worker/**"
@@ -42,13 +42,99 @@ env:
 
 jobs:
   # ────────────────────────────────────────────────────────────────
-  # QUALITY GATE — lint + typecheck + tests + dependency audits.
-  # Skipped hoàn toàn khi chạy rollback-only (rollback_tag được nhập).
-  # Quality, dependency audit and image scan must pass before deploy.
+  # PATH FILTER (~5s) — bỏ qua test/build cho thành phần không đổi
+  # (fail-safe: luôn bật full khi dispatch/force-push/không đọc được diff).
+  # ────────────────────────────────────────────────────────────────
+  changes:
+    name: Detect changed components
+    if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.rollback_tag == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      backend_code: ${{ steps.filter.outputs.backend_code }}
+      backend_image: ${{ steps.filter.outputs.backend_image }}
+      transmuxer: ${{ steps.filter.outputs.transmuxer }}
+      gateway: ${{ steps.filter.outputs.gateway }}
+    steps:
+      - name: Checkout shallow history
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 50
+          persist-credentials: false
+
+      - name: Classify modified paths
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          FILES=""
+          FORCE_ALL=0
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            FORCE_ALL=1
+          elif [ "$EVENT_NAME" = "pull_request" ]; then
+            git fetch --no-tags --depth=50 origin "$BASE_REF" 2>/dev/null || FORCE_ALL=1
+            if [ "$FORCE_ALL" -eq 0 ]; then
+              FILES="$(git diff --name-only "origin/${BASE_REF}...HEAD" || true)"
+            fi
+          elif [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] \
+               && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            FILES="$(git diff --name-only "${BEFORE_SHA}..HEAD" || true)"
+          else
+            FORCE_ALL=1
+          fi
+
+          if [ "$FORCE_ALL" -eq 1 ] || [ -z "$FILES" ]; then
+            {
+              echo "backend_code=true"
+              echo "backend_image=true"
+              echo "transmuxer=true"
+              echo "gateway=true"
+            } >> "$GITHUB_OUTPUT"
+            echo "Running full matrix (dispatch/initial/fallback)."
+            exit 0
+          fi
+
+          has_match() { printf '%s\n' "$FILES" | grep -Eq "$1"; }
+
+          BACKEND_CODE=false
+          BACKEND_IMAGE=false
+          TRANSMUXER=false
+          GATEWAY=false
+
+          if has_match '^(backend/|transmuxer/|docker/backend\.Dockerfile$|docker/docker-compose.*\.yml$|\.github/workflows/deploy\.yml$)'; then
+            BACKEND_CODE=true
+          fi
+          if has_match '^(backend/|transmuxer/|docker/backend\.Dockerfile$|\.dockerignore$|\.github/workflows/deploy\.yml$)'; then
+            BACKEND_IMAGE=true
+          fi
+          if has_match '^(transmuxer/|docker/backend\.Dockerfile$|\.github/workflows/deploy\.yml$)'; then
+            TRANSMUXER=true
+          fi
+          if has_match '^(gateway/|docker/frontend\.Dockerfile$|\.dockerignore$|\.github/workflows/deploy\.yml$)'; then
+            GATEWAY=true
+          fi
+
+          {
+            echo "backend_code=${BACKEND_CODE}"
+            echo "backend_image=${BACKEND_IMAGE}"
+            echo "transmuxer=${TRANSMUXER}"
+            echo "gateway=${GATEWAY}"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Changed flags: backend_code=${BACKEND_CODE} backend_image=${BACKEND_IMAGE} transmuxer=${TRANSMUXER} gateway=${GATEWAY}"
+
+  # ────────────────────────────────────────────────────────────────
+  # QUALITY GATE — lint + tests + dependency audit + compose validation
+  # chạy song song trên 4 vCPU. Skipped khi chỉ sửa gateway/scripts.
   # ────────────────────────────────────────────────────────────────
   backend_quality:
-    name: Backend quality (lint, tests, dependency audit, compose)
-    if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.rollback_tag == ''
+    name: Backend quality (lint, tests, audit, compose)
+    needs: [changes]
+    if: (needs.changes.outputs.backend_code == 'true' || github.event_name == 'pull_request') && (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.rollback_tag == '')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -57,32 +143,17 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install uv
+      - name: Install uv + Python 3.13
         uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
+          python-version: "3.13"
           enable-cache: true
 
-      - name: Ruff check (backend)
-        run: uvx --no-build ruff==0.17.6 check backend/
-
-      - name: Pytest (backend)
+      - name: Sync backend dev environment
         working-directory: backend
-        # Network-free tests; không cần Docker/ffmpeg.
-        # `--extra dev`: pytest/pytest-asyncio nằm trong
-        # [project.optional-dependencies] (không phải [dependency-groups]).
-        # uv tự dựng .venv riêng trong runner CI, không đụng .venv local.
-        run: |
-          uv sync --locked --extra dev --no-install-project
-          uv run --locked --no-sync pytest -q
+        run: uv sync --locked --extra dev --no-install-project
 
-      - name: Backend dependency audit
-        working-directory: backend
-        run: |
-          uv python install 3.13
-          uv export --locked --no-dev --no-emit-project --format requirements-txt --output-file /tmp/backend-requirements.txt
-          uvx --no-build --python 3.13 pip-audit==2.10.1 --strict --disable-pip --no-deps --requirement /tmp/backend-requirements.txt
-
-      - name: Validate Docker Compose overlays
+      - name: Run pytest, ruff, pip-audit & compose validation in parallel
         env:
           SECRET_KEY: ci-validation-secret-placeholder-32chars
           TELEGRAM_BOT_TOKEN: 123456:ci-placeholder-token
@@ -94,10 +165,46 @@ jobs:
           R2_ACCESS_KEY_ID: ci-r2-access-key
           R2_SECRET_ACCESS_KEY: ci-r2-secret-key
         run: |
-          docker compose -f docker/docker-compose.sqlite.yml config -q
-          docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.prod.yml config -q
-          docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.staging.yml config -q
-          docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.litestream.yml config -q
+          set -euo pipefail
+
+          # Run lightweight checks in parallel across 4 vCPUs while pytest executes
+          (uvx --no-build ruff==0.17.6 check backend/) > /tmp/ci-ruff.log 2>&1 &
+          PID_RUFF=$!
+
+          (
+            cd backend
+            uv export --locked --no-dev --no-emit-project --format requirements-txt --output-file /tmp/backend-requirements.txt
+            uvx --no-build --python 3.13 pip-audit==2.10.1 --strict --disable-pip --no-deps --requirement /tmp/backend-requirements.txt
+          ) > /tmp/ci-audit.log 2>&1 &
+          PID_AUDIT=$!
+
+          (
+            docker compose -f docker/docker-compose.sqlite.yml config -q
+            docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.prod.yml config -q
+            docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.staging.yml config -q
+            docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.litestream.yml config -q
+          ) > /tmp/ci-compose.log 2>&1 &
+          PID_COMPOSE=$!
+
+          RC=0
+          if ! (cd backend && uv run --locked --no-sync pytest -q); then
+            RC=1
+          fi
+
+          for entry in "ruff:${PID_RUFF}:/tmp/ci-ruff.log" "pip-audit:${PID_AUDIT}:/tmp/ci-audit.log" "compose:${PID_COMPOSE}:/tmp/ci-compose.log"; do
+            name="${entry%%:*}"
+            rest="${entry#*:}"
+            pid="${rest%%:*}"
+            logfile="${rest#*:}"
+            if ! wait "$pid"; then
+              echo "::error::${name} check failed!"
+              cat "$logfile"
+              RC=1
+            else
+              echo "✔ ${name} passed"
+            fi
+          done
+          exit "$RC"
 
   frontend_quality:
     name: Frontend quality (audit, lint, typecheck)
@@ -121,28 +228,36 @@ jobs:
         working-directory: frontend
         run: npm ci --ignore-scripts --no-audit --no-fund
 
-      - name: Frontend dependency audit
+      - name: Run frontend audit, lint, typecheck & tests in parallel
         working-directory: frontend
-        # picomatch (GHSA-fc5q-39xc-vjpf) has no patched version and is used
-        # only by build tools; scripts/audit-dependencies.mjs excludes that
-        # single advisory and still fails on any other high/critical finding.
-        run: node scripts/audit-dependencies.mjs
+        run: |
+          set -euo pipefail
+          (node scripts/audit-dependencies.mjs) > /tmp/fe-audit.log 2>&1 &
+          PID_AUDIT=$!
+          (npm run lint) > /tmp/fe-lint.log 2>&1 &
+          PID_LINT=$!
+          (npm run typecheck) > /tmp/fe-tsc.log 2>&1 &
+          PID_TSC=$!
+          (npm test) > /tmp/fe-test.log 2>&1 &
+          PID_TEST=$!
 
-      - name: ESLint (frontend)
-        working-directory: frontend
-        run: npm run lint
-
-      - name: TypeScript typecheck (frontend)
-        working-directory: frontend
-        run: npm run typecheck
-
-      - name: Frontend regression tests
-        working-directory: frontend
-        run: npm test
+          RC=0
+          for entry in "audit:${PID_AUDIT}:/tmp/fe-audit.log" "lint:${PID_LINT}:/tmp/fe-lint.log" "typecheck:${PID_TSC}:/tmp/fe-tsc.log" "test:${PID_TEST}:/tmp/fe-test.log"; do
+            name="${entry%%:*}"; rest="${entry#*:}"; pid="${rest%%:*}"; logfile="${rest#*:}"
+            if ! wait "$pid"; then
+              echo "::error::frontend ${name} failed!"
+              cat "$logfile"
+              RC=1
+            else
+              echo "✔ frontend ${name} passed"
+            fi
+          done
+          exit "$RC"
 
   gateway_quality:
     name: Rust quality (Gateway + Transmuxer clippy, audit & tests)
-    if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.rollback_tag == ''
+    needs: [changes]
+    if: (needs.changes.outputs.gateway == 'true' || needs.changes.outputs.transmuxer == 'true') && (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.rollback_tag == '')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -163,22 +278,27 @@ jobs:
             gateway
             transmuxer
 
-      - name: Ensure native build dependencies (cmake, pkg-config)
+      - name: Ensure native build dependencies for Pingora (cmake, pkg-config)
+        if: needs.changes.outputs.gateway == 'true'
         run: |
           if ! command -v cmake >/dev/null 2>&1 || ! command -v pkg-config >/dev/null 2>&1; then
             sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake pkg-config build-essential
           fi
 
       - name: Clippy (gateway)
+        if: needs.changes.outputs.gateway == 'true'
         run: cargo clippy --manifest-path gateway/Cargo.toml --locked --all-targets -- -D warnings
 
       - name: Cargo test (gateway)
+        if: needs.changes.outputs.gateway == 'true'
         run: cargo test --manifest-path gateway/Cargo.toml --locked
 
       - name: Clippy (transmuxer)
+        if: needs.changes.outputs.transmuxer == 'true'
         run: cargo clippy --manifest-path transmuxer/Cargo.toml --locked --all-targets -- -D warnings
 
       - name: Cargo test (transmuxer)
+        if: needs.changes.outputs.transmuxer == 'true'
         run: cargo test --manifest-path transmuxer/Cargo.toml --locked
 
       - name: Install cargo-audit
@@ -187,21 +307,22 @@ jobs:
           tool: cargo-audit
 
       - name: RustSec vulnerability audit (gateway)
+        if: needs.changes.outputs.gateway == 'true'
         run: cargo audit --file gateway/Cargo.lock
 
       - name: RustSec vulnerability audit (transmuxer)
+        if: needs.changes.outputs.transmuxer == 'true'
         run: cargo audit --file transmuxer/Cargo.lock
 
   # ────────────────────────────────────────────────────────────────
-  # BUILD — backend + Pingora API/media gateway build runs in frontend.Dockerfile
-  # (frontend SPA is deployed separately to Cloudflare Workers);
-  # both images build in parallel with cached layers, tagged SHA + latest.
+  # BUILD + IN-LINE TRIVY SCAN — xây local, quét Trivy trực tiếp
+  # trên daemon trước khi push :latest (tiết kiệm ~60-90s & an toàn hơn).
+  # Thành phần không đổi chỉ re-tag :latest -> :SHA trong ~2 giây!
   # ────────────────────────────────────────────────────────────────
   build:
-    name: Build & push (${{ matrix.component }})
-    needs: [backend_quality, gateway_quality]
-    # Skipped entirely on PRs or when running a rollback-only dispatch
-    if: github.event_name != 'pull_request' && (github.event_name == 'push' || github.event.inputs.rollback_tag == '')
+    name: Build, scan & push (${{ matrix.component }})
+    needs: [changes, backend_quality, gateway_quality]
+    if: always() && !cancelled() && github.event_name != 'pull_request' && (github.event_name == 'push' || github.event.inputs.rollback_tag == '') && needs.changes.result == 'success' && (needs.backend_quality.result == 'success' || needs.backend_quality.result == 'skipped') && (needs.gateway_quality.result == 'success' || needs.gateway_quality.result == 'skipped')
     permissions:
       contents: read
       packages: write
@@ -239,86 +360,87 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Prepare image repository name
+      - name: Prepare image metadata & change decision
         id: prep
         env:
           REPO_NAME: ${{ github.repository }}
           COMMIT_SHA: ${{ github.sha }}
+          COMPONENT: ${{ matrix.component }}
+          BACKEND_CHANGED: ${{ needs.changes.outputs.backend_image }}
+          GATEWAY_CHANGED: ${{ needs.changes.outputs.gateway }}
         run: |
           REPO_LOWER=$(printf '%s' "$REPO_NAME" | tr '[:upper:]' '[:lower:]')
           printf 'image_repo=%s/%s\n' "$REGISTRY" "$REPO_LOWER" >> "$GITHUB_OUTPUT"
           printf 'image_tag=%s\n' "$COMMIT_SHA" >> "$GITHUB_OUTPUT"
+          printf 'local_tag=streamkeeper-%s:scan-%s\n' "$COMPONENT" "$COMMIT_SHA" >> "$GITHUB_OUTPUT"
           printf 'os_security_epoch=%s\n' "$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+          if [ "$COMPONENT" = "backend" ]; then
+            printf 'changed=%s\n' "$BACKEND_CHANGED" >> "$GITHUB_OUTPUT"
+          else
+            printf 'changed=%s\n' "$GATEWAY_CHANGED" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Build and push ${{ matrix.component }} image
-        id: build
+      - name: Fast re-tag unchanged ${{ matrix.component }} image (~2s)
+        id: retag
+        if: steps.prep.outputs.changed != 'true'
+        env:
+          IMAGE_REPO: ${{ steps.prep.outputs.image_repo }}
+          IMAGE_NAME: ${{ matrix.image_name }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          if docker buildx imagetools create \
+            -t "${IMAGE_REPO}/${IMAGE_NAME}:${COMMIT_SHA}" \
+            "${IMAGE_REPO}/${IMAGE_NAME}:latest"; then
+            echo "retagged=true" >> "$GITHUB_OUTPUT"
+            echo "✔ ${IMAGE_NAME} unchanged — re-tagged :latest -> :${COMMIT_SHA} without rebuild."
+          else
+            echo "retagged=false" >> "$GITHUB_OUTPUT"
+            echo "INFO: :latest not found in GHCR; falling back to full build."
+          fi
+
+      - name: Build local ${{ matrix.component }} image before scanning
+        if: steps.prep.outputs.changed == 'true' || steps.retag.outputs.retagged != 'true'
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           file: ${{ matrix.dockerfile }}
           platforms: linux/amd64
           pull: true
-          push: true
+          push: false
+          load: true
           build-args: |
             OS_SECURITY_EPOCH=${{ steps.prep.outputs.os_security_epoch }}
-          tags: |
-            ${{ steps.prep.outputs.image_repo }}/${{ matrix.image_name }}:latest
-            ${{ steps.prep.outputs.image_repo }}/${{ matrix.image_name }}:${{ github.sha }}
+          tags: ${{ steps.prep.outputs.local_tag }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
           provenance: false
           sbom: false
           cache-from: type=gha,scope=${{ matrix.component }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.component }}
+          cache-to: type=gha,mode=max,compression=zstd,scope=${{ matrix.component }}
 
-  # ────────────────────────────────────────────────────────────────
-  # SECURITY SCAN — Trivy quét 2 image vừa build; High/Critical block deploy.
-  # ────────────────────────────────────────────────────────────────
-  scan:
-    name: Trivy scan (${{ matrix.component }})
-    needs: build
-    if: github.event_name != 'pull_request' && (github.event_name == 'push' || github.event.inputs.rollback_tag == '')
-    permissions:
-      contents: read
-      packages: read
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - component: backend
-            image_name: streamkeeper-backend
-          - component: caddy
-            image_name: streamkeeper-caddy
-    steps:
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Resolve image ref
-        id: img
-        env:
-          REPO_NAME: ${{ github.repository }}
-          IMAGE_NAME: ${{ matrix.image_name }}
-          COMMIT_SHA: ${{ github.sha }}
-        run: |
-          REPO_LOWER=$(printf '%s' "$REPO_NAME" | tr '[:upper:]' '[:lower:]')
-          printf 'ref=%s/%s/%s:%s\n' "$REGISTRY" "$REPO_LOWER" "$IMAGE_NAME" "$COMMIT_SHA" >> "$GITHUB_OUTPUT"
-
-      - name: Trivy image scan
+      - name: Trivy image scan (in-line gate before GHCR push)
+        if: steps.prep.outputs.changed == 'true' || steps.retag.outputs.retagged != 'true'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: ${{ steps.img.outputs.ref }}
+          image-ref: ${{ steps.prep.outputs.local_tag }}
           format: table
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: "1"
 
+      - name: Push verified ${{ matrix.component }} image to GHCR
+        if: steps.prep.outputs.changed == 'true' || steps.retag.outputs.retagged != 'true'
+        env:
+          LOCAL_TAG: ${{ steps.prep.outputs.local_tag }}
+          IMAGE_REPO: ${{ steps.prep.outputs.image_repo }}
+          IMAGE_NAME: ${{ matrix.image_name }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          docker tag "$LOCAL_TAG" "${IMAGE_REPO}/${IMAGE_NAME}:${COMMIT_SHA}"
+          docker tag "$LOCAL_TAG" "${IMAGE_REPO}/${IMAGE_NAME}:latest"
+          docker push "${IMAGE_REPO}/${IMAGE_NAME}:${COMMIT_SHA}"
+          docker push "${IMAGE_REPO}/${IMAGE_NAME}:latest"
 
   # ────────────────────────────────────────────────────────────────
   # DEPLOY — compose validate, backup DB trước migrate, --wait healthcheck,
@@ -326,14 +448,14 @@ jobs:
   # ────────────────────────────────────────────────────────────────
   deploy:
     name: Deploy to VPS (${{ github.event.inputs.environment || 'production' }})
-    needs: [build, backend_quality, gateway_quality, scan]
+    needs: [build, backend_quality, gateway_quality]
     # Chạy sau khi build+quality success HOẶC khi rollback-only dispatch; never on PR.
-    if: always() && github.event_name != 'pull_request' && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.backend_quality.result == 'success' || needs.backend_quality.result == 'skipped') && (needs.gateway_quality.result == 'success' || needs.gateway_quality.result == 'skipped') && (needs.scan.result == 'success' || needs.scan.result == 'skipped')
+    if: always() && !cancelled() && github.event_name != 'pull_request' && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.backend_quality.result == 'success' || needs.backend_quality.result == 'skipped') && (needs.gateway_quality.result == 'success' || needs.gateway_quality.result == 'skipped')
     permissions:
       contents: read
       packages: read
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
     environment: ${{ github.event.inputs.environment || 'production' }}
     concurrency:
       group: deploy-${{ github.event.inputs.environment || 'production' }}
@@ -390,7 +512,6 @@ jobs:
           target: "${{ (github.event.inputs.environment || 'production') == 'staging' && 'streamkeeper-staging' || 'streamkeeper' }}"
           overwrite: true
 
-
       - name: Deploy to VPS via SSH
         uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1
         env:
@@ -407,7 +528,7 @@ jobs:
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_KEY }}
           fingerprint: ${{ secrets.VPS_SSH_FINGERPRINT }}
-          command_timeout: 20m
+          command_timeout: 15m
           envs: GHCR_ACTOR,GHCR_TOKEN,IMAGE_REPO,IMAGE_TAG,TARGET_ENV,ENV_DOCKER,ENV_BACKEND,ENV_FRONTEND
           script: |
             set -euo pipefail
@@ -469,9 +590,7 @@ jobs:
 
             echo "Disk trước khi pull:"; df -h / | tail -1
 
-            # Dọn image cũ TRƯỚC khi pull: VPS đĩa nhỏ, pull vào đĩa gần đầy
-            # là lỗi deploy kinh điển. Script giữ tag sắp deploy, tag last-good
-            # (để rollback) và latest; xoá mọi tag dự án còn lại ngay lập tức.
+            # Dọn image cũ TRƯỚC khi pull: giữ tag sắp deploy, tag last-good và latest.
             APP_DIR="$APP_DIR" PROJECT_NAME="$PROJECT_NAME" bash docker/scripts/cleanup_images.sh
             step "old images cleaned"
 
@@ -496,23 +615,27 @@ jobs:
             # Fail fast nếu compose file lỗi thay vì fail giữa chừng
             $COMPOSE config -q
 
-            echo "Pulling images (tag: ${IMAGE_TAG})..."
-            $COMPOSE pull
+            # Chỉ pull image dự án (api/worker dùng chung streamkeeper-backend, caddy là gateway);
+            # các image pinned (litestream:0.3.13, telegram-bot-api:10.3) tự pull khi thiếu.
+            echo "Pulling project images (tag: ${IMAGE_TAG})..."
+            $COMPOSE pull api caddy
             step "images pulled"
 
             PRE_REV="$($COMPOSE exec -T api alembic current 2>/dev/null | awk '{print $1}' | head -n1 || true)"
 
-            # Dừng api + worker (+ litestream nếu bật) TRƯỚC khi backup và migrate để không còn writer/replicator giữ khóa WAL
-            $COMPOSE stop --timeout 120 api worker ${EXTRA_SERVICES}
+            # Dừng nhanh api (30s với --timeout-graceful-shutdown 15 tránh kẹt 120s bởi SSE)
+            # và dừng êm worker + litestream (60s) để flush segment trước khi backup & migrate.
+            $COMPOSE stop --timeout 30 api || true
+            $COMPOSE stop --timeout 60 worker ${EXTRA_SERVICES} || true
             step "old api and worker stopped for clean snapshot & migration"
 
+            # Gộp backup SQLite + verify PRAGMA quick_check + dọn giữ 7 bản gần nhất trong 1 container
             BK="streamkeeper-$(date +%Y%m%d_%H%M%S).db"
             BK_PATH="/data/streamkeeper/backups/${BK}"
             BK_RC=0
-            $COMPOSE run --rm --no-deps --entrypoint python api -c "import os, sqlite3; os.makedirs('/data/streamkeeper/backups', exist_ok=True); db='/data/streamkeeper/streamkeeper.db'; os.path.exists(db) or exit(2); s=sqlite3.connect(db); d=sqlite3.connect('${BK_PATH}'); s.backup(d); d.close(); s.close(); c=sqlite3.connect('${BK_PATH}'); assert c.execute('PRAGMA quick_check').fetchone()[0]=='ok'; c.close()" || BK_RC=$?
+            $COMPOSE run --rm --no-deps --entrypoint python api -c "import glob, os, sqlite3; bkdir='/data/streamkeeper/backups'; os.makedirs(bkdir, exist_ok=True); db='/data/streamkeeper/streamkeeper.db'; os.path.exists(db) or exit(2); s=sqlite3.connect(db); d=sqlite3.connect('${BK_PATH}'); s.backup(d); d.close(); s.close(); c=sqlite3.connect('${BK_PATH}'); assert c.execute('PRAGMA quick_check').fetchone()[0]=='ok'; c.close(); old=sorted(glob.glob(bkdir+'/streamkeeper-*.db'), key=os.path.getmtime, reverse=True)[7:]; [os.remove(p) for p in old]" || BK_RC=$?
             if [ "$BK_RC" -eq 0 ]; then
               echo "Clean offline DB backup verified: ${BK}"
-              $COMPOSE run --rm --no-deps --entrypoint sh api -c "ls -1t /data/streamkeeper/backups/streamkeeper-*.db 2>/dev/null | tail -n +8 | xargs -r rm -f" 2>/dev/null || true
             elif [ "$BK_RC" -eq 2 ]; then
               BK=""
               echo "INFO: Offline DB backup skipped (first deploy — database file does not exist yet)."
@@ -533,11 +656,11 @@ jobs:
                 return 1
               fi
 
-              if ! $COMPOSE run --rm --no-deps api alembic upgrade head; then
+              # Gộp alembic upgrade head + alembic current trong 1 lần boot container
+              POST_REV="$($COMPOSE run --rm --no-deps --entrypoint sh api -c 'alembic upgrade head >&2 && alembic current | awk "{print \$1}" | head -n1')" || {
                 echo "ERROR: database migration failed; aborting deployment."
                 return 1
-              fi
-              POST_REV="$($COMPOSE run --rm --no-deps --entrypoint alembic api current 2>/dev/null | awk '{print $1}' | head -n1 || true)"
+              }
               if [ -n "$PRE_REV" ] && [ -n "$POST_REV" ] && [ "$PRE_REV" != "$POST_REV" ]; then
                 MIGRATED=1
               fi
@@ -561,7 +684,7 @@ jobs:
               fi
 
               # Smoke test sau deploy: API /healthz, /readyz, Worker healthcheck, và Gateway / + /api/healthz
-              for i in $(seq 1 15); do
+              for i in $(seq 1 20); do
                 if $COMPOSE exec -T api curl -fsS -H 'Host: localhost' http://127.0.0.1:8000/healthz >/dev/null 2>&1 \
                    && $COMPOSE exec -T api curl -fsS -H 'Host: localhost' http://127.0.0.1:8000/readyz >/dev/null 2>&1 \
                    && $COMPOSE exec -T worker python -m apps.worker.healthcheck >/dev/null 2>&1 \
@@ -569,7 +692,7 @@ jobs:
                    && curl -fsS "http://127.0.0.1:${EDGE_PORT}/api/healthz" | grep -q '"status"'; then
                   echo "Full stack smoke test passed (API + Worker + Gateway :${EDGE_PORT})"; return 0
                 fi
-                echo "waiting full stack smoke test ($i/15)..."; sleep 4
+                echo "waiting full stack smoke test ($i/20)..."; sleep 2
               done
               return 1
             }
@@ -577,14 +700,9 @@ jobs:
             if deploy_and_check; then
               step "containers up + smoke test passed"
               echo "$IMAGE_TAG" > docker/.last_good_tag
-              # Retry cleanup SAU khi container cũ đã bị thay thế: lúc này image
-              # cũ không còn bị container stopped giữ -> giải phóng disk thật.
-              # .last_good_tag đã được ghi nên image rollback vẫn được bảo vệ.
               APP_DIR="$APP_DIR" PROJECT_NAME="$PROJECT_NAME" bash docker/scripts/cleanup_images.sh
               step "stale images reclaimed after swap"
 
-              # Gỡ watchtower cũ (nếu còn chạy từ bản trước) để thu hồi ~64 MiB cap
-              # trên VPS 1 GiB RAM; toàn bộ image đã pin SHA/version từ CI.
               docker rm -f watchtower streamkeeper-watchtower-1 >/dev/null 2>&1 || true
               step "stale watchtower removed"
 
@@ -595,12 +713,16 @@ jobs:
               docker inspect "${PROJECT_NAME}-api-1" --format '{{json .State.Health}}' || true
               $COMPOSE logs --tail=150 api worker caddy sqlite-bootstrap ${EXTRA_SERVICES} || true
 
-              $COMPOSE stop --timeout 60 api worker ${EXTRA_SERVICES} || true
+              $COMPOSE stop --timeout 30 api || true
+              $COMPOSE stop --timeout 60 worker ${EXTRA_SERVICES} || true
               if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$IMAGE_TAG" ]; then
                 echo "Rolling back automatically to last known-good tag: ${PREV_TAG}"
+                # QUAN TRỌNG: phải export IMAGE_TAG mới, nếu không biến môi trường
+                # IMAGE_TAG của SSH action sẽ tiếp tục ghi đè giá trị trong docker/.env!
+                export IMAGE_TAG="${PREV_TAG}"
                 sed -i '/^IMAGE_TAG=/d' docker/.env
                 echo "IMAGE_TAG=${PREV_TAG}" >> docker/.env
-                $COMPOSE pull
+                $COMPOSE pull api caddy
                 if [ -n "$BK" ] && [ "$MIGRATED" -eq 1 ]; then
                   echo "Schema revision changed during failed deploy (${PRE_REV} -> ${POST_REV}); restoring pre-deploy SQLite snapshot ${BK}..."
                   if ! $COMPOSE run --rm --no-deps api python -m apps.bootstrap restore-backup "${BK_PATH}"; then
@@ -658,4 +780,3 @@ jobs:
             -H 'Content-Type: application/json' \
             -d "$(jq -nc --arg chat_id "$TELEGRAM_CHAT_ID" --arg text "$MSG" '{chat_id: $chat_id, parse_mode: "HTML", text: $text, disable_web_page_preview: true}')" \
             || echo "WARN: gửi Telegram thất bại (không ảnh hưởng deploy)"
-

@@ -2,7 +2,7 @@
 # never invalidate the ~100MB FFmpeg strip layer in Docker build cache.
 FROM debian:bookworm-slim AS ffmpeg-bin
 RUN apt-get update && apt-get install -y --no-install-recommends binutils && rm -rf /var/lib/apt/lists/*
-COPY --from=mwader/static-ffmpeg:7.1 /ffmpeg /ffprobe /usr/local/bin/
+COPY --from=mwader/static-ffmpeg:8.0.1 /ffmpeg /ffprobe /usr/local/bin/
 RUN strip /usr/local/bin/ffmpeg /usr/local/bin/ffprobe
 
 # Stage 1b-rust: Build native multi-stream Rust FLV/HLS -> MPEG-TS transmuxer
@@ -135,4 +135,4 @@ RUN /usr/local/bin/streamkeeper-transmuxer --version \
 EXPOSE 8000
 
 # Default entrypoint is the API; compose overrides `command` per service.
-CMD ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--loop", "uvloop", "--http", "httptools", "--no-access-log", "--no-server-header", "--timeout-keep-alive", "30", "--limit-concurrency", "128", "--backlog", "256"]
+CMD ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--loop", "uvloop", "--http", "httptools", "--no-access-log", "--no-server-header", "--timeout-keep-alive", "30", "--timeout-graceful-shutdown", "15", "--limit-concurrency", "128", "--backlog", "256"]

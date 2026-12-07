@@ -10,10 +10,10 @@ services:
     image: ${IMAGE_REPO}/streamkeeper-backend:${IMAGE_TAG:-latest}
     cpus: ${API_CPUS:-0.75}
     restart: unless-stopped
-    stop_grace_period: 120s
+    stop_grace_period: 30s
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS -H 'Host: localhost' http://127.0.0.1:8000/healthz || exit 1"]
-      interval: 20s
+      interval: 10s
       timeout: 5s
       retries: 6
       # SQLite startup checks can wait on writes from the still-running worker
@@ -35,7 +35,7 @@ services:
           "CMD-SHELL",
           "grep -qal 'apps[.]worker[.]main' /proc/[0-9]*/cmdline 2>/dev/null && ( [ ! -f /data/tmp/.worker_heartbeat ] || [ -n \"$(find /data/tmp/.worker_heartbeat -mmin -2 2>/dev/null)\" ] ) || exit 1",
         ]
-      interval: 30s
+      interval: 20s
       timeout: 5s
       retries: 6
       start_period: 90s

@@ -51,17 +51,30 @@ jobs:
 
       - run: npm ci --ignore-scripts --no-audit --no-fund
 
-      - name: Frontend dependency audit
-        run: node scripts/audit-dependencies.mjs
+      - name: Run audit, lint, typecheck & tests in parallel
+        run: |
+          set -euo pipefail
+          (node scripts/audit-dependencies.mjs) > /tmp/fe-audit.log 2>&1 &
+          PID_AUDIT=$!
+          (npm run lint) > /tmp/fe-lint.log 2>&1 &
+          PID_LINT=$!
+          (npm run typecheck) > /tmp/fe-tsc.log 2>&1 &
+          PID_TSC=$!
+          (npm test) > /tmp/fe-test.log 2>&1 &
+          PID_TEST=$!
 
-      - name: ESLint (frontend)
-        run: npm run lint
-
-      - name: TypeScript typecheck (frontend)
-        run: npm run typecheck
-
-      - name: Frontend regression tests
-        run: npm test
+          RC=0
+          for entry in "audit:${PID_AUDIT}:/tmp/fe-audit.log" "lint:${PID_LINT}:/tmp/fe-lint.log" "typecheck:${PID_TSC}:/tmp/fe-tsc.log" "test:${PID_TEST}:/tmp/fe-test.log"; do
+            name="${entry%%:*}"; rest="${entry#*:}"; pid="${rest%%:*}"; logfile="${rest#*:}"
+            if ! wait "$pid"; then
+              echo "::error::frontend ${name} failed!"
+              cat "$logfile"
+              RC=1
+            else
+              echo "✔ frontend ${name} passed"
+            fi
+          done
+          exit "$RC"
 
       - name: Build static SPA
         env:
