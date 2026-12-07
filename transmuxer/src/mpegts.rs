@@ -520,7 +520,7 @@ mod tests {
             .write_audio_pes(&mut buf, &fake_adts, 126_000)
             .expect("audio pes");
         assert_eq!(buf.len() % TS_PACKET_SIZE, 0);
-        for chunk in buf.chunks_exact(TS_PACKET_SIZE) {
+        for chunk in buf.as_chunks::<TS_PACKET_SIZE>().0 {
             assert_eq!(chunk[0], TS_SYNC_BYTE);
         }
     }
