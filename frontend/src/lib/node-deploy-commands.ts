@@ -68,11 +68,33 @@ export function buildLinuxOneShotCommand(opts: LinuxOneShotOptions): string {
   return lines.join("\n");
 }
 
+export interface LinuxOpsCommands {
+  status: string;
+  logs: string;
+  restart: string;
+  stop: string;
+}
+
+export function buildLinuxOpsCommands(): LinuxOpsCommands {
+  const cli =
+    '$([ -x /home/container/streamkeeper/sk-edge ] && echo /home/container/streamkeeper/sk-edge || echo "$HOME/streamkeeper/sk-edge")';
+  return {
+    status: `${cli} status`,
+    logs: `${cli} logs`,
+    restart: `${cli} restart`,
+    stop: `${cli} stop`,
+  };
+}
+
+/**
+ * Safe read-only snippet (destructive commands are intentionally commented out
+ * so pasting the whole block can never accidentally stop a running worker).
+ */
 export function buildLinuxOpsSnippet(): string {
   return [
-    'BASE=$([ -d /home/container ] && echo /home/container/streamkeeper || echo "$HOME/streamkeeper")',
-    'tail -f "$BASE/logs/edge.log"',
-    'bash "$BASE/stop.sh"',
-    'du -sh "$BASE/scratch"',
+    "sk-edge status   # Xem trang thai, RAM/CPU cgroup, dung luong scratch & log",
+    "# sk-edge logs   # Xem log realtime (Ctrl+C thoat an toan)",
+    "# sk-edge restart",
+    "# sk-edge stop",
   ].join("\n");
 }

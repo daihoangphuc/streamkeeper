@@ -9,7 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { getNodeApiOrigin } from "@/lib/api-client";
 import {
   buildLinuxOneShotCommand,
-  buildLinuxOpsSnippet,
+  buildLinuxOpsCommands,
   getEdgeInstallScriptUrl,
   maskWorkerToken,
 } from "@/lib/node-deploy-commands";
@@ -107,7 +107,7 @@ export function NodeSetupModal({
     workerAuthToken: trimmedToken,
     maskToken: !showPlainToken,
   });
-  const linuxOpsSnippet = buildLinuxOpsSnippet();
+  const linuxOps = buildLinuxOpsCommands();
 
   const hfNodeName = resolvedNodeName || "hf-worker-eu";
   const hfRegion = draftRegion.trim() || "hf-eu";
@@ -506,32 +506,65 @@ export function NodeSetupModal({
               </div>
 
               <div className="terminal p-4 text-signal">
-                <div className="data-label flex items-center justify-between pb-2">
+                <div className="data-label flex flex-wrap items-center justify-between gap-2 pb-2">
                   <span>
                     2.{" "}
                     {lang === "vi"
-                      ? "Lệnh tiện ích (Xem log / Dừng an toàn / Kiểm tra đĩa tạm)"
-                      : "Utility Commands (Logs / Graceful Stop / Scratch Check)"}
+                      ? "Quản lý nhanh sau khi cài (bấm từng nút để sao chép riêng)"
+                      : "Quick Management CLI (copy each action separately)"}
                   </span>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    onClick={() =>
-                      copySnippet(
-                        "linux-ops",
-                        linuxOpsSnippet,
-                        lang === "vi" ? "Đã sao chép lệnh tiện ích!" : "Copied utility commands!",
-                      )
-                    }
-                    className="font-semibold text-primary hover:underline"
-                  >
-                    {renderCopyIcon("linux-ops")} {lang === "vi" ? "Sao chép" : "Copy"}
-                  </Button>
                 </div>
-                <pre className="select-all whitespace-pre-wrap text-[11px] leading-relaxed">
-                  {linuxOpsSnippet}
-                </pre>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {[
+                    {
+                      key: "linux-op-status",
+                      cmd: linuxOps.status,
+                      label: lang === "vi" ? "Trạng thái" : "Status",
+                      hint: "sk-edge status",
+                    },
+                    {
+                      key: "linux-op-logs",
+                      cmd: linuxOps.logs,
+                      label: lang === "vi" ? "Xem log" : "Live Logs",
+                      hint: "sk-edge logs",
+                    },
+                    {
+                      key: "linux-op-restart",
+                      cmd: linuxOps.restart,
+                      label: lang === "vi" ? "Khởi động lại" : "Restart",
+                      hint: "sk-edge restart",
+                    },
+                    {
+                      key: "linux-op-stop",
+                      cmd: linuxOps.stop,
+                      label: lang === "vi" ? "Dừng an toàn" : "Graceful Stop",
+                      hint: "sk-edge stop",
+                    },
+                  ].map((item) => (
+                    <Button
+                      key={item.key}
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        copySnippet(
+                          item.key,
+                          item.cmd,
+                          lang === "vi" ? `Đã sao chép lệnh ${item.hint}!` : `Copied ${item.hint}!`,
+                        )
+                      }
+                      className="h-auto flex-col items-start gap-0.5 border-border/70 bg-background/70 px-2.5 py-2 text-left hover:bg-accent"
+                    >
+                      <span className="flex w-full items-center justify-between gap-1 text-[11px] font-semibold text-foreground">
+                        <span>{item.label}</span>
+                        {renderCopyIcon(item.key)}
+                      </span>
+                      <code className="font-mono text-[10px] text-muted-foreground">
+                        {item.hint}
+                      </code>
+                    </Button>
+                  ))}
+                </div>
               </div>
             </TabsContent>
 

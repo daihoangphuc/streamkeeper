@@ -4,7 +4,7 @@
 # - Pulls static musl Rust binary (~2.1 MB layer) straight from public GHCR OCI registry
 #   with strict OCI SHA-256 digest verification + bundles static FFmpeg/FFprobe
 # - Auto-avoids /tmp tmpfs OOM trap by placing scratch on persistent disk
-# - Auto-restarts with log rotation (<20 MB) and graceful SIGTERM drain
+# - Installs `sk-edge` CLI (status | logs | start | restart | stop) + auto-restart supervisor
 set -euo pipefail
 
 # --- 1. Validate required parameters ---
@@ -315,10 +315,11 @@ echo "==> Verifying binaries..."
   } > "$BASE/.env"
 )
 
-# --- 8. Create supervisor run.sh (auto-restart, 20MB log cap, graceful SIGTERM) ---
+# --- 8. Create supervisor run.sh (SIGHUP-proof, auto-restart, 20MB log cap, graceful SIGTERM) ---
 cat << 'RUNEOF' > "$BASE/run.sh"
 #!/usr/bin/env bash
 set -euo pipefail
+trap '' HUP
 
 BASE="$(cd "$(dirname "$0")" && pwd)"
 export PATH="$BASE/bin:$PATH"
@@ -369,51 +370,128 @@ done
 RUNEOF
 chmod 755 "$BASE/run.sh"
 
-# --- 9. Create graceful stop helper ---
-cat << 'STOPEOF' > "$BASE/stop.sh"
+# --- 9. Create unified `sk-edge` CLI manager (status | logs | start | restart | stop) ---
+cat << 'CLIEOF' > "$BASE/sk-edge"
 #!/usr/bin/env bash
 set -euo pipefail
-BASE="$(cd "$(dirname "$0")" && pwd)"
-if [ ! -f "$BASE/run.pid" ]; then
-  echo "No running worker PID file at $BASE/run.pid"
-  exit 0
-fi
-PID="$(cat "$BASE/run.pid" 2>/dev/null || true)"
-if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
-  echo "Sending SIGTERM to supervisor PID $PID (waiting up to 50s for graceful drain)..."
-  kill -TERM "$PID" 2>/dev/null || true
+
+BASE="$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")" && pwd)"
+LOG_FILE="$BASE/logs/edge.log"
+PID_FILE="$BASE/run.pid"
+
+is_running() {
+  [ -f "$PID_FILE" ] || return 1
+  local pid
+  pid="$(cat "$PID_FILE" 2>/dev/null || true)"
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 1
+  if [ -r "/proc/$pid/cmdline" ]; then
+    tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q "run.sh" || return 1
+  fi
+  return 0
+}
+
+cmd_start() {
+  mkdir -p "$BASE/logs"
+  if is_running; then
+    echo "Edge worker is already running (supervisor PID $(cat "$PID_FILE"))."
+    return 0
+  fi
+  rm -f "$PID_FILE"
+  nohup bash "$BASE/run.sh" </dev/null >> "$LOG_FILE" 2>&1 &
+  disown 2>/dev/null || true
+  for _ in $(seq 1 10); do
+    if is_running; then
+      echo "==> Edge worker started (supervisor PID $(cat "$PID_FILE"))"
+      return 0
+    fi
+    sleep 0.5
+  done
+  echo "ERROR: Edge worker supervisor failed to stay running. Recent log:" >&2
+  tail -n 30 "$LOG_FILE" 2>/dev/null || true
+  return 1
+}
+
+cmd_stop() {
+  if ! is_running; then
+    rm -f "$PID_FILE"
+    echo "Edge worker is not running."
+    return 0
+  fi
+  local pid
+  pid="$(cat "$PID_FILE")"
+  echo "Stopping edge worker (supervisor PID $pid, waiting up to 50s for graceful drain)..."
+  kill -TERM "$pid" 2>/dev/null || true
   for _ in $(seq 1 50); do
-    kill -0 "$PID" 2>/dev/null || break
+    kill -0 "$pid" 2>/dev/null || break
     sleep 1
   done
+  rm -f "$PID_FILE"
   echo "Edge worker stopped."
-else
-  rm -f "$BASE/run.pid"
-  echo "Process was not running; cleaned up stale PID file."
-fi
+}
+
+cmd_status() {
+  if is_running; then
+    echo "Status  : RUNNING (supervisor PID $(cat "$PID_FILE"))"
+  else
+    echo "Status  : STOPPED"
+  fi
+  if [ -r /sys/fs/cgroup/memory.current ]; then
+    awk '{printf "RAM     : %.1f MiB", $1/1048576}' /sys/fs/cgroup/memory.current
+    if [ -r /sys/fs/cgroup/memory.max ]; then
+      awk '{if ($1 == "max") printf " / unlimited\n"; else printf " / %.0f MiB\n", $1/1048576}' /sys/fs/cgroup/memory.max
+    else
+      echo ""
+    fi
+  fi
+  if [ -r /sys/fs/cgroup/cpu.stat ]; then
+    awk '/^(nr_throttled|throttled_usec)/{printf "%-8s: %s\n", $1, $2}' /sys/fs/cgroup/cpu.stat
+  fi
+  if [ -d "$BASE/scratch" ]; then
+    echo "Scratch : $(du -sh "$BASE/scratch" 2>/dev/null | awk '{print $1}')"
+  fi
+  echo "--- Last 8 log lines ($LOG_FILE) ---"
+  tail -n 8 "$LOG_FILE" 2>/dev/null || echo "(no log yet)"
+}
+
+cmd_logs() {
+  touch "$LOG_FILE"
+  echo "Streaming $LOG_FILE (press Ctrl+C to exit; worker keeps running)..."
+  tail -n 30 -f "$LOG_FILE"
+}
+
+case "${1:-status}" in
+  start)   cmd_start ;;
+  stop)    cmd_stop ;;
+  restart) cmd_stop; cmd_start ;;
+  status)  cmd_status ;;
+  logs)    cmd_logs ;;
+  *)
+    echo "Usage: sk-edge {status|logs|start|restart|stop}" >&2
+    exit 2
+    ;;
+esac
+CLIEOF
+chmod 755 "$BASE/sk-edge"
+
+# Backward-compatible stop.sh & install `sk-edge` into PATH if writable
+cat << 'STOPEOF' > "$BASE/stop.sh"
+#!/usr/bin/env bash
+exec "$(cd "$(dirname "$0")" && pwd)/sk-edge" stop
 STOPEOF
 chmod 755 "$BASE/stop.sh"
 
-# --- 10. Launch detached daemon (avoid tmux 3.3+ SO_PEERCRED ACL bugs under proot) ---
-rm -f "$BASE/run.pid"
-if command -v setsid >/dev/null 2>&1; then
-  setsid nohup "$BASE/run.sh" </dev/null >/dev/null 2>&1 &
-  SUP_PID=$!
-  echo "==> Started detached supervisor via setsid/nohup (PID $SUP_PID)"
-else
-  nohup "$BASE/run.sh" </dev/null >/dev/null 2>&1 &
-  SUP_PID=$!
-  echo "==> Started detached supervisor via nohup (PID $SUP_PID)"
+if [ -n "${HOME:-}" ]; then
+  mkdir -p "$HOME/.local/bin" 2>/dev/null || true
+  ln -sf "$BASE/sk-edge" "$HOME/.local/bin/sk-edge" 2>/dev/null || true
+fi
+if [ -d /usr/local/bin ] && [ -w /usr/local/bin ]; then
+  ln -sf "$BASE/sk-edge" /usr/local/bin/sk-edge 2>/dev/null || true
 fi
 
-sleep 4
-if [ ! -f "$BASE/run.pid" ] || ! kill -0 "$(cat "$BASE/run.pid" 2>/dev/null || echo 0)" 2>/dev/null; then
-  echo "ERROR: Edge worker supervisor failed to stay running. Recent log:" >&2
-  tail -n 30 "$BASE/logs/edge.log" 2>/dev/null || true
-  exit 1
-fi
+# --- 10. Launch detached daemon & verify startup ---
+"$BASE/sk-edge" start
+sleep 5
 echo "=== STARTUP LOG ($BASE/logs/edge.log) ==="
 tail -n 20 "$BASE/logs/edge.log" 2>/dev/null || true
 echo "========================================="
-echo "Logs : tail -f $BASE/logs/edge.log"
-echo "Stop : bash $BASE/stop.sh"
+echo "Quick CLI: sk-edge status | sk-edge logs | sk-edge restart | sk-edge stop"

@@ -82,8 +82,18 @@ await test("node-deploy-commands builders quote safely and mask tokens", async (
     assert.equal(defaultNameCmd.includes("WORKER_AUTH_TOKEN="), false);
 
     const ops = mod.buildLinuxOpsSnippet();
-    assert.match(ops, /\/home\/container\/streamkeeper/);
-    assert.match(ops, /stop\.sh/);
+    assert.match(ops, /^sk-edge status/);
+    assert.equal(
+      /^[^#\n]*stop/m.test(ops),
+      false,
+      "multi-line ops snippet must never contain an uncommented stop command",
+    );
+
+    const opsCmds = mod.buildLinuxOpsCommands();
+    assert.match(opsCmds.status, /sk-edge.*status$/);
+    assert.match(opsCmds.logs, /sk-edge.*logs$/);
+    assert.match(opsCmds.restart, /sk-edge.*restart$/);
+    assert.match(opsCmds.stop, /sk-edge.*stop$/);
   } finally {
     fs.rmSync(outFile, { force: true });
   }
@@ -126,10 +136,25 @@ await test("install-edge.sh static asset & modal integration regressions", () =>
     false,
     "install-edge.sh must not depend on apt-get",
   );
+  assert.match(
+    scriptText,
+    /trap '' HUP/,
+    "run.sh must ignore SIGHUP so closing SSH never stops the worker",
+  );
+  assert.match(
+    scriptText,
+    /\$BASE\/sk-edge/,
+    "install-edge.sh must install the unified sk-edge management CLI",
+  );
+  assert.match(
+    scriptText,
+    /nohup bash "\$BASE\/run\.sh" <\/dev\/null >> "\$LOG_FILE" 2>&1 &/,
+    "sk-edge start must log supervisor stderr into edge.log instead of /dev/null",
+  );
   assert.equal(
     /\btmux\s+new\b/.test(scriptText),
     false,
-    "install-edge.sh must use setsid/nohup instead of tmux (avoids tmux 3.3+ proot ACL rejection)",
+    "install-edge.sh must not depend on tmux (avoids tmux 3.3+ proot ACL rejection)",
   );
 
   const headersText = fs.readFileSync(path.resolve(root, "public/_headers"), "utf8");
