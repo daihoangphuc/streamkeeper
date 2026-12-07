@@ -17,6 +17,7 @@ import {
   type LegalSection,
 } from "@/components/legal/legal-document-page";
 import { useLang } from "@/lib/i18n";
+import { useBillingVisibility } from "@/lib/use-billing-visibility";
 
 export const Route = createFileRoute("/terms")({
   head: () => ({
@@ -39,6 +40,7 @@ export const Route = createFileRoute("/terms")({
 function TermsOfService() {
   const lang = useLang();
   const vi = lang === "vi";
+  const { billingVisible } = useBillingVisibility();
 
   const highlights: readonly LegalHighlight[] = useMemo(
     () => [
@@ -51,10 +53,20 @@ function TermsOfService() {
       },
       {
         icon: CreditCard,
-        title: vi ? "Gói dịch vụ minh bạch" : "Clear plan limits",
-        desc: vi
-          ? "Hạn mức kênh, thời hạn dùng thử 7 ngày và quyền xuất MP4 áp dụng rõ ràng theo từng gói."
-          : "Channel quotas, 7-day free trial duration, and MP4 export access clearly follow each plan tier.",
+        title: billingVisible
+          ? vi
+            ? "Gói dịch vụ minh bạch"
+            : "Clear plan limits"
+          : vi
+            ? "Hạn mức sử dụng minh bạch"
+            : "Clear usage limits",
+        desc: billingVisible
+          ? vi
+            ? "Hạn mức kênh, thời hạn dùng thử 7 ngày và quyền xuất MP4 áp dụng rõ ràng theo từng gói."
+            : "Channel quotas, 7-day free trial duration, and MP4 export access clearly follow each plan tier."
+          : vi
+            ? "Hạn mức 2 kênh và thời hạn trải nghiệm miễn phí 7 ngày giúp hệ thống ghi hình luôn ổn định cho mọi người dùng."
+            : "A 2-channel quota and 7-day free trial window keep automated recording reliable for all users.",
       },
       {
         icon: Scale,
@@ -64,7 +76,7 @@ function TermsOfService() {
           : "Users remain responsible for legal rights over archived streams.",
       },
     ],
-    [vi],
+    [vi, billingVisible],
   );
 
   const sections: readonly LegalSection[] = useMemo(
@@ -109,18 +121,28 @@ function TermsOfService() {
             {
               id: "plans-billing",
               icon: CreditCard,
-              shortTitle: "Gói dịch vụ & Thanh toán",
-              title: "Gói dịch vụ, Hạn mức & Thanh toán",
+              shortTitle: billingVisible ? "Gói dịch vụ & Thanh toán" : "Hạn mức & Trải nghiệm",
+              title: billingVisible
+                ? "Gói dịch vụ, Hạn mức & Thanh toán"
+                : "Hạn mức sử dụng & Thời gian trải nghiệm",
               paragraphs: [
-                "Quyền lợi và chu kỳ thanh toán được công bố công khai trên trang Bảng giá:",
+                billingVisible
+                  ? "Quyền lợi và chu kỳ thanh toán được công bố công khai trên trang Bảng giá:"
+                  : "Để đảm bảo băng thông và chất lượng ghi hình ổn định trên hạ tầng dùng chung, mỗi tài khoản áp dụng hạn mức sử dụng minh bạch sau:",
               ],
-              bullets: [
-                "Gói Dùng thử 7 ngày ($0 / 7 ngày): tối đa 2 kênh theo dõi tự động trong 7 ngày đầu, xem lại trực tuyến trên trình duyệt, không bao gồm xuất/tải MP4.",
-                "Gói Pro ($5.99/tháng): tối đa 10 kênh theo dõi, mở khóa xuất & tải MP4 không giới hạn, ưu tiên chất lượng gốc 1080p60.",
-                "Gói Studio ($14.99/tháng): tối đa 35 kênh theo dõi (đảm bảo ổn định hệ thống) cùng toàn bộ quyền lợi của gói Pro và hỗ trợ ưu tiên.",
-                "Thanh toán toàn cầu: giao dịch USD được xử lý an toàn qua Polar.sh (Merchant of Record). Gói được kích hoạt tự động ngay sau khi Polar xác nhận thanh toán.",
-                "Hết hạn & gia hạn: khi gói dùng thử 7 ngày hoặc gói trả phí hết hạn/bị huỷ, các kênh theo dõi tự động sẽ tạm dừng để tiết kiệm tài nguyên nhưng toàn bộ bản ghi hiện có vẫn được giữ nguyên để xem lại trong thời hạn lưu trữ.",
-              ],
+              bullets: billingVisible
+                ? [
+                    "Gói Dùng thử 7 ngày ($0 / 7 ngày): tối đa 2 kênh theo dõi tự động trong 7 ngày đầu, xem lại trực tuyến trên trình duyệt, không bao gồm xuất/tải MP4.",
+                    "Gói Pro ($5.99/tháng): tối đa 10 kênh theo dõi, mở khóa xuất & tải MP4 không giới hạn, ưu tiên chất lượng gốc 1080p60.",
+                    "Gói Studio ($14.99/tháng): tối đa 35 kênh theo dõi (đảm bảo ổn định hệ thống) cùng toàn bộ quyền lợi của gói Pro và hỗ trợ ưu tiên.",
+                    "Thanh toán toàn cầu: giao dịch USD được xử lý an toàn qua Polar.sh (Merchant of Record). Gói được kích hoạt tự động ngay sau khi Polar xác nhận thanh toán.",
+                    "Hết hạn & gia hạn: khi gói dùng thử 7 ngày hoặc gói trả phí hết hạn/bị huỷ, các kênh theo dõi tự động sẽ tạm dừng để tiết kiệm tài nguyên nhưng toàn bộ bản ghi hiện có vẫn được giữ nguyên để xem lại trong thời hạn lưu trữ.",
+                  ]
+                : [
+                    "Trải nghiệm miễn phí 7 ngày: mỗi tài khoản mới có thể theo dõi tự động tối đa 2 kênh, xem lại trực tuyến trên trình duyệt và xuất/tải tệp MP4 trong 7 ngày đầu.",
+                    "Hết hạn trải nghiệm: sau 7 ngày, các kênh theo dõi tự động và tính năng xuất MP4 mới sẽ tạm dừng để tối ưu tài nguyên máy chủ, nhưng toàn bộ bản ghi hiện có vẫn giữ nguyên để bạn xem lại trực tuyến trong thời hạn lưu trữ.",
+                    "Cập nhật chính sách: khi hệ thống mở thêm các gói hạn mức cao hơn trong tương lai, thông tin chi tiết sẽ được thông báo rõ ràng trước khi áp dụng.",
+                  ],
             },
             {
               id: "fair-use",
@@ -194,18 +216,26 @@ function TermsOfService() {
             {
               id: "plans-billing",
               icon: CreditCard,
-              shortTitle: "Plans & Billing",
-              title: "Plans, Quotas & Billing",
+              shortTitle: billingVisible ? "Plans & Billing" : "Quotas & Access",
+              title: billingVisible ? "Plans, Quotas & Billing" : "Usage Quotas & Trial Period",
               paragraphs: [
-                "Subscription limits and pricing are published transparently on our Pricing page:",
+                billingVisible
+                  ? "Subscription limits and pricing are published transparently on our Pricing page:"
+                  : "To keep automated livestream recording stable on shared infrastructure, each account follows clear usage limits:",
               ],
-              bullets: [
-                "7-Day Free Trial ($0 / 7 days): up to 2 monitored channels during your first 7 days with online browser playback; MP4 download excluded.",
-                "Pro ($5.99/mo): up to 10 monitored channels, unlimited MP4 downloads, and prioritized 1080p60 original-quality recording.",
-                "Studio ($14.99/mo): up to 35 monitored channels (stability cap) plus all Pro features, priority export queue, and priority support.",
-                "Global checkout: USD payments and tax invoices are processed securely by Polar.sh (Merchant of Record). Plan entitlements activate automatically upon verified payment confirmation.",
-                "Expiration & renewal: when a 7-day trial or paid plan expires or is revoked, automated channel recording pauses automatically while existing recordings remain viewable online within the retention window. Renew or upgrade anytime to resume.",
-              ],
+              bullets: billingVisible
+                ? [
+                    "7-Day Free Trial ($0 / 7 days): up to 2 monitored channels during your first 7 days with online browser playback; MP4 download excluded.",
+                    "Pro ($5.99/mo): up to 10 monitored channels, unlimited MP4 downloads, and prioritized 1080p60 original-quality recording.",
+                    "Studio ($14.99/mo): up to 35 monitored channels (stability cap) plus all Pro features, priority export queue, and priority support.",
+                    "Global checkout: USD payments and tax invoices are processed securely by Polar.sh (Merchant of Record). Plan entitlements activate automatically upon verified payment confirmation.",
+                    "Expiration & renewal: when a 7-day trial or paid plan expires or is revoked, automated channel recording pauses automatically while existing recordings remain viewable online within the retention window. Renew or upgrade anytime to resume.",
+                  ]
+                : [
+                    "7-Day Free Access: new accounts can monitor up to 2 channels automatically, watch recordings online in the browser, and export MP4 files during the initial 7-day window.",
+                    "After 7 days: automated channel monitoring and new MP4 exports pause automatically to conserve server capacity, while existing recordings remain viewable online within the retention window.",
+                    "Future updates: any additional tiers or expanded quotas introduced later will be communicated clearly before taking effect.",
+                  ],
             },
             {
               id: "fair-use",
@@ -242,7 +272,7 @@ function TermsOfService() {
               ],
             },
           ],
-    [vi],
+    [vi, billingVisible],
   );
 
   return (
@@ -250,17 +280,33 @@ function TermsOfService() {
       docId="terms"
       title={vi ? "Điều khoản Dịch vụ" : "Terms of Service"}
       lead={
-        vi
-          ? "Các nguyên tắc rõ ràng về phạm vi dịch vụ, trách nhiệm bản quyền và quyền lợi theo từng gói sử dụng tại StreamKeeper."
-          : "Clear terms covering service scope, copyright responsibility, and plan entitlements on StreamKeeper."
+        billingVisible
+          ? vi
+            ? "Các nguyên tắc rõ ràng về phạm vi dịch vụ, trách nhiệm bản quyền và quyền lợi theo từng gói sử dụng tại StreamKeeper."
+            : "Clear terms covering service scope, copyright responsibility, and plan entitlements on StreamKeeper."
+          : vi
+            ? "Các nguyên tắc rõ ràng về phạm vi dịch vụ, trách nhiệm bản quyền và hạn mức sử dụng tại StreamKeeper."
+            : "Clear terms covering service scope, copyright responsibility, and fair usage limits on StreamKeeper."
       }
       highlights={highlights}
       sections={sections}
-      relatedTitle={vi ? "Quan tâm đến quyền riêng tư hoặc nâng cấp gói?" : "Privacy and plans"}
+      relatedTitle={
+        billingVisible
+          ? vi
+            ? "Quan tâm đến quyền riêng tư hoặc nâng cấp gói?"
+            : "Privacy and plans"
+          : vi
+            ? "Quan tâm đến quyền riêng tư dữ liệu?"
+            : "Learn about your privacy"
+      }
       relatedDesc={
-        vi
-          ? "Xem cách StreamKeeper bảo vệ phiên đăng nhập và so sánh gói Dùng thử 7 ngày, Pro và Studio."
-          : "Learn how StreamKeeper protects your session and compare our 7-Day Free Trial, Pro, and Studio plans."
+        billingVisible
+          ? vi
+            ? "Xem cách StreamKeeper bảo vệ phiên đăng nhập và so sánh gói Dùng thử 7 ngày, Pro và Studio."
+            : "Learn how StreamKeeper protects your session and compare our 7-Day Free Trial, Pro, and Studio plans."
+          : vi
+            ? "Xem cách StreamKeeper bảo vệ phiên đăng nhập và tách biệt dữ liệu theo từng tài khoản."
+            : "Learn how StreamKeeper protects your login session and keeps every account's data isolated."
       }
     />
   );

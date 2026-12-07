@@ -5,6 +5,7 @@ import { Suspense, lazy, type MouseEvent, useEffect, useMemo, useRef, useState }
 import { PublicPageShell } from "@/components/public-page-shell";
 import { Button } from "@/components/ui/button";
 import { useLang } from "@/lib/i18n";
+import { useBillingVisibility } from "@/lib/use-billing-visibility";
 import { cn } from "@/lib/utils";
 
 import { useLegalScrollSpy } from "./use-legal-scroll-spy";
@@ -55,6 +56,7 @@ export function LegalDocumentPage({
 }: LegalDocumentPageProps) {
   const lang = useLang();
   const vi = lang === "vi";
+  const { billingVisible } = useBillingVisibility();
 
   const outlineRef = useRef<HTMLElement | null>(null);
   const desktopNavRef = useRef<HTMLElement | null>(null);
@@ -480,9 +482,11 @@ export function LegalDocumentPage({
                 <Button asChild variant="outline" size="sm">
                   <Link to={siblingTo}>{siblingLabel}</Link>
                 </Button>
-                <Button asChild size="sm">
-                  <Link to="/pricing">{vi ? "Xem bảng giá" : "View pricing"}</Link>
-                </Button>
+                {billingVisible ? (
+                  <Button asChild size="sm">
+                    <Link to="/pricing">{vi ? "Xem bảng giá" : "View pricing"}</Link>
+                  </Button>
+                ) : null}
               </div>
             </div>
           </div>

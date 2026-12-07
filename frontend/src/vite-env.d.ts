@@ -9,6 +9,8 @@ interface ImportMetaEnv {
    * (Free/Pro) vẫn bị giới hạn 100 MB/request.
    */
   readonly VITE_NODE_API_URL?: string;
+  /** Optional default billing visibility mode ("hidden" | "beta" | "enabled"). Defaults to "hidden". */
+  readonly VITE_BILLING_MODE?: string;
 }
 
 interface ImportMeta {

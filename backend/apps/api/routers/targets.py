@@ -44,7 +44,7 @@ from apps.api.target_service import (
 )
 from packages.core.i18n import t
 from packages.core.logging import get_logger
-from packages.core.plans import resolve_user_entitlements
+from packages.core.plans import is_billing_enabled_for_user, resolve_user_entitlements
 from packages.core.settings import get_settings
 from packages.core.timeutil import utc_now
 from packages.db.models import (
@@ -106,10 +106,22 @@ _revive_target = revive_target
 _stop_lock = stop_lock
 
 
-def _ensure_active_subscription(entitlements, lang: str) -> None:
+def _ensure_active_subscription(
+    entitlements,
+    lang: str,
+    *,
+    billing_enabled: bool = True,
+) -> None:
     """Block creating or re-enabling targets once a 7-day trial or paid plan expires."""
     if entitlements.can_record:
         return
+    if not billing_enabled:
+        detail = (
+            "Thời gian trải nghiệm miễn phí 7 ngày của bạn đã hết hạn. Các kênh theo dõi đã tạm dừng; vui lòng liên hệ quản trị viên nếu cần gia hạn."
+            if lang == "vi"
+            else "Your 7-day free trial has expired. Automated channel monitoring is paused; please contact the administrator if you need an extension."
+        )
+        raise HTTPException(status_code=403, detail=detail)
     if entitlements.configured_plan_tier == "free":
         detail = (
             "Gói dùng thử 7 ngày của bạn đã hết hạn. Vui lòng nâng cấp lên gói Pro hoặc Studio để tiếp tục thêm và ghi hình kênh."
@@ -123,6 +135,19 @@ def _ensure_active_subscription(entitlements, lang: str) -> None:
             else "Your subscription has expired. Please renew Pro or Studio to continue automated recording."
         )
     raise HTTPException(status_code=403, detail=detail)
+
+
+def _quota_exceeded_detail(
+    entitlements,
+    quota_limit: int,
+    *,
+    active_only: bool,
+    billing_enabled: bool,
+) -> str:
+    kind = "active targets" if active_only else "targets"
+    if not billing_enabled:
+        return f"Target quota exceeded (max {quota_limit} {kind} per user)"
+    return f"Target quota exceeded ({entitlements.plan_tier} plan: max {quota_limit} {kind} per user)"
 
 
 def _ensure_free_byos_configured(user: User, entitlements, settings, lang: str) -> None:
@@ -212,8 +237,9 @@ async def create_targets_bulk(
             and existing_by_name[u].id in existing_links_by_tid
             and existing_links_by_tid[existing_by_name[u].id].status != "active"
         )
+        billing_enabled = is_billing_enabled_for_user(user, settings)
         if new_links_needed > 0 or reactivations_needed > 0:
-            _ensure_active_subscription(entitlements, lang)
+            _ensure_active_subscription(entitlements, lang, billing_enabled=billing_enabled)
             _ensure_free_byos_configured(user, entitlements, settings, lang)
         if not entitlements.is_unlimited and (new_links_needed > 0 or reactivations_needed > 0):
             if new_links_needed > 0:
@@ -230,7 +256,12 @@ async def create_targets_bulk(
                 if current_count + new_links_needed > quota_limit:
                     raise HTTPException(
                         status_code=400,
-                        detail=f"Target quota exceeded ({entitlements.plan_tier} plan: max {quota_limit} targets per user)",
+                        detail=_quota_exceeded_detail(
+                            entitlements,
+                            quota_limit,
+                            active_only=False,
+                            billing_enabled=billing_enabled,
+                        ),
                     )
             active_count = int(
                 (
@@ -245,9 +276,11 @@ async def create_targets_bulk(
             if active_count + new_links_needed + reactivations_needed > quota_limit:
                 raise HTTPException(
                     status_code=400,
-                    detail=(
-                        f"Target quota exceeded ({entitlements.plan_tier} plan: "
-                        f"max {quota_limit} active targets per user)"
+                    detail=_quota_exceeded_detail(
+                        entitlements,
+                        quota_limit,
+                        active_only=True,
+                        billing_enabled=billing_enabled,
                     ),
                 )
 
@@ -354,7 +387,8 @@ async def create_target(
         if link is None:
             settings = get_settings()
             entitlements = resolve_user_entitlements(user, settings)
-            _ensure_active_subscription(entitlements, lang)
+            billing_enabled = is_billing_enabled_for_user(user, settings)
+            _ensure_active_subscription(entitlements, lang, billing_enabled=billing_enabled)
             _ensure_free_byos_configured(user, entitlements, settings, lang)
             quota_limit = entitlements.max_targets
             if not entitlements.is_unlimited:
@@ -368,7 +402,12 @@ async def create_target(
                 if count >= quota_limit:
                     raise HTTPException(
                         status_code=400,
-                        detail=f"Target quota exceeded ({entitlements.plan_tier} plan: max {quota_limit} targets per user)",
+                        detail=_quota_exceeded_detail(
+                            entitlements,
+                            quota_limit,
+                            active_only=False,
+                            billing_enabled=billing_enabled,
+                        ),
                     )
             link = UserTarget(
                 user_id=user.id,
@@ -382,7 +421,8 @@ async def create_target(
             if link.status != "active":
                 settings = get_settings()
                 entitlements = resolve_user_entitlements(user, settings)
-                _ensure_active_subscription(entitlements, lang)
+                billing_enabled = is_billing_enabled_for_user(user, settings)
+                _ensure_active_subscription(entitlements, lang, billing_enabled=billing_enabled)
                 _ensure_free_byos_configured(user, entitlements, settings, lang)
                 if not entitlements.is_unlimited:
                     active_count = int(
@@ -401,9 +441,11 @@ async def create_target(
                     if active_count >= entitlements.max_targets:
                         raise HTTPException(
                             status_code=400,
-                            detail=(
-                                f"Target quota exceeded ({entitlements.plan_tier} plan: "
-                                f"max {entitlements.max_targets} active targets per user)"
+                            detail=_quota_exceeded_detail(
+                                entitlements,
+                                entitlements.max_targets,
+                                active_only=True,
+                                billing_enabled=billing_enabled,
                             ),
                         )
             link.status = "active"
@@ -591,7 +633,8 @@ async def update_target(
                     await _lock_user_row_for_quota(session, user.id)
                     settings = get_settings()
                     entitlements = resolve_user_entitlements(user, settings)
-                    _ensure_active_subscription(entitlements, lang)
+                    billing_enabled = is_billing_enabled_for_user(user, settings)
+                    _ensure_active_subscription(entitlements, lang, billing_enabled=billing_enabled)
                     _ensure_free_byos_configured(user, entitlements, settings, lang)
                     if not entitlements.is_unlimited:
                         user_active_count = int(
@@ -610,9 +653,11 @@ async def update_target(
                         if user_active_count >= entitlements.max_targets:
                             raise HTTPException(
                                 status_code=400,
-                                detail=(
-                                    f"Target quota exceeded ({entitlements.plan_tier} plan: "
-                                    f"max {entitlements.max_targets} active targets per user)"
+                                detail=_quota_exceeded_detail(
+                                    entitlements,
+                                    entitlements.max_targets,
+                                    active_only=True,
+                                    billing_enabled=billing_enabled,
                                 ),
                             )
                     user_target.status = "active"

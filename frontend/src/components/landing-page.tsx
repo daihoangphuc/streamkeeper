@@ -4,6 +4,7 @@ import { Check, Cloud, Film, Lock, Smartphone } from "lucide-react";
 import { PublicPageShell } from "@/components/public-page-shell";
 import { Button } from "@/components/ui/button";
 import { useLang } from "@/lib/i18n";
+import { useBillingVisibility } from "@/lib/use-billing-visibility";
 import { useCurrentUser } from "@/lib/use-current-user";
 import { usePublicAuthState } from "@/lib/use-public-auth";
 import { cn } from "@/lib/utils";
@@ -222,6 +223,7 @@ export function LandingPage() {
   const vi = lang === "vi";
   const isAuthenticated = usePublicAuthState();
   const { isAdmin } = useCurrentUser({ enabled: isAuthenticated });
+  const { billingVisible } = useBillingVisibility();
   const workspaceTo = isAdmin ? "/dashboard" : "/targets";
   const workspaceLabel = isAdmin
     ? vi
@@ -230,7 +232,21 @@ export function LandingPage() {
     : vi
       ? "Quản lý kênh theo dõi"
       : "Manage channels";
-  const { pipelineStages, steps, capabilities, planPreviews } = LANDING_COPY[vi ? "vi" : "en"];
+  const copy = LANDING_COPY[vi ? "vi" : "en"];
+  const pipelineStages = copy.pipelineStages.map((stage, idx) =>
+    !billingVisible && idx === 3 ? { ...stage, metric: vi ? "7 ngày" : "7-day free" } : stage,
+  );
+  const steps = copy.steps.map((step, idx) =>
+    !billingVisible && idx === 2
+      ? {
+          ...step,
+          desc: vi
+            ? "Xem lại mượt mà ngay trên trình duyệt mọi lúc mọi nơi, hoặc tải file MP4 về máy chỉ với một chạm."
+            : "Watch smoothly in your browser on desktop or mobile, and download MP4 files with one click.",
+        }
+      : step,
+  );
+  const { capabilities, planPreviews } = copy;
 
   return (
     <PublicPageShell>
@@ -266,9 +282,15 @@ export function LandingPage() {
                   </Link>
                 </Button>
               )}
-              <Button asChild variant="outline" size="lg">
-                <Link to="/pricing">{vi ? "Xem bảng giá" : "View pricing"}</Link>
-              </Button>
+              {billingVisible ? (
+                <Button asChild variant="outline" size="lg">
+                  <Link to="/pricing">{vi ? "Xem bảng giá" : "View pricing"}</Link>
+                </Button>
+              ) : !isAuthenticated ? (
+                <Button asChild variant="outline" size="lg">
+                  <Link to="/login">{vi ? "Đăng nhập" : "Sign in"}</Link>
+                </Button>
+              ) : null}
             </div>
 
             <div className="grid grid-cols-1 gap-4 border-t border-border pt-5 min-[380px]:grid-cols-3">
@@ -406,85 +428,124 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* Pricing Preview + Bottom CTA */}
-        <section className="cv-section space-y-5">
-          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-            <div className="space-y-1">
-              <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
-                {vi ? "Lựa chọn gói phù hợp nhu cầu" : "Choose the plan that fits your volume"}
-              </h2>
-              <p className="text-sm text-muted-foreground">
-                {vi
-                  ? "Dùng thử miễn phí 7 ngày với 2 kênh tự động, nâng cấp Pro hoặc Studio bất cứ lúc nào để ghi tiếp và tải MP4."
-                  : "Try free for 7 days with 2 monitored channels, and upgrade to Pro or Studio anytime for continuous capture and MP4 downloads."}
-              </p>
-            </div>
-            <Button asChild variant="outline" size="sm">
-              <Link to="/pricing">{vi ? "So sánh chi tiết bảng giá" : "Compare all features"}</Link>
-            </Button>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            {planPreviews.map((plan) => (
-              <div
-                key={plan.id}
-                className={cn(
-                  "panel flex flex-col justify-between p-5",
-                  plan.highlight && "border-t-2 border-t-primary",
-                )}
-              >
-                <div className="space-y-3">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <h3 className="text-base font-bold">{plan.name}</h3>
-                    <span className="text-xs tabular-nums text-muted-foreground">
-                      {plan.summary}
-                    </span>
-                  </div>
-                  <div className="flex items-baseline gap-1.5">
-                    <span className="font-display text-2xl font-bold tabular-nums">
-                      {plan.price}
-                    </span>
-                    <span className="text-xs text-muted-foreground">{plan.period}</span>
-                  </div>
-                  <ul className="space-y-2 border-t border-border pt-3 text-xs text-muted-foreground">
-                    {plan.bullets.map((b) => (
-                      <li key={b} className="flex items-start gap-2">
-                        <Check
-                          className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary"
-                          aria-hidden="true"
-                        />
-                        <span>{b}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                <div className="mt-5">
-                  <Button
-                    asChild
-                    size="sm"
-                    variant={plan.highlight ? "default" : "outline"}
-                    className="w-full"
-                  >
-                    {plan.id === "free" ? (
-                      isAuthenticated ? (
-                        <Link to={workspaceTo}>{workspaceLabel}</Link>
-                      ) : (
-                        <Link to="/login" search={{ mode: "register" } as never}>
-                          {vi ? "Dùng thử 7 ngày miễn phí" : "Start 7-day free trial"}
-                        </Link>
-                      )
-                    ) : (
-                      <Link to="/pricing">
-                        {vi ? `Chọn gói ${plan.name}` : `Choose ${plan.name}`}
-                      </Link>
-                    )}
-                  </Button>
-                </div>
+        {/* Pricing Preview (when billing is enabled) or Free Trial CTA (when billing is hidden) */}
+        {billingVisible ? (
+          <section className="cv-section space-y-5">
+            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+              <div className="space-y-1">
+                <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
+                  {vi ? "Lựa chọn gói phù hợp nhu cầu" : "Choose the plan that fits your volume"}
+                </h2>
+                <p className="text-sm text-muted-foreground">
+                  {vi
+                    ? "Dùng thử miễn phí 7 ngày với 2 kênh tự động, nâng cấp Pro hoặc Studio bất cứ lúc nào để ghi tiếp và tải MP4."
+                    : "Try free for 7 days with 2 monitored channels, and upgrade to Pro or Studio anytime for continuous capture and MP4 downloads."}
+                </p>
               </div>
-            ))}
-          </div>
-        </section>
+              <Button asChild variant="outline" size="sm">
+                <Link to="/pricing">
+                  {vi ? "So sánh chi tiết bảng giá" : "Compare all features"}
+                </Link>
+              </Button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              {planPreviews.map((plan) => (
+                <div
+                  key={plan.id}
+                  className={cn(
+                    "panel flex flex-col justify-between p-5",
+                    plan.highlight && "border-t-2 border-t-primary",
+                  )}
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <h3 className="text-base font-bold">{plan.name}</h3>
+                      <span className="text-xs tabular-nums text-muted-foreground">
+                        {plan.summary}
+                      </span>
+                    </div>
+                    <div className="flex items-baseline gap-1.5">
+                      <span className="font-display text-2xl font-bold tabular-nums">
+                        {plan.price}
+                      </span>
+                      <span className="text-xs text-muted-foreground">{plan.period}</span>
+                    </div>
+                    <ul className="space-y-2 border-t border-border pt-3 text-xs text-muted-foreground">
+                      {plan.bullets.map((b) => (
+                        <li key={b} className="flex items-start gap-2">
+                          <Check
+                            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary"
+                            aria-hidden="true"
+                          />
+                          <span>{b}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="mt-5">
+                    <Button
+                      asChild
+                      size="sm"
+                      variant={plan.highlight ? "default" : "outline"}
+                      className="w-full"
+                    >
+                      {plan.id === "free" ? (
+                        isAuthenticated ? (
+                          <Link to={workspaceTo}>{workspaceLabel}</Link>
+                        ) : (
+                          <Link to="/login" search={{ mode: "register" } as never}>
+                            {vi ? "Dùng thử 7 ngày miễn phí" : "Start 7-day free trial"}
+                          </Link>
+                        )
+                      ) : (
+                        <Link to="/pricing">
+                          {vi ? `Chọn gói ${plan.name}` : `Choose ${plan.name}`}
+                        </Link>
+                      )}
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        ) : (
+          <section className="cv-section">
+            <div className="panel flex flex-col justify-between gap-6 border-t-2 border-t-primary p-6 sm:p-8 lg:flex-row lg:items-center">
+              <div className="max-w-2xl space-y-2">
+                <p className="text-xs font-medium text-primary">
+                  {vi
+                    ? "Trải nghiệm miễn phí 7 ngày · Không cần thẻ"
+                    : "7-day free access · No card required"}
+                </p>
+                <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
+                  {vi
+                    ? "Bắt đầu ghi hình livestream tự động ngay hôm nay"
+                    : "Start automated livestream recording today"}
+                </h2>
+                <p className="text-sm leading-relaxed text-muted-foreground">
+                  {vi
+                    ? "Đăng nhập nhanh bằng Google để theo dõi miễn phí 2 kênh tự động 24/7 trong 7 ngày, xem lại mượt mà trên trình duyệt và tải video MP4 chất lượng gốc."
+                    : "Sign in with Google to monitor 2 channels automatically 24/7 for 7 days, watch smoothly in your browser, and download original-quality MP4 videos."}
+                </p>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-3">
+                {isAuthenticated ? (
+                  <Button asChild size="lg">
+                    <Link to={workspaceTo}>{workspaceLabel}</Link>
+                  </Button>
+                ) : (
+                  <Button asChild size="lg">
+                    <Link to="/login" search={{ mode: "register" } as never}>
+                      {vi ? "Dùng thử 7 ngày miễn phí" : "Start 7-day free trial"}
+                    </Link>
+                  </Button>
+                )}
+              </div>
+            </div>
+          </section>
+        )}
       </div>
     </PublicPageShell>
   );

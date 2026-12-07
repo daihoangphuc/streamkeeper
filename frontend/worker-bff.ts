@@ -18,6 +18,7 @@ export interface BffEnv {
   TURNSTILE_SITE_KEY?: string;
   TURNSTILE_SECRET_KEY?: string;
   CF_WEB_ANALYTICS_TOKEN?: string;
+  BILLING_MODE?: string;
 }
 
 export type BffSessionMode = "api_key" | "google";
@@ -698,13 +699,25 @@ export async function prepareBffApiProxy(
   return { headers, setCookies };
 }
 
+function getBillingMode(
+  env: Pick<BffEnv, "BILLING_MODE">,
+): "hidden" | "beta" | "enabled" | undefined {
+  const raw = env.BILLING_MODE?.trim().toLowerCase();
+  if (raw === "hidden" || raw === "beta" || raw === "enabled") {
+    return raw;
+  }
+  return undefined;
+}
+
 async function handleGetSession(request: Request, url: URL, env: BffEnv, origin: URL | null) {
   const webAnalyticsToken = getWebAnalyticsToken(env);
+  const billingMode = getBillingMode(env);
   if (!isBffConfigured(env) || !origin) {
     return jsonResponse(200, {
       enabled: false,
       authenticated: false,
       googleEnabled: false,
+      ...(billingMode ? { billingMode } : {}),
       ...(webAnalyticsToken ? { webAnalyticsToken } : {}),
     });
   }
@@ -717,6 +730,7 @@ async function handleGetSession(request: Request, url: URL, env: BffEnv, origin:
       enabled: true,
       authenticated: Boolean(session),
       googleEnabled: isGoogleBffConfigured(env),
+      ...(billingMode ? { billingMode } : {}),
       ...(turnstileSiteKey ? { turnstileSiteKey } : {}),
       ...(webAnalyticsToken ? { webAnalyticsToken } : {}),
       ...(session ? { mode: session.mode, email: session.email } : {}),

@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { useLang, useT } from "@/lib/i18n";
 import { setApiKeyCredential } from "@/lib/auth-token";
 import { logoutBff, useBffSession } from "@/lib/bff-auth";
+import { useBillingVisibility } from "@/lib/use-billing-visibility";
 import { useCurrentUser } from "@/lib/use-current-user";
 import { cn } from "@/lib/utils";
 
@@ -155,6 +156,7 @@ export function UserAccountMenu({ className }: { className?: string }) {
     maxTargets,
     targetsUsed,
   } = useCurrentUser();
+  const { billingVisible } = useBillingVisibility();
   const runLogout = useLogoutAction();
 
   const [open, setOpen] = useState(false);
@@ -264,17 +266,21 @@ export function UserAccountMenu({ className }: { className?: string }) {
           label: vi ? "Bản ghi của tôi" : "My recordings",
           badge: null,
         },
-        {
-          to: "/pricing",
-          icon: Crown,
-          label: vi ? "Bảng giá & Nâng cấp" : "Pricing & Upgrade",
-          badge:
-            planTier === "free" || planTier === "expired" || isPlanExpired
-              ? vi
-                ? "Nâng cấp"
-                : "Upgrade"
-              : null,
-        },
+        ...(billingVisible
+          ? [
+              {
+                to: "/pricing",
+                icon: Crown,
+                label: vi ? "Bảng giá & Nâng cấp" : "Pricing & Upgrade",
+                badge:
+                  planTier === "free" || planTier === "expired" || isPlanExpired
+                    ? vi
+                      ? "Nâng cấp"
+                      : "Upgrade"
+                    : null,
+              },
+            ]
+          : []),
       ];
 
   return (

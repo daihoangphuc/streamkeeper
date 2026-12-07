@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { apiRequest } from "@/lib/api-client";
-import { isBffChecked } from "@/lib/bff-auth";
+import { type BillingMode, isBffChecked } from "@/lib/bff-auth";
 import { qk } from "@/lib/queries";
 import { readUiBootHint, writeUiBootHint } from "@/lib/ui-boot-hint";
 
@@ -26,8 +26,19 @@ export interface UserProfile {
   max_targets?: number;
   targets_used?: number;
   can_export_mp4?: boolean;
+  billing_enabled?: boolean;
+  billing_mode?: BillingMode | string;
+  free_trial_enforced?: boolean;
   is_suspended?: boolean;
   suspended_reason?: string | null;
+}
+
+function normalizeBillingMode(raw: unknown): BillingMode {
+  if (typeof raw === "string") {
+    const norm = raw.trim().toLowerCase();
+    if (norm === "enabled" || norm === "beta" || norm === "hidden") return norm;
+  }
+  return "hidden";
 }
 
 export function useCurrentUser(options?: { enabled?: boolean }) {
@@ -72,12 +83,22 @@ export function useCurrentUser(options?: { enabled?: boolean }) {
       : "free"
   ) as "free" | "pro" | "studio" | "unlimited" | "expired";
 
+  const billingEnabled =
+    typeof query.data?.billing_enabled === "boolean"
+      ? query.data.billing_enabled
+      : Boolean(bootHint?.billingEnabled);
+  const billingMode = normalizeBillingMode(query.data?.billing_mode);
+  const freeTrialEnforced =
+    typeof query.data?.free_trial_enforced === "boolean" ? query.data.free_trial_enforced : true;
+
   useEffect(() => {
     if (!query.data) return;
     writeUiBootHint({
       authenticated: true,
       isAdmin,
       planTier,
+      billingEnabled:
+        typeof query.data.billing_enabled === "boolean" ? query.data.billing_enabled : false,
       email: (query.data.email || "").toLowerCase().trim() || undefined,
       name: query.data.name?.trim() || undefined,
       picture: query.data.picture?.trim() || undefined,
@@ -94,7 +115,7 @@ export function useCurrentUser(options?: { enabled?: boolean }) {
   const isTrial =
     typeof query.data?.is_trial === "boolean"
       ? query.data.is_trial
-      : !isAdmin && (query.data?.configured_plan_tier ?? planTier) === "free";
+      : freeTrialEnforced && !isAdmin && (query.data?.configured_plan_tier ?? planTier) === "free";
   const trialDaysRemaining =
     typeof query.data?.trial_days_remaining === "number" ? query.data.trial_days_remaining : null;
 
@@ -116,7 +137,10 @@ export function useCurrentUser(options?: { enabled?: boolean }) {
       ? query.data.can_export_mp4
       : isAdmin ||
         (!isPlanExpired &&
-          (planTier === "pro" || planTier === "studio" || planTier === "unlimited"));
+          (!billingEnabled ||
+            planTier === "pro" ||
+            planTier === "studio" ||
+            planTier === "unlimited"));
 
   return {
     ...query,
@@ -138,6 +162,9 @@ export function useCurrentUser(options?: { enabled?: boolean }) {
     maxTargets,
     targetsUsed,
     canExportMp4,
+    billingEnabled,
+    billingMode,
+    freeTrialEnforced,
     isSuspended: Boolean(query.data?.is_suspended),
     suspendedReason: query.data?.suspended_reason ?? null,
   };

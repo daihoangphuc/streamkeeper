@@ -34,6 +34,7 @@ import {
   type PaidPlanId,
   type PaymentOrderDto,
 } from "@/lib/repositories/billing";
+import { useBillingVisibility } from "@/lib/use-billing-visibility";
 import { useCurrentUser } from "@/lib/use-current-user";
 import { usePublicAuthState } from "@/lib/use-public-auth";
 import { cn } from "@/lib/utils";
@@ -178,10 +179,17 @@ function PricingPage() {
   const queryClient = useQueryClient();
   const isAuthenticated = usePublicAuthState();
   const currentUser = useCurrentUser({ enabled: isAuthenticated });
+  const { canAccessPricingPage, isAdminPreview, billingMode, visibilityResolved } =
+    useBillingVisibility();
 
   const [cycle, setCycle] = useState<BillingCycle>(routeSearch.cycle ?? "monthly");
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const paidToastCodeRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!visibilityResolved || canAccessPricingPage) return;
+    void navigate({ to: isAuthenticated ? "/targets" : "/", replace: true });
+  }, [visibilityResolved, canAccessPricingPage, isAuthenticated, navigate]);
 
   const returningOrderCode =
     routeSearch.checkout === "success" && routeSearch.order ? routeSearch.order : null;
@@ -189,6 +197,7 @@ function PricingPage() {
   const plansQuery = useQuery({
     queryKey: ["billing", "plans"],
     queryFn: ({ signal }) => getBillingPlans(signal),
+    enabled: canAccessPricingPage,
     staleTime: 5 * 60 * 1000,
     retry: 1,
   });
@@ -196,7 +205,7 @@ function PricingPage() {
   const myOrdersQuery = useQuery({
     queryKey: ["billing", "orders", "me"],
     queryFn: ({ signal }) => listMyBillingOrders(signal),
-    enabled: isAuthenticated,
+    enabled: canAccessPricingPage && isAuthenticated,
     staleTime: 30_000,
     retry: 1,
   });
@@ -204,7 +213,7 @@ function PricingPage() {
   const returnOrderQuery = useQuery({
     queryKey: ["billing", "order", returningOrderCode],
     queryFn: ({ signal }) => getBillingOrder(returningOrderCode!, signal),
-    enabled: Boolean(isAuthenticated && returningOrderCode),
+    enabled: Boolean(canAccessPricingPage && isAuthenticated && returningOrderCode),
     refetchInterval: (q) => (q.state.data?.status === "pending" ? 2500 : false),
     refetchIntervalInBackground: false,
     retry: 1,
@@ -559,9 +568,56 @@ function PricingPage() {
           ? "/năm"
           : "/yr";
 
+  if (!canAccessPricingPage) {
+    if (!visibilityResolved) {
+      return (
+        <PublicPageShell>
+          <div className="min-h-[40vh]" />
+        </PublicPageShell>
+      );
+    }
+    return null;
+  }
+
   return (
     <PublicPageShell>
       <div className="space-y-12 sm:space-y-14">
+        {isAdminPreview ? (
+          <section
+            role="status"
+            className="panel flex flex-col justify-between gap-3 border-warn/40 bg-warn/10 p-4 sm:flex-row sm:items-center sm:p-5"
+          >
+            <div className="flex items-start gap-3">
+              <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-warn" aria-hidden="true" />
+              <div className="space-y-0.5">
+                <div className="text-sm font-semibold text-foreground">
+                  {vi
+                    ? "Chế độ xem trước Admin — Tính năng thanh toán đang ẩn với người dùng"
+                    : "Admin Preview — Pricing & checkout are hidden from regular users"}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {billingMode === "beta"
+                    ? vi
+                      ? "Hệ thống đang chạy BILLING_MODE=beta: chỉ email trong BILLING_BETA_EMAILS thấy trang này. Khách và người dùng thường sẽ tự động chuyển hướng."
+                      : "Running in BILLING_MODE=beta: only allowlisted BILLING_BETA_EMAILS see this page. Guests and regular users are redirected automatically."
+                    : vi
+                      ? "Hệ thống đang chạy BILLING_MODE=hidden: khách và người dùng thường không thấy nút Bảng giá và sẽ tự động chuyển hướng nếu vào trực tiếp URL này."
+                      : "Running in BILLING_MODE=hidden: guests and regular users do not see Pricing links and are automatically redirected if they visit this URL directly."}
+                </p>
+              </div>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void navigate({ to: "/dashboard" })}
+              className="shrink-0"
+            >
+              {vi ? "Về bảng điều khiển" : "Back to Console"}
+            </Button>
+          </section>
+        ) : null}
+
         {/* Polar Checkout Return Banner */}
         {returningOrderCode && isAuthenticated ? (
           <section

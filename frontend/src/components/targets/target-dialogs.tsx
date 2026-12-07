@@ -7,6 +7,7 @@ import { InlineApiError } from "@/components/load-error";
 import { API_LIMITS, type PlatformOut, type QualityPref } from "@/lib/api-types";
 import { targetsRepository } from "@/lib/repositories/targets";
 import { useLang, useT } from "@/lib/i18n";
+import { useBillingVisibility } from "@/lib/use-billing-visibility";
 import { useCurrentUser } from "@/lib/use-current-user";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -43,6 +44,7 @@ export function AddTargetDialog({
 }) {
   const vi = useLang() === "vi";
   const { isAdmin, isUnlimited, canRecord, isPlanExpired } = useCurrentUser();
+  const { billingVisible } = useBillingVisibility();
   const [open, setOpen] = useState(false);
   const [platform, setPlatform] = useState("tiktok");
   const [username, setUsername] = useState("");
@@ -125,37 +127,58 @@ export function AddTargetDialog({
           <div className="flex items-center justify-between gap-2 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-warn">
             <span>
               {planExpired ? (
-                vi ? (
-                  "Gói dùng thử / đăng ký của bạn đã hết hạn. Vui lòng nâng cấp lên Pro hoặc Studio để thêm kênh mới."
+                billingVisible ? (
+                  vi ? (
+                    "Gói dùng thử / đăng ký của bạn đã hết hạn. Vui lòng nâng cấp lên Pro hoặc Studio để thêm kênh mới."
+                  ) : (
+                    "Your trial or subscription has expired. Upgrade to Pro or Studio to add channels."
+                  )
+                ) : vi ? (
+                  "Thời gian trải nghiệm 7 ngày của bạn đã hết hạn. Vui lòng liên hệ quản trị viên nếu bạn cần gia hạn để tiếp tục thêm kênh."
                 ) : (
-                  "Your trial or subscription has expired. Upgrade to Pro or Studio to add channels."
+                  "Your 7-day free trial has expired. Please contact the administrator if you need an extension to add channels."
+                )
+              ) : billingVisible ? (
+                vi ? (
+                  <>
+                    Đã đạt giới hạn {targetsCount}/{maxTargets} {isAdmin ? "targets" : "kênh"} của
+                    gói{" "}
+                    <span className="font-semibold uppercase">
+                      {planTier === "free" ? "Trial" : planTier}
+                    </span>
+                    . Hãy xoá bớt {isAdmin ? "target" : "kênh"} hoặc nâng cấp gói để thêm mới.
+                  </>
+                ) : (
+                  <>
+                    Reached limit of {targetsCount}/{maxTargets} {isAdmin ? "targets" : "channels"}{" "}
+                    on the{" "}
+                    <span className="font-semibold uppercase">
+                      {planTier === "free" ? "Trial" : planTier}
+                    </span>{" "}
+                    plan. Remove a {isAdmin ? "target" : "channel"} or upgrade to add more.
+                  </>
                 )
               ) : vi ? (
                 <>
-                  Đã đạt giới hạn {targetsCount}/{maxTargets} {isAdmin ? "targets" : "kênh"} của gói{" "}
-                  <span className="font-semibold uppercase">
-                    {planTier === "free" ? "Trial" : planTier}
-                  </span>
-                  . Hãy xoá bớt {isAdmin ? "target" : "kênh"} hoặc nâng cấp gói để thêm mới.
+                  Đã đạt giới hạn {targetsCount}/{maxTargets} {isAdmin ? "targets" : "kênh"}. Hãy
+                  xoá bớt {isAdmin ? "target" : "kênh"} để thêm mới.
                 </>
               ) : (
                 <>
-                  Reached limit of {targetsCount}/{maxTargets} {isAdmin ? "targets" : "channels"} on
-                  the{" "}
-                  <span className="font-semibold uppercase">
-                    {planTier === "free" ? "Trial" : planTier}
-                  </span>{" "}
-                  plan. Remove a {isAdmin ? "target" : "channel"} or upgrade to add more.
+                  Reached limit of {targetsCount}/{maxTargets} {isAdmin ? "targets" : "channels"}.
+                  Remove a {isAdmin ? "target" : "channel"} to add a new one.
                 </>
               )}
             </span>
-            <Link
-              to="/pricing"
-              onClick={() => setOpen(false)}
-              className="shrink-0 font-semibold underline underline-offset-2 hover:opacity-80"
-            >
-              {vi ? "Xem bảng giá" : "View pricing"}
-            </Link>
+            {billingVisible ? (
+              <Link
+                to="/pricing"
+                onClick={() => setOpen(false)}
+                className="shrink-0 font-semibold underline underline-offset-2 hover:opacity-80"
+              >
+                {vi ? "Xem bảng giá" : "View pricing"}
+              </Link>
+            ) : null}
           </div>
         ) : null}
         <form
@@ -298,6 +321,7 @@ export function BulkAddTargetDialog({
   const tr = useT();
   const vi = useLang() === "vi";
   const { isAdmin, isUnlimited, canRecord, isPlanExpired } = useCurrentUser();
+  const { billingVisible } = useBillingVisibility();
   const [open, setOpen] = useState(false);
   const [platform, setPlatform] = useState("tiktok");
   const [rawText, setRawText] = useState("");
@@ -423,9 +447,13 @@ export function BulkAddTargetDialog({
             </p>
             {atQuotaLimit ? (
               <div className="rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-warn">
-                {vi
-                  ? `Đã đạt giới hạn ${targetsCount}/${maxTargets} ${isAdmin ? "targets" : "kênh"} của gói ${planTier.toUpperCase()}.`
-                  : `Reached limit of ${targetsCount}/${maxTargets} ${isAdmin ? "targets" : "channels"} on the ${planTier.toUpperCase()} plan.`}
+                {billingVisible
+                  ? vi
+                    ? `Đã đạt giới hạn ${targetsCount}/${maxTargets} ${isAdmin ? "targets" : "kênh"} của gói ${planTier.toUpperCase()}.`
+                    : `Reached limit of ${targetsCount}/${maxTargets} ${isAdmin ? "targets" : "channels"} on the ${planTier.toUpperCase()} plan.`
+                  : vi
+                    ? `Đã đạt giới hạn ${targetsCount}/${maxTargets} ${isAdmin ? "targets" : "kênh"}.`
+                    : `Reached limit of ${targetsCount}/${maxTargets} ${isAdmin ? "targets" : "channels"}.`}
               </div>
             ) : null}
           </div>

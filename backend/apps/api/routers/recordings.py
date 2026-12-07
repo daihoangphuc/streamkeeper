@@ -58,7 +58,7 @@ from packages.core.hls import (
 )
 from packages.core.i18n import t
 from packages.core.logging import _mask_string, get_logger
-from packages.core.plans import resolve_user_entitlements
+from packages.core.plans import is_billing_enabled_for_user, resolve_user_entitlements
 from packages.core.settings import get_settings
 from packages.core.storyboard import format_vtt_ts, storyboard_layout, storyboard_vtt_body
 from packages.db.models import (
@@ -592,10 +592,25 @@ async def seek_hint(
 
 
 def _ensure_export_allowed(user: User, lang: str) -> None:
-    """Enforce Pro/Studio/Unlimited plan gating for MP4 export and direct download."""
-    entitlements = resolve_user_entitlements(user)
+    """Enforce plan & trial gating for MP4 export and direct download."""
+    settings = get_settings()
+    entitlements = resolve_user_entitlements(user, settings)
     if not entitlements.can_export_mp4:
-        if entitlements.is_plan_expired:
+        billing_enabled = is_billing_enabled_for_user(user, settings)
+        if not billing_enabled:
+            if entitlements.is_plan_expired:
+                detail = (
+                    "Thời gian trải nghiệm miễn phí 7 ngày đã hết hạn — tính năng xuất/tải MP4 đã tạm dừng. Bạn vẫn có thể xem lại bản ghi trực tuyến."
+                    if lang == "vi"
+                    else "Your 7-day free trial has expired — MP4 export and download are paused. Existing recordings remain viewable online."
+                )
+            else:
+                detail = (
+                    "Tính năng Xuất/Tải MP4 hiện đang tạm khóa cho tài khoản của bạn."
+                    if lang == "vi"
+                    else "MP4 export and download are currently disabled for this account."
+                )
+        elif entitlements.is_plan_expired:
             detail = (
                 "Gói của bạn đã hết hạn. Vui lòng nâng cấp lên Pro hoặc Studio để xuất và tải file MP4."
                 if lang == "vi"

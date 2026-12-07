@@ -271,14 +271,20 @@ async def poll_cycle(registry: AdapterRegistry, settings) -> None:
             if admin_emails
             else func.lower(User.role).in_(("owner", "admin"))
         )
+        trial_enforced = bool(getattr(settings, "free_trial_enforced", True))
+        entitled_clauses = [
+            is_privileged_user,
+            func.lower(User.plan_tier) == "unlimited",
+            User.plan_expires_at.is_(None),
+            User.plan_expires_at > now,
+        ]
+        if not trial_enforced:
+            entitled_clauses.append(
+                or_(User.plan_tier.is_(None), func.lower(User.plan_tier) == "free")
+            )
         entitled_user = and_(
             or_(User.is_suspended.is_(False), is_privileged_user),
-            or_(
-                is_privileged_user,
-                func.lower(User.plan_tier) == "unlimited",
-                User.plan_expires_at.is_(None),
-                User.plan_expires_at > now,
-            ),
+            or_(*entitled_clauses),
         )
         watched = exists(
             select(1)

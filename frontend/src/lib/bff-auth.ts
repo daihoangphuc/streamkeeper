@@ -6,16 +6,26 @@ registerCachePurger(() => {
   clearUiBootHint();
 });
 
+export type BillingMode = "hidden" | "beta" | "enabled";
+
 export type BffSessionState = {
   checked: boolean;
   enabled: boolean;
   authenticated: boolean;
   googleEnabled: boolean;
+  billingMode?: BillingMode;
   turnstileSiteKey?: string;
   webAnalyticsToken?: string;
   mode?: "api_key" | "google";
   email?: string;
 };
+
+function parseBillingMode(raw: unknown): BillingMode | undefined {
+  if (typeof raw !== "string") return undefined;
+  const norm = raw.trim().toLowerCase();
+  if (norm === "hidden" || norm === "beta" || norm === "enabled") return norm;
+  return undefined;
+}
 
 const API_KEY_STORAGE_KEY = "streamkeeper.api_key";
 
@@ -138,6 +148,7 @@ export async function initBffSession(force = false): Promise<BffSessionState> {
         });
       }
       const data = await parseJsonSafe(res);
+      const billingMode = parseBillingMode(data?.billingMode);
       const webAnalyticsToken =
         typeof data?.webAnalyticsToken === "string" && data.webAnalyticsToken.trim()
           ? data.webAnalyticsToken.trim()
@@ -148,6 +159,7 @@ export async function initBffSession(force = false): Promise<BffSessionState> {
           enabled: false,
           authenticated: false,
           googleEnabled: false,
+          ...(billingMode ? { billingMode } : {}),
           ...(webAnalyticsToken ? { webAnalyticsToken } : {}),
         });
         return state;
@@ -216,6 +228,7 @@ export async function initBffSession(force = false): Promise<BffSessionState> {
         enabled: true,
         authenticated,
         googleEnabled,
+        ...(billingMode ? { billingMode } : {}),
         ...(turnstileSiteKey ? { turnstileSiteKey } : {}),
         ...(webAnalyticsToken ? { webAnalyticsToken } : {}),
         ...(authenticated ? { mode, email } : {}),

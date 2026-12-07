@@ -18,6 +18,7 @@ export interface UiBootHint {
   authenticated: boolean;
   isAdmin: boolean;
   planTier: UiBootPlanTier;
+  billingEnabled?: boolean;
   email?: string;
   name?: string;
   picture?: string;
@@ -78,10 +79,13 @@ export function readUiBootHint(): UiBootHint | null {
     const cleanEmail = typeof parsed.email === "string" ? parsed.email.toLowerCase().trim() : "";
     const cleanName = typeof parsed.name === "string" ? parsed.name.trim() : "";
     const cleanPicture = sanitizeAvatarUrl(parsed.picture);
+    const billingEnabled =
+      typeof parsed.billingEnabled === "boolean" ? parsed.billingEnabled : undefined;
     cachedHint = {
       authenticated: true,
       isAdmin: Boolean(parsed.isAdmin),
       planTier,
+      ...(billingEnabled !== undefined ? { billingEnabled } : {}),
       ...(cleanEmail ? { email: cleanEmail } : {}),
       ...(cleanName ? { name: cleanName } : {}),
       ...(cleanPicture ? { picture: cleanPicture } : {}),
@@ -104,6 +108,7 @@ export function writeUiBootHint(hint: UiBootHint): void {
       authenticated: Boolean(hint.authenticated),
       isAdmin: Boolean(hint.isAdmin),
       planTier: normalizePlanTier(hint.planTier),
+      ...(typeof hint.billingEnabled === "boolean" ? { billingEnabled: hint.billingEnabled } : {}),
       ...(cleanEmail ? { email: cleanEmail } : {}),
       ...(cleanName ? { name: cleanName } : {}),
       ...(cleanPicture ? { picture: cleanPicture } : {}),

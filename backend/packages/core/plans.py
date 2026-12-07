@@ -124,21 +124,71 @@ def is_privileged_role(user: User | Any, settings: Settings | None = None) -> bo
     return bool(email and email in cfg.admin_emails_set)
 
 
+def is_billing_enabled_for_user(
+    user: User | Any | None = None,
+    settings: Settings | None = None,
+) -> bool:
+    """Return True when user-facing billing/pricing is enabled for this user."""
+    cfg = settings or get_settings()
+    mode = cfg.normalized_billing_mode
+    if mode == "enabled":
+        return True
+    if mode == "hidden":
+        return False
+    # mode == "beta": enabled strictly for allowlisted beta tester emails.
+    if user is None:
+        return False
+    email = (getattr(user, "email", None) or "").strip().lower()
+    return bool(email and email in cfg.billing_beta_emails_set)
+
+
+def resolve_free_max_targets(settings: Settings | None = None) -> int:
+    """Return the configured channel cap for active free/trial accounts."""
+    cfg = settings or get_settings()
+    raw = getattr(cfg, "free_max_targets", FREE_MAX_TARGETS)
+    try:
+        return max(0, int(raw))
+    except (TypeError, ValueError):
+        return FREE_MAX_TARGETS
+
+
+def resolve_free_can_export_mp4(
+    user: User | Any | None = None,
+    settings: Settings | None = None,
+) -> bool:
+    """Return whether an active (non-expired) free/trial user can export/download MP4.
+
+    Explicit ``FREE_CAN_EXPORT_MP4`` (true/false) always wins. Otherwise, when
+    billing is hidden for the user, active 7-day trial accounts get MP4 export
+    for the full trial window (and lose it on expiry); when billing is visible,
+    MP4 export is reserved for Pro/Studio/Unlimited tiers.
+    """
+    cfg = settings or get_settings()
+    override = cfg.free_can_export_mp4_override
+    if override is not None:
+        return override
+    return not is_billing_enabled_for_user(user, cfg)
+
+
 def resolve_user_entitlements(
     user: User | Any,
     settings: Settings | None = None,
 ) -> UserEntitlements:
     """Resolve effective plan tier, target quota, recording & MP4 export capability.
 
-    Free accounts operate as a 7-day Free Trial (`plan_tier="free"` with
-    `plan_expires_at`). When any non-privileged plan (`free` trial, `pro`, or
-    `studio`) reaches `plan_expires_at`, the user transitions to `PLAN_EXPIRED`
-    with `can_record=False`, `max_targets=0`, and `can_export_mp4=False` while
+    When ``FREE_TRIAL_ENFORCED=true`` (default), Free accounts operate as a 7-day
+    Free Trial (``plan_tier="free"`` with ``plan_expires_at``). When any
+    non-privileged plan (``free`` trial, ``pro``, or ``studio``) reaches
+    ``plan_expires_at``, the user transitions to ``PLAN_EXPIRED`` with
+    ``can_record=False``, ``max_targets=0``, and ``can_export_mp4=False`` while
     retaining read-only playback of existing recordings.
     """
     cfg = settings or get_settings()
     now = utc_now()
     privileged = is_privileged_role(user, cfg)
+    trial_enforced = bool(getattr(cfg, "free_trial_enforced", True))
+    free_limit = resolve_free_max_targets(cfg)
+    free_mp4 = resolve_free_can_export_mp4(user, cfg)
     raw_tier = (getattr(user, "plan_tier", None) or "").strip().lower() or None
     override = getattr(user, "max_targets_override", None)
     exp = as_utc(getattr(user, "plan_expires_at", None))
@@ -162,7 +212,7 @@ def resolve_user_entitlements(
                 can_record=True,
                 trial_days_remaining=None,
             )
-        is_expired = bool(exp is not None and exp <= now)
+        is_expired = bool(trial_enforced and exp is not None and exp <= now)
         if is_expired:
             return UserEntitlements(
                 plan_tier=PLAN_EXPIRED,
@@ -176,27 +226,28 @@ def resolve_user_entitlements(
                 can_record=False,
                 trial_days_remaining=0,
             )
-        max_targets = max(0, int(override)) if override is not None else FREE_MAX_TARGETS
+        max_targets = max(0, int(override)) if override is not None else free_limit
         return UserEntitlements(
             plan_tier=PLAN_FREE,
             configured_plan_tier=PLAN_FREE,
             is_plan_expired=False,
-            plan_expires_at=exp,
+            plan_expires_at=exp if trial_enforced else None,
             max_targets=max_targets,
-            can_export_mp4=False,
-            is_trial=True,
+            can_export_mp4=free_mp4,
+            is_trial=trial_enforced,
             is_unlimited=False,
             can_record=True,
-            trial_days_remaining=_remaining_days_ceil(exp, now),
+            trial_days_remaining=_remaining_days_ceil(exp, now) if trial_enforced else None,
         )
 
     configured = raw_tier if raw_tier in ALLOWED_PLAN_TIERS else PLAN_FREE
-    is_trial = bool(configured == PLAN_FREE and not privileged)
+    is_trial = bool(configured == PLAN_FREE and not privileged and trial_enforced)
     is_expired = bool(
         exp is not None
         and exp <= now
         and configured != PLAN_UNLIMITED
         and not privileged
+        and (configured != PLAN_FREE or trial_enforced)
     )
     if is_expired:
         return UserEntitlements(
@@ -225,17 +276,19 @@ def resolve_user_entitlements(
             if effective == PLAN_STUDIO
             else PRO_MAX_TARGETS
             if effective == PLAN_PRO
-            else FREE_MAX_TARGETS
+            else free_limit
         )
         max_targets = max(0, int(override)) if override is not None else default_limit
         is_unlimited = bool(effective == PLAN_UNLIMITED and max_targets == 0)
-        can_export_mp4 = effective in (PLAN_PRO, PLAN_STUDIO, PLAN_UNLIMITED)
+        can_export_mp4 = (
+            True if effective in (PLAN_PRO, PLAN_STUDIO, PLAN_UNLIMITED) else free_mp4
+        )
 
     return UserEntitlements(
         plan_tier=effective,
         configured_plan_tier=configured,
         is_plan_expired=False,
-        plan_expires_at=exp,
+        plan_expires_at=None if (effective == PLAN_FREE and not trial_enforced) else exp,
         max_targets=max_targets,
         can_export_mp4=can_export_mp4,
         is_trial=is_trial,

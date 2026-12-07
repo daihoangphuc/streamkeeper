@@ -31,6 +31,7 @@ import {
 import { recordingsRepository } from "@/lib/repositories/recordings";
 import { sessionsRepository } from "@/lib/repositories/sessions";
 import { targetsRepository } from "@/lib/repositories/targets";
+import { useBillingVisibility } from "@/lib/use-billing-visibility";
 import { useCurrentUser } from "@/lib/use-current-user";
 
 export const Route = createFileRoute("/recordings/$id")({
@@ -68,7 +69,8 @@ function RecordingDetail() {
   const tr = useT();
   const lang = useLang();
   const vi = lang === "vi";
-  const { canExportMp4, isAdmin } = useCurrentUser();
+  const { canExportMp4, isAdmin, isPlanExpired } = useCurrentUser();
+  const { billingVisible } = useBillingVisibility();
   const { id } = Route.useParams();
   const navigate = useNavigate();
 
@@ -206,6 +208,18 @@ function RecordingDetail() {
   }
 
   function showExportUpgradeToast() {
+    if (!billingVisible) {
+      toast.info(
+        isPlanExpired
+          ? vi
+            ? "Thời gian dùng thử 7 ngày đã hết hạn — tính năng xuất/tải MP4 đã tạm ngưng. Bạn vẫn có thể xem lại video trực tuyến."
+            : "Your 7-day free trial has expired — MP4 export is paused. You can still watch recordings online."
+          : vi
+            ? "Tính năng Xuất/Tải MP4 hiện đang tạm khóa cho tài khoản của bạn."
+            : "MP4 export is currently unavailable for your account.",
+      );
+      return;
+    }
     toast.info(
       vi
         ? "Tính năng Xuất MP4 dành cho gói Pro trở lên (10 kênh + Tải MP4 không giới hạn)."
@@ -522,9 +536,17 @@ function RecordingDetail() {
                 disabled={busy !== null}
                 title={
                   !canExportMp4
-                    ? vi
-                      ? "Yêu cầu gói Pro trở lên"
-                      : "Requires Pro plan or higher"
+                    ? billingVisible
+                      ? vi
+                        ? "Yêu cầu gói Pro trở lên"
+                        : "Requires Pro plan or higher"
+                      : isPlanExpired
+                        ? vi
+                          ? "Thời gian dùng thử 7 ngày đã hết hạn"
+                          : "7-day free trial expired"
+                        : vi
+                          ? "Tính năng đang tạm khóa"
+                          : "Feature currently locked"
                     : undefined
                 }
               >
@@ -536,7 +558,7 @@ function RecordingDetail() {
                   <FileVideo className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
                 <span>{tr("common.export")}</span>
-                {!canExportMp4 ? (
+                {!canExportMp4 && billingVisible ? (
                   <span className="rounded bg-warn/15 px-1 py-0.5 font-mono text-[9px] font-semibold text-warn">
                     PRO
                   </span>
@@ -552,9 +574,17 @@ function RecordingDetail() {
                 disabled={busy !== null}
                 title={
                   !canExportMp4
-                    ? vi
-                      ? "Yêu cầu gói Pro trở lên"
-                      : "Requires Pro plan or higher"
+                    ? billingVisible
+                      ? vi
+                        ? "Yêu cầu gói Pro trở lên"
+                        : "Requires Pro plan or higher"
+                      : isPlanExpired
+                        ? vi
+                          ? "Thời gian dùng thử 7 ngày đã hết hạn"
+                          : "7-day free trial expired"
+                        : vi
+                          ? "Tính năng đang tạm khóa"
+                          : "Feature currently locked"
                     : undefined
                 }
               >
@@ -566,7 +596,7 @@ function RecordingDetail() {
                   <Download className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
                 <span>{vi ? "Tải xuống" : "Download"}</span>
-                {!canExportMp4 ? (
+                {!canExportMp4 && billingVisible ? (
                   <span className="rounded bg-warn/15 px-1 py-0.5 font-mono text-[9px] font-semibold text-warn">
                     PRO
                   </span>

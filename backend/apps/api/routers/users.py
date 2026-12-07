@@ -29,6 +29,7 @@ from packages.core.plans import (
     PLAN_FREE,
     PLAN_UNLIMITED,
     default_trial_expires_at,
+    is_billing_enabled_for_user,
     resolve_user_entitlements,
 )
 from packages.core.security import decrypt_db_secret, encrypt_db_secret
@@ -74,6 +75,9 @@ class UserProfileOut(BaseModel):
     max_targets: int = 2
     targets_used: int = 0
     can_export_mp4: bool = False
+    billing_enabled: bool = False
+    billing_mode: str = "hidden"
+    free_trial_enforced: bool = True
     is_suspended: bool = False
     suspended_reason: str | None = None
 
@@ -105,7 +109,8 @@ async def get_current_user_profile(
     db: AsyncSession = Depends(get_session),
 ) -> UserProfileOut:
     auth_type = getattr(request.state, "auth_type", "api_key")
-    entitlements = resolve_user_entitlements(user)
+    settings = get_settings()
+    entitlements = resolve_user_entitlements(user, settings)
     targets_used = int(
         (
             await db.execute(
@@ -135,6 +140,9 @@ async def get_current_user_profile(
         max_targets=entitlements.max_targets,
         targets_used=targets_used,
         can_export_mp4=entitlements.can_export_mp4,
+        billing_enabled=is_billing_enabled_for_user(user, settings),
+        billing_mode=settings.normalized_billing_mode,
+        free_trial_enforced=bool(getattr(settings, "free_trial_enforced", True)),
         is_suspended=bool(getattr(user, "is_suspended", False)) and not is_configured_super_admin(user),
         suspended_reason=getattr(user, "suspended_reason", None),
     )
@@ -717,6 +725,7 @@ async def create_user(
         and clean_role not in ("owner", "admin")
         and resolved_expires_at is None
         and "plan_expires_at" not in payload.model_fields_set
+        and bool(getattr(get_settings(), "free_trial_enforced", True))
     ):
         resolved_expires_at = default_trial_expires_at()
 

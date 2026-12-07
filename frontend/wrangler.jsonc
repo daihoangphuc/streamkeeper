@@ -7,6 +7,9 @@
   "keep_vars": true,
   "vars": {
     "GOOGLE_CLIENT_ID": "639804421045-f0irh7944ivsj75puteomhv307m7v51j.apps.googleusercontent.com",
+    // Progressive monetization rollout flag exposed via /bff/session:
+    // "hidden" (default) | "beta" (guests stay hidden; backend allowlist controls logged-in users) | "enabled"
+    "BILLING_MODE": "hidden",
   },
   "observability": {
     "enabled": true,

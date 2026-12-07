@@ -48,6 +48,11 @@ from packages.db.session import engine, ensure_schema_compatibility, session_sco
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
+@pytest.fixture(autouse=True)
+def _enable_billing_mode(monkeypatch):
+    monkeypatch.setattr(get_settings(), "billing_mode", "enabled")
+
+
 async def _setup_db() -> None:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)

@@ -346,11 +346,33 @@ await test("design system, a11y and modularity regressions", async () => {
     /isAdminAccount[\s\S]*Included in Admin/,
     "routes/pricing.tsx must disable paid plan purchase actions for Admin Unlimited accounts",
   );
+  assert.match(
+    pricingRouteSrc,
+    /useBillingVisibility[\s\S]*canAccessPricingPage[\s\S]*isAdminPreview/,
+    "routes/pricing.tsx must guard visibility behind useBillingVisibility while preserving Admin preview",
+  );
   assert.doesNotMatch(
     pricingRouteSrc,
     /VietQR|img\.vietqr\.io/i,
     "routes/pricing.tsx must not render legacy VietQR bank transfer UI",
   );
+
+  for (const guardedFile of [
+    "components/public-page-shell.tsx",
+    "components/landing-page.tsx",
+    "components/user-menu.tsx",
+    "components/targets/target-dialogs.tsx",
+    "components/legal/legal-document-page.tsx",
+    "routes/login.tsx",
+    "routes/recordings.$id.tsx",
+  ]) {
+    const guardedSrc = fs.readFileSync(path.resolve(srcDir, guardedFile), "utf8");
+    assert.match(
+      guardedSrc,
+      /useBillingVisibility/,
+      `${guardedFile} must gate user-facing pricing/upgrade UI behind useBillingVisibility`,
+    );
+  }
 
   const dashboardRouteSrc = fs.readFileSync(path.resolve(srcDir, "routes/dashboard.tsx"), "utf8");
   assert.match(

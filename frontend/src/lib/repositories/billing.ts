@@ -16,6 +16,8 @@ export interface BillingPlanDto {
 }
 
 export interface BillingPlansResponse {
+  billing_mode?: "hidden" | "beta" | "enabled" | string;
+  billing_enabled?: boolean;
   currency: string;
   primary_provider: string;
   trial_days?: number;

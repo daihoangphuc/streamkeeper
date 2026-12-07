@@ -7,6 +7,7 @@ import { stripTrailingSlashes } from "@/lib/api-client";
 import { useBffSelector } from "@/lib/bff-auth";
 import { useLang } from "@/lib/i18n";
 import { readUiBootHint } from "@/lib/ui-boot-hint";
+import { useBillingVisibility } from "@/lib/use-billing-visibility";
 import { useCurrentUser } from "@/lib/use-current-user";
 import { usePublicAuthState } from "@/lib/use-public-auth";
 import { UserShellContext } from "@/lib/user-shell-context";
@@ -67,9 +68,11 @@ function PublicPageShellInner({
     isTrial,
     canRecord,
     trialDaysRemaining,
+    canExportMp4,
   } = useCurrentUser({
     enabled: effectiveAuthed,
   });
+  const { billingVisible } = useBillingVisibility();
 
   const roleReady = !userLoading || Boolean(bootHint?.authenticated);
   const showUserWorkspaceNav = effectiveAuthed && roleReady && !isAdmin;
@@ -90,11 +93,15 @@ function PublicPageShellInner({
           { to: "/discovery", label: vi ? "Khám phá" : "Discovery", matchPrefix: true },
           { to: "/targets", label: vi ? "Kênh theo dõi" : "Channels", matchPrefix: true },
           { to: "/recordings", label: vi ? "Bản ghi" : "Recordings", matchPrefix: true },
-          { to: "/pricing", label: vi ? "Bảng giá" : "Pricing", matchPrefix: false },
+          ...(billingVisible
+            ? [{ to: "/pricing", label: vi ? "Bảng giá" : "Pricing", matchPrefix: false }]
+            : []),
         ]
       : [
           { to: "/", label: vi ? "Trang chủ" : "Home", matchPrefix: false },
-          { to: "/pricing", label: vi ? "Bảng giá" : "Pricing", matchPrefix: false },
+          ...(billingVisible
+            ? [{ to: "/pricing", label: vi ? "Bảng giá" : "Pricing", matchPrefix: false }]
+            : []),
           { to: "/privacy", label: vi ? "Bảo mật" : "Privacy", matchPrefix: false },
           { to: "/terms", label: vi ? "Điều khoản" : "Terms", matchPrefix: false },
         ];
@@ -163,25 +170,45 @@ function PublicPageShellInner({
 
             <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
               {showUserWorkspaceNav ? (
-                <Link
-                  to="/pricing"
-                  title={vi ? "Xem gói dịch vụ" : "View plan & quota"}
-                  className={cn(
-                    "hidden items-center rounded-md border px-2.5 py-1.5 text-xs font-semibold transition-colors md:inline-flex",
-                    isPlanExpired || planTier === "expired"
-                      ? "border-destructive/40 bg-destructive/10 text-destructive hover:border-destructive/60"
-                      : isTrial
-                        ? "border-warn/40 bg-warn/10 text-warn hover:border-warn/60"
-                        : "border-border bg-surface-2 text-foreground hover:border-primary/40",
-                  )}
-                >
-                  {formatPlanLabel(planTier, {
-                    isPlanExpired,
-                    isTrial,
-                    trialDaysRemaining,
-                    vi,
-                  })}
-                </Link>
+                billingVisible ? (
+                  <Link
+                    to="/pricing"
+                    title={vi ? "Xem gói dịch vụ" : "View plan & quota"}
+                    className={cn(
+                      "hidden items-center rounded-md border px-2.5 py-1.5 text-xs font-semibold transition-colors md:inline-flex",
+                      isPlanExpired || planTier === "expired"
+                        ? "border-destructive/40 bg-destructive/10 text-destructive hover:border-destructive/60"
+                        : isTrial
+                          ? "border-warn/40 bg-warn/10 text-warn hover:border-warn/60"
+                          : "border-border bg-surface-2 text-foreground hover:border-primary/40",
+                    )}
+                  >
+                    {formatPlanLabel(planTier, {
+                      isPlanExpired,
+                      isTrial,
+                      trialDaysRemaining,
+                      vi,
+                    })}
+                  </Link>
+                ) : (
+                  <span
+                    className={cn(
+                      "hidden items-center rounded-md border px-2.5 py-1.5 text-xs font-semibold md:inline-flex",
+                      isPlanExpired || planTier === "expired"
+                        ? "border-destructive/40 bg-destructive/10 text-destructive"
+                        : isTrial
+                          ? "border-warn/40 bg-warn/10 text-warn"
+                          : "border-border bg-surface-2 text-foreground",
+                    )}
+                  >
+                    {formatPlanLabel(planTier, {
+                      isPlanExpired,
+                      isTrial,
+                      trialDaysRemaining,
+                      vi,
+                    })}
+                  </span>
+                )
               ) : null}
               <LangToggle />
               <ThemeToggle />
@@ -258,17 +285,23 @@ function PublicPageShellInner({
               )}
             >
               <span>
-                {configuredPlanTier === "free"
+                {!billingVisible
                   ? vi
-                    ? "Gói dùng thử 7 ngày của bạn đã hết hạn — các kênh theo dõi tự động đã tạm dừng. Bạn vẫn xem lại được bản ghi cũ; nâng cấp Pro hoặc Studio để tiếp tục ghi hình."
-                    : "Your 7-day free trial has expired — automated channel recording is paused. Existing recordings remain viewable; upgrade to Pro or Studio to resume recording."
-                  : vi
-                    ? "Gói đăng ký của bạn đã hết hạn — các kênh theo dõi tự động đã tạm dừng. Gia hạn Pro hoặc Studio để tiếp tục ghi hình."
-                    : "Your subscription has expired — automated channel recording is paused. Renew Pro or Studio to resume recording."}
+                    ? "Thời gian trải nghiệm miễn phí 7 ngày của bạn đã hết hạn — các kênh theo dõi tự động đã tạm dừng để tối ưu tài nguyên. Bạn vẫn xem lại được toàn bộ bản ghi cũ; liên hệ quản trị viên nếu cần gia hạn."
+                    : "Your 7-day free trial has ended — automated channel recording is paused to conserve capacity. Existing recordings remain viewable online; contact the administrator if you need an extension."
+                  : configuredPlanTier === "free"
+                    ? vi
+                      ? "Gói dùng thử 7 ngày của bạn đã hết hạn — các kênh theo dõi tự động đã tạm dừng. Bạn vẫn xem lại được bản ghi cũ; nâng cấp Pro hoặc Studio để tiếp tục ghi hình."
+                      : "Your 7-day free trial has expired — automated channel recording is paused. Existing recordings remain viewable; upgrade to Pro or Studio to resume recording."
+                    : vi
+                      ? "Gói đăng ký của bạn đã hết hạn — các kênh theo dõi tự động đã tạm dừng. Gia hạn Pro hoặc Studio để tiếp tục ghi hình."
+                      : "Your subscription has expired — automated channel recording is paused. Renew Pro or Studio to resume recording."}
               </span>
-              <Button asChild size="sm" className="h-7 shrink-0 px-3 text-xs">
-                <Link to="/pricing">{vi ? "Nâng cấp ngay" : "Upgrade now"}</Link>
-              </Button>
+              {billingVisible ? (
+                <Button asChild size="sm" className="h-7 shrink-0 px-3 text-xs">
+                  <Link to="/pricing">{vi ? "Nâng cấp ngay" : "Upgrade now"}</Link>
+                </Button>
+              ) : null}
             </div>
           </div>
         ) : showTrialBanner ? (
@@ -280,16 +313,26 @@ function PublicPageShellInner({
               )}
             >
               <span>
-                {vi
-                  ? `Bạn đang dùng thử miễn phí 7 ngày (còn ${trialDaysRemaining} ngày). Nâng cấp Pro hoặc Studio để tiếp tục ghi hình không gián đoạn và tải file MP4.`
-                  : `You are on a 7-day free trial (${trialDaysRemaining} ${trialDaysRemaining === 1 ? "day" : "days"} left). Upgrade to Pro or Studio for uninterrupted recording and MP4 downloads.`}
+                {billingVisible
+                  ? vi
+                    ? `Bạn đang dùng thử miễn phí 7 ngày (còn ${trialDaysRemaining} ngày). Nâng cấp Pro hoặc Studio để tiếp tục ghi hình không gián đoạn và tải file MP4.`
+                    : `You are on a 7-day free trial (${trialDaysRemaining} ${trialDaysRemaining === 1 ? "day" : "days"} left). Upgrade to Pro or Studio for uninterrupted recording and MP4 downloads.`
+                  : vi
+                    ? canExportMp4
+                      ? `Bạn đang trong thời gian trải nghiệm miễn phí 7 ngày (còn ${trialDaysRemaining} ngày) — theo dõi tối đa 2 kênh và xuất tải file MP4.`
+                      : `Bạn đang trong thời gian trải nghiệm miễn phí 7 ngày (còn ${trialDaysRemaining} ngày) — theo dõi tối đa 2 kênh và xem lại trực tuyến.`
+                    : canExportMp4
+                      ? `You are in your 7-day free trial (${trialDaysRemaining} ${trialDaysRemaining === 1 ? "day" : "days"} left) — monitor up to 2 channels with MP4 export included.`
+                      : `You are in your 7-day free trial (${trialDaysRemaining} ${trialDaysRemaining === 1 ? "day" : "days"} left) — monitor up to 2 channels with online playback.`}
               </span>
-              <Link
-                to="/pricing"
-                className="shrink-0 font-semibold text-primary underline underline-offset-2 hover:opacity-80"
-              >
-                {vi ? "Xem bảng giá →" : "View pricing →"}
-              </Link>
+              {billingVisible ? (
+                <Link
+                  to="/pricing"
+                  className="shrink-0 font-semibold text-primary underline underline-offset-2 hover:opacity-80"
+                >
+                  {vi ? "Xem bảng giá →" : "View pricing →"}
+                </Link>
+              ) : null}
             </div>
           </div>
         ) : null}
@@ -363,12 +406,14 @@ function PublicPageShellInner({
                   </Link>
                 </>
               ) : null}
-              <Link
-                to="/pricing"
-                className="inline-flex min-h-6 items-center py-0.5 transition-colors hover:text-foreground"
-              >
-                {vi ? "Bảng giá" : "Pricing"}
-              </Link>
+              {billingVisible ? (
+                <Link
+                  to="/pricing"
+                  className="inline-flex min-h-6 items-center py-0.5 transition-colors hover:text-foreground"
+                >
+                  {vi ? "Bảng giá" : "Pricing"}
+                </Link>
+              ) : null}
               <Link
                 to="/privacy"
                 className="inline-flex min-h-6 items-center py-0.5 transition-colors hover:text-foreground"

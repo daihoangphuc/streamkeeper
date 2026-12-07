@@ -46,6 +46,18 @@ class Settings(BaseSettings):
     # Google OAuth 2.0 / OIDC Direct Configuration
     google_client_id: str = ""
 
+    # Billing rollout / feature flags (progressive monetization)
+    # "hidden"  = hide user-facing pricing/checkout; active 7-day trial includes MP4 export by default
+    # "beta"    = hidden publicly, enabled only for BILLING_BETA_EMAILS (Admin can preview /pricing)
+    # "enabled" = public pricing & Polar.sh checkout enabled for all users
+    billing_mode: str = "hidden"
+    billing_beta_emails: str = ""
+    free_trial_enforced: bool = True
+    free_max_targets: int = 2
+    # Blank/"auto" = True when billing is hidden for the user, False when billing is enabled.
+    # Explicit "true"/"false" overrides the automatic policy in any billing_mode.
+    free_can_export_mp4: str = ""
+
     # Billing / Payment Provider Framework (Polar.sh primary MoR + legacy adapters)
     billing_bank_bin: str = ""
     billing_bank_name: str = ""
@@ -457,6 +469,25 @@ class Settings(BaseSettings):
             raise ValueError("THUMBNAIL_WEBP_COMPRESSION_LEVEL must be between 0 and 6")
         if self.recorder_max_rendition_attempts < 1:
             raise ValueError("RECORDER_MAX_RENDITION_ATTEMPTS must be >= 1")
+        b_mode = (self.billing_mode or "hidden").strip().lower()
+        if b_mode not in ("hidden", "beta", "enabled"):
+            raise ValueError(
+                f"BILLING_MODE must be one of 'hidden', 'beta', 'enabled', got {self.billing_mode!r}"
+            )
+        self.billing_mode = b_mode
+        if self.free_max_targets < 0:
+            raise ValueError("FREE_MAX_TARGETS must be >= 0")
+        raw_free_mp4 = (
+            ""
+            if self.free_can_export_mp4 is None
+            else str(self.free_can_export_mp4).strip().lower()
+        )
+        if raw_free_mp4 not in ("", "auto", "true", "false", "1", "0", "yes", "no"):
+            raise ValueError(
+                "FREE_CAN_EXPORT_MP4 must be empty/'auto' or a boolean ('true'/'false'), "
+                f"got {self.free_can_export_mp4!r}"
+            )
+        self.free_can_export_mp4 = raw_free_mp4
         backend = (self.storage_backend or "local").strip().lower()
         # Fail-fast khi giá trị STORAGE_BACKEND không thuộc danh sách backend
         # mà get_storage() hiểu được. Truoc day mot gia tri go sai (vi du
@@ -526,6 +557,32 @@ class Settings(BaseSettings):
     @property
     def admin_emails_set(self) -> set[str]:
         return {e.strip().lower() for e in self.admin_emails.split(",") if e.strip()}
+
+    @property
+    def normalized_billing_mode(self) -> str:
+        raw = (getattr(self, "billing_mode", None) or "hidden").strip().lower()
+        return raw if raw in ("hidden", "beta", "enabled") else "hidden"
+
+    @property
+    def billing_beta_emails_set(self) -> set[str]:
+        raw = getattr(self, "billing_beta_emails", "") or ""
+        return {e.strip().lower() for e in raw.split(",") if e.strip()}
+
+    @property
+    def free_can_export_mp4_override(self) -> bool | None:
+        raw = getattr(self, "free_can_export_mp4", "")
+        if isinstance(raw, bool):
+            return raw
+        if raw is None:
+            return None
+        val = str(raw).strip().lower()
+        if val in ("", "auto"):
+            return None
+        if val in ("true", "1", "yes"):
+            return True
+        if val in ("false", "0", "no"):
+            return False
+        return None
 
 
 @lru_cache

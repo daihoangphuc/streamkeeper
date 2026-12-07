@@ -1372,6 +1372,40 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       const wranglerRaw = fs.readFileSync(path.resolve(root, "wrangler.jsonc"), "utf8");
       assert.match(wranglerRaw, /"traces"\s*:\s*\{[\s\S]*"enabled"\s*:\s*true/);
+      assert.match(wranglerRaw, /"BILLING_MODE"\s*:\s*"hidden"/);
+
+      // Progressive billing mode propagation via /bff/session (omitted when unset, forwarded when valid)
+      const hiddenRes = await bff.handleBffRequest(
+        new Request("https://streamkeeper.dpdns.org/bff/session"),
+        { ...BASE_ENV, BILLING_MODE: "hidden" },
+        ORIGIN,
+      );
+      assert.equal(hiddenRes.status, 200);
+      assert.equal((await hiddenRes.json()).billingMode, "hidden");
+
+      const betaRes = await bff.handleBffRequest(
+        new Request("https://streamkeeper.dpdns.org/bff/session"),
+        { ...BASE_ENV, BILLING_MODE: "BETA" },
+        ORIGIN,
+      );
+      assert.equal(betaRes.status, 200);
+      assert.equal((await betaRes.json()).billingMode, "beta");
+
+      const enabledUnconfiguredRes = await bff.handleBffRequest(
+        new Request("https://streamkeeper.dpdns.org/bff/session"),
+        { ...BASE_ENV, BFF_COOKIE_SECRET: undefined, BILLING_MODE: "enabled" },
+        ORIGIN,
+      );
+      assert.equal(enabledUnconfiguredRes.status, 200);
+      assert.equal((await enabledUnconfiguredRes.json()).billingMode, "enabled");
+
+      const invalidModeRes = await bff.handleBffRequest(
+        new Request("https://streamkeeper.dpdns.org/bff/session"),
+        { ...BASE_ENV, BILLING_MODE: "bogus" },
+        ORIGIN,
+      );
+      assert.equal(invalidModeRes.status, 200);
+      assert.equal("billingMode" in (await invalidModeRes.json()), false);
     }
   } finally {
     globalThis.fetch = origFetch;

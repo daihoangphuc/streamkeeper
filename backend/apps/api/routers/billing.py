@@ -46,7 +46,6 @@ from packages.billing import (
 from packages.core.logging import get_logger
 from packages.core.plans import (
     BILLING_CYCLE_DAYS,
-    FREE_MAX_TARGETS,
     FREE_TRIAL_DAYS,
     PAID_PLAN_TIERS,
     PLAN_EXPIRED,
@@ -57,6 +56,9 @@ from packages.core.plans import (
     PLAN_STUDIO,
     PRO_MAX_TARGETS,
     STUDIO_MAX_TARGETS,
+    is_billing_enabled_for_user,
+    resolve_free_can_export_mp4,
+    resolve_free_max_targets,
     resolve_plan_price,
     resolve_plan_price_usd_cents,
     resolve_user_entitlements,
@@ -129,6 +131,8 @@ class BillingPlanOut(BaseModel):
 
 
 class BillingPlansOut(BaseModel):
+    billing_mode: str = "hidden"
+    billing_enabled: bool = False
     currency: str = "USD"
     primary_provider: str = "polar"
     trial_days: int = FREE_TRIAL_DAYS
@@ -777,19 +781,42 @@ async def _user_has_other_active_subscription(
     return False
 
 
+def _ensure_billing_enabled_for_user(
+    user: User,
+    settings: Settings,
+    request: Request | None = None,
+) -> None:
+    """Block self-serve billing actions when billing is hidden or user is not in beta allowlist."""
+    if is_billing_enabled_for_user(user, settings):
+        return
+    lang = getattr(getattr(request, "state", None), "lang", "en") if request is not None else "en"
+    detail = (
+        "Tính năng thanh toán hiện chưa được mở cho tài khoản của bạn."
+        if lang == "vi"
+        else "Billing is not currently enabled for this account."
+    )
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+
+
 @router.get("/plans", response_model=BillingPlansOut)
 async def get_billing_plans() -> BillingPlansOut:
     """Public plan catalog with global USD pricing (Polar.sh) and capped Studio tier."""
     settings = get_settings()
+    billing_mode = settings.normalized_billing_mode
+    trial_enforced = bool(getattr(settings, "free_trial_enforced", True))
+    free_limit = resolve_free_max_targets(settings)
+    free_can_export = resolve_free_can_export_mp4(None, settings)
     polar_ready = is_polar_configured(settings)
     vietqr_ready = bool(
         (settings.billing_bank_bin or "").strip()
         and (settings.billing_bank_account or "").strip()
     )
     return BillingPlansOut(
+        billing_mode=billing_mode,
+        billing_enabled=(billing_mode == "enabled"),
         currency="USD",
         primary_provider="polar",
-        trial_days=FREE_TRIAL_DAYS,
+        trial_days=FREE_TRIAL_DAYS if trial_enforced else 0,
         polar_configured=polar_ready,
         polar_sandbox=bool(settings.polar_sandbox),
         vietqr_configured=vietqr_ready,
@@ -800,10 +827,10 @@ async def get_billing_plans() -> BillingPlansOut:
         plans=[
             BillingPlanOut(
                 id=PLAN_FREE,
-                max_targets=FREE_MAX_TARGETS,
-                can_export_mp4=False,
-                is_trial=True,
-                trial_days=FREE_TRIAL_DAYS,
+                max_targets=free_limit,
+                can_export_mp4=free_can_export,
+                is_trial=trial_enforced,
+                trial_days=FREE_TRIAL_DAYS if trial_enforced else None,
                 prices_usd_cents=dict(PLAN_PRICES_USD_CENTS[PLAN_FREE]),
                 prices_vnd=dict(PLAN_PRICES_VND[PLAN_FREE]),
                 cycle_days=dict(BILLING_CYCLE_DAYS),
@@ -843,6 +870,7 @@ async def create_billing_order(
             detail="Admin accounts already hold permanent Unlimited access and do not require paid subscriptions.",
         )
     settings = get_settings()
+    _ensure_billing_enabled_for_user(user, settings, request)
     adapter = get_payment_provider(body.provider)
 
     if adapter.name == "polar" and await _has_active_polar_subscription(db, user):
@@ -1027,6 +1055,7 @@ async def create_billing_portal_session(
             detail="Admin accounts already hold permanent Unlimited access and do not use the customer billing portal.",
         )
     settings = get_settings()
+    _ensure_billing_enabled_for_user(user, settings, request)
     adapter = get_payment_provider("polar")
     if not isinstance(adapter, PolarProvider):
         raise HTTPException(status_code=503, detail="Polar billing portal is unavailable")
@@ -1050,6 +1079,8 @@ async def cancel_billing_order(
     """Cancel an unpaid pending billing order (owner or admin only)."""
     ensure_writer(user)
     settings = get_settings()
+    if not is_admin_user(user):
+        _ensure_billing_enabled_for_user(user, settings)
     code = order_code.strip().upper()
     order = (
         await db.execute(select(PaymentOrder).where(PaymentOrder.order_code == code))

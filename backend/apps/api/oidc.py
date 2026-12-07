@@ -265,7 +265,11 @@ async def get_or_sync_oidc_user(
             picture=picture,
             role=initial_role,
             plan_tier=PLAN_UNLIMITED if is_admin else PLAN_FREE,
-            plan_expires_at=None if is_admin else default_trial_expires_at(),
+            plan_expires_at=(
+                None
+                if (is_admin or not getattr(settings, "free_trial_enforced", True))
+                else default_trial_expires_at()
+            ),
             api_key_hash=None,
         )
         session.add(user)

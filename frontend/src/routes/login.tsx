@@ -14,6 +14,7 @@ import {
 } from "@/lib/bff-auth";
 import { useLang, useT } from "@/lib/i18n";
 import { purgeGlobalQueryCache } from "@/lib/queries";
+import { useBillingVisibility } from "@/lib/use-billing-visibility";
 
 export const Route = createFileRoute("/login")({
   head: () => ({
@@ -64,6 +65,7 @@ function Login() {
   const vi = lang === "vi";
   const navigate = useNavigate();
   const bff = useBffSession();
+  const { billingVisible } = useBillingVisibility();
 
   const [apiKey, setApiKey] = useState("");
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
@@ -296,12 +298,14 @@ function Login() {
           >
             {vi ? "Trang chủ" : "Home"}
           </Link>
-          <Link
-            to="/pricing"
-            className="inline-flex min-h-6 items-center py-0.5 hover:text-foreground hover:underline"
-          >
-            {vi ? "Bảng giá" : "Pricing"}
-          </Link>
+          {billingVisible ? (
+            <Link
+              to="/pricing"
+              className="inline-flex min-h-6 items-center py-0.5 hover:text-foreground hover:underline"
+            >
+              {vi ? "Bảng giá" : "Pricing"}
+            </Link>
+          ) : null}
           <Link
             to="/privacy"
             className="inline-flex min-h-6 items-center py-0.5 hover:text-foreground hover:underline"

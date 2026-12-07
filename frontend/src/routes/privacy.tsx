@@ -18,6 +18,7 @@ import {
   type LegalSection,
 } from "@/components/legal/legal-document-page";
 import { useLang } from "@/lib/i18n";
+import { useBillingVisibility } from "@/lib/use-billing-visibility";
 
 export const Route = createFileRoute("/privacy")({
   head: () => ({
@@ -37,6 +38,7 @@ export const Route = createFileRoute("/privacy")({
 function PrivacyPolicy() {
   const lang = useLang();
   const vi = lang === "vi";
+  const { billingVisible } = useBillingVisibility();
 
   const highlights: readonly LegalHighlight[] = useMemo(
     () => [
@@ -80,7 +82,11 @@ function PrivacyPolicy() {
               bullets: [
                 "Thông tin tài khoản Google: địa chỉ email, tên hiển thị và ảnh đại diện để khởi tạo và định danh tài khoản của bạn.",
                 "Dữ liệu hoạt động của bạn: danh sách kênh livestream theo dõi, tuỳ chọn ghi hình, lịch sử phiên ghi và danh sách bản ghi thuộc tài khoản.",
-                "Thông tin đơn hàng nâng cấp gói: mã đơn hàng thanh toán, gói dịch vụ, chu kỳ và mã tham chiếu giao dịch nếu bạn chủ động nâng cấp. StreamKeeper không thu thập hay lưu trữ số thẻ ngân hàng, mã CVV hoặc mật khẩu ngân hàng của bạn.",
+                ...(billingVisible
+                  ? [
+                      "Thông tin đơn hàng nâng cấp gói: mã đơn hàng thanh toán, gói dịch vụ, chu kỳ và mã tham chiếu giao dịch nếu bạn chủ động nâng cấp. StreamKeeper không thu thập hay lưu trữ số thẻ ngân hàng, mã CVV hoặc mật khẩu ngân hàng của bạn.",
+                    ]
+                  : []),
                 "Thông tin kỹ thuật cơ bản: địa chỉ IP, loại trình duyệt và nhật ký truy cập phục vụ chống spam và hỗ trợ xử lý sự cố.",
               ],
             },
@@ -93,9 +99,15 @@ function PrivacyPolicy() {
                 "Dữ liệu thu thập được sử dụng đúng cho các mục đích vận hành dịch vụ sau:",
               ],
               bullets: [
-                "Xác thực danh tính, duy trì phiên đăng nhập an toàn và áp dụng đúng quyền lợi theo gói dịch vụ (Free, Pro, Unlimited).",
+                billingVisible
+                  ? "Xác thực danh tính, duy trì phiên đăng nhập an toàn và áp dụng đúng quyền lợi theo gói dịch vụ (Free, Pro, Unlimited)."
+                  : "Xác thực danh tính, duy trì phiên đăng nhập an toàn và áp dụng đúng hạn mức sử dụng của tài khoản.",
                 "Thực thi tác vụ tự động phát hiện trạng thái trực tuyến, ghi hình, lưu trữ, xem lại trực tuyến và xuất tệp MP4 cho các kênh bạn đã thêm.",
-                "Đối soát và kích hoạt tự động các giao dịch nâng cấp gói hợp lệ, ngăn chặn gian lận hoặc lặp lại giao dịch.",
+                ...(billingVisible
+                  ? [
+                      "Đối soát và kích hoạt tự động các giao dịch nâng cấp gói hợp lệ, ngăn chặn gian lận hoặc lặp lại giao dịch.",
+                    ]
+                  : []),
                 "Bảo vệ hệ thống trước các hành vi spam, quá tải tài nguyên hoặc truy cập trái phép.",
               ],
             },
@@ -121,7 +133,11 @@ function PrivacyPolicy() {
               bullets: [
                 "Google Identity Services: xác thực đăng nhập bằng tài khoản Google khi bạn chọn đăng nhập.",
                 "Hạ tầng bảo mật và phân phối nội dung toàn cầu: bảo vệ kết nối an toàn và tăng tốc độ tải video trên mọi thiết bị.",
-                "Đơn vị trung gian xác nhận thanh toán (khi bạn nâng cấp gói): chỉ tiếp nhận mã đơn hàng và số tiền giao dịch để xác nhận kích hoạt gói.",
+                ...(billingVisible
+                  ? [
+                      "Đơn vị trung gian xác nhận thanh toán (khi bạn nâng cấp gói): chỉ tiếp nhận mã đơn hàng và số tiền giao dịch để xác nhận kích hoạt gói.",
+                    ]
+                  : []),
               ],
             },
             {
@@ -143,7 +159,9 @@ function PrivacyPolicy() {
                 "Bạn luôn giữ quyền kiểm soát đối với dữ liệu của mình trên StreamKeeper:",
               ],
               bullets: [
-                "Xem thông tin gói dịch vụ, hạn mức sử dụng và lịch sử đơn nâng cấp trực tiếp trên giao diện web.",
+                billingVisible
+                  ? "Xem thông tin gói dịch vụ, hạn mức sử dụng và lịch sử đơn nâng cấp trực tiếp trên giao diện web."
+                  : "Xem thông tin hạn mức kênh và trạng thái trải nghiệm trực tiếp trên giao diện web.",
                 "Chủ động thêm, tạm dừng hoặc xóa bất kỳ kênh theo dõi và bản ghi nào gắn với tài khoản của bạn.",
                 "Yêu cầu xóa hoàn toàn tài khoản và toàn bộ dữ liệu cá nhân liên quan bằng cách liên hệ trực tiếp với quản trị viên hệ thống.",
                 "Gửi yêu cầu gỡ bỏ nội dung vi phạm bản quyền (DMCA) tới quản trị viên StreamKeeper kèm đường dẫn hoặc thông tin nhận diện cụ thể để được xem xét và xử lý kịp thời.",
@@ -172,7 +190,11 @@ function PrivacyPolicy() {
               bullets: [
                 "Google account profile: email address, display name, and profile picture used to create and identify your account.",
                 "Workspace activity: monitored livestream channels, recording preferences, capture history, and recordings linked to your account.",
-                "Billing order records: payment order code, selected plan tier, billing cycle, and transaction reference when you initiate an upgrade. StreamKeeper never collects or stores credit card numbers, CVVs, or banking passwords.",
+                ...(billingVisible
+                  ? [
+                      "Billing order records: payment order code, selected plan tier, billing cycle, and transaction reference when you initiate an upgrade. StreamKeeper never collects or stores credit card numbers, CVVs, or banking passwords.",
+                    ]
+                  : []),
                 "Basic technical logs: IP address, browser type, and access diagnostics for abuse prevention and troubleshooting.",
               ],
             },
@@ -185,9 +207,15 @@ function PrivacyPolicy() {
                 "Collected information is used strictly to deliver and protect the service:",
               ],
               bullets: [
-                "Authenticate sessions securely and apply your subscription limits (Free, Pro, Unlimited).",
+                billingVisible
+                  ? "Authenticate sessions securely and apply your subscription limits (Free, Pro, Unlimited)."
+                  : "Authenticate sessions securely and apply your account usage quotas.",
                 "Monitor broadcast status, record live streams, provide online playback, and generate MP4 downloads for your configured channels.",
-                "Verify and activate valid plan upgrades accurately and prevent duplicate transactions.",
+                ...(billingVisible
+                  ? [
+                      "Verify and activate valid plan upgrades accurately and prevent duplicate transactions.",
+                    ]
+                  : []),
                 "Protect system infrastructure against automated spam and unauthorized access.",
               ],
             },
@@ -213,7 +241,11 @@ function PrivacyPolicy() {
               bullets: [
                 "Google Identity Services: authenticates your Google account when you choose to sign in.",
                 "Global network security & content delivery: protects connections and speeds up video loading across devices.",
-                "Payment verification partners (when upgrading): receive only the order code and amount required to confirm upgrades.",
+                ...(billingVisible
+                  ? [
+                      "Payment verification partners (when upgrading): receive only the order code and amount required to confirm upgrades.",
+                    ]
+                  : []),
               ],
             },
             {
@@ -233,7 +265,9 @@ function PrivacyPolicy() {
               title: "Your Rights & Takedown Requests (DMCA)",
               paragraphs: ["You remain in control of your account data on StreamKeeper:"],
               bullets: [
-                "Inspect your active plan entitlements, channel quota usage, and recent upgrade orders directly in the web app.",
+                billingVisible
+                  ? "Inspect your active plan entitlements, channel quota usage, and recent upgrade orders directly in the web app."
+                  : "Inspect your active trial status and channel quota usage directly in the web app.",
                 "Add, pause, or delete monitored channels and recordings linked to your account at any time.",
                 "Request permanent deletion of your account and associated records by contacting the StreamKeeper administrator.",
                 "Submit copyright takedown (DMCA) notices with specific channel or recording links for prompt review and removal.",
@@ -250,7 +284,7 @@ function PrivacyPolicy() {
               ],
             },
           ],
-    [vi],
+    [vi, billingVisible],
   );
 
   return (
@@ -264,11 +298,23 @@ function PrivacyPolicy() {
       }
       highlights={highlights}
       sections={sections}
-      relatedTitle={vi ? "Xem thêm Điều khoản Dịch vụ và Bảng giá" : "Explore Terms and Pricing"}
+      relatedTitle={
+        billingVisible
+          ? vi
+            ? "Xem thêm Điều khoản Dịch vụ và Bảng giá"
+            : "Explore Terms and Pricing"
+          : vi
+            ? "Xem thêm Điều khoản Dịch vụ"
+            : "Explore Terms of Service"
+      }
       relatedDesc={
-        vi
-          ? "Tìm hiểu quy định sử dụng công bằng, bản quyền nội dung và các gói dịch vụ hiện có."
-          : "Review fair-use guidelines, content ownership rules, and available subscription tiers."
+        billingVisible
+          ? vi
+            ? "Tìm hiểu quy định sử dụng công bằng, bản quyền nội dung và các gói dịch vụ hiện có."
+            : "Review fair-use guidelines, content ownership rules, and available subscription tiers."
+          : vi
+            ? "Tìm hiểu quy định sử dụng công bằng, hạn mức trải nghiệm và bản quyền nội dung."
+            : "Review fair-use guidelines, trial quotas, and content ownership rules."
       }
     />
   );
