@@ -243,6 +243,15 @@ class Settings(BaseSettings):
     # upload len archive tier, khong phai RAM.
     recorder_max_concurrent_sessions: int = 8
     recorder_probe_concurrency: int = 3
+    # Recorder capture engine:
+    #   "auto"   (default) -- use native Rust `streamkeeper-transmuxer` daemon (~2-4 MiB/stream)
+    #                         when installed, automatically falling back to FFmpeg for unsupported
+    #                         codecs/encryption or when the binary is absent.
+    #   "rust"             -- force native Rust transmuxer for HLS capture.
+    #   "ffmpeg"           -- instant rollback to per-stream FFmpeg subprocesses.
+    recorder_engine: str = "auto"
+    recorder_transmuxer_bin: str = ""
+    recorder_transmuxer_daemon: bool = True
     recorder_local_scratch_dir: str = "/data/tmp"
     recorder_min_free_disk_gb: float = 3
     # 30s van cho 3 nhip truoc khi cham nguong orphan 90s, nhung giam 60% so
@@ -468,6 +477,12 @@ class Settings(BaseSettings):
                 f"RECORDING_FORMAT must be 'hls' or 'mkv', got {self.recording_format!r}"
             )
         self.recording_format = fmt
+        rec_engine = (self.recorder_engine or "auto").strip().lower()
+        if rec_engine not in ("auto", "rust", "ffmpeg"):
+            raise ValueError(
+                f"RECORDER_ENGINE must be 'auto', 'rust', or 'ffmpeg', got {self.recorder_engine!r}"
+            )
+        self.recorder_engine = rec_engine
         thumb_fmt = (self.thumbnail_format or "").strip().lower()
         if thumb_fmt in ("jpeg", ".jpg"):
             thumb_fmt = "jpg"

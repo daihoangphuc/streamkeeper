@@ -53,6 +53,7 @@ fn make_test_config(master_url: String, scratch_dir: std::path::PathBuf) -> Edge
         heartbeat_interval: Duration::from_millis(80),
         claim_poll_interval: Duration::from_millis(60),
         hls_segment_seconds: 10,
+        recorder_engine: "auto".to_owned(),
         resolver_url: String::new(),
         resolver_key: String::new(),
         has_local_resolver_url: false,
@@ -620,6 +621,7 @@ async fn test_security_path_traversal_rejected_in_recorder_and_exporter() {
         node_name: "edge-sec",
         scratch_dir: tmp.path(),
         hls_segment_seconds: 10,
+        recorder_engine: "auto",
         resolver_url: "",
         resolver_key: "",
     };

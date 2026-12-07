@@ -8,9 +8,14 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+use streamkeeper_transmuxer::http_client::HttpClientPool;
+use streamkeeper_transmuxer::pipeline::{run_record, InputProtocol, RecordOutcome, RecordRequest};
 use tokio::process::{Child, Command};
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info, warn};
@@ -49,8 +54,109 @@ pub struct RecordingContext<'a> {
     pub node_name: &'a str,
     pub scratch_dir: &'a Path,
     pub hls_segment_seconds: u32,
+    pub recorder_engine: &'a str,
     pub resolver_url: &'a str,
     pub resolver_key: &'a str,
+}
+
+static TRANSMUXER_POOL: OnceLock<std::result::Result<Arc<HttpClientPool>, String>> =
+    OnceLock::new();
+
+fn shared_transmuxer_pool() -> std::result::Result<Arc<HttpClientPool>, String> {
+    TRANSMUXER_POOL
+        .get_or_init(|| {
+            HttpClientPool::new()
+                .map(Arc::new)
+                .map_err(|err| err.to_string())
+        })
+        .clone()
+}
+
+struct CaptureExit {
+    code: Option<i32>,
+    unsupported: bool,
+}
+
+enum CaptureTask {
+    Rust {
+        stop_tx: watch::Sender<bool>,
+        handle: Option<JoinHandle<streamkeeper_transmuxer::error::Result<RecordOutcome>>>,
+    },
+    Ffmpeg(Box<Child>),
+}
+
+impl CaptureTask {
+    fn engine_name(&self) -> &'static str {
+        match self {
+            Self::Rust { .. } => "rust",
+            Self::Ffmpeg(_) => "ffmpeg",
+        }
+    }
+
+    fn pid(&self) -> u32 {
+        match self {
+            Self::Rust { .. } => std::process::id(),
+            Self::Ffmpeg(c) => c.id().unwrap_or(0),
+        }
+    }
+
+    async fn try_finish(&mut self) -> Option<CaptureExit> {
+        match self {
+            Self::Rust { handle, .. } => {
+                let is_done = handle.as_ref().is_some_and(JoinHandle::is_finished);
+                if !is_done {
+                    return None;
+                }
+                let Some(h) = handle.take() else {
+                    return Some(CaptureExit {
+                        code: Some(0),
+                        unsupported: false,
+                    });
+                };
+                match h.await {
+                    Ok(Ok(_)) => Some(CaptureExit {
+                        code: Some(0),
+                        unsupported: false,
+                    }),
+                    Ok(Err(err)) => Some(CaptureExit {
+                        code: Some(err.exit_code()),
+                        unsupported: err.is_unsupported(),
+                    }),
+                    Err(_) => Some(CaptureExit {
+                        code: Some(1),
+                        unsupported: false,
+                    }),
+                }
+            }
+            Self::Ffmpeg(child) => match child.try_wait() {
+                Ok(Some(status)) => Some(CaptureExit {
+                    code: status.code(),
+                    unsupported: false,
+                }),
+                Ok(None) => None,
+                Err(_) => Some(CaptureExit {
+                    code: Some(1),
+                    unsupported: false,
+                }),
+            },
+        }
+    }
+
+    async fn stop_graceful(&mut self, grace: Duration) {
+        match self {
+            Self::Rust { stop_tx, handle } => {
+                let _ = stop_tx.send(true);
+                if let Some(mut h) = handle.take() {
+                    if timeout(grace, &mut h).await.is_err() {
+                        h.abort();
+                    }
+                }
+            }
+            Self::Ffmpeg(child) => {
+                terminate_child(child, grace).await;
+            }
+        }
+    }
 }
 
 async fn list_finished_segs(sdir: &Path) -> Vec<String> {
@@ -158,16 +264,26 @@ async fn extract_and_upload_thumbnail(
 
     for ss_args in attempts {
         let mut cmd = Command::new("ffmpeg");
-        cmd.args(["-y", "-nostdin", "-hide_banner", "-loglevel", "error"])
-            .args(ss_args)
-            .arg("-i")
-            .arg(seg_file)
-            .args(["-frames:v", "1", "-q:v", "2"])
-            .arg(&thumb_file)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .kill_on_drop(true);
+        cmd.args([
+            "-y",
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-threads",
+            "1",
+            "-skip_frame",
+            "nokey",
+        ])
+        .args(ss_args)
+        .arg("-i")
+        .arg(seg_file)
+        .args(["-frames:v", "1", "-q:v", "2"])
+        .arg(&thumb_file)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
 
         if let Ok(mut child) = cmd.spawn() {
             if timeout(Duration::from_secs(15), child.wait())
@@ -801,6 +917,7 @@ pub async fn run_recording_job(
 
     let headers_str = format!("User-Agent: {BROWSER_USER_AGENT}\r\nReferer: {TIKTOK_REFERER}\r\n");
     let mut failed_urls: HashSet<String> = HashSet::new();
+    let mut force_ffmpeg_urls: HashSet<String> = HashSet::new();
     let mut known_segs: HashSet<String> = HashSet::new();
     let mut next_start: u64 = 0;
     let mut failed_spawns: usize = 0;
@@ -870,45 +987,119 @@ pub async fn run_recording_job(
             continue;
         }
         let is_hls = cand.is_hls();
-        let args = build_ffmpeg_record_args(
-            &stream_url,
-            is_hls,
-            &sdir,
-            &out_m3u8,
-            next_start,
-            ctx.hls_segment_seconds,
-            &headers_str,
-            TIKTOK_REFERER,
-        );
+        let want_rust = ctx.recorder_engine != "ffmpeg" && !force_ffmpeg_urls.contains(&stream_url);
 
-        let mut child: Child = match Command::new("ffmpeg")
-            .args(&args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-        {
-            Ok(c) => c,
-            Err(err) => {
-                error!(
-                    session_id = %session_id,
-                    error = %err,
-                    "ffmpeg_spawn_failed"
-                );
-                failed_spawns += 1;
-                failed_urls.insert(stream_url);
-                if failed_spawns >= MAX_FAILED_SPAWNS {
-                    break;
+        let mut capture: CaptureTask = if want_rust {
+            match shared_transmuxer_pool() {
+                Ok(pool) => {
+                    let (stop_tx, stop_rx) = watch::channel(false);
+                    let req = RecordRequest {
+                        url: stream_url.clone(),
+                        out_dir: sdir.clone(),
+                        start_number: u32::try_from(next_start).unwrap_or(u32::MAX),
+                        discontinuity: next_start > 0,
+                        segment_seconds: ctx.hls_segment_seconds,
+                        headers: vec![
+                            ("User-Agent".to_owned(), BROWSER_USER_AGENT.to_owned()),
+                            ("Referer".to_owned(), TIKTOK_REFERER.to_owned()),
+                        ],
+                        proxy: None,
+                        protocol: if is_hls {
+                            InputProtocol::Hls
+                        } else {
+                            InputProtocol::Flv
+                        },
+                        rw_timeout_ms: 15_000,
+                    };
+                    let handle =
+                        tokio::spawn(async move { run_record(&pool, &req, stop_rx).await });
+                    CaptureTask::Rust {
+                        stop_tx,
+                        handle: Some(handle),
+                    }
                 }
-                continue;
+                Err(err) => {
+                    warn!(
+                        session_id = %session_id,
+                        error = %err,
+                        "rust_transmuxer_pool_init_failed_fallback_ffmpeg"
+                    );
+                    let args = build_ffmpeg_record_args(
+                        &stream_url,
+                        is_hls,
+                        &sdir,
+                        &out_m3u8,
+                        next_start,
+                        ctx.hls_segment_seconds,
+                        &headers_str,
+                        TIKTOK_REFERER,
+                    );
+                    match Command::new("ffmpeg")
+                        .args(&args)
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .kill_on_drop(true)
+                        .spawn()
+                    {
+                        Ok(c) => CaptureTask::Ffmpeg(Box::new(c)),
+                        Err(spawn_err) => {
+                            error!(
+                                session_id = %session_id,
+                                error = %spawn_err,
+                                "ffmpeg_spawn_failed"
+                            );
+                            failed_spawns += 1;
+                            failed_urls.insert(stream_url);
+                            if failed_spawns >= MAX_FAILED_SPAWNS {
+                                break;
+                            }
+                            continue;
+                        }
+                    }
+                }
+            }
+        } else {
+            let args = build_ffmpeg_record_args(
+                &stream_url,
+                is_hls,
+                &sdir,
+                &out_m3u8,
+                next_start,
+                ctx.hls_segment_seconds,
+                &headers_str,
+                TIKTOK_REFERER,
+            );
+            match Command::new("ffmpeg")
+                .args(&args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .kill_on_drop(true)
+                .spawn()
+            {
+                Ok(c) => CaptureTask::Ffmpeg(Box::new(c)),
+                Err(err) => {
+                    error!(
+                        session_id = %session_id,
+                        error = %err,
+                        "ffmpeg_spawn_failed"
+                    );
+                    failed_spawns += 1;
+                    failed_urls.insert(stream_url);
+                    if failed_spawns >= MAX_FAILED_SPAWNS {
+                        break;
+                    }
+                    continue;
+                }
             }
         };
 
         let spawn_known_len = known_segs.len();
         info!(
             session_id = %session_id,
-            pid = child.id().unwrap_or(0),
+            pid = capture.pid(),
+            engine = capture.engine_name(),
             attempt = respawns + 1,
             protocol = %cand.protocol,
             start_number = next_start,
@@ -920,19 +1111,30 @@ pub async fn run_recording_job(
             () = cancel.cancelled() => {
                 was_cancelled = true;
                 info!(session_id = %session_id, "recording_job_cancelled");
-                terminate_child(&mut child, Duration::from_secs(5)).await;
+                capture.stop_graceful(Duration::from_secs(5)).await;
                 break;
             }
             () = tokio::time::sleep(Duration::from_secs(4)) => {}
         }
 
+        let mut rust_unsupported = false;
         let disk_segs = list_finished_segs(&sdir).await;
-        if let Ok(Some(exit_status)) = child.try_wait() {
-            last_exit_code = exit_status.code();
-            if !exit_status.success() && disk_segs.is_empty() {
+        if let Some(exit) = capture.try_finish().await {
+            last_exit_code = exit.code;
+            if exit.unsupported && disk_segs.is_empty() && ctx.recorder_engine != "rust" {
+                warn!(
+                    session_id = %session_id,
+                    url = %redact_url_for_log(&stream_url),
+                    "rust_transmuxer_unsupported_fallback_ffmpeg"
+                );
+                force_ffmpeg_urls.insert(stream_url);
+                continue;
+            }
+            if exit.code != Some(0) && disk_segs.is_empty() {
                 warn!(
                     url = %redact_url_for_log(&stream_url),
                     exit_code = last_exit_code.unwrap_or(-1),
+                    engine = capture.engine_name(),
                     "candidate_failed_early"
                 );
                 failed_urls.insert(stream_url);
@@ -957,20 +1159,17 @@ pub async fn run_recording_job(
         let mut last_disk_check = Instant::now();
 
         loop {
-            match child.try_wait() {
-                Ok(Some(status)) => {
-                    last_exit_code = status.code();
-                    break;
-                }
-                Ok(None) => {}
-                Err(_) => break,
+            if let Some(exit) = capture.try_finish().await {
+                last_exit_code = exit.code;
+                rust_unsupported = exit.unsupported;
+                break;
             }
 
             tokio::select! {
                 () = cancel.cancelled() => {
                     was_cancelled = true;
                     info!(session_id = %session_id, "recording_job_cancelled");
-                    terminate_child(&mut child, Duration::from_secs(5)).await;
+                    capture.stop_graceful(Duration::from_secs(5)).await;
                     break;
                 }
                 () = tokio::time::sleep(Duration::from_secs(4)) => {}
@@ -996,7 +1195,7 @@ pub async fn run_recording_job(
                     segments_so_far = last_seg_count,
                     "ffmpeg_no_data_watchdog"
                 );
-                terminate_child(&mut child, Duration::from_secs(10)).await;
+                capture.stop_graceful(Duration::from_secs(10)).await;
                 break;
             }
 
@@ -1025,7 +1224,7 @@ pub async fn run_recording_job(
                         "scratch_disk_low_stopping_recording"
                     );
                     stopped = true;
-                    terminate_child(&mut child, Duration::from_secs(10)).await;
+                    capture.stop_graceful(Duration::from_secs(10)).await;
                     break;
                 }
             }
@@ -1059,7 +1258,7 @@ pub async fn run_recording_job(
                     if should_stop {
                         info!(session_id = %session_id, "stop_signal_received");
                         stopped = true;
-                        terminate_child(&mut child, Duration::from_secs(10)).await;
+                        capture.stop_graceful(Duration::from_secs(10)).await;
                         break;
                     }
                 }
@@ -1074,6 +1273,15 @@ pub async fn run_recording_job(
         }
 
         let new_count = known_segs.len().saturating_sub(spawn_known_len);
+        if rust_unsupported && new_count == 0 && ctx.recorder_engine != "rust" {
+            warn!(
+                session_id = %session_id,
+                url = %redact_url_for_log(&stream_url),
+                "rust_transmuxer_unsupported_fallback_ffmpeg"
+            );
+            force_ffmpeg_urls.insert(stream_url);
+            continue;
+        }
         if new_count > 0 {
             failed_spawns = 0;
         } else {

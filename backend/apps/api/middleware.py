@@ -93,11 +93,16 @@ async def _send_json_status(send, status_code: int, detail: str) -> None:  # noq
 
 
 def _decode_header_map(scope) -> dict[str, str]:  # noqa: ANN001 - ASGI scope
-    """Decode raw ASGI headers once (lower-cased names) for per-request lookups."""
-    return {
+    """Decode raw ASGI headers once (lower-cased names) and cache on scope across middlewares."""
+    cached = scope.get("_sk_header_map")
+    if isinstance(cached, dict):
+        return cached
+    decoded = {
         name.decode("latin-1").lower(): value.decode("latin-1")
         for name, value in (scope.get("headers") or [])
     }
+    scope["_sk_header_map"] = decoded
+    return decoded
 
 
 def _extract_client_ip_from_scope(scope, header_map: dict[str, str]) -> str:  # noqa: ANN001

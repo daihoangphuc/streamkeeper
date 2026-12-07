@@ -30,8 +30,9 @@ tmp/
 # Graphify knowledge graph outputs
 graphify-out/
 
-# Rust Pingora gateway & Edge Worker build artifacts
+# Rust Pingora gateway, Transmuxer & Edge Worker build artifacts
 gateway/target/
+transmuxer/target/
 edge-worker/target/
 
 # Cloudflare Wrangler local cache/state

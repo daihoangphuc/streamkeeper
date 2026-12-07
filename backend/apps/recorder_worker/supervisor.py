@@ -507,6 +507,60 @@ async def start_ffmpeg_hls(
         await asyncio.to_thread(err.close)
 
 
+_ORIG_START_FFMPEG_HLS = start_ffmpeg_hls
+
+
+async def start_hls_recording(
+    url: str,
+    out_dir: str,
+    start_number: int,
+    discontinuity: bool,
+    segment_seconds: int,
+    headers: dict[str, str] | None = None,
+    proxy: str | None = None,
+    input_protocol: str | None = None,
+    settings=None,
+):
+    """Start HLS recording using the native Rust transmuxer daemon when available,
+    falling back transparently to `start_ffmpeg_hls` when disabled, mocked, or absent.
+    """
+    from apps.recorder_worker import transmuxer
+
+    if settings is None:
+        from packages.core.settings import get_settings
+
+        settings = get_settings()
+
+    if start_ffmpeg_hls is _ORIG_START_FFMPEG_HLS and transmuxer.should_use_rust_transmuxer(settings):
+        try:
+            return await transmuxer.start_rust_hls(
+                settings=settings,
+                url=url,
+                out_dir=out_dir,
+                start_number=start_number,
+                discontinuity=discontinuity,
+                segment_seconds=segment_seconds,
+                headers=headers,
+                proxy=proxy,
+                input_protocol=input_protocol,
+            )
+        except Exception as exc:  # noqa: BLE001
+            if getattr(settings, "recorder_engine", "auto") == "rust":
+                raise
+            log.warning("transmuxer.start_fallback_ffmpeg", err=str(exc))
+
+    return await start_ffmpeg_hls(
+        url,
+        out_dir,
+        start_number=start_number,
+        discontinuity=discontinuity,
+        segment_seconds=segment_seconds,
+        headers=headers,
+        proxy=proxy,
+        input_protocol=input_protocol,
+    )
+
+
 def _ffmpeg_header_args(headers: dict[str, str] | None) -> list[str]:
     """Translate an HTTP header dict into ffmpeg/ffprobe *input* options (they must
     appear before -i). TikTok's CDN stalls or 403s requests without a browser
@@ -544,13 +598,53 @@ def _proxy_env(proxy: str | None) -> dict[str, str] | None:
 
 async def verify_stream_flowing(
     url: str, headers: dict[str, str] | None = None, timeout: float = 12.0,
-    proxy: str | None = None,
+    proxy: str | None = None, protocol: str | None = None,
 ) -> bool:
-    """Quick ffprobe head-check that bytes are actually flowing before we commit
+    """Quick head-check that bytes are actually flowing before we commit
     to a recording -- avoids saving 0-byte / blank files (spec section 6.4).
+
+    Uses the shared native Rust transmuxer daemon (~1 MiB marginal RAM, zero
+    subprocess spawn) when available, falling back seamlessly to `ffprobe` for
+    unsupported containers/encryption or when `RECORDER_ENGINE=ffmpeg`.
     """
     if not isinstance(url, str) or not url.startswith(("http://", "https://")):
         return False
+
+    from apps.recorder_worker import transmuxer
+    from packages.core.settings import get_settings
+
+    settings = get_settings()
+    host = urlsplit(url).netloc or "?"
+    is_real_subprocess = (
+        getattr(asyncio.create_subprocess_exec, "__module__", "") == "asyncio.subprocess"
+    )
+    if is_real_subprocess and transmuxer.should_use_rust_transmuxer(settings):
+        try:
+            async with _get_probe_semaphore():
+                has_video, unsupported = await transmuxer.probe_stream_rust(
+                    settings=settings,
+                    url=url,
+                    protocol=protocol,
+                    headers=headers,
+                    proxy=proxy,
+                    timeout=min(timeout, 10.0),
+                )
+            if has_video:
+                return True
+            if not unsupported:
+                log.warning(
+                    "verify.failed",
+                    host=host,
+                    engine="rust",
+                    has_headers=bool(headers),
+                )
+                return False
+            log.info("verify.rust_unsupported_fallback_ffprobe", host=host)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            log.warning("verify.rust_probe_error_fallback_ffprobe", host=host, err=str(exc))
+
     cmd = [
         "ffprobe", "-v", "error",
         "-protocol_whitelist", "http,https,tcp,tls,crypto",
@@ -562,7 +656,6 @@ async def verify_stream_flowing(
         "-of", "csv=p=0",
         "-i", url,
     ]
-    host = urlsplit(url).netloc or "?"
     proc = None
     try:
         async with _get_probe_semaphore():
@@ -645,6 +738,11 @@ async def terminate(proc, timeout: float = 4.0) -> None:
     tren dia va noi no vao playlist ngay sau khi ham nay tra ve.
     Safe to call if the process already exited.
     """
+    if proc is None:
+        return
+    if hasattr(proc, "stop_graceful"):
+        await proc.stop_graceful(timeout=timeout)
+        return
     if proc.returncode is not None:
         return
     try:

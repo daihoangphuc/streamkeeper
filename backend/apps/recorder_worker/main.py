@@ -601,7 +601,10 @@ async def run_session(registry, settings, session_id) -> None:
                         host=urlsplit(candidate.url).netloc or None,
                     )
                     if await supervisor.verify_stream_flowing(
-                        candidate.url, candidate.headers, proxy=proxy
+                        candidate.url,
+                        candidate.headers,
+                        proxy=proxy,
+                        protocol=getattr(candidate, "protocol", None),
                     ):
                         rendition = candidate
                         log.info(
@@ -651,7 +654,7 @@ async def run_session(registry, settings, session_id) -> None:
                     segments_before = start_number
                     log_path = os.path.join(sdir, "ffmpeg.log")
                     out_desc = supervisor.playlist_path(sdir)
-                    proc = await supervisor.start_ffmpeg_hls(
+                    proc = await supervisor.start_hls_recording(
                         rendition.url,
                         sdir,
                         start_number=start_number,
@@ -660,6 +663,7 @@ async def run_session(registry, settings, session_id) -> None:
                         headers=rendition.headers,
                         proxy=proxy,
                         input_protocol=getattr(rendition, "protocol", None),
+                        settings=settings,
                     )
                 else:
                     out_path = os.path.join(sdir, f"part_{part:03d}.mkv")
@@ -685,7 +689,13 @@ async def run_session(registry, settings, session_id) -> None:
                         return True
                     return False
 
-                log.info("ffmpeg.spawn", out_path=out_desc, pid=getattr(proc, "pid", None))
+                engine_used = getattr(proc, "engine", "ffmpeg")
+                log.info(
+                    "ffmpeg.spawn",
+                    out_path=out_desc,
+                    pid=getattr(proc, "pid", None),
+                    engine=engine_used,
+                )
                 try:
                     still_live, stopped = await _supervise_segment(
                         proc,
@@ -700,8 +710,54 @@ async def run_session(registry, settings, session_id) -> None:
                         disk_low_check=_disk_critical,
                     )
                 finally:
+                    proc_rc = getattr(proc, "returncode", None)
                     await supervisor.terminate(proc)
                     proc = None
+
+                # Transparent fallback to FFmpeg if the native Rust transmuxer rejected
+                # an exotic codec/encrypted HLS stream before writing any segment.
+                if (
+                    use_hls
+                    and engine_used == "rust"
+                    and proc_rc == 42
+                    and not stopped
+                    and settings.recorder_engine != "rust"
+                    and supervisor.total_segment_count(sdir) == segments_before
+                ):
+                    log.warning(
+                        "recorder.transmuxer_unsupported_fallback_ffmpeg",
+                        session_id=str(session_id),
+                        quality=rendition.quality,
+                        protocol=getattr(rendition, "protocol", None),
+                    )
+                    proc = await supervisor.start_ffmpeg_hls(
+                        rendition.url,
+                        sdir,
+                        start_number=start_number,
+                        discontinuity=part > 0,
+                        segment_seconds=settings.hls_segment_seconds,
+                        headers=rendition.headers,
+                        proxy=proxy,
+                        input_protocol=getattr(rendition, "protocol", None),
+                    )
+                    log.info(
+                        "ffmpeg.spawn",
+                        out_path=out_desc,
+                        pid=getattr(proc, "pid", None),
+                        engine="ffmpeg_fallback",
+                    )
+                    try:
+                        still_live, stopped = await _supervise_segment(
+                            proc,
+                            adapter,
+                            resolved,
+                            stop_check,
+                            progress=(lambda: supervisor.total_segment_count(sdir)),
+                            disk_low_check=_disk_critical,
+                        )
+                    finally:
+                        await supervisor.terminate(proc)
+                        proc = None
                 if use_hls:
                     # Progress is measured in finished .ts segments, not file size:
                     # index.m3u8 is non-empty even when zero video was captured.
@@ -1102,6 +1158,12 @@ async def run() -> None:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         await asyncio.gather(sweep, stopper, heartbeater, return_exceptions=True)
+        try:
+            from apps.recorder_worker.transmuxer import shutdown_daemon
+
+            await shutdown_daemon()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("recorder.transmuxer_shutdown_failed", err=str(exc))
         await registry.close()
 
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -74,11 +75,24 @@ async def lifespan(_app: FastAPI):
 
     gc_task = asyncio.create_task(export_gc_loop())
 
+    # Meta/Instagram CoW & GC optimization: freeze imported/bootstrapped objects out of
+    # Gen2 GC traversals in production to lower CPU pauses and keep memory pages clean.
+    if is_prod:
+        gc.collect()
+        gc.freeze()
+
     try:
         yield
     finally:
         gc_task.cancel()
         await asyncio.gather(gc_task, return_exceptions=True)
+
+        try:
+            from packages.storage.r2_offload import close_shared_r2_http_client
+
+            await close_shared_r2_http_client()
+        except Exception as exc:  # pragma: no cover - best effort on shutdown
+            log.warning("r2.client_close_failed", error=str(exc))
 
         # Close the adapter registry the discovery/typeahead route builds lazily,
         # so httpx pools (and their sockets) do not leak across a container restart.
@@ -108,6 +122,8 @@ app = FastAPI(
     title="StreamKeeper API",
     version="1.0.0",
     description="Multi-platform live-stream auto-recorder (TikTok-first). EN/VI.",
+    # Keep default JSONResponse so FastAPI uses Rust pydantic-core direct JSON-bytes
+    # serialization on typed routes (faster than deprecated ORJSONResponse + jsonable_encoder).
     docs_url=None if is_prod else "/docs",
     redoc_url=None if is_prod else "/redoc",
     openapi_url=None if is_prod else "/openapi.json",

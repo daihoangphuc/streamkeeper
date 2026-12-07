@@ -50,6 +50,9 @@ thiserror = "2.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 
+# Native in-process FLV/HLS -> MPEG-TS transmuxer (~2-4 MiB/stream vs ~40 MiB/FFmpeg)
+streamkeeper-transmuxer = { path = "../transmuxer" }
+
 # Lightweight cross-platform CPU/RAM/Disk telemetry (only system + disk features)
 sysinfo = { version = "0.33", default-features = false, features = ["system", "disk"] }
 

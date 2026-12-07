@@ -30,7 +30,8 @@ fn print_help() {
            WORKER_AUTH_TOKEN           Per-node bearer token issued by Master Control Plane\n\
            NODE_NAME                   Provisioned node name (default: edge-<host>-<hex>)\n\
            NODE_REGION                 Node region code (default: default)\n\
-           MAX_CONCURRENT_SLOTS        Concurrent FFmpeg slots (default: auto by RAM)\n\
+           MAX_CONCURRENT_SLOTS        Concurrent recording slots (default: auto by RAM; raise to 30+ with Rust engine)\n\
+           RECORDER_ENGINE             Capture engine: auto (default, native Rust + FFmpeg fallback), rust, or ffmpeg\n\
            SCRATCH_DIR                 Temporary HLS scratch directory\n\
            HEARTBEAT_INTERVAL          Heartbeat interval in seconds (default: 10)\n\
            CLAIM_POLL_INTERVAL         Job claim poll interval in seconds (default: 1.5)\n\

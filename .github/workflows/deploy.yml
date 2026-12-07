@@ -141,7 +141,7 @@ jobs:
         run: npm test
 
   gateway_quality:
-    name: Gateway quality (Rust clippy, audit & Pingora tests)
+    name: Rust quality (Gateway + Transmuxer clippy, audit & tests)
     if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.rollback_tag == ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -159,7 +159,9 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: gateway
+          workspaces: |
+            gateway
+            transmuxer
 
       - name: Ensure native build dependencies (cmake, pkg-config)
         run: |
@@ -173,6 +175,12 @@ jobs:
       - name: Cargo test (gateway)
         run: cargo test --manifest-path gateway/Cargo.toml --locked
 
+      - name: Clippy (transmuxer)
+        run: cargo clippy --manifest-path transmuxer/Cargo.toml --locked --all-targets -- -D warnings
+
+      - name: Cargo test (transmuxer)
+        run: cargo test --manifest-path transmuxer/Cargo.toml --locked
+
       - name: Install cargo-audit
         uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
         with:
@@ -180,6 +188,9 @@ jobs:
 
       - name: RustSec vulnerability audit (gateway)
         run: cargo audit --file gateway/Cargo.lock
+
+      - name: RustSec vulnerability audit (transmuxer)
+        run: cargo audit --file transmuxer/Cargo.lock
 
   # ────────────────────────────────────────────────────────────────
   # BUILD — backend + Pingora API/media gateway build runs in frontend.Dockerfile

@@ -1203,6 +1203,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "streamkeeper-transmuxer",
  "sysinfo",
  "tempfile",
  "thiserror",
@@ -1212,6 +1213,20 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "streamkeeper-transmuxer"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "url",
 ]
 
 [[package]]

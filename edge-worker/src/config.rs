@@ -60,6 +60,7 @@ pub struct EdgeConfig {
     pub heartbeat_interval: Duration,
     pub claim_poll_interval: Duration,
     pub hls_segment_seconds: u32,
+    pub recorder_engine: String,
     pub resolver_url: String,
     pub resolver_key: String,
     pub has_local_resolver_url: bool,
@@ -86,6 +87,7 @@ impl fmt::Debug for EdgeConfig {
             .field("heartbeat_interval", &self.heartbeat_interval)
             .field("claim_poll_interval", &self.claim_poll_interval)
             .field("hls_segment_seconds", &self.hls_segment_seconds)
+            .field("recorder_engine", &self.recorder_engine)
             .field("resolver_url", &self.resolver_url)
             .field(
                 "resolver_key",
@@ -159,6 +161,11 @@ impl EdgeConfig {
             .map(|v| v.clamp(2, 30) as u32)
             .unwrap_or(10);
 
+        let recorder_engine = lookup("RECORDER_ENGINE")
+            .map(|v| v.trim().to_ascii_lowercase())
+            .filter(|v| matches!(v.as_str(), "auto" | "rust" | "ffmpeg"))
+            .unwrap_or_else(|| "auto".to_owned());
+
         let resolver_url = lookup("TIKTOK_WORKER_RESOLVER_URL")
             .map(|v| v.trim().to_owned())
             .unwrap_or_default();
@@ -183,6 +190,7 @@ impl EdgeConfig {
             heartbeat_interval: Duration::from_secs(heartbeat_secs),
             claim_poll_interval: Duration::from_secs_f64(claim_poll_secs),
             hls_segment_seconds,
+            recorder_engine,
             resolver_url,
             resolver_key,
             has_local_resolver_url,

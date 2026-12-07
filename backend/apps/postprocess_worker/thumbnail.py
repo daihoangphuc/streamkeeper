@@ -111,7 +111,19 @@ async def make_thumbnail(
         path = os.path.join(sdir, f"thumb.{fmt}")
         try:
             output = await runner(
-                ["ffmpeg", "-y", *seek_args, "-i", source, *thumb_encode_args(fmt, settings), path],
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-threads",
+                    "1",
+                    "-skip_frame",
+                    "nokey",
+                    *seek_args,
+                    "-i",
+                    source,
+                    *thumb_encode_args(fmt, settings),
+                    path,
+                ],
                 timeout=timeout,
             )
             if output:

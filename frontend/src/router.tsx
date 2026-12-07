@@ -27,6 +27,7 @@ export const getRouter = () => {
     ),
     scrollRestoration: true,
     defaultPreload: "intent",
+    defaultPreloadDelay: 150,
     defaultPendingComponent: RoutePageSkeleton,
     defaultPendingMs: 600,
     defaultPendingMinMs: 0,

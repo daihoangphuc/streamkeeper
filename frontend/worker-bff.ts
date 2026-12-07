@@ -99,17 +99,22 @@ async function checkEdgeSessionBlocked(
 ): Promise<"revoked" | "banned" | null> {
   const kv = env.SK_EDGE_STATE;
   if (!kv) return null;
-  const sessKey = `revoked:sess:${await sha256Hex(rawCookie)}`;
-  if (await isKvKeyPresentCached(kv, sessKey)) {
-    return "revoked";
-  }
   const normalizedEmail = email?.trim().toLowerCase();
-  if (normalizedEmail) {
-    const banKey = `ban:email:${await sha256Hex(normalizedEmail)}`;
-    if (await isKvKeyPresentCached(kv, banKey)) {
-      return "banned";
-    }
+  if (!normalizedEmail) {
+    const sessKey = `revoked:sess:${await sha256Hex(rawCookie)}`;
+    return (await isKvKeyPresentCached(kv, sessKey)) ? "revoked" : null;
   }
+  // Parallelize both Edge KV checks on isolate cache miss (cuts 2 RTT -> 1 RTT).
+  const [sessHash, emailHash] = await Promise.all([
+    sha256Hex(rawCookie),
+    sha256Hex(normalizedEmail),
+  ]);
+  const [isRevoked, isBanned] = await Promise.all([
+    isKvKeyPresentCached(kv, `revoked:sess:${sessHash}`),
+    isKvKeyPresentCached(kv, `ban:email:${emailHash}`),
+  ]);
+  if (isRevoked) return "revoked";
+  if (isBanned) return "banned";
   return null;
 }
 

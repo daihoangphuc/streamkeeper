@@ -35,6 +35,7 @@ frontend/openapi.json
 # Test suite khong can co trong image runtime.
 backend/tests
 gateway/tests
+transmuxer/tests
 edge-worker/tests
 # Khong can trong build context cua image gateway / backend.
 frontend/.tanstack

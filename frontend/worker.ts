@@ -300,9 +300,12 @@ export default {
     const { origin } = resolved;
 
     const mediaEdgeTtl = remainingSignedTtlSeconds(url);
+    const isImmutableVodManifest =
+      url.pathname.toLowerCase().endsWith(".m3u8") &&
+      (url.searchParams.get("vod") === "1" || url.searchParams.get("vod") === "true");
     const cacheableImmutableMedia =
       request.method === "GET" &&
-      IMMUTABLE_MEDIA_PATH.test(url.pathname) &&
+      (IMMUTABLE_MEDIA_PATH.test(url.pathname) || isImmutableVodManifest) &&
       !request.headers.has("range") &&
       mediaEdgeTtl > 0;
 

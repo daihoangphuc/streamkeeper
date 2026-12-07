@@ -8,6 +8,11 @@ import re
 
 import structlog
 
+try:
+    import orjson as _orjson
+except ImportError:  # pragma: no cover - optional fast JSON path
+    _orjson = None
+
 from packages.core.log_hub import log_hub
 
 _correlation_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
@@ -102,6 +107,15 @@ def _is_sensitive_key(key: str) -> bool:
 
 
 def _mask_string(val: str) -> str:
+    # Fast path: skip all 6 regex passes on clean strings (UUIDs, usernames, statuses, numbers)
+    # that cannot match bot tokens (:), URL creds (://), API keys (sk_), JWTs (eyJ), or Bearer.
+    if (
+        ":" not in val
+        and "sk_" not in val
+        and "eyJ" not in val
+        and "bearer" not in val.lower()
+    ):
+        return val
     masked = _BOT_TOKEN_RE.sub("bot[REDACTED]", val)
     masked = _BARE_BOT_TOKEN_RE.sub("[REDACTED_TOKEN]", masked)
     masked = _API_KEY_RE.sub("sk_[REDACTED]", masked)
@@ -196,6 +210,14 @@ def _capture_log(logger, method_name, event_dict):  # noqa: ANN001
     return event_dict
 
 
+def _json_dumps_fast(obj: object, **_kwargs: object) -> str:
+    if _orjson is not None:
+        return _orjson.dumps(obj, default=str).decode("utf-8")
+    import json
+
+    return json.dumps(obj, default=str)
+
+
 def configure_logging() -> None:
     global _configured
     if _configured:
@@ -216,7 +238,7 @@ def configure_logging() -> None:
             _inject_context,
             _mask_secrets,
             _capture_log,
-            structlog.processors.JSONRenderer(),
+            structlog.processors.JSONRenderer(serializer=_json_dumps_fast),
         ],
         wrapper_class=structlog.make_filtering_bound_logger(level),
         logger_factory=structlog.PrintLoggerFactory(),

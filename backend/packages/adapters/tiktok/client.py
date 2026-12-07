@@ -13,6 +13,12 @@ import time
 from collections import OrderedDict
 
 import httpx
+
+try:
+    import orjson as _orjson
+except ImportError:  # pragma: no cover - optional fast JSON path
+    _orjson = None
+
 from tenacity import (
     retry,
     retry_if_exception_type,
@@ -224,17 +230,19 @@ class TikTokClient:
             if proxy:
                 self.proxy_pool.record_success(proxy, latency_ms=latency_ms)
             if as_json:
-                text = resp.text.strip()
-                if not text:
+                raw_bytes = resp.content.strip()
+                if not raw_bytes:
                     return {}
                 try:
-                    return json.loads(text)
-                except json.JSONDecodeError as jde:
+                    if _orjson is not None:
+                        return _orjson.loads(raw_bytes)
+                    return json.loads(raw_bytes.decode("utf-8"))
+                except (ValueError, json.JSONDecodeError) as jde:
                     log.info(
                         "tiktok.invalid_json_response",
                         url=url,
                         status=resp.status_code,
-                        raw_preview=text[:200],
+                        raw_preview=raw_bytes[:200].decode("utf-8", errors="replace"),
                         err=str(jde),
                     )
                     return {}

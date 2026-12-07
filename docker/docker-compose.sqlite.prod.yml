@@ -13,7 +13,7 @@ services:
     stop_grace_period: 120s
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS -H 'Host: localhost' http://127.0.0.1:8000/healthz || exit 1"]
-      interval: 10s
+      interval: 20s
       timeout: 5s
       retries: 6
       # SQLite startup checks can wait on writes from the still-running worker
@@ -27,12 +27,18 @@ services:
     restart: unless-stopped
     stop_grace_period: 60s
     healthcheck:
-      # No procps in the slim runtime image: scan /proc for apps.worker.main.
-      test: ["CMD-SHELL", "python -m apps.worker.healthcheck || exit 1"]
-      interval: 15s
+      # Zero-Python POSIX shell probe: avoids 5,760 CPython cold-boots/day (~30 MiB
+      # RSS spike each) inside the 448 MiB worker cgroup while checking BOTH process
+      # liveness in /proc AND heartbeat freshness (< 2 min old).
+      test:
+        [
+          "CMD-SHELL",
+          "grep -qal 'apps[.]worker[.]main' /proc/[0-9]*/cmdline 2>/dev/null && ( [ ! -f /data/tmp/.worker_heartbeat ] || [ -n \"$(find /data/tmp/.worker_heartbeat -mmin -2 2>/dev/null)\" ] ) || exit 1",
+        ]
+      interval: 30s
       timeout: 5s
       retries: 6
-      start_period: 60s
+      start_period: 90s
 
   caddy:
     build: !reset null

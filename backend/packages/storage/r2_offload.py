@@ -19,6 +19,8 @@ import hashlib
 import hmac
 import os
 import re
+import weakref
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from urllib.parse import quote, urlsplit
 
@@ -253,10 +255,72 @@ def sign_aws_sigv4_presigned_url(
     return f"{parsed.scheme}://{host}{canonical_uri}?{canonical_querystring}&X-Amz-Signature={signature}"
 
 
+_STREAM_CHUNK_BYTES = 64 * 1024
+_STREAM_UPLOAD_THRESHOLD_BYTES = 256 * 1024
+_SHARED_HTTP_CLIENTS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _get_shared_http_client() -> httpx.AsyncClient:
+    """Reuse one pooled keep-alive httpx client per event loop across R2/B2 calls."""
+    loop = asyncio.get_running_loop()
+    client = _SHARED_HTTP_CLIENTS.get(loop)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(
+            timeout=httpx.Timeout(60.0, connect=15.0, pool=15.0),
+            follow_redirects=False,
+            limits=httpx.Limits(
+                max_connections=16,
+                max_keepalive_connections=8,
+                keepalive_expiry=30.0,
+            ),
+        )
+        _SHARED_HTTP_CLIENTS[loop] = client
+    return client
+
+
+async def close_shared_r2_http_client() -> None:
+    """Close the event-loop-scoped shared R2/B2 httpx pool on shutdown."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    client = _SHARED_HTTP_CLIENTS.pop(loop, None)
+    if client is not None and not client.is_closed:
+        await client.aclose()
+
+
 def _read_bytes_and_sha256(path: str) -> tuple[bytes, str]:
     with open(path, "rb") as fh:
         data = fh.read()
     return data, hashlib.sha256(data).hexdigest()
+
+
+def _file_size_and_sha256(path: str) -> tuple[int, str]:
+    """Stream-hash a file in 64 KiB chunks with constant O(1) RAM."""
+    sha = hashlib.sha256()
+    size = 0
+    with open(path, "rb") as fh:
+        while True:
+            chunk = fh.read(_STREAM_CHUNK_BYTES)
+            if not chunk:
+                break
+            size += len(chunk)
+            sha.update(chunk)
+    return size, sha.hexdigest()
+
+
+async def _iter_file_chunks(path: str) -> AsyncIterator[bytes]:
+    fh = await asyncio.to_thread(open, path, "rb")
+    try:
+        while True:
+            chunk = await asyncio.to_thread(fh.read, _STREAM_CHUNK_BYTES)
+            if not chunk:
+                break
+            yield chunk
+    finally:
+        await asyncio.to_thread(fh.close)
 
 
 def _write_bytes_file(path: str, data: bytes) -> None:
@@ -293,6 +357,13 @@ class R2OffloadClient:
             kwargs["transport"] = self.transport
         return httpx.AsyncClient(**kwargs)
 
+    def _resolve_client(self, client: httpx.AsyncClient | None) -> tuple[httpx.AsyncClient, bool]:
+        if client is not None:
+            return client, False
+        if self.transport is not None:
+            return self._new_http_client(), True
+        return _get_shared_http_client(), False
+
     async def put_bytes(
         self,
         data: bytes,
@@ -316,11 +387,12 @@ class R2OffloadClient:
         )
         if cache_control:
             headers["Cache-Control"] = cache_control
-        if client is not None:
-            resp = await client.put(url, content=data, headers=headers)
-        else:
-            async with self._new_http_client() as own:
-                resp = await own.put(url, content=data, headers=headers)
+        http_client, should_close = self._resolve_client(client)
+        try:
+            resp = await http_client.put(url, content=data, headers=headers, timeout=self.timeout)
+        finally:
+            if should_close:
+                await http_client.aclose()
         if 200 <= resp.status_code < 300:
             return True
         log.warning("r2.put_failed", key=key, status=resp.status_code)
@@ -335,7 +407,17 @@ class R2OffloadClient:
         cache_control: str = "private, max-age=604800, immutable",
         client: httpx.AsyncClient | None = None,
     ) -> bool:
-        data, sha256_hex = await asyncio.to_thread(_read_bytes_and_sha256, local_path)
+        file_size = await asyncio.to_thread(os.path.getsize, local_path)
+        if file_size <= _STREAM_UPLOAD_THRESHOLD_BYTES:
+            data, sha256_hex = await asyncio.to_thread(_read_bytes_and_sha256, local_path)
+            payload: bytes | AsyncIterator[bytes] = data
+            extra_headers: dict[str, str] = {}
+        else:
+            # Constant O(1) RAM streaming upload for multi-MB HLS segments & SQLite backups.
+            file_size, sha256_hex = await asyncio.to_thread(_file_size_and_sha256, local_path)
+            payload = _iter_file_chunks(local_path)
+            extra_headers = {"Content-Length": str(file_size)}
+
         url, headers = sign_aws_sigv4_headers(
             method="PUT",
             endpoint_url=self.endpoint_url,
@@ -349,11 +431,18 @@ class R2OffloadClient:
         )
         if cache_control:
             headers["Cache-Control"] = cache_control
-        if client is not None:
-            resp = await client.put(url, content=data, headers=headers)
-        else:
-            async with self._new_http_client() as own:
-                resp = await own.put(url, content=data, headers=headers)
+        headers.update(extra_headers)
+        http_client, should_close = self._resolve_client(client)
+        try:
+            resp = await http_client.put(
+                url,
+                content=payload,
+                headers=headers,
+                timeout=max(self.timeout, 60.0),
+            )
+        finally:
+            if should_close:
+                await http_client.aclose()
         if 200 <= resp.status_code < 300:
             return True
         log.warning("r2.put_failed", key=key, status=resp.status_code)
@@ -377,11 +466,12 @@ class R2OffloadClient:
             payload_sha256=empty_sha,
             region=self.region,
         )
-        if client is not None:
-            resp = await client.head(url, headers=headers)
-        else:
-            async with self._new_http_client() as own:
-                resp = await own.head(url, headers=headers)
+        http_client, should_close = self._resolve_client(client)
+        try:
+            resp = await http_client.head(url, headers=headers, timeout=self.timeout)
+        finally:
+            if should_close:
+                await http_client.aclose()
         if resp.status_code != 200:
             return None
         raw_len = (resp.headers.get("content-length") or "").strip()
@@ -409,15 +499,31 @@ class R2OffloadClient:
             payload_sha256=empty_sha,
             region=self.region,
         )
-        if client is not None:
-            resp = await client.get(url, headers=headers)
-        else:
-            async with self._new_http_client() as own:
-                resp = await own.get(url, headers=headers)
-        if resp.status_code != 200 or not resp.content:
-            return False
-        await asyncio.to_thread(_write_bytes_file, dest_path, resp.content)
-        return True
+        http_client, should_close = self._resolve_client(client)
+        try:
+            async with http_client.stream("GET", url, headers=headers, timeout=self.timeout) as resp:
+                if resp.status_code != 200:
+                    return False
+                await asyncio.to_thread(os.makedirs, os.path.dirname(dest_path) or ".", exist_ok=True)
+                written = 0
+                fh = await asyncio.to_thread(open, dest_path, "wb")
+                try:
+                    async for chunk in resp.aiter_bytes(_STREAM_CHUNK_BYTES):
+                        if chunk:
+                            written += len(chunk)
+                            await asyncio.to_thread(fh.write, chunk)
+                finally:
+                    await asyncio.to_thread(fh.close)
+                if written == 0:
+                    try:
+                        await asyncio.to_thread(os.remove, dest_path)
+                    except OSError:
+                        pass
+                    return False
+                return True
+        finally:
+            if should_close:
+                await http_client.aclose()
 
     async def delete_object(
         self,
@@ -436,11 +542,12 @@ class R2OffloadClient:
             payload_sha256=empty_sha,
             region=self.region,
         )
-        if client is not None:
-            resp = await client.delete(url, headers=headers)
-        else:
-            async with self._new_http_client() as own:
-                resp = await own.delete(url, headers=headers)
+        http_client, should_close = self._resolve_client(client)
+        try:
+            resp = await http_client.delete(url, headers=headers, timeout=self.timeout)
+        finally:
+            if should_close:
+                await http_client.aclose()
         return resp.status_code in (200, 204, 404)
 
 

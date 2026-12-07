@@ -1660,6 +1660,34 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         /attachment; filename="job12345678\.mp4"/,
       );
       assert.equal(await expRes?.text(), "2345");
+
+      // When R2 bucket implements head(), Range requests must NOT issue an un-ranged full GET
+      let headCalls = 0;
+      let fullGetCalls = 0;
+      let rangedGetCalls = 0;
+      const headAwareR2 = {
+        async head(key) {
+          headCalls += 1;
+          const buf = blobs.get(key);
+          if (!buf) return null;
+          return { size: buf.byteLength, etag: `"etag-${key}"` };
+        },
+        async get(key, opts) {
+          if (opts?.range) rangedGetCalls += 1;
+          else fullGetCalls += 1;
+          return mockR2.get(key, opts);
+        },
+      };
+      const rangeFastRes = await r2Mod.tryServeSignedR2Asset(
+        new Request(expUrl, { headers: { Range: "bytes=4-7" } }),
+        expUrl,
+        { R2_ASSETS: headAwareR2, MEDIA_SIGNING_SECRET: mediaSecret },
+      );
+      assert.equal(rangeFastRes?.status, 206);
+      assert.equal(await rangeFastRes?.text(), "4567");
+      assert.equal(headCalls, 1);
+      assert.equal(fullGetCalls, 0);
+      assert.equal(rangedGetCalls, 1);
     }
   } finally {
     globalThis.fetch = origFetch;

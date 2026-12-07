@@ -114,6 +114,24 @@ let hasReceivedSnapshot = false;
 let activeConsumers = 0;
 let teardownTimer: number | null = null;
 
+// Multi-tab SSE multiplexing (BroadcastChannel + Web Locks API):
+// Opening N browser tabs keeps only 1 upstream SSE connection to the 1 GB VPS
+// and fans out frames to follower tabs; if the leader tab closes, the OS/browser
+// releases the Web Lock immediately and a follower transparently promotes itself.
+const SSE_CHANNEL_NAME = "streamkeeper-sse-v1";
+const SSE_LOCK_NAME = "streamkeeper-sse-leader";
+let sseChannel: BroadcastChannel | null = null;
+let releaseLeaderLock: (() => void) | null = null;
+let leaderAbortController: AbortController | null = null;
+let isLeaderTab = false;
+
+type SseBroadcastMessage =
+  | { kind: "open" }
+  | { kind: "snapshot"; snapshot: { sessions: unknown[]; deleting_recordings: unknown[] } }
+  | { kind: "frame"; frame: Record<string, unknown> }
+  | { kind: "error"; message: string; hint?: string }
+  | { kind: "leader_closed" };
+
 const pendingTimeouts = new Set<number>();
 
 function safeSetTimeout(fn: () => void, ms: number): number {
@@ -125,6 +143,15 @@ function safeSetTimeout(fn: () => void, ms: number): number {
   return id;
 }
 
+function broadcastSse(msg: SseBroadcastMessage): void {
+  if (!sseChannel) return;
+  try {
+    sseChannel.postMessage(msg);
+  } catch {
+    /* channel closed */
+  }
+}
+
 function teardown() {
   if (teardownTimer !== null) {
     window.clearTimeout(teardownTimer);
@@ -134,9 +161,30 @@ function teardown() {
     window.clearTimeout(id);
   }
   pendingTimeouts.clear();
+  if (leaderAbortController) {
+    leaderAbortController.abort();
+    leaderAbortController = null;
+  }
   if (closeStream) {
     closeStream();
     closeStream = null;
+  }
+  if (isLeaderTab) {
+    isLeaderTab = false;
+    broadcastSse({ kind: "leader_closed" });
+  }
+  if (releaseLeaderLock) {
+    const release = releaseLeaderLock;
+    releaseLeaderLock = null;
+    release();
+  }
+  if (sseChannel) {
+    try {
+      sseChannel.close();
+    } catch {
+      /* ignore */
+    }
+    sseChannel = null;
   }
   activeStream = false;
   hasReceivedSnapshot = false;
@@ -286,6 +334,111 @@ function applyProgressFrame(frame: Record<string, unknown>): boolean {
   return false;
 }
 
+function handleIncomingSnapshot(snapshot: {
+  sessions: unknown[];
+  deleting_recordings: unknown[];
+}): void {
+  // Skip invalidation on the initial boot snapshot so mount queries are not
+  // immediately double-fetched; invalidate on subsequent reconnect snapshots
+  // to resync any state missed while disconnected.
+  if (hasReceivedSnapshot) {
+    invalidateLiveQueries();
+  } else {
+    hasReceivedSnapshot = true;
+  }
+  push({
+    id: `sse_snapshot_${Date.now()}`,
+    at: new Date().toISOString(),
+    type: "stream.snapshot",
+    target: null,
+    message: `snapshot · ${snapshot.sessions.length} sessions · ${snapshot.deleting_recordings.length} deleting`,
+  });
+}
+
+function handleIncomingFrame(frame: Record<string, unknown>): void {
+  if (frame.type === "hello") return;
+  applyProgressFrame(frame);
+
+  const fType = String(frame.type || "");
+  if (fType === "target.went_live" || fType === "target.went_offline") {
+    invalidateLiveQueries(["targets", "overview"]);
+  } else if (fType.startsWith("session.")) {
+    if (
+      fType === "session.started" ||
+      fType === "session.completed" ||
+      fType === "session.failed"
+    ) {
+      invalidateLiveQueries(["targets", "overview", "recordings"]);
+    }
+  } else if (fType.startsWith("recording.")) {
+    if (
+      fType === "recording.completed" ||
+      fType === "recording.deleted" ||
+      fType === "recording.finished"
+    ) {
+      invalidateLiveQueries(["recordings", "overview"]);
+    } else if (
+      fType === "recording.delete_progress" &&
+      (frame.state === "deleted" || frame.state === "active")
+    ) {
+      invalidateLiveQueries(["recordings", "overview"]);
+    }
+  }
+
+  const fTargetId = typeof frame.target_id === "string" ? frame.target_id : null;
+  const liveUpdate =
+    fType === "target.went_live" ? true : fType === "target.went_offline" ? false : undefined;
+
+  if (feedState.paused) {
+    if (
+      fTargetId &&
+      liveUpdate !== undefined &&
+      feedState.liveOverrides[fTargetId] !== liveUpdate
+    ) {
+      setFeed({
+        liveOverrides: { ...feedState.liveOverrides, [fTargetId]: liveUpdate },
+      });
+    }
+    return;
+  }
+  const event = frameToEvent(frame);
+  push(event, liveUpdate);
+}
+
+function openLeaderEventStream(): void {
+  if (!activeStream || closeStream) return;
+  isLeaderTab = true;
+  closeStream = openEventStream({
+    onOpen: () => {
+      setFeed({ status: "open", error: null });
+      broadcastSse({ kind: "open" });
+    },
+    onSnapshot: (snapshot) => {
+      handleIncomingSnapshot(snapshot);
+      broadcastSse({ kind: "snapshot", snapshot });
+    },
+    onFrame: (frame) => {
+      handleIncomingFrame(frame);
+      if (frame.type !== "hello") {
+        broadcastSse({ kind: "frame", frame });
+      }
+    },
+    onError: (info) => {
+      setFeed({
+        status: "error",
+        error: info.hint ? `${info.message} ${info.hint}` : info.message,
+      });
+      broadcastSse({ kind: "error", message: info.message, hint: info.hint });
+    },
+  });
+
+  if (!closeStream) {
+    isLeaderTab = false;
+    activeStream = false;
+    setFeed({ status: "disabled" });
+  }
+}
+
 async function start() {
   if (typeof window === "undefined") return;
   if (!hasAnyAuthCredential()) {
@@ -327,85 +480,58 @@ async function start() {
       });
   }
 
-  closeStream = openEventStream({
-    onOpen: () => setFeed({ status: "open", error: null }),
-    onSnapshot: (snapshot) => {
-      // Skip invalidation on the initial boot snapshot so mount queries are not
-      // immediately double-fetched; invalidate on subsequent reconnect snapshots
-      // to resync any state missed while disconnected.
-      if (hasReceivedSnapshot) {
-        invalidateLiveQueries();
-      } else {
-        hasReceivedSnapshot = true;
-      }
-      push({
-        id: `sse_snapshot_${Date.now()}`,
-        at: new Date().toISOString(),
-        type: "stream.snapshot",
-        target: null,
-        message: `snapshot · ${snapshot.sessions.length} sessions · ${snapshot.deleting_recordings.length} deleting`,
-      });
-    },
-    onFrame: (frame) => {
-      if (frame.type === "hello") return;
-      applyProgressFrame(frame);
+  const supportsMultiplex =
+    typeof BroadcastChannel !== "undefined" &&
+    typeof navigator !== "undefined" &&
+    Boolean(navigator.locks?.request);
 
-      const fType = String(frame.type || "");
-      if (fType === "target.went_live" || fType === "target.went_offline") {
-        invalidateLiveQueries(["targets", "overview"]);
-      } else if (fType.startsWith("session.")) {
-        if (
-          fType === "session.started" ||
-          fType === "session.completed" ||
-          fType === "session.failed"
-        ) {
-          invalidateLiveQueries(["targets", "overview", "recordings"]);
-        }
-      } else if (fType.startsWith("recording.")) {
-        if (
-          fType === "recording.completed" ||
-          fType === "recording.deleted" ||
-          fType === "recording.finished"
-        ) {
-          invalidateLiveQueries(["recordings", "overview"]);
-        } else if (
-          fType === "recording.delete_progress" &&
-          (frame.state === "deleted" || frame.state === "active")
-        ) {
-          invalidateLiveQueries(["recordings", "overview"]);
-        }
-      }
+  if (!supportsMultiplex) {
+    openLeaderEventStream();
+    return;
+  }
 
-      const fTargetId = typeof frame.target_id === "string" ? frame.target_id : null;
-      const liveUpdate =
-        fType === "target.went_live" ? true : fType === "target.went_offline" ? false : undefined;
-
-      if (feedState.paused) {
-        if (
-          fTargetId &&
-          liveUpdate !== undefined &&
-          feedState.liveOverrides[fTargetId] !== liveUpdate
-        ) {
-          setFeed({
-            liveOverrides: { ...feedState.liveOverrides, [fTargetId]: liveUpdate },
-          });
-        }
-        return;
+  const channel = new BroadcastChannel(SSE_CHANNEL_NAME);
+  sseChannel = channel;
+  channel.onmessage = (ev: MessageEvent<SseBroadcastMessage>) => {
+    if (!activeStream || isLeaderTab) return;
+    const msg = ev.data;
+    if (!msg || typeof msg !== "object") return;
+    if (msg.kind === "open") {
+      setFeed({ status: "open", error: null });
+    } else if (msg.kind === "snapshot") {
+      setFeed({ status: "open", error: null });
+      handleIncomingSnapshot(msg.snapshot);
+    } else if (msg.kind === "frame") {
+      if (feedState.status !== "open") {
+        setFeed({ status: "open", error: null });
       }
-      const event = frameToEvent(frame);
-      push(event, liveUpdate);
-    },
-    onError: (info) =>
+      handleIncomingFrame(msg.frame);
+    } else if (msg.kind === "error") {
       setFeed({
         status: "error",
-        error: info.hint ? `${info.message} ${info.hint}` : info.message,
-      }),
-  });
+        error: msg.hint ? `${msg.message} ${msg.hint}` : msg.message,
+      });
+    } else if (msg.kind === "leader_closed") {
+      setFeed({ status: "connecting", error: null });
+    }
+  };
 
-  if (!closeStream) {
-    activeStream = false;
-    setFeed({ status: "disabled" });
-  }
+  const controller = new AbortController();
+  leaderAbortController = controller;
+  void navigator.locks
+    .request(SSE_LOCK_NAME, { signal: controller.signal }, async () => {
+      if (!activeStream || controller.signal.aborted) return;
+      openLeaderEventStream();
+      await new Promise<void>((resolve) => {
+        releaseLeaderLock = resolve;
+      });
+    })
+    .catch(() => {
+      /* AbortError on teardown or unsupported lock signal; ignore if inactive */
+      if (activeStream && !controller.signal.aborted && !closeStream) {
+        openLeaderEventStream();
+      }
+    });
 }
 
 /**

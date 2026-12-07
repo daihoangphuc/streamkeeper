@@ -22,9 +22,22 @@ def _database_url_or_error(database_url: str | None) -> str:
 _settings = get_settings()
 _database_url = _database_url_or_error(_settings.database_url)
 _is_sqlite = _database_url.startswith("sqlite+")
-_engine_options = {"future": True}
+_is_sqlite_memory = _is_sqlite and ":memory:" in _database_url
+_engine_options: dict = {"future": True}
 if _is_sqlite:
     _engine_options["connect_args"] = {"timeout": 60}
+    if not _is_sqlite_memory:
+        # SQLAlchemy 2.1 uses AsyncAdaptedQueuePool(pool_size=5, max_overflow=10)
+        # by default for file-backed aiosqlite! Without explicit bounds, api +
+        # worker can spawn up to 30 aiosqlite threads (each holding 4 MiB cache).
+        _sqlite_pool = max(1, int(getattr(_settings, "db_pool_size", 1) or 1))
+        _sqlite_overflow = max(1, int(getattr(_settings, "db_max_overflow", 1) or 1))
+        _engine_options.update(
+            pool_size=_sqlite_pool,
+            max_overflow=_sqlite_overflow,
+            pool_timeout=60,
+            pool_recycle=1800,
+        )
 else:
     _engine_options.update(pool_size=_settings.db_pool_size, max_overflow=_settings.db_max_overflow,
                            pool_pre_ping=True, pool_recycle=1800, pool_timeout=60)
@@ -47,6 +60,7 @@ if _is_sqlite:
             "PRAGMA foreign_keys=ON",
             "PRAGMA temp_store=MEMORY",
             "PRAGMA journal_size_limit=67108864",
+            "PRAGMA wal_autocheckpoint=2000",
             f"PRAGMA cache_size=-{cache_kb}",
             f"PRAGMA mmap_size={mmap_bytes}",
         ):
@@ -76,6 +90,25 @@ async def session_scope() -> AsyncIterator[AsyncSession]:
     """Transactional scope: commit on success, rollback on error."""
     session = SessionFactory()
     try:
+        yield session
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        raise
+    finally:
+        await session.close()
+
+
+@asynccontextmanager
+async def write_session_scope() -> AsyncIterator[AsyncSession]:
+    """Write-oriented scope using BEGIN IMMEDIATE on SQLite so writers honor busy_timeout
+    instead of failing immediately with SQLITE_BUSY on DEFERRED read->write upgrades."""
+    session = SessionFactory()
+    try:
+        if _is_sqlite:
+            from sqlalchemy import text as _sa_text
+
+            await session.execute(_sa_text("BEGIN IMMEDIATE"))
         yield session
         await session.commit()
     except Exception:

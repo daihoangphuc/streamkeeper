@@ -46,7 +46,7 @@ services:
     build:
       context: ..
       dockerfile: docker/backend.Dockerfile
-    command: ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-server-header", "--timeout-keep-alive", "30", "--limit-concurrency", "128", "--backlog", "256"]
+    command: ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--loop", "uvloop", "--http", "httptools", "--no-access-log", "--no-server-header", "--timeout-keep-alive", "30", "--limit-concurrency", "128", "--backlog", "256"]
     # Local Bot API writes documents as uid/gid 101 with mode 0640. Join that
     # group so UID 10001 can READ them directly from the shared volume; the
     # HTTP /file/bot<token>/ route answers 404 for every path form on this
@@ -61,8 +61,8 @@ services:
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required}
       DATABASE_URL: sqlite+aiosqlite:////data/streamkeeper/streamkeeper.db
       SQLITE_CACHE_SIZE_KB: ${SQLITE_CACHE_SIZE_KB:-4096}
-      DB_POOL_SIZE: ${DB_POOL_SIZE:-1}
-      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-1}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-2}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-2}
       MAX_TARGETS_PER_USER: ${MAX_TARGETS_PER_USER:-200}
       ADMIN_EMAILS: ${ADMIN_EMAILS:-}
       BILLING_MODE: ${BILLING_MODE:-hidden}
@@ -93,6 +93,8 @@ services:
       # RSS tăng 32MB -> 64MB mà tổng RAM không giảm, nên đã bỏ. Đừng thêm lại
       # nếu không có số liệu chứng minh.
       MALLOC_ARENA_MAX: "2"
+      MALLOC_MMAP_THRESHOLD_: "131072"
+      MALLOC_TRIM_THRESHOLD_: "131072"
       STORAGE_BACKEND: telegram
       LOCAL_MEDIA_ROOT: /data/media
       RECORDING_FORMAT: hls
@@ -138,8 +140,12 @@ services:
       # lại hành vi cũ, KHÔNG cần build lại image.
       RECORDER_PREFER_QUALITY: ${RECORDER_PREFER_QUALITY:-true}
       RECORDER_MAX_RENDITION_ATTEMPTS: ${RECORDER_MAX_RENDITION_ATTEMPTS:-3}
-      # Số phiên ghi chạy song song trên VPS 2 vCPU / 1 GiB (đã tối ưu -threads 1
-      # và nới worker mem_limit lên 448m + pids_limit 256).
+      # Số phiên ghi chạy song song trên VPS 2 vCPU / 1 GiB.
+      # Với RECORDER_ENGINE=auto (Native Rust Transmuxer daemon ~2-4 MiB/luồng),
+      # có thể nâng RECORDER_MAX_CONCURRENT_SESSIONS trong .env lên 30-50 tuỳ băng thông VPS.
+      # Đặt RECORDER_ENGINE=ffmpeg để rollback tức thì về FFmpeg truyền thống.
+      RECORDER_ENGINE: ${RECORDER_ENGINE:-auto}
+      RECORDER_TRANSMUXER_DAEMON: ${RECORDER_TRANSMUXER_DAEMON:-true}
       RECORDER_MAX_CONCURRENT_SESSIONS: ${RECORDER_MAX_CONCURRENT_SESSIONS:-8}
       RECORDER_PROBE_CONCURRENCY: ${RECORDER_PROBE_CONCURRENCY:-3}
       RECORDER_MIN_FREE_DISK_GB: ${RECORDER_MIN_FREE_DISK_GB:-1.5}

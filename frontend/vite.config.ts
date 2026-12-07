@@ -67,7 +67,12 @@ export default defineConfig(({ mode }) => {
       perfBundleReport(),
     ],
     resolve: {
-      alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
+      alias: {
+        "@": fileURLToPath(new URL("./src", import.meta.url)),
+        // StreamKeeper plays TikTok H.264/HEVC+AAC without DRM/EME or CEA-708 subtitles:
+        // hls.light.mjs cuts the HLS player chunk ~35-45% while preserving full hls.d.ts typing.
+        "hls.js": "hls.js/dist/hls.light.mjs",
+      },
     },
     define: {
       "import.meta.env.VITE_API_BASE_URL": JSON.stringify(apiBaseUrl),

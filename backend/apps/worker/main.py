@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import os
 import time
@@ -93,6 +94,9 @@ async def main() -> None:
     await ensure_schema_compatibility()
     _LOOP_CRASHES.clear()
     settings = get_settings()
+    if settings.env == "production":
+        gc.collect()
+        gc.freeze()
     try:
         await asyncio.gather(
             _supervised_loop("poller", poller_run),
@@ -129,8 +133,30 @@ async def main() -> None:
                     await close()
         except Exception as exc:  # noqa: BLE001
             log.warning("worker.storage_close_failed", err=str(exc))
+        try:
+            from packages.storage.r2_offload import close_shared_r2_http_client
+
+            await close_shared_r2_http_client()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("worker.r2_close_failed", err=str(exc))
+        try:
+            from apps.recorder_worker.transmuxer import shutdown_daemon
+
+            await shutdown_daemon()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("worker.transmuxer_shutdown_failed", err=str(exc))
         log.info("worker.stopped")
 
 
+def _run_event_loop() -> None:
+    """Use uvloop on Linux containers (already installed via uvicorn[standard]) for 2-4x lower I/O overhead."""
+    try:
+        import uvloop  # type: ignore[import-not-found]
+    except ImportError:
+        asyncio.run(run_with_graceful_shutdown(main))
+    else:
+        uvloop.run(run_with_graceful_shutdown(main))
+
+
 if __name__ == "__main__":
-    asyncio.run(run_with_graceful_shutdown(main))
+    _run_event_loop()

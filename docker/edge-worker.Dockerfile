@@ -10,6 +10,8 @@ WORKDIR /app/edge-worker
 # Only `build-base` + `musl-dev` required (for `ring` asm/C crypto); zero OpenSSL/cmake.
 RUN apk add --no-cache build-base musl-dev
 
+COPY transmuxer/Cargo.toml transmuxer/Cargo.lock /app/transmuxer/
+COPY transmuxer/src /app/transmuxer/src
 COPY edge-worker/Cargo.toml edge-worker/Cargo.lock ./
 
 # Dummy build to cache third-party crates across source-only edits

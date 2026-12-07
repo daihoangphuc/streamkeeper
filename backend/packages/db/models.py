@@ -28,6 +28,8 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
+from packages.core.ids import uuid7
+
 
 class Base(DeclarativeBase):
     pass
@@ -168,7 +170,7 @@ class RolePermission(Base):
 class AuditLog(Base):
     __tablename__ = "audit_logs"
 
-    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid7)
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
@@ -215,7 +217,7 @@ class UserRecording(Base):
 class RecordingSession(Base):
     __tablename__ = "recording_sessions"
 
-    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid7)
     target_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("targets.id"), nullable=False)
     status: Mapped[str] = mapped_column(Text, nullable=False, default="pending", server_default="pending")
     room_external_id: Mapped[str | None] = mapped_column(Text)
@@ -271,7 +273,7 @@ class RecordingSession(Base):
 class RecordingFile(Base):
     __tablename__ = "recording_files"
 
-    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid7)
     session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("recording_sessions.id"), nullable=False)
     owner_user_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
@@ -327,7 +329,7 @@ class UserRecordingWindow(Base):
 
     __tablename__ = "user_recording_windows"
 
-    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid7)
     session_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("recording_sessions.id", ondelete="CASCADE"), nullable=False
     )
@@ -383,7 +385,7 @@ class Webhook(Base):
 class TelegramObject(Base):
     __tablename__ = "telegram_objects"
 
-    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid7)
     storage_key: Mapped[str] = mapped_column(Text, nullable=False)
     file_id: Mapped[str | None] = mapped_column(Text)
     message_id: Mapped[int | None] = mapped_column(BigInteger)
@@ -451,7 +453,7 @@ class EdgeNodeToken(Base):
 class PaymentOrder(Base):
     __tablename__ = "payment_orders"
 
-    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid7)
     order_code: Mapped[str] = mapped_column(Text, nullable=False, unique=True, index=True)
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
@@ -484,7 +486,7 @@ class ProcessedWebhookEvent(Base):
 
     __tablename__ = "processed_webhook_events"
 
-    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid7)
     provider: Mapped[str] = mapped_column(Text, nullable=False)
     webhook_id: Mapped[str] = mapped_column(Text, nullable=False)
     event_type: Mapped[str | None] = mapped_column(Text, nullable=True)

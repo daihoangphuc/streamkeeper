@@ -14,6 +14,9 @@ services:
     command: ["replicate", "-config", "/etc/litestream.yml"]
     restart: unless-stopped
     environment:
+      # Khóa mềm bộ nhớ Go GC (Go 1.19+): giảm RSS Litestream từ ~54 MiB xuống ~20-25 MiB trên VPS 1 GiB
+      GOMEMLIMIT: ${LITESTREAM_GOMEMLIMIT:-32MiB}
+      GOGC: ${LITESTREAM_GOGC:-50}
       R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:?R2_ACCOUNT_ID is required for Litestream overlay}
       R2_BUCKET: ${R2_BUCKET:?R2_BUCKET is required for Litestream overlay}
       LITESTREAM_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:?R2_ACCESS_KEY_ID is required for Litestream overlay}

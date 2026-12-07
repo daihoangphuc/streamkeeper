@@ -487,6 +487,7 @@ impl EdgeWorkerNode {
                                                 hls_segment_seconds: node_ref
                                                     .config
                                                     .hls_segment_seconds,
+                                                recorder_engine: &node_ref.config.recorder_engine,
                                                 resolver_url: &resolver_url,
                                                 resolver_key: &node_ref.config.resolver_key,
                                             };

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import io
 import os
 import random
 import zlib
@@ -28,11 +27,6 @@ def _retry_backoff_delay(attempt: int, backoff: tuple[int, ...] = _RETRY_BACKOFF
     """
     base = backoff[min(max(attempt, 1) - 1, len(backoff) - 1)]
     return base * random.uniform(0.8, 1.2)
-
-
-def _read_bytes_sync(path: str) -> bytes:
-    with open(path, "rb") as fh:
-        return fh.read()
 
 
 class TelegramFileTooBigError(Exception):
@@ -639,7 +633,8 @@ class TelegramClient:
         self,
         chosen_token: str,
         *,
-        file_bytes: bytes,
+        file_path: str,
+        expected_size: int,
         filename: str,
         content_type: str,
         chosen_chat_id: str,
@@ -649,16 +644,18 @@ class TelegramClient:
     ) -> tuple[dict | None, Exception | None, float | None, bool]:
         url = f"{self._api_base}/bot{chosen_token}/sendDocument"
         masked_url = self._redact_url(url)
-        expected_size = len(file_bytes)
         last_exc: Exception | None = None
         last_retry_after: float | None = None
 
         for attempt in range(1, self._max_retries + 1):
             await self._wait_for_rate_limit(is_heavy=True)
+            # Stream directly from an open binary file handle (httpx FileField reads
+            # in 64 KiB chunks) instead of loading up to 4 x 18 MB into Python RAM.
+            fh = await asyncio.to_thread(open, file_path, "rb")
             try:
                 response = await self._client.post(
                     url,
-                    files={"document": (filename, io.BytesIO(file_bytes), content_type)},
+                    files={"document": (filename, fh, content_type)},
                     data={
                         "chat_id": chosen_chat_id,
                         "disable_notification": "true",
@@ -672,6 +669,8 @@ class TelegramClient:
                 last_exc = exc
                 await asyncio.sleep(_retry_backoff_delay(attempt, _RETRY_BACKOFF))
                 continue
+            finally:
+                await asyncio.to_thread(fh.close)
 
             if response.status_code == 429:
                 retry_after = 1.0
@@ -746,11 +745,12 @@ class TelegramClient:
         last_exc: Exception | None = None
         last_retry_after: float | None = None
         async with self._upload_slots:
-            file_bytes = await asyncio.to_thread(_read_bytes_sync, file_path)
+            expected_size = await asyncio.to_thread(os.path.getsize, file_path)
             for token_idx, chosen_token in enumerate(candidate_tokens):
                 res, err, retry_after, should_failover = await self._send_document_with_token(
                     chosen_token,
-                    file_bytes=file_bytes,
+                    file_path=file_path,
+                    expected_size=expected_size,
                     filename=filename,
                     content_type=content_type,
                     chosen_chat_id=chosen_chat_id,

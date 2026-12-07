@@ -32,6 +32,7 @@ export interface R2GetOptionsLike {
 
 export interface R2BucketLike {
   get(key: string, options?: R2GetOptionsLike): Promise<R2ObjectBodyLike | null>;
+  head?(key: string): Promise<Omit<R2ObjectBodyLike, "body"> | null>;
   put?(key: string, value: string, options?: unknown): Promise<unknown>;
 }
 
@@ -287,15 +288,32 @@ export async function tryServeSignedR2Asset(
   }
 
   const rangeHeader = request.headers.get("range");
+  const isHead = request.method === "HEAD";
   let object: R2ObjectBodyLike | null = null;
-  try {
-    object = await env.R2_ASSETS.get(lookup.r2Key);
-  } catch {
-    return null;
-  }
-  if (!object || !object.body) return null;
+  let headMeta: Omit<R2ObjectBodyLike, "body"> | null = null;
 
-  const totalSize = typeof object.size === "number" && object.size >= 0 ? object.size : null;
+  // Fast path: when R2 head() is available, use metadata-only HEAD for HEAD requests
+  // and Range preflight instead of issuing a full R2 GET + stream cancel (cuts R2 RTT &
+  // Class B body reads in half).
+  if ((isHead || rangeHeader) && typeof env.R2_ASSETS.head === "function") {
+    try {
+      headMeta = await env.R2_ASSETS.head(lookup.r2Key);
+    } catch {
+      return null;
+    }
+    if (!headMeta) return null;
+  } else {
+    try {
+      object = await env.R2_ASSETS.get(lookup.r2Key);
+    } catch {
+      return null;
+    }
+    if (!object || !object.body) return null;
+  }
+
+  const metaSource = headMeta ?? object!;
+  const totalSize =
+    typeof metaSource.size === "number" && metaSource.size >= 0 ? metaSource.size : null;
   let status = 200;
   let contentLength = totalSize;
   let contentRange: string | null = null;
@@ -303,7 +321,7 @@ export async function tryServeSignedR2Asset(
   if (rangeHeader && totalSize !== null) {
     const parsedRange = parseSingleByteRange(rangeHeader, totalSize);
     if (parsedRange === "unsatisfiable") {
-      await object.body.cancel().catch(() => {});
+      if (object?.body) await object.body.cancel().catch(() => {});
       return new Response(null, {
         status: 416,
         headers: {
@@ -315,19 +333,35 @@ export async function tryServeSignedR2Asset(
     }
     if (parsedRange) {
       const length = parsedRange.end - parsedRange.start + 1;
-      await object.body.cancel().catch(() => {});
+      status = 206;
+      contentLength = length;
+      contentRange = `bytes ${parsedRange.start}-${parsedRange.end}/${totalSize}`;
+      if (!isHead) {
+        if (object?.body) await object.body.cancel().catch(() => {});
+        try {
+          object = await env.R2_ASSETS.get(lookup.r2Key, {
+            range: { offset: parsedRange.start, length },
+          });
+        } catch {
+          return null;
+        }
+        if (!object || !object.body) return null;
+      }
+    } else if (!isHead && !object) {
       try {
-        object = await env.R2_ASSETS.get(lookup.r2Key, {
-          range: { offset: parsedRange.start, length },
-        });
+        object = await env.R2_ASSETS.get(lookup.r2Key);
       } catch {
         return null;
       }
       if (!object || !object.body) return null;
-      status = 206;
-      contentLength = length;
-      contentRange = `bytes ${parsedRange.start}-${parsedRange.end}/${totalSize}`;
     }
+  } else if (!isHead && !object) {
+    try {
+      object = await env.R2_ASSETS.get(lookup.r2Key);
+    } catch {
+      return null;
+    }
+    if (!object || !object.body) return null;
   }
 
   const cacheControl =
@@ -341,14 +375,15 @@ export async function tryServeSignedR2Asset(
         ? "r2-export-edge"
         : "r2-edge";
 
+  const finalMeta = object ?? headMeta!;
   const headers = new Headers({
-    "Content-Type": object.httpMetadata?.contentType || guessContentType(cleanKey, lookup.kind),
+    "Content-Type": finalMeta.httpMetadata?.contentType || guessContentType(cleanKey, lookup.kind),
     "Cache-Control": cacheControl,
     "Accept-Ranges": "bytes",
     "X-Content-Type-Options": "nosniff",
     "X-StreamKeeper-Media-Source": sourceTag,
   });
-  const etag = object.httpEtag || object.etag;
+  const etag = finalMeta.httpEtag || finalMeta.etag;
   if (etag) headers.set("ETag", etag);
   if (contentLength !== null) {
     headers.set("Content-Length", String(contentLength));
@@ -361,9 +396,9 @@ export async function tryServeSignedR2Asset(
     headers.set("Content-Disposition", `attachment; filename="${safeDownloadFilename(cleanKey)}"`);
   }
 
-  if (request.method === "HEAD") {
-    await object.body.cancel().catch(() => {});
+  if (isHead) {
+    if (object?.body) await object.body.cancel().catch(() => {});
     return new Response(null, { status, headers });
   }
-  return new Response(object.body, { status, headers });
+  return new Response(object!.body, { status, headers });
 }

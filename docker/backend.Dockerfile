@@ -5,6 +5,29 @@ RUN apt-get update && apt-get install -y --no-install-recommends binutils && rm 
 COPY --from=mwader/static-ffmpeg:7.1 /ffmpeg /ffprobe /usr/local/bin/
 RUN strip /usr/local/bin/ffmpeg /usr/local/bin/ffprobe
 
+# Stage 1b-rust: Build native multi-stream Rust FLV/HLS -> MPEG-TS transmuxer
+# (~2-4 MiB RAM/stream vs ~40 MiB/stream per FFmpeg subprocess). Built on Debian
+# Bookworm (glibc 2.36) for full forward compatibility with python:3.13-slim.
+FROM rust:1.95-slim-bookworm AS transmuxer-builder
+WORKDIR /app/transmuxer
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY transmuxer/Cargo.toml transmuxer/Cargo.lock ./
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    mkdir -p src && \
+    echo 'pub fn _stub() {}' > src/lib.rs && \
+    echo 'fn main() {}' > src/main.rs && \
+    cargo build --release --locked && \
+    rm -rf src \
+           target/release/streamkeeper-transmuxer \
+           target/release/deps/*streamkeeper_transmuxer* \
+           target/release/.fingerprint/streamkeeper-transmuxer-*
+COPY transmuxer/src ./src
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    touch src/lib.rs src/main.rs && \
+    cargo build --release --locked
+
 # Stage 1b: Builder
 FROM python:3.13-slim AS builder
 
@@ -64,8 +87,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # layer so CVEs in shared libs (curl/openssl/glibc/...) do not block deploy.
 RUN : "${OS_SECURITY_EPOCH}" \
     && apt-get update \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl libmimalloc2.0 \
     && DEBIAN_FRONTEND=noninteractive apt-get dist-upgrade -y \
+    && ln -sf "$(find /usr/lib -name 'libmimalloc.so.2*' -type f | head -n 1)" /usr/local/lib/libmimalloc.so \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 # Dùng dist-upgrade (không phải upgrade) để lấy cả bản vá cần đổi dependency.
@@ -89,15 +113,23 @@ RUN addgroup --system --gid 10001 streamkeeper \
     && chown -R 10001:10001 /data/streamkeeper /data/media /data/tmp /data/tg-cache
 
 COPY --from=ffmpeg-bin /usr/local/bin/ffmpeg /usr/local/bin/ffprobe /usr/local/bin/
+COPY --from=transmuxer-builder /app/transmuxer/target/release/streamkeeper-transmuxer /usr/local/bin/streamkeeper-transmuxer
 
 COPY --from=builder /opt/venv /opt/venv
 
 WORKDIR /app
 COPY --from=builder /app /app
 
+# Microsoft Research mimalloc (ISMM 2019): sharded 64 KiB pages + rapid OS purge
+# prevent glibc ptmalloc2 heap retention/fragmentation on a 1 GiB RAM VPS.
+ENV LD_PRELOAD=/usr/local/lib/libmimalloc.so \
+    MIMALLOC_PURGE_DELAY=1000 \
+    MIMALLOC_EAGER_COMMIT=0
+
 USER 10001:10001
+RUN /usr/local/bin/streamkeeper-transmuxer --version
 
 EXPOSE 8000
 
 # Default entrypoint is the API; compose overrides `command` per service.
-CMD ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-server-header", "--timeout-keep-alive", "30", "--limit-concurrency", "128", "--backlog", "256"]
+CMD ["uvicorn", "apps.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--loop", "uvloop", "--http", "httptools", "--no-access-log", "--no-server-header", "--timeout-keep-alive", "30", "--limit-concurrency", "128", "--backlog", "256"]
