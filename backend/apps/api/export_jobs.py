@@ -50,6 +50,7 @@ class ExportJob:
     work_dir: str | None = None
     playlist_url: str | None = None
     worker_id: str | None = None
+    remote_r2_key: str | None = None
     task: asyncio.Task | None = None
 
 class ExportJobRegistry:
@@ -159,6 +160,19 @@ class ExportJobRegistry:
             job.state = "done"
             job.phase = "done"
             job.file_path = file_path
+            job.remote_r2_key = None
+            job.file_size_bytes = file_size_bytes
+            job.percent = 100.0
+            job.updated_at = time.monotonic()
+
+    def set_done_remote(self, job_id: str, r2_key: str, file_size_bytes: int | None) -> None:
+        """Mark an export job completed via direct-to-R2 staging (0 bytes on VPS disk)."""
+        job = self.get(job_id)
+        if job:
+            job.state = "done"
+            job.phase = "done"
+            job.file_path = None
+            job.remote_r2_key = r2_key
             job.file_size_bytes = file_size_bytes
             job.percent = 100.0
             job.updated_at = time.monotonic()
@@ -234,6 +248,16 @@ class ExportJobRegistry:
                             os.remove(job.file_path)
                 except OSError as e:
                     log.error("export.cache_unlink_failed", job_id=job_id, file_path=job.file_path, error=str(e))
+            if job.state == "done" and job.remote_r2_key:
+                # R2 Lifecycle auto-expires `exports/` after 24h; schedule eager best-effort delete too.
+                try:
+                    loop = asyncio.get_running_loop()
+                    from packages.core.settings import get_settings
+                    from packages.storage.r2_offload import delete_r2_objects_best_effort
+
+                    loop.create_task(delete_r2_objects_best_effort(get_settings(), job.remote_r2_key))
+                except RuntimeError:
+                    pass
         return to_delete
 
     def find_cached(self, recording_id: UUID, user_id: UUID | None = None) -> ExportJob | None:
@@ -243,12 +267,12 @@ class ExportJobRegistry:
         now = time.monotonic()
         candidates = []
         for job in self.jobs.values():
+            has_artifact = bool(job.remote_r2_key) or bool(job.file_path and os.path.exists(job.file_path))
             if (
                 job.recording_id == recording_id
                 and (user_id is None or job.user_id == user_id)
                 and job.state == "done"
-                and job.file_path
-                and os.path.exists(job.file_path)
+                and has_artifact
                 and (now - job.updated_at) <= EXPORT_CACHE_TTL_SECONDS
             ):
                 candidates.append(job)

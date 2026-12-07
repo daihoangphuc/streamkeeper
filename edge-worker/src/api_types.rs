@@ -238,6 +238,10 @@ pub struct ExportJobInfo {
     pub playlist_url: String,
     #[serde(default)]
     pub duration_seconds: Option<f64>,
+    #[serde(default)]
+    pub direct_upload_url: Option<String>,
+    #[serde(default)]
+    pub direct_upload_key: Option<String>,
 }
 
 /// `POST /api/v1/nodes/claim-export-job` response payload.
@@ -265,4 +269,12 @@ pub struct ExportProgressRequest {
 pub struct ExportFailRequest {
     pub job_id: String,
     pub error: String,
+}
+
+/// `POST /api/v1/nodes/complete-export-job` request payload after direct-to-R2 PUT.
+#[derive(Debug, Clone, Serialize)]
+pub struct CompleteExportJobRequest {
+    pub job_id: String,
+    pub storage_key: String,
+    pub size_bytes: u64,
 }

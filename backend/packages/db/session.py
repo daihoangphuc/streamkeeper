@@ -302,6 +302,18 @@ async def ensure_schema_compatibility() -> None:
                     sync_conn.execute(
                         sqlalchemy.text("ALTER TABLE users ADD COLUMN suspended_reason TEXT")
                     )
+                for s3_col in (
+                    "s3_endpoint_url",
+                    "s3_region",
+                    "s3_bucket",
+                    "s3_access_key_id",
+                    "s3_secret_access_key",
+                    "s3_prefix",
+                ):
+                    if s3_col not in u_cols:
+                        sync_conn.execute(
+                            sqlalchemy.text(f"ALTER TABLE users ADD COLUMN {s3_col} TEXT")
+                        )
             from packages.db.models import (
                 AuditLog,
                 Organization,

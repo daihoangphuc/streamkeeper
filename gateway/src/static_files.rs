@@ -183,6 +183,8 @@ pub fn mime_for_path(path: &Path) -> &'static str {
         "image/svg+xml"
     } else if ext.eq_ignore_ascii_case("json") {
         "application/json; charset=utf-8"
+    } else if ext.eq_ignore_ascii_case("webmanifest") {
+        "application/manifest+json; charset=utf-8"
     } else if ext.eq_ignore_ascii_case("woff2") {
         "font/woff2"
     } else if ext.eq_ignore_ascii_case("ico") {
@@ -619,5 +621,17 @@ mod tests {
         assert!(etag_matches("\"other\", W/\"65a0-100\"", etag));
         assert!(etag_matches("*", etag));
         assert!(!etag_matches("\"other\"", etag));
+    }
+
+    #[test]
+    fn test_webmanifest_mime_type() {
+        assert_eq!(
+            mime_for_path(Path::new("manifest.webmanifest")),
+            "application/manifest+json; charset=utf-8"
+        );
+        assert_eq!(
+            mime_for_path(Path::new("APP.WEBMANIFEST")),
+            "application/manifest+json; charset=utf-8"
+        );
     }
 }

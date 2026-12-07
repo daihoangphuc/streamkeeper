@@ -6,8 +6,9 @@ Provisions all Cloudflare Control-Plane upgrades that live outside `wrangler.jso
   2. Edge Rate Limiting Rule (1/1 Free Tier rule on `http_ratelimit`: 10 req / 10s)
   3. Cloudflare Zero Trust Access Application + Allow Policy for Staging (Free <= 50 users)
   4. Cloudflare Web Analytics RUM site (prints `CF_WEB_ANALYTICS_TOKEN`)
-  5. Cloudflare R2 bucket (`streamkeeper-assets`, Free 10 GB / $0 egress)
+  5. Cloudflare R2 bucket (`streamkeeper-assets`, Free 10 GB / $0 egress) + Lifecycle Rules
   6. Cloudflare Turnstile Managed Widget (Free unlimited, prints `TURNSTILE_SITE_KEY`)
+  7. Cloudflare Workers KV Namespace (`streamkeeper-edge-state`, Free 1 GB / 100k reads/day)
 
 Defaults to `--dry-run` (prints exact planned API payloads, performs ZERO writes).
 Pass `--apply` with `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_ZONE_ID`
@@ -280,6 +281,72 @@ def _ensure_web_analytics(account_id: str, zone_id: str, prod_host: str, token: 
     return f"created site_tag={tag} (set CF_WEB_ANALYTICS_TOKEN to this value)"
 
 
+def build_r2_lifecycle_rules() -> list[dict[str, Any]]:
+    """Return R2 Free-Tier lifecycle auto-expiration rules so the bucket never exceeds 10 GB."""
+    return [
+        {
+            "id": "streamkeeper-expire-hot-segments-5d",
+            "enabled": True,
+            "conditions": {"prefix": "hot/"},
+            "deleteObjectsTransition": {
+                "condition": {"type": "Age", "maxAge": 5 * 86_400},
+            },
+        },
+        {
+            "id": "streamkeeper-expire-direct-exports-24h",
+            "enabled": True,
+            "conditions": {"prefix": "exports/"},
+            "deleteObjectsTransition": {
+                "condition": {"type": "Age", "maxAge": 86_400},
+            },
+        },
+        {
+            "id": "streamkeeper-expire-old-backups-14d",
+            "enabled": True,
+            "conditions": {"prefix": "backups/"},
+            "deleteObjectsTransition": {
+                "condition": {"type": "Age", "maxAge": 14 * 86_400},
+            },
+        },
+    ]
+
+
+def _ensure_r2_lifecycle_rules(
+    account_id: str,
+    bucket_name: str,
+    rules: list[dict[str, Any]],
+    token: str,
+) -> str:
+    try:
+        _cf_request(
+            "PUT",
+            f"/accounts/{account_id}/r2/buckets/{bucket_name}/lifecycle",
+            token,
+            {"rules": rules},
+        )
+        return f"applied {len(rules)} lifecycle rules on {bucket_name} (hot/ 5d, exports/ 24h, backups/ 14d)"
+    except RuntimeError as exc:
+        return f"skipped/error applying R2 lifecycle rules: {exc}"
+
+
+def _ensure_kv_namespace(account_id: str, title: str, token: str) -> str:
+    try:
+        resp = _cf_request("GET", f"/accounts/{account_id}/storage/kv/namespaces?per_page=100", token)
+        for ns in resp.get("result") or []:
+            if ns.get("title") == title:
+                return f"existing id={ns.get('id')} (bind as SK_EDGE_STATE in wrangler.jsonc)"
+        created = _cf_request(
+            "POST",
+            f"/accounts/{account_id}/storage/kv/namespaces",
+            token,
+            {"title": title},
+        )
+        ns_id = (created.get("result") or {}).get("id")
+        return f"created id={ns_id} (bind as SK_EDGE_STATE in wrangler.jsonc)"
+    except RuntimeError as exc:
+        return f"skipped/error ensuring KV namespace {title}: {exc}"
+
+
 def _ensure_r2_bucket(account_id: str, bucket_name: str, token: str) -> str:
     try:
         buckets_resp = _cf_request("GET", f"/accounts/{account_id}/r2/buckets", token)
@@ -322,6 +389,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--prod-host", default="streamkeeper.dpdns.org")
     parser.add_argument("--staging-host", default="staging.streamkeeper.dpdns.org")
     parser.add_argument("--r2-bucket", default="streamkeeper-assets")
+    parser.add_argument("--kv-title", default="streamkeeper-edge-state")
     parser.add_argument(
         "--admin-emails",
         default="",
@@ -352,6 +420,7 @@ def main(argv: list[str] | None = None) -> int:
     waf_rules = build_waf_custom_rules(args.prod_host)
     rl_rules = build_edge_rate_limit_rules()
     zt_spec = build_zero_trust_staging_app(args.staging_host, admin_emails)
+    r2_lifecycle = build_r2_lifecycle_rules()
 
     if not args.apply:
         print("=== DRY RUN (pass --apply with CLOUDFLARE_API_TOKEN/ACCOUNT_ID/ZONE_ID to apply) ===")
@@ -364,6 +433,8 @@ def main(argv: list[str] | None = None) -> int:
                     "zero_trust_staging": zt_spec,
                     "web_analytics_host": args.prod_host,
                     "r2_bucket": args.r2_bucket,
+                    "r2_lifecycle_rules": r2_lifecycle,
+                    "kv_namespace_title": args.kv_title,
                     "turnstile_host": args.prod_host,
                 },
                 indent=2,
@@ -390,28 +461,36 @@ def main(argv: list[str] | None = None) -> int:
     had_error = False
     steps: list[tuple[str, Any]] = [
         (
-            "1/6 Applying WAF Custom Rules (5/5 Free Tier)...",
+            "1/8 Applying WAF Custom Rules (5/5 Free Tier)...",
             lambda: (_upsert_phase_ruleset(zone_id, "http_request_firewall_custom", waf_rules, token), "OK")[1],
         ),
         (
-            "2/6 Applying Edge Rate Limiting Rule (1/1 Free Tier)...",
+            "2/8 Applying Edge Rate Limiting Rule (1/1 Free Tier)...",
             lambda: (_upsert_phase_ruleset(zone_id, "http_ratelimit", rl_rules, token), "OK")[1],
         ),
         (
-            "3/6 Ensuring Cloudflare Zero Trust Access for Staging...",
+            "3/8 Ensuring Cloudflare Zero Trust Access for Staging...",
             lambda: _ensure_zero_trust_staging(account_id, args.staging_host, admin_emails, token),
         ),
         (
-            "4/6 Ensuring Cloudflare Web Analytics RUM site...",
+            "4/8 Ensuring Cloudflare Web Analytics RUM site...",
             lambda: _ensure_web_analytics(account_id, zone_id, args.prod_host, token),
         ),
         (
-            "5/6 Ensuring Cloudflare R2 bucket...",
+            "5/8 Ensuring Cloudflare R2 bucket...",
             lambda: _ensure_r2_bucket(account_id, args.r2_bucket, token),
         ),
         (
-            "6/6 Ensuring Cloudflare Turnstile widget...",
+            "6/8 Applying Cloudflare R2 Free-Tier Lifecycle Rules (hot/, exports/, backups/)...",
+            lambda: _ensure_r2_lifecycle_rules(account_id, args.r2_bucket, r2_lifecycle, token),
+        ),
+        (
+            "7/8 Ensuring Cloudflare Turnstile widget...",
             lambda: _ensure_turnstile_widget(account_id, args.prod_host, token),
+        ),
+        (
+            "8/8 Ensuring Cloudflare Workers KV namespace (streamkeeper-edge-state)...",
+            lambda: _ensure_kv_namespace(account_id, args.kv_title, token),
         ),
     ]
     for label, action in steps:

@@ -98,8 +98,8 @@ class Settings(BaseSettings):
     s3_presign_expiry_seconds: int = 3600
 
     # Optional Cloudflare R2 Free-Tier Offload (10 GB storage, $0 egress):
-    # Mirrors thumbnails/storyboards & SQLite backups alongside Telegram storage.
-    # Leave blank to disable completely with zero runtime overhead.
+    # Mirrors thumbnails/storyboards, hot early HLS segments, direct exports & SQLite backups
+    # alongside Telegram storage. Leave blank to disable completely with zero runtime overhead.
     r2_account_id: str = ""
     r2_endpoint_url: str = ""
     r2_access_key_id: str = ""
@@ -107,6 +107,17 @@ class Settings(BaseSettings):
     r2_bucket: str = ""
     r2_offload_thumbnails: bool = True
     r2_offload_backups: bool = True
+    r2_offload_early_segments: int = 2
+    r2_offload_exports: bool = True
+
+    # Optional secondary S3-compatible off-site backup mirror (e.g. Backblaze B2 Free 10 GB)
+    # for 3-2-1 multi-cloud disaster-recovery independence from Cloudflare/Telegram.
+    b2_endpoint_url: str = ""
+    b2_region: str = "auto"
+    b2_access_key_id: str = ""
+    b2_secret_access_key: str = ""
+    b2_bucket: str = ""
+    b2_offload_backups: bool = True
 
     # Storage backend: "local" (default -- save to a mounted folder, no external
     # deps), "s3" (Garage / R2 / B2), or "telegram" (private channel as the cold
@@ -359,6 +370,10 @@ class Settings(BaseSettings):
     # Snapshot SQLite duoc upload moi 6h; tu xoa ban cu sau N ngay (luon giu
     # it nhat ban moi nhat). 0 = khong tu xoa.
     sqlite_backup_retention_days: int = 7
+    # TTL pruning (<= 0 disables) so SQLite never grows unbounded over months/years.
+    db_prune_deleted_objects_days: int = 30
+    db_prune_webhook_events_days: int = 30
+    db_prune_audit_logs_days: int = 180
     postprocess_concurrency: int = 1
     finalize_queue_maxsize: int = 64
     default_webhook_secret: str = ""

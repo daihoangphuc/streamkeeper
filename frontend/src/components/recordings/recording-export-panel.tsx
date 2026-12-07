@@ -10,7 +10,12 @@ function exportPhaseLabel(job: ExportJobOut, vi: boolean, isAdmin: boolean): str
     if (job.error === "cancelled") return vi ? "Đã huỷ" : "Cancelled";
     return vi ? "Thất bại" : "Failed";
   }
-  if (job.state === "done") return vi ? "Xong — đang tải về" : "Done — downloading";
+  if (job.state === "done") {
+    if (!job.download_url && job.job_id.startsWith("local-")) {
+      return vi ? "Xong — đã lưu vào máy" : "Done — saved to disk";
+    }
+    return vi ? "Xong — đang tải về" : "Done — downloading";
+  }
   if (job.phase === "downloading") {
     const total = job.download_total ?? 0;
     if (total) {
@@ -21,6 +26,15 @@ function exportPhaseLabel(job: ExportJobOut, vi: boolean, isAdmin: boolean): str
     return vi ? "Đang chuẩn bị dữ liệu video" : "Preparing video data";
   }
   if (job.phase === "remuxing") {
+    if (job.job_id.startsWith("local-")) {
+      return isAdmin
+        ? vi
+          ? "Đang ghép MP4 trên trình duyệt"
+          : "Remuxing MP4 in browser"
+        : vi
+          ? "Đang hoàn tất file MP4"
+          : "Finalizing MP4 file";
+    }
     return isAdmin
       ? vi
         ? "Đang ghép MP4 (ffmpeg)"
@@ -84,7 +98,7 @@ export function ExportJobPanel({
               {vi ? "Huỷ" : "Cancel"}
             </Button>
           ) : null}
-          {job.state === "done" ? (
+          {job.state === "done" && job.download_url ? (
             <Button type="button" size="sm" variant="outline" onClick={onDownloadAgain}>
               <Download className="h-3.5 w-3.5" aria-hidden="true" />{" "}
               {vi ? "Tải lại" : "Download again"}

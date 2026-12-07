@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import (
     ensure_writer,
+    get_current_user,
     get_current_user_allow_suspended,
     invalidate_api_key_cache,
     is_admin_user,
@@ -48,6 +49,16 @@ from packages.db.models import (
     Webhook,
 )
 from packages.db.session import get_session
+from packages.storage.s3_byos import (
+    UserS3Config,
+    mask_access_key_id,
+    normalize_s3_prefix,
+    resolve_user_s3_config,
+    test_user_s3_connection,
+    validate_s3_bucket,
+    validate_s3_endpoint_url,
+    validate_s3_region,
+)
 from packages.telegram.userbot import auto_create_channel_for_user, verify_channel_access
 
 router = APIRouter(prefix="/api/v1/users", tags=["users"])
@@ -244,6 +255,180 @@ async def test_storage_connection(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Kiểm tra kết nối thất bại: {res.get('error', 'Không thể kết nối kênh lưu trữ')}",
+        )
+    return res
+
+
+class UserS3StorageOut(BaseModel):
+    configured: bool
+    endpoint_url: str | None = None
+    region: str | None = None
+    bucket: str | None = None
+    prefix: str = ""
+    access_key_id_masked: str | None = None
+    has_secret_key: bool = False
+
+
+class UserS3StorageUpdateIn(BaseModel):
+    endpoint_url: str | None = None
+    region: str | None = None
+    bucket: str | None = None
+    access_key_id: str | None = None
+    secret_access_key: str | None = None
+    prefix: str | None = None
+    clear: bool = False
+
+
+def _build_s3_storage_out(u: User) -> UserS3StorageOut:
+    raw_ak = getattr(u, "s3_access_key_id", None)
+    raw_sk = getattr(u, "s3_secret_access_key", None)
+    masked_ak: str | None = None
+    if raw_ak:
+        try:
+            masked_ak = mask_access_key_id(decrypt_db_secret(raw_ak))
+        except ValueError:
+            masked_ak = "********"
+    endpoint = (getattr(u, "s3_endpoint_url", None) or "").strip() or None
+    bucket = (getattr(u, "s3_bucket", None) or "").strip() or None
+    has_secret = bool(raw_sk and str(raw_sk).strip())
+    configured = bool(endpoint and bucket and masked_ak and has_secret)
+    return UserS3StorageOut(
+        configured=configured,
+        endpoint_url=endpoint,
+        region=(getattr(u, "s3_region", None) or "").strip() or None,
+        bucket=bucket,
+        prefix=(getattr(u, "s3_prefix", None) or "").strip(),
+        access_key_id_masked=masked_ak,
+        has_secret_key=has_secret,
+    )
+
+
+@router.get("/me/storage/s3", response_model=UserS3StorageOut)
+async def get_s3_storage_settings(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_session),
+) -> UserS3StorageOut:
+    db_user = await db.get(User, user.id)
+    if db_user is None:
+        raise HTTPException(status_code=404, detail="Người dùng không tồn tại.")
+    return _build_s3_storage_out(db_user)
+
+
+@router.put("/me/storage/s3", response_model=UserS3StorageOut)
+async def update_s3_storage_settings(
+    payload: UserS3StorageUpdateIn,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_session),
+) -> UserS3StorageOut:
+    ensure_writer(user)
+    db_user = await db.get(User, user.id)
+    if db_user is None:
+        raise HTTPException(status_code=404, detail="Người dùng không tồn tại.")
+
+    endpoint_in = (payload.endpoint_url or "").strip()
+    bucket_in = (payload.bucket or "").strip()
+    if payload.clear or (not endpoint_in and not bucket_in):
+        db_user.s3_endpoint_url = None
+        db_user.s3_region = None
+        db_user.s3_bucket = None
+        db_user.s3_access_key_id = None
+        db_user.s3_secret_access_key = None
+        db_user.s3_prefix = None
+        await db.commit()
+        await db.refresh(db_user)
+        invalidate_api_key_cache(user.id)
+        return _build_s3_storage_out(db_user)
+
+    try:
+        clean_endpoint = validate_s3_endpoint_url(endpoint_in)
+        clean_bucket = validate_s3_bucket(bucket_in)
+        clean_region = validate_s3_region(payload.region, clean_endpoint)
+        clean_prefix = normalize_s3_prefix(payload.prefix)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    ak_in = (payload.access_key_id or "").strip()
+    sk_in = (payload.secret_access_key or "").strip()
+    if ak_in:
+        db_user.s3_access_key_id = encrypt_db_secret(ak_in)
+    elif not db_user.s3_access_key_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Access Key ID is required for S3-compatible storage.",
+        )
+
+    if sk_in:
+        db_user.s3_secret_access_key = encrypt_db_secret(sk_in)
+    elif not db_user.s3_secret_access_key:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Secret Access Key is required for S3-compatible storage.",
+        )
+
+    db_user.s3_endpoint_url = clean_endpoint
+    db_user.s3_bucket = clean_bucket
+    db_user.s3_region = clean_region
+    db_user.s3_prefix = clean_prefix
+
+    await db.commit()
+    await db.refresh(db_user)
+    invalidate_api_key_cache(user.id)
+    return _build_s3_storage_out(db_user)
+
+
+@router.post("/me/storage/s3/test", response_model=dict[str, Any])
+async def test_s3_storage_connection_endpoint(
+    payload: UserS3StorageUpdateIn | None = None,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    ensure_writer(user)
+    db_user = await db.get(User, user.id)
+    if db_user is None:
+        raise HTTPException(status_code=404, detail="Người dùng không tồn tại.")
+
+    try:
+        if payload and (payload.endpoint_url or payload.bucket):
+            endpoint = validate_s3_endpoint_url(
+                (payload.endpoint_url or db_user.s3_endpoint_url or "").strip()
+            )
+            bucket = validate_s3_bucket((payload.bucket or db_user.s3_bucket or "").strip())
+            region = validate_s3_region(payload.region or db_user.s3_region, endpoint)
+            prefix = normalize_s3_prefix(
+                payload.prefix if payload.prefix is not None else db_user.s3_prefix
+            )
+            ak = (payload.access_key_id or "").strip() or (
+                decrypt_db_secret(db_user.s3_access_key_id) or ""
+            ).strip()
+            sk = (payload.secret_access_key or "").strip() or (
+                decrypt_db_secret(db_user.s3_secret_access_key) or ""
+            ).strip()
+            if not ak or not sk:
+                raise ValueError("Access Key ID and Secret Access Key are required.")
+            cfg: UserS3Config | None = UserS3Config(
+                endpoint_url=endpoint,
+                region=region,
+                bucket=bucket,
+                access_key_id=ak,
+                secret_access_key=sk,
+                prefix=prefix,
+            )
+        else:
+            cfg = resolve_user_s3_config(db_user, validate_ssrf=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    if cfg is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="S3-compatible storage is not configured yet.",
+        )
+
+    res = await test_user_s3_connection(cfg)
+    if not res.get("ok"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"S3 connection test failed: {res.get('error', 'unknown error')}",
         )
     return res
 

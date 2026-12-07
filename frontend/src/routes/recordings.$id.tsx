@@ -126,6 +126,18 @@ function RecordingDetail() {
   const downloadedJobRef = useRef<string | null>(null);
   const exportStartedAtRef = useRef<number | null>(null);
   const [exportDurationMs, setExportDurationMs] = useState<number | null>(null);
+  const clientExportAbortRef = useRef<AbortController | null>(null);
+  const clientBlobUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      clientExportAbortRef.current?.abort();
+      if (clientBlobUrlRef.current) {
+        URL.revokeObjectURL(clientBlobUrlRef.current);
+        clientBlobUrlRef.current = null;
+      }
+    };
+  }, []);
 
   const recording = recordingQuery.data ?? null;
   const displayDurationSeconds =
@@ -196,9 +208,9 @@ function RecordingDetail() {
       setExportDurationMs(Date.now() - exportStartedAtRef.current);
     }
     const a = document.createElement("a");
-    a.href = apiUrl(job.download_url);
+    a.href = job.download_url.startsWith("blob:") ? job.download_url : apiUrl(job.download_url);
     a.rel = "noopener";
-    a.download = `${job.job_id}.mp4`;
+    a.download = `${recording?.id ?? job.job_id}.mp4`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -261,6 +273,16 @@ function RecordingDetail() {
     }
   }
 
+  async function startServerExport(recordingId: string) {
+    const created = await recordingsRepository.createExportJob(recordingId);
+    const job =
+      created.state === "done" || created.cached
+        ? await recordingsRepository.getExportJob(created.job_id)
+        : created;
+    setExportJob(job);
+    if (job.state === "done") finishExport(job);
+  }
+
   async function startExport() {
     if (!recording || busy !== null) return;
     if (!canExportMp4) {
@@ -269,16 +291,140 @@ function RecordingDetail() {
     }
     setBusy("export");
     setActionError(null);
+    downloadedJobRef.current = null;
     exportStartedAtRef.current = Date.now();
     setExportDurationMs(null);
+    if (clientBlobUrlRef.current) {
+      URL.revokeObjectURL(clientBlobUrlRef.current);
+      clientBlobUrlRef.current = null;
+    }
+
     try {
-      const created = await recordingsRepository.createExportJob(recording.id);
-      const job =
-        created.state === "done" || created.cached
-          ? await recordingsRepository.getExportJob(created.job_id)
-          : created;
-      setExportJob(job);
-      if (job.state === "done") finishExport(job);
+      const playback =
+        playbackQuery.data ?? (await recordingsRepository.playback(recording.id).catch(() => null));
+      const isHlsSource = Boolean(
+        playback?.url && (/\.m3u8(?:$|\?)/i.test(playback.url) || playback.format === "hls"),
+      );
+
+      if (isHlsSource && playback) {
+        const remuxer = await import("@/lib/client-mp4-remuxer");
+        const estBytes = recording.file_size_bytes ?? null;
+        let writableSink: Awaited<ReturnType<typeof remuxer.openSaveFileSink>> = null;
+        const needsDiskStream =
+          typeof estBytes === "number" && estBytes > remuxer.CLIENT_REMUX_MAX_BLOB_BYTES;
+
+        let tryClientRemux = true;
+        if (needsDiskStream) {
+          if (remuxer.supportsSaveFilePicker()) {
+            try {
+              writableSink = await remuxer.openSaveFileSink(`${recording.id}.mp4`);
+            } catch (pickerErr) {
+              if (remuxer.isAbortError(pickerErr)) {
+                return;
+              }
+              tryClientRemux = false;
+            }
+          } else {
+            tryClientRemux = false;
+          }
+        }
+
+        if (tryClientRemux) {
+          const localJobId = `local-${recording.id.slice(0, 8)}`;
+          const abortCtrl = new AbortController();
+          clientExportAbortRef.current = abortCtrl;
+          setExportJob({
+            job_id: localJobId,
+            state: "running",
+            phase: "downloading",
+            percent: 0,
+            queue_position: 0,
+            downloaded: 0,
+            download_total: null,
+            error: null,
+            download_url: null,
+            cached: false,
+          });
+          try {
+            const result = await remuxer.remuxHlsToMp4({
+              playlistUrl: apiUrl(playback.url),
+              estimatedBytes: estBytes,
+              signal: abortCtrl.signal,
+              writableSink: writableSink ?? undefined,
+              onProgress: (p) => {
+                setExportJob({
+                  job_id: localJobId,
+                  state: p.phase === "done" ? "done" : "running",
+                  phase: p.phase === "done" ? "remuxing" : p.phase,
+                  percent: p.percent,
+                  queue_position: 0,
+                  downloaded: p.completedSegments,
+                  download_total: p.totalSegments,
+                  error: null,
+                  download_url: null,
+                  cached: false,
+                });
+              },
+            });
+
+            if (result.blob) {
+              const blobUrl = URL.createObjectURL(result.blob);
+              clientBlobUrlRef.current = blobUrl;
+              const doneJob: ExportJobOut = {
+                job_id: localJobId,
+                state: "done",
+                phase: "remuxing",
+                percent: 100,
+                queue_position: 0,
+                downloaded: result.segmentCount,
+                download_total: result.segmentCount,
+                error: null,
+                download_url: blobUrl,
+                cached: false,
+              };
+              setExportJob(doneJob);
+              finishExport(doneJob);
+              return;
+            }
+
+            if (exportStartedAtRef.current) {
+              setExportDurationMs(Date.now() - exportStartedAtRef.current);
+            }
+            setExportJob({
+              job_id: localJobId,
+              state: "done",
+              phase: "remuxing",
+              percent: 100,
+              queue_position: 0,
+              downloaded: result.segmentCount,
+              download_total: result.segmentCount,
+              error: null,
+              download_url: null,
+              cached: false,
+            });
+            toast.success(vi ? "Đã lưu file MP4 vào máy" : "MP4 saved to disk", {
+              description: vi
+                ? "Video được ghép trực tiếp trên trình duyệt."
+                : "Video was remuxed directly in your browser.",
+            });
+            return;
+          } catch (clientErr) {
+            if (remuxer.isAbortError(clientErr)) {
+              setExportJob((prev) =>
+                prev ? { ...prev, state: "failed", error: "cancelled" } : null,
+              );
+              return;
+            }
+            // Transparently fall back to server-side export for unsupported codecs/streams
+          } finally {
+            if (clientExportAbortRef.current === abortCtrl) {
+              clientExportAbortRef.current = null;
+            }
+          }
+        }
+      }
+
+      await startServerExport(recording.id);
     } catch (err) {
       setActionError(err);
       const info = describeApiError(err);
@@ -291,6 +437,19 @@ function RecordingDetail() {
   async function cancelExport() {
     const jid = exportJob?.job_id;
     if (!jid) return;
+    if (jid.startsWith("local-")) {
+      clientExportAbortRef.current?.abort();
+      clientExportAbortRef.current = null;
+      setExportJob((prev) => (prev ? { ...prev, state: "failed", error: "cancelled" } : null));
+      toast.info(
+        isAdmin
+          ? "Đã huỷ ghép MP4 trên trình duyệt"
+          : vi
+            ? "Đã huỷ yêu cầu xuất video"
+            : "Export cancelled",
+      );
+      return;
+    }
     try {
       await recordingsRepository.cancelExportJob(jid);
       setExportJob((prev) => (prev ? { ...prev, state: "failed", error: "cancelled" } : null));
@@ -333,7 +492,7 @@ function RecordingDetail() {
   });
 
   useEffect(() => {
-    if (!jobId) return;
+    if (!jobId || jobId.startsWith("local-")) return;
     if (exportJob?.state === "done" || exportJob?.state === "failed") return;
     let cancelled = false;
     let failCount = 0;

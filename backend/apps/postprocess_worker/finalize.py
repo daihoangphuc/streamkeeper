@@ -786,6 +786,21 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             segments=segment_count,
         )
 
+        # Best-effort open-standard S3 BYOS archive mirror (before scratch cleanup so
+        # any locally cached segments/manifests upload directly with zero re-download).
+        try:
+            from packages.storage.s3_byos import mirror_recording_to_user_s3
+
+            async with session_scope() as mirror_session:
+                for rf in created_files:
+                    await mirror_recording_to_user_s3(
+                        mirror_session,
+                        rf,
+                        local_scratch_dir=sdir,
+                    )
+        except Exception as mirror_exc:  # noqa: BLE001
+            log.warning("finalize.s3_byos_mirror_error", session_id=str(session_id), err=str(mirror_exc))
+
         # Only clean up scratch directory after successful upload & DB commit.
         # With a slow archive tier (Telegram) this line is the last safety net:
         # if any object is still not in state 'uploaded', keep the scratch copy

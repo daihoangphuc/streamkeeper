@@ -1,0 +1,32 @@
+# Litestream Continuous SQLite WAL Replication to Cloudflare R2 (Free Tier).
+#
+# Tuned specifically for Cloudflare R2 Free Tier (1,000,000 Class A writes/month):
+#   sync-interval: 60s -> at most ~43,200 Class A ops/month (~4.3% of Free quota)
+#   while slashing RPO from 6 hours down to 60 seconds with zero VACUUM Disk I/O spikes.
+#
+# Usage:
+#   docker compose -f docker/docker-compose.sqlite.yml \
+#     -f docker/docker-compose.sqlite.prod.yml \
+#     -f docker/docker-compose.litestream.yml up -d
+#
+# Restore command (on an empty volume):
+#   docker compose -f docker/docker-compose.sqlite.yml \
+#     -f docker/docker-compose.litestream.yml run --rm litestream \
+#     restore -if-replica-exists -o /data/streamkeeper/streamkeeper.db /data/streamkeeper/streamkeeper.db
+
+dbs:
+  - path: /data/streamkeeper/streamkeeper.db
+    monitor-interval: 10s
+    checkpoint-interval: 5m
+    replicas:
+      - type: s3
+        bucket: ${R2_BUCKET}
+        path: litestream/streamkeeper.db
+        endpoint: https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com
+        region: auto
+        force-path-style: true
+        sync-interval: 60s
+        snapshot-interval: 24h
+        retention: 168h
+        retention-check-interval: 6h
+        validation-interval: 12h

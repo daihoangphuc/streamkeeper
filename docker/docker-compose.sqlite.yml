@@ -153,6 +153,9 @@ services:
       # Snapshot SQLite được upload mỗi 6h. Tự xoá bản cũ sau N ngày (luôn giữ
       # ít nhất bản mới nhất). Đặt 0 để TẮT tự xoá, hoặc số rất lớn để giữ mãi.
       SQLITE_BACKUP_RETENTION_DAYS: ${SQLITE_BACKUP_RETENTION_DAYS:-7}
+      DB_PRUNE_DELETED_OBJECTS_DAYS: ${DB_PRUNE_DELETED_OBJECTS_DAYS:-30}
+      DB_PRUNE_WEBHOOK_EVENTS_DAYS: ${DB_PRUNE_WEBHOOK_EVENTS_DAYS:-30}
+      DB_PRUNE_AUDIT_LOGS_DAYS: ${DB_PRUNE_AUDIT_LOGS_DAYS:-180}
       # Cookie sessionid của một tài khoản TikTok đã đăng nhập. BẮT BUỘC với
       # các phòng live bị giới hạn (room/info trả status_code 4003110).
       # Để trống = truy cập ẩn danh y hệt hành vi cũ, không rủi ro.
@@ -168,7 +171,7 @@ services:
       THUMBNAIL_FORMAT: ${THUMBNAIL_FORMAT:-webp}
       THUMBNAIL_WEBP_QUALITY: ${THUMBNAIL_WEBP_QUALITY:-80}
       THUMBNAIL_WEBP_COMPRESSION_LEVEL: ${THUMBNAIL_WEBP_COMPRESSION_LEVEL:-4}
-      # Optional Cloudflare R2 Free-Tier Offload (thumbnails, storyboards, SQLite backups)
+      # Optional Cloudflare R2 Free-Tier Offload (thumbnails, storyboards, hot segments, exports, SQLite backups)
       R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
       R2_ENDPOINT_URL: ${R2_ENDPOINT_URL:-}
       R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
@@ -176,6 +179,15 @@ services:
       R2_BUCKET: ${R2_BUCKET:-}
       R2_OFFLOAD_THUMBNAILS: ${R2_OFFLOAD_THUMBNAILS:-true}
       R2_OFFLOAD_BACKUPS: ${R2_OFFLOAD_BACKUPS:-true}
+      R2_OFFLOAD_EARLY_SEGMENTS: ${R2_OFFLOAD_EARLY_SEGMENTS:-2}
+      R2_OFFLOAD_EXPORTS: ${R2_OFFLOAD_EXPORTS:-true}
+      # Optional Secondary S3/Backblaze B2 Free-Tier Off-Site Backup Mirror (3-2-1 DR)
+      B2_ENDPOINT_URL: ${B2_ENDPOINT_URL:-}
+      B2_REGION: ${B2_REGION:-auto}
+      B2_ACCESS_KEY_ID: ${B2_ACCESS_KEY_ID:-}
+      B2_SECRET_ACCESS_KEY: ${B2_SECRET_ACCESS_KEY:-}
+      B2_BUCKET: ${B2_BUCKET:-}
+      B2_OFFLOAD_BACKUPS: ${B2_OFFLOAD_BACKUPS:-true}
       # Explicitly set this to http://telegram-bot-api:8081 only after the bot
       # has been migrated from Telegram cloud API (see backend/OPERATIONS.md).
       # Keep the cloud default to avoid an unplanned bot migration on deploy.

@@ -89,10 +89,15 @@ jobs:
           TELEGRAM_CHAT_ID: "-1001234567890"
           IMAGE_REPO: ghcr.io/example
           IMAGE_TAG: ci
+          R2_ACCOUNT_ID: 0123456789abcdef0123456789abcdef
+          R2_BUCKET: streamkeeper-assets
+          R2_ACCESS_KEY_ID: ci-r2-access-key
+          R2_SECRET_ACCESS_KEY: ci-r2-secret-key
         run: |
           docker compose -f docker/docker-compose.sqlite.yml config -q
           docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.prod.yml config -q
           docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.staging.yml config -q
+          docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.litestream.yml config -q
 
   frontend_quality:
     name: Frontend quality (audit, lint, typecheck)

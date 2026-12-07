@@ -3,17 +3,20 @@ from __future__ import annotations
 
 import asyncio
 import secrets
+from typing import Any
 from uuid import UUID
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import is_admin_user, require_role
 from apps.api.schemas import WebhookCreate, WebhookOut
+from apps.postprocess_worker.notify import build_webhook_request
 from packages.core.i18n import t
-from packages.core.net import is_safe_url
-from packages.core.security import encrypt_db_secret
+from packages.core.net import create_ssrf_safe_transport, is_safe_url
+from packages.core.security import decrypt_db_secret, encrypt_db_secret
 from packages.core.settings import get_settings
 from packages.db.models import Target, User, UserTarget, Webhook
 from packages.db.session import get_session
@@ -90,3 +93,68 @@ async def delete_webhook(
     await session.delete(webhook)
     await session.commit()
     return {"detail": "deleted"}
+
+
+@router.post("/{webhook_id}/test", response_model=dict[str, Any])
+async def test_webhook(
+    webhook_id: UUID,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(require_role(["admin", "owner"])),
+) -> dict[str, Any]:
+    webhook = (
+        await session.execute(
+            select(Webhook).where(Webhook.id == webhook_id, Webhook.user_id == user.id)
+        )
+    ).scalar_one_or_none()
+    if webhook is None:
+        raise HTTPException(status_code=404, detail=t("error.webhook_not_found", request.state.lang))
+
+    if not await asyncio.to_thread(_is_safe_url, webhook.url):
+        raise HTTPException(
+            status_code=422,
+            detail=t("error.unsafe_webhook_url", request.state.lang),
+        )
+
+    try:
+        signing_secret = decrypt_db_secret(webhook.secret) or ""
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="Stored webhook secret could not be decrypted; recreate the webhook.",
+        ) from exc
+
+    provider, wire_body, headers = build_webhook_request(
+        webhook.url,
+        "webhook.test",
+        webhook.target_id,
+        {
+            "message": "Test notification from StreamKeeper",
+            "webhook_id": str(webhook.id),
+        },
+        signing_secret,
+    )
+
+    transport = create_ssrf_safe_transport()
+    try:
+        async with httpx.AsyncClient(
+            transport=transport, timeout=10.0, follow_redirects=False
+        ) as client:
+            resp = await client.post(webhook.url, content=wire_body, headers=headers)
+            status_code = resp.status_code
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=502,
+            detail=f"Webhook test delivery failed ({provider}): {exc}",
+        ) from exc
+
+    if status_code >= 400:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Webhook endpoint returned HTTP {status_code} ({provider})",
+        )
+    return {
+        "ok": True,
+        "provider": provider,
+        "status_code": status_code,
+    }

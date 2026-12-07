@@ -37,9 +37,12 @@
 | 🎯 | **TikTok-first, dễ mở rộng** | Mỗi nền tảng là một adapter module + một dòng trong bảng `platforms` — thêm platform không đụng vào phần còn lại. |
 | 🔴 | **Phát hiện live & tự ghi hình** | Poller kiểm tra định kỳ, unified worker claim session, spawn và giám sát FFmpeg. Tự phục hồi session mồ côi sau restart. |
 | 🎞️ | **Post-processing pipeline** | HLS/FLV → finalize metadata, retention, backup, alerting và reconciliation — tất cả trong một tiến trình async. |
-| ☁️ | **Telegram cold storage** | Upload theo chunk, deduplicated, kèm local Bot API server cho file lớn. Playback qua HMAC + cache `Range` 206. |
+| ☁️ | **Lưu trữ lai bền vững & Zero Vendor Lock-in** | Telegram cold storage (chunked, deduplicated) + **Cloudflare R2 Hot-Tier** (thumbnail, 2 segment HLS đầu, Direct-to-R2 export vượt giới hạn 100 MB Tunnel) + **S3-Compatible BYOS Archive** (Cloudflare R2 / Backblaze B2 / AWS S3 cá nhân, mã hoá Fernet & bảo vệ SSRF). |
+| 🛡️ | **Sao lưu 3-2-1, Litestream & DR Drill** | Tự động backup SQLite độc lập lên **R2 + Backblaze B2** (không bị chặn trần 18 MB), tự dọn rác DB theo TTL, hỗ trợ **Litestream 60s RPO** (`48 MB` RAM) và **GitHub Actions DR Drill** kiểm tra toàn vẹn mỗi tuần. |
+| ⚡ | **Zero-Server Client MP4 Remux & PWA** | Ghép HLS → Fragmented MP4 (`fMP4`) trực tiếp trên trình duyệt (0% CPU/RAM VPS, stream xuống đĩa qua File System Access API, tự fallback về FFmpeg server), đi kèm ứng dụng web cài đặt được (**Installable PWA**). |
+| 🔔 | **Thông báo chuẩn mở** | Tự động định dạng webhook cho **Discord** (Rich Embeds), **Slack** (Block Kit), **ntfy** (`ntfy.sh` / `?format=ntfy`) và HTTPS JSON kèm HMAC-SHA256 + nút **Gửi thử** 1 chạm. |
 | 📊 | **Dashboard realtime** | React 19 + TanStack Router/Query + Tailwind v4, SSE logs, chart overview. Trang **System** cho owner/admin: CPU/RAM/disk/DB/heartbeat, settings (secret bị mask), errors và live log stream. |
-| 🔐 | **Dual-Auth** | Google OIDC (RS256 JWKS qua Cloudflare Worker Edge BFF PKCE) song song API key `sk_...` (SHA-256), phân quyền `owner` / `admin`. Log stream dùng HMAC ticket ngắn hạn — không lộ raw key trên URL. |
+| 🔐 | **Dual-Auth & Durable Edge State** | Google OIDC (RS256 JWKS qua Cloudflare Worker Edge BFF PKCE) song song API key `sk_...` (SHA-256), thu hồi phiên tức thời & banlist email tại Edge qua **Workers KV** (`SK_EDGE_STATE`) và Cron Uptime chống spam lưu bền vững (KV / R2 fallback). |
 | 🪶 | **Edge gateway siêu nhẹ** | Rust + Cloudflare Pingora, chạy non-root (UID 10001), phục vụ SPA nén sẵn, verify HMAC in-process, enforce rate/upload limit, proxy `/api` và SSE không buffer. Tối ưu cho **VPS 1 GB RAM**. |
 | 🌐 | **Song ngữ EN/VI** | Chọn theo `?lang=en` / `?lang=vi`, header `Accept-Language` hoặc biến `DEFAULT_LANGUAGE`. |
 
@@ -223,7 +226,8 @@ Cấu hình tại **Settings → Secrets and variables → Actions**:
 | `VPS_HOST` | IP hoặc domain của VPS |
 | `VPS_USER` | User SSH (vd. `root` / `ubuntu`) |
 | `VPS_KEY` | SSH private key |
-| `ENV_DOCKER` | Nội dung `docker/.env` — **bắt buộc** `SECRET_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`. Tuỳ chọn: `RETENTION_DAYS`, `IMAGE_REPO`, `IMAGE_TAG`. Không cần khai báo `STORAGE_BACKEND`. |
+| `ENV_DOCKER` | Nội dung `docker/.env` — **bắt buộc** `SECRET_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`. Tuỳ chọn bền vững: `R2_*` (`R2_OFFLOAD_EARLY_SEGMENTS`, `R2_OFFLOAD_EXPORTS`, `R2_OFFLOAD_BACKUPS`), `B2_*` (Backblaze B2 3-2-1 backup), `DB_PRUNE_*`, `RETENTION_DAYS`, `IMAGE_REPO`, `IMAGE_TAG`. |
+| `R2_*` / `B2_*` *(tuỳ chọn)* | Secrets cho workflow hàng tuần [Weekly SQLite Backup DR Drill](.github/workflows/backup-dr-drill.yml) tự tải và kiểm chứng bản `.db.gz` mới nhất từ R2 / Backblaze B2 (kèm `UPTIME_TELEGRAM_BOT_TOKEN` / `UPTIME_TELEGRAM_CHAT_ID` để báo lỗi). |
 | `ENV_BACKEND` | Nội dung `backend/.env` (nếu có) |
 | `ENV_FRONTEND` | Nội dung `frontend/.env` (nếu có) |
 
@@ -275,6 +279,8 @@ diff -u /tmp/sk-measure-before.txt /tmp/sk-measure-after.txt
 $COMPOSE exec -T api python - < scripts/check_tg.py                     # dung lượng đã đẩy lên Telegram
 sudo bash scripts/setup_vps_swap.sh                                    # zram + swap cho VPS 1GB
 python scripts/rehearse_rollback.py                                    # diễn tập rollback DB
+python scripts/verify_sqlite_backup.py --self-test                     # tự kiểm chứng script DR backup SQLite
+python scripts/cloudflare_setup.py --admin-emails you@example.com      # dry-run WAF, KV & R2 Lifecycle trên Cloudflare
 ```
 
 ### Dual-Auth & Edge nodes
@@ -286,6 +292,8 @@ python scripts/rehearse_rollback.py                                    # diễn 
 
 ## 📚 Documentation
 
+- [Sustainability Guide (3-2-1 Backup, Litestream, S3 BYOS, Edge & PWA)](docs/SUSTAINABILITY_GUIDE.md)
+- [Cloudflare Edge & Free-Tier Setup](docs/CLOUDFLARE_EDGE_SETUP.md)
 - [Operations & Incident Runbook](docs/RUNBOOK.md)
 - [Deploy Checklist](docs/DEPLOY_CHECKLIST.md)
 - [Backend guide](backend/README.md)

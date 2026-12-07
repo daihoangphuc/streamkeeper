@@ -1,0 +1,42 @@
+# Optional Litestream sidecar overlay for 60-second RPO continuous SQLite WAL
+# replication to Cloudflare R2 Free Tier (uses ~15 MiB RAM, 48 MiB hard cap).
+#
+# Requires R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY
+# in docker/.env. Pair with docker-compose.sqlite.yml (+ prod overlay):
+#   docker compose -f docker/docker-compose.sqlite.yml \
+#     -f docker/docker-compose.sqlite.prod.yml \
+#     -f docker/docker-compose.litestream.yml up -d
+services:
+  litestream:
+    image: litestream/litestream:0.3.13
+    init: true
+    user: "10001:10001"
+    command: ["replicate", "-config", "/etc/litestream.yml"]
+    restart: unless-stopped
+    environment:
+      R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:?R2_ACCOUNT_ID is required for Litestream overlay}
+      R2_BUCKET: ${R2_BUCKET:?R2_BUCKET is required for Litestream overlay}
+      LITESTREAM_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:?R2_ACCESS_KEY_ID is required for Litestream overlay}
+      LITESTREAM_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:?R2_SECRET_ACCESS_KEY is required for Litestream overlay}
+    volumes:
+      - sqlite_data:/data/streamkeeper
+      - ./litestream.yml:/etc/litestream.yml:ro
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=16m
+    mem_reservation: 12m
+    mem_limit: 48m
+    pids_limit: 32
+    cpus: 0.25
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      sqlite-bootstrap:
+        condition: service_completed_successfully
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"

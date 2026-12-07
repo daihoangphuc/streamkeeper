@@ -18,6 +18,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    String,
     Text,
     UniqueConstraint,
     Uuid,
@@ -100,6 +101,12 @@ class User(Base):
     suspended_reason: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
     telegram_chat_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     telegram_bot_token: Mapped[str | None] = mapped_column(Text, nullable=True)
+    s3_endpoint_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    s3_region: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    s3_bucket: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    s3_access_key_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    s3_secret_access_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    s3_prefix: Mapped[str | None] = mapped_column(String(256), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     __table_args__ = (

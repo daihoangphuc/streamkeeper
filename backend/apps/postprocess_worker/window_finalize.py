@@ -503,6 +503,14 @@ async def finalize_user_window(
     except Exception:  # noqa: BLE001
         pass
 
+    try:
+        from packages.storage.s3_byos import mirror_recording_to_user_s3
+
+        async with scope_fn() as mirror_session:
+            await mirror_recording_to_user_s3(mirror_session, rec_file)
+    except Exception as mirror_exc:  # noqa: BLE001
+        log.warning("window_finalize.s3_byos_mirror_error", window_id=str(win_uuid), err=str(mirror_exc))
+
     log.info(
         "window_finalize.completed",
         window_id=str(win_uuid),

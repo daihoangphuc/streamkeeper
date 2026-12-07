@@ -11,16 +11,72 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+use tokio::fs::File;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
+use tokio_util::io::ReaderStream;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 use url::Url;
 
-use crate::api_types::{ExportFailRequest, ExportJobInfo, ExportProgressRequest};
+use crate::api_types::{
+    CompleteExportJobRequest, ExportFailRequest, ExportJobInfo, ExportProgressRequest,
+};
 use crate::config::{is_safe_id, is_safe_public_url, redact_url_for_log, EXPORT_USER_AGENT};
 use crate::error::{EdgeError, Result};
 use crate::master_client::{MasterClient, MultipartUpload};
+
+const DIRECT_PUT_BUFFER_BYTES: usize = 64 * 1024;
+
+/// Strictly validate a direct-to-R2 presigned PUT URL (HTTPS only, public host, no userinfo).
+pub fn is_valid_direct_upload_url(raw_url: &str) -> bool {
+    let trimmed = raw_url.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let Ok(parsed) = Url::parse(trimmed) else {
+        return false;
+    };
+    if parsed.scheme() != "https" || !parsed.username().is_empty() || parsed.password().is_some() {
+        return false;
+    }
+    is_safe_public_url(trimmed, false)
+}
+
+/// Zero-copy stream the completed MP4 directly to Cloudflare R2 via presigned PUT
+/// using a dedicated unauthenticated client (NEVER attaches `x-node-auth`).
+async fn try_direct_r2_upload(
+    put_url: &str,
+    out_mp4: &Path,
+    file_size: u64,
+) -> std::result::Result<(), String> {
+    if !is_valid_direct_upload_url(put_url) {
+        return Err("rejected unsafe direct_upload_url".to_owned());
+    }
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(600))
+        .build()
+        .map_err(|err| format!("build direct PUT client: {err}"))?;
+    let file = File::open(out_mp4)
+        .await
+        .map_err(|err| format!("open mp4 for direct PUT: {err}"))?;
+    let stream = ReaderStream::with_capacity(file, DIRECT_PUT_BUFFER_BYTES);
+    let body = reqwest::Body::wrap_stream(stream);
+    let resp = http
+        .put(put_url)
+        .header(reqwest::header::CONTENT_LENGTH, file_size)
+        .header(reqwest::header::CONTENT_TYPE, "video/mp4")
+        .body(body)
+        .send()
+        .await
+        .map_err(|err| format!("direct PUT network error: {err}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("direct PUT HTTP {}", resp.status().as_u16()));
+    }
+    Ok(())
+}
 
 /// Only attach `x-node-auth` when `playlist_url` targets the trusted Master origin.
 pub fn should_attach_node_auth(playlist_url: &str, master_url: &str) -> bool {
@@ -363,31 +419,93 @@ pub async fn run_export_job(
             )
             .await;
 
-        info!(
-            job_id = %job_id,
-            size_bytes = file_size,
-            "uploading_exported_mp4_to_master"
-        );
+        let mut uploaded_direct = false;
+        if let (Some(put_url), Some(put_key)) = (
+            job_data.direct_upload_url.as_deref(),
+            job_data.direct_upload_key.as_deref(),
+        ) {
+            info!(
+                job_id = %job_id,
+                size_bytes = file_size,
+                storage_key = %put_key,
+                "uploading_exported_mp4_direct_to_r2"
+            );
+            match try_direct_r2_upload(put_url, &out_mp4, file_size).await {
+                Ok(()) => {
+                    let complete_req = CompleteExportJobRequest {
+                        job_id: job_id.clone(),
+                        storage_key: put_key.to_owned(),
+                        size_bytes: file_size,
+                    };
+                    match client
+                        .post_json(
+                            "/api/v1/nodes/complete-export-job",
+                            &complete_req,
+                            Duration::from_secs(30),
+                        )
+                        .await
+                    {
+                        Ok(res) if res.status().is_success() => {
+                            uploaded_direct = true;
+                            info!(
+                                job_id = %job_id,
+                                storage_key = %put_key,
+                                "distributed_export_direct_r2_completed"
+                            );
+                        }
+                        Ok(res) => {
+                            warn!(
+                                job_id = %job_id,
+                                status = res.status().as_u16(),
+                                "direct_r2_complete_rejected_falling_back_to_master"
+                            );
+                        }
+                        Err(err) => {
+                            warn!(
+                                job_id = %job_id,
+                                error = %err,
+                                "direct_r2_complete_error_falling_back_to_master"
+                            );
+                        }
+                    }
+                }
+                Err(err) => {
+                    warn!(
+                        job_id = %job_id,
+                        error = %err,
+                        "direct_r2_put_failed_falling_back_to_master"
+                    );
+                }
+            }
+        }
 
-        let upload_filename = format!("{job_id}.mp4");
-        let upload = MultipartUpload {
-            path: "/api/v1/nodes/upload-export-file",
-            text_fields: &[("job_id", job_id.as_str())],
-            file_field: "file",
-            filename: &upload_filename,
-            mime_type: "video/mp4",
-            timeout: Duration::from_secs(600),
-        };
-        let resp = client.post_multipart_file(&upload, &out_mp4).await?;
+        if !uploaded_direct {
+            info!(
+                job_id = %job_id,
+                size_bytes = file_size,
+                "uploading_exported_mp4_to_master"
+            );
 
-        if !resp.status().is_success() {
-            let status = resp.status().as_u16();
-            let detail = resp.text().await.unwrap_or_default();
-            return Err(EdgeError::MasterRejected {
-                endpoint: "/api/v1/nodes/upload-export-file",
-                status,
-                detail,
-            });
+            let upload_filename = format!("{job_id}.mp4");
+            let upload = MultipartUpload {
+                path: "/api/v1/nodes/upload-export-file",
+                text_fields: &[("job_id", job_id.as_str())],
+                file_field: "file",
+                filename: &upload_filename,
+                mime_type: "video/mp4",
+                timeout: Duration::from_secs(600),
+            };
+            let resp = client.post_multipart_file(&upload, &out_mp4).await?;
+
+            if !resp.status().is_success() {
+                let status = resp.status().as_u16();
+                let detail = resp.text().await.unwrap_or_default();
+                return Err(EdgeError::MasterRejected {
+                    endpoint: "/api/v1/nodes/upload-export-file",
+                    status,
+                    detail,
+                });
+            }
         }
 
         info!(job_id = %job_id, "distributed_export_job_completed");
@@ -474,5 +592,22 @@ mod tests {
             resolve_export_playlist_url("https://cdn.other.com/a.m3u8", "https://master.local"),
             "https://cdn.other.com/a.m3u8"
         );
+    }
+
+    #[test]
+    fn direct_upload_url_enforces_https_public_no_userinfo() {
+        assert!(is_valid_direct_upload_url(
+            "https://acc12345.r2.cloudflarestorage.com/streamkeeper-assets/exports/job1.mp4?X-Amz-Signature=abc"
+        ));
+        assert!(!is_valid_direct_upload_url(
+            "http://acc12345.r2.cloudflarestorage.com/streamkeeper-assets/exports/job1.mp4"
+        ));
+        assert!(!is_valid_direct_upload_url(
+            "https://127.0.0.1/exports/job1.mp4"
+        ));
+        assert!(!is_valid_direct_upload_url(
+            "https://user:pass@acc12345.r2.cloudflarestorage.com/exports/job1.mp4"
+        ));
+        assert!(!is_valid_direct_upload_url(""));
     }
 }

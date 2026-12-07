@@ -30,6 +30,7 @@ from apps.api.auth import require_role
 from apps.api.export_jobs import export_jobs
 from apps.api.routers._nodes_schemas import (
     ClaimJobRequest,
+    CompleteExportJobRequest,
     ExportFailRequest,
     ExportJobClaimRequest,
     ExportProgressRequest,
@@ -176,7 +177,7 @@ async def require_node_auth(
         "heartbeat" if path.endswith("/heartbeat") else
         "jobs" if path.endswith(("/claim-job", "/refresh-stream", "/claim-export-job")) else
         "progress" if path.endswith(("/report-progress", "/finish-job")) else
-        "upload" if path.endswith(("/upload-segment", "/upload-manifest", "/upload-export-file")) else
+        "upload" if path.endswith(("/upload-segment", "/upload-manifest", "/upload-export-file", "/complete-export-job")) else
         "export" if path.endswith(("/report-export-progress", "/fail-export-job")) else None
     )
     if required_scope is None or required_scope not in (token_row.scopes or []):
@@ -1011,14 +1012,25 @@ async def claim_export_job(
     if playlist_url.startswith("/media/"):
         playlist_url = f"/api/v1{playlist_url}"
 
+    job_payload: dict[str, Any] = {
+        "job_id": job.job_id,
+        "recording_id": str(job.recording_id),
+        "playlist_url": playlist_url,
+        "duration_seconds": job.duration_seconds,
+    }
+    settings = get_settings()
+    if getattr(settings, "r2_offload_exports", True):
+        from packages.storage.r2_offload import presign_r2_put_url
+
+        direct_key = f"exports/{job.job_id}.mp4"
+        direct_url = presign_r2_put_url(settings, direct_key, expires_seconds=1800)
+        if direct_url:
+            job_payload["direct_upload_url"] = direct_url
+            job_payload["direct_upload_key"] = direct_key
+
     return {
         "has_job": True,
-        "job": {
-            "job_id": job.job_id,
-            "recording_id": str(job.recording_id),
-            "playlist_url": playlist_url,
-            "duration_seconds": job.duration_seconds,
-        },
+        "job": job_payload,
     }
 
 
@@ -1113,6 +1125,43 @@ async def upload_export_file(
         if file is not None:
             await file.close()
         await form.close()
+
+
+@router.post("/complete-export-job", response_model=dict[str, Any])
+async def complete_export_job(
+    req: CompleteExportJobRequest,
+    auth: AuthenticatedNode = Depends(require_node_auth),
+) -> dict[str, Any]:
+    """Finalize a distributed MP4 export uploaded directly by an Edge Node to Cloudflare R2."""
+    job = export_jobs.get(req.job_id)
+    if not job or job.worker_id != auth.node.node_name:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+    if job.state != "running":
+        raise HTTPException(status_code=409, detail=f"Export job is {job.state}")
+
+    expected_key = f"exports/{req.job_id}.mp4"
+    if req.storage_key != expected_key:
+        raise HTTPException(status_code=400, detail="Invalid export storage_key")
+
+    from packages.storage.r2_offload import verify_r2_object_size
+
+    settings = get_settings()
+    actual_size = await verify_r2_object_size(settings, expected_key)
+    max_r2_export_bytes = 5 * 1024 * 1024 * 1024
+    if actual_size is None or actual_size <= 0 or actual_size > max_r2_export_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Direct R2 export object could not be verified",
+        )
+
+    export_jobs.set_done_remote(req.job_id, expected_key, actual_size)
+    log.info(
+        "distributed_export_direct_r2_completed",
+        job_id=req.job_id,
+        storage_key=expected_key,
+        size_bytes=actual_size,
+    )
+    return {"status": "ok", "storage_key": expected_key, "size_bytes": actual_size}
 
 
 @router.post("/fail-export-job", response_model=dict[str, Any])

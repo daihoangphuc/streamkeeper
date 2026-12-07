@@ -1,10 +1,13 @@
 /**
- * Optional Cloudflare R2 Edge direct-serve helper for signed media thumbnails/storyboards.
+ * Optional Cloudflare R2 Edge direct-serve helper for signed media assets:
+ *  1. Thumbnails & storyboards (`<session>/thumb.webp`, `storyboard.jpg`)
+ *  2. Hot-tier early HLS segments (`hot/<session>/seg_00000..00009.ts`, lifecycle-expired in 5d)
+ *  3. Direct-to-R2 distributed MP4 exports (`exports/<job_id>.mp4`, lifecycle-expired in 24h)
  *
  * When both `R2_ASSETS` (R2 bucket binding) and `MEDIA_SIGNING_SECRET` (= VPS `SECRET_KEY`)
- * are configured on the Cloudflare Worker, valid signed `/media/*` requests for tiny
- * cover/storyboard images are verified with Web Crypto HMAC-SHA256 at the Edge and
- * served straight from Cloudflare R2 ($0 egress, 0 VPS origin traffic).
+ * are configured on the Cloudflare Worker, valid signed `/media/*` requests are verified with
+ * Web Crypto HMAC-SHA256 at the Edge (100% parity with `backend/packages/storage/signing.py`)
+ * and served straight from Cloudflare R2 ($0 egress, 0 VPS origin traffic).
  *
  * When either binding/secret is unset, or on an R2 miss, returns `null` to fall back
  * transparently to the VPS origin.
@@ -16,14 +19,20 @@ export interface R2HttpMetadataLike {
 
 export interface R2ObjectBodyLike {
   body: ReadableStream<Uint8Array> | null;
+  text?: () => Promise<string>;
   httpEtag?: string;
   etag?: string;
   size?: number;
   httpMetadata?: R2HttpMetadataLike;
 }
 
+export interface R2GetOptionsLike {
+  range?: { offset: number; length: number };
+}
+
 export interface R2BucketLike {
-  get(key: string): Promise<R2ObjectBodyLike | null>;
+  get(key: string, options?: R2GetOptionsLike): Promise<R2ObjectBodyLike | null>;
+  put?(key: string, value: string, options?: unknown): Promise<unknown>;
 }
 
 export interface R2AssetsEnv {
@@ -31,7 +40,12 @@ export interface R2AssetsEnv {
   MEDIA_SIGNING_SECRET?: string;
 }
 
-const R2_EDGE_ASSET_RE = /(?:^|\/)(?:thumb\.(?:webp|jpg|jpeg|png)|storyboard\.jpg)$/i;
+const R2_THUMB_ASSET_RE = /(?:^|\/)(?:thumb\.(?:webp|jpg|jpeg|png)|storyboard\.jpg)$/i;
+const R2_HOT_EARLY_SEG_RE = /(?:^|\/)seg_0{4,7}[0-9](?:_(?:p|part)\d+)?\.ts$/i;
+const R2_EXPORT_MP4_RE = /^exports\/[A-Za-z0-9_-]{8,96}\.mp4$/;
+const SEG_RANGE_RE = /^(\d+)-(\d+)$/;
+const SEG_FILE_INDEX_RE = /^seg_(\d+)(?:_(?:p|part)\d+)?\.ts$/i;
+const SAFE_MANIFEST_RE = /^[A-Za-z0-9._-]+\.m3u8$/i;
 const HEX_SHA256_RE = /^[0-9a-f]{64}$/i;
 const hmacKeyCache = new Map<string, Promise<CryptoKey>>();
 
@@ -80,14 +94,46 @@ export function extractCleanMediaKey(pathname: string): string | null {
   } catch {
     return null;
   }
-  if (!decoded || decoded.includes("\\") || decoded.includes("\0")) return null;
+  if (!decoded || decoded.includes("\\") || decoded.includes("\0") || decoded.includes(":")) {
+    return null;
+  }
   const parts = decoded.split("/");
   if (parts.some((seg) => seg === "" || seg === "." || seg === "..")) return null;
   return decoded;
 }
 
+export type R2AssetLookup = {
+  kind: "thumb" | "hot_segment" | "export_mp4";
+  r2Key: string;
+};
+
+export function resolveR2EdgeAsset(cleanKey: string): R2AssetLookup | null {
+  if (R2_THUMB_ASSET_RE.test(cleanKey)) {
+    return { kind: "thumb", r2Key: cleanKey };
+  }
+  if (R2_HOT_EARLY_SEG_RE.test(cleanKey)) {
+    return { kind: "hot_segment", r2Key: `hot/${cleanKey}` };
+  }
+  if (R2_EXPORT_MP4_RE.test(cleanKey)) {
+    return { kind: "export_mp4", r2Key: cleanKey };
+  }
+  return null;
+}
+
 export function isR2EdgeAssetKey(cleanKey: string): boolean {
-  return R2_EDGE_ASSET_RE.test(cleanKey);
+  return resolveR2EdgeAsset(cleanKey) !== null;
+}
+
+function parseSegmentIndex(cleanKey: string): number | null {
+  const filename = cleanKey.slice(cleanKey.lastIndexOf("/") + 1);
+  const m = filename.match(SEG_FILE_INDEX_RE);
+  if (!m?.[1]) return null;
+  const idx = Number.parseInt(m[1], 10);
+  return Number.isSafeInteger(idx) && idx >= 0 ? idx : null;
+}
+
+function isSafeManifestName(name: string): boolean {
+  return Boolean(name && !name.includes("..") && SAFE_MANIFEST_RE.test(name));
 }
 
 export async function verifySignedMediaAtEdge(
@@ -112,9 +158,38 @@ export async function verifySignedMediaAtEdge(
 
   let message: string;
   if (isPrefix) {
+    // Parity with backend/packages/storage/signing.py::verify_prefix
+    if (isDownload) return false;
     const slash = cleanKey.lastIndexOf("/");
     const prefix = slash >= 0 ? cleanKey.slice(0, slash) : "";
-    message = `prefix:${prefix}:${expNum}`;
+    const filename = slash >= 0 ? cleanKey.slice(slash + 1) : cleanKey;
+    const rawRange = (url.searchParams.get("r") ?? "").trim();
+    const rawManifest = (url.searchParams.get("m") ?? "").trim();
+
+    if (rawRange) {
+      const rm = rawRange.match(SEG_RANGE_RE);
+      if (!rm) return false;
+      const startIdx = Number.parseInt(rm[1]!, 10);
+      const endIdx = Number.parseInt(rm[2]!, 10);
+      if (!Number.isSafeInteger(startIdx) || !Number.isSafeInteger(endIdx) || endIdx < startIdx) {
+        return false;
+      }
+      const segIdx = parseSegmentIndex(cleanKey);
+      const inRangeTs = segIdx !== null && segIdx >= startIdx && segIdx <= endIdx;
+      const canonicalRange = `${startIdx}-${endIdx}`;
+      if (rawManifest) {
+        if (!isSafeManifestName(rawManifest)) return false;
+        if (filename !== rawManifest && !inRangeTs) return false;
+        message = `prefix:${prefix}:${expNum}:${canonicalRange}:${rawManifest}`;
+      } else {
+        const isClipManifest =
+          filename.toLowerCase().startsWith("clip_") && filename.toLowerCase().endsWith(".m3u8");
+        if (!isClipManifest && !inRangeTs) return false;
+        message = `prefix:${prefix}:${expNum}:${canonicalRange}`;
+      }
+    } else {
+      message = `prefix:${prefix}:${expNum}`;
+    }
   } else {
     message = `${cleanKey}:${expNum}:${isDownload ? 1 : 0}`;
   }
@@ -132,11 +207,53 @@ export async function verifySignedMediaAtEdge(
   }
 }
 
-function guessImageContentType(cleanKey: string): string {
+function guessContentType(cleanKey: string, kind: R2AssetLookup["kind"]): string {
+  if (kind === "hot_segment") return "video/mp2t";
+  if (kind === "export_mp4") return "video/mp4";
   const lower = cleanKey.toLowerCase();
   if (lower.endsWith(".webp")) return "image/webp";
   if (lower.endsWith(".png")) return "image/png";
   return "image/jpeg";
+}
+
+function parseSingleByteRange(
+  header: string | null,
+  totalSize: number,
+): { start: number; end: number } | "unsatisfiable" | null {
+  if (!header) return null;
+  const trimmed = header.trim();
+  if (!trimmed.toLowerCase().startsWith("bytes=")) return null;
+  const spec = trimmed.slice(6).trim();
+  if (!spec || spec.includes(",")) return null;
+  const dash = spec.indexOf("-");
+  if (dash < 0) return null;
+  const startRaw = spec.slice(0, dash).trim();
+  const endRaw = spec.slice(dash + 1).trim();
+  if (!startRaw && !endRaw) return null;
+
+  if (!startRaw) {
+    if (!/^\d+$/.test(endRaw)) return null;
+    const suffix = Number(endRaw);
+    if (!Number.isSafeInteger(suffix) || suffix <= 0 || totalSize <= 0) return "unsatisfiable";
+    const start = Math.max(0, totalSize - suffix);
+    return { start, end: totalSize - 1 };
+  }
+  if (!/^\d+$/.test(startRaw)) return null;
+  const start = Number(startRaw);
+  if (!Number.isSafeInteger(start) || totalSize <= 0 || start >= totalSize) return "unsatisfiable";
+  if (!endRaw) {
+    return { start, end: totalSize - 1 };
+  }
+  if (!/^\d+$/.test(endRaw)) return null;
+  const end = Math.min(totalSize - 1, Number(endRaw));
+  if (!Number.isSafeInteger(end) || end < start) return null;
+  return { start, end };
+}
+
+function safeDownloadFilename(cleanKey: string): string {
+  const base = cleanKey.slice(cleanKey.lastIndexOf("/") + 1);
+  const cleaned = base.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^[._]+|[._]+$/g, "");
+  return cleaned ? cleaned.slice(0, 128) : "recording.mp4";
 }
 
 export async function tryServeSignedR2Asset(
@@ -149,7 +266,13 @@ export async function tryServeSignedR2Asset(
   if (!env.R2_ASSETS || !secret) return null;
 
   const cleanKey = extractCleanMediaKey(url.pathname);
-  if (!cleanKey || !isR2EdgeAssetKey(cleanKey)) return null;
+  if (!cleanKey) return null;
+  const lookup = resolveR2EdgeAsset(cleanKey);
+  if (!lookup) return null;
+  if (lookup.kind === "hot_segment") {
+    const pParam = url.searchParams.get("p");
+    if (pParam !== "1" && pParam !== "true") return null;
+  }
 
   const valid = await verifySignedMediaAtEdge(url, cleanKey, secret);
   if (!valid) {
@@ -163,28 +286,84 @@ export async function tryServeSignedR2Asset(
     });
   }
 
+  const rangeHeader = request.headers.get("range");
   let object: R2ObjectBodyLike | null = null;
   try {
-    object = await env.R2_ASSETS.get(cleanKey);
+    object = await env.R2_ASSETS.get(lookup.r2Key);
   } catch {
     return null;
   }
   if (!object || !object.body) return null;
 
+  const totalSize = typeof object.size === "number" && object.size >= 0 ? object.size : null;
+  let status = 200;
+  let contentLength = totalSize;
+  let contentRange: string | null = null;
+
+  if (rangeHeader && totalSize !== null) {
+    const parsedRange = parseSingleByteRange(rangeHeader, totalSize);
+    if (parsedRange === "unsatisfiable") {
+      await object.body.cancel().catch(() => {});
+      return new Response(null, {
+        status: 416,
+        headers: {
+          "Content-Range": `bytes */${totalSize}`,
+          "Accept-Ranges": "bytes",
+          "Cache-Control": "no-store",
+        },
+      });
+    }
+    if (parsedRange) {
+      const length = parsedRange.end - parsedRange.start + 1;
+      await object.body.cancel().catch(() => {});
+      try {
+        object = await env.R2_ASSETS.get(lookup.r2Key, {
+          range: { offset: parsedRange.start, length },
+        });
+      } catch {
+        return null;
+      }
+      if (!object || !object.body) return null;
+      status = 206;
+      contentLength = length;
+      contentRange = `bytes ${parsedRange.start}-${parsedRange.end}/${totalSize}`;
+    }
+  }
+
+  const cacheControl =
+    lookup.kind === "export_mp4"
+      ? "private, max-age=3600, stale-while-revalidate=86400"
+      : "private, max-age=604800, stale-while-revalidate=86400, immutable";
+  const sourceTag =
+    lookup.kind === "hot_segment"
+      ? "r2-hot-edge"
+      : lookup.kind === "export_mp4"
+        ? "r2-export-edge"
+        : "r2-edge";
+
   const headers = new Headers({
-    "Content-Type": object.httpMetadata?.contentType || guessImageContentType(cleanKey),
-    "Cache-Control": "private, max-age=604800, stale-while-revalidate=86400, immutable",
+    "Content-Type": object.httpMetadata?.contentType || guessContentType(cleanKey, lookup.kind),
+    "Cache-Control": cacheControl,
+    "Accept-Ranges": "bytes",
     "X-Content-Type-Options": "nosniff",
-    "X-StreamKeeper-Media-Source": "r2-edge",
+    "X-StreamKeeper-Media-Source": sourceTag,
   });
   const etag = object.httpEtag || object.etag;
   if (etag) headers.set("ETag", etag);
-  if (typeof object.size === "number" && object.size >= 0) {
-    headers.set("Content-Length", String(object.size));
+  if (contentLength !== null) {
+    headers.set("Content-Length", String(contentLength));
+  }
+  if (contentRange) {
+    headers.set("Content-Range", contentRange);
+  }
+  const dlParam = url.searchParams.get("dl");
+  if (dlParam === "1" || dlParam === "true") {
+    headers.set("Content-Disposition", `attachment; filename="${safeDownloadFilename(cleanKey)}"`);
   }
 
-  return new Response(request.method === "HEAD" ? null : object.body, {
-    status: 200,
-    headers,
-  });
+  if (request.method === "HEAD") {
+    await object.body.cancel().catch(() => {});
+    return new Response(null, { status, headers });
+  }
+  return new Response(object.body, { status, headers });
 }

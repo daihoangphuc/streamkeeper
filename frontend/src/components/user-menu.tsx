@@ -4,6 +4,7 @@ import {
   Activity,
   ChevronDown,
   Crown,
+  Download,
   Film,
   Home,
   LogOut,
@@ -16,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { useLang, useT } from "@/lib/i18n";
 import { setApiKeyCredential } from "@/lib/auth-token";
 import { logoutBff, useBffSession } from "@/lib/bff-auth";
+import { usePwaInstall } from "@/lib/pwa-install";
 import { useBillingVisibility } from "@/lib/use-billing-visibility";
 import { useCurrentUser } from "@/lib/use-current-user";
 import { cn } from "@/lib/utils";
@@ -157,6 +159,7 @@ export function UserAccountMenu({ className }: { className?: string }) {
     targetsUsed,
   } = useCurrentUser();
   const { billingVisible } = useBillingVisibility();
+  const { canInstall, installing, install: installPwa } = usePwaInstall();
   const runLogout = useLogoutAction();
 
   const [open, setOpen] = useState(false);
@@ -392,6 +395,30 @@ export function UserAccountMenu({ className }: { className?: string }) {
           </div>
 
           <div role="separator" className="my-1 h-px bg-border" />
+
+          {canInstall ? (
+            <button
+              type="button"
+              role="menuitem"
+              aria-disabled={installing || undefined}
+              onClick={() => {
+                if (installing) return;
+                void installPwa();
+              }}
+              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-disabled:opacity-60"
+            >
+              <Download className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
+              <span>
+                {installing
+                  ? vi
+                    ? "Đang mở cài đặt…"
+                    : "Installing…"
+                  : vi
+                    ? "Cài đặt ứng dụng"
+                    : "Install app"}
+              </span>
+            </button>
+          ) : null}
 
           <button
             type="button"

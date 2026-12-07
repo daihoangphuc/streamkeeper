@@ -25,8 +25,12 @@ python scripts/cloudflare_setup.py --apply --admin-emails "you@example.com"
 
 ## 2. Kích hoạt từng dịch vụ & cấu hình Secret
 
-### A. Cloudflare Cron Triggers — Giám sát Uptime VPS mỗi 5 phút (Tự động chạy ngay sau deploy!)
+### A. Cloudflare Cron Triggers + Durable Edge State (`SK_EDGE_STATE` KV / R2 Fallback)
 - Đã khai báo `"triggers": { "crons": ["*/5 * * * *"] }` trong `frontend/wrangler.jsonc` và `frontend/worker-uptime.ts`.
+- Trạng thái cảnh báo (chống spam khi isolate Worker restart) được lưu bền vững theo thứ tự ưu tiên:
+  1. **Cloudflare Workers KV** binding `SK_EDGE_STATE` (tạo tự động bằng `scripts/cloudflare_setup.py --apply`).
+  2. **R2 fallback tự động** (`_state/uptime-origin.json` trên `R2_ASSETS`) nếu chưa gắn KV — chỉ ghi khi đổi trạng thái hoặc gửi cảnh báo (0 lượt ghi khi VPS khoẻ).
+- Khi gắn `SK_EDGE_STATE`, Edge BFF (`frontend/worker-bff.ts`) đồng thời kích hoạt thu hồi phiên tức thời khi `POST /bff/logout` (`revoked:sess:<sha256>`) và danh sách cấm email tức thời (`ban:email:<sha256>`).
 - Để nhận cảnh báo Telegram khi VPS chết/mất kết nối `cloudflared` (và thông báo 🟢 khi phục hồi):
   ```powershell
   cd frontend
@@ -46,8 +50,8 @@ python scripts/cloudflare_setup.py --apply --admin-emails "you@example.com"
 1. Lấy `site_tag` (chuỗi 32 ký tự hex) từ kết quả mục 1 hoặc **Dashboard → Analytics & Logs → Web Analytics → Add a site**.
 2. Đặt Variable `CF_WEB_ANALYTICS_TOKEN=<32-hex-token>` trên Worker `streamkeeper-console` (không cần rebuild frontend!).
 
-### D. Cloudflare R2 (Free: 10 GB storage, $0 egress) — Thumbnail, Storyboard & SQLite Backup
-1. Kích hoạt R2 (Free Tier) trong Cloudflare Dashboard và tạo bucket:
+### D. Cloudflare R2 (Free: 10 GB storage, $0 egress) — Thumbnail, Hot Segments, Direct Exports & SQLite Backup
+1. Kích hoạt R2 (Free Tier) trong Cloudflare Dashboard và tạo bucket (hoặc để `scripts/cloudflare_setup.py --apply` tự tạo kèm 3 luật **R2 Lifecycle** tự xoá: `hot/` sau 5 ngày, `exports/` sau 24 giờ, `backups/` sau 14 ngày):
    ```powershell
    npx wrangler r2 bucket create streamkeeper-assets
    ```
@@ -59,11 +63,14 @@ python scripts/cloudflare_setup.py --apply --admin-emails "you@example.com"
    R2_BUCKET=streamkeeper-assets
    R2_OFFLOAD_THUMBNAILS=true
    R2_OFFLOAD_BACKUPS=true
+   R2_OFFLOAD_EARLY_SEGMENTS=2
+   R2_OFFLOAD_EXPORTS=true
    ```
    *(Tạo R2 API Token quyền `Object Read & Write` chỉ cho bucket `streamkeeper-assets` tại **Dashboard → R2 → Manage R2 API Tokens**.)*
-3. **Phía Cloudflare Worker (tuỳ chọn phục vụ thẳng thumbnail từ R2 ở Edge với 0 lưu lượng VPS)**:
-   - Bỏ comment khối `"r2_buckets"` trong `frontend/wrangler.jsonc`.
+3. **Phía Cloudflare Worker (phục vụ thẳng thumbnail, `hot/<key>` early HLS segments và `exports/<job_id>.mp4` từ R2 ở Edge với 0 lưu lượng VPS)**:
+   - Bỏ comment khối `"r2_buckets"` (và tuỳ chọn `"kv_namespaces"` cho `SK_EDGE_STATE`) trong `frontend/wrangler.jsonc`.
    - Chạy `npx wrangler secret put MEDIA_SIGNING_SECRET` và nhập đúng giá trị `SECRET_KEY` của VPS.
+4. Xem thêm hướng dẫn sao lưu 3-2-1 với Backblaze B2, Litestream 60s RPO và diễn tập DR hàng tuần tại [`docs/SUSTAINABILITY_GUIDE.md`](SUSTAINABILITY_GUIDE.md).
 
 ### E. Cloudflare WAF (5 Custom Rules) + Edge Rate Limiting (1 Rule)
 - Đã tích hợp sẵn trong `scripts/cloudflare_setup.py`:

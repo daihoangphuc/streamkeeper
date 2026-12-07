@@ -9,6 +9,12 @@
  * Workers and under Node 22 for automated regression tests).
  */
 
+export interface EdgeStateKvLike {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+  delete?(key: string): Promise<void>;
+}
+
 export interface BffEnv {
   ASSETS: { fetch(request: Request): Promise<Response> };
   ORIGIN_URL?: string;
@@ -19,6 +25,8 @@ export interface BffEnv {
   TURNSTILE_SECRET_KEY?: string;
   CF_WEB_ANALYTICS_TOKEN?: string;
   BILLING_MODE?: string;
+  /** Optional Cloudflare Workers KV binding for durable Edge session revocation & banlists. */
+  SK_EDGE_STATE?: EdgeStateKvLike;
 }
 
 export type BffSessionMode = "api_key" | "google";
@@ -50,9 +58,59 @@ const derivedKeyCache = new Map<string, Promise<CryptoKey>>();
 const EDGE_AUTH_RATE_WINDOW_MS = 60_000;
 const EDGE_AUTH_RATE_MAX_KEYS = 2048;
 const edgeAuthRateStore = new Map<string, number[]>();
+const REVOCATION_CACHE_TTL_MS = 30_000;
+const REVOCATION_CACHE_MAX = 512;
+const edgeRevocationCache = new Map<string, { blocked: boolean; expiresAt: number }>();
 
 export function resetBffRateLimits(): void {
   edgeAuthRateStore.clear();
+  edgeRevocationCache.clear();
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function isKvKeyPresentCached(kv: EdgeStateKvLike, key: string): Promise<boolean> {
+  const now = Date.now();
+  const cached = edgeRevocationCache.get(key);
+  if (cached && cached.expiresAt > now) {
+    return cached.blocked;
+  }
+  let blocked = false;
+  try {
+    blocked = (await kv.get(key)) !== null;
+  } catch {
+    blocked = false;
+  }
+  if (edgeRevocationCache.size >= REVOCATION_CACHE_MAX && !edgeRevocationCache.has(key)) {
+    const oldest = edgeRevocationCache.keys().next().value;
+    if (oldest !== undefined) edgeRevocationCache.delete(oldest);
+  }
+  edgeRevocationCache.set(key, { blocked, expiresAt: now + REVOCATION_CACHE_TTL_MS });
+  return blocked;
+}
+
+async function checkEdgeSessionBlocked(
+  env: BffEnv,
+  rawCookie: string,
+  email?: string,
+): Promise<"revoked" | "banned" | null> {
+  const kv = env.SK_EDGE_STATE;
+  if (!kv) return null;
+  const sessKey = `revoked:sess:${await sha256Hex(rawCookie)}`;
+  if (await isKvKeyPresentCached(kv, sessKey)) {
+    return "revoked";
+  }
+  const normalizedEmail = email?.trim().toLowerCase();
+  if (normalizedEmail) {
+    const banKey = `ban:email:${await sha256Hex(normalizedEmail)}`;
+    if (await isKvKeyPresentCached(kv, banKey)) {
+      return "banned";
+    }
+  }
+  return null;
 }
 
 function getEdgeClientIp(request: Request): string {
@@ -536,6 +594,7 @@ export function verifyCsrf(request: Request, url: URL): Response | null {
 type ReadSessionResult = {
   session: BffSessionPayload | null;
   setCookies: string[];
+  blockedReason?: "revoked" | "banned";
 };
 
 async function readAndRefreshSession(
@@ -559,6 +618,19 @@ async function readAndRefreshSession(
   if (!parsed || !parsed.token || !Number.isFinite(parsed.exp)) {
     return {
       session: null,
+      setCookies: buildChunkedSetCookies(baseName, "", {
+        maxAge: 0,
+        isHttps,
+        existingCookies: cookies,
+      }),
+    };
+  }
+
+  const blockedReason = await checkEdgeSessionBlocked(env, rawCookie, parsed.email);
+  if (blockedReason) {
+    return {
+      session: null,
+      blockedReason,
       setCookies: buildChunkedSetCookies(baseName, "", {
         maxAge: 0,
         isHttps,
@@ -684,7 +756,21 @@ export async function prepareBffApiProxy(
     return { headers, setCookies: [] };
   }
 
-  const { session, setCookies } = await readAndRefreshSession(request, url, env);
+  const { session, setCookies, blockedReason } = await readAndRefreshSession(request, url, env);
+  if (blockedReason === "banned") {
+    return {
+      errorResponse: jsonResponse(403, { detail: "Account suspended" }, undefined, setCookies),
+      headers,
+      setCookies,
+    };
+  }
+  if (blockedReason === "revoked") {
+    return {
+      errorResponse: jsonResponse(401, { detail: "Session revoked" }, undefined, setCookies),
+      headers,
+      setCookies,
+    };
+  }
   if (session) {
     const method = request.method.toUpperCase();
     if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
@@ -1027,6 +1113,20 @@ async function handleLogout(request: Request, url: URL, env: BffEnv) {
       const parsed = await unsealJson<BffSessionPayload>(rawSession, env.BFF_COOKIE_SECRET!.trim());
       if (parsed?.mode === "google" && parsed.refreshToken) {
         googleRefreshToken = parsed.refreshToken;
+      }
+      if (parsed && env.SK_EDGE_STATE) {
+        const sessKey = `revoked:sess:${await sha256Hex(rawSession)}`;
+        const remainingSec = Math.floor(parsed.exp - nowSec());
+        const ttl = Math.min(API_KEY_SESSION_TTL_SEC, Math.max(60, remainingSec || 3600));
+        try {
+          await env.SK_EDGE_STATE.put(sessKey, "1", { expirationTtl: ttl });
+          edgeRevocationCache.set(sessKey, {
+            blocked: true,
+            expiresAt: Date.now() + REVOCATION_CACHE_TTL_MS,
+          });
+        } catch {
+          /* best-effort Edge revocation */
+        }
       }
     }
   }

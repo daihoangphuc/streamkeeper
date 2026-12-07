@@ -75,6 +75,36 @@ export interface UserMergeOut {
   moved_orders: number;
 }
 
+export interface UserS3StorageOut {
+  configured: boolean;
+  endpoint_url: string | null;
+  region: string | null;
+  bucket: string | null;
+  prefix: string;
+  access_key_id_masked: string | null;
+  has_secret_key: boolean;
+}
+
+export interface UserS3StorageUpdateIn {
+  endpoint_url?: string | null;
+  region?: string | null;
+  bucket?: string | null;
+  access_key_id?: string | null;
+  secret_access_key?: string | null;
+  prefix?: string | null;
+  clear?: boolean;
+}
+
+export interface UserS3StorageTestOut {
+  ok: boolean;
+  bucket?: string;
+  region?: string;
+  prefix?: string;
+  probe_key?: string;
+  cleaned_up?: boolean;
+  error?: string;
+}
+
 export const usersRepository = {
   async list(params?: {
     page?: number;
@@ -115,5 +145,18 @@ export const usersRepository = {
 
   async delete(id: string): Promise<{ ok: boolean; message: string }> {
     return (await api.delete<{ ok: boolean; message: string }>(`/api/v1/users/${id}`)).data;
+  },
+
+  async getS3Storage(): Promise<UserS3StorageOut> {
+    return (await api.get<UserS3StorageOut>("/api/v1/users/me/storage/s3")).data;
+  },
+
+  async updateS3Storage(payload: UserS3StorageUpdateIn): Promise<UserS3StorageOut> {
+    return (await api.put<UserS3StorageOut>("/api/v1/users/me/storage/s3", payload)).data;
+  },
+
+  async testS3Storage(payload?: UserS3StorageUpdateIn): Promise<UserS3StorageTestOut> {
+    return (await api.post<UserS3StorageTestOut>("/api/v1/users/me/storage/s3/test", payload ?? {}))
+      .data;
   },
 };

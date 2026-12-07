@@ -13,14 +13,21 @@ import sqlite3
 import tempfile
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import delete, exists, select
 
 from packages.core.alerts import emit_alert
 from packages.core.logging import get_logger
 from packages.core.settings import Settings, get_settings
 from packages.core.timeutil import as_utc
 from packages.storage import get_storage
-from packages.storage.r2_offload import delete_r2_objects_best_effort, mirror_backup_to_r2
+from packages.storage.r2_offload import (
+    delete_b2_objects_best_effort,
+    delete_r2_objects_best_effort,
+    is_b2_configured,
+    is_r2_configured,
+    mirror_backup_to_b2,
+    mirror_backup_to_r2,
+)
 
 log = get_logger("postprocess")
 
@@ -30,8 +37,124 @@ SQLITE_BACKUP_INTERVAL_SECONDS = 6 * 3600
 SQLITE_BACKUP_MAX_BYTES = 18 * 1024 * 1024
 
 
+_DB_PRUNE_BATCH_SIZE = 500
+_DB_PRUNE_MAX_BATCHES_PER_TABLE = 20
+
+
+async def prune_stale_db_rows(settings: Settings | None = None) -> dict[str, int]:
+    """Prune stale tombstones/ephemeral rows in bounded batches to keep SQLite compact.
+
+    Uses small ID-batched deletes (500 rows/batch, max 20 batches/table per cycle)
+    so WAL write locks stay sub-10ms on a 1-GB VPS. Set any `db_prune_*_days <= 0`
+    to disable pruning for that table.
+    """
+    cfg = settings or get_settings()
+    from packages.db.models import (
+        AuditLog,
+        ProcessedWebhookEvent,
+        RecordingFile,
+        TelegramObject,
+    )
+    from packages.db.session import session_scope
+
+    now = datetime.now(UTC)
+    counts: dict[str, int] = {
+        "telegram_objects": 0,
+        "processed_webhook_events": 0,
+        "audit_logs": 0,
+    }
+
+    deleted_obj_days = int(getattr(cfg, "db_prune_deleted_objects_days", 30) or 0)
+    if deleted_obj_days > 0:
+        cutoff = now - timedelta(days=deleted_obj_days)
+        active_ref = (
+            exists()
+            .where(
+                RecordingFile.state != "deleted",
+                RecordingFile.storage_key == TelegramObject.storage_key,
+            )
+        )
+        for _ in range(_DB_PRUNE_MAX_BATCHES_PER_TABLE):
+            async with session_scope() as session:
+                ids = list(
+                    (
+                        await session.execute(
+                            select(TelegramObject.id)
+                            .where(
+                                TelegramObject.state == "deleted",
+                                TelegramObject.updated_at < cutoff,
+                                ~active_ref,
+                            )
+                            .limit(_DB_PRUNE_BATCH_SIZE)
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                if not ids:
+                    break
+                res = await session.execute(
+                    delete(TelegramObject).where(TelegramObject.id.in_(ids))
+                )
+                counts["telegram_objects"] += int(res.rowcount or 0)
+            if len(ids) < _DB_PRUNE_BATCH_SIZE:
+                break
+
+    webhook_days = int(getattr(cfg, "db_prune_webhook_events_days", 30) or 0)
+    if webhook_days > 0:
+        cutoff = now - timedelta(days=webhook_days)
+        for _ in range(_DB_PRUNE_MAX_BATCHES_PER_TABLE):
+            async with session_scope() as session:
+                ids = list(
+                    (
+                        await session.execute(
+                            select(ProcessedWebhookEvent.id)
+                            .where(ProcessedWebhookEvent.received_at < cutoff)
+                            .limit(_DB_PRUNE_BATCH_SIZE)
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                if not ids:
+                    break
+                res = await session.execute(
+                    delete(ProcessedWebhookEvent).where(ProcessedWebhookEvent.id.in_(ids))
+                )
+                counts["processed_webhook_events"] += int(res.rowcount or 0)
+            if len(ids) < _DB_PRUNE_BATCH_SIZE:
+                break
+
+    audit_days = int(getattr(cfg, "db_prune_audit_logs_days", 180) or 0)
+    if audit_days > 0:
+        cutoff = now - timedelta(days=audit_days)
+        for _ in range(_DB_PRUNE_MAX_BATCHES_PER_TABLE):
+            async with session_scope() as session:
+                ids = list(
+                    (
+                        await session.execute(
+                            select(AuditLog.id)
+                            .where(AuditLog.created_at < cutoff)
+                            .limit(_DB_PRUNE_BATCH_SIZE)
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                if not ids:
+                    break
+                res = await session.execute(delete(AuditLog).where(AuditLog.id.in_(ids)))
+                counts["audit_logs"] += int(res.rowcount or 0)
+            if len(ids) < _DB_PRUNE_BATCH_SIZE:
+                break
+
+    if any(counts.values()):
+        log.info("sqlite_maintenance.pruned_rows", **counts)
+    return counts
+
+
 async def sqlite_maintenance_loop() -> None:
-    """Checkpoint + ANALYZE dinh ky cho SQLite.
+    """TTL pruning + WAL checkpoint + ANALYZE dinh ky cho SQLite.
 
     Voi journal_mode=WAL, mot reader song lau (stream SSE giu ket noi mo hang
     gio) co the chan auto-checkpoint, khien -wal phinh len vo han: moi lan doc
@@ -59,6 +182,10 @@ async def sqlite_maintenance_loop() -> None:
 
     while True:
         await asyncio.sleep(interval)
+        try:
+            await prune_stale_db_rows(settings)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("sqlite_maintenance.prune_failed", err=str(exc))
         try:
             await asyncio.to_thread(_maintain, db_path)
             log.info("sqlite_maintenance.done")
@@ -186,28 +313,106 @@ async def _run_one_backup(settings: Settings, db_path: str) -> None:
         raw_size = await asyncio.to_thread(os.path.getsize, tmp_path)
         await asyncio.to_thread(_gzip_file_sync, tmp_path, compressed_path)
         compressed_size = await asyncio.to_thread(os.path.getsize, compressed_path)
-        if compressed_size > SQLITE_BACKUP_MAX_BYTES:
-            log.warning(
-                "backup.too_large",
-                size_bytes=compressed_size,
-                raw_size_bytes=raw_size,
-                max_bytes=SQLITE_BACKUP_MAX_BYTES,
-            )
-            return
 
-        # 2. Upload
-        storage = get_storage(settings)
+        # 2. Upload independently to every configured backup destination (3-2-1 resilience):
+        #    - Cloudflare R2 & Secondary S3/Backblaze B2 have NO 18 MB ceiling and must
+        #      NEVER be skipped when Telegram hits FloodWait or the 18 MB getFile cap.
         dt_str = datetime.now(UTC).strftime("%Y%m%d-%H%M")
         backup_key = f"backups/streamkeeper-{dt_str}.db.gz"
 
-        await storage.upload_file(compressed_path, backup_key, "application/gzip")
-        await mirror_backup_to_r2(settings, compressed_path, backup_key)
-        log.info(
-            "backup.success",
-            key=backup_key,
-            size_bytes=compressed_size,
-            raw_size_bytes=raw_size,
-        )
+        r2_ok = await mirror_backup_to_r2(settings, compressed_path, backup_key)
+        b2_ok = await mirror_backup_to_b2(settings, compressed_path, backup_key)
+        offsite_ok = r2_ok or b2_ok
+
+        primary_ok = False
+        if settings.storage_backend == "telegram":
+            if compressed_size > SQLITE_BACKUP_MAX_BYTES:
+                log.warning(
+                    "backup.telegram_skipped_too_large",
+                    size_bytes=compressed_size,
+                    raw_size_bytes=raw_size,
+                    max_bytes=SQLITE_BACKUP_MAX_BYTES,
+                    r2_ok=r2_ok,
+                    b2_ok=b2_ok,
+                )
+                if not offsite_ok:
+                    await emit_alert(
+                        settings,
+                        "backup_too_large",
+                        severity="critical",
+                        title="SQLite backup exceeds 18MB Telegram limit without off-site R2/B2 mirror",
+                        details=(
+                            f"compressed_mb={compressed_size / (1024**2):.2f}MB "
+                            f"limit_mb={SQLITE_BACKUP_MAX_BYTES / (1024**2):.0f}MB "
+                            "Configure R2_* or B2_* off-site backup immediately."
+                        ),
+                    )
+                else:
+                    await emit_alert(
+                        settings,
+                        "backup_telegram_oversized",
+                        severity="warning",
+                        title="SQLite backup exceeded 18MB Telegram limit (stored safely on off-site S3/R2)",
+                        details=(
+                            f"compressed_mb={compressed_size / (1024**2):.2f}MB "
+                            f"r2_ok={r2_ok} b2_ok={b2_ok}"
+                        ),
+                    )
+            else:
+                try:
+                    storage = get_storage(settings)
+                    await storage.upload_file(compressed_path, backup_key, "application/gzip")
+                    primary_ok = True
+                except Exception as exc:  # noqa: BLE001
+                    log.error(
+                        "backup.telegram_upload_failed",
+                        key=backup_key,
+                        err=str(exc),
+                        r2_ok=r2_ok,
+                        b2_ok=b2_ok,
+                    )
+                    if not offsite_ok:
+                        await emit_alert(
+                            settings,
+                            "backup_failed",
+                            severity="critical",
+                            title="SQLite backup failed on all destinations",
+                            details=f"key={backup_key} telegram_err={exc}",
+                        )
+        else:
+            try:
+                storage = get_storage(settings)
+                await storage.upload_file(compressed_path, backup_key, "application/gzip")
+                primary_ok = True
+            except Exception as exc:  # noqa: BLE001
+                log.error(
+                    "backup.primary_upload_failed",
+                    backend=settings.storage_backend,
+                    key=backup_key,
+                    err=str(exc),
+                    r2_ok=r2_ok,
+                    b2_ok=b2_ok,
+                )
+                if not offsite_ok:
+                    await emit_alert(
+                        settings,
+                        "backup_failed",
+                        severity="critical",
+                        title="SQLite backup failed on all destinations",
+                        details=f"key={backup_key} backend={settings.storage_backend} err={exc}",
+                    )
+
+        if primary_ok or offsite_ok:
+            log.info(
+                "backup.success",
+                key=backup_key,
+                size_bytes=compressed_size,
+                raw_size_bytes=raw_size,
+                telegram_ok=primary_ok if settings.storage_backend == "telegram" else False,
+                primary_ok=primary_ok,
+                r2_ok=r2_ok,
+                b2_ok=b2_ok,
+            )
     finally:
         await asyncio.to_thread(_remove_files_quietly, tmp_path, compressed_path)
 
@@ -254,6 +459,7 @@ async def prune_old_backups(settings: Settings) -> None:
         try:
             await storage.delete(key)
             await delete_r2_objects_best_effort(settings, key)
+            await delete_b2_objects_best_effort(settings, key)
             log.info("backup.pruned", key=key)
         except Exception as exc:  # noqa: BLE001 - best-effort cleanup
             log.warning("backup.prune_failed", key=key, err=str(exc))
@@ -263,7 +469,11 @@ async def sqlite_backup_loop() -> None:
     settings = get_settings()
     db_url = settings.database_url or ""
     db_path = sqlite_path_from_url(db_url)
-    if not db_path or settings.storage_backend != "telegram":
+    has_offsite_backup = (
+        (is_r2_configured(settings) and bool(getattr(settings, "r2_offload_backups", True)))
+        or (is_b2_configured(settings) and bool(getattr(settings, "b2_offload_backups", True)))
+    )
+    if not db_path or (settings.storage_backend != "telegram" and not has_offsite_backup):
         # Must not return: _supervised_loop restarts a cleanly-returning task
         # immediately with no delay -> 100% CPU spin. Park instead.
         log.info("backup.skipped", db_url=db_url, backend=settings.storage_backend)

@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ShieldCheck,
   Loader2,
@@ -8,9 +8,14 @@ import {
   PlugZap,
   User,
   Server,
+  HardDrive,
+  Trash2,
 } from "lucide-react";
 import { Topbar } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { lazyToast as toast } from "@/lib/lazy-toast";
 import {
   ApiError,
   describeApiError,
@@ -24,6 +29,7 @@ import {
   type ProbeName,
   type ProbeResult,
 } from "@/lib/health-api";
+import { usersRepository, type UserS3StorageOut } from "@/lib/repositories/users";
 import { useLang, useT } from "@/lib/i18n";
 import { AdminGuard } from "@/components/admin-guard";
 import { useBffSession } from "@/lib/bff-auth";
@@ -69,6 +75,18 @@ function SettingsPage() {
           icon={<ShieldCheck className="h-4 w-4" aria-hidden="true" />}
         >
           <AdminAccountPanel vi={vi} />
+        </Section>
+
+        <Section
+          eyebrow="External archive"
+          title={
+            vi
+              ? "Lưu trữ S3 cá nhân (R2 / Backblaze B2 / S3)"
+              : "S3-Compatible External Archive (R2 / B2 / S3)"
+          }
+          icon={<HardDrive className="h-4 w-4" aria-hidden="true" />}
+        >
+          <S3ByosArchivePanel vi={vi} />
         </Section>
 
         <Section
@@ -415,5 +433,303 @@ function BackendDiagnosticsPanel({ vi }: { vi: boolean }) {
         </div>
       )}
     </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* S3-Compatible External Archive (BYOS) Panel                                */
+/* -------------------------------------------------------------------------- */
+
+function S3ByosArchivePanel({ vi }: { vi: boolean }) {
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [stored, setStored] = useState<UserS3StorageOut | null>(null);
+  const [endpointUrl, setEndpointUrl] = useState("");
+  const [region, setRegion] = useState("auto");
+  const [bucket, setBucket] = useState("");
+  const [prefix, setPrefix] = useState("");
+  const [accessKeyId, setAccessKeyId] = useState("");
+  const [secretAccessKey, setSecretAccessKey] = useState("");
+  const [statusMsg, setStatusMsg] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+
+  const loadConfig = useCallback(async () => {
+    setLoading(true);
+    try {
+      const cfg = await usersRepository.getS3Storage();
+      setStored(cfg);
+      setEndpointUrl(cfg.endpoint_url ?? "");
+      setRegion(cfg.region ?? "auto");
+      setBucket(cfg.bucket ?? "");
+      setPrefix(cfg.prefix ?? "");
+      setAccessKeyId("");
+      setSecretAccessKey("");
+    } catch (err) {
+      setStatusMsg({ kind: "error", text: describeApiError(err).message });
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadConfig();
+  }, [loadConfig]);
+
+  async function saveConfig(e: React.FormEvent) {
+    e.preventDefault();
+    if (saving || testing) return;
+    setSaving(true);
+    setStatusMsg(null);
+    try {
+      const saved = await usersRepository.updateS3Storage({
+        endpoint_url: endpointUrl.trim(),
+        region: region.trim() || "auto",
+        bucket: bucket.trim(),
+        prefix: prefix.trim(),
+        access_key_id: accessKeyId.trim() || undefined,
+        secret_access_key: secretAccessKey.trim() || undefined,
+      });
+      setStored(saved);
+      setAccessKeyId("");
+      setSecretAccessKey("");
+      const msg = vi
+        ? "Đã lưu cấu hình S3 Archive (khoá bí mật được mã hoá tại DB)."
+        : "S3 Archive configuration saved (credentials encrypted at rest).";
+      setStatusMsg({ kind: "ok", text: msg });
+      toast.success(msg);
+    } catch (err) {
+      const info = describeApiError(err);
+      setStatusMsg({ kind: "error", text: info.message });
+      toast.error(info.title, { description: info.message });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function runConnectionTest() {
+    if (saving || testing) return;
+    setTesting(true);
+    setStatusMsg(null);
+    try {
+      const res = await usersRepository.testS3Storage({
+        endpoint_url: endpointUrl.trim() || undefined,
+        region: region.trim() || undefined,
+        bucket: bucket.trim() || undefined,
+        prefix: prefix.trim(),
+        access_key_id: accessKeyId.trim() || undefined,
+        secret_access_key: secretAccessKey.trim() || undefined,
+      });
+      const msg = vi
+        ? `Kết nối thành công tới bucket ${res.bucket ?? bucket} (region: ${res.region ?? region}).`
+        : `Connection verified for bucket ${res.bucket ?? bucket} (region: ${res.region ?? region}).`;
+      setStatusMsg({ kind: "ok", text: msg });
+      toast.success(msg);
+    } catch (err) {
+      const info = describeApiError(err);
+      setStatusMsg({ kind: "error", text: info.message });
+      toast.error(info.title, { description: info.message });
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  async function disconnect() {
+    if (saving || testing) return;
+    setSaving(true);
+    setStatusMsg(null);
+    try {
+      const cleared = await usersRepository.updateS3Storage({ clear: true });
+      setStored(cleared);
+      setEndpointUrl("");
+      setRegion("auto");
+      setBucket("");
+      setPrefix("");
+      setAccessKeyId("");
+      setSecretAccessKey("");
+      const msg = vi ? "Đã ngắt kết nối S3 Archive." : "S3 Archive disconnected.";
+      setStatusMsg({ kind: "ok", text: msg });
+      toast.info(msg);
+    } catch (err) {
+      const info = describeApiError(err);
+      setStatusMsg({ kind: "error", text: info.message });
+      toast.error(info.title, { description: info.message });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (loading) {
+    return <div className="sk-shimmer h-36 rounded-md bg-surface-2" />;
+  }
+
+  return (
+    <form onSubmit={(e) => void saveConfig(e)} className="space-y-4">
+      <p className="text-sm text-muted-foreground">
+        {vi
+          ? "Tự động sao lưu metadata và bản ghi theo chuẩn mở S3v4 sang bucket Cloudflare R2, Backblaze B2 hoặc AWS S3 riêng của bạn. Không phụ thuộc nhà cung cấp, bảo vệ chống SSRF (chỉ chấp nhận HTTPS công khai)."
+          : "Automatically mirror recording metadata and local artifacts to your own S3v4-compatible bucket (Cloudflare R2, Backblaze B2, or AWS S3). Open-standard archival with zero vendor lock-in and strict HTTPS SSRF protection."}
+      </p>
+
+      {stored?.configured ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-success/30 bg-success/5 px-3 py-2 text-xs">
+          <div className="flex items-center gap-2 font-medium text-success">
+            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>
+              {vi ? "Đang bật sao lưu tới" : "Archiving to"}{" "}
+              <span className="font-mono">{stored.bucket}</span>
+              {stored.access_key_id_masked ? ` · Key ${stored.access_key_id_masked}` : ""}
+            </span>
+          </div>
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            onClick={() => void disconnect()}
+            disabled={saving || testing}
+            className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+          >
+            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            {vi ? "Ngắt kết nối" : "Disconnect"}
+          </Button>
+        </div>
+      ) : null}
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="space-y-1.5 sm:col-span-2">
+          <Label htmlFor="s3-endpoint-url">S3 Endpoint URL (HTTPS)</Label>
+          <Input
+            id="s3-endpoint-url"
+            name="endpoint_url"
+            type="url"
+            autoComplete="off"
+            spellCheck={false}
+            value={endpointUrl}
+            onChange={(e) => setEndpointUrl(e.target.value)}
+            placeholder="https://<account>.r2.cloudflarestorage.com or https://s3.us-west-004.backblazeb2.com"
+            className="font-mono"
+          />
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor="s3-bucket">{vi ? "Tên Bucket" : "Bucket Name"}</Label>
+          <Input
+            id="s3-bucket"
+            name="bucket"
+            type="text"
+            autoComplete="off"
+            spellCheck={false}
+            value={bucket}
+            onChange={(e) => setBucket(e.target.value)}
+            placeholder="my-streamkeeper-archive"
+            className="font-mono"
+          />
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor="s3-region">Region</Label>
+          <Input
+            id="s3-region"
+            name="region"
+            type="text"
+            autoComplete="off"
+            spellCheck={false}
+            value={region}
+            onChange={(e) => setRegion(e.target.value)}
+            placeholder="auto"
+            className="font-mono"
+          />
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor="s3-access-key">Access Key ID</Label>
+          <Input
+            id="s3-access-key"
+            name="access_key_id"
+            type="text"
+            autoComplete="off"
+            spellCheck={false}
+            value={accessKeyId}
+            onChange={(e) => setAccessKeyId(e.target.value)}
+            placeholder={
+              stored?.access_key_id_masked
+                ? `${stored.access_key_id_masked} (${vi ? "để trống để giữ nguyên" : "leave blank to keep"})`
+                : "AKIA… / 004…"
+            }
+            className="font-mono"
+          />
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor="s3-secret-key">Secret Access Key</Label>
+          <Input
+            id="s3-secret-key"
+            name="secret_access_key"
+            type="password"
+            autoComplete="new-password"
+            spellCheck={false}
+            value={secretAccessKey}
+            onChange={(e) => setSecretAccessKey(e.target.value)}
+            placeholder={
+              stored?.has_secret_key
+                ? vi
+                  ? "•••••••• (để trống để giữ nguyên)"
+                  : "•••••••• (leave blank to keep)"
+                : "••••••••"
+            }
+            className="font-mono"
+          />
+        </div>
+
+        <div className="space-y-1.5 sm:col-span-2">
+          <Label htmlFor="s3-prefix">
+            {vi ? "Thư mục gốc (Prefix, tùy chọn)" : "Key Prefix (optional)"}
+          </Label>
+          <Input
+            id="s3-prefix"
+            name="prefix"
+            type="text"
+            autoComplete="off"
+            spellCheck={false}
+            value={prefix}
+            onChange={(e) => setPrefix(e.target.value)}
+            placeholder="archive/streamkeeper"
+            className="font-mono"
+          />
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="submit" disabled={saving || testing || !endpointUrl.trim() || !bucket.trim()}>
+          {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : null}
+          {vi ? "Lưu cấu hình S3" : "Save S3 config"}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => void runConnectionTest()}
+          disabled={saving || testing || (!endpointUrl.trim() && !stored?.configured)}
+        >
+          {testing ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          ) : (
+            <PlugZap className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+          )}
+          {vi ? "Kiểm tra kết nối" : "Test connection"}
+        </Button>
+      </div>
+
+      {statusMsg ? (
+        <div
+          role={statusMsg.kind === "error" ? "alert" : "status"}
+          className={`rounded-md border px-3 py-2 text-xs ${
+            statusMsg.kind === "error"
+              ? "border-destructive/40 bg-destructive/5 text-destructive"
+              : "border-success/30 bg-success/5 text-success"
+          }`}
+        >
+          {statusMsg.text}
+        </div>
+      ) : null}
+    </form>
   );
 }

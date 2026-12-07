@@ -1407,6 +1407,260 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       assert.equal(invalidModeRes.status, 200);
       assert.equal("billingMode" in (await invalidModeRes.json()), false);
     }
+
+    // 15) Durable KV & R2 fallback uptime state across simulated isolate resets
+    {
+      const uptime = await import(pathToFileURL(uptimeProbeFile).href);
+      const kvMap = new Map();
+      let kvPuts = 0;
+      const fakeKv = {
+        async get(k) {
+          return kvMap.has(k) ? kvMap.get(k) : null;
+        },
+        async put(k, v) {
+          kvPuts += 1;
+          kvMap.set(k, v);
+        },
+      };
+
+      const sentAlerts = [];
+      let originHealthy = false;
+      globalThis.fetch = async (url, init) => {
+        const s = String(url);
+        if (s.includes("api.telegram.org")) {
+          sentAlerts.push(JSON.parse(String(init?.body ?? "{}")).text);
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        if (!originHealthy) return new Response("err", { status: 502 });
+        return new Response(JSON.stringify({ status: s.endsWith("/readyz") ? "ready" : "ok" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      };
+
+      const uptimeEnv = {
+        ORIGIN_URL: ORIGIN.toString(),
+        UPTIME_TELEGRAM_BOT_TOKEN: "123:bot",
+        UPTIME_TELEGRAM_CHAT_ID: "-1001",
+        UPTIME_ALERT_COOLDOWN_SECONDS: "900",
+        SK_EDGE_STATE: fakeKv,
+      };
+      uptime.resetUptimeMonitorState();
+      const t0 = 1_700_000_000_000;
+      const r1 = await uptime.runEdgeUptimeCheck(uptimeEnv, ORIGIN, t0);
+      assert.equal(r1.healthy, false);
+      assert.equal(r1.alertKind, "down");
+      assert.equal(r1.stateStore, "kv");
+
+      // Simulate isolate recycle: wipe in-memory globals; cooldown must still suppress duplicate DOWN!
+      uptime.resetUptimeMonitorState();
+      const r2 = await uptime.runEdgeUptimeCheck(uptimeEnv, ORIGIN, t0 + 300_000);
+      assert.equal(r2.alertSent, false, "KV-backed cooldown must survive isolate restart");
+
+      // Simulate another isolate recycle + origin recovery -> must send RECOVERED notice!
+      uptime.resetUptimeMonitorState();
+      originHealthy = true;
+      const r3 = await uptime.runEdgeUptimeCheck(uptimeEnv, ORIGIN, t0 + 600_000);
+      assert.equal(r3.healthy, true);
+      assert.equal(r3.alertKind, "recovered");
+      const putsAfterRecover = kvPuts;
+
+      // Subsequent healthy tick must NOT burn KV write quota
+      const r4 = await uptime.runEdgeUptimeCheck(uptimeEnv, ORIGIN, t0 + 900_000);
+      assert.equal(r4.healthy, true);
+      assert.equal(kvPuts, putsAfterRecover, "healthy steady-state tick must not write KV");
+      assert.equal(sentAlerts.length, 2);
+
+      // R2 fallback when KV is unbound
+      const r2Store = new Map();
+      const fakeR2 = {
+        async get(k) {
+          if (!r2Store.has(k)) return null;
+          const txt = r2Store.get(k);
+          return {
+            body: new ReadableStream({
+              start(c) {
+                c.enqueue(new TextEncoder().encode(txt));
+                c.close();
+              },
+            }),
+            async text() {
+              return txt;
+            },
+          };
+        },
+        async put(k, v) {
+          r2Store.set(k, v);
+        },
+      };
+      originHealthy = false;
+      uptime.resetUptimeMonitorState();
+      const r2Env = { ...uptimeEnv, SK_EDGE_STATE: undefined, R2_ASSETS: fakeR2 };
+      const d1 = await uptime.runEdgeUptimeCheck(r2Env, ORIGIN, t0 + 1_200_000);
+      assert.equal(d1.stateStore, "r2");
+      assert.equal(d1.alertKind, "down");
+      uptime.resetUptimeMonitorState();
+      originHealthy = true;
+      const d2 = await uptime.runEdgeUptimeCheck(r2Env, ORIGIN, t0 + 1_500_000);
+      assert.equal(d2.alertKind, "recovered");
+    }
+
+    // 16) Edge KV session revocation on logout & email banlist enforcement
+    {
+      const kvMap = new Map();
+      const fakeKv = {
+        async get(k) {
+          return kvMap.has(k) ? kvMap.get(k) : null;
+        },
+        async put(k, v) {
+          kvMap.set(k, v);
+        },
+      };
+      const kvEnv = { ...BASE_ENV, SK_EDGE_STATE: fakeKv };
+      bff.resetBffRateLimits();
+
+      const sealed = await bff.sealJson(
+        { mode: "api_key", token: "sk_live_revoke", email: "user@example.com", exp: 9_999_999_999 },
+        SECRET,
+      );
+      const cookieHeader = `__Host-sk_session=${sealed}`;
+
+      // Valid before logout
+      const okProxy = await bff.prepareBffApiProxy(
+        new Request("https://streamkeeper.dpdns.org/api/v1/targets", {
+          headers: { Cookie: cookieHeader },
+        }),
+        new URL("https://streamkeeper.dpdns.org/api/v1/targets"),
+        kvEnv,
+      );
+      assert.equal(okProxy.errorResponse, undefined);
+      assert.equal(okProxy.headers.get("authorization"), "Bearer sk_live_revoke");
+
+      // Logout revokes the cookie at Edge KV
+      const logoutRes = await bff.handleBffRequest(
+        new Request("https://streamkeeper.dpdns.org/bff/logout", {
+          method: "POST",
+          headers: {
+            Cookie: cookieHeader,
+            Origin: "https://streamkeeper.dpdns.org",
+            "X-Requested-With": "StreamKeeper",
+          },
+        }),
+        kvEnv,
+        ORIGIN,
+      );
+      assert.equal(logoutRes.status, 200);
+
+      // Replaying old cookie after logout is rejected immediately at Edge with 401
+      const revokedProxy = await bff.prepareBffApiProxy(
+        new Request("https://streamkeeper.dpdns.org/api/v1/targets", {
+          headers: { Cookie: cookieHeader },
+        }),
+        new URL("https://streamkeeper.dpdns.org/api/v1/targets"),
+        kvEnv,
+      );
+      assert.equal(revokedProxy.errorResponse?.status, 401);
+
+      // Banned email in KV is rejected with 403 at Edge
+      const emailHash = crypto.createHash("sha256").update("banned@example.com").digest("hex");
+      kvMap.set(`ban:email:${emailHash}`, "1");
+      const bannedCookie = `__Host-sk_session=${await bff.sealJson(
+        { mode: "api_key", token: "sk_banned", email: "Banned@Example.com", exp: 9_999_999_999 },
+        SECRET,
+      )}`;
+      const bannedProxy = await bff.prepareBffApiProxy(
+        new Request("https://streamkeeper.dpdns.org/api/v1/targets", {
+          headers: { Cookie: bannedCookie },
+        }),
+        new URL("https://streamkeeper.dpdns.org/api/v1/targets"),
+        kvEnv,
+      );
+      assert.equal(bannedProxy.errorResponse?.status, 403);
+    }
+
+    // 17) R2 Edge hot-tier segments (with range-bound clip signing parity) & direct export MP4 Range 206
+    {
+      const r2Mod = await import(pathToFileURL(r2ProbeFile).href);
+      const mediaSecret = "edge-media-hmac-secret-123456";
+      const futureExp = Math.floor(Date.now() / 1000) + 3600;
+      const signMsg = (msg) => crypto.createHmac("sha256", mediaSecret).update(msg).digest("hex");
+
+      const blobs = new Map([
+        ["hot/sess1/seg_00001.ts", new Uint8Array([0x47, 0x40, 0x00, 0x10])],
+        ["exports/job12345678.mp4", new TextEncoder().encode("0123456789abcdef")],
+      ]);
+      const mockR2 = {
+        async get(key, opts) {
+          const buf = blobs.get(key);
+          if (!buf) return null;
+          const slice = opts?.range
+            ? buf.subarray(opts.range.offset, opts.range.offset + opts.range.length)
+            : buf;
+          return {
+            size: buf.byteLength,
+            etag: `"etag-${key}"`,
+            body: new ReadableStream({
+              start(c) {
+                c.enqueue(slice);
+                c.close();
+              },
+            }),
+          };
+        },
+      };
+      const r2Env = { R2_ASSETS: mockR2, MEDIA_SIGNING_SECRET: mediaSecret };
+
+      // Virtual clip range-bound signature (p=1&r=0-2&m=clip_a.m3u8)
+      const clipSig = signMsg(`prefix:sess1:${futureExp}:0-2:clip_a.m3u8`);
+      const hotUrl = new URL(
+        `https://streamkeeper.dpdns.org/media/sess1/seg_00001.ts?exp=${futureExp}&sig=${clipSig}&p=1&r=0-2&m=clip_a.m3u8`,
+      );
+      const hotRes = await r2Mod.tryServeSignedR2Asset(new Request(hotUrl), hotUrl, r2Env);
+      assert.equal(hotRes?.status, 200);
+      assert.equal(hotRes?.headers.get("x-streamkeeper-media-source"), "r2-hot-edge");
+      assert.equal(hotRes?.headers.get("content-type"), "video/mp2t");
+
+      // Out-of-range segment with same clip signature must be 403
+      const outRangeUrl = new URL(
+        `https://streamkeeper.dpdns.org/media/sess1/seg_00005.ts?exp=${futureExp}&sig=${clipSig}&p=1&r=0-2&m=clip_a.m3u8`,
+      );
+      const outRes = await r2Mod.tryServeSignedR2Asset(
+        new Request(outRangeUrl),
+        outRangeUrl,
+        r2Env,
+      );
+      assert.equal(outRes?.status, 403);
+
+      // Prefix signature combined with dl=1 must be rejected (matches signing.py)
+      const dlPrefixUrl = new URL(
+        `https://streamkeeper.dpdns.org/media/sess1/seg_00001.ts?exp=${futureExp}&sig=${clipSig}&p=1&dl=1&r=0-2&m=clip_a.m3u8`,
+      );
+      const dlPrefixRes = await r2Mod.tryServeSignedR2Asset(
+        new Request(dlPrefixUrl),
+        dlPrefixUrl,
+        r2Env,
+      );
+      assert.equal(dlPrefixRes?.status, 403);
+
+      // Direct R2 export MP4 with HTTP Range 206 + Content-Disposition
+      const expSig = signMsg(`exports/job12345678.mp4:${futureExp}:1`);
+      const expUrl = new URL(
+        `https://streamkeeper.dpdns.org/media/exports/job12345678.mp4?exp=${futureExp}&sig=${expSig}&dl=1`,
+      );
+      const expRes = await r2Mod.tryServeSignedR2Asset(
+        new Request(expUrl, { headers: { Range: "bytes=2-5" } }),
+        expUrl,
+        r2Env,
+      );
+      assert.equal(expRes?.status, 206);
+      assert.equal(expRes?.headers.get("content-range"), "bytes 2-5/16");
+      assert.equal(expRes?.headers.get("x-streamkeeper-media-source"), "r2-export-edge");
+      assert.match(
+        expRes?.headers.get("content-disposition") ?? "",
+        /attachment; filename="job12345678\.mp4"/,
+      );
+      assert.equal(await expRes?.text(), "2345");
+    }
   } finally {
     globalThis.fetch = origFetch;
     fs.rmSync(probeFile, { force: true });

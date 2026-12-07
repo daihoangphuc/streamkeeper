@@ -1,14 +1,16 @@
-"""Lightweight, zero-boto3 Cloudflare R2 offload client (pure httpx + AWS SigV4).
+"""Lightweight, zero-boto3 S3/R2/B2 offload client (pure httpx + AWS SigV4).
 
-Used as an optional Free-Tier (10 GB storage, $0 egress) acceleration & backup
-mirror alongside Telegram storage:
+Used as an optional Free-Tier acceleration & multi-cloud backup mirror alongside
+Telegram storage:
 - Mirrors tiny immutable assets (`thumb.webp`, `thumb.jpg`, `storyboard.jpg`)
-  so playback pages load thumbnails with zero Telegram FloodWait and zero VPS
-  egress when paired with the Cloudflare Worker `R2_ASSETS` binding.
-- Mirrors verified compressed SQLite backups (`backups/*.db.gz`) off-site for
-  disaster-recovery redundancy.
+  and early HLS hot-tier segments (`hot/<session>/seg_00000.ts`, ...) so playback
+  starts from Cloudflare R2 Edge with zero Telegram FloodWait and zero VPS egress.
+- Generates SigV4 presigned PUT URLs (`exports/<job_id>.mp4`) for direct-to-R2
+  distributed MP4 export bypassing Cloudflare Tunnel's 100 MB request ceiling.
+- Mirrors verified compressed SQLite backups (`backups/*.db.gz`) off-site to
+  Cloudflare R2 AND optional Backblaze B2 / secondary S3 for 3-2-1 resilience.
 
-When `R2_*` settings are unset, every helper is a fast, zero-cost no-op.
+When `R2_*` / `B2_*` settings are unset, every helper is a fast, zero-cost no-op.
 """
 from __future__ import annotations
 
@@ -30,8 +32,28 @@ log = get_logger("storage.r2_offload")
 _R2_THUMBNAIL_RE = re.compile(
     r"(?:^|/)(?:thumb\.(?:webp|jpg|jpeg|png)|storyboard\.jpg)$", re.IGNORECASE
 )
+_EARLY_SEG_RE = re.compile(
+    r"(?:^|/)seg_(\d{5,8})(?:_(?:part|p)\d+)?\.ts$", re.IGNORECASE
+)
+_B2_HOST_REGION_RE = re.compile(r"^s3\.([a-z0-9-]+)\.backblazeb2\.com$", re.IGNORECASE)
+_AWS_HOST_REGION_RE = re.compile(r"^s3[.-]([a-z0-9-]+)\.amazonaws\.com$", re.IGNORECASE)
 _SAFE_ACCOUNT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 _SAFE_BUCKET_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
+
+
+def infer_s3_region(endpoint_url: str, configured_region: str | None = "auto") -> str:
+    """Resolve AWS SigV4 region, inferring B2/AWS regions from hostname when set to 'auto'."""
+    clean_region = (configured_region or "").strip()
+    if clean_region and clean_region.lower() != "auto":
+        return clean_region
+    host = (urlsplit(endpoint_url.strip()).hostname or "").lower()
+    if host.endswith(".r2.cloudflarestorage.com"):
+        return "auto"
+    for pattern in (_B2_HOST_REGION_RE, _AWS_HOST_REGION_RE):
+        match = pattern.match(host)
+        if match:
+            return match.group(1)
+    return "auto" if host else "us-east-1"
 
 
 def is_r2_thumbnail_key(key: str | None) -> bool:
@@ -42,6 +64,23 @@ def is_r2_thumbnail_key(key: str | None) -> bool:
     if not clean or ".." in clean.split("/") or "\\" in clean:
         return False
     return bool(_R2_THUMBNAIL_RE.search(clean))
+
+
+def is_r2_early_segment_key(key: str | None, max_segments: int = 2) -> bool:
+    """Return True for the first `max_segments` HLS `.ts` segments (`seg_00000.ts`..)."""
+    if not key or max_segments <= 0:
+        return False
+    clean = key.strip().lstrip("/")
+    if not clean or ".." in clean.split("/") or "\\" in clean:
+        return False
+    match = _EARLY_SEG_RE.search(clean)
+    if not match:
+        return False
+    try:
+        idx = int(match.group(1))
+    except ValueError:
+        return False
+    return 0 <= idx < max_segments
 
 
 def resolve_r2_endpoint(settings: Settings) -> str | None:
@@ -154,6 +193,66 @@ def sign_aws_sigv4_headers(
     return url, headers
 
 
+def sign_aws_sigv4_presigned_url(
+    *,
+    method: str,
+    endpoint_url: str,
+    bucket: str,
+    key: str,
+    access_key_id: str,
+    secret_access_key: str,
+    expires_seconds: int = 900,
+    region: str = "auto",
+    now_utc: datetime | None = None,
+) -> str:
+    """Build an AWS SigV4 query-string presigned URL (UNSIGNED-PAYLOAD) for S3/R2."""
+    now = now_utc or datetime.now(UTC)
+    amz_date = now.strftime("%Y%m%dT%H%M%SZ")
+    datestamp = now.strftime("%Y%m%d")
+    ttl = max(60, min(604_800, int(expires_seconds)))
+
+    parsed = urlsplit(endpoint_url.rstrip("/"))
+    host = parsed.netloc
+    clean_key = key.lstrip("/")
+    encoded_key = quote(clean_key, safe="/-_.~")
+    canonical_uri = f"/{quote(bucket, safe='-_.~')}/{encoded_key}"
+    credential_scope = f"{datestamp}/{region}/s3/aws4_request"
+
+    query_params = [
+        ("X-Amz-Algorithm", "AWS4-HMAC-SHA256"),
+        ("X-Amz-Credential", f"{access_key_id}/{credential_scope}"),
+        ("X-Amz-Date", amz_date),
+        ("X-Amz-Expires", str(ttl)),
+        ("X-Amz-SignedHeaders", "host"),
+    ]
+    query_params.sort(key=lambda kv: kv[0])
+    canonical_querystring = "&".join(
+        f"{quote(k, safe='-_.~')}={quote(v, safe='-_.~')}" for k, v in query_params
+    )
+    canonical_headers = f"host:{host}\n"
+    canonical_request = "\n".join(
+        [
+            method.upper(),
+            canonical_uri,
+            canonical_querystring,
+            canonical_headers,
+            "host",
+            "UNSIGNED-PAYLOAD",
+        ]
+    )
+    string_to_sign = "\n".join(
+        [
+            "AWS4-HMAC-SHA256",
+            amz_date,
+            credential_scope,
+            hashlib.sha256(canonical_request.encode("utf-8")).hexdigest(),
+        ]
+    )
+    signing_key = _sigv4_signing_key(secret_access_key, datestamp, region=region)
+    signature = hmac.new(signing_key, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{parsed.scheme}://{host}{canonical_uri}?{canonical_querystring}&X-Amz-Signature={signature}"
+
+
 def _read_bytes_and_sha256(path: str) -> tuple[bytes, str]:
     with open(path, "rb") as fh:
         data = fh.read()
@@ -167,7 +266,7 @@ def _write_bytes_file(path: str, data: bytes) -> None:
 
 
 class R2OffloadClient:
-    """Async Cloudflare R2 client backed by httpx + AWS SigV4."""
+    """Async S3/R2/B2 client backed by httpx + AWS SigV4 (zero boto3)."""
 
     def __init__(
         self,
@@ -176,13 +275,56 @@ class R2OffloadClient:
         bucket: str,
         access_key_id: str,
         secret_access_key: str,
+        region: str = "auto",
         timeout: float = 30.0,
+        transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.endpoint_url = endpoint_url.rstrip("/")
         self.bucket = bucket
         self.access_key_id = access_key_id
         self.secret_access_key = secret_access_key
+        self.region = infer_s3_region(self.endpoint_url, region)
         self.timeout = timeout
+        self.transport = transport
+
+    def _new_http_client(self) -> httpx.AsyncClient:
+        kwargs: dict[str, object] = {"timeout": self.timeout, "follow_redirects": False}
+        if self.transport is not None:
+            kwargs["transport"] = self.transport
+        return httpx.AsyncClient(**kwargs)
+
+    async def put_bytes(
+        self,
+        data: bytes,
+        key: str,
+        content_type: str,
+        *,
+        cache_control: str = "private, max-age=604800, immutable",
+        client: httpx.AsyncClient | None = None,
+    ) -> bool:
+        sha256_hex = hashlib.sha256(data).hexdigest()
+        url, headers = sign_aws_sigv4_headers(
+            method="PUT",
+            endpoint_url=self.endpoint_url,
+            bucket=self.bucket,
+            key=key,
+            access_key_id=self.access_key_id,
+            secret_access_key=self.secret_access_key,
+            payload_sha256=sha256_hex,
+            content_type=content_type,
+            region=self.region,
+        )
+        if cache_control:
+            headers["Cache-Control"] = cache_control
+        if client is not None:
+            resp = await client.put(url, content=data, headers=headers)
+        else:
+            async with self._new_http_client() as own:
+                resp = await own.put(url, content=data, headers=headers)
+        if 200 <= resp.status_code < 300:
+            return True
+        log.warning("r2.put_failed", key=key, status=resp.status_code)
+        return False
 
     async def put_file(
         self,
@@ -190,6 +332,7 @@ class R2OffloadClient:
         key: str,
         content_type: str,
         *,
+        cache_control: str = "private, max-age=604800, immutable",
         client: httpx.AsyncClient | None = None,
     ) -> bool:
         data, sha256_hex = await asyncio.to_thread(_read_bytes_and_sha256, local_path)
@@ -202,17 +345,51 @@ class R2OffloadClient:
             secret_access_key=self.secret_access_key,
             payload_sha256=sha256_hex,
             content_type=content_type,
+            region=self.region,
         )
-        headers["Cache-Control"] = "private, max-age=604800, immutable"
+        if cache_control:
+            headers["Cache-Control"] = cache_control
         if client is not None:
             resp = await client.put(url, content=data, headers=headers)
         else:
-            async with httpx.AsyncClient(timeout=self.timeout) as own:
+            async with self._new_http_client() as own:
                 resp = await own.put(url, content=data, headers=headers)
         if 200 <= resp.status_code < 300:
             return True
         log.warning("r2.put_failed", key=key, status=resp.status_code)
         return False
+
+    async def head_object(
+        self,
+        key: str,
+        *,
+        client: httpx.AsyncClient | None = None,
+    ) -> int | None:
+        """Return object Content-Length in bytes if present (`HTTP 200`), else `None`."""
+        empty_sha = hashlib.sha256(b"").hexdigest()
+        url, headers = sign_aws_sigv4_headers(
+            method="HEAD",
+            endpoint_url=self.endpoint_url,
+            bucket=self.bucket,
+            key=key,
+            access_key_id=self.access_key_id,
+            secret_access_key=self.secret_access_key,
+            payload_sha256=empty_sha,
+            region=self.region,
+        )
+        if client is not None:
+            resp = await client.head(url, headers=headers)
+        else:
+            async with self._new_http_client() as own:
+                resp = await own.head(url, headers=headers)
+        if resp.status_code != 200:
+            return None
+        raw_len = (resp.headers.get("content-length") or "").strip()
+        try:
+            length = int(raw_len)
+        except ValueError:
+            return 0
+        return length if length >= 0 else 0
 
     async def download_to_file(
         self,
@@ -230,11 +407,12 @@ class R2OffloadClient:
             access_key_id=self.access_key_id,
             secret_access_key=self.secret_access_key,
             payload_sha256=empty_sha,
+            region=self.region,
         )
         if client is not None:
             resp = await client.get(url, headers=headers)
         else:
-            async with httpx.AsyncClient(timeout=self.timeout) as own:
+            async with self._new_http_client() as own:
                 resp = await own.get(url, headers=headers)
         if resp.status_code != 200 or not resp.content:
             return False
@@ -256,11 +434,12 @@ class R2OffloadClient:
             access_key_id=self.access_key_id,
             secret_access_key=self.secret_access_key,
             payload_sha256=empty_sha,
+            region=self.region,
         )
         if client is not None:
             resp = await client.delete(url, headers=headers)
         else:
-            async with httpx.AsyncClient(timeout=self.timeout) as own:
+            async with self._new_http_client() as own:
                 resp = await own.delete(url, headers=headers)
         return resp.status_code in (200, 204, 404)
 
@@ -276,7 +455,114 @@ def build_r2_client(settings: Settings) -> R2OffloadClient | None:
         bucket=settings.r2_bucket.strip(),
         access_key_id=settings.r2_access_key_id.strip(),
         secret_access_key=settings.r2_secret_access_key.strip(),
+        region="auto",
     )
+
+
+def resolve_b2_endpoint(settings: Settings) -> str | None:
+    explicit = (getattr(settings, "b2_endpoint_url", "") or "").strip().rstrip("/")
+    if not explicit:
+        return None
+    parsed = urlsplit(explicit)
+    if parsed.scheme == "https" and parsed.hostname:
+        return explicit
+    return None
+
+
+def is_b2_configured(settings: Settings) -> bool:
+    endpoint = resolve_b2_endpoint(settings)
+    bucket = (getattr(settings, "b2_bucket", "") or "").strip()
+    access_key = (getattr(settings, "b2_access_key_id", "") or "").strip()
+    secret_key = (getattr(settings, "b2_secret_access_key", "") or "").strip()
+    return bool(
+        endpoint
+        and bucket
+        and _SAFE_BUCKET_RE.fullmatch(bucket)
+        and access_key
+        and secret_key
+    )
+
+
+def build_b2_client(settings: Settings) -> R2OffloadClient | None:
+    if not is_b2_configured(settings):
+        return None
+    endpoint = resolve_b2_endpoint(settings)
+    if not endpoint:
+        return None
+    return R2OffloadClient(
+        endpoint_url=endpoint,
+        bucket=settings.b2_bucket.strip(),
+        access_key_id=settings.b2_access_key_id.strip(),
+        secret_access_key=settings.b2_secret_access_key.strip(),
+        region=getattr(settings, "b2_region", "auto") or "auto",
+    )
+
+
+def presign_r2_put_url(
+    settings: Settings,
+    key: str,
+    *,
+    expires_seconds: int = 1800,
+) -> str | None:
+    """Mint a short-lived SigV4 PUT presigned URL for direct Edge Worker -> R2 uploads."""
+    if not is_r2_configured(settings):
+        return None
+    endpoint = resolve_r2_endpoint(settings)
+    if not endpoint:
+        return None
+    clean_key = (key or "").strip().lstrip("/")
+    if not clean_key or ".." in clean_key.split("/") or "\\" in clean_key:
+        return None
+    return sign_aws_sigv4_presigned_url(
+        method="PUT",
+        endpoint_url=endpoint,
+        bucket=settings.r2_bucket.strip(),
+        key=clean_key,
+        access_key_id=settings.r2_access_key_id.strip(),
+        secret_access_key=settings.r2_secret_access_key.strip(),
+        expires_seconds=expires_seconds,
+        region="auto",
+    )
+
+
+async def verify_r2_object_size(settings: Settings, key: str) -> int | None:
+    """HEAD `key` on R2 to confirm upload completed and return its exact size in bytes."""
+    client = build_r2_client(settings)
+    if client is None:
+        return None
+    try:
+        return await client.head_object(key)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("r2.head_error", key=key, err=str(exc))
+        return None
+
+
+async def mirror_early_segment_to_r2(
+    settings: Settings,
+    local_path: str,
+    key: str,
+) -> bool:
+    """Best-effort mirror of the first N HLS `.ts` segments to R2 `hot/<key>` (auto-expired by lifecycle)."""
+    max_segs = int(getattr(settings, "r2_offload_early_segments", 2) or 0)
+    if max_segs <= 0 or not is_r2_early_segment_key(key, max_segs):
+        return False
+    client = build_r2_client(settings)
+    if client is None:
+        return False
+    hot_key = f"hot/{key.strip().lstrip('/')}"
+    try:
+        ok = await client.put_file(
+            local_path,
+            hot_key,
+            "video/mp2t",
+            cache_control="private, max-age=432000, immutable",
+        )
+        if ok:
+            log.info("r2.early_segment_mirrored", key=hot_key)
+        return ok
+    except Exception as exc:  # noqa: BLE001
+        log.warning("r2.early_segment_mirror_error", key=hot_key, err=str(exc))
+        return False
 
 
 async def mirror_thumbnail_to_r2(
@@ -318,6 +604,23 @@ async def mirror_backup_to_r2(settings: Settings, local_path: str, key: str) -> 
         return False
 
 
+async def mirror_backup_to_b2(settings: Settings, local_path: str, key: str) -> bool:
+    """Best-effort secondary multi-cloud mirror of a compressed SQLite backup (e.g. Backblaze B2)."""
+    if not getattr(settings, "b2_offload_backups", True):
+        return False
+    client = build_b2_client(settings)
+    if client is None:
+        return False
+    try:
+        ok = await client.put_file(local_path, key, "application/gzip")
+        if ok:
+            log.info("b2.backup_mirrored", key=key)
+        return ok
+    except Exception as exc:  # noqa: BLE001
+        log.warning("b2.backup_mirror_error", key=key, err=str(exc))
+        return False
+
+
 async def fetch_r2_thumbnail_to_file(settings: Settings, key: str, dest_path: str) -> bool:
     """Try fetching a thumbnail/storyboard from Cloudflare R2 before falling back to Telegram."""
     if not getattr(settings, "r2_offload_thumbnails", True) or not is_r2_thumbnail_key(key):
@@ -333,7 +636,7 @@ async def fetch_r2_thumbnail_to_file(settings: Settings, key: str, dest_path: st
 
 
 async def delete_r2_objects_best_effort(settings: Settings, *keys: str | None) -> int:
-    """Best-effort cleanup of mirrored thumbnails, storyboards, or expired backups in R2."""
+    """Best-effort cleanup of mirrored thumbnails, storyboards, exports, or expired backups in R2."""
     client = build_r2_client(settings)
     if client is None:
         return 0
@@ -346,4 +649,21 @@ async def delete_r2_objects_best_effort(settings: Settings, *keys: str | None) -
                 deleted += 1
         except Exception as exc:  # noqa: BLE001
             log.warning("r2.delete_error", key=key, err=str(exc))
+    return deleted
+
+
+async def delete_b2_objects_best_effort(settings: Settings, *keys: str | None) -> int:
+    """Best-effort cleanup of expired backups in secondary S3 / Backblaze B2."""
+    client = build_b2_client(settings)
+    if client is None:
+        return 0
+    deleted = 0
+    for key in keys:
+        if not key or not key.strip():
+            continue
+        try:
+            if await client.delete_object(key.strip()):
+                deleted += 1
+        except Exception as exc:  # noqa: BLE001
+            log.warning("b2.delete_error", key=key, err=str(exc))
     return deleted

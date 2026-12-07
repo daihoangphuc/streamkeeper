@@ -79,6 +79,12 @@ class ExportFailRequest(BaseModel):
     error: str = "export failed on edge worker"
 
 
+class CompleteExportJobRequest(BaseModel):
+    job_id: str
+    storage_key: str
+    size_bytes: int = Field(ge=1, le=5 * 1024 * 1024 * 1024)
+
+
 class NodeResponse(BaseModel):
     id: str
     node_name: str

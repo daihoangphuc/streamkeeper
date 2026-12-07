@@ -33,6 +33,10 @@
 /favicon.ico
   Cache-Control: public, max-age=604800
 
+/manifest.webmanifest
+  Content-Type: application/manifest+json; charset=utf-8
+  Cache-Control: public, max-age=86400
+
 /install-edge.sh
   Content-Type: text/plain; charset=utf-8
   Cache-Control: public, max-age=300

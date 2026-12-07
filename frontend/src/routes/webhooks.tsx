@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { Loader2, Plus, RefreshCw, Trash2, Webhook as WebhookIcon } from "lucide-react";
+import { Loader2, Plus, RefreshCw, Send, Trash2, Webhook as WebhookIcon } from "lucide-react";
 import { Topbar } from "@/components/app-shell";
 import { lazyToast as toast } from "@/lib/lazy-toast";
 import { LoadError } from "@/components/load-error";
@@ -127,8 +127,8 @@ function WebhooksPage() {
 
         <p className="font-mono text-[11px] text-muted-foreground">
           {vi
-            ? "Mỗi request webhook được ký HMAC-SHA256 kèm secret đã cấu hình. Để thay đổi cấu hình endpoint, hãy xoá và tạo lại webhook."
-            : "Webhook payloads are signed with HMAC-SHA256 using your configured secret. Delete and recreate an endpoint to update its URL or events."}
+            ? "Tự động định dạng chuẩn mở cho Discord (Rich Embeds), Slack (Blocks), ntfy (Push Headers) hoặc JSON chung kèm chữ ký HMAC-SHA256."
+            : "Automatically formats payloads for Discord (Rich Embeds), Slack (Blocks), ntfy (Push Headers), or generic JSON with HMAC-SHA256 signatures."}
         </p>
       </div>
     </>
@@ -147,8 +147,30 @@ function WebhookRow({
   const tr = useT();
   const vi = useLang() !== "en";
   const [busy, setBusy] = useState(false);
+  const [testing, setTesting] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+
+  async function sendTestPing() {
+    if (testing || busy) return;
+    setTesting(true);
+    setError(null);
+    try {
+      const res = await webhooksRepository.test(webhook.id);
+      toast.success(
+        vi
+          ? `Gửi thử thành công (${res.provider} · HTTP ${res.status_code})`
+          : `Test ping delivered (${res.provider} · HTTP ${res.status_code})`,
+        { description: webhook.url },
+      );
+    } catch (err) {
+      setError(err);
+      const info = describeApiError(err);
+      toast.error(info.title, { description: info.message });
+    } finally {
+      setTesting(false);
+    }
+  }
 
   async function remove() {
     setBusy(true);
@@ -211,21 +233,39 @@ function WebhookRow({
           </div>
         ) : null}
       </div>
-      <Button
-        type="button"
-        variant="outline"
-        size="iconSm"
-        onClick={() => setConfirmOpen(true)}
-        disabled={busy}
-        aria-label={vi ? `Xoá webhook ${webhook.url}` : `Delete webhook ${webhook.url}`}
-        className="touch-expand shrink-0 text-muted-foreground hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
-      >
-        {busy ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-        ) : (
-          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-        )}
-      </Button>
+      <div className="flex shrink-0 items-center gap-1.5">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => void sendTestPing()}
+          disabled={busy || testing}
+          aria-label={vi ? `Gửi thử tới ${webhook.url}` : `Send test ping to ${webhook.url}`}
+          className="touch-expand gap-1.5"
+        >
+          {testing ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          ) : (
+            <Send className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+          )}
+          <span className="hidden sm:inline">{vi ? "Gửi thử" : "Test"}</span>
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="iconSm"
+          onClick={() => setConfirmOpen(true)}
+          disabled={busy || testing}
+          aria-label={vi ? `Xoá webhook ${webhook.url}` : `Delete webhook ${webhook.url}`}
+          className="touch-expand shrink-0 text-muted-foreground hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
+        >
+          {busy ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          ) : (
+            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+          )}
+        </Button>
+      </div>
     </div>
   );
 }
@@ -282,8 +322,8 @@ function NewWebhookDialog({ targets, onCreated }: { targets: TargetOut[]; onCrea
           <DialogTitle>{vi ? "Tạo webhook mới" : "New webhook"}</DialogTitle>
           <DialogDescription>
             {vi
-              ? "Nhận thông báo HTTP POST JSON theo thời gian thực khi sự kiện xảy ra."
-              : "Receive real-time HTTP POST JSON notifications when events occur."}
+              ? "Hỗ trợ tự động định dạng cho Discord, Slack, ntfy.sh (hoặc ?format=ntfy) và mọi endpoint HTTPS JSON."
+              : "Auto-formats for Discord, Slack, ntfy.sh (or ?format=ntfy), and any custom HTTPS JSON endpoint."}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -303,7 +343,7 @@ function NewWebhookDialog({ targets, onCreated }: { targets: TargetOut[]; onCrea
               spellCheck={false}
               value={url}
               onChange={(e) => setUrl(e.target.value)}
-              placeholder="https://hooks.example.com/streamkeeper"
+              placeholder="https://discord.com/api/webhooks/… | https://ntfy.sh/topic | https://hooks.slack.com/…"
               className="font-mono"
             />
           </div>

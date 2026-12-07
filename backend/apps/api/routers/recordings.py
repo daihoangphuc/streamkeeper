@@ -801,9 +801,12 @@ async def get_export_job(
 
     download_url = None
     if job.state == "done":
-        exp = int(time.time()) + EXPORT_TTL_SECONDS
-        sig = _export_sign(job.job_id, exp)
-        download_url = f"/api/v1/recordings/{job.recording_id}/export-download?job_id={job.job_id}&exp={exp}&sig={sig}"
+        if job.remote_r2_key:
+            download_url = await get_storage().presign_download(job.remote_r2_key, download=True)
+        else:
+            exp = int(time.time()) + EXPORT_TTL_SECONDS
+            sig = _export_sign(job.job_id, exp)
+            download_url = f"/api/v1/recordings/{job.recording_id}/export-download?job_id={job.job_id}&exp={exp}&sig={sig}"
 
     return {
         "job_id": job.job_id,
@@ -970,6 +973,12 @@ async def export_download(
 
     if job.state != "done" or job.recording_id != recording_id:
         raise HTTPException(status_code=404, detail="file not found")
+
+    if job.remote_r2_key:
+        from fastapi.responses import RedirectResponse
+
+        signed_r2_url = await get_storage().presign_download(job.remote_r2_key, download=True)
+        return RedirectResponse(url=signed_r2_url, status_code=307)
 
     if not job.file_path or not await asyncio.to_thread(os.path.exists, job.file_path):
         raise HTTPException(status_code=404, detail="file not found")

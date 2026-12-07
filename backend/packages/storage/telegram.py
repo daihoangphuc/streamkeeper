@@ -223,6 +223,25 @@ class TelegramStorage(SignedUrlMixin):
                         except OSError:
                             pass
 
+            # Optional Cloudflare R2 Hot-Tier mirror for first N early HLS segments
+            # (`hot/<key>`, lifecycle-expired in 5d) — zero impact when R2 is unset.
+            from packages.storage.r2_offload import (
+                is_r2_configured,
+                is_r2_early_segment_key,
+                mirror_early_segment_to_r2,
+            )
+
+            r2_hot_limit = int(getattr(self.settings, "r2_offload_early_segments", 2) or 0)
+            if (
+                r2_hot_limit > 0
+                and is_r2_early_segment_key(key, r2_hot_limit)
+                and is_r2_configured(self.settings)
+            ):
+                try:
+                    await mirror_early_segment_to_r2(self.settings, path, key)
+                except Exception as exc:  # noqa: BLE001
+                    log.debug("telegram.r2_early_mirror_skipped", key=key, error=str(exc))
+
             return UploadResult(key=key, size_bytes=size)
         except Exception as e:
             async with session_scope() as session:
