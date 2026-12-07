@@ -182,7 +182,19 @@ async def require_node_auth(
     )
     if required_scope is None or required_scope not in (token_row.scopes or []):
         raise HTTPException(status_code=403, detail="Node token scope does not allow this action")
-    log.info("edge_node.request", node_id=str(node.id), node_name=node.node_name, path=path)
+    if path.endswith(
+        (
+            "/heartbeat",
+            "/claim-job",
+            "/claim-export-job",
+            "/report-progress",
+            "/report-export-progress",
+            "/upload-segment",
+        )
+    ):
+        log.debug("edge_node.request", node_id=str(node.id), node_name=node.node_name, path=path)
+    else:
+        log.info("edge_node.request", node_id=str(node.id), node_name=node.node_name, path=path)
     return AuthenticatedNode(node, list(token_row.scopes or []))
 
 
