@@ -102,7 +102,7 @@ export function PublicContentSkeleton({ label }: { label?: string }) {
 export function AppShellSkeleton({ label }: { label?: string }) {
   return (
     <div
-      className="app-frame flex w-full overflow-hidden bg-background"
+      className="app-frame relative flex w-full overflow-clip bg-background"
       role="status"
       aria-busy="true"
       aria-label={label ?? "Loading…"}

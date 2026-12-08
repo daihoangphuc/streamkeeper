@@ -71,7 +71,10 @@ function SidebarNavList({
   const items = NAV_DEFINITIONS.filter((item) => !item.adminOnly || isAdmin);
 
   return (
-    <nav aria-label={tr("shell.navTitle")} className="flex-1 space-y-0.5 overflow-y-auto p-3">
+    <nav
+      aria-label={tr("shell.navTitle")}
+      className="flex-1 space-y-0.5 overflow-y-auto overscroll-y-contain p-3"
+    >
       {items.map(({ to, labelKey, icon: Icon }) => {
         const label = tr(labelKey);
         const active = to === "/dashboard" ? pathname === "/dashboard" : pathname.startsWith(to);

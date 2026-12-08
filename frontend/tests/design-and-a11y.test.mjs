@@ -446,5 +446,22 @@ await test("design system, a11y and modularity regressions", async () => {
     "player-timeline.tsx must drive the playhead via rAF and GPU-composited scaleX",
   );
 
+  const stylesSrc = fs.readFileSync(path.resolve(srcDir, "styles.css"), "utf8");
+  assert.match(
+    stylesSrc,
+    /\.app-frame\s*\{[\s\S]*position:\s*relative;[\s\S]*overflow:\s*clip;/,
+    "styles.css .app-frame must set position: relative and overflow: clip to contain sr-only/absolute descendants",
+  );
+  assert.match(
+    stylesSrc,
+    /html:has\(\.app-frame\)[\s\S]*overflow:\s*clip;/,
+    "styles.css must lock root document scrolling while .app-frame is mounted to prevent double scrollbars",
+  );
+  assert.match(
+    rootSrc,
+    /<main[\s\S]*id="main-content"[\s\S]*className="[^"]*\brelative\b[^"]*\boverflow-y-auto\b[^"]*\boverscroll-y-contain\b/,
+    "routes/__root.tsx #main-content must be relative + overflow-y-auto + overscroll-y-contain",
+  );
+
   console.log("design system, a11y & modularity regressions: OK");
 });

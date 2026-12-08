@@ -313,7 +313,7 @@ function RootContent() {
       ) : !readyToRenderWorkspace ? (
         <WorkspaceBootSkeleton label={!bffChecked ? tr("auth.checking") : tr("auth.authorizing")} />
       ) : (
-        <div className="app-frame flex w-full overflow-hidden">
+        <div className="app-frame relative flex w-full overflow-clip">
           <a
             href="#main-content"
             className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:outline-none focus:ring-2 focus:ring-ring"
@@ -329,7 +329,7 @@ function RootContent() {
           <main
             id="main-content"
             tabIndex={-1}
-            className="flex min-w-0 flex-1 flex-col overflow-y-auto focus:outline-none"
+            className="relative flex min-w-0 flex-1 flex-col overflow-y-auto overscroll-y-contain focus:outline-none"
           >
             <Suspense fallback={<RoutePageSkeleton />}>
               <Outlet />

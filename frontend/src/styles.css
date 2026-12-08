@@ -597,12 +597,23 @@ html.theme-transitioning *:not(video):not(.sk-spinner):not(.sk-route-bar) {
  * ------------------------------------------------------------------ */
 
 .app-frame {
+  position: relative;
   height: 100vh;
   height: 100dvh;
+  overflow: hidden;
+  overflow: clip;
 }
 .min-app-frame {
   min-height: 100vh;
   min-height: 100dvh;
+}
+/* Lock document scroll whenever the fixed-viewport Admin shell (.app-frame) is mounted
+   so no absolute/sr-only descendant or portal can ever spawn a second outer scrollbar. */
+html:has(.app-frame),
+body:has(.app-frame) {
+  height: 100%;
+  overflow: hidden;
+  overflow: clip;
 }
 
 /* Giữ icon nhỏ (24–32px) nhưng mở vùng chạm ra ~44x44px bằng pseudo-element. */
