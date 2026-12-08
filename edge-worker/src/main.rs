@@ -36,6 +36,7 @@ fn print_help() {
            HEARTBEAT_INTERVAL          Heartbeat interval in seconds (default: 10)\n\
            CLAIM_POLL_INTERVAL         Job claim poll interval in seconds (default: 1.5)\n\
            HLS_SEGMENT_SECONDS         HLS segment length in seconds, 2..30 (default: 10)\n\
+           HLS_CONTAINER               HLS container format: ts (default) or fmp4 (CMAF .m4s + init.mp4)\n\
            TIKTOK_WORKER_RESOLVER_URL  Optional Cloudflare Worker resolver URL(s), comma-separated\n\
            TIKTOK_WORKER_RESOLVER_KEY  Optional X-Resolver-Key for Cloudflare Worker resolver\n\
            ENABLE_DISTRIBUTED_EXPORT   Enable distributed MP4 remux exports (default: false)\n\

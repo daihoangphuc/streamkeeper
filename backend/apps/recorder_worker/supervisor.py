@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from weakref import WeakKeyDictionary
 
 from packages.adapters.base import StreamRendition
+from packages.core.hls import is_safe_hls_init
 from packages.core.logging import get_logger
 
 log = get_logger("recorder.supervisor")
@@ -175,7 +176,27 @@ def tail_file(path: str, limit: int = 800) -> str | None:
 # dir, alongside a single index.m3u8 that every ffmpeg respawn appends to.
 
 PLAYLIST_NAME = "index.m3u8"
-_SEGMENT_RE = re.compile(r"^seg_(\d+)(?:_(?:part\d+|p\d+))?\.ts$", re.IGNORECASE)
+_SEGMENT_RE = re.compile(r"^seg_(\d+)(?:_(?:part\d+|p\d+))?\.(?:ts|m4s)$", re.IGNORECASE)
+
+
+def normalize_hls_container(raw: str | None) -> str:
+    val = (raw or "ts").strip().lower()
+    if val in ("fmp4", "cmaf", "m4s"):
+        return "fmp4"
+    return "ts"
+
+
+def init_file_names(out_dir: str) -> list[str]:
+    """Sorted list of finished CMAF init segment filenames (`init.mp4`, `init_NNNNN.mp4`)."""
+    try:
+        with os.scandir(out_dir) as it:
+            return sorted(
+                entry.name
+                for entry in it
+                if entry.is_file() and is_safe_hls_init(entry.name)
+            )
+    except OSError:
+        return []
 
 
 def playlist_path(out_dir: str) -> str:
@@ -448,8 +469,9 @@ async def start_ffmpeg_hls(
     headers: dict[str, str] | None = None,
     proxy: str | None = None,
     input_protocol: str | None = None,
+    container: str | None = None,
 ) -> asyncio.subprocess.Process:
-    """Spawn ffmpeg writing MPEG-TS segments + an appended HLS playlist.
+    """Spawn ffmpeg writing MPEG-TS or fMP4/CMAF segments + an appended HLS playlist.
 
     Flag rationale (do not change without measuring):
       hls_list_size 0        keep every segment in the playlist (this is a VOD
@@ -467,9 +489,32 @@ async def start_ffmpeg_hls(
                              player's timeline breaks at the join.
     """
     os.makedirs(out_dir, exist_ok=True)
+    use_fmp4 = normalize_hls_container(container) == "fmp4"
     flags = "append_list+omit_endlist+independent_segments+temp_file"
     if discontinuity:
         flags += "+discont_start"
+    if use_fmp4:
+        init_name = (
+            f"init_{start_number:05d}.mp4"
+            if (start_number > 0 and discontinuity)
+            else "init.mp4"
+        )
+        container_args = [
+            "-hls_segment_type", "fmp4",
+            "-hls_fmp4_init_filename", init_name,
+            "-hls_flags", flags,
+            "-hls_start_number_source", "generic",
+            "-start_number", str(start_number),
+            "-hls_segment_filename", os.path.join(out_dir, "seg_%05d.m4s"),
+        ]
+    else:
+        container_args = [
+            "-hls_segment_type", "mpegts",
+            "-hls_flags", flags,
+            "-hls_start_number_source", "generic",
+            "-start_number", str(start_number),
+            "-hls_segment_filename", os.path.join(out_dir, "seg_%05d.ts"),
+        ]
     cmd = [
         "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "warning",
         "-threads", "1", "-probesize", "1000000", "-analyzeduration", "2000000",
@@ -486,11 +531,7 @@ async def start_ffmpeg_hls(
         # thể tải về. Giới hạn kích thước được thực thi ở tầng upload
         # (TelegramStorage._split_oversized_segment) chứ không phải ở muxer.
         "-hls_list_size", "0",
-        "-hls_segment_type", "mpegts",
-        "-hls_flags", flags,
-        "-hls_start_number_source", "generic",
-        "-start_number", str(start_number),
-        "-hls_segment_filename", os.path.join(out_dir, "seg_%05d.ts"),
+        *container_args,
         playlist_path(out_dir),
     ]
     # Same reasoning as start_ffmpeg: stderr must never be an unread PIPE or a
@@ -531,8 +572,10 @@ async def start_hls_recording(
 
         settings = get_settings()
 
+    container = normalize_hls_container(getattr(settings, "hls_container", "ts"))
     if start_ffmpeg_hls is _ORIG_START_FFMPEG_HLS and transmuxer.should_use_rust_transmuxer(settings):
         try:
+            rust_kwargs = {"container": container} if container == "fmp4" else {}
             return await transmuxer.start_rust_hls(
                 settings=settings,
                 url=url,
@@ -543,12 +586,14 @@ async def start_hls_recording(
                 headers=headers,
                 proxy=proxy,
                 input_protocol=input_protocol,
+                **rust_kwargs,
             )
         except Exception as exc:  # noqa: BLE001
             if getattr(settings, "recorder_engine", "auto") == "rust":
                 raise
             log.warning("transmuxer.start_fallback_ffmpeg", err=str(exc))
 
+    ffmpeg_kwargs = {"container": container} if container == "fmp4" else {}
     return await start_ffmpeg_hls(
         url,
         out_dir,
@@ -558,6 +603,7 @@ async def start_hls_recording(
         headers=headers,
         proxy=proxy,
         input_protocol=input_protocol,
+        **ffmpeg_kwargs,
     )
 
 

@@ -285,6 +285,11 @@ class Settings(BaseSettings):
     # o 10s tuong duong ~14.4 Mbps — du da so voi bitrate nguon TikTok. Chi ap
     # dung cho ban ghi MOI; ban ghi cu dai hon van phat binh thuong.
     hls_segment_seconds: int = 20
+    # Container format for HLS segments:
+    #   "ts"   (default) -- classic MPEG-TS (.ts, HLS v3), 100% legacy-compatible.
+    #   "fmp4" (opt-in)  -- CMAF fragmented MP4 (init.mp4 + .m4s, HLS v7): ~5-10%
+    #                       smaller payload, native MSE playback, improved HEVC support.
+    hls_container: str = "ts"
 
     # --- Streaming upload: cat dinh dung luong scratch ---------------------
     # Truoc day toan bo stream nam tren dia cho den khi live tat moi upload:

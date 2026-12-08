@@ -446,6 +446,153 @@ pub fn probe_ts_bytes_metadata(ts_bytes: &[u8]) -> StreamMetadata {
     meta
 }
 
+/// Inspect a CMAF / fMP4 initialization segment (`init.mp4`) in pure safe Rust to extract
+/// `resolution`, `video_codec`, and `audio_codec` without spawning `ffprobe`.
+#[must_use]
+pub fn probe_fmp4_init_metadata(init_bytes: &[u8]) -> StreamMetadata {
+    let mut meta = StreamMetadata::default();
+    scan_bmff_boxes(init_bytes, &mut meta, 0);
+    meta
+}
+
+fn scan_bmff_boxes(data: &[u8], meta: &mut StreamMetadata, depth: u8) {
+    if depth > 12 {
+        return;
+    }
+    let mut pos = 0usize;
+    while pos + 8 <= data.len() {
+        let raw_size =
+            u32::from_be_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]) as usize;
+        let fourcc = &data[pos + 4..pos + 8];
+        let (hdr_len, box_size) = if raw_size == 0 {
+            (8usize, data.len() - pos)
+        } else if raw_size == 1 {
+            if pos + 16 > data.len() {
+                break;
+            }
+            let ext = u64::from_be_bytes([
+                data[pos + 8],
+                data[pos + 9],
+                data[pos + 10],
+                data[pos + 11],
+                data[pos + 12],
+                data[pos + 13],
+                data[pos + 14],
+                data[pos + 15],
+            ]);
+            let Ok(sz) = usize::try_from(ext) else {
+                break;
+            };
+            (16usize, sz)
+        } else {
+            (8usize, raw_size)
+        };
+        if box_size < hdr_len || pos + box_size > data.len() {
+            break;
+        }
+        let body = &data[pos + hdr_len..pos + box_size];
+        match fourcc {
+            b"moov" | b"trak" | b"mdia" | b"minf" | b"stbl" => {
+                scan_bmff_boxes(body, meta, depth + 1);
+            }
+            b"stsd" if body.len() >= 8 => {
+                // FullBox (4B version+flags) + entry_count (4B)
+                scan_bmff_boxes(&body[8..], meta, depth + 1);
+            }
+            b"avc1" | b"avc3" if body.len() >= 78 => {
+                if meta.video_codec.is_none() {
+                    meta.video_codec = Some("h264".to_owned());
+                }
+                scan_bmff_boxes(&body[78..], meta, depth + 1);
+                if meta.resolution.is_none() {
+                    let w = u32::from(u16::from_be_bytes([body[24], body[25]]));
+                    let h = u32::from(u16::from_be_bytes([body[26], body[27]]));
+                    if (MIN_DIM..=MAX_DIM).contains(&w) && (MIN_DIM..=MAX_DIM).contains(&h) {
+                        meta.resolution = Some(format!("{w}x{h}"));
+                    }
+                }
+            }
+            b"hvc1" | b"hev1" if body.len() >= 78 => {
+                if meta.video_codec.is_none() {
+                    meta.video_codec = Some("hevc".to_owned());
+                }
+                scan_bmff_boxes(&body[78..], meta, depth + 1);
+                if meta.resolution.is_none() {
+                    let w = u32::from(u16::from_be_bytes([body[24], body[25]]));
+                    let h = u32::from(u16::from_be_bytes([body[26], body[27]]));
+                    if (MIN_DIM..=MAX_DIM).contains(&w) && (MIN_DIM..=MAX_DIM).contains(&h) {
+                        meta.resolution = Some(format!("{w}x{h}"));
+                    }
+                }
+            }
+            b"mp4a" if meta.audio_codec.is_none() => {
+                meta.audio_codec = Some("aac".to_owned());
+            }
+            b"avcC" if body.len() >= 8 => {
+                if meta.video_codec.is_none() {
+                    meta.video_codec = Some("h264".to_owned());
+                }
+                if meta.resolution.is_none() {
+                    let num_sps = usize::from(body[5] & 0x1F);
+                    let mut p = 6usize;
+                    for _ in 0..num_sps {
+                        if p + 2 > body.len() {
+                            break;
+                        }
+                        let slen = usize::from(u16::from_be_bytes([body[p], body[p + 1]]));
+                        p += 2;
+                        if p + slen > body.len() {
+                            break;
+                        }
+                        if let Some((w, h)) = parse_h264_sps_dimensions(&body[p..p + slen]) {
+                            meta.resolution = Some(format!("{w}x{h}"));
+                            break;
+                        }
+                        p += slen;
+                    }
+                }
+            }
+            b"hvcC" if body.len() >= 23 => {
+                if meta.video_codec.is_none() {
+                    meta.video_codec = Some("hevc".to_owned());
+                }
+                if meta.resolution.is_none() {
+                    let num_arrays = usize::from(body[22]);
+                    let mut p = 23usize;
+                    'outer: for _ in 0..num_arrays {
+                        if p + 3 > body.len() {
+                            break;
+                        }
+                        let nal_type = body[p] & 0x3F;
+                        let count = usize::from(u16::from_be_bytes([body[p + 1], body[p + 2]]));
+                        p += 3;
+                        for _ in 0..count {
+                            if p + 2 > body.len() {
+                                break 'outer;
+                            }
+                            let nlen = usize::from(u16::from_be_bytes([body[p], body[p + 1]]));
+                            p += 2;
+                            if p + nlen > body.len() {
+                                break 'outer;
+                            }
+                            if nal_type == 33 {
+                                if let Some((w, h)) = parse_hevc_sps_dimensions(&body[p..p + nlen])
+                                {
+                                    meta.resolution = Some(format!("{w}x{h}"));
+                                    break 'outer;
+                                }
+                            }
+                            p += nlen;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        pos += box_size;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

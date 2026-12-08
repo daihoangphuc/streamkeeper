@@ -21,6 +21,7 @@ from fastapi.responses import FileResponse, Response
 
 from packages.core.hls import (
     filter_hls_manifest_by_range,
+    is_safe_hls_init,
     local_ts_segment_modes,
     local_ts_segment_sizes,
     manifest_has_track_map,
@@ -38,12 +39,15 @@ router = APIRouter(prefix="/media", tags=["media"])
 MIME = {
     ".m3u8": "application/vnd.apple.mpegurl",
     ".ts": "video/mp2t",
+    ".m4s": "video/iso.segment",
     ".mp4": "video/mp4",
     ".jpg": "image/jpeg",
     # Thumbnail mới dùng WebP (P3). Thiếu dòng này thì FileResponse trả
     # application/octet-stream và <img> ở trang Recordings không render.
     ".webp": "image/webp",
 }
+
+_EXT_X_MAP_REWRITE_RE = re.compile(r'^(#EXT-X-MAP:URI=")([^"?#]+)(".*)$', re.IGNORECASE)
 
 
 def _rewrite_manifest(
@@ -75,6 +79,12 @@ def _rewrite_manifest(
         stripped = line.strip()
         if stripped and not stripped.startswith("#") and "?" not in stripped:
             out.append(stripped + query)
+        elif stripped.upper().startswith("#EXT-X-MAP:"):
+            m_map = _EXT_X_MAP_REWRITE_RE.match(stripped)
+            if m_map:
+                out.append(f"{m_map.group(1)}{m_map.group(2)}{query}{m_map.group(3)}")
+            else:
+                out.append(line)
         else:
             out.append(line)
     return "\n".join(out) + "\n"
@@ -263,14 +273,17 @@ async def serve_media(
         )
 
     headers: dict[str, str] = {"Accept-Ranges": "bytes"}
-    if ext == ".ts":
+    if ext in (".ts", ".m4s"):
         headers["Cache-Control"] = "private, max-age=604800, stale-while-revalidate=86400, immutable"
     elif ext in (".jpg", ".webp"):
         headers["Cache-Control"] = "private, max-age=604800, stale-while-revalidate=86400, immutable"
     elif ext == ".mp4":
-        # Export/remux output (+faststart, moov dau file): tua duoc ngay nho
-        # 206 Partial Content (FileResponse tu cat theo header Range).
-        headers["Cache-Control"] = "private, max-age=3600, stale-while-revalidate=86400"
+        if is_safe_hls_init(os.path.basename(key)):
+            headers["Cache-Control"] = "private, max-age=604800, stale-while-revalidate=86400, immutable"
+        else:
+            # Export/remux output (+faststart, moov dau file): tua duoc ngay nho
+            # 206 Partial Content (FileResponse tu cat theo header Range).
+            headers["Cache-Control"] = "private, max-age=3600, stale-while-revalidate=86400"
     if dl:
         safe_name = _safe_content_disposition_filename(key)
         headers["Content-Disposition"] = f'attachment; filename="{safe_name}"'

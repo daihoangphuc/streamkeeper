@@ -16,7 +16,7 @@ from uuid import UUID
 from sqlalchemy import exists, func, select, update
 
 from apps.worker.queue import finalize_queue
-from packages.core.hls import parse_extinf_segments
+from packages.core.hls import is_safe_hls_init, parse_extinf_segments
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
 from packages.db.models import (
@@ -220,8 +220,11 @@ async def _delete_recording_objects_locked(rec_uuid: UUID) -> None:
                     if all_prefix_objs:
                         # Reference-safe GC: delete ONLY this recording's own manifest/thumb/storyboard
                         # and segments strictly unreferenced by any other recording or open window.
+                        # Never delete shared CMAF `init*.mp4` while other recordings/windows exist.
                         for obj_id, obj_key in all_prefix_objs:
                             if obj_key in protected_keys:
+                                continue
+                            if is_safe_hls_init(obj_key.rsplit("/", 1)[-1]):
                                 continue
                             if (
                                 obj_key == storage_key
@@ -269,6 +272,7 @@ async def _delete_recording_objects_locked(rec_uuid: UUID) -> None:
                             for seg_idx in range(row_start_seg, row_end_seg + 1):
                                 if not _is_seg_protected(seg_idx):
                                     exact_shared_keys.append(f"{prefix}/seg_{seg_idx:05d}.ts")
+                                    exact_shared_keys.append(f"{prefix}/seg_{seg_idx:05d}.m4s")
                 else:
                     tg_objects = all_prefix_objs
                     for extra_asset in (thumbnail_key, storyboard_key):

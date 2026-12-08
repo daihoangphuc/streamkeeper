@@ -15,6 +15,7 @@ from sqlalchemy import select
 from apps.api.export_jobs import export_jobs
 from packages.core.hls import (
     SAFE_HLS_SEGMENT_RE,
+    extract_ext_x_map_uri,
     local_ts_segment_sizes,
     manifest_needs_sanitization,
     parse_extinf_segments,
@@ -133,7 +134,7 @@ def export_ffmpeg_args(playlist: str, out_path: str, copy_audio: bool = True) ->
         "-loglevel",
         "error",
         "-allowed_extensions",
-        "ts,m3u8",
+        "ts,m3u8,m4s,mp4",
         "-protocol_whitelist",
         _ffmpeg_input_protocol_whitelist(playlist),
         "-i",
@@ -168,7 +169,7 @@ def export_reencode_args(playlist: str, out_path: str, hw_encoder: str | None = 
         "-loglevel",
         "error",
         "-allowed_extensions",
-        "ts,m3u8",
+        "ts,m3u8,m4s,mp4",
         "-protocol_whitelist",
         _ffmpeg_input_protocol_whitelist(playlist),
         "-i",
@@ -315,7 +316,19 @@ async def write_cached_export_playlist(
         found = 0
         for line in body.splitlines():
             uri = line.strip()
-            if not uri or uri.startswith("#"):
+            if not uri:
+                rewritten.append(line)
+                continue
+            if uri.upper().startswith("#EXT-X-MAP:"):
+                init_rel = extract_ext_x_map_uri(uri, allow_query=True)
+                if not init_rel:
+                    return None
+                init_path = storage.cache_path_for(f"{prefix}/{init_rel}")
+                if not await asyncio.to_thread(os.path.isfile, init_path):
+                    return None
+                rewritten.append(f'#EXT-X-MAP:URI="{init_path.replace(os.sep, "/")}"')
+                continue
+            if uri.startswith("#"):
                 rewritten.append(line)
                 continue
             relative = uri.split("?", 1)[0].split("#", 1)[0]
@@ -361,11 +374,20 @@ async def write_botapi_export_playlist(
         if seg_range is not None:
             body = filter_hls_manifest_by_range(body, seg_range)
         prefix = storage.prefix_of(storage_key)
-        entries: list[tuple[str, str]] = []
+        entries: list[tuple[str, str, bool]] = []
         for line in body.splitlines():
             uri = line.strip()
-            if not uri or uri.startswith("#"):
-                entries.append((line, ""))
+            if not uri:
+                entries.append((line, "", False))
+                continue
+            if uri.upper().startswith("#EXT-X-MAP:"):
+                init_rel = extract_ext_x_map_uri(uri, allow_query=True)
+                if not init_rel:
+                    return None
+                entries.append((line, f"{prefix}/{init_rel}", True))
+                continue
+            if uri.startswith("#"):
+                entries.append((line, "", False))
                 continue
             relative = uri.split("?", 1)[0].split("#", 1)[0]
             if not SAFE_HLS_SEGMENT_RE.fullmatch(relative):
@@ -374,9 +396,9 @@ async def write_botapi_export_playlist(
                 s_idx = parse_hls_segment_index(relative)
                 if s_idx is None or not (seg_range[0] <= s_idx <= seg_range[1]):
                     continue
-            entries.append((line, f"{prefix}/{relative}"))
+            entries.append((line, f"{prefix}/{relative}", False))
 
-        keys = {key for _, key in entries if key}
+        keys = {key for _, key, _ in entries if key}
         if not keys:
             return None
         async with session_scope() as session:
@@ -414,7 +436,10 @@ async def write_botapi_export_playlist(
             return None
         local_paths.update(item for item in resolved if item is not None)
 
-        rewritten = [local_paths[key] if key else line for line, key in entries]
+        rewritten = [
+            f'#EXT-X-MAP:URI="{local_paths[key]}"' if (key and is_map) else (local_paths[key] if key else line)
+            for line, key, is_map in entries
+        ]
         local_playlist = os.path.join(out_dir, "export-local.m3u8")
         await asyncio.to_thread(_write_text_sync, local_playlist, "\n".join(rewritten) + "\n")
         return local_playlist
@@ -589,7 +614,21 @@ async def run_export_job(
                 rewritten_lines: list[str] = []
                 for line in cleaned_manifest.splitlines():
                     uri = line.strip()
-                    if not uri or uri.startswith("#"):
+                    if not uri:
+                        rewritten_lines.append(line)
+                        continue
+                    if uri.upper().startswith("#EXT-X-MAP:"):
+                        init_rel = extract_ext_x_map_uri(uri, allow_query=True)
+                        if not init_rel:
+                            export_jobs.set_failed(job_id, "invalid hls manifest init segment")
+                            return
+                        abs_init = os.path.realpath(os.path.join(local_manifest_dir, init_rel))
+                        if not abs_init.startswith(base_real + os.sep):
+                            export_jobs.set_failed(job_id, "invalid hls manifest path")
+                            return
+                        rewritten_lines.append(f'#EXT-X-MAP:URI="{abs_init.replace(chr(92), "/")}"')
+                        continue
+                    if uri.startswith("#"):
                         rewritten_lines.append(line)
                         continue
                     rel = uri.split("?", 1)[0].split("#", 1)[0]

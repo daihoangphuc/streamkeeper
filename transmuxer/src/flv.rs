@@ -29,8 +29,11 @@ pub enum FlvEvent<'a> {
     VideoConfig {
         codec: VideoCodec,
         resolution: Option<(u32, u32)>,
+        decoder_config: &'a [u8],
     },
-    AudioConfig,
+    AudioConfig {
+        asc: &'a [u8],
+    },
     VideoFrame {
         codec: VideoCodec,
         annex_b: &'a [u8],
@@ -129,7 +132,9 @@ pub struct FlvDemuxer {
     vps: Vec<Vec<u8>>,
     sps: Vec<Vec<u8>>,
     pps: Vec<Vec<u8>>,
+    video_decoder_config: Vec<u8>,
     aac_config: Option<AacConfig>,
+    audio_specific_config: Vec<u8>,
     // 32-bit FLV millisecond timestamp unwrap state
     last_raw_ts_ms: Option<u32>,
     ts_wrap_offset_ms: i64,
@@ -156,7 +161,9 @@ impl FlvDemuxer {
             vps: Vec::new(),
             sps: Vec::new(),
             pps: Vec::new(),
+            video_decoder_config: Vec::new(),
             aac_config: None,
+            audio_specific_config: Vec::new(),
             last_raw_ts_ms: None,
             ts_wrap_offset_ms: 0,
             frame_scratch: Vec::with_capacity(32 * 1024),
@@ -283,9 +290,14 @@ impl FlvDemuxer {
         let aac_pkt_type = data[1];
         match aac_pkt_type {
             0 => {
-                let cfg = AacConfig::parse(&data[2..])?;
+                let asc = &data[2..];
+                let cfg = AacConfig::parse(asc)?;
                 self.aac_config = Some(cfg);
-                Ok(Some(FlvEvent::AudioConfig))
+                self.audio_specific_config.clear();
+                self.audio_specific_config.extend_from_slice(asc);
+                Ok(Some(FlvEvent::AudioConfig {
+                    asc: &self.audio_specific_config,
+                }))
             }
             1 => {
                 let raw_aac = &data[2..];
@@ -333,11 +345,15 @@ impl FlvDemuxer {
                 let cts_ms = read_si24(&data[2..5]);
                 match avc_pkt_type {
                     0 => {
-                        self.parse_avc_decoder_config(&data[5..])?;
+                        let raw_cfg = &data[5..];
+                        self.parse_avc_decoder_config(raw_cfg)?;
+                        self.video_decoder_config.clear();
+                        self.video_decoder_config.extend_from_slice(raw_cfg);
                         self.video_codec = Some(VideoCodec::H264);
                         Ok(Some(FlvEvent::VideoConfig {
                             codec: VideoCodec::H264,
                             resolution: self.resolution,
+                            decoder_config: &self.video_decoder_config,
                         }))
                     }
                     1 => self.convert_avc_nalus(&data[5..], dts_ms, cts_ms, is_keyframe_hdr),
@@ -354,11 +370,15 @@ impl FlvDemuxer {
                 let cts_ms = read_si24(&data[2..5]);
                 match pkt_type {
                     0 => {
-                        self.parse_hevc_decoder_config(&data[5..])?;
+                        let raw_cfg = &data[5..];
+                        self.parse_hevc_decoder_config(raw_cfg)?;
+                        self.video_decoder_config.clear();
+                        self.video_decoder_config.extend_from_slice(raw_cfg);
                         self.video_codec = Some(VideoCodec::Hevc);
                         Ok(Some(FlvEvent::VideoConfig {
                             codec: VideoCodec::Hevc,
                             resolution: self.resolution,
+                            decoder_config: &self.video_decoder_config,
                         }))
                     }
                     1 => self.convert_hevc_nalus(&data[5..], dts_ms, cts_ms, is_keyframe_hdr),
@@ -396,14 +416,18 @@ impl FlvDemuxer {
         match pkt_type {
             0 => {
                 // SequenceStart
+                let raw_cfg = &data[5..];
                 match codec {
-                    VideoCodec::H264 => self.parse_avc_decoder_config(&data[5..])?,
-                    VideoCodec::Hevc => self.parse_hevc_decoder_config(&data[5..])?,
+                    VideoCodec::H264 => self.parse_avc_decoder_config(raw_cfg)?,
+                    VideoCodec::Hevc => self.parse_hevc_decoder_config(raw_cfg)?,
                 }
+                self.video_decoder_config.clear();
+                self.video_decoder_config.extend_from_slice(raw_cfg);
                 self.video_codec = Some(codec);
                 Ok(Some(FlvEvent::VideoConfig {
                     codec,
                     resolution: self.resolution,
+                    decoder_config: &self.video_decoder_config,
                 }))
             }
             1 => {
@@ -776,7 +800,7 @@ mod tests {
     fn into_owned(ev: FlvEvent<'_>) -> OwnedFlvEvent {
         match ev {
             FlvEvent::VideoConfig { .. } => OwnedFlvEvent::VideoConfig,
-            FlvEvent::AudioConfig => OwnedFlvEvent::AudioConfig,
+            FlvEvent::AudioConfig { .. } => OwnedFlvEvent::AudioConfig,
             FlvEvent::VideoFrame {
                 codec,
                 annex_b,

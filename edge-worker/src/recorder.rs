@@ -11,9 +11,12 @@ use std::process::Stdio;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+use streamkeeper_transmuxer::fmp4::ContainerFormat;
 use streamkeeper_transmuxer::http_client::HttpClientPool;
 use streamkeeper_transmuxer::pipeline::{run_record, InputProtocol, RecordOutcome, RecordRequest};
-use streamkeeper_transmuxer::sps::{probe_ts_bytes_metadata, StreamMetadata};
+use streamkeeper_transmuxer::sps::{
+    probe_fmp4_init_metadata, probe_ts_bytes_metadata, StreamMetadata,
+};
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
 use tokio::sync::watch;
@@ -35,8 +38,8 @@ use crate::exporter::terminate_child;
 use crate::hls::{append_salvaged_playlist_entry, measure_hls_duration, parse_segment_number};
 use crate::master_client::{MasterClient, MultipartUpload};
 use crate::retained::{
-    is_terminal_session_status, list_ts_files, parse_retry_after_from_body, post_segment,
-    save_retained_state, FloodGate, UploadOutcome,
+    is_terminal_session_status, list_init_files, list_media_segments, parse_retry_after_from_body,
+    post_segment, save_retained_state_with_inits, FloodGate, UploadOutcome,
 };
 use crate::telemetry::scratch_free_gb_sync;
 use crate::tiktok_resolver::{resolve_candidates_via_worker_url, resolve_tiktok_direct};
@@ -56,6 +59,7 @@ pub struct RecordingContext<'a> {
     pub node_name: &'a str,
     pub scratch_dir: &'a Path,
     pub hls_segment_seconds: u32,
+    pub hls_container: &'a str,
     pub recorder_engine: &'a str,
     pub resolver_url: &'a str,
     pub resolver_key: &'a str,
@@ -275,6 +279,39 @@ async fn extract_and_upload_thumbnail(
     seg_filename: &str,
 ) -> Option<String> {
     let thumb_file = sdir.join("thumb.jpg");
+    // Standalone `.m4s` CMAF fragments cannot be decoded without their `init*.mp4` box;
+    // concatenate the matching initialization segment + fragment into a temporary `.mp4`.
+    let temp_combined = if seg_filename.to_ascii_lowercase().ends_with(".m4s") {
+        let inits = list_init_files(sdir).await;
+        let matching_init = inits
+            .iter()
+            .rev()
+            .find(|name| name.eq_ignore_ascii_case("init.mp4"))
+            .or_else(|| inits.first())
+            .cloned();
+        if let Some(init_name) = matching_init {
+            let init_path = sdir.join(init_name);
+            if let (Ok(mut init_bytes), Ok(seg_bytes)) = (
+                tokio::fs::read(&init_path).await,
+                tokio::fs::read(seg_file).await,
+            ) {
+                init_bytes.extend_from_slice(&seg_bytes);
+                let combined_path = sdir.join(".thumb_src.mp4");
+                if tokio::fs::write(&combined_path, &init_bytes).await.is_ok() {
+                    Some(combined_path)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let input_path = temp_combined.as_deref().unwrap_or(seg_file);
     let attempts: [&[&str]; 2] = [&["-ss", "0.5"], &[]];
 
     for ss_args in attempts {
@@ -292,7 +329,7 @@ async fn extract_and_upload_thumbnail(
         ])
         .args(ss_args)
         .arg("-i")
-        .arg(seg_file)
+        .arg(input_path)
         .args(["-frames:v", "1", "-q:v", "2"])
         .arg(&thumb_file)
         .stdin(Stdio::null())
@@ -364,10 +401,13 @@ async fn extract_and_upload_thumbnail(
     };
 
     let _ = tokio::fs::remove_file(&thumb_file).await;
+    if let Some(combined_path) = temp_combined {
+        let _ = tokio::fs::remove_file(&combined_path).await;
+    }
     result
 }
 
-/// Build FFmpeg argument vector for live FLV/HLS recording into MPEG-TS HLS segments.
+/// Build FFmpeg argument vector for live FLV/HLS recording into MPEG-TS or fMP4 HLS segments.
 #[allow(clippy::too_many_arguments)]
 pub fn build_ffmpeg_record_args(
     stream_url: &str,
@@ -376,6 +416,7 @@ pub fn build_ffmpeg_record_args(
     out_m3u8: &Path,
     next_start: u64,
     hls_segment_seconds: u32,
+    hls_container: &str,
     headers_str: &str,
     referer: &str,
 ) -> Vec<String> {
@@ -421,7 +462,12 @@ pub fn build_ffmpeg_record_args(
         args.extend(["-bsf:v".into(), HLS_PTS_REPAIR_BSF.into()]);
     }
 
-    let seg_pattern = sdir.join("seg_%05d.ts").to_string_lossy().into_owned();
+    let use_fmp4 = ContainerFormat::from_opt_str(Some(hls_container)) == ContainerFormat::Fmp4;
+    let seg_pattern = if use_fmp4 {
+        sdir.join("seg_%05d.m4s").to_string_lossy().into_owned()
+    } else {
+        sdir.join("seg_%05d.ts").to_string_lossy().into_owned()
+    };
     let m3u8_str = out_m3u8.to_string_lossy().into_owned();
 
     args.extend([
@@ -432,7 +478,21 @@ pub fn build_ffmpeg_record_args(
         "-hls_list_size".into(),
         "0".into(),
         "-hls_segment_type".into(),
-        "mpegts".into(),
+        if use_fmp4 {
+            "fmp4".into()
+        } else {
+            "mpegts".into()
+        },
+    ]);
+    if use_fmp4 {
+        let init_name = if next_start == 0 {
+            "init.mp4".to_owned()
+        } else {
+            format!("init_{next_start:05}.mp4")
+        };
+        args.extend(["-hls_fmp4_init_filename".into(), init_name]);
+    }
+    args.extend([
         "-hls_flags".into(),
         seg_flags,
         "-hls_start_number_source".into(),
@@ -696,6 +756,7 @@ async fn retain_and_report(
     sdir: &Path,
     session_id: &str,
     uploaded_sizes: &BTreeMap<String, u64>,
+    uploaded_inits: &BTreeMap<String, u64>,
     duration_seconds: u64,
     thumbnail_key: Option<&str>,
     media_meta: &StreamMetadata,
@@ -703,11 +764,12 @@ async fn retain_and_report(
     unuploaded_count: usize,
     reason: &str,
 ) {
-    if let Err(err) = save_retained_state(
+    if let Err(err) = save_retained_state_with_inits(
         sdir,
         session_id,
         ctx.node_name,
         uploaded_sizes,
+        uploaded_inits,
         duration_seconds,
         thumbnail_key,
         Some(media_meta),
@@ -721,7 +783,7 @@ async fn retain_and_report(
     }
 
     let mut total_local_bytes = 0_u64;
-    for seg in list_ts_files(sdir).await {
+    for seg in list_media_segments(sdir).await {
         if let Ok(meta) = tokio::fs::metadata(sdir.join(&seg)).await {
             total_local_bytes = total_local_bytes.saturating_add(meta.len());
         }
@@ -762,6 +824,7 @@ async fn retain_and_report(
 struct SessionUploadState {
     uploaded_segments: HashSet<String>,
     uploaded_sizes: BTreeMap<String, u64>,
+    uploaded_inits: BTreeMap<String, u64>,
     thumbnail_key: Option<String>,
     media_meta: StreamMetadata,
     ts_probe_attempts: u8,
@@ -776,12 +839,73 @@ impl SessionUploadState {
         Self {
             uploaded_segments: HashSet::new(),
             uploaded_sizes: BTreeMap::new(),
+            uploaded_inits: BTreeMap::new(),
             thumbnail_key: None,
             media_meta: StreamMetadata::default(),
             ts_probe_attempts: 0,
             total_bytes: 0,
             local_flood_until: None,
             session_terminated: false,
+        }
+    }
+
+    /// Upload any new CMAF `init*.mp4` files before media segments are uploaded.
+    /// Keeps `init*.mp4` on local scratch until session cleanup so thumbnails & respawns can read it.
+    async fn sync_init_files(&mut self, ctx: &RecordingContext<'_>, session_id: &str, sdir: &Path) {
+        if self.session_terminated || self.is_flood_paused() || ctx.flood_gate.is_paused() {
+            return;
+        }
+        for init_name in list_init_files(sdir).await {
+            if self.session_terminated || self.is_flood_paused() || ctx.flood_gate.is_paused() {
+                break;
+            }
+            if self.uploaded_inits.contains_key(&init_name) {
+                continue;
+            }
+            let init_path = sdir.join(&init_name);
+            let Ok(meta) = tokio::fs::metadata(&init_path).await else {
+                continue;
+            };
+            let init_size = meta.len();
+            if init_size == 0 {
+                continue;
+            }
+            if self.media_meta.resolution.is_none()
+                || self.media_meta.video_codec.is_none()
+                || self.media_meta.audio_codec.is_none()
+            {
+                if let Ok(bytes) = tokio::fs::read(&init_path).await {
+                    let probed = probe_fmp4_init_metadata(&bytes);
+                    self.media_meta.merge_from(&probed);
+                }
+            }
+            match post_segment(ctx.client, session_id, &init_path, &init_name).await {
+                UploadOutcome::Ok => {
+                    self.uploaded_inits.insert(init_name, init_size);
+                    self.total_bytes = self.total_bytes.saturating_add(init_size);
+                }
+                UploadOutcome::Flood(retry_after) => {
+                    self.record_flood(retry_after, ctx.flood_gate);
+                    break;
+                }
+                UploadOutcome::Terminal(code) => {
+                    self.session_terminated = true;
+                    warn!(
+                        session_id = session_id,
+                        init = init_name,
+                        status = code,
+                        "realtime_upload_init_session_terminated"
+                    );
+                    break;
+                }
+                UploadOutcome::Fail => {
+                    warn!(
+                        session_id = session_id,
+                        init = init_name,
+                        "realtime_upload_init_error"
+                    );
+                }
+            }
         }
     }
 
@@ -847,7 +971,9 @@ impl SessionUploadState {
         };
         let seg_size = meta.len();
 
-        self.maybe_probe_ts_header(&seg_file).await;
+        if seg_filename.to_ascii_lowercase().ends_with(".ts") {
+            self.maybe_probe_ts_header(&seg_file).await;
+        }
 
         if self.thumbnail_key.is_none() {
             self.thumbnail_key =
@@ -1077,6 +1203,7 @@ pub async fn run_recording_job(
                             InputProtocol::Flv
                         },
                         rw_timeout_ms: 15_000,
+                        container: ContainerFormat::from_opt_str(Some(ctx.hls_container)),
                     };
                     let handle =
                         tokio::spawn(async move { run_record(&pool, &req, stop_rx).await });
@@ -1098,6 +1225,7 @@ pub async fn run_recording_job(
                         &out_m3u8,
                         next_start,
                         ctx.hls_segment_seconds,
+                        ctx.hls_container,
                         &headers_str,
                         TIKTOK_REFERER,
                     );
@@ -1134,6 +1262,7 @@ pub async fn run_recording_job(
                 &out_m3u8,
                 next_start,
                 ctx.hls_segment_seconds,
+                ctx.hls_container,
                 &headers_str,
                 TIKTOK_REFERER,
             );
@@ -1270,6 +1399,8 @@ pub async fn run_recording_job(
                 state.merge_outcome(out.as_ref());
                 break;
             }
+
+            state.sync_init_files(ctx, &session_id, &sdir).await;
 
             // Pace live uploads to at most 2 segments per 4s tick and check cancellation
             // between uploads so slow VPS/Telegram responses never starve stop signals,
@@ -1438,7 +1569,9 @@ pub async fn run_recording_job(
 
     salvage_tmp_segments(&sdir, &out_m3u8).await;
 
-    for seg in list_ts_files(&sdir).await {
+    state.sync_init_files(ctx, &session_id, &sdir).await;
+
+    for seg in list_media_segments(&sdir).await {
         if state.session_terminated {
             break;
         }
@@ -1462,15 +1595,24 @@ pub async fn run_recording_job(
             .await
             .unwrap_or(recorded_seconds);
 
-    let local_segs = list_ts_files(&sdir).await;
+    let local_segs = list_media_segments(&sdir).await;
     let unuploaded_segs: Vec<String> = local_segs
         .into_iter()
         .filter(|s| !state.uploaded_segments.contains(s))
         .collect();
+    let unuploaded_inits: Vec<String> = list_init_files(&sdir)
+        .await
+        .into_iter()
+        .filter(|n| !state.uploaded_inits.contains_key(n))
+        .collect();
 
     let m3u8_exists = tokio::fs::try_exists(&out_m3u8).await.unwrap_or(false);
     let mut manifest_uploaded = false;
-    if unuploaded_segs.is_empty() && !state.uploaded_segments.is_empty() && m3u8_exists {
+    if unuploaded_segs.is_empty()
+        && unuploaded_inits.is_empty()
+        && !state.uploaded_segments.is_empty()
+        && m3u8_exists
+    {
         match upload_manifest_to_master(ctx.client, &session_id, &out_m3u8).await {
             UploadOutcome::Ok => manifest_uploaded = true,
             UploadOutcome::Flood(m_retry) => {
@@ -1495,6 +1637,7 @@ pub async fn run_recording_job(
     }
 
     let must_retain = !unuploaded_segs.is_empty()
+        || !unuploaded_inits.is_empty()
         || (!state.uploaded_segments.is_empty() && m3u8_exists && !manifest_uploaded);
 
     if must_retain {
@@ -1509,11 +1652,12 @@ pub async fn run_recording_job(
             &sdir,
             &session_id,
             &state.uploaded_sizes,
+            &state.uploaded_inits,
             duration_seconds,
             state.thumbnail_key.as_deref(),
             &state.media_meta,
             manifest_uploaded,
-            unuploaded_segs.len(),
+            unuploaded_segs.len() + unuploaded_inits.len(),
             reason,
         )
         .await;
@@ -1608,6 +1752,7 @@ mod tests {
             &out_m3u8,
             0,
             10,
+            "ts",
             headers,
             TIKTOK_REFERER,
         );
@@ -1625,6 +1770,7 @@ mod tests {
             &out_m3u8,
             5,
             8,
+            "ts",
             headers,
             TIKTOK_REFERER,
         );
@@ -1634,5 +1780,21 @@ mod tests {
         assert!(hls_args.iter().any(|a| a.contains("+discont_start")));
         assert!(hls_args.contains(&"8".to_owned()));
         assert!(hls_args.contains(&"5".to_owned()));
+
+        let fmp4_args = build_ffmpeg_record_args(
+            "https://pull.example.com/live.flv",
+            false,
+            &sdir,
+            &out_m3u8,
+            0,
+            10,
+            "fmp4",
+            headers,
+            TIKTOK_REFERER,
+        );
+        assert!(fmp4_args.contains(&"fmp4".to_owned()));
+        assert!(fmp4_args.contains(&"-hls_fmp4_init_filename".to_owned()));
+        assert!(fmp4_args.contains(&"init.mp4".to_owned()));
+        assert!(fmp4_args.iter().any(|a| a.ends_with("seg_%05d.m4s")));
     }
 }

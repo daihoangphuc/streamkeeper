@@ -107,6 +107,7 @@ services:
       #     'find /data/tmp -name "seg_*.ts" -printf "%s\n" | sort -n | tail -5'
       HLS_SEGMENT_SECONDS: ${HLS_SEGMENT_SECONDS:-20}
       HLS_MAX_SEGMENT_MB: ${HLS_MAX_SEGMENT_MB:-18}
+      HLS_CONTAINER: ${HLS_CONTAINER:-ts}
       # --- Streaming upload -------------------------------------------------
       # Day segment len Telegram NGAY TRONG LUC ghi thay vi doi live tat.
       # Dinh dung luong scratch: ~12GB (3 stream x 3h) -> ~150MB, va finalize tu

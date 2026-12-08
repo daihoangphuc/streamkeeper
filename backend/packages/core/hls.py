@@ -5,8 +5,29 @@ import math
 import os
 import re
 
-SEGMENT_NAME_RE = re.compile(r"^seg_(\d{5,8})(?:_part\d+)?\.ts$", re.IGNORECASE)
-SAFE_HLS_SEGMENT_RE = re.compile(r"^seg_(\d{5,8})(?:_(?:part\d+|p\d+))?\.ts$", re.IGNORECASE)
+SEGMENT_NAME_RE = re.compile(r"^seg_(\d{5,8})(?:_part\d+)?\.(?:ts|m4s)$", re.IGNORECASE)
+SAFE_HLS_SEGMENT_RE = re.compile(
+    r"^seg_(\d{5,8})(?:_(?:part\d+|p\d+))?\.(?:ts|m4s)$", re.IGNORECASE
+)
+SAFE_HLS_INIT_RE = re.compile(r"^init(?:_\d{5,8})?\.mp4$", re.IGNORECASE)
+SAFE_EXT_X_MAP_RE = re.compile(r'^#EXT-X-MAP:URI="(init(?:_\d{5,8})?\.mp4)"$', re.IGNORECASE)
+SAFE_EXT_X_MAP_QUERY_RE = re.compile(
+    r'^#EXT-X-MAP:URI="(init(?:_\d{5,8})?\.mp4)(?:\?[^"#\s]+)?"$', re.IGNORECASE
+)
+
+
+def is_safe_hls_init(filename: str) -> bool:
+    """Return True only for safe CMAF/fMP4 initialization filenames (`init.mp4`, `init_NNNNN.mp4`)."""
+    clean = (filename or "").strip()
+    return bool(clean and "/" not in clean and "\\" not in clean and SAFE_HLS_INIT_RE.fullmatch(clean))
+
+
+def extract_ext_x_map_uri(line: str, *, allow_query: bool = False) -> str | None:
+    """Extract the safe relative `init*.mp4` filename from an `#EXT-X-MAP` line, or None."""
+    stripped = (line or "").strip()
+    pattern = SAFE_EXT_X_MAP_QUERY_RE if allow_query else SAFE_EXT_X_MAP_RE
+    m = pattern.fullmatch(stripped)
+    return m.group(1) if m else None
 
 
 def parse_hls_segment_index(uri_or_key: str) -> int | None:
@@ -42,6 +63,8 @@ def filter_hls_manifest_by_range(
     has_endlist = False
     in_segments = False
     pending_discont = False
+    active_map: str | None = None
+    emitted_map: str | None = None
 
     for raw_line in body.splitlines():
         line = raw_line.strip()
@@ -49,6 +72,9 @@ def filter_hls_manifest_by_range(
             continue
         if line == "#EXT-X-ENDLIST":
             has_endlist = True
+            continue
+        if line.upper().startswith("#EXT-X-MAP:"):
+            active_map = line
             continue
         if line == "#EXT-X-DISCONTINUITY":
             in_segments = True
@@ -70,6 +96,9 @@ def filter_hls_manifest_by_range(
         if idx is not None and start_i <= idx <= end_i:
             if pending_discont and out_entries:
                 out_entries.append("#EXT-X-DISCONTINUITY")
+            if active_map and active_map != emitted_map:
+                out_entries.append(active_map)
+                emitted_map = active_map
             out_entries.extend(pending_tags)
             out_entries.append(line)
             pending_discont = False
@@ -99,11 +128,12 @@ TARGETDURATION_RE = re.compile(r"^#EXT-X-TARGETDURATION:([0-9]+)")
 
 
 def validate_safe_hls_manifest(body: str, *, allow_query: bool = False) -> bool:
-    """Validate that an HLS manifest contains only safe local TS segment entries.
+    """Validate that an HLS manifest contains only safe local TS/fMP4 entries.
 
     Blocks FFmpeg HLS LFI/SSRF vectors such as ``#EXT-X-KEY:URI=...``,
-    ``#EXT-X-MAP:URI=...``, ``file://``/``http://``/``subfile:`` URIs, absolute
-    paths, and ``..`` path traversal segments.
+    arbitrary ``#EXT-X-MAP:URI=...``, ``file://``/``http://``/``subfile:`` URIs,
+    absolute paths, and ``..`` path traversal segments. Only exact relative CMAF
+    init filenames (``init.mp4`` / ``init_NNNNN.mp4``) are allowed in ``#EXT-X-MAP``.
     """
     if not body or "\x00" in body:
         return False
@@ -115,6 +145,10 @@ def validate_safe_hls_manifest(body: str, *, allow_query: bool = False) -> bool:
             upper = line.upper()
             tag_parts = upper.split(":", 1)[0].split()
             tag_name = tag_parts[0] if tag_parts else ""
+            if tag_name == "#EXT-X-MAP":
+                if extract_ext_x_map_uri(line, allow_query=allow_query) is None:
+                    return False
+                continue
             if tag_name in _FORBIDDEN_HLS_TAGS or "URI=" in upper:
                 return False
             continue
@@ -197,10 +231,11 @@ def _lookup_segment_size(uri: str, segment_sizes: dict[str, int] | None) -> int 
     return segment_sizes.get(clean_uri.rsplit("/", 1)[-1])
 
 
-def _is_broken_segment(dur: float, size: int | None) -> bool:
+def _is_broken_segment(dur: float, size: int | None, *, is_fmp4: bool = False) -> bool:
     if dur <= 0.0:
         return True
-    if size is not None and size <= MIN_VALID_SEGMENT_BYTES:
+    min_bytes = 256 if is_fmp4 else MIN_VALID_SEGMENT_BYTES
+    if size is not None and size <= min_bytes:
         return True
     if dur > MAX_SANE_SEGMENT_SECONDS:
         if size is None or (size / dur) < MIN_SANE_HUGE_SEGMENT_BPS:
@@ -403,7 +438,9 @@ def sanitize_vod_manifest(
             pending_extinf = (line, dur)
             continue
         if line.startswith("#"):
-            if not started_body:
+            if line.upper().startswith("#EXT-X-MAP:"):
+                pending_tags.append(line)
+            elif not started_body:
                 headers.append(line)
             else:
                 pending_tags.append(line)
@@ -422,19 +459,27 @@ def sanitize_vod_manifest(
     kept: list[tuple[bool, list[str], str, float, str]] = []
     dropped_since_last_kept = False
     carry_discont = False
+    carry_maps: list[str] = []
 
     for had_discont, extra_tags, extinf_line, dur, uri in entries:
         if had_discont:
             carry_discont = True
+        map_tags = [t for t in extra_tags if t.upper().startswith("#EXT-X-MAP:")]
+        other_tags = [t for t in extra_tags if not t.upper().startswith("#EXT-X-MAP:")]
+        if map_tags:
+            carry_maps = map_tags
         size = _lookup_segment_size(uri, segment_sizes)
-        if _is_broken_segment(dur, size):
+        is_fmp4 = uri.split("?", 1)[0].lower().endswith(".m4s")
+        if _is_broken_segment(dur, size, is_fmp4=is_fmp4):
             if kept:
                 dropped_since_last_kept = True
             continue
         need_discont = bool(kept) and (carry_discont or dropped_since_last_kept)
-        kept.append((need_discont, extra_tags, extinf_line, dur, uri))
+        merged_tags = [*carry_maps, *other_tags]
+        kept.append((need_discont, merged_tags, extinf_line, dur, uri))
         dropped_since_last_kept = False
         carry_discont = False
+        carry_maps = []
 
     if not kept:
         return body
@@ -564,14 +609,14 @@ def total_hls_duration_seconds(manifest_body: str) -> float:
 
 
 def local_ts_segment_sizes(directory: str) -> dict[str, int]:
-    """Collect byte sizes of `.ts` segment files present in `directory`."""
+    """Collect byte sizes of `.ts` and `.m4s` segment files present in `directory`."""
     sizes: dict[str, int] = {}
     if not directory:
         return sizes
     try:
         with os.scandir(directory) as it:
             for entry in it:
-                if entry.is_file() and entry.name.endswith(".ts"):
+                if entry.is_file() and entry.name.lower().endswith((".ts", ".m4s")):
                     sizes[entry.name] = entry.stat().st_size
     except OSError:
         pass

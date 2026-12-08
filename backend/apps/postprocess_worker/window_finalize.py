@@ -20,7 +20,11 @@ from sqlalchemy import or_, select
 from apps.postprocess_worker.notify import dispatch_event
 from apps.postprocess_worker.thumbnail import make_thumbnail
 from packages.core.domain import EventType
-from packages.core.hls import parse_extinf_segments
+from packages.core.hls import (
+    extract_ext_x_map_uri,
+    is_safe_hls_init,
+    parse_extinf_segments,
+)
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
 from packages.core.timeutil import utc_now
@@ -61,6 +65,7 @@ def build_sliced_vod_manifest(
     segment_entries: list[tuple[str, float]],
     *,
     media_sequence: int = 0,
+    init_uri: str | None = None,
 ) -> tuple[str, int]:
     """Build a valid VOD `#EXTM3U` playlist for a slice of segments.
 
@@ -70,18 +75,80 @@ def build_sliced_vod_manifest(
         return "", 0
     max_dur = max(1, math.ceil(max(dur for _, dur in segment_entries)))
     total_dur = max(1, int(round(sum(dur for _, dur in segment_entries))))
+    safe_init = init_uri if (init_uri and is_safe_hls_init(init_uri)) else None
+    is_fmp4 = bool(safe_init) or any(
+        name.lower().endswith(".m4s") for name, _ in segment_entries
+    )
     lines = [
         "#EXTM3U",
-        "#EXT-X-VERSION:3",
+        "#EXT-X-VERSION:7" if is_fmp4 else "#EXT-X-VERSION:3",
         f"#EXT-X-TARGETDURATION:{max_dur}",
         f"#EXT-X-MEDIA-SEQUENCE:{max(0, int(media_sequence))}",
         "#EXT-X-PLAYLIST-TYPE:VOD",
     ]
+    if is_fmp4:
+        lines.append("#EXT-X-INDEPENDENT-SEGMENTS")
+        if safe_init:
+            lines.append(f'#EXT-X-MAP:URI="{safe_init}"')
     for filename, dur in segment_entries:
         lines.append(f"#EXTINF:{dur:.6f},")
         lines.append(filename)
     lines.append("#EXT-X-ENDLIST")
     return "\n".join(lines) + "\n", total_dur
+
+
+def _extract_init_for_range(manifest_body: str | None, start_seg_idx: int) -> str | None:
+    """Resolve the active `#EXT-X-MAP` init filename covering `start_seg_idx`."""
+    if not manifest_body:
+        return None
+    active_map: str | None = None
+    first_map: str | None = None
+    for raw_line in manifest_body.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.upper().startswith("#EXT-X-MAP:"):
+            parsed = extract_ext_x_map_uri(line, allow_query=True)
+            if parsed:
+                active_map = parsed
+                if first_map is None:
+                    first_map = parsed
+            continue
+        if line.startswith("#"):
+            continue
+        idx = parse_seg_index(line)
+        if idx is not None and idx >= start_seg_idx:
+            return active_map or first_map
+    return active_map or first_map
+
+
+def _select_init_from_names(init_names: list[str], target_seg_idx: int) -> str | None:
+    valid = [n for n in init_names if is_safe_hls_init(n)]
+    if not valid:
+        return None
+    best: tuple[int, str] | None = None
+    for name in valid:
+        low = name.lower()
+        if low == "init.mp4":
+            num = 0
+        else:
+            stem = low.removeprefix("init_").removesuffix(".mp4")
+            num = int(stem) if stem.isdigit() else 0
+        if num <= target_seg_idx and (best is None or num >= best[0]):
+            best = (num, name)
+    if best is not None:
+        return best[1]
+    return "init.mp4" if "init.mp4" in valid else sorted(valid)[0]
+
+
+def _concat_files_sync(first_path: str, second_path: str, out_path: str) -> None:
+    import shutil
+
+    with open(out_path, "wb") as out_fh:
+        with open(first_path, "rb") as f1:
+            shutil.copyfileobj(f1, out_fh)
+        with open(second_path, "rb") as f2:
+            shutil.copyfileobj(f2, out_fh)
 
 
 def _extract_durations_map(manifest_body: str | None) -> dict[str, float]:
@@ -167,6 +234,7 @@ async def _maybe_build_clip_thumbnail(
     first_seg_key: str,
     fallback_thumb: str | None,
     *,
+    init_key: str | None = None,
     chat_id: str | None = None,
     bot_token: str | None = None,
 ) -> str | None:
@@ -180,10 +248,25 @@ async def _maybe_build_clip_thumbnail(
     if not await asyncio.to_thread(os.path.isfile, cached_seg):
         return fallback_thumb
 
+    cached_init: str | None = None
+    if first_seg_key.lower().endswith(".m4s"):
+        effective_init_key = init_key or f"{prefix}/init.mp4"
+        try:
+            cand_init = storage.cache_path_for(effective_init_key)
+        except Exception:  # noqa: BLE001
+            return fallback_thumb
+        if not await asyncio.to_thread(os.path.isfile, cand_init):
+            return fallback_thumb
+        cached_init = cand_init
+
     tmp_dir = await asyncio.to_thread(tempfile.mkdtemp, prefix="sk-clip-thumb-")
     try:
+        thumb_source = cached_seg
+        if cached_init is not None:
+            thumb_source = os.path.join(tmp_dir, "clip_thumb_src.mp4")
+            await asyncio.to_thread(_concat_files_sync, cached_init, cached_seg, thumb_source)
         thumb_path, _default_key, thumb_type, ok = await make_thumbnail(
-            tmp_dir, prefix, cached_seg, settings, with_metadata=False
+            tmp_dir, prefix, thumb_source, settings, with_metadata=False
         )
         if not ok or not thumb_path or not await asyncio.to_thread(os.path.isfile, thumb_path):
             return fallback_thumb
@@ -256,7 +339,7 @@ async def _collect_non_telegram_segments(
             def _scan_dir(p: str) -> list[tuple[int, str, int]]:
                 items: list[tuple[int, str, int]] = []
                 for fname in sorted(os.listdir(p)):
-                    if not fname.lower().endswith(".ts"):
+                    if not fname.lower().endswith((".ts", ".m4s")):
                         continue
                     idx_i = parse_seg_index(fname)
                     if idx_i is None or idx_i < win.start_seg_idx:
@@ -438,6 +521,47 @@ async def finalize_user_window(
 
         existing_thumb = master_thumb_key or await _find_existing_session_thumb(session, prefix)
 
+        active_init_uri: str | None = None
+        if any(name.lower().endswith(".m4s") for name in seg_names):
+            active_init_uri = _extract_init_for_range(master_manifest_body, actual_start)
+            if active_init_uri is None:
+                init_key_filters = [
+                    storage_key_prefix_filter(TelegramObject.storage_key, f"{prefix}/init")
+                ]
+                if prefix != sid:
+                    init_key_filters.append(
+                        storage_key_prefix_filter(TelegramObject.storage_key, f"{sid}/init")
+                    )
+                init_rows = (
+                    await session.execute(
+                        select(TelegramObject.storage_key)
+                        .where(
+                            or_(*init_key_filters),
+                            TelegramObject.state == "uploaded",
+                            TelegramObject.file_id.is_not(None),
+                        )
+                        .order_by(TelegramObject.storage_key.asc())
+                    )
+                ).scalars().all()
+                active_init_uri = _select_init_from_names(
+                    [k.rsplit("/", 1)[-1] for k in init_rows], actual_start
+                )
+            if active_init_uri is None:
+                for cand_root in (
+                    os.path.join(getattr(settings, "local_media_root", "") or "", prefix)
+                    if getattr(settings, "local_media_root", None)
+                    else "",
+                    os.path.join(getattr(settings, "recorder_local_scratch_dir", "") or "", sid)
+                    if getattr(settings, "recorder_local_scratch_dir", None)
+                    else "",
+                ):
+                    if cand_root and await asyncio.to_thread(os.path.isdir, cand_root):
+                        names = await asyncio.to_thread(os.listdir, cand_root)
+                        picked = _select_init_from_names(names, actual_start)
+                        if picked:
+                            active_init_uri = picked
+                            break
+
         session_id_val = rec_sess.id
         target_id_val = win.target_id
         user_id_val = win.user_id
@@ -457,7 +581,9 @@ async def finalize_user_window(
         resolved_audio_codec = resolved_audio_codec or scratch_meta["audio_codec"]
     default_dur = float(getattr(settings, "hls_segment_seconds", 10) or 10)
     entries = [(name, durations_map.get(name, default_dur)) for name in seg_names]
-    manifest_text, total_duration = build_sliced_vod_manifest(entries, media_sequence=actual_start)
+    manifest_text, total_duration = build_sliced_vod_manifest(
+        entries, media_sequence=actual_start, init_uri=active_init_uri
+    )
 
     storage = get_storage(settings)
     await storage.ensure_bucket()
@@ -501,6 +627,7 @@ async def finalize_user_window(
         win_uuid,
         first_seg_key,
         existing_thumb,
+        init_key=f"{prefix}/{active_init_uri}" if active_init_uri else None,
         chat_id=clip_chat_id,
         bot_token=clip_bot_token,
     )

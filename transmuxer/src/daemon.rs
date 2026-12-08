@@ -16,6 +16,7 @@ use tokio::net::TcpListener;
 use tokio::sync::{watch, Mutex};
 
 use crate::error::{Result, TransmuxError, EXIT_CODE_UNSUPPORTED};
+use crate::fmp4::ContainerFormat;
 use crate::http_client::HttpClientPool;
 use crate::pipeline::{run_probe, run_record, InputProtocol, RecordRequest};
 
@@ -50,6 +51,8 @@ enum RpcRequest {
         proxy: Option<String>,
         #[serde(default)]
         protocol: Option<String>,
+        #[serde(default)]
+        container: Option<String>,
         #[serde(default = "default_rw_timeout_ms")]
         rw_timeout_ms: u64,
         #[serde(default)]
@@ -338,6 +341,7 @@ async fn dispatch_rpc(req: RpcRequest, state: Arc<DaemonState>) -> serde_json::V
             headers,
             proxy,
             protocol,
+            container,
             rw_timeout_ms,
             log_path,
         } => {
@@ -351,6 +355,7 @@ async fn dispatch_rpc(req: RpcRequest, state: Arc<DaemonState>) -> serde_json::V
                 proxy,
                 protocol: InputProtocol::from_opt_str(protocol.as_deref()),
                 rw_timeout_ms,
+                container: ContainerFormat::from_opt_str(container.as_deref()),
             };
 
             let (stop_tx, stop_rx) = watch::channel(false);

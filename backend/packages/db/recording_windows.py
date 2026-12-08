@@ -29,7 +29,7 @@ from packages.db.models import (
 log = get_logger("db.recording_windows")
 
 ACTIVE_CAPTURE_STATUSES = ("pending", "claimed", "recording")
-_SEG_NAME_RE = re.compile(r"^seg_(\d+)(?:_(?:p|part)(\d+))?\.ts$", re.IGNORECASE)
+_SEG_NAME_RE = re.compile(r"^seg_(\d+)(?:_(?:p|part)(\d+))?\.(?:ts|m4s)$", re.IGNORECASE)
 
 
 def parse_seg_index(key_or_name: str) -> int | None:

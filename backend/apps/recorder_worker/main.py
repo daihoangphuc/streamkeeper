@@ -310,6 +310,7 @@ async def _stream_upload_loop(
         log.warning("stream_upload.bucket_failed", err=str(exc), session_id=str(session_id))
         return
     uploaded: set[str] = set()
+    uploaded_inits: set[str] = set()
     # Per-session cache: directory mtime invalidates it, so the uploaded set and
     # its ordering are identical to a fresh scandir every tick.
     name_cache: dict[str, tuple[int, list[str]]] = {}
@@ -317,6 +318,40 @@ async def _stream_upload_loop(
     while True:
         await asyncio.sleep(settings.stream_upload_interval_seconds)
         try:
+            # Always upload CMAF init*.mp4 segments BEFORE media fragments, and
+            # keep init*.mp4 on scratch for finalize thumbnail extraction and
+            # transmuxer respawn reuse.
+            for init_name in supervisor.init_file_names(sdir):
+                if init_name in uploaded_inits:
+                    continue
+                init_path = os.path.join(sdir, init_name)
+                try:
+                    init_size = os.path.getsize(init_path)
+                except OSError:
+                    continue
+                if init_size <= 0:
+                    continue
+                if getattr(storage, "supports_local_path", False):
+                    import shutil
+
+                    copy_path = os.path.join(sdir, f".{init_name}.upload_copy")
+                    try:
+                        await asyncio.to_thread(shutil.copyfile, init_path, copy_path)
+                        await storage.upload_file(
+                            copy_path, f"{base}/{init_name}", "video/mp4", chat_id=chat_id, bot_token=bot_token
+                        )
+                    finally:
+                        if os.path.exists(copy_path):
+                            try:
+                                os.remove(copy_path)
+                            except OSError:
+                                pass
+                else:
+                    await storage.upload_file(
+                        init_path, f"{base}/{init_name}", "video/mp4", chat_id=chat_id, bot_token=bot_token
+                    )
+                uploaded_inits.add(init_name)
+
             names = supervisor.segment_names_cached(sdir, name_cache)
             ready = names[: len(names) - keep_tail] if keep_tail else names
             for name in ready:
@@ -330,8 +365,9 @@ async def _stream_upload_loop(
                     continue
                 if size <= 0:
                     continue
+                seg_mime = "video/iso.segment" if name.lower().endswith(".m4s") else "video/mp2t"
                 await storage.upload_file(
-                    path, f"{base}/{name}", "video/mp2t", chat_id=chat_id, bot_token=bot_token
+                    path, f"{base}/{name}", seg_mime, chat_id=chat_id, bot_token=bot_token
                 )
                 uploaded.add(name)
                 if settings.stream_upload_delete_after:
@@ -730,6 +766,12 @@ async def run_session(registry, settings, session_id) -> None:
                         quality=rendition.quality,
                         protocol=getattr(rendition, "protocol", None),
                     )
+                    fallback_container = supervisor.normalize_hls_container(
+                        getattr(settings, "hls_container", "ts")
+                    )
+                    fallback_kwargs = (
+                        {"container": fallback_container} if fallback_container == "fmp4" else {}
+                    )
                     proc = await supervisor.start_ffmpeg_hls(
                         rendition.url,
                         sdir,
@@ -739,6 +781,7 @@ async def run_session(registry, settings, session_id) -> None:
                         headers=rendition.headers,
                         proxy=proxy,
                         input_protocol=getattr(rendition, "protocol", None),
+                        **fallback_kwargs,
                     )
                     log.info(
                         "ffmpeg.spawn",
@@ -1038,7 +1081,7 @@ async def recover_orphans(settings, running_session_ids: set[uuid.UUID] | None =
         # hop do thi worker khoi dong lai se danh hong phien va vut toan bo
         # thuoc phim da nam an toan tren archive tier.
         has_parts = os.path.isdir(sdir) and (
-            any(f.endswith(".mkv") or f.endswith(".ts") for f in os.listdir(sdir))
+            any(f.endswith((".mkv", ".ts", ".m4s")) for f in os.listdir(sdir))
             or bool(supervisor.playlist_segment_names(sdir))
         )
         if has_parts:

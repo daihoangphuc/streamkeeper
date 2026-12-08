@@ -42,10 +42,12 @@ export interface R2AssetsEnv {
 }
 
 const R2_THUMB_ASSET_RE = /(?:^|\/)(?:thumb\.(?:webp|jpg|jpeg|png)|storyboard\.jpg)$/i;
-const R2_HOT_EARLY_SEG_RE = /(?:^|\/)seg_0{4,7}[0-9](?:_(?:p|part)\d+)?\.ts$/i;
+const R2_HOT_EARLY_SEG_RE =
+  /(?:^|\/)(?:seg_0{4,7}[0-9](?:_(?:p|part)\d+)?\.(?:ts|m4s)|init(?:_\d{5,8})?\.mp4)$/i;
 const R2_EXPORT_MP4_RE = /^exports\/[A-Za-z0-9_-]{8,96}\.mp4$/;
 const SEG_RANGE_RE = /^(\d+)-(\d+)$/;
-const SEG_FILE_INDEX_RE = /^seg_(\d+)(?:_(?:p|part)\d+)?\.ts$/i;
+const SEG_FILE_INDEX_RE = /^seg_(\d+)(?:_(?:p|part)\d+)?\.(?:ts|m4s)$/i;
+const INIT_FILE_RE = /^init(?:_\d{5,8})?\.mp4$/i;
 const SAFE_MANIFEST_RE = /^[A-Za-z0-9._-]+\.m3u8$/i;
 const HEX_SHA256_RE = /^[0-9a-f]{64}$/i;
 const hmacKeyCache = new Map<string, Promise<CryptoKey>>();
@@ -177,15 +179,16 @@ export async function verifySignedMediaAtEdge(
       }
       const segIdx = parseSegmentIndex(cleanKey);
       const inRangeTs = segIdx !== null && segIdx >= startIdx && segIdx <= endIdx;
+      const isInitMp4 = INIT_FILE_RE.test(filename);
       const canonicalRange = `${startIdx}-${endIdx}`;
       if (rawManifest) {
         if (!isSafeManifestName(rawManifest)) return false;
-        if (filename !== rawManifest && !inRangeTs) return false;
+        if (filename !== rawManifest && !inRangeTs && !isInitMp4) return false;
         message = `prefix:${prefix}:${expNum}:${canonicalRange}:${rawManifest}`;
       } else {
         const isClipManifest =
           filename.toLowerCase().startsWith("clip_") && filename.toLowerCase().endsWith(".m3u8");
-        if (!isClipManifest && !inRangeTs) return false;
+        if (!isClipManifest && !inRangeTs && !isInitMp4) return false;
         message = `prefix:${prefix}:${expNum}:${canonicalRange}`;
       }
     } else {
@@ -209,9 +212,13 @@ export async function verifySignedMediaAtEdge(
 }
 
 function guessContentType(cleanKey: string, kind: R2AssetLookup["kind"]): string {
-  if (kind === "hot_segment") return "video/mp2t";
-  if (kind === "export_mp4") return "video/mp4";
   const lower = cleanKey.toLowerCase();
+  if (kind === "hot_segment") {
+    if (lower.endsWith(".m4s")) return "video/iso.segment";
+    if (lower.endsWith(".mp4")) return "video/mp4";
+    return "video/mp2t";
+  }
+  if (kind === "export_mp4") return "video/mp4";
   if (lower.endsWith(".webp")) return "image/webp";
   if (lower.endsWith(".png")) return "image/png";
   return "image/jpeg";

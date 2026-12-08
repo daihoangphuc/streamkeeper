@@ -10,6 +10,7 @@ from typing import Any, NamedTuple
 
 from sqlalchemy import func, select
 
+from packages.core.hls import is_safe_hls_init
 from packages.core.logging import _mask_string, get_logger
 from packages.core.settings import Settings
 from packages.db.models import TelegramObject
@@ -149,10 +150,12 @@ class TelegramStorage(SignedUrlMixin):
         chat_id: str | None = None,
         bot_token: str | None = None,
     ) -> UploadResult:
+        filename = key.rsplit("/", 1)[-1]
         if size is None:
             size = await asyncio.to_thread(os.path.getsize, path)
         if sha is None:
-            sha = None if key.endswith(".ts") else await asyncio.to_thread(_calc_sha256_sync, path)
+            skip_sha = key.lower().endswith((".ts", ".m4s")) or is_safe_hls_init(filename)
+            sha = None if skip_sha else await asyncio.to_thread(_calc_sha256_sync, path)
 
         async with session_scope() as session:
             stmt = select(TelegramObject).where(TelegramObject.storage_key == key)
@@ -166,7 +169,6 @@ class TelegramStorage(SignedUrlMixin):
             obj.state = "uploading"
             session.add(obj)
 
-        filename = key.rsplit("/", 1)[-1]
         try:
             send_kwargs: dict[str, str] = {}
             archive_chats = getattr(self.client, "_archive_chats", []) or []
@@ -198,9 +200,13 @@ class TelegramStorage(SignedUrlMixin):
             early_limit = max(
                 0, int(getattr(self.settings, "telegram_early_cache_segments", 3))
             )
-            early_segments = tuple(f"seg_{i:05d}.ts" for i in range(early_limit))
-            if key.endswith((".webp", ".jpg", ".jpeg", ".png", ".m3u8")) or (
-                early_segments and key.endswith(early_segments)
+            early_segments = tuple(
+                f"seg_{i:05d}.{ext}" for i in range(early_limit) for ext in ("ts", "m4s")
+            )
+            if (
+                key.endswith((".webp", ".jpg", ".jpeg", ".png", ".m3u8"))
+                or is_safe_hls_init(filename)
+                or (early_segments and key.endswith(early_segments))
             ):
                 partial_path = ""
                 try:
@@ -275,8 +281,10 @@ class TelegramStorage(SignedUrlMixin):
         bot_token: str | None = None,
         **kwargs: Any,
     ) -> UploadResult:
+        filename = key.rsplit("/", 1)[-1]
         size = await asyncio.to_thread(os.path.getsize, path)
-        sha = None if key.endswith(".ts") else await asyncio.to_thread(_calc_sha256_sync, path)
+        skip_sha = key.lower().endswith((".ts", ".m4s")) or is_safe_hls_init(filename)
+        sha = None if skip_sha else await asyncio.to_thread(_calc_sha256_sync, path)
 
         if sha is not None and not (chat_id or bot_token):
             archive_chats = getattr(self.client, "_archive_chats", []) or []

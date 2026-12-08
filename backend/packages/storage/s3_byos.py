@@ -22,6 +22,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from packages.core.hls import is_safe_hls_init
 from packages.core.logging import get_logger
 from packages.core.net import create_ssrf_safe_transport, is_safe_url
 from packages.core.security import decrypt_db_secret
@@ -33,7 +34,7 @@ log = get_logger("storage.s3_byos")
 
 _SAFE_BUCKET_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{1,62}[a-z0-9]$")
 _SAFE_REGION_RE = re.compile(r"^[a-z0-9-]{2,64}$")
-_SEG_NUM_RE = re.compile(r"seg_(\d+)\.ts$", re.IGNORECASE)
+_SEG_NUM_RE = re.compile(r"seg_(\d+)(?:_(?:part\d+|p\d+))?\.(?:ts|m4s)$", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -223,6 +224,8 @@ def _content_type_for_name(filename: str) -> str:
         return "application/vnd.apple.mpegurl"
     if low.endswith(".ts"):
         return "video/mp2t"
+    if low.endswith(".m4s"):
+        return "video/iso.segment"
     if low.endswith(".mp4"):
         return "video/mp4"
     if low.endswith(".webp"):
@@ -271,7 +274,7 @@ def _discover_local_artifacts(
             rel_key = f"{key_dir}/{fname}"
             if rel_key in candidates:
                 continue
-            if fname == key_name or fname == "index.m3u8":
+            if fname == key_name or fname == "index.m3u8" or is_safe_hls_init(fname):
                 candidates[rel_key] = full
                 continue
             if recording.thumbnail_key and fname == recording.thumbnail_key.rsplit("/", 1)[-1]:

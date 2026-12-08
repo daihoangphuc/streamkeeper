@@ -16,6 +16,7 @@ use crate::api_types::FinishJobRequest;
 use crate::config::{
     is_safe_id, FLOOD_DEFAULT_PAUSE_SECONDS, FLOOD_MAX_RESPECT_SECONDS, RETAINED_MAX_AGE_SECONDS,
 };
+use crate::hls::{is_finished_segment, is_init_segment};
 use crate::master_client::{MasterClient, MultipartUpload};
 
 /// Outcome of attempting to upload a single `.ts` segment or manifest to Master.
@@ -100,6 +101,8 @@ pub struct RetainedMarker {
     pub manifest_uploaded: bool,
     #[serde(default)]
     pub segments: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub init_files: BTreeMap<String, u64>,
 }
 
 /// Extract Telegram `retry_after` seconds from a Master HTTP 429 JSON response body.
@@ -129,7 +132,19 @@ pub fn parse_retry_after_from_body(body: &str, default_pause: f64) -> f64 {
     }
 }
 
-/// Stream-upload a single MPEG-TS segment to Master `/api/v1/nodes/upload-segment`.
+/// Infer upload Content-Type for an HLS media or initialization segment.
+fn segment_mime_type(seg_filename: &str) -> &'static str {
+    let lower = seg_filename.to_ascii_lowercase();
+    if lower.ends_with(".m4s") {
+        "video/iso.segment"
+    } else if lower.ends_with(".mp4") {
+        "video/mp4"
+    } else {
+        "video/mp2t"
+    }
+}
+
+/// Stream-upload a single HLS segment (`.ts`, `.m4s`, or `init*.mp4`) to Master `/api/v1/nodes/upload-segment`.
 pub async fn post_segment(
     client: &MasterClient,
     session_id: &str,
@@ -141,7 +156,7 @@ pub async fn post_segment(
         text_fields: &[("session_id", session_id), ("filename", seg_filename)],
         file_field: "file",
         filename: seg_filename,
-        mime_type: "video/mp2t",
+        mime_type: segment_mime_type(seg_filename),
         timeout: Duration::from_secs(60),
     };
     let resp = match client.post_multipart_file(&upload, seg_path).await {
@@ -237,6 +252,39 @@ pub async fn save_retained_state(
         audio_codec: media_meta.and_then(|m| m.audio_codec.clone()),
         manifest_uploaded,
         segments: uploaded.clone(),
+        init_files: BTreeMap::new(),
+    };
+    write_retained_marker(sdir, &marker).await
+}
+
+/// Convenience builder + atomic writer for `retained.json` including uploaded CMAF `init*.mp4` files.
+#[allow(clippy::too_many_arguments)]
+pub async fn save_retained_state_with_inits(
+    sdir: &Path,
+    session_id: &str,
+    node_name: &str,
+    uploaded: &BTreeMap<String, u64>,
+    uploaded_inits: &BTreeMap<String, u64>,
+    duration_seconds: u64,
+    thumbnail_key: Option<&str>,
+    media_meta: Option<&StreamMetadata>,
+    reason: &str,
+    manifest_uploaded: bool,
+    created_at_override: Option<f64>,
+) -> std::io::Result<()> {
+    let marker = RetainedMarker {
+        session_id: session_id.to_owned(),
+        node_name: node_name.to_owned(),
+        reason: reason.to_owned(),
+        created_at: created_at_override.unwrap_or_else(unix_timestamp_secs),
+        duration_seconds,
+        thumbnail_key: thumbnail_key.map(str::to_owned),
+        resolution: media_meta.and_then(|m| m.resolution.clone()),
+        video_codec: media_meta.and_then(|m| m.video_codec.clone()),
+        audio_codec: media_meta.and_then(|m| m.audio_codec.clone()),
+        manifest_uploaded,
+        segments: uploaded.clone(),
+        init_files: uploaded_inits.clone(),
     };
     write_retained_marker(sdir, &marker).await
 }
@@ -253,8 +301,8 @@ pub async fn load_retained_marker(sdir: &Path) -> Option<RetainedMarker> {
     Some(marker)
 }
 
-/// List sorted `.ts` segment filenames inside `sdir`.
-pub async fn list_ts_files(sdir: &Path) -> Vec<String> {
+/// List sorted finished HLS media segment filenames (`.ts` or `.m4s`) inside `sdir`.
+pub async fn list_media_segments(sdir: &Path) -> Vec<String> {
     let mut entries = match tokio::fs::read_dir(sdir).await {
         Ok(rd) => rd,
         Err(_) => return Vec::new(),
@@ -262,7 +310,7 @@ pub async fn list_ts_files(sdir: &Path) -> Vec<String> {
     let mut names = Vec::new();
     while let Ok(Some(entry)) = entries.next_entry().await {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.ends_with(".ts") {
+        if is_finished_segment(&name) {
             names.push(name);
         }
     }
@@ -270,7 +318,30 @@ pub async fn list_ts_files(sdir: &Path) -> Vec<String> {
     names
 }
 
-/// Flush one retained session directory: upload remaining `.ts` segments, `index.m3u8`, and `finish-job`.
+/// Backward-compatible alias listing sorted finished HLS segments (`.ts` and `.m4s`) inside `sdir`.
+pub async fn list_ts_files(sdir: &Path) -> Vec<String> {
+    list_media_segments(sdir).await
+}
+
+/// List sorted CMAF/fMP4 initialization segments (`init.mp4`, `init_NNNNN.mp4`) inside `sdir`.
+pub async fn list_init_files(sdir: &Path) -> Vec<String> {
+    let mut entries = match tokio::fs::read_dir(sdir).await {
+        Ok(rd) => rd,
+        Err(_) => return Vec::new(),
+    };
+    let mut names = Vec::new();
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if is_init_segment(&name) {
+            names.push(name);
+        }
+    }
+    names.sort();
+    names
+}
+
+/// Flush one retained session directory: upload remaining `init*.mp4` + `.ts`/`.m4s` segments,
+/// `index.m3u8`, and `finish-job`.
 ///
 /// Returns `(completed_and_safe_to_delete, retry_after_if_429)`.
 pub async fn flush_retained_dir(
@@ -284,8 +355,59 @@ pub async fn flush_retained_dir(
     let session_id = marker.session_id.clone();
     let original_created_at = marker.created_at;
 
-    let local_segs = list_ts_files(sdir).await;
+    let local_inits = list_init_files(sdir).await;
     let mut consecutive_fails: usize = 0;
+    for init_name in &local_inits {
+        if marker.init_files.contains_key(init_name) {
+            continue;
+        }
+        let init_path = sdir.join(init_name);
+        let Ok(meta) = tokio::fs::metadata(&init_path).await else {
+            continue;
+        };
+        let init_size = meta.len();
+        match post_segment(client, &session_id, &init_path, init_name).await {
+            UploadOutcome::Ok => {
+                consecutive_fails = 0;
+                marker.init_files.insert(init_name.clone(), init_size);
+                marker.node_name = node_name.to_owned();
+                marker.created_at = original_created_at;
+                if let Err(err) = write_retained_marker(sdir, &marker).await {
+                    warn!(session_id = %session_id, error = %err, "retained_marker_update_failed");
+                }
+            }
+            UploadOutcome::Flood(retry_after) => {
+                return (false, retry_after);
+            }
+            UploadOutcome::Terminal(code) => {
+                warn!(
+                    session_id = %session_id,
+                    status = code,
+                    "retained_session_permanently_rejected_reclaiming"
+                );
+                return (true, 0.0);
+            }
+            UploadOutcome::Fail => {
+                consecutive_fails += 1;
+                if consecutive_fails >= MAX_CONSECUTIVE_TRANSIENT_FAILS {
+                    warn!(
+                        session_id = %session_id,
+                        consecutive_fails = consecutive_fails,
+                        "retained_flush_paused_after_consecutive_failures"
+                    );
+                    return (false, 0.0);
+                }
+            }
+        }
+    }
+    if local_inits
+        .iter()
+        .any(|n| !marker.init_files.contains_key(n))
+    {
+        return (false, 0.0);
+    }
+
+    let local_segs = list_media_segments(sdir).await;
     for seg in &local_segs {
         if marker.segments.contains_key(seg) {
             continue;
@@ -428,7 +550,8 @@ pub async fn flush_retained_dir(
         let _ = write_retained_marker(sdir, &marker).await;
     }
 
-    let total_bytes: u64 = marker.segments.values().copied().sum();
+    let total_bytes: u64 = marker.segments.values().copied().sum::<u64>()
+        + marker.init_files.values().copied().sum::<u64>();
     let finish_req = FinishJobRequest {
         session_id: session_id.clone(),
         node_name: node_name.to_owned(),

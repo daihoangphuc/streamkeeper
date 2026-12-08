@@ -16,6 +16,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 
 use streamkeeper_transmuxer::error::EXIT_CODE_UNSUPPORTED;
+use streamkeeper_transmuxer::fmp4::ContainerFormat;
 use streamkeeper_transmuxer::http_client::HttpClientPool;
 use streamkeeper_transmuxer::pipeline::{run_probe, run_record, InputProtocol, RecordRequest};
 
@@ -293,6 +294,7 @@ async fn real_flv_and_hls_transmux_validates_cleanly_with_ffprobe() {
             proxy: None,
             protocol: InputProtocol::Flv,
             rw_timeout_ms: 10_000,
+            container: ContainerFormat::Ts,
         },
         rx1,
     )
@@ -347,6 +349,7 @@ async fn real_flv_and_hls_transmux_validates_cleanly_with_ffprobe() {
             proxy: None,
             protocol: InputProtocol::Hls,
             rw_timeout_ms: 10_000,
+            container: ContainerFormat::Ts,
         },
         rx2,
     )
@@ -363,6 +366,127 @@ async fn real_flv_and_hls_transmux_validates_cleanly_with_ffprobe() {
     assert!(codecs_hls.contains(&"h264".to_owned()));
     assert!(codecs_hls.contains(&"aac".to_owned()));
     assert_eq!(ffprobe_missing_video_pts_count(&seg3), 0);
+
+    // 5. Record FLV -> CMAF / fMP4 (`init.mp4` + `seg_XXXXX.m4s` + `#EXT-X-VERSION:7`)
+    let fmp4_out = tmp.path().join("out_fmp4_flv");
+    let (_tx3, rx3) = watch::channel(false);
+    let fmp4_res = run_record(
+        &pool,
+        &RecordRequest {
+            url: format!("{base_url}/live.flv"),
+            out_dir: fmp4_out.clone(),
+            start_number: 0,
+            discontinuity: false,
+            segment_seconds: 2,
+            headers: vec![("User-Agent".into(), "StreamKeeperTest/1.0".into())],
+            proxy: None,
+            protocol: InputProtocol::Flv,
+            rw_timeout_ms: 10_000,
+            container: ContainerFormat::Fmp4,
+        },
+        rx3,
+    )
+    .await
+    .expect("record flv fmp4");
+
+    assert!(fmp4_res.segments_written >= 2);
+    assert_eq!(fmp4_res.resolution.as_deref(), Some("320x240"));
+    assert_eq!(fmp4_res.video_codec.as_deref(), Some("h264"));
+    assert_eq!(fmp4_res.audio_codec.as_deref(), Some("aac"));
+    assert!(fmp4_out.join("init.mp4").is_file());
+    assert!(fmp4_out.join("seg_00000.m4s").is_file());
+    let fmp4_m3u8 = std::fs::read_to_string(fmp4_out.join("index.m3u8")).expect("fmp4 m3u8");
+    assert!(fmp4_m3u8.contains("#EXT-X-VERSION:7"));
+    assert!(fmp4_m3u8.contains("#EXT-X-MAP:URI=\"init.mp4\""));
+    assert!(fmp4_m3u8.contains("seg_00000.m4s"));
+
+    // Validate combined `init.mp4 + seg_00000.m4s` and full HLS fMP4 playlist with real ffprobe + ffmpeg export!
+    let mut combined_seg = std::fs::read(fmp4_out.join("init.mp4")).expect("read init.mp4");
+    combined_seg.extend_from_slice(&std::fs::read(fmp4_out.join("seg_00000.m4s")).expect("read m4s"));
+    let combined_path = tmp.path().join("combined_fmp4_seg0.mp4");
+    std::fs::write(&combined_path, &combined_seg).expect("write combined");
+    let fmp4_codecs = ffprobe_codecs(&combined_path);
+    assert!(fmp4_codecs.contains(&"h264".to_owned()), "fmp4 missing h264: {fmp4_codecs:?}");
+    assert!(fmp4_codecs.contains(&"aac".to_owned()), "fmp4 missing aac: {fmp4_codecs:?}");
+    assert_eq!(ffprobe_missing_video_pts_count(&combined_path), 0);
+
+    // Verify FFmpeg remux of fMP4 HLS playlist -> faststart MP4 succeeds cleanly
+    let ffmpeg = find_tool("ffmpeg").expect("ffmpeg");
+    let vod_m3u8 = format!("{fmp4_m3u8}#EXT-X-ENDLIST\n");
+    let vod_path = fmp4_out.join("vod.m3u8");
+    std::fs::write(&vod_path, &vod_m3u8).expect("write vod");
+    let exported_mp4 = tmp.path().join("exported_from_fmp4.mp4");
+    let export_out = Command::new(&ffmpeg)
+        .args([
+            "-y",
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-allowed_extensions",
+            "ts,m3u8,m4s,mp4",
+            "-protocol_whitelist",
+            "file,crypto",
+            "-i",
+        ])
+        .arg(&vod_path)
+        .args([
+            "-c:v",
+            "copy",
+            "-c:a",
+            "copy",
+            "-bsf:a",
+            "aac_adtstoasc",
+            "-movflags",
+            "+faststart",
+            "-f",
+            "mp4",
+        ])
+        .arg(&exported_mp4)
+        .output()
+        .expect("ffmpeg export fmp4");
+    assert!(
+        export_out.status.success(),
+        "ffmpeg export from fMP4 failed: {}",
+        String::from_utf8_lossy(&export_out.stderr)
+    );
+    assert!(std::fs::metadata(&exported_mp4).expect("stat mp4").len() > 10_000);
+
+    // 6. Record HLS -> CMAF / fMP4 (synthesizing avcC from inline Annex-B SPS/PPS!)
+    let fmp4_hls_out = tmp.path().join("out_fmp4_hls");
+    let (_tx4, rx4) = watch::channel(false);
+    let fmp4_hls_res = run_record(
+        &pool,
+        &RecordRequest {
+            url: format!("{base_url}/hls/live.m3u8"),
+            out_dir: fmp4_hls_out.clone(),
+            start_number: 0,
+            discontinuity: false,
+            segment_seconds: 2,
+            headers: vec![],
+            proxy: None,
+            protocol: InputProtocol::Hls,
+            rw_timeout_ms: 10_000,
+            container: ContainerFormat::Fmp4,
+        },
+        rx4,
+    )
+    .await
+    .expect("record hls fmp4");
+    assert!(fmp4_hls_res.segments_written >= 2);
+    assert_eq!(fmp4_hls_res.resolution.as_deref(), Some("320x240"));
+    assert_eq!(fmp4_hls_res.video_codec.as_deref(), Some("h264"));
+    assert_eq!(fmp4_hls_res.audio_codec.as_deref(), Some("aac"));
+    assert!(fmp4_hls_out.join("init.mp4").is_file());
+    assert!(fmp4_hls_out.join("seg_00000.m4s").is_file());
+
+    let mut combined_hls = std::fs::read(fmp4_hls_out.join("init.mp4")).expect("read hls init");
+    combined_hls.extend_from_slice(&std::fs::read(fmp4_hls_out.join("seg_00000.m4s")).expect("read hls m4s"));
+    let combined_hls_path = tmp.path().join("combined_fmp4_hls_seg0.mp4");
+    std::fs::write(&combined_hls_path, &combined_hls).expect("write combined hls");
+    let hls_fmp4_codecs = ffprobe_codecs(&combined_hls_path);
+    assert!(hls_fmp4_codecs.contains(&"h264".to_owned()));
+    assert!(hls_fmp4_codecs.contains(&"aac".to_owned()));
 }
 
 #[tokio::test]

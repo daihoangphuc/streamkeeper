@@ -9,6 +9,7 @@ use tokio::sync::watch;
 
 use streamkeeper_transmuxer::daemon::run_daemon;
 use streamkeeper_transmuxer::error::{TransmuxError, EXIT_CODE_UNSUPPORTED};
+use streamkeeper_transmuxer::fmp4::ContainerFormat;
 use streamkeeper_transmuxer::http_client::HttpClientPool;
 use streamkeeper_transmuxer::pipeline::{run_probe, run_record, InputProtocol, RecordRequest};
 
@@ -174,6 +175,7 @@ async fn run_record_cmd(args: &[String]) -> ExitCode {
     let mut discontinuity = false;
     let mut segment_seconds: u32 = 20;
     let mut protocol: Option<String> = None;
+    let mut container: Option<String> = None;
     let mut proxy: Option<String> = None;
     let mut headers: Vec<(String, String)> = Vec::new();
     let mut rw_timeout_ms: u64 = 20_000;
@@ -207,6 +209,10 @@ async fn run_record_cmd(args: &[String]) -> ExitCode {
             }
             "--protocol" if i + 1 < args.len() => {
                 protocol = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--container" if i + 1 < args.len() => {
+                container = Some(args[i + 1].clone());
                 i += 2;
             }
             "--proxy" if i + 1 < args.len() => {
@@ -273,6 +279,7 @@ async fn run_record_cmd(args: &[String]) -> ExitCode {
         proxy,
         protocol: InputProtocol::from_opt_str(protocol.as_deref()),
         rw_timeout_ms,
+        container: ContainerFormat::from_opt_str(container.as_deref()),
     };
 
     match run_record(&pool, &req, stop_rx).await {
@@ -295,7 +302,7 @@ fn print_usage() {
            streamkeeper-transmuxer --version\n\
            streamkeeper-transmuxer daemon --listen <unix_path|127.0.0.1:port>\n\
            streamkeeper-transmuxer probe --url <url> [--protocol flv|hls|auto] [--header 'K: V'] [--proxy <url>] [--timeout-ms 8000]\n\
-           streamkeeper-transmuxer record --url <url> --out-dir <dir> [--start-number 0] [--discontinuity] [--segment-seconds 20] [--protocol flv|hls|auto] [--header 'K: V'] [--proxy <url>] [--rw-timeout-ms 20000]",
+           streamkeeper-transmuxer record --url <url> --out-dir <dir> [--start-number 0] [--discontinuity] [--segment-seconds 20] [--protocol flv|hls|auto] [--container ts|fmp4] [--header 'K: V'] [--proxy <url>] [--rw-timeout-ms 20000]",
         env!("CARGO_PKG_VERSION")
     );
 }

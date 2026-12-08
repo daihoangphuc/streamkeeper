@@ -8,7 +8,8 @@ import time
 from urllib.parse import quote
 
 _SEG_RANGE_RE = re.compile(r"^(\d+)-(\d+)$")
-_SEG_FILE_RE = re.compile(r"^seg_(\d+)(?:_(?:p|part)\d+)?\.ts$", re.IGNORECASE)
+_SEG_FILE_RE = re.compile(r"^seg_(\d+)(?:_(?:p|part)\d+)?\.(?:ts|m4s)$", re.IGNORECASE)
+_INIT_FILE_RE = re.compile(r"^init(?:_\d{5,8})?\.mp4$", re.IGNORECASE)
 _SAFE_MANIFEST_RE = re.compile(r"^[A-Za-z0-9._-]+\.m3u8$", re.IGNORECASE)
 
 
@@ -176,18 +177,19 @@ class SignedUrlMixin:
             filename = clean_key.rsplit("/", 1)[-1]
             seg_idx = _ts_segment_index(clean_key)
             in_range_ts = seg_idx is not None and start_i <= seg_idx <= end_i
+            is_init_mp4 = bool(_INIT_FILE_RE.fullmatch(filename))
             if manifest_name is not None and manifest_name.strip():
                 clean_m = manifest_name.strip()
                 if not _is_safe_manifest_name(clean_m):
                     return False
-                if filename != clean_m and not in_range_ts:
+                if filename != clean_m and not in_range_ts and not is_init_mp4:
                     return False
                 expected = self._sign_prefix(
                     self.prefix_of(clean_key), exp_i, f"{start_i}-{end_i}", clean_m
                 )
                 return hmac.compare_digest(expected, sig or "")
             is_clip_manifest = filename.lower().startswith("clip_") and filename.lower().endswith(".m3u8")
-            if not is_clip_manifest and not in_range_ts:
+            if not is_clip_manifest and not in_range_ts and not is_init_mp4:
                 return False
             expected = self._sign_prefix(self.prefix_of(clean_key), exp_i, f"{start_i}-{end_i}")
             return hmac.compare_digest(expected, sig or "")

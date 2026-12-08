@@ -1245,8 +1245,14 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
         const origFetchForWorker = globalThis.fetch;
         const vodManifestUrl = `https://streamkeeper.dpdns.org/media/s-vod/index.m3u8?exp=${Math.floor(Date.now() / 1000) + 3600}&sig=abc&p=1`;
         const liveManifestUrl = `https://streamkeeper.dpdns.org/media/s-live/index.m3u8?exp=${Math.floor(Date.now() / 1000) + 3600}&sig=abc&p=1`;
+        const fmp4InitUrl = `https://streamkeeper.dpdns.org/media/s-fmp4/init.mp4?exp=${Math.floor(Date.now() / 1000) + 3600}&sig=abc&p=1`;
+        const fmp4SegUrl = `https://streamkeeper.dpdns.org/media/s-fmp4/seg_00000.m4s?exp=${Math.floor(Date.now() / 1000) + 3600}&sig=abc&p=1`;
+        const exportMp4Url = `https://streamkeeper.dpdns.org/media/s-fmp4/final.mp4?exp=${Math.floor(Date.now() / 1000) + 3600}&sig=abc`;
         let originVodHits = 0;
         let originLiveHits = 0;
+        let originInitHits = 0;
+        let originM4sHits = 0;
+        let originFinalMp4Hits = 0;
         globalThis.caches = { default: fakeCache };
         globalThis.fetch = async (target) => {
           const href = String(target);
@@ -1269,6 +1275,27 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
                 "Content-Type": "application/vnd.apple.mpegurl",
                 "Cache-Control": "no-store",
               },
+            });
+          }
+          if (href.includes("/s-fmp4/init.mp4")) {
+            originInitHits += 1;
+            return new Response(new Uint8Array([0, 0, 0, 8, 0x66, 0x74, 0x79, 0x70]), {
+              status: 200,
+              headers: { "Content-Type": "video/mp4" },
+            });
+          }
+          if (href.includes("/s-fmp4/seg_00000.m4s")) {
+            originM4sHits += 1;
+            return new Response(new Uint8Array([0, 0, 0, 8, 0x73, 0x74, 0x79, 0x70]), {
+              status: 200,
+              headers: { "Content-Type": "video/iso.segment" },
+            });
+          }
+          if (href.includes("/s-fmp4/final.mp4")) {
+            originFinalMp4Hits += 1;
+            return new Response(new Uint8Array([0, 0, 0, 8, 0x66, 0x74, 0x79, 0x70]), {
+              status: 200,
+              headers: { "Content-Type": "video/mp4" },
             });
           }
           return new Response("not found", { status: 404 });
@@ -1316,6 +1343,35 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
             originLiveHits,
             2,
             "live .m3u8 without X-StreamKeeper-Vod must never be cached",
+          );
+
+          // CMAF init.mp4 and seg_00000.m4s must cache at Cloudflare Edge; final.mp4 must bypass
+          const init1 = await workerMod.default.fetch(new Request(fmp4InitUrl), workerEnv, fakeCtx);
+          assert.equal(init1.headers.get("x-streamkeeper-edge-cache"), "MISS");
+          await init1.arrayBuffer();
+          await Promise.allSettled(waitPromises);
+          const init2 = await workerMod.default.fetch(new Request(fmp4InitUrl), workerEnv, fakeCtx);
+          assert.equal(init2.headers.get("x-streamkeeper-edge-cache"), "HIT");
+          await init2.arrayBuffer();
+          assert.equal(originInitHits, 1, "CMAF init.mp4 must hit Edge Cache on second request");
+
+          const m4s1 = await workerMod.default.fetch(new Request(fmp4SegUrl), workerEnv, fakeCtx);
+          assert.equal(m4s1.headers.get("x-streamkeeper-edge-cache"), "MISS");
+          await m4s1.arrayBuffer();
+          await Promise.allSettled(waitPromises);
+          const m4s2 = await workerMod.default.fetch(new Request(fmp4SegUrl), workerEnv, fakeCtx);
+          assert.equal(m4s2.headers.get("x-streamkeeper-edge-cache"), "HIT");
+          await m4s2.arrayBuffer();
+          assert.equal(originM4sHits, 1, "CMAF .m4s must hit Edge Cache on second request");
+
+          const fin1 = await workerMod.default.fetch(new Request(exportMp4Url), workerEnv, fakeCtx);
+          await fin1.arrayBuffer();
+          const fin2 = await workerMod.default.fetch(new Request(exportMp4Url), workerEnv, fakeCtx);
+          await fin2.arrayBuffer();
+          assert.equal(
+            originFinalMp4Hits,
+            2,
+            "regular final.mp4 must not match immutable init.mp4 cache rule",
           );
         } finally {
           globalThis.caches = origCaches;
@@ -1670,6 +1726,11 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
 
       const blobs = new Map([
         ["hot/sess1/seg_00001.ts", new Uint8Array([0x47, 0x40, 0x00, 0x10])],
+        [
+          "hot/sess1/seg_00001.m4s",
+          new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x73, 0x74, 0x79, 0x70]),
+        ],
+        ["hot/sess1/init.mp4", new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70])],
         ["exports/job12345678.mp4", new TextEncoder().encode("0123456789abcdef")],
       ]);
       const mockR2 = {
@@ -1702,6 +1763,47 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       assert.equal(hotRes?.status, 200);
       assert.equal(hotRes?.headers.get("x-streamkeeper-media-source"), "r2-hot-edge");
       assert.equal(hotRes?.headers.get("content-type"), "video/mp2t");
+
+      // CMAF fMP4 hot-tier segment (.m4s) + init.mp4 under same clip range signature
+      const hotM4sUrl = new URL(
+        `https://streamkeeper.dpdns.org/media/sess1/seg_00001.m4s?exp=${futureExp}&sig=${clipSig}&p=1&r=0-2&m=clip_a.m3u8`,
+      );
+      const hotM4sRes = await r2Mod.tryServeSignedR2Asset(new Request(hotM4sUrl), hotM4sUrl, r2Env);
+      assert.equal(hotM4sRes?.status, 200);
+      assert.equal(hotM4sRes?.headers.get("x-streamkeeper-media-source"), "r2-hot-edge");
+      assert.equal(hotM4sRes?.headers.get("content-type"), "video/iso.segment");
+
+      const hotInitUrl = new URL(
+        `https://streamkeeper.dpdns.org/media/sess1/init.mp4?exp=${futureExp}&sig=${clipSig}&p=1&r=0-2&m=clip_a.m3u8`,
+      );
+      const hotInitRes = await r2Mod.tryServeSignedR2Asset(
+        new Request(hotInitUrl),
+        hotInitUrl,
+        r2Env,
+      );
+      assert.equal(hotInitRes?.status, 200);
+      assert.equal(hotInitRes?.headers.get("x-streamkeeper-media-source"), "r2-hot-edge");
+      assert.equal(hotInitRes?.headers.get("content-type"), "video/mp4");
+
+      // Out-of-range .m4s segment must be 403
+      const outM4sUrl = new URL(
+        `https://streamkeeper.dpdns.org/media/sess1/seg_00005.m4s?exp=${futureExp}&sig=${clipSig}&p=1&r=0-2&m=clip_a.m3u8`,
+      );
+      const outM4sRes = await r2Mod.tryServeSignedR2Asset(new Request(outM4sUrl), outM4sUrl, r2Env);
+      assert.equal(outM4sRes?.status, 403);
+
+      // Arbitrary .mp4 is never allowed as a hot segment or under clip range signature
+      assert.equal(r2Mod.resolveR2EdgeAsset("sess1/final.mp4"), null);
+      assert.equal(
+        await r2Mod.verifySignedMediaAtEdge(
+          new URL(
+            `https://streamkeeper.dpdns.org/media/sess1/final.mp4?exp=${futureExp}&sig=${clipSig}&p=1&r=0-2&m=clip_a.m3u8`,
+          ),
+          "sess1/final.mp4",
+          mediaSecret,
+        ),
+        false,
+      );
 
       // Out-of-range segment with same clip signature must be 403
       const outRangeUrl = new URL(

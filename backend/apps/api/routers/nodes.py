@@ -77,7 +77,7 @@ router = APIRouter(prefix="/api/v1/nodes", tags=["nodes"])
 _DEFAULT_STREAM_HEADERS = DEFAULT_STREAM_HEADERS
 _renditions_to_candidates = renditions_to_candidates
 _SEG_FILENAME_RE = re.compile(
-    r"^(seg_\d{5,8}(?:_(?:part\d+|p\d+))?\.ts|thumb\.(?:jpg|jpeg|webp|png))$"
+    r"^(seg_\d{5,8}(?:_(?:part\d+|p\d+))?\.(?:ts|m4s)|init(?:_\d{5,8})?\.mp4|thumb\.(?:jpg|jpeg|webp|png))$"
 )
 _UPLOAD_INGRESS_SEMS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
     weakref.WeakKeyDictionary()
@@ -761,6 +761,7 @@ async def upload_segment(
                 )
 
             max_size = 64 * 1024 * 1024
+            init_mp4_max_size = 1 * 1024 * 1024
             chunk_bytes = 64 * 1024
             # Peek first 64 KiB chunk in RAM to validate file magic BEFORE spooling full payload to disk.
             first_chunk = await file.read(chunk_bytes)
@@ -772,8 +773,16 @@ async def upload_segment(
                     for offset in range(0, len(head_bytes) - (len(head_bytes) % 188), 188)
                 )
             )
+            box_size = int.from_bytes(head_bytes[:4], "big") if len(head_bytes) >= 8 else 0
+            box_type = head_bytes[4:8] if len(head_bytes) >= 8 else b""
+            valid_bmff_size = box_size >= 8 or (box_size == 1 and len(head_bytes) >= 16)
+            fmp4_init_magic = valid_bmff_size and box_type == b"ftyp"
+            fmp4_frag_magic = valid_bmff_size and box_type in (b"styp", b"moof", b"sidx", b"ftyp")
+            detected_ext = os.path.splitext(filename)[1].lower()
             detected_type = (
                 "video/mp2t" if ts_magic_head else
+                "video/iso.segment" if detected_ext == ".m4s" and fmp4_frag_magic else
+                "video/mp4" if detected_ext == ".mp4" and fmp4_init_magic else
                 "image/jpeg" if head_bytes.startswith(b"\xff\xd8\xff") else
                 "image/png" if head_bytes.startswith(b"\x89PNG\r\n\x1a\n") else
                 "image/webp" if len(head_bytes) >= 12 and head_bytes[:4] == b"RIFF" and head_bytes[8:12] == b"WEBP" else
@@ -781,11 +790,12 @@ async def upload_segment(
             )
             expected_exts = {
                 "video/mp2t": {".ts"},
+                "video/iso.segment": {".m4s"},
+                "video/mp4": {".mp4"},
                 "image/jpeg": {".jpg", ".jpeg"},
                 "image/png": {".png"},
                 "image/webp": {".webp"},
             }
-            detected_ext = os.path.splitext(filename)[1].lower()
             if (
                 detected_type is None
                 or file.content_type != detected_type
@@ -806,7 +816,12 @@ async def upload_segment(
                 chat_id, bot_token = await get_session_storage_credentials(db, session_uuid)
 
             total_len = len(first_chunk)
-            size_limit = 8 * 1024 * 1024 if detected_type.startswith("image/") else max_size
+            if detected_type.startswith("image/"):
+                size_limit = 8 * 1024 * 1024
+            elif detected_type == "video/mp4":
+                size_limit = init_mp4_max_size
+            else:
+                size_limit = max_size
             if total_len > size_limit:
                 raise HTTPException(status_code=413 if total_len > max_size else 415, detail="Upload too large")
 
@@ -820,7 +835,7 @@ async def upload_segment(
                     total_len += len(chunk)
                     if total_len > max_size:
                         raise HTTPException(status_code=413, detail="Upload too large")
-                    if detected_type.startswith("image/") and total_len > 8 * 1024 * 1024:
+                    if total_len > size_limit:
                         raise HTTPException(status_code=415, detail="Invalid media content")
                     await asyncio.to_thread(fh.write, chunk)
             finally:

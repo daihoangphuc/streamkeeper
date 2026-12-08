@@ -22,6 +22,7 @@ from apps.api.routers.media import MIME, _rewrite_manifest
 from packages.core.hls import (
     ensure_vod_manifest,
     filter_hls_manifest_by_range,
+    is_safe_hls_init,
     manifest_has_track_map,
     manifest_needs_sanitization,
     parse_extinf_segments,
@@ -62,7 +63,8 @@ _PLAYBACK_WARM_TASKS: dict[str, asyncio.Task] = {}
 _SEEK_WARM_TASKS: dict[str, asyncio.Task] = {}
 _DB_PERSIST_TASKS: set[asyncio.Task] = set()
 _DB_PERSIST_TASKS_MAX = 32
-_PREFETCH_RE = re.compile(r"^seg_(\d{5,8})(?:_(?:part|p)(\d+))?\.ts$", re.IGNORECASE)
+_PREFETCH_RE = re.compile(r"^seg_(\d{5,8})(?:_(?:part|p)(\d+))?\.(?:ts|m4s)$", re.IGNORECASE)
+_HLS_SEG_EXTS = (".ts", ".m4s")
 
 
 def _parse_range_bounds(seg_range: str | tuple[int, int] | None) -> tuple[int, int] | None:
@@ -1105,6 +1107,20 @@ async def warm_playback_cache(
                         .order_by(TelegramObject.storage_key)
                     )
                 ).scalars().all()
+                init_candidates = (
+                    await session.execute(
+                        select(TelegramObject)
+                        .where(
+                            storage_key_prefix_filter(TelegramObject.storage_key, f"{prefix}/init"),
+                            TelegramObject.state == "uploaded",
+                        )
+                        .order_by(TelegramObject.storage_key)
+                        .limit(8)
+                    )
+                ).scalars().all()
+            init_objects = [
+                o for o in init_candidates if is_safe_hls_init(os.path.basename(o.storage_key))
+            ]
 
             if not objects:
                 return
@@ -1167,9 +1183,11 @@ async def warm_playback_cache(
                 except Exception as exc:  # noqa: BLE001
                     log.debug("playback.warm_manifest_failed", key=manifest_key, error=_mask_string(str(exc)))
 
-            # Warm manifest first so player gets playlist immediately, then seg_0 alone,
-            # then trailing segments sequentially through the global background gate.
+            # Warm manifest first so player gets playlist immediately, then CMAF init.mp4 (if any),
+            # then seg_0 alone, then trailing segments sequentially through the global background gate.
             await _warm_manifest()
+            for init_obj in init_objects:
+                await one(init_obj, is_head=True)
             await one(selected[0], is_head=True)
             for obj in selected[1:]:
                 await one(obj, is_head=False)
@@ -1429,6 +1447,19 @@ async def warm_export_cache(
             .order_by(TelegramObject.storage_key)
         )
         all_objects = (await session.execute(stmt)).scalars().all()
+        init_rows = (
+            await session.execute(
+                select(TelegramObject)
+                .where(
+                    storage_key_prefix_filter(TelegramObject.storage_key, f"{prefix}/init"),
+                    TelegramObject.state == "uploaded",
+                )
+                .order_by(TelegramObject.storage_key)
+            )
+        ).scalars().all()
+    init_objects = [
+        o for o in init_rows if is_safe_hls_init(os.path.basename(o.storage_key))
+    ]
     if bounds is not None:
         s_lo, s_hi = bounds
         objects = [
@@ -1441,6 +1472,14 @@ async def warm_export_cache(
         objects = list(all_objects)
     if not objects:
         return 0, 0
+
+    for init_obj in init_objects:
+        try:
+            await _download_key_to_cache(
+                store, init_obj.storage_key, settings, prefetched_obj=init_obj
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.warning("export.warm_init_failed", key=init_obj.storage_key, error=str(exc))
 
     # Khong bao gio keo ve nhieu hon 75% tran cache, neu khong chinh cac
     # segment vua tai se day nhau ra khoi cache truoc khi ffmpeg kip doc.
@@ -1542,6 +1581,21 @@ async def _synthesize_manifest_body(
             .scalars()
             .all()
         )
+        init_keys = list(
+            (
+                await session.execute(
+                    select(TelegramObject.storage_key)
+                    .where(
+                        storage_key_prefix_filter(TelegramObject.storage_key, f"{prefix}/init"),
+                        TelegramObject.state == "uploaded",
+                        TelegramObject.file_id.isnot(None),
+                    )
+                    .order_by(TelegramObject.storage_key)
+                )
+            )
+            .scalars()
+            .all()
+        )
     if rf is not None and rf.start_seg_idx is not None and rf.end_seg_idx is not None:
         seg_keys = [
             k
@@ -1571,13 +1625,26 @@ async def _synthesize_manifest_body(
     except Exception:  # noqa: BLE001
         pass
 
+    is_fmp4 = any(k.lower().endswith(".m4s") for k in seg_keys)
+    init_names = [
+        os.path.basename(k) for k in init_keys if is_safe_hls_init(os.path.basename(k))
+    ]
+    chosen_init = (
+        "init.mp4"
+        if "init.mp4" in init_names
+        else (init_names[0] if init_names else None)
+    )
     lines = [
         "#EXTM3U",
-        "#EXT-X-VERSION:3",
+        "#EXT-X-VERSION:7" if is_fmp4 else "#EXT-X-VERSION:3",
         f"#EXT-X-TARGETDURATION:{target_duration}",
         "#EXT-X-MEDIA-SEQUENCE:0",
         "#EXT-X-PLAYLIST-TYPE:VOD",
     ]
+    if is_fmp4:
+        lines.append("#EXT-X-INDEPENDENT-SEGMENTS")
+        if chosen_init:
+            lines.append(f'#EXT-X-MAP:URI="{chosen_init}"')
     for storage_key in seg_keys:
         lines.append(f"#EXTINF:{duration_per_seg:.3f},")
         lines.append(os.path.basename(storage_key))
@@ -2065,7 +2132,10 @@ async def serve_media_telegram(
             headers=manifest_headers,
         )
 
-    if ext == ".ts":
+    is_hls_seg = ext in _HLS_SEG_EXTS
+    is_init_mp4 = ext == ".mp4" and is_safe_hls_init(os.path.basename(key))
+
+    if is_hls_seg:
         _cancel_stale_background_tasks(prefix)
         seg_pos = _parse_segment_index(key)
         if seg_pos is not None and seg_pos[0] > 5:
@@ -2083,7 +2153,7 @@ async def serve_media_telegram(
         except OSError:
             pass
 
-        if ext == ".ts":
+        if is_hls_seg:
             _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
 
         headers = _build_media_headers(key, dl, "local-cache")
@@ -2100,7 +2170,7 @@ async def serve_media_telegram(
             raise HTTPException(status_code=404, detail="File not found")
 
     range_header = ((request.headers.get("range") if request is not None else "") or "").strip()
-    if ext == ".ts" or (range_header and ext == ".mp4"):
+    if is_hls_seg or is_init_mp4 or (range_header and ext == ".mp4"):
         async with _ForegroundMediaGuard():
             now = _utc_now()
             api_base = getattr(settings, "telegram_api_base", "") or ""
@@ -2114,7 +2184,7 @@ async def serve_media_telegram(
                 and await asyncio.to_thread(os.path.exists, cached_local)
             ):
                 if obj.size_bytes <= 0 or (await asyncio.to_thread(os.path.getsize, cached_local)) == obj.size_bytes:
-                    if ext == ".ts":
+                    if is_hls_seg:
                         _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
                     _schedule_cache_copy(key, cached_local, store)
                     headers = _build_media_headers(key, dl, "origin-volume")
@@ -2157,7 +2227,7 @@ async def serve_media_telegram(
                                 raise RuntimeError(
                                     f"incomplete local segment ({local_size}/{obj.size_bytes} bytes)"
                                 )
-                        if ext == ".ts":
+                        if is_hls_seg:
                             _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
                         _schedule_cache_copy(key, resolved_path, store)
                         headers = _build_media_headers(key, dl, "origin-volume")
@@ -2232,12 +2302,12 @@ async def serve_media_telegram(
                     elif not retryable:
                         break
             if await asyncio.to_thread(os.path.exists, cache_path):
-                if ext == ".ts":
+                if is_hls_seg:
                     _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
                 headers = _build_media_headers(key, dl, "origin-fetch")
                 return _GuardedFileResponse(cache_path, headers=headers, media_type=media_type)
 
-            if ext == ".ts":
+            if is_hls_seg or is_init_mp4:
                 raw_last = last_error.orig if isinstance(last_error, _FilePathResolveError) else last_error
                 if isinstance(last_error, _FilePathResolveError):
                     log.error(
@@ -2315,7 +2385,7 @@ async def serve_media_telegram(
 
     # Neu file co san tren local disk (tu volume telegram-bot-api), phuc vu truc tiep
     if os.path.isabs(file_path) and await asyncio.to_thread(os.path.exists, file_path):
-        if ext == ".ts":
+        if is_hls_seg:
             _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
         # Park file in tg_cache so Caddy's file_server can serve it directly on next request (0ms, 0% Python CPU)
         _schedule_cache_copy(key, file_path, store)
@@ -2326,7 +2396,7 @@ async def serve_media_telegram(
         # Kích hoạt prefetch NGAY khi bắt đầu stream segment hiện tại, để trong suốt
         # 2-4 giây người dùng đang xem segment này, các segment tiếp theo đã được tải
         # về cache đĩa sẵn sàng, chấm dứt hoàn toàn tình trạng phát vài giây lại khựng đệm.
-        if ext == ".ts":
+        if is_hls_seg:
             _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
 
         async with _KeyLock(key):
@@ -2451,7 +2521,7 @@ async def serve_media_telegram(
     if obj.size_bytes > 0:
         headers["Content-Length"] = str(obj.size_bytes)
 
-    if ext == ".ts":
+    if is_hls_seg or is_init_mp4:
         headers["Cache-Control"] = "private, max-age=604800, stale-while-revalidate=86400, immutable"
     elif ext in (".jpg", ".webp"):
         headers["Cache-Control"] = "private, max-age=2592000, immutable"

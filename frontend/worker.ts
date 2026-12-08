@@ -35,7 +35,8 @@ interface ScheduledControllerLike {
 const PROXY_PATH =
   /^\/(api\/|media\/|healthz$|readyz$|metrics$|openapi\.json$|docs(\/|$)|redoc(\/|$))/;
 
-const IMMUTABLE_MEDIA_PATH = /^\/media\/.+\.(ts|m4s|webp|jpg|jpeg|png)$/i;
+const IMMUTABLE_MEDIA_PATH =
+  /^\/media\/(?:.+\.(?:ts|m4s|webp|jpg|jpeg|png)|.+\/init(?:_\d{5,8})?\.mp4)$/i;
 
 const HOP_BY_HOP_HEADERS = [
   "host",

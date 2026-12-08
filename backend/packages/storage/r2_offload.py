@@ -36,8 +36,9 @@ _R2_THUMBNAIL_RE = re.compile(
     r"(?:^|/)(?:thumb\.(?:webp|jpg|jpeg|png)|storyboard\.jpg)$", re.IGNORECASE
 )
 _EARLY_SEG_RE = re.compile(
-    r"(?:^|/)seg_(\d{5,8})(?:_(?:part|p)\d+)?\.ts$", re.IGNORECASE
+    r"(?:^|/)seg_(\d{5,8})(?:_(?:part|p)\d+)?\.(?:ts|m4s)$", re.IGNORECASE
 )
+_INIT_SEG_RE = re.compile(r"(?:^|/)init(?:_\d{5,8})?\.mp4$", re.IGNORECASE)
 _B2_HOST_REGION_RE = re.compile(r"^s3\.([a-z0-9-]+)\.backblazeb2\.com$", re.IGNORECASE)
 _AWS_HOST_REGION_RE = re.compile(r"^s3[.-]([a-z0-9-]+)\.amazonaws\.com$", re.IGNORECASE)
 _SAFE_ACCOUNT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
@@ -70,12 +71,14 @@ def is_r2_thumbnail_key(key: str | None) -> bool:
 
 
 def is_r2_early_segment_key(key: str | None, max_segments: int = 2) -> bool:
-    """Return True for the first `max_segments` HLS `.ts` segments (`seg_00000.ts`..)."""
+    """Return True for CMAF `init*.mp4` or the first `max_segments` HLS `.ts`/`.m4s` segments."""
     if not key or max_segments <= 0:
         return False
     clean = key.strip().lstrip("/")
     if not clean or ".." in clean.split("/") or "\\" in clean:
         return False
+    if _INIT_SEG_RE.search(clean):
+        return True
     match = _EARLY_SEG_RE.search(clean)
     if not match:
         return False
@@ -665,11 +668,18 @@ async def mirror_early_segment_to_r2(
     if client is None:
         return False
     hot_key = f"hot/{key.strip().lstrip('/')}"
+    low_key = key.lower()
+    if low_key.endswith(".m4s"):
+        content_type = "video/iso.segment"
+    elif low_key.endswith(".mp4"):
+        content_type = "video/mp4"
+    else:
+        content_type = "video/mp2t"
     try:
         ok = await client.put_file(
             local_path,
             hot_key,
-            "video/mp2t",
+            content_type,
             cache_control="private, max-age=432000, immutable",
         )
         if ok:

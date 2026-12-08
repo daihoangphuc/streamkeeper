@@ -60,6 +60,7 @@ pub struct EdgeConfig {
     pub heartbeat_interval: Duration,
     pub claim_poll_interval: Duration,
     pub hls_segment_seconds: u32,
+    pub hls_container: String,
     pub recorder_engine: String,
     pub resolver_url: String,
     pub resolver_key: String,
@@ -87,6 +88,7 @@ impl fmt::Debug for EdgeConfig {
             .field("heartbeat_interval", &self.heartbeat_interval)
             .field("claim_poll_interval", &self.claim_poll_interval)
             .field("hls_segment_seconds", &self.hls_segment_seconds)
+            .field("hls_container", &self.hls_container)
             .field("recorder_engine", &self.recorder_engine)
             .field("resolver_url", &self.resolver_url)
             .field(
@@ -161,6 +163,13 @@ impl EdgeConfig {
             .map(|v| v.clamp(2, 30) as u32)
             .unwrap_or(10);
 
+        let hls_container = lookup("HLS_CONTAINER")
+            .map(|v| match v.trim().to_ascii_lowercase().as_str() {
+                "fmp4" | "cmaf" | "m4s" => "fmp4".to_owned(),
+                _ => "ts".to_owned(),
+            })
+            .unwrap_or_else(|| "ts".to_owned());
+
         let recorder_engine = lookup("RECORDER_ENGINE")
             .map(|v| v.trim().to_ascii_lowercase())
             .filter(|v| matches!(v.as_str(), "auto" | "rust" | "ffmpeg"))
@@ -190,6 +199,7 @@ impl EdgeConfig {
             heartbeat_interval: Duration::from_secs(heartbeat_secs),
             claim_poll_interval: Duration::from_secs_f64(claim_poll_secs),
             hls_segment_seconds,
+            hls_container,
             recorder_engine,
             resolver_url,
             resolver_key,

@@ -300,10 +300,10 @@ def test_f02_hls_manifest_validator_blocks_lfi_and_ssrf():
         assert validate_safe_hls_manifest(payload) is False, f"Should reject: {payload!r}"
 
     local_args = export_ffmpeg_args("/tmp/export.m3u8", "/tmp/out.mp4")
-    assert local_args[local_args.index("-allowed_extensions") + 1] == "ts,m3u8"
+    assert local_args[local_args.index("-allowed_extensions") + 1] == "ts,m3u8,m4s,mp4"
     assert local_args[local_args.index("-protocol_whitelist") + 1] == "file,crypto"
     reenc_args = export_reencode_args("http://127.0.0.1:8000/media/x/index.m3u8", "/tmp/out.mp4")
-    assert reenc_args[reenc_args.index("-allowed_extensions") + 1] == "ts,m3u8"
+    assert reenc_args[reenc_args.index("-allowed_extensions") + 1] == "ts,m3u8,m4s,mp4"
     assert reenc_args[reenc_args.index("-protocol_whitelist") + 1] == "http,https,tcp,tls,crypto"
 
 

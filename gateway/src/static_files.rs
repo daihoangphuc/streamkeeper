@@ -313,12 +313,33 @@ pub async fn send_json_body(
     Ok(())
 }
 
+fn is_hls_init_filename(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    let lower = name.to_ascii_lowercase();
+    if lower == "init.mp4" {
+        return true;
+    }
+    let Some(rest) = lower.strip_prefix("init_") else {
+        return false;
+    };
+    let Some(digits) = rest.strip_suffix(".mp4") else {
+        return false;
+    };
+    (5..=8).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
 pub fn media_cache_control(path: &Path) -> &'static str {
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
         return "private, max-age=3600";
     };
     if ext.eq_ignore_ascii_case("mp4") {
-        "private, max-age=3600, stale-while-revalidate=86400"
+        if is_hls_init_filename(path) {
+            "private, max-age=604800, stale-while-revalidate=86400, immutable"
+        } else {
+            "private, max-age=3600, stale-while-revalidate=86400"
+        }
     } else if ext.eq_ignore_ascii_case("ts")
         || ext.eq_ignore_ascii_case("m4s")
         || ext.eq_ignore_ascii_case("webp")

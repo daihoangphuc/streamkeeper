@@ -8,6 +8,7 @@
 pub mod daemon;
 pub mod error;
 pub mod flv;
+pub mod fmp4;
 pub mod hls_in;
 pub mod http_client;
 pub mod mpegts;

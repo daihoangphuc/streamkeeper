@@ -328,7 +328,7 @@ pub async fn run_export_job(
             "pipe:1".into(),
             "-nostats".into(),
             "-allowed_extensions".into(),
-            "ts,m3u8".into(),
+            "ts,m3u8,m4s,mp4".into(),
             "-protocol_whitelist".into(),
             "http,https,tcp,tls,crypto".into(),
             "-user_agent".into(),

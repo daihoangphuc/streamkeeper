@@ -184,12 +184,28 @@ fn parse_seg_range(raw: &str) -> Option<(u64, u64)> {
     Some((start, end))
 }
 
+fn is_hls_init_name(filename: &str) -> bool {
+    let lower = filename.trim().to_ascii_lowercase();
+    if lower == "init.mp4" {
+        return true;
+    }
+    let Some(rest) = lower.strip_prefix("init_") else {
+        return false;
+    };
+    let Some(digits) = rest.strip_suffix(".mp4") else {
+        return false;
+    };
+    (5..=8).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
 fn parse_ts_segment_index(clean_key: &str) -> Option<u64> {
     let trimmed = clean_key.trim_matches('/');
     let filename = trimmed.rsplit('/').next()?;
     let lower = filename.to_ascii_lowercase();
     let rest = lower.strip_prefix("seg_")?;
-    let stem = rest.strip_suffix(".ts")?;
+    let stem = rest
+        .strip_suffix(".ts")
+        .or_else(|| rest.strip_suffix(".m4s"))?;
     let digits = if let Some((seg_part, part_part)) = stem.split_once("_part") {
         if part_part.is_empty() || !part_part.bytes().all(|b| b.is_ascii_digit()) {
             return None;
@@ -309,17 +325,18 @@ pub fn verify_media_access_parts(
             let filename = clean_key.rsplit('/').next().unwrap_or("");
             let in_range_ts = parse_ts_segment_index(clean_key)
                 .is_some_and(|seg_idx| seg_idx >= start_i && seg_idx <= end_i);
+            let is_init_mp4 = is_hls_init_name(filename);
 
             if let Some(raw_m) = m_param.map(str::trim).filter(|s| !s.is_empty()) {
                 if !is_safe_manifest_name(raw_m) {
                     return false;
                 }
-                if filename != raw_m && !in_range_ts {
+                if filename != raw_m && !in_range_ts && !is_init_mp4 {
                     return false;
                 }
                 format!("prefix:{prefix}:{exp_i}:{start_i}-{end_i}:{raw_m}")
             } else {
-                if !is_clip_manifest_name(filename) && !in_range_ts {
+                if !is_clip_manifest_name(filename) && !in_range_ts && !is_init_mp4 {
                     return false;
                 }
                 format!("prefix:{prefix}:{exp_i}:{start_i}-{end_i}")
@@ -579,6 +596,56 @@ mod tests {
         ));
         assert!(!verify_media_access(
             "tiktok/u/s/seg_00021.ts",
+            &mq,
+            None,
+            secret,
+            "",
+            now
+        ));
+
+        // CMAF / fMP4 (.m4s + init.mp4 / init_NNNNN.mp4) range-bounded clip parity
+        assert!(verify_media_access(
+            "tiktok/u/s/seg_00015.m4s",
+            &mq,
+            None,
+            secret,
+            "",
+            now
+        ));
+        assert!(verify_media_access(
+            "tiktok/u/s/init.mp4",
+            &mq,
+            None,
+            secret,
+            "",
+            now
+        ));
+        assert!(verify_media_access(
+            "tiktok/u/s/init_00010.mp4",
+            &mq,
+            None,
+            secret,
+            "",
+            now
+        ));
+        assert!(!verify_media_access(
+            "tiktok/u/s/seg_00021.m4s",
+            &mq,
+            None,
+            secret,
+            "",
+            now
+        ));
+        assert!(!verify_media_access(
+            "tiktok/u/s/final.mp4",
+            &mq,
+            None,
+            secret,
+            "",
+            now
+        ));
+        assert!(!verify_media_access(
+            "tiktok/u/s/init_12.mp4",
             &mq,
             None,
             secret,

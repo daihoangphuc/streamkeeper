@@ -290,26 +290,30 @@ class TransmuxerDaemonClient:
         headers: dict[str, str] | None = None,
         proxy: str | None = None,
         input_protocol: str | None = None,
+        container: str | None = None,
         rw_timeout_ms: int = 20_000,
     ) -> TransmuxerStreamHandle:
         os.makedirs(out_dir, exist_ok=True)
         job_id = uuid.uuid4().hex
         log_path = os.path.join(out_dir, "ffmpeg.log")
+        payload: dict[str, Any] = {
+            "cmd": "start",
+            "id": job_id,
+            "url": url,
+            "out_dir": out_dir,
+            "start_number": int(start_number),
+            "discontinuity": bool(discontinuity),
+            "segment_seconds": max(1, int(segment_seconds)),
+            "headers": headers or {},
+            "proxy": proxy,
+            "protocol": input_protocol,
+            "rw_timeout_ms": rw_timeout_ms,
+            "log_path": log_path,
+        }
+        if container:
+            payload["container"] = container
         resp = await self.rpc(
-            {
-                "cmd": "start",
-                "id": job_id,
-                "url": url,
-                "out_dir": out_dir,
-                "start_number": int(start_number),
-                "discontinuity": bool(discontinuity),
-                "segment_seconds": max(1, int(segment_seconds)),
-                "headers": headers or {},
-                "proxy": proxy,
-                "protocol": input_protocol,
-                "rw_timeout_ms": rw_timeout_ms,
-                "log_path": log_path,
-            },
+            payload,
             timeout=10.0,
         )
         if not resp.get("ok"):
@@ -389,6 +393,7 @@ async def start_rust_hls(
     headers: dict[str, str] | None = None,
     proxy: str | None = None,
     input_protocol: str | None = None,
+    container: str | None = None,
 ) -> TransmuxerStreamHandle | asyncio.subprocess.Process:
     """Start an HLS capture stream via the Rust transmuxer (daemon or CLI mode)."""
     binary = find_transmuxer_binary(settings)
@@ -407,6 +412,7 @@ async def start_rust_hls(
             headers=headers,
             proxy=proxy,
             input_protocol=input_protocol,
+            container=container,
         )
 
     # Standalone per-stream CLI fallback mode (RECORDER_TRANSMUXER_DAEMON=false)
@@ -423,6 +429,8 @@ async def start_rust_hls(
         "--segment-seconds",
         str(max(1, int(segment_seconds))),
     ]
+    if container:
+        cmd.extend(["--container", container])
     if discontinuity:
         cmd.append("--discontinuity")
     if input_protocol:

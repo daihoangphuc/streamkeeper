@@ -4,23 +4,23 @@ use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::path::Path;
 
-/// Parse numeric segment index from a finished HLS segment filename.
+/// Parse numeric segment index from a finished HLS segment filename (`.ts` or `.m4s`).
 ///
-/// Exact parity with Python `SEGMENT_NAME_RE = ^seg_(\d{5,8})(?:_part\d+)?\.ts$` (case-insensitive).
+/// Exact parity with Python `SEGMENT_NAME_RE = ^seg_(\d{5,8})(?:_part\d+)?\.(?:ts|m4s)$` (case-insensitive).
 pub fn parse_segment_number(filename: &str) -> Option<u64> {
     let bytes = filename.as_bytes();
-    // Minimum valid length: "seg_" (4) + 5 digits + ".ts" (3) = 12 bytes
-    if bytes.len() < 12 {
+    let ext_len = if bytes.len() >= 12 && bytes[bytes.len() - 3..].eq_ignore_ascii_case(b".ts") {
+        3
+    } else if bytes.len() >= 13 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".m4s") {
+        4
+    } else {
         return None;
-    }
+    };
     if !bytes[..4].eq_ignore_ascii_case(b"seg_") {
         return None;
     }
-    if !bytes[bytes.len() - 3..].eq_ignore_ascii_case(b".ts") {
-        return None;
-    }
 
-    let middle = &bytes[4..bytes.len() - 3];
+    let middle = &bytes[4..bytes.len() - ext_len];
     let digit_end = middle
         .iter()
         .position(|b| !b.is_ascii_digit())
@@ -45,10 +45,30 @@ pub fn parse_segment_number(filename: &str) -> Option<u64> {
     digits.parse::<u64>().ok()
 }
 
-/// Returns true if `filename` matches a finished MPEG-TS HLS segment name.
+/// Returns true if `filename` matches a finished HLS media segment name (`.ts` or `.m4s`).
 #[inline]
 pub fn is_finished_segment(filename: &str) -> bool {
     parse_segment_number(filename).is_some()
+}
+
+/// Returns true if `filename` matches a safe CMAF/fMP4 initialization segment
+/// (`init.mp4` or `init_NNNNN.mp4` with 5..=8 digits).
+pub fn is_init_segment(filename: &str) -> bool {
+    let bytes = filename.as_bytes();
+    if bytes.eq_ignore_ascii_case(b"init.mp4") {
+        return true;
+    }
+    // "init_" (5) + 5..=8 digits + ".mp4" (4) = 14..=17 bytes
+    if !(14..=17).contains(&bytes.len()) {
+        return false;
+    }
+    if !bytes[..5].eq_ignore_ascii_case(b"init_") {
+        return false;
+    }
+    if !bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".mp4") {
+        return false;
+    }
+    bytes[5..bytes.len() - 4].iter().all(u8::is_ascii_digit)
 }
 
 /// Parse `#EXTINF:<duration>` duration value from a trimmed playlist line.
@@ -134,13 +154,27 @@ mod tests {
         assert_eq!(parse_segment_number("seg_00123.ts"), Some(123));
         assert_eq!(parse_segment_number("seg_12345678.ts"), Some(12_345_678));
         assert_eq!(parse_segment_number("SEG_00042_part2.TS"), Some(42));
+        assert_eq!(parse_segment_number("seg_00000.m4s"), Some(0));
+        assert_eq!(parse_segment_number("seg_00123.m4s"), Some(123));
+        assert_eq!(parse_segment_number("SEG_00042_part2.M4S"), Some(42));
 
         assert_eq!(parse_segment_number("seg_0001.ts"), None);
+        assert_eq!(parse_segment_number("seg_0001.m4s"), None);
         assert_eq!(parse_segment_number("seg_123456789.ts"), None);
         assert_eq!(parse_segment_number("seg_00001.ts.tmp"), None);
+        assert_eq!(parse_segment_number("seg_00001.m4s.tmp"), None);
         assert_eq!(parse_segment_number("seg_00001_part.ts"), None);
         assert_eq!(parse_segment_number("../seg_00001.ts"), None);
         assert_eq!(parse_segment_number("thumb.jpg"), None);
+        assert_eq!(parse_segment_number("init.mp4"), None);
+
+        assert!(is_init_segment("init.mp4"));
+        assert!(is_init_segment("init_00012.mp4"));
+        assert!(is_init_segment("INIT_12345678.MP4"));
+        assert!(!is_init_segment("init_123.mp4"));
+        assert!(!is_init_segment("init.mp4.tmp"));
+        assert!(!is_init_segment("../init.mp4"));
+        assert!(!is_init_segment("final.mp4"));
     }
 
     #[test]

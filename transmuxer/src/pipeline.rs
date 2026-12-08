@@ -10,6 +10,7 @@ use tokio::sync::watch;
 
 use crate::error::{Result, TransmuxError};
 use crate::flv::{FlvDemuxer, FlvEvent};
+use crate::fmp4::ContainerFormat;
 use crate::hls_in::{probe_hls_stream, run_hls_input};
 use crate::http_client::{build_header_map, validate_http_url, HttpClientPool};
 use crate::mpegts::VideoCodec;
@@ -47,6 +48,7 @@ pub struct RecordRequest {
     pub proxy: Option<String>,
     pub protocol: InputProtocol,
     pub rw_timeout_ms: u64,
+    pub container: ContainerFormat,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -120,7 +122,8 @@ pub async fn run_record(
         req.start_number,
         req.discontinuity,
         req.segment_seconds,
-    );
+    )
+    .with_container(req.container);
     let mut segmenter = HlsSegmenter::new(seg_cfg)?;
 
     let protocol = detect_protocol_from_url(parsed_url.as_str(), req.protocol);
@@ -375,13 +378,17 @@ where
 
 fn dispatch_flv_event(ev: FlvEvent<'_>, segmenter: &mut HlsSegmenter) -> Result<()> {
     match ev {
-        FlvEvent::VideoConfig { codec, resolution } => {
+        FlvEvent::VideoConfig {
+            codec,
+            resolution,
+            decoder_config,
+        } => {
             if let Some((w, h)) = resolution {
                 segmenter.configure_resolution(w, h);
             }
-            segmenter.configure_video(codec)
+            segmenter.configure_video_decoder_config(codec, decoder_config)
         }
-        FlvEvent::AudioConfig => segmenter.configure_audio(),
+        FlvEvent::AudioConfig { asc } => segmenter.configure_audio_specific_config(asc),
         FlvEvent::VideoFrame {
             codec,
             annex_b,

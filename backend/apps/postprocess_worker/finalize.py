@@ -33,6 +33,7 @@ from apps.worker.queue import finalize_queue
 from packages.core.domain import EventType
 from packages.core.hls import (
     ensure_vod_manifest,
+    is_safe_hls_init,
     local_ts_segment_modes,
     local_ts_segment_sizes,
     manifest_has_track_map,
@@ -65,7 +66,7 @@ def write_concat_file(path: str, parts: list[str], session_dir: str) -> None:
 
 # --- HLS finalize helpers ----------------------------------------------------
 
-_SEGMENT_NAME_RE = re.compile(r"^seg_(\d+)(?:_(?:part\d+|p\d+))?\.ts$", re.IGNORECASE)
+_SEGMENT_NAME_RE = re.compile(r"^seg_(\d+)(?:_(?:part\d+|p\d+))?\.(?:ts|m4s)$", re.IGNORECASE)
 _STREAM_META_RES_RE = re.compile(r"^\d{2,5}x\d{2,5}$")
 _STREAM_META_CODEC_RE = re.compile(r"^[a-z0-9_.-]{1,32}$")
 
@@ -116,6 +117,43 @@ async def _upload_thumbnail_safely(
         return False
     await mirror_thumbnail_to_r2(get_settings(), thumb, thumb_key, thumb_type)
     return True
+
+
+def hls_init_files(sdir: str) -> list[str]:
+    """Finished CMAF init segment filenames (`init.mp4`, `init_NNNNN.mp4`), sorted."""
+    try:
+        with os.scandir(sdir) as it:
+            return sorted(
+                entry.name for entry in it if entry.is_file() and is_safe_hls_init(entry.name)
+            )
+    except OSError:
+        return []
+
+
+def _select_init_for_segment(init_names: list[str], seg_idx: int) -> str | None:
+    if not init_names:
+        return None
+    best: tuple[int, str] | None = None
+    for name in init_names:
+        low = name.lower()
+        if low == "init.mp4":
+            num = 0
+        else:
+            stem = low.removeprefix("init_").removesuffix(".mp4")
+            num = int(stem) if stem.isdigit() else 0
+        if num <= seg_idx and (best is None or num >= best[0]):
+            best = (num, name)
+    if best is not None:
+        return best[1]
+    return "init.mp4" if "init.mp4" in init_names else init_names[0]
+
+
+def _concat_init_and_segment(init_path: str, seg_path: str, out_path: str) -> None:
+    with open(out_path, "wb") as out_fh:
+        with open(init_path, "rb") as f1:
+            shutil.copyfileobj(f1, out_fh)
+        with open(seg_path, "rb") as f2:
+            shutil.copyfileobj(f2, out_fh)
 
 
 def hls_segments(sdir: str) -> list[str]:
@@ -169,6 +207,8 @@ async def uploaded_objects(base: str) -> dict[str, tuple[int, str]]:
                     or_(
                         storage_key_prefix_filter(TelegramObject.storage_key, f"{base}/seg_"),
                         storage_key_prefix_filter(TelegramObject.storage_key, f"{sid}/seg_"),
+                        storage_key_prefix_filter(TelegramObject.storage_key, f"{base}/init"),
+                        storage_key_prefix_filter(TelegramObject.storage_key, f"{sid}/init"),
                     )
                 )
             )
@@ -496,9 +536,37 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
                 # make_thumbnail already decodes the first frame of this segment.
                 # Parse duration/codecs/resolution from that same ffmpeg run
                 # instead of launching a second ffprobe on the same file.
-                thumb, thumb_key, thumb_type, thumb_ok, probe = await make_thumbnail(
-                    sdir, base, probe_target, settings, with_metadata=True
-                )
+                # For CMAF fMP4 `.m4s` fragments, prepend the matching `init*.mp4`
+                # so FFmpeg can decode the standalone fragment.
+                thumb_temp_probe: str | None = None
+                effective_probe = probe_target
+                if probe_target.lower().endswith(".m4s"):
+                    local_inits_for_probe = await asyncio.to_thread(hls_init_files, sdir)
+                    seg_m = _SEGMENT_NAME_RE.match(os.path.basename(probe_target))
+                    seg_idx = int(seg_m.group(1)) if seg_m else 0
+                    chosen_init = _select_init_for_segment(local_inits_for_probe, seg_idx)
+                    if chosen_init:
+                        thumb_temp_probe = os.path.join(sdir, ".thumb_probe.mp4")
+                        try:
+                            await asyncio.to_thread(
+                                _concat_init_and_segment,
+                                os.path.join(sdir, chosen_init),
+                                probe_target,
+                                thumb_temp_probe,
+                            )
+                            effective_probe = thumb_temp_probe
+                        except OSError:
+                            thumb_temp_probe = None
+                try:
+                    thumb, thumb_key, thumb_type, thumb_ok, probe = await make_thumbnail(
+                        sdir, base, effective_probe, settings, with_metadata=True
+                    )
+                finally:
+                    if thumb_temp_probe and await asyncio.to_thread(os.path.exists, thumb_temp_probe):
+                        try:
+                            await asyncio.to_thread(os.remove, thumb_temp_probe)
+                        except OSError:
+                            pass
             else:
                 # Khong con segment nao tren dia (moi thu da luu tru xong).
                 # Thieu thumbnail khong duoc phep lam hong ban ghi.
@@ -564,10 +632,27 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
             progress_lock = asyncio.Lock()
             done_count = 0
 
+            # Upload any CMAF init segments (`init.mp4`, `init_NNNNN.mp4`) before
+            # media fragments and the playlist so players never hit 404 on #EXT-X-MAP.
+            local_inits = await asyncio.to_thread(hls_init_files, sdir)
+            for init_name in local_inits:
+                if init_name in uploaded_names:
+                    continue
+                init_path = os.path.join(sdir, init_name)
+                if await asyncio.to_thread(os.path.isfile, init_path):
+                    await storage.upload_file(
+                        init_path,
+                        f"{base}/{init_name}",
+                        "video/mp4",
+                        chat_id=user_chat_id,
+                        bot_token=user_bot_token,
+                    )
+
             async def _upload_segment(name: str) -> None:
                 nonlocal bytes_done, done_count, last_written_done, last_written_time
                 seg_path = os.path.join(sdir, name)
                 seg_size = _seg_size(name)
+                seg_mime = "video/iso.segment" if name.lower().endswith(".m4s") else "video/mp2t"
                 async with slots:
                     if name in uploaded_names:
                         # Lan thu truoc da upload thanh cong segment nay: bo qua
@@ -576,7 +661,7 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
                         pass
                     elif os.path.exists(seg_path):
                         await storage.upload_file(
-                            seg_path, f"{base}/{name}", "video/mp2t", chat_id=user_chat_id, bot_token=user_bot_token
+                            seg_path, f"{base}/{name}", seg_mime, chat_id=user_chat_id, bot_token=user_bot_token
                         )
                         if settings.stream_upload_enabled and settings.stream_upload_delete_after:
                             # Giai phong scratch ngay: khong co ly do giu lai mot

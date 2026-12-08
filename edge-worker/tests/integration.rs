@@ -54,6 +54,7 @@ fn make_test_config(master_url: String, scratch_dir: std::path::PathBuf) -> Edge
         heartbeat_interval: Duration::from_millis(80),
         claim_poll_interval: Duration::from_millis(60),
         hls_segment_seconds: 10,
+        hls_container: "ts".to_owned(),
         recorder_engine: "auto".to_owned(),
         resolver_url: String::new(),
         resolver_key: String::new(),
@@ -632,6 +633,7 @@ async fn test_security_path_traversal_rejected_in_recorder_and_exporter() {
         node_name: "edge-sec",
         scratch_dir: tmp.path(),
         hls_segment_seconds: 10,
+        hls_container: "ts",
         recorder_engine: "auto",
         resolver_url: "",
         resolver_key: "",
@@ -808,4 +810,75 @@ async fn test_retained_sweeper_reclaims_on_terminal_409_and_caps_transient_502()
         sdir_502.exists(),
         "transient 502 retained dir must be kept for next sweep"
     );
+}
+
+#[tokio::test]
+async fn test_fmp4_retained_sweeper_uploads_init_mp4_before_m4s_segments() {
+    let state = Arc::new(MasterMockState::default());
+    let base_url = spawn_router(master_router(Arc::clone(&state))).await;
+    let client =
+        MasterClient::new(base_url, "edge-fmp4-01", "tok-fmp4".to_owned()).expect("client");
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let sid = Uuid::new_v4().to_string();
+    let sdir = tmp.path().join(&sid);
+    tokio::fs::create_dir_all(&sdir).await.expect("mkdir");
+
+    let init_bytes = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso6cmfc";
+    let m4s_bytes = b"\x00\x00\x00\x14stypmsdh\x00\x00\x00\x00msdhmsix";
+    tokio::fs::write(sdir.join("init.mp4"), init_bytes)
+        .await
+        .expect("write init");
+    tokio::fs::write(sdir.join("seg_00000.m4s"), m4s_bytes)
+        .await
+        .expect("write seg0");
+    tokio::fs::write(
+        sdir.join("index.m3u8"),
+        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:10\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:10.0,\nseg_00000.m4s\n",
+    )
+    .await
+    .expect("write m3u8");
+
+    let meta = StreamMetadata {
+        resolution: Some("1080x1920".to_owned()),
+        video_codec: Some("hevc".to_owned()),
+        audio_codec: Some("aac".to_owned()),
+    };
+    save_retained_state(
+        &sdir,
+        &sid,
+        "edge-fmp4-01",
+        &BTreeMap::new(),
+        10,
+        None,
+        Some(&meta),
+        "telegram flood wait",
+        false,
+        None,
+    )
+    .await
+    .expect("save retained");
+
+    let open_gate = FloodGate::new();
+    sweep_retained_once(&client, "edge-fmp4-01", tmp.path(), &open_gate).await;
+    assert!(
+        !sdir.exists(),
+        "fmp4 retained dir must be reclaimed after flush"
+    );
+
+    let segs = state.uploaded_segments.lock().expect("lock");
+    assert_eq!(segs.len(), 2);
+    assert_eq!(segs[0].1, "init.mp4");
+    assert_eq!(segs[0].2, "video/mp4");
+    assert_eq!(segs[1].1, "seg_00000.m4s");
+    assert_eq!(segs[1].2, "video/iso.segment");
+
+    let finishes = state.finish_payloads.lock().expect("lock");
+    assert_eq!(finishes.len(), 1);
+    assert_eq!(finishes[0]["segment_count"], 1);
+    assert_eq!(
+        finishes[0]["file_size_bytes"],
+        (init_bytes.len() + m4s_bytes.len()) as u64
+    );
+    assert_eq!(finishes[0]["video_codec"], "hevc");
 }

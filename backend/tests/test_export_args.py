@@ -75,7 +75,7 @@ def test_export_ffmpeg_args_playlist_path_and_extensions():
 
     assert "-allowed_extensions" in argv
     idx_ext = argv.index("-allowed_extensions")
-    assert argv[idx_ext + 1] == "ts,m3u8"
+    assert argv[idx_ext + 1] == "ts,m3u8,m4s,mp4"
 
     assert "-protocol_whitelist" in argv
     idx_proto = argv.index("-protocol_whitelist")

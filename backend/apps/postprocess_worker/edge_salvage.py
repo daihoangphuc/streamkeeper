@@ -29,7 +29,7 @@ from sqlalchemy.exc import IntegrityError
 
 from apps.postprocess_worker.finalize import close_playlist
 from apps.postprocess_worker.window_finalize import finalize_session_recordings_for_windows
-from packages.core.hls import SEGMENT_NAME_RE
+from packages.core.hls import SEGMENT_NAME_RE, is_safe_hls_init
 from packages.core.logging import get_logger
 from packages.core.settings import get_settings
 from packages.db.models import RecordingFile, RecordingSession, Target, TelegramObject
@@ -43,15 +43,26 @@ _THUMB_RE = re.compile(r"^thumb\.(?:jpg|jpeg|webp|png)$")
 _SALVAGE_LOCKS: dict[uuid.UUID, asyncio.Lock] = {}
 
 
-def _build_vod_manifest_text(segment_names: list[str], seg_duration: float) -> str:
+def _build_vod_manifest_text(
+    segment_names: list[str],
+    seg_duration: float,
+    *,
+    init_uri: str | None = None,
+) -> str:
     target_dur = max(1, int(round(seg_duration)))
+    safe_init = init_uri if (init_uri and is_safe_hls_init(init_uri)) else None
+    is_fmp4 = bool(safe_init) or any(name.lower().endswith(".m4s") for name in segment_names)
     lines = [
         "#EXTM3U",
-        "#EXT-X-VERSION:3",
+        "#EXT-X-VERSION:7" if is_fmp4 else "#EXT-X-VERSION:3",
         f"#EXT-X-TARGETDURATION:{target_dur}",
         "#EXT-X-MEDIA-SEQUENCE:0",
         "#EXT-X-PLAYLIST-TYPE:VOD",
     ]
+    if is_fmp4:
+        lines.append("#EXT-X-INDEPENDENT-SEGMENTS")
+        if safe_init:
+            lines.append(f'#EXT-X-MAP:URI="{safe_init}"')
     for name in segment_names:
         lines.append(f"#EXTINF:{seg_duration:.6f},")
         lines.append(name)
@@ -72,11 +83,14 @@ def _seg_sort_key(item: tuple[str, int]) -> tuple[int, str]:
     return (int(match.group(1)) if match else 0, item[0])
 
 
-def _scan_local_dir_artifacts(session_dir: str, prefix: str) -> tuple[list[tuple[str, int]], str | None]:
+def _scan_local_dir_artifacts(
+    session_dir: str, prefix: str
+) -> tuple[list[tuple[str, int]], str | None, str | None]:
     segments: list[tuple[str, int]] = []
     thumb_key: str | None = None
+    init_names: list[str] = []
     if not os.path.isdir(session_dir):
-        return segments, thumb_key
+        return segments, thumb_key, None
     try:
         for entry in os.scandir(session_dir):
             if not entry.is_file():
@@ -88,17 +102,20 @@ def _scan_local_dir_artifacts(session_dir: str, prefix: str) -> tuple[list[tuple
                 except OSError:
                     sz = 0
                 segments.append((name, int(sz)))
+            elif is_safe_hls_init(name):
+                init_names.append(name)
             elif _THUMB_RE.match(name) and thumb_key is None:
                 thumb_key = f"{prefix}{name}"
     except OSError:
-        return [], None
-    return segments, thumb_key
+        return [], None, None
+    init_name = "init.mp4" if "init.mp4" in init_names else (sorted(init_names)[0] if init_names else None)
+    return segments, thumb_key, init_name
 
 
 async def _find_uploaded_edge_artifacts(
     session_id: uuid.UUID,
-) -> tuple[list[tuple[str, int]], str | None]:
-    """Return numerically sorted ``(segment_filename, size_bytes)`` pairs and optional thumb key."""
+) -> tuple[list[tuple[str, int]], str | None, str | None]:
+    """Return numerically sorted ``(segment_filename, size_bytes)`` pairs, optional thumb key, and optional CMAF init filename."""
     prefix = f"{session_id}/"
     async with session_scope() as db:
         rows = (
@@ -112,13 +129,17 @@ async def _find_uploaded_edge_artifacts(
 
     segments: list[tuple[str, int]] = []
     thumb_key: str | None = None
+    init_names: list[str] = []
     for storage_key, size_bytes in rows:
         name = storage_key.rsplit("/", 1)[-1]
         if SEGMENT_NAME_RE.match(name):
             segments.append((name, int(size_bytes or 0)))
+        elif is_safe_hls_init(name):
+            init_names.append(name)
         elif _THUMB_RE.match(name) and thumb_key is None:
             thumb_key = storage_key
 
+    init_name = "init.mp4" if "init.mp4" in init_names else (sorted(init_names)[0] if init_names else None)
     if not segments:
         settings = get_settings()
         storage = get_storage(settings)
@@ -126,17 +147,19 @@ async def _find_uploaded_edge_artifacts(
             try:
                 manifest_abs = storage.resolve(f"{prefix}index.m3u8")
                 session_dir = os.path.dirname(manifest_abs)
-                local_segs, local_thumb = await asyncio.to_thread(
+                local_segs, local_thumb, local_init = await asyncio.to_thread(
                     _scan_local_dir_artifacts, session_dir, prefix
                 )
                 segments.extend(local_segs)
                 if thumb_key is None:
                     thumb_key = local_thumb
+                if init_name is None:
+                    init_name = local_init
             except Exception:  # noqa: BLE001
                 pass
 
     segments.sort(key=_seg_sort_key)
-    return segments, thumb_key
+    return segments, thumb_key, init_name
 
 
 async def _spawn_continuation_session(
@@ -223,7 +246,7 @@ async def _salvage_edge_session_locked(
         title = sess.title
         node_region = sess.node_region
 
-    segments, thumb_key = await _find_uploaded_edge_artifacts(session_id)
+    segments, thumb_key, init_name = await _find_uploaded_edge_artifacts(session_id)
     if not segments:
         return False
 
@@ -231,7 +254,7 @@ async def _salvage_edge_session_locked(
     seg_sizes = {name: sz for name, sz in segments if sz > 0}
     total_bytes = sum(sz for _, sz in segments)
     seg_seconds = float(max(2, int(getattr(settings, "hls_segment_seconds", 10) or 10)))
-    manifest_text = _build_vod_manifest_text(seg_names, seg_seconds)
+    manifest_text = _build_vod_manifest_text(seg_names, seg_seconds, init_uri=init_name)
 
     tmp_path = await asyncio.to_thread(_write_temp_manifest, manifest_text)
     manifest_key = f"{session_id}/index.m3u8"
