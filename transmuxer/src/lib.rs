@@ -13,4 +13,5 @@ pub mod http_client;
 pub mod mpegts;
 pub mod pipeline;
 pub mod segmenter;
+pub mod sps;
 pub mod ts_demux;

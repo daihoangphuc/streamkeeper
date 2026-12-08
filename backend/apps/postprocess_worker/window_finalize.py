@@ -7,8 +7,10 @@ ingest, zero duplicated `.ts` uploads, and <2 KB extra storage per clip.
 from __future__ import annotations
 
 import asyncio
+import json
 import math
 import os
+import re
 import tempfile
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -91,6 +93,42 @@ def _extract_durations_map(manifest_body: str | None) -> dict[str, float]:
         if name and dur > 0:
             out[name] = float(dur)
     return out
+
+
+_META_RESOLUTION_RE = re.compile(r"^\d{2,5}x\d{2,5}$")
+_META_CODEC_RE = re.compile(r"^[a-z0-9_.-]{1,32}$")
+
+
+def _read_local_scratch_stream_meta(session_id: uuid.UUID, settings) -> dict[str, str | None]:
+    """Read optional zero-ffprobe `stream_meta.json` emitted by the Rust transmuxer."""
+    empty: dict[str, str | None] = {
+        "resolution": None,
+        "video_codec": None,
+        "audio_codec": None,
+    }
+    scratch_root = getattr(settings, "recorder_local_scratch_dir", None)
+    if not scratch_root:
+        return empty
+    meta_path = os.path.join(scratch_root, str(session_id), "stream_meta.json")
+    if not os.path.isfile(meta_path):
+        return empty
+    try:
+        with open(meta_path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return empty
+    if not isinstance(data, dict):
+        return empty
+    raw_res = data.get("resolution")
+    if isinstance(raw_res, str) and _META_RESOLUTION_RE.fullmatch(raw_res.strip()):
+        empty["resolution"] = raw_res.strip()
+    raw_vc = data.get("video_codec")
+    if isinstance(raw_vc, str) and _META_CODEC_RE.fullmatch(raw_vc.strip().lower()):
+        empty["video_codec"] = raw_vc.strip().lower()
+    raw_ac = data.get("audio_codec")
+    if isinstance(raw_ac, str) and _META_CODEC_RE.fullmatch(raw_ac.strip().lower()):
+        empty["audio_codec"] = raw_ac.strip().lower()
+    return empty
 
 
 def _read_local_scratch_durations(session_id: uuid.UUID, settings) -> dict[str, float]:
@@ -247,6 +285,9 @@ async def finalize_user_window(
     *,
     master_manifest_body: str | None = None,
     master_thumb_key: str | None = None,
+    master_resolution: str | None = None,
+    master_video_codec: str | None = None,
+    master_audio_codec: str | None = None,
     force_now: bool = False,
     db_scope=None,
 ) -> RecordingFile | None:
@@ -401,11 +442,19 @@ async def finalize_user_window(
         target_id_val = win.target_id
         user_id_val = win.user_id
 
-    # Resolve segment durations outside DB lock.
+    # Resolve segment durations & zero-ffprobe stream metadata outside DB lock.
     if not durations_map:
         durations_map = _extract_durations_map(master_manifest_body)
     if not durations_map:
         durations_map = await asyncio.to_thread(_read_local_scratch_durations, session_id_val, settings)
+    resolved_resolution = master_resolution
+    resolved_video_codec = master_video_codec
+    resolved_audio_codec = master_audio_codec
+    if not (resolved_resolution and resolved_video_codec and resolved_audio_codec):
+        scratch_meta = await asyncio.to_thread(_read_local_scratch_stream_meta, session_id_val, settings)
+        resolved_resolution = resolved_resolution or scratch_meta["resolution"]
+        resolved_video_codec = resolved_video_codec or scratch_meta["video_codec"]
+        resolved_audio_codec = resolved_audio_codec or scratch_meta["audio_codec"]
     default_dur = float(getattr(settings, "hls_segment_seconds", 10) or 10)
     entries = [(name, durations_map.get(name, default_dur)) for name in seg_names]
     manifest_text, total_duration = build_sliced_vod_manifest(entries, media_sequence=actual_start)
@@ -470,6 +519,9 @@ async def finalize_user_window(
             thumbnail_key=clip_thumb,
             file_size_bytes=max(total_bytes, len(manifest_text.encode("utf-8"))),
             duration_seconds=total_duration,
+            resolution=resolved_resolution,
+            video_codec=resolved_video_codec,
+            audio_codec=resolved_audio_codec,
             format="hls",
             segment_count=len(entries),
             start_seg_idx=actual_start,
@@ -522,6 +574,37 @@ async def finalize_user_window(
         duration=total_duration,
     )
     return rec_file
+
+
+async def _backfill_session_recording_metadata(
+    session,
+    session_id: uuid.UUID,
+    *,
+    resolution: str | None,
+    video_codec: str | None,
+    audio_codec: str | None,
+) -> None:
+    """Backfill resolution/codec onto any RecordingFile rows for `session_id` missing them."""
+    if not (resolution or video_codec or audio_codec):
+        return
+    existing_rows = (
+        await session.execute(
+            select(RecordingFile).where(RecordingFile.session_id == session_id)
+        )
+    ).scalars().all()
+    for rf in existing_rows:
+        updated = False
+        if resolution and not rf.resolution:
+            rf.resolution = resolution
+            updated = True
+        if video_codec and not rf.video_codec:
+            rf.video_codec = video_codec
+            updated = True
+        if audio_codec and not rf.audio_codec:
+            rf.audio_codec = audio_codec
+            updated = True
+        if updated:
+            session.add(rf)
 
 
 async def finalize_session_recordings_for_windows(
@@ -580,6 +663,13 @@ async def finalize_session_recordings_for_windows(
                 )
             ).scalar_one_or_none()
             if existing_master is not None:
+                await _backfill_session_recording_metadata(
+                    session,
+                    session_id,
+                    resolution=master_resolution,
+                    video_codec=master_video_codec,
+                    audio_codec=master_audio_codec,
+                )
                 return [existing_master]
 
             watcher_ids = list(
@@ -626,6 +716,13 @@ async def finalize_session_recordings_for_windows(
             await session.flush()
             for uid in watcher_ids:
                 session.add(UserRecording(user_id=uid, recording_file_id=rec_file.id))
+            await _backfill_session_recording_metadata(
+                session,
+                session_id,
+                resolution=master_resolution,
+                video_codec=master_video_codec,
+                audio_codec=master_audio_codec,
+            )
             created_files.append(rec_file)
             return created_files
 
@@ -733,12 +830,23 @@ async def finalize_session_recordings_for_windows(
                 session.add(win)
                 windows_to_slice.append(win.id)
 
+        await _backfill_session_recording_metadata(
+            session,
+            session_id,
+            resolution=master_resolution,
+            video_codec=master_video_codec,
+            audio_codec=master_audio_codec,
+        )
+
     for wid in windows_to_slice:
         try:
             clip_rec = await finalize_user_window(
                 wid,
                 master_manifest_body=master_manifest_body,
                 master_thumb_key=master_thumb_key,
+                master_resolution=master_resolution,
+                master_video_codec=master_video_codec,
+                master_audio_codec=master_audio_codec,
                 force_now=True,
                 db_scope=scope_fn,
             )

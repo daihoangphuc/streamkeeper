@@ -304,6 +304,16 @@ async fn real_flv_and_hls_transmux_validates_cleanly_with_ffprobe() {
         "expected >=2 segments from 5s FLV, got {}",
         flv_res.segments_written
     );
+    assert_eq!(flv_res.resolution.as_deref(), Some("320x240"));
+    assert_eq!(flv_res.video_codec.as_deref(), Some("h264"));
+    assert_eq!(flv_res.audio_codec.as_deref(), Some("aac"));
+    let flv_meta: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(flv_out.join("stream_meta.json")).expect("flv stream_meta.json"),
+    )
+    .expect("parse flv stream_meta");
+    assert_eq!(flv_meta["resolution"], "320x240");
+    assert_eq!(flv_meta["video_codec"], "h264");
+    assert_eq!(flv_meta["audio_codec"], "aac");
     let flv_m3u8 = std::fs::read_to_string(flv_out.join("index.m3u8")).expect("flv m3u8");
     assert!(flv_m3u8.contains("#EXT-X-INDEPENDENT-SEGMENTS"));
     assert!(!flv_m3u8.contains("#EXT-X-ENDLIST"));
@@ -344,6 +354,9 @@ async fn real_flv_and_hls_transmux_validates_cleanly_with_ffprobe() {
     .expect("record hls");
 
     assert!(hls_res.segments_written >= 2);
+    assert_eq!(hls_res.resolution.as_deref(), Some("320x240"));
+    assert_eq!(hls_res.video_codec.as_deref(), Some("h264"));
+    assert_eq!(hls_res.audio_codec.as_deref(), Some("aac"));
     let seg3 = hls_out.join("seg_00003.ts");
     assert!(seg3.is_file());
     let codecs_hls = ffprobe_codecs(&seg3);
@@ -451,6 +464,9 @@ async fn daemon_multiplexes_concurrent_streams_and_handles_graceful_stop() {
             wait_resp["segments_written"].as_u64().unwrap_or(0) >= 2,
             "job-{i} wrote too few segments: {wait_resp}"
         );
+        assert_eq!(wait_resp["resolution"], "320x240");
+        assert_eq!(wait_resp["video_codec"], "h264");
+        assert_eq!(wait_resp["audio_codec"], "aac");
     }
     assert!(started.elapsed() < Duration::from_secs(15));
 
@@ -514,6 +530,9 @@ async fn daemon_multiplexes_concurrent_streams_and_handles_graceful_stop() {
         wait_stop["segments_written"].as_u64().unwrap_or(0) >= 1,
         "graceful stop must flush in-flight segment instead of dropping footage: {wait_stop}"
     );
+    assert_eq!(wait_stop["resolution"], "320x240");
+    assert_eq!(wait_stop["video_codec"], "h264");
+    assert_eq!(wait_stop["audio_codec"], "aac");
     assert!(stop_out.join("seg_00000.ts").is_file());
     assert!(stop_out.join("index.m3u8").is_file());
 

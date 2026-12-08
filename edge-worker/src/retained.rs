@@ -7,6 +7,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use streamkeeper_transmuxer::sps::StreamMetadata;
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info, warn};
 use uuid::Uuid;
@@ -89,6 +90,12 @@ pub struct RetainedMarker {
     pub created_at: f64,
     pub duration_seconds: u64,
     pub thumbnail_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_codec: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_codec: Option<String>,
     #[serde(default)]
     pub manifest_uploaded: bool,
     #[serde(default)]
@@ -213,6 +220,7 @@ pub async fn save_retained_state(
     uploaded: &BTreeMap<String, u64>,
     duration_seconds: u64,
     thumbnail_key: Option<&str>,
+    media_meta: Option<&StreamMetadata>,
     reason: &str,
     manifest_uploaded: bool,
     created_at_override: Option<f64>,
@@ -224,6 +232,9 @@ pub async fn save_retained_state(
         created_at: created_at_override.unwrap_or_else(unix_timestamp_secs),
         duration_seconds,
         thumbnail_key: thumbnail_key.map(str::to_owned),
+        resolution: media_meta.and_then(|m| m.resolution.clone()),
+        video_codec: media_meta.and_then(|m| m.video_codec.clone()),
+        audio_codec: media_meta.and_then(|m| m.audio_codec.clone()),
         manifest_uploaded,
         segments: uploaded.clone(),
     };
@@ -340,6 +351,8 @@ pub async fn flush_retained_dir(
                 file_size_bytes: None,
                 duration_seconds: None,
                 resolution: None,
+                video_codec: None,
+                audio_codec: None,
                 storage_key: None,
                 thumbnail_key: None,
                 format: None,
@@ -423,7 +436,9 @@ pub async fn flush_retained_dir(
         error_message: None,
         file_size_bytes: Some(total_bytes),
         duration_seconds: Some(marker.duration_seconds),
-        resolution: None,
+        resolution: marker.resolution.clone(),
+        video_codec: marker.video_codec.clone(),
+        audio_codec: marker.audio_codec.clone(),
         storage_key: Some(format!("{session_id}/index.m3u8")),
         thumbnail_key: marker.thumbnail_key.clone(),
         format: Some("hls"),
@@ -628,6 +643,12 @@ mod tests {
         let mut uploaded = BTreeMap::new();
         uploaded.insert("seg_00000.ts".to_owned(), 1880);
 
+        let media_meta = StreamMetadata {
+            resolution: Some("1080x1920".to_owned()),
+            video_codec: Some("h264".to_owned()),
+            audio_codec: Some("aac".to_owned()),
+        };
+
         save_retained_state(
             dir.path(),
             &valid_sid,
@@ -635,6 +656,7 @@ mod tests {
             &uploaded,
             120,
             Some(&format!("{valid_sid}/thumb.jpg")),
+            Some(&media_meta),
             "telegram flood wait",
             false,
             Some(1_700_000_000.0),
@@ -646,7 +668,34 @@ mod tests {
         assert_eq!(loaded.session_id, valid_sid);
         assert_eq!(loaded.duration_seconds, 120);
         assert_eq!(loaded.segments.get("seg_00000.ts"), Some(&1880));
+        assert_eq!(loaded.resolution.as_deref(), Some("1080x1920"));
+        assert_eq!(loaded.video_codec.as_deref(), Some("h264"));
+        assert_eq!(loaded.audio_codec.as_deref(), Some("aac"));
         assert!(!dir.path().join("retained.json.tmp").exists());
+
+        // Legacy retained.json without codec/resolution fields still deserializes cleanly
+        let legacy_json = serde_json::json!({
+            "session_id": valid_sid,
+            "node_name": "edge-test-01",
+            "reason": "legacy flood",
+            "created_at": 1_700_000_000.0,
+            "duration_seconds": 60,
+            "thumbnail_key": null,
+            "manifest_uploaded": false,
+            "segments": { "seg_00000.ts": 1880 }
+        });
+        tokio::fs::write(
+            dir.path().join("retained.json"),
+            serde_json::to_vec(&legacy_json).expect("legacy json"),
+        )
+        .await
+        .expect("write legacy");
+        let legacy_loaded = load_retained_marker(dir.path())
+            .await
+            .expect("load legacy marker");
+        assert_eq!(legacy_loaded.resolution, None);
+        assert_eq!(legacy_loaded.video_codec, None);
+        assert_eq!(legacy_loaded.audio_codec, None);
 
         // Reject non-UUID session_id
         let bad_marker = RetainedMarker {

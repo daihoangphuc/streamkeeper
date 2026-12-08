@@ -49,10 +49,13 @@ pub struct RecordRequest {
     pub rw_timeout_ms: u64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct RecordOutcome {
     pub segments_written: u32,
     pub stopped: bool,
+    pub resolution: Option<String>,
+    pub video_codec: Option<String>,
+    pub audio_codec: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -161,11 +164,15 @@ pub async fn run_record(
     // Always flush the in-flight segment so neither graceful Stop nor CDN EOF loses footage.
     let segments_written = segmenter.finish().unwrap_or_else(|_| segmenter.segments_written());
     let stopped = *stop_rx.borrow();
+    let meta = segmenter.metadata();
 
     match run_res {
         Ok(()) => Ok(RecordOutcome {
             segments_written,
             stopped,
+            resolution: meta.resolution,
+            video_codec: meta.video_codec,
+            audio_codec: meta.audio_codec,
         }),
         Err(err) => {
             // If we already captured segments and only hit a normal end/timeout, treat as clean exit
@@ -174,6 +181,9 @@ pub async fn run_record(
                 Ok(RecordOutcome {
                     segments_written,
                     stopped: true,
+                    resolution: meta.resolution,
+                    video_codec: meta.video_codec,
+                    audio_codec: meta.audio_codec,
                 })
             } else {
                 Err(err)
@@ -365,7 +375,12 @@ where
 
 fn dispatch_flv_event(ev: FlvEvent<'_>, segmenter: &mut HlsSegmenter) -> Result<()> {
     match ev {
-        FlvEvent::VideoConfig { codec } => segmenter.configure_video(codec),
+        FlvEvent::VideoConfig { codec, resolution } => {
+            if let Some((w, h)) = resolution {
+                segmenter.configure_resolution(w, h);
+            }
+            segmenter.configure_video(codec)
+        }
         FlvEvent::AudioConfig => segmenter.configure_audio(),
         FlvEvent::VideoFrame {
             codec,
@@ -462,7 +477,7 @@ pub async fn run_probe(
 
     demux.push_bytes(&first_chunk, |ev| {
         match ev {
-            FlvEvent::VideoConfig { codec } => found_video = Some(codec),
+            FlvEvent::VideoConfig { codec, .. } => found_video = Some(codec),
             FlvEvent::VideoFrame { codec, .. } => {
                 found_video = Some(codec);
                 seen_video_frame = true;
@@ -483,7 +498,7 @@ pub async fn run_probe(
         read_bytes += chunk.len();
         demux.push_bytes(&chunk, |ev| {
             match ev {
-                FlvEvent::VideoConfig { codec } => found_video = Some(codec),
+                FlvEvent::VideoConfig { codec, .. } => found_video = Some(codec),
                 FlvEvent::VideoFrame { codec, .. } => {
                     found_video = Some(codec);
                     seen_video_frame = true;

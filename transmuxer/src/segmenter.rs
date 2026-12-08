@@ -8,8 +8,10 @@ use std::path::PathBuf;
 
 use crate::error::Result;
 use crate::mpegts::{MpegTsMuxer, VideoCodec, INITIAL_PTS_OFFSET_90K};
+use crate::sps::{extract_annex_b_dimensions, StreamMetadata};
 
 const PLAYLIST_NAME: &str = "index.m3u8";
+const STREAM_META_NAME: &str = "stream_meta.json";
 const WRITER_BUF_BYTES: usize = 64 * 1024;
 /// Matches `packages/core/hls.py::MIN_VALID_SEGMENT_BYTES`.
 const MIN_VALID_SEGMENT_BYTES: usize = 1880;
@@ -186,6 +188,8 @@ pub struct HlsSegmenter {
     last_video_frame_dur_90k: i64,
     audio_only_elapsed_90k: i64,
     first_audio_in_dts_90k: Option<i64>,
+    resolution: Option<(u32, u32)>,
+    persisted_meta: StreamMetadata,
 }
 
 impl HlsSegmenter {
@@ -210,6 +214,8 @@ impl HlsSegmenter {
             last_video_frame_dur_90k: 3000, // 30 fps default
             audio_only_elapsed_90k: 0,
             first_audio_in_dts_90k: None,
+            resolution: None,
+            persisted_meta: StreamMetadata::default(),
         })
     }
 
@@ -221,6 +227,39 @@ impl HlsSegmenter {
     #[must_use]
     pub const fn video_codec(&self) -> Option<VideoCodec> {
         self.muxer.video_codec()
+    }
+
+    #[must_use]
+    pub fn metadata(&self) -> StreamMetadata {
+        StreamMetadata {
+            resolution: self.resolution.map(|(w, h)| format!("{w}x{h}")),
+            video_codec: self.muxer.video_codec().map(|c| c.as_str().to_owned()),
+            audio_codec: self.muxer.has_audio().then(|| "aac".to_owned()),
+        }
+    }
+
+    pub fn configure_resolution(&mut self, width: u32, height: u32) {
+        if (16..=16_384).contains(&width) && (16..=16_384).contains(&height) {
+            self.resolution = Some((width, height));
+            if self.segments_written > 0 {
+                self.persist_metadata_if_changed();
+            }
+        }
+    }
+
+    fn persist_metadata_if_changed(&mut self) {
+        let meta = self.metadata();
+        if meta.is_empty() || meta == self.persisted_meta {
+            return;
+        }
+        let Ok(payload) = serde_json::to_vec(&meta) else {
+            return;
+        };
+        let tmp_path = self.cfg.out_dir.join("stream_meta.json.tmp");
+        let final_path = self.cfg.out_dir.join(STREAM_META_NAME);
+        if fs::write(&tmp_path, payload).is_ok() && fs::rename(&tmp_path, &final_path).is_ok() {
+            self.persisted_meta = meta;
+        }
     }
 
     pub fn configure_video(&mut self, codec: VideoCodec) -> Result<()> {
@@ -279,6 +318,11 @@ impl HlsSegmenter {
             return Ok(());
         }
         self.configure_video(codec)?;
+        if self.resolution.is_none() {
+            if let Some((w, h)) = extract_annex_b_dimensions(codec, annex_b) {
+                self.resolution = Some((w, h));
+            }
+        }
 
         // Detect massive upstream timestamp jumps (>60s forward or >10s backward)
         // and split cleanly with a discontinuity instead of emitting a corrupt multi-hour #EXTINF.
@@ -390,6 +434,7 @@ impl HlsSegmenter {
         if self.current.is_some() {
             self.finalize_current(None)?;
         }
+        self.persist_metadata_if_changed();
         Ok(self.segments_written)
     }
 
@@ -458,6 +503,7 @@ impl HlsSegmenter {
 
         self.next_index = seg.index + 1;
         self.segments_written += 1;
+        self.persist_metadata_if_changed();
         Ok(())
     }
 }

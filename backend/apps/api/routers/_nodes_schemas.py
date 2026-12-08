@@ -57,6 +57,8 @@ class FinishJobRequest(BaseModel):
     file_size_bytes: int | None = None
     duration_seconds: int | None = None
     resolution: str | None = None
+    video_codec: str | None = None
+    audio_codec: str | None = None
     storage_key: str | None = None
     thumbnail_key: str | None = None
     format: str = "hls"

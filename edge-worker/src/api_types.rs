@@ -213,6 +213,10 @@ pub struct FinishJobRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolution: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub video_codec: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_codec: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub storage_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thumbnail_key: Option<String>,

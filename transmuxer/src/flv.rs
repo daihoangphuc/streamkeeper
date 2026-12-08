@@ -11,6 +11,7 @@ use bytes::{Buf, BytesMut};
 
 use crate::error::{Result, TransmuxError};
 use crate::mpegts::VideoCodec;
+use crate::sps::{parse_h264_sps_dimensions, parse_hevc_sps_dimensions};
 
 const MAX_FLV_TAG_SIZE: usize = 16 * 1024 * 1024;
 const SHRINK_THRESHOLD_BYTES: usize = 512 * 1024;
@@ -27,6 +28,7 @@ const HEVC_AUD: [u8; 7] = [0x00, 0x00, 0x00, 0x01, 0x46, 0x01, 0x50];
 pub enum FlvEvent<'a> {
     VideoConfig {
         codec: VideoCodec,
+        resolution: Option<(u32, u32)>,
     },
     AudioConfig,
     VideoFrame {
@@ -121,6 +123,7 @@ pub struct FlvDemuxer {
     buf: BytesMut,
     header_parsed: bool,
     video_codec: Option<VideoCodec>,
+    resolution: Option<(u32, u32)>,
     nal_length_size: usize,
     // Parameter sets cached for inline Annex-B injection on every keyframe
     vps: Vec<Vec<u8>>,
@@ -148,6 +151,7 @@ impl FlvDemuxer {
             buf: BytesMut::with_capacity(INITIAL_BUF_CAPACITY),
             header_parsed: false,
             video_codec: None,
+            resolution: None,
             nal_length_size: 4,
             vps: Vec::new(),
             sps: Vec::new(),
@@ -333,6 +337,7 @@ impl FlvDemuxer {
                         self.video_codec = Some(VideoCodec::H264);
                         Ok(Some(FlvEvent::VideoConfig {
                             codec: VideoCodec::H264,
+                            resolution: self.resolution,
                         }))
                     }
                     1 => self.convert_avc_nalus(&data[5..], dts_ms, cts_ms, is_keyframe_hdr),
@@ -353,6 +358,7 @@ impl FlvDemuxer {
                         self.video_codec = Some(VideoCodec::Hevc);
                         Ok(Some(FlvEvent::VideoConfig {
                             codec: VideoCodec::Hevc,
+                            resolution: self.resolution,
                         }))
                     }
                     1 => self.convert_hevc_nalus(&data[5..], dts_ms, cts_ms, is_keyframe_hdr),
@@ -395,7 +401,10 @@ impl FlvDemuxer {
                     VideoCodec::Hevc => self.parse_hevc_decoder_config(&data[5..])?,
                 }
                 self.video_codec = Some(codec);
-                Ok(Some(FlvEvent::VideoConfig { codec }))
+                Ok(Some(FlvEvent::VideoConfig {
+                    codec,
+                    resolution: self.resolution,
+                }))
             }
             1 => {
                 // CodedFrames (carries 3-byte SI24 CompositionTime for AVC/HEVC)
@@ -465,6 +474,9 @@ impl FlvDemuxer {
             }
             pos += len;
         }
+        if let Some(dims) = self.sps.iter().find_map(|s| parse_h264_sps_dimensions(s)) {
+            self.resolution = Some(dims);
+        }
         Ok(())
     }
 
@@ -505,6 +517,9 @@ impl FlvDemuxer {
                 }
                 pos += len;
             }
+        }
+        if let Some(dims) = self.sps.iter().find_map(|s| parse_hevc_sps_dimensions(s)) {
+            self.resolution = Some(dims);
         }
         Ok(())
     }

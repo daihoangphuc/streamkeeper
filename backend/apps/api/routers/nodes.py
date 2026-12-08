@@ -977,6 +977,37 @@ async def upload_manifest(
             await asyncio.to_thread(os.unlink, tmp_path)
 
 
+_RESOLUTION_RE = re.compile(r"^\d{2,5}x\d{2,5}$")
+_CODEC_NAME_RE = re.compile(r"^[a-z0-9_.-]{1,32}$")
+
+
+def _sanitize_media_meta(
+    resolution: str | None,
+    video_codec: str | None,
+    audio_codec: str | None,
+) -> tuple[str | None, str | None, str | None]:
+    """Validate optional zero-ffprobe media metadata without ever failing finish-job."""
+    clean_res: str | None = None
+    if isinstance(resolution, str):
+        cand = resolution.strip()
+        if _RESOLUTION_RE.fullmatch(cand):
+            clean_res = cand
+
+    clean_vcodec: str | None = None
+    if isinstance(video_codec, str):
+        cand = video_codec.strip().lower()
+        if _CODEC_NAME_RE.fullmatch(cand):
+            clean_vcodec = cand
+
+    clean_acodec: str | None = None
+    if isinstance(audio_codec, str):
+        cand = audio_codec.strip().lower()
+        if _CODEC_NAME_RE.fullmatch(cand):
+            clean_acodec = cand
+
+    return clean_res, clean_vcodec, clean_acodec
+
+
 @router.post("/finish-job", response_model=dict[str, Any])
 async def finish_job(
     req: FinishJobRequest,
@@ -1088,6 +1119,10 @@ async def finish_job(
         except Exception:  # noqa: BLE001
             master_manifest_body = None
 
+        clean_res, clean_vcodec, clean_acodec = _sanitize_media_meta(
+            req.resolution, req.video_codec, req.audio_codec
+        )
+
         await finalize_session_recordings_for_windows(
             session_uuid,
             target_id=sess_target_id,
@@ -1096,7 +1131,9 @@ async def finish_job(
             master_thumb_key=req.thumbnail_key,
             master_file_size=req.file_size_bytes,
             master_duration=req.duration_seconds,
-            master_resolution=req.resolution,
+            master_resolution=clean_res,
+            master_video_codec=clean_vcodec,
+            master_audio_codec=clean_acodec,
             master_format=req.format,
             master_segment_count=req.segment_count or 0,
         )

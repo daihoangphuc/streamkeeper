@@ -8,6 +8,7 @@ thu lai chi upload phan con thieu.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 import shutil
@@ -65,6 +66,37 @@ def write_concat_file(path: str, parts: list[str], session_dir: str) -> None:
 # --- HLS finalize helpers ----------------------------------------------------
 
 _SEGMENT_NAME_RE = re.compile(r"^seg_(\d+)(?:_(?:part\d+|p\d+))?\.ts$", re.IGNORECASE)
+_STREAM_META_RES_RE = re.compile(r"^\d{2,5}x\d{2,5}$")
+_STREAM_META_CODEC_RE = re.compile(r"^[a-z0-9_.-]{1,32}$")
+
+
+def _read_transmuxer_stream_meta(sdir: str) -> dict[str, str | None]:
+    """Read optional zero-ffprobe `stream_meta.json` produced by the Rust transmuxer."""
+    out: dict[str, str | None] = {
+        "resolution": None,
+        "video_codec": None,
+        "audio_codec": None,
+    }
+    meta_path = os.path.join(sdir, "stream_meta.json")
+    if not os.path.isfile(meta_path):
+        return out
+    try:
+        with open(meta_path, encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except (OSError, ValueError):
+        return out
+    if not isinstance(raw, dict):
+        return out
+    res = raw.get("resolution")
+    if isinstance(res, str) and _STREAM_META_RES_RE.fullmatch(res.strip()):
+        out["resolution"] = res.strip()
+    vc = raw.get("video_codec")
+    if isinstance(vc, str) and _STREAM_META_CODEC_RE.fullmatch(vc.strip().lower()):
+        out["video_codec"] = vc.strip().lower()
+    ac = raw.get("audio_codec")
+    if isinstance(ac, str) and _STREAM_META_CODEC_RE.fullmatch(ac.strip().lower()):
+        out["audio_codec"] = ac.strip().lower()
+    return out
 
 
 async def _upload_thumbnail_safely(
@@ -483,6 +515,12 @@ async def finalize_session(session_id: str | uuid.UUID) -> None:
                     "video_codec": None,
                     "audio_codec": None,
                 }
+
+            if not (probe.get("resolution") and probe.get("video_codec") and probe.get("audio_codec")):
+                rust_meta = await asyncio.to_thread(_read_transmuxer_stream_meta, sdir)
+                for key in ("resolution", "video_codec", "audio_codec"):
+                    if not probe.get(key) and rust_meta.get(key):
+                        probe[key] = rust_meta[key]
 
             if duration <= 0:
                 # Playlist had no usable #EXTINF -- fall back to probing.

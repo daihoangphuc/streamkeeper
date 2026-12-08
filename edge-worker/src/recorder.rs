@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 
 use streamkeeper_transmuxer::http_client::HttpClientPool;
 use streamkeeper_transmuxer::pipeline::{run_record, InputProtocol, RecordOutcome, RecordRequest};
+use streamkeeper_transmuxer::sps::{probe_ts_bytes_metadata, StreamMetadata};
+use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -75,6 +77,7 @@ fn shared_transmuxer_pool() -> std::result::Result<Arc<HttpClientPool>, String> 
 struct CaptureExit {
     code: Option<i32>,
     unsupported: bool,
+    outcome: Option<RecordOutcome>,
 }
 
 enum CaptureTask {
@@ -111,20 +114,24 @@ impl CaptureTask {
                     return Some(CaptureExit {
                         code: Some(0),
                         unsupported: false,
+                        outcome: None,
                     });
                 };
                 match h.await {
-                    Ok(Ok(_)) => Some(CaptureExit {
+                    Ok(Ok(outcome)) => Some(CaptureExit {
                         code: Some(0),
                         unsupported: false,
+                        outcome: Some(outcome),
                     }),
                     Ok(Err(err)) => Some(CaptureExit {
                         code: Some(err.exit_code()),
                         unsupported: err.is_unsupported(),
+                        outcome: None,
                     }),
                     Err(_) => Some(CaptureExit {
                         code: Some(1),
                         unsupported: false,
+                        outcome: None,
                     }),
                 }
             }
@@ -132,28 +139,36 @@ impl CaptureTask {
                 Ok(Some(status)) => Some(CaptureExit {
                     code: status.code(),
                     unsupported: false,
+                    outcome: None,
                 }),
                 Ok(None) => None,
                 Err(_) => Some(CaptureExit {
                     code: Some(1),
                     unsupported: false,
+                    outcome: None,
                 }),
             },
         }
     }
 
-    async fn stop_graceful(&mut self, grace: Duration) {
+    async fn stop_graceful(&mut self, grace: Duration) -> Option<RecordOutcome> {
         match self {
             Self::Rust { stop_tx, handle } => {
                 let _ = stop_tx.send(true);
                 if let Some(mut h) = handle.take() {
-                    if timeout(grace, &mut h).await.is_err() {
-                        h.abort();
+                    match timeout(grace, &mut h).await {
+                        Ok(Ok(Ok(outcome))) => return Some(outcome),
+                        Ok(_) => {}
+                        Err(_) => {
+                            h.abort();
+                        }
                     }
                 }
+                None
             }
             Self::Ffmpeg(child) => {
                 terminate_child(child, grace).await;
+                None
             }
         }
     }
@@ -683,6 +698,7 @@ async fn retain_and_report(
     uploaded_sizes: &BTreeMap<String, u64>,
     duration_seconds: u64,
     thumbnail_key: Option<&str>,
+    media_meta: &StreamMetadata,
     manifest_uploaded: bool,
     unuploaded_count: usize,
     reason: &str,
@@ -694,6 +710,7 @@ async fn retain_and_report(
         uploaded_sizes,
         duration_seconds,
         thumbnail_key,
+        Some(media_meta),
         reason,
         manifest_uploaded,
         None,
@@ -746,6 +763,8 @@ struct SessionUploadState {
     uploaded_segments: HashSet<String>,
     uploaded_sizes: BTreeMap<String, u64>,
     thumbnail_key: Option<String>,
+    media_meta: StreamMetadata,
+    ts_probe_attempts: u8,
     total_bytes: u64,
     local_flood_until: Option<Instant>,
     /// Set when Master returns 404/409/410 (session already closed/reaped/deleted on Master).
@@ -758,9 +777,40 @@ impl SessionUploadState {
             uploaded_segments: HashSet::new(),
             uploaded_sizes: BTreeMap::new(),
             thumbnail_key: None,
+            media_meta: StreamMetadata::default(),
+            ts_probe_attempts: 0,
             total_bytes: 0,
             local_flood_until: None,
             session_terminated: false,
+        }
+    }
+
+    fn merge_outcome(&mut self, outcome: Option<&RecordOutcome>) {
+        let Some(out) = outcome else {
+            return;
+        };
+        self.media_meta.merge_from(&StreamMetadata {
+            resolution: out.resolution.clone(),
+            video_codec: out.video_codec.clone(),
+            audio_codec: out.audio_codec.clone(),
+        });
+    }
+
+    async fn maybe_probe_ts_header(&mut self, seg_file: &Path) {
+        let complete = self.media_meta.resolution.is_some()
+            && self.media_meta.video_codec.is_some()
+            && self.media_meta.audio_codec.is_some();
+        if complete || self.ts_probe_attempts >= 2 {
+            return;
+        }
+        self.ts_probe_attempts = self.ts_probe_attempts.saturating_add(1);
+        let Ok(file) = tokio::fs::File::open(seg_file).await else {
+            return;
+        };
+        let mut buf = Vec::with_capacity(64 * 1024);
+        if file.take(512 * 1024).read_to_end(&mut buf).await.is_ok() && !buf.is_empty() {
+            let detected = probe_ts_bytes_metadata(&buf);
+            self.media_meta.merge_from(&detected);
         }
     }
 
@@ -796,6 +846,8 @@ impl SessionUploadState {
             return false;
         };
         let seg_size = meta.len();
+
+        self.maybe_probe_ts_header(&seg_file).await;
 
         if self.thumbnail_key.is_none() {
             self.thumbnail_key =
@@ -1126,7 +1178,8 @@ pub async fn run_recording_job(
             () = cancel.cancelled() => {
                 was_cancelled = true;
                 info!(session_id = %session_id, "recording_job_cancelled");
-                capture.stop_graceful(Duration::from_secs(5)).await;
+                let out = capture.stop_graceful(Duration::from_secs(5)).await;
+                state.merge_outcome(out.as_ref());
                 break;
             }
             () = tokio::time::sleep(Duration::from_secs(4)) => {}
@@ -1135,6 +1188,7 @@ pub async fn run_recording_job(
         let mut rust_unsupported = false;
         let disk_segs = list_finished_segs(&sdir).await;
         if let Some(exit) = capture.try_finish().await {
+            state.merge_outcome(exit.outcome.as_ref());
             last_exit_code = exit.code;
             if exit.unsupported && disk_segs.is_empty() && ctx.recorder_engine != "rust" {
                 warn!(
@@ -1175,6 +1229,7 @@ pub async fn run_recording_job(
 
         loop {
             if let Some(exit) = capture.try_finish().await {
+                state.merge_outcome(exit.outcome.as_ref());
                 last_exit_code = exit.code;
                 rust_unsupported = exit.unsupported;
                 break;
@@ -1184,7 +1239,8 @@ pub async fn run_recording_job(
                 () = cancel.cancelled() => {
                     was_cancelled = true;
                     info!(session_id = %session_id, "recording_job_cancelled");
-                    capture.stop_graceful(Duration::from_secs(5)).await;
+                    let out = capture.stop_graceful(Duration::from_secs(5)).await;
+                    state.merge_outcome(out.as_ref());
                     break;
                 }
                 () = tokio::time::sleep(Duration::from_secs(4)) => {}
@@ -1210,7 +1266,8 @@ pub async fn run_recording_job(
                     segments_so_far = last_seg_count,
                     "ffmpeg_no_data_watchdog"
                 );
-                capture.stop_graceful(Duration::from_secs(10)).await;
+                let out = capture.stop_graceful(Duration::from_secs(10)).await;
+                state.merge_outcome(out.as_ref());
                 break;
             }
 
@@ -1238,7 +1295,8 @@ pub async fn run_recording_job(
                     "stopping_recording_session_terminated_on_master"
                 );
                 stopped = true;
-                capture.stop_graceful(Duration::from_secs(10)).await;
+                let out = capture.stop_graceful(Duration::from_secs(10)).await;
+                state.merge_outcome(out.as_ref());
                 break;
             }
 
@@ -1261,7 +1319,8 @@ pub async fn run_recording_job(
                         "scratch_disk_low_stopping_recording"
                     );
                     stopped = true;
-                    capture.stop_graceful(Duration::from_secs(10)).await;
+                    let out = capture.stop_graceful(Duration::from_secs(10)).await;
+                    state.merge_outcome(out.as_ref());
                     break;
                 }
             }
@@ -1295,7 +1354,8 @@ pub async fn run_recording_job(
                     if should_stop {
                         info!(session_id = %session_id, "stop_signal_received");
                         stopped = true;
-                        capture.stop_graceful(Duration::from_secs(10)).await;
+                        let out = capture.stop_graceful(Duration::from_secs(10)).await;
+                        state.merge_outcome(out.as_ref());
                         break;
                     }
                 }
@@ -1451,6 +1511,7 @@ pub async fn run_recording_job(
             &state.uploaded_sizes,
             duration_seconds,
             state.thumbnail_key.as_deref(),
+            &state.media_meta,
             manifest_uploaded,
             unuploaded_segs.len(),
             reason,
@@ -1477,6 +1538,8 @@ pub async fn run_recording_job(
             file_size_bytes: Some(0),
             duration_seconds: Some(duration_seconds),
             resolution: None,
+            video_codec: None,
+            audio_codec: None,
             storage_key: None,
             thumbnail_key: state.thumbnail_key.clone(),
             format: Some("hls"),
@@ -1498,7 +1561,9 @@ pub async fn run_recording_job(
             error_message: None,
             file_size_bytes: Some(state.total_bytes),
             duration_seconds: Some(duration_seconds),
-            resolution: None,
+            resolution: state.media_meta.resolution.clone(),
+            video_codec: state.media_meta.video_codec.clone(),
+            audio_codec: state.media_meta.audio_codec.clone(),
             storage_key: Some(format!("{session_id}/index.m3u8")),
             thumbnail_key: state.thumbnail_key.clone(),
             format: Some("hls"),
@@ -1514,6 +1579,9 @@ pub async fn run_recording_job(
             size_bytes = state.total_bytes,
             segments = state.uploaded_segments.len(),
             thumbnail = state.thumbnail_key.is_some(),
+            resolution = state.media_meta.resolution.as_deref().unwrap_or(""),
+            video_codec = state.media_meta.video_codec.as_deref().unwrap_or(""),
+            audio_codec = state.media_meta.audio_codec.as_deref().unwrap_or(""),
             "recording_job_finished"
         );
     }

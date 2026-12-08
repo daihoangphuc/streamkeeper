@@ -13,6 +13,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
+use streamkeeper_transmuxer::sps::StreamMetadata;
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -508,6 +509,11 @@ async fn test_streaming_upload_floodwait_retention_and_sweeper_recovery() {
     // Persist retained.json atomically
     let mut uploaded = BTreeMap::new();
     uploaded.insert("seg_00000.ts".to_owned(), ts_payload.len() as u64);
+    let media_meta = StreamMetadata {
+        resolution: Some("1080x1920".to_owned()),
+        video_codec: Some("h264".to_owned()),
+        audio_codec: Some("aac".to_owned()),
+    };
     save_retained_state(
         &sdir,
         &sid,
@@ -515,6 +521,7 @@ async fn test_streaming_upload_floodwait_retention_and_sweeper_recovery() {
         &uploaded,
         20,
         Some(&format!("{sid}/thumb.jpg")),
+        Some(&media_meta),
         "telegram flood wait",
         false,
         None,
@@ -560,6 +567,9 @@ async fn test_streaming_upload_floodwait_retention_and_sweeper_recovery() {
         (ts_payload.len() * 2) as u64
     );
     assert_eq!(finishes[0]["storage_key"], format!("{sid}/index.m3u8"));
+    assert_eq!(finishes[0]["resolution"], "1080x1920");
+    assert_eq!(finishes[0]["video_codec"], "h264");
+    assert_eq!(finishes[0]["audio_codec"], "aac");
 }
 
 #[tokio::test]
@@ -585,6 +595,7 @@ async fn test_retained_sweeper_reclaims_expired_dirs_over_24h() {
         "edge-test-01",
         &BTreeMap::new(),
         10,
+        None,
         None,
         "telegram flood wait",
         false,
@@ -722,6 +733,7 @@ async fn test_retained_sweeper_reclaims_on_terminal_409_and_caps_transient_502()
         &BTreeMap::new(),
         50,
         None,
+        None,
         "retained before close",
         false,
         None,
@@ -775,6 +787,7 @@ async fn test_retained_sweeper_reclaims_on_terminal_409_and_caps_transient_502()
         "edge-502",
         &BTreeMap::new(),
         60,
+        None,
         None,
         "transient upstream error",
         false,

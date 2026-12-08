@@ -75,6 +75,9 @@ class TransmuxerStreamHandle:
         self.returncode: int | None = None
         self.reason: str | None = None
         self.segments_written: int = 0
+        self.resolution: str | None = None
+        self.video_codec: str | None = None
+        self.audio_codec: str | None = None
         self.error: str | None = None
         self.engine = "rust"
         self._wait_task: asyncio.Task[int] = asyncio.create_task(self._wait_remote())
@@ -86,6 +89,9 @@ class TransmuxerStreamHandle:
             self.returncode = int(resp.get("exit_code", 0))
             self.reason = resp.get("reason")
             self.segments_written = int(resp.get("segments_written", 0))
+            self.resolution = resp.get("resolution")
+            self.video_codec = resp.get("video_codec")
+            self.audio_codec = resp.get("audio_codec")
             self.error = resp.get("error")
             return self.returncode
         except asyncio.CancelledError:

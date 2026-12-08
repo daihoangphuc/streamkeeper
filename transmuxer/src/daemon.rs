@@ -82,6 +82,12 @@ struct JobCompletion {
     reason: String,
     segments_written: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
+    resolution: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    video_codec: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    audio_codec: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
 }
 
@@ -377,6 +383,9 @@ async fn dispatch_rpc(req: RpcRequest, state: Arc<DaemonState>) -> serde_json::V
                             "eof".to_owned()
                         },
                         segments_written: outcome.segments_written,
+                        resolution: outcome.resolution,
+                        video_codec: outcome.video_codec,
+                        audio_codec: outcome.audio_codec,
                         error: None,
                     },
                     Err(err) => {
@@ -392,6 +401,9 @@ async fn dispatch_rpc(req: RpcRequest, state: Arc<DaemonState>) -> serde_json::V
                             },
                             reason: err.reason_code().to_owned(),
                             segments_written: 0,
+                            resolution: None,
+                            video_codec: None,
+                            audio_codec: None,
                             error: Some(msg),
                         }
                     }
@@ -424,6 +436,9 @@ async fn dispatch_rpc(req: RpcRequest, state: Arc<DaemonState>) -> serde_json::V
                         exit_code: 1,
                         reason: "channel_closed".to_owned(),
                         segments_written: 0,
+                        resolution: None,
+                        video_codec: None,
+                        audio_codec: None,
                         error: None,
                     };
                 }
@@ -438,6 +453,9 @@ async fn dispatch_rpc(req: RpcRequest, state: Arc<DaemonState>) -> serde_json::V
                 "exit_code": completion.exit_code,
                 "reason": completion.reason,
                 "segments_written": completion.segments_written,
+                "resolution": completion.resolution,
+                "video_codec": completion.video_codec,
+                "audio_codec": completion.audio_codec,
                 "error": completion.error,
             })
         }

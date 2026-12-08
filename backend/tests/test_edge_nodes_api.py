@@ -602,3 +602,173 @@ def test_reap_stale_failover_pending():
     assert status == "failed"
     assert phase == "failed"
     assert "failover timed out" in err
+
+
+def test_finish_job_persists_and_backfills_zero_ffprobe_metadata():
+    from sqlalchemy import select
+
+    from packages.db.models import Platform, RecordingFile, RecordingSession, Target
+
+    client = NodeAuthTestClient(app)
+    node_name = f"edge-meta-{uuid.uuid4().hex[:6]}"
+    client.post("/api/v1/nodes/register", json={"node_name": node_name, "region": "default"})
+
+    async def _create_claimed_session_with_early_clip():
+        async with session_scope() as session:
+            plat = (await session.execute(select(Platform).where(Platform.code == "tiktok"))).scalar_one()
+            target = Target(
+                platform_id=plat.id,
+                external_username=f"meta_{uuid.uuid4().hex[:6]}",
+                status="active",
+            )
+            session.add(target)
+            await session.flush()
+
+            sess = RecordingSession(
+                target_id=target.id,
+                status="recording",
+                worker_id=node_name,
+            )
+            session.add(sess)
+            await session.flush()
+
+            # Simulate an early-paused clip finalized before finish-job arrived (metadata still None)
+            early_clip = RecordingFile(
+                session_id=sess.id,
+                storage_key=f"{sess.id}/clip_early.m3u8",
+                file_size_bytes=512_000,
+                duration_seconds=40,
+                format="hls",
+                segment_count=2,
+                state="active",
+            )
+            session.add(early_clip)
+            await session.commit()
+            return str(sess.id), early_clip.id
+
+    sess_id, early_clip_id = asyncio.run(_create_claimed_session_with_early_clip())
+
+    resp = client.post(
+        "/api/v1/nodes/finish-job",
+        json={
+            "session_id": sess_id,
+            "node_name": node_name,
+            "status": "finished",
+            "file_size_bytes": 2_048_000,
+            "duration_seconds": 120,
+            "resolution": " 1080x1920 ",
+            "video_codec": "H264",
+            "audio_codec": "AAC",
+            "storage_key": f"{sess_id}/index.m3u8",
+            "format": "hls",
+            "segment_count": 6,
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.json()["final_status"] == "finished"
+
+    async def _fetch_files():
+        async with session_scope() as session:
+            rows = (
+                await session.execute(
+                    select(RecordingFile).where(RecordingFile.session_id == uuid.UUID(sess_id))
+                )
+            ).scalars().all()
+            return {
+                r.storage_key: (r.resolution, r.video_codec, r.audio_codec)
+                for r in rows
+            }
+
+    by_key = asyncio.run(_fetch_files())
+    assert by_key[f"{sess_id}/index.m3u8"] == ("1080x1920", "h264", "aac")
+    assert by_key[f"{sess_id}/clip_early.m3u8"] == ("1080x1920", "h264", "aac")
+    assert early_clip_id is not None
+
+
+def test_finish_job_sanitizes_invalid_metadata_without_failing_recording():
+    from sqlalchemy import select
+
+    from packages.db.models import Platform, RecordingFile, RecordingSession, Target
+
+    client = NodeAuthTestClient(app)
+    node_name = f"edge-san-{uuid.uuid4().hex[:6]}"
+    client.post("/api/v1/nodes/register", json={"node_name": node_name, "region": "default"})
+
+    async def _create_claimed_session():
+        async with session_scope() as session:
+            plat = (await session.execute(select(Platform).where(Platform.code == "tiktok"))).scalar_one()
+            target = Target(
+                platform_id=plat.id,
+                external_username=f"san_{uuid.uuid4().hex[:6]}",
+                status="active",
+            )
+            session.add(target)
+            await session.flush()
+            sess = RecordingSession(
+                target_id=target.id,
+                status="recording",
+                worker_id=node_name,
+            )
+            session.add(sess)
+            await session.commit()
+            return str(sess.id)
+
+    sess_id = asyncio.run(_create_claimed_session())
+
+    resp = client.post(
+        "/api/v1/nodes/finish-job",
+        json={
+            "session_id": sess_id,
+            "node_name": node_name,
+            "status": "finished",
+            "file_size_bytes": 1_024_000,
+            "duration_seconds": 60,
+            "resolution": "999999x1; DROP TABLE",
+            "video_codec": "<script>alert(1)</script>",
+            "audio_codec": "bad codec!",
+            "storage_key": f"{sess_id}/index.m3u8",
+            "format": "hls",
+            "segment_count": 3,
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.json()["final_status"] == "finished"
+
+    async def _fetch_master():
+        async with session_scope() as session:
+            row = (
+                await session.execute(
+                    select(RecordingFile).where(
+                        RecordingFile.session_id == uuid.UUID(sess_id),
+                        RecordingFile.storage_key == f"{sess_id}/index.m3u8",
+                    )
+                )
+            ).scalar_one()
+            return row.resolution, row.video_codec, row.audio_codec
+
+    assert asyncio.run(_fetch_master()) == (None, None, None)
+
+
+def test_read_transmuxer_stream_meta_fallback(tmp_path):
+    import json
+
+    from apps.postprocess_worker.finalize import _read_transmuxer_stream_meta
+    from apps.postprocess_worker.window_finalize import _read_local_scratch_stream_meta
+
+    sid = uuid.uuid4()
+    sdir = tmp_path / str(sid)
+    sdir.mkdir()
+    (sdir / "stream_meta.json").write_text(
+        json.dumps({"resolution": "720x1280", "video_codec": "HEVC", "audio_codec": "aac"}),
+        encoding="utf-8",
+    )
+
+    meta = _read_transmuxer_stream_meta(str(sdir))
+    assert meta == {"resolution": "720x1280", "video_codec": "hevc", "audio_codec": "aac"}
+
+    class _DummySettings:
+        recorder_local_scratch_dir = str(tmp_path)
+
+    win_meta = _read_local_scratch_stream_meta(sid, _DummySettings())
+    assert win_meta == {"resolution": "720x1280", "video_codec": "hevc", "audio_codec": "aac"}
+
