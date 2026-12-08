@@ -360,3 +360,92 @@ jobs:
           docker tag "$LOCAL_TAG" "${IMAGE_REPO}/streamkeeper-edge-worker:latest"
           docker push "${IMAGE_REPO}/streamkeeper-edge-worker:${COMMIT_SHA}"
           docker push "${IMAGE_REPO}/streamkeeper-edge-worker:latest"
+
+      - name: Auto-redeploy Northflank Edge Nodes
+        env:
+          ENV_NORTHFLANK: ${{ secrets.ENV_NORTHFLANK }}
+          IMAGE_REPO: ${{ steps.prep.outputs.image_repo }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ENV_NORTHFLANK:-}" ]; then
+            echo "ENV_NORTHFLANK secret is not set; skipping Northflank auto-redeploy."
+            exit 0
+          fi
+
+          IMAGE_REF="${IMAGE_REPO}/streamkeeper-edge-worker:${COMMIT_SHA}"
+          PAYLOAD="$(jq -nc --arg img "$IMAGE_REF" '{external:{imagePath:$img},docker:{configType:"default"}}')"
+          SLUG_RE='^[A-Za-z0-9._-]+$'
+
+          succeeded=0
+          failed=0
+          line_no=0
+
+          while IFS= read -r raw_line || [ -n "$raw_line" ]; do
+            line_no=$((line_no + 1))
+            line="${raw_line%$'\r'}"
+            line="$(printf '%s' "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            [ -z "$line" ] && continue
+            case "$line" in
+              \#*) continue ;;
+            esac
+
+            IFS='|' read -r raw_project raw_services raw_token <<< "$line"
+            PROJECT_ID="$(printf '%s' "${raw_project:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+            SERVICE_LIST="$(printf '%s' "${raw_services:-}" | tr -d '[:space:]')"
+            API_TOKEN="$(printf '%s' "${raw_token:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+
+            if [ -n "$API_TOKEN" ]; then
+              echo "::add-mask::${API_TOKEN}"
+            fi
+
+            if [ -z "$PROJECT_ID" ] || [ -z "$SERVICE_LIST" ] || [ -z "$API_TOKEN" ]; then
+              echo "::error::ENV_NORTHFLANK line ${line_no} is malformed (expected: project_id|service1,service2|api_token)."
+              failed=$((failed + 1))
+              continue
+            fi
+
+            if ! [[ "$PROJECT_ID" =~ $SLUG_RE ]]; then
+              echo "::error::ENV_NORTHFLANK line ${line_no} has invalid project_id '${PROJECT_ID}'."
+              failed=$((failed + 1))
+              continue
+            fi
+
+            IFS=',' read -ra SERVICES <<< "$SERVICE_LIST"
+            for SID in "${SERVICES[@]}"; do
+              [ -z "$SID" ] && continue
+              if ! [[ "$SID" =~ $SLUG_RE ]]; then
+                echo "::error::ENV_NORTHFLANK line ${line_no} has invalid service_id '${SID}'."
+                failed=$((failed + 1))
+                continue
+              fi
+
+              echo "Deploying ${IMAGE_REF} -> Northflank ${PROJECT_ID}/${SID}..."
+              HTTP_CODE="$(curl -sS --connect-timeout 15 --max-time 30 \
+                -o /tmp/nf_resp.json -w '%{http_code}' \
+                -X POST "https://api.northflank.com/v1/projects/${PROJECT_ID}/services/${SID}/deployment" \
+                -H "Authorization: Bearer ${API_TOKEN}" \
+                -H "Content-Type: application/json" \
+                -H "Accept: application/json" \
+                -d "$PAYLOAD" || true)"
+              HTTP_CODE="${HTTP_CODE:-000}"
+
+              if [[ "$HTTP_CODE" =~ ^[0-9]+$ ]] && [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 300 ]; then
+                echo "Triggered Northflank ${PROJECT_ID}/${SID} (HTTP ${HTTP_CODE})."
+                succeeded=$((succeeded + 1))
+              else
+                ERR_MSG="request failed"
+                if [ -s /tmp/nf_resp.json ]; then
+                  ERR_MSG="$(jq -r '.error.message // .message // "request failed"' /tmp/nf_resp.json 2>/dev/null || echo "request failed")"
+                fi
+                echo "::error::Northflank deploy failed for ${PROJECT_ID}/${SID} (HTTP ${HTTP_CODE}): ${ERR_MSG}"
+                failed=$((failed + 1))
+              fi
+              rm -f /tmp/nf_resp.json
+            done
+          done <<< "$ENV_NORTHFLANK"
+
+          echo "Northflank auto-redeploy summary: ${succeeded} succeeded, ${failed} failed (image: ${IMAGE_REF})" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$failed" -gt 0 ]; then
+            exit 1
+          fi

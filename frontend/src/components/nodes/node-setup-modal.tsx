@@ -10,6 +10,8 @@ import { getNodeApiOrigin } from "@/lib/api-client";
 import {
   buildLinuxOneShotCommand,
   buildLinuxOpsCommands,
+  buildNorthflankAutoDeploySnippet,
+  buildPaasEnvSnippet,
   getEdgeInstallScriptUrl,
   maskWorkerToken,
 } from "@/lib/node-deploy-commands";
@@ -118,6 +120,29 @@ export function NodeSetupModal({
   const colabSlots =
     Number.isFinite(parsedSlots) && parsedSlots > 0 ? Math.min(100, parsedSlots) : 20;
 
+  const paasNodeName = resolvedNodeName || "edge-nf-eu-01";
+  const paasSlots =
+    Number.isFinite(parsedSlots) && parsedSlots > 0 ? Math.min(100, parsedSlots) : 6;
+  const paasEnvCopy = buildPaasEnvSnippet({
+    masterApiUrl: nodeApiOrigin,
+    nodeName: paasNodeName,
+    region: dockerRegionArg,
+    maxSlots: paasSlots,
+    workerAuthToken: trimmedToken,
+    claimPollInterval: 12,
+    maskToken: false,
+  });
+  const paasEnvDisplay = buildPaasEnvSnippet({
+    masterApiUrl: nodeApiOrigin,
+    nodeName: paasNodeName,
+    region: dockerRegionArg,
+    maxSlots: paasSlots,
+    workerAuthToken: trimmedToken,
+    claimPollInterval: 12,
+    maskToken: !showPlainToken,
+  });
+  const northflankAutoDeployTemplate = buildNorthflankAutoDeploySnippet();
+
   const copySnippet = (key: string, text: string, okMessage: string) => {
     void navigator.clipboard
       .writeText(text)
@@ -196,7 +221,7 @@ export function NodeSetupModal({
               { id: "linux", label: "🐚 Linux SSH / Container (No-Docker)" },
               { id: "hf", label: "🤗 Hugging Face Spaces (Free 24/7)" },
               { id: "colab", label: "🧠 Google Colab & Kaggle (30GB RAM)" },
-              { id: "koyeb", label: "⚡ Koyeb & PaaS Cloud" },
+              { id: "koyeb", label: "⚡ Northflank / Koyeb (PaaS)" },
             ].map((tab) => (
               <TabsTrigger
                 key={tab.id}
@@ -684,19 +709,19 @@ export function NodeSetupModal({
             <TabsContent value="koyeb" className="mt-0 space-y-3">
               <p className="text-xs text-muted-foreground">
                 {lang === "vi"
-                  ? "Triển khai miễn phí 24/7 trên Koyeb, Render hoặc bất kỳ nền tảng PaaS nào hỗ trợ Docker Container."
-                  : "Deploy for free on Koyeb, Render, or any PaaS container platform."}
+                  ? "Triển khai 24/7 trên Northflank Free (tối đa 2 services nf-compute-20: 0.2 vCPU / 512MB RAM), Koyeb, Render hoặc bất kỳ PaaS hỗ trợ External Docker Image nào — không cần mở port."
+                  : "Deploy 24/7 on Northflank Free (up to 2 nf-compute-20 services: 0.2 vCPU / 512MB RAM), Koyeb, Render, or any PaaS supporting external Docker images — zero inbound ports required."}
               </p>
 
               <div className="space-y-2 rounded-xl border border-border bg-surface-2/70 p-4 text-xs">
                 <div className="font-semibold text-foreground">
                   {lang === "vi"
-                    ? "Cấu hình Service trên Koyeb / Render:"
-                    : "Configuration for Koyeb / Render:"}
+                    ? "1. Cấu hình Service (Northflank / Koyeb / Render):"
+                    : "1. Service Configuration (Northflank / Koyeb / Render):"}
                 </div>
                 <ul className="list-inside list-disc space-y-1 text-[11px] text-muted-foreground">
                   <li>
-                    <strong>Image:</strong>{" "}
+                    <strong>External Image (Public):</strong>{" "}
                     <code className="font-mono text-primary">
                       ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest
                     </code>
@@ -710,33 +735,87 @@ export function NodeSetupModal({
                     </code>
                   </li>
                   <li>
-                    <strong>Environment Variable 1:</strong>{" "}
-                    <code className="font-mono">MASTER_API_URL={nodeApiOrigin}</code>
+                    <strong>
+                      {lang === "vi" ? "Tài nguyên & Triển khai:" : "Resources & Rollout:"}
+                    </strong>{" "}
+                    {lang === "vi"
+                      ? "Plan nf-compute-20 (512MB, 3–6 slots), Instances = 1, Pod rollout = Recreate, Grace period = 60s, Ports = Không mở port, Health checks = 0."
+                      : "Plan nf-compute-20 (512MB, 3–6 slots), Instances = 1, Rollout = Recreate, Grace period = 60s, Ports = None, Health checks = 0."}
                   </li>
-                  <li>
-                    <strong>Environment Variable 2:</strong>{" "}
-                    <code className="font-mono">
-                      NODE_NAME={resolvedNodeName || "edge-koyeb-1"}
-                    </code>
-                  </li>
-                  <li>
-                    <strong>Environment Variable 3:</strong>{" "}
-                    <code className="font-mono">NODE_REGION={dockerRegionArg}</code>
-                  </li>
-                  <li>
-                    <strong>Environment Variable 4:</strong>{" "}
-                    <code className="font-mono">MAX_CONCURRENT_SLOTS={safeSlots}</code>
-                  </li>
-                  {trimmedToken ? (
-                    <li>
-                      <strong>Environment Variable 5:</strong>{" "}
-                      <code className="font-mono">
-                        WORKER_AUTH_TOKEN=
-                        {showPlainToken ? trimmedToken : shortMaskedToken}
-                      </code>
-                    </li>
-                  ) : null}
                 </ul>
+              </div>
+
+              <div className="terminal p-4 text-success">
+                <div className="data-label flex items-center justify-between pb-2">
+                  <span>
+                    2.{" "}
+                    {lang === "vi"
+                      ? "Runtime Variables (dán thẳng vào tab Env của Northflank)"
+                      : "Runtime Variables (paste directly into Northflank Env tab)"}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    onClick={() =>
+                      copySnippet(
+                        "paas-env",
+                        paasEnvCopy,
+                        lang === "vi"
+                          ? "Đã sao chép bộ Runtime Variables!"
+                          : "Copied Runtime Variables!",
+                      )
+                    }
+                    className="font-semibold text-primary hover:underline"
+                  >
+                    {renderCopyIcon("paas-env")} {lang === "vi" ? "Sao chép Env" : "Copy Env"}
+                  </Button>
+                </div>
+                <pre className="select-all whitespace-pre-wrap text-[11px] leading-relaxed">
+                  {paasEnvDisplay}
+                </pre>
+                <p className="mt-2 text-[10px] text-muted-foreground">
+                  {lang === "vi"
+                    ? "💡 Mẹo: Đặt CLAIM_POLL_INTERVAL=12 cho node 1 và 15 cho node 2 để VPS/SSH (1.5s) luôn nhận luồng trước, tránh tốn băng thông Egress."
+                    : "💡 Tip: Set CLAIM_POLL_INTERVAL=12 on node 1 and 15 on node 2 so VPS/SSH nodes (1.5s) claim first and preserve PaaS egress."}
+                </p>
+              </div>
+
+              <div className="terminal p-4 text-signal">
+                <div className="data-label flex items-center justify-between pb-2">
+                  <span>
+                    3.{" "}
+                    {lang === "vi"
+                      ? "Tự động cập nhật từ GitHub Actions (Secret ENV_NORTHFLANK)"
+                      : "Auto-Redeploy via GitHub Actions (ENV_NORTHFLANK Secret)"}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    onClick={() =>
+                      copySnippet(
+                        "nf-autodeploy",
+                        northflankAutoDeployTemplate,
+                        lang === "vi"
+                          ? "Đã sao chép mẫu ENV_NORTHFLANK!"
+                          : "Copied ENV_NORTHFLANK template!",
+                      )
+                    }
+                    className="font-semibold text-primary hover:underline"
+                  >
+                    {renderCopyIcon("nf-autodeploy")}{" "}
+                    {lang === "vi" ? "Sao chép mẫu" : "Copy Template"}
+                  </Button>
+                </div>
+                <pre className="select-all whitespace-pre-wrap text-[11px] leading-relaxed">
+                  {northflankAutoDeployTemplate}
+                </pre>
+                <p className="mt-2 text-[10px] text-muted-foreground">
+                  {lang === "vi"
+                    ? "Thêm 1 GitHub Secret tên ENV_NORTHFLANK (hỗ trợ nhiều dòng cho nhiều project/team; xem mẫu chi tiết tại edge-worker/northflank.env.example). Role Northflank chỉ cần quyền Services → General → Read + Update."
+                    : "Store as a single GitHub Secret named ENV_NORTHFLANK (1 line per project/team; see edge-worker/northflank.env.example). Northflank RBAC role only needs Services → General → Read + Update."}
+                </p>
               </div>
             </TabsContent>
           </div>

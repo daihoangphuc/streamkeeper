@@ -94,6 +94,42 @@ await test("node-deploy-commands builders quote safely and mask tokens", async (
     assert.match(opsCmds.logs, /sk-edge.*logs$/);
     assert.match(opsCmds.restart, /sk-edge.*restart$/);
     assert.match(opsCmds.stop, /sk-edge.*stop$/);
+
+    const paasCopy = mod.buildPaasEnvSnippet({
+      masterApiUrl: "https://origin.streamkeeper.dpdns.org///",
+      nodeName: "edge-nf-eu-01",
+      region: "default",
+      maxSlots: 6,
+      workerAuthToken: token,
+      claimPollInterval: 12,
+      maskToken: false,
+    });
+    assert.match(paasCopy, /^MASTER_API_URL=https:\/\/origin\.streamkeeper\.dpdns\.org$/m);
+    assert.match(paasCopy, /^NODE_NAME=edge-nf-eu-01$/m);
+    assert.match(paasCopy, /^MAX_CONCURRENT_SLOTS=6$/m);
+    assert.match(paasCopy, new RegExp(`^WORKER_AUTH_TOKEN=${token}$`, "m"));
+    assert.match(paasCopy, /^CLAIM_POLL_INTERVAL=12$/m);
+    assert.match(paasCopy, /^RECORDER_ENGINE=auto$/m);
+    assert.match(paasCopy, /^ENABLE_DISTRIBUTED_EXPORT=false$/m);
+    assert.match(paasCopy, /^RUST_LOG=info$/m);
+
+    const paasMasked = mod.buildPaasEnvSnippet({
+      masterApiUrl: "https://origin.streamkeeper.dpdns.org",
+      nodeName: "edge-nf-eu-01",
+      region: "default",
+      maxSlots: 6,
+      workerAuthToken: token,
+      maskToken: true,
+    });
+    assert.equal(paasMasked.includes(token), false, "masked PaaS env must hide raw token");
+    assert.match(paasMasked, /^WORKER_AUTH_TOKEN=tok_abcd…123456$/m);
+
+    const nfTemplate = mod.buildNorthflankAutoDeploySnippet();
+    assert.match(nfTemplate, /^# Format: project_id\|service1,service2\|api_token$/m);
+    assert.match(
+      nfTemplate,
+      /^default\|northflank-node,northflank-node-2\|<NORTHFLANK_API_TOKEN>$/m,
+    );
   } finally {
     fs.rmSync(outFile, { force: true });
   }
@@ -174,11 +210,39 @@ await test("install-edge.sh static asset & modal integration regressions", () =>
     /buildLinuxOneShotCommand\(/,
     "NodeSetupModal must build the 1-shot command via node-deploy-commands",
   );
+  assert.match(
+    setupModalSrc,
+    /buildPaasEnvSnippet\(/,
+    "NodeSetupModal must build PaaS Runtime Variables via node-deploy-commands",
+  );
+  assert.match(
+    setupModalSrc,
+    /buildNorthflankAutoDeploySnippet\(/,
+    "NodeSetupModal must expose ENV_NORTHFLANK auto-redeploy template in PaaS tab",
+  );
   const tokenIdx = setupModalSrc.indexOf('id="setup-worker-token"');
   const dockerTabIdx = setupModalSrc.indexOf('<TabsContent value="docker"');
   assert.ok(
     tokenIdx > 0 && dockerTabIdx > tokenIdx,
     "shared WORKER_AUTH_TOKEN provisioning block must appear above TabsContent for all tabs",
+  );
+
+  const repoRoot = path.resolve(root, "..");
+  const nfExamplePath = path.resolve(repoRoot, "edge-worker/northflank.env.example");
+  assert.equal(fs.existsSync(nfExamplePath), true, "edge-worker/northflank.env.example must exist");
+  const nfExample = fs.readFileSync(nfExamplePath, "utf8");
+  assert.match(nfExample, /ENV_NORTHFLANK/);
+  assert.match(nfExample, /default\|northflank-node,northflank-node-2\|<NORTHFLANK_API_TOKEN_1>/);
+
+  const edgeWorkflow = fs.readFileSync(
+    path.resolve(repoRoot, ".github/workflows/edge-worker.yml"),
+    "utf8",
+  );
+  assert.match(edgeWorkflow, /ENV_NORTHFLANK:\s*\$\{\{\s*secrets\.ENV_NORTHFLANK\s*\}\}/);
+  assert.match(edgeWorkflow, /::add-mask::\$\{API_TOKEN\}/);
+  assert.match(
+    edgeWorkflow,
+    /https:\/\/api\.northflank\.com\/v1\/projects\/\$\{PROJECT_ID\}\/services\/\$\{SID\}\/deployment/,
   );
 
   const detailTabsSrc = fs.readFileSync(

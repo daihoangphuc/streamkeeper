@@ -98,3 +98,65 @@ export function buildLinuxOpsSnippet(): string {
     "# sk-edge stop",
   ].join("\n");
 }
+
+export interface PaasEnvOptions {
+  masterApiUrl: string;
+  nodeName?: string;
+  region?: string;
+  maxSlots: number;
+  workerAuthToken?: string;
+  claimPollInterval?: number;
+  maskToken?: boolean;
+}
+
+/**
+ * Build a newline-delimited `KEY=VALUE` block suitable for pasting directly into
+ * Northflank (Runtime variables -> Env tab), Koyeb, or Render.
+ */
+export function buildPaasEnvSnippet(opts: PaasEnvOptions): string {
+  const masterApiUrl = opts.masterApiUrl.trim().replace(/\/+$/, "");
+  const nodeName = (opts.nodeName ?? "").trim() || "edge-nf-eu-01";
+  const region = (opts.region ?? "").trim() || "default";
+  const slots = clampSlots(opts.maxSlots);
+  const pollInterval =
+    opts.claimPollInterval !== undefined &&
+    Number.isFinite(opts.claimPollInterval) &&
+    opts.claimPollInterval > 0
+      ? Math.min(60, Math.max(0.5, opts.claimPollInterval))
+      : 12;
+  const trimmedToken = (opts.workerAuthToken ?? "").trim();
+
+  const lines = [
+    `MASTER_API_URL=${masterApiUrl}`,
+    `NODE_NAME=${nodeName}`,
+    `NODE_REGION=${region}`,
+    `MAX_CONCURRENT_SLOTS=${slots}`,
+  ];
+  if (trimmedToken) {
+    const shownToken = opts.maskToken ? maskWorkerToken(trimmedToken) : trimmedToken;
+    lines.push(`WORKER_AUTH_TOKEN=${shownToken}`);
+  }
+  lines.push(
+    `CLAIM_POLL_INTERVAL=${pollInterval}`,
+    "RECORDER_ENGINE=auto",
+    "ENABLE_DISTRIBUTED_EXPORT=false",
+    "RUST_LOG=info",
+  );
+  return lines.join("\n");
+}
+
+/**
+ * Template for the single `ENV_NORTHFLANK` GitHub Actions secret consumed by
+ * `.github/workflows/edge-worker.yml` to auto-redeploy Northflank services.
+ */
+export function buildNorthflankAutoDeploySnippet(
+  projectId = "default",
+  serviceIds = "northflank-node,northflank-node-2",
+): string {
+  const cleanProject = projectId.trim() || "default";
+  const cleanServices = serviceIds.trim() || "northflank-node,northflank-node-2";
+  return [
+    "# Format: project_id|service1,service2|api_token",
+    `${cleanProject}|${cleanServices}|<NORTHFLANK_API_TOKEN>`,
+  ].join("\n");
+}
