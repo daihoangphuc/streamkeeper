@@ -7,6 +7,16 @@ name: Weekly SQLite Backup DR Drill
 #   from Cloudflare R2 and/or Backblaze B2 when the corresponding secrets are set.
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/verify_sqlite_backup.py"
+      - ".github/workflows/backup-dr-drill.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "scripts/verify_sqlite_backup.py"
+      - ".github/workflows/backup-dr-drill.yml"
   schedule:
     - cron: "17 3 * * 0"
   workflow_dispatch:

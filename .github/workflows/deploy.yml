@@ -4,17 +4,49 @@ on:
   push:
     branches:
       - main
-    # Thay đổi chỉ nằm trong frontend/ hoặc workflow Cloudflare sẽ deploy riêng
-    # lên Cloudflare (~40s), không rebuild hay restart VPS 1GB/2vCPU đang ghi live.
-    paths-ignore:
-      - "frontend/**"
-      - "edge-worker/**"
-      - "docker/edge-worker.Dockerfile"
-      - ".github/workflows/deploy-cloudflare.yml"
-      - ".github/workflows/edge-worker.yml"
+    # Production allowlist: chỉ kích hoạt VPS CI/CD khi file ảnh hưởng trực tiếp tới
+    # backend, transmuxer, Pingora gateway, Docker Compose / scripts chạy trên VPS.
+    # Docs (*.md, docs/**), frontend/**, edge-worker/**, cloudflare/** tự động bỏ qua.
+    paths:
+      - "backend/**"
+      - "!backend/**/*.md"
+      - "transmuxer/**"
+      - "!transmuxer/**/*.md"
+      - "gateway/**"
+      - "!gateway/**/*.md"
+      - "docker/backend.Dockerfile"
+      - "docker/frontend.Dockerfile"
+      - "docker/docker-compose*.yml"
+      - "docker/litestream.yml"
+      - "docker/scripts/**"
+      - "scripts/measure.sh"
+      - "scripts/healthcheck.sh"
+      - "scripts/setup_vps_swap.sh"
+      - ".dockerignore"
+      - ".github/workflows/deploy.yml"
   pull_request:
     branches:
       - main
+    # PR thêm frontend/** để chạy frontend_quality trước khi merge (không chạm VPS).
+    paths:
+      - "backend/**"
+      - "!backend/**/*.md"
+      - "transmuxer/**"
+      - "!transmuxer/**/*.md"
+      - "gateway/**"
+      - "!gateway/**/*.md"
+      - "frontend/**"
+      - "!frontend/**/*.md"
+      - "docker/backend.Dockerfile"
+      - "docker/frontend.Dockerfile"
+      - "docker/docker-compose*.yml"
+      - "docker/litestream.yml"
+      - "docker/scripts/**"
+      - "scripts/measure.sh"
+      - "scripts/healthcheck.sh"
+      - "scripts/setup_vps_swap.sh"
+      - ".dockerignore"
+      - ".github/workflows/deploy.yml"
   workflow_dispatch:
     inputs:
       environment:
@@ -54,7 +86,10 @@ jobs:
       backend_code: ${{ steps.filter.outputs.backend_code }}
       backend_image: ${{ steps.filter.outputs.backend_image }}
       transmuxer: ${{ steps.filter.outputs.transmuxer }}
-      gateway: ${{ steps.filter.outputs.gateway }}
+      gateway_code: ${{ steps.filter.outputs.gateway_code }}
+      gateway_image: ${{ steps.filter.outputs.gateway_image }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+      vps_deploy: ${{ steps.filter.outputs.vps_deploy }}
     steps:
       - name: Checkout shallow history
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -73,68 +108,93 @@ jobs:
           FILES=""
           FORCE_ALL=0
 
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+          if [[ "$EVENT_NAME" = "workflow_dispatch" ]]; then
             FORCE_ALL=1
-          elif [ "$EVENT_NAME" = "pull_request" ]; then
+          elif [[ "$EVENT_NAME" = "pull_request" ]]; then
             git fetch --no-tags --depth=50 origin "$BASE_REF" 2>/dev/null || FORCE_ALL=1
-            if [ "$FORCE_ALL" -eq 0 ]; then
+            if [[ "$FORCE_ALL" -eq 0 ]]; then
               FILES="$(git diff --name-only "origin/${BASE_REF}...HEAD" || true)"
             fi
-          elif [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] \
+          elif [[ -n "$BEFORE_SHA" && "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]] \
                && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
             FILES="$(git diff --name-only "${BEFORE_SHA}..HEAD" || true)"
           else
             FORCE_ALL=1
           fi
 
-          if [ "$FORCE_ALL" -eq 1 ] || [ -z "$FILES" ]; then
+          if [[ "$FORCE_ALL" -eq 1 ]]; then
             {
               echo "backend_code=true"
               echo "backend_image=true"
               echo "transmuxer=true"
-              echo "gateway=true"
+              echo "gateway_code=true"
+              echo "gateway_image=true"
+              echo "frontend=true"
+              echo "vps_deploy=true"
             } >> "$GITHUB_OUTPUT"
             echo "Running full matrix (dispatch/initial/fallback)."
             exit 0
           fi
 
-          has_match() { grep -Eq "$1" <<< "$FILES"; }
+          # Ignore Markdown docs everywhere so editing README/guides alongside code never triggers unrelated jobs.
+          CODE_FILES="$(printf '%s\n' "$FILES" | grep -Ev '\.md$' || true)"
+          # Non-test runtime files (matches .dockerignore excluding backend/tests, gateway/tests, transmuxer/tests).
+          RUNTIME_FILES="$(printf '%s\n' "$CODE_FILES" | grep -Ev '^(backend|gateway|transmuxer)/tests/' || true)"
+
+          has_code() { [[ -n "$CODE_FILES" ]] && grep -Eq "$1" <<< "$CODE_FILES"; }
+          has_runtime() { [[ -n "$RUNTIME_FILES" ]] && grep -Eq "$1" <<< "$RUNTIME_FILES"; }
 
           BACKEND_CODE=false
           BACKEND_IMAGE=false
           TRANSMUXER=false
-          GATEWAY=false
+          GATEWAY_CODE=false
+          GATEWAY_IMAGE=false
+          FRONTEND=false
+          VPS_DEPLOY=false
 
-          if has_match '^(backend/|transmuxer/|docker/backend\.Dockerfile$|docker/docker-compose.*\.yml$|\.github/workflows/deploy\.yml$)'; then
+          if has_code '^(backend/|transmuxer/|docker/backend\.Dockerfile$|docker/docker-compose.*\.yml$|\.github/workflows/deploy\.yml$)'; then
             BACKEND_CODE=true
           fi
-          if has_match '^(backend/|transmuxer/|docker/backend\.Dockerfile$|\.dockerignore$|\.github/workflows/deploy\.yml$)'; then
+          if has_runtime '^(backend/|transmuxer/|docker/backend\.Dockerfile$|\.dockerignore$|\.github/workflows/deploy\.yml$)'; then
             BACKEND_IMAGE=true
           fi
-          if has_match '^(transmuxer/|docker/backend\.Dockerfile$|\.github/workflows/deploy\.yml$)'; then
+          if has_code '^(transmuxer/|docker/backend\.Dockerfile$|\.github/workflows/deploy\.yml$)'; then
             TRANSMUXER=true
           fi
-          if has_match '^(gateway/|docker/frontend\.Dockerfile$|\.dockerignore$|\.github/workflows/deploy\.yml$)'; then
-            GATEWAY=true
+          if has_code '^(gateway/|docker/frontend\.Dockerfile$|\.github/workflows/deploy\.yml$)'; then
+            GATEWAY_CODE=true
+          fi
+          if has_runtime '^(gateway/|docker/frontend\.Dockerfile$|\.dockerignore$|\.github/workflows/deploy\.yml$)'; then
+            GATEWAY_IMAGE=true
+          fi
+          if has_code '^(frontend/|\.github/workflows/deploy\.yml$)'; then
+            FRONTEND=true
+          fi
+          if [[ "$BACKEND_IMAGE" = "true" || "$GATEWAY_IMAGE" = "true" ]] \
+             || has_code '^(docker/docker-compose.*\.yml$|docker/litestream\.yml$|docker/scripts/|scripts/(measure|healthcheck|setup_vps_swap)\.sh$|\.github/workflows/deploy\.yml$)'; then
+            VPS_DEPLOY=true
           fi
 
           {
             echo "backend_code=${BACKEND_CODE}"
             echo "backend_image=${BACKEND_IMAGE}"
             echo "transmuxer=${TRANSMUXER}"
-            echo "gateway=${GATEWAY}"
+            echo "gateway_code=${GATEWAY_CODE}"
+            echo "gateway_image=${GATEWAY_IMAGE}"
+            echo "frontend=${FRONTEND}"
+            echo "vps_deploy=${VPS_DEPLOY}"
           } >> "$GITHUB_OUTPUT"
 
-          echo "Changed flags: backend_code=${BACKEND_CODE} backend_image=${BACKEND_IMAGE} transmuxer=${TRANSMUXER} gateway=${GATEWAY}"
+          echo "Changed flags: backend_code=${BACKEND_CODE} backend_image=${BACKEND_IMAGE} transmuxer=${TRANSMUXER} gateway_code=${GATEWAY_CODE} gateway_image=${GATEWAY_IMAGE} frontend=${FRONTEND} vps_deploy=${VPS_DEPLOY}"
 
   # ────────────────────────────────────────────────────────────────
   # QUALITY GATE — lint + tests + dependency audit + compose validation
-  # chạy song song trên 4 vCPU. Skipped khi chỉ sửa gateway/scripts.
+  # chạy song song trên 4 vCPU. Skipped khi chỉ sửa gateway/frontend/scripts.
   # ────────────────────────────────────────────────────────────────
   backend_quality:
     name: Backend quality (lint, tests, audit, compose)
     needs: [changes]
-    if: (needs.changes.outputs.backend_code == 'true' || github.event_name == 'pull_request') && (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.rollback_tag == '')
+    if: needs.changes.outputs.backend_code == 'true' && (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.rollback_tag == '')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -209,7 +269,8 @@ jobs:
 
   frontend_quality:
     name: Frontend quality (audit, lint, typecheck)
-    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.event.inputs.rollback_tag == '')
+    needs: [changes]
+    if: (github.event_name == 'pull_request' && needs.changes.outputs.frontend == 'true') || (github.event_name == 'workflow_dispatch' && github.event.inputs.rollback_tag == '')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -258,7 +319,7 @@ jobs:
   gateway_quality:
     name: Rust quality (Gateway + Transmuxer clippy, audit & tests)
     needs: [changes]
-    if: (needs.changes.outputs.gateway == 'true' || needs.changes.outputs.transmuxer == 'true') && (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.rollback_tag == '')
+    if: (needs.changes.outputs.gateway_code == 'true' || needs.changes.outputs.transmuxer == 'true') && (github.event_name == 'push' || github.event_name == 'pull_request' || github.event.inputs.rollback_tag == '')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -280,18 +341,18 @@ jobs:
             transmuxer
 
       - name: Ensure native build dependencies for Pingora (cmake, pkg-config)
-        if: needs.changes.outputs.gateway == 'true'
+        if: needs.changes.outputs.gateway_code == 'true'
         run: |
           if ! command -v cmake >/dev/null 2>&1 || ! command -v pkg-config >/dev/null 2>&1; then
             sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake pkg-config build-essential
           fi
 
       - name: Clippy (gateway)
-        if: needs.changes.outputs.gateway == 'true'
+        if: needs.changes.outputs.gateway_code == 'true'
         run: cargo clippy --manifest-path gateway/Cargo.toml --locked --all-targets -- -D warnings
 
       - name: Cargo test (gateway)
-        if: needs.changes.outputs.gateway == 'true'
+        if: needs.changes.outputs.gateway_code == 'true'
         run: cargo test --manifest-path gateway/Cargo.toml --locked
 
       - name: Clippy (transmuxer)
@@ -308,7 +369,7 @@ jobs:
           tool: cargo-audit
 
       - name: RustSec vulnerability audit (gateway)
-        if: needs.changes.outputs.gateway == 'true'
+        if: needs.changes.outputs.gateway_code == 'true'
         run: cargo audit --file gateway/Cargo.lock
 
       - name: RustSec vulnerability audit (transmuxer)
@@ -323,7 +384,13 @@ jobs:
   build:
     name: Build, scan & push (${{ matrix.component }})
     needs: [changes, backend_quality, gateway_quality]
-    if: always() && !cancelled() && github.event_name != 'pull_request' && (github.event_name == 'push' || github.event.inputs.rollback_tag == '') && needs.changes.result == 'success' && (needs.backend_quality.result == 'success' || needs.backend_quality.result == 'skipped') && (needs.gateway_quality.result == 'success' || needs.gateway_quality.result == 'skipped')
+    if: >-
+      always() && !cancelled() && github.event_name != 'pull_request' &&
+      (github.event_name == 'push' || github.event.inputs.rollback_tag == '') &&
+      needs.changes.result == 'success' &&
+      needs.changes.outputs.vps_deploy == 'true' &&
+      (needs.backend_quality.result == 'success' || needs.backend_quality.result == 'skipped') &&
+      (needs.gateway_quality.result == 'success' || needs.gateway_quality.result == 'skipped')
     permissions:
       contents: read
       packages: write
@@ -368,7 +435,7 @@ jobs:
           COMMIT_SHA: ${{ github.sha }}
           COMPONENT: ${{ matrix.component }}
           BACKEND_CHANGED: ${{ needs.changes.outputs.backend_image }}
-          GATEWAY_CHANGED: ${{ needs.changes.outputs.gateway }}
+          GATEWAY_CHANGED: ${{ needs.changes.outputs.gateway_image }}
         run: |
           REPO_LOWER=$(printf '%s' "$REPO_NAME" | tr '[:upper:]' '[:lower:]')
           printf 'image_repo=%s/%s\n' "$REGISTRY" "$REPO_LOWER" >> "$GITHUB_OUTPUT"
@@ -450,8 +517,19 @@ jobs:
   deploy:
     name: Deploy to VPS (${{ github.event.inputs.environment || 'production' }})
     needs: [changes, build, backend_quality, gateway_quality]
-    # Chạy sau khi build+quality success HOẶC khi rollback-only dispatch; never on PR.
-    if: always() && !cancelled() && github.event_name != 'pull_request' && (needs.changes.result == 'success' || needs.changes.result == 'skipped') && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.backend_quality.result == 'success' || needs.backend_quality.result == 'skipped') && (needs.gateway_quality.result == 'success' || needs.gateway_quality.result == 'skipped')
+    # Chạy sau khi build+quality success (khi vps_deploy=true) HOẶC khi rollback-only dispatch; never on PR.
+    if: >-
+      always() && !cancelled() && github.event_name != 'pull_request' &&
+      (
+        (github.event_name == 'workflow_dispatch' && github.event.inputs.rollback_tag != '') ||
+        (
+          needs.changes.result == 'success' &&
+          needs.changes.outputs.vps_deploy == 'true' &&
+          (needs.build.result == 'success' || needs.build.result == 'skipped') &&
+          (needs.backend_quality.result == 'success' || needs.backend_quality.result == 'skipped') &&
+          (needs.gateway_quality.result == 'success' || needs.gateway_quality.result == 'skipped')
+        )
+      )
     permissions:
       contents: read
       packages: read
