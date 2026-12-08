@@ -18,11 +18,19 @@ export function maskWorkerToken(token: string, short = false): string {
   return short ? `${trimmed.slice(0, 8)}…` : `${trimmed.slice(0, 8)}…${trimmed.slice(-6)}`;
 }
 
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 export function getEdgeInstallScriptUrl(pageOrigin?: string): string {
-  const explicit = pageOrigin?.trim().replace(/\/+$/, "");
+  const explicit = pageOrigin ? stripTrailingSlashes(pageOrigin.trim()) : "";
   if (explicit) return `${explicit}/install-edge.sh`;
   if (typeof window !== "undefined" && window.location?.origin) {
-    return `${window.location.origin.replace(/\/+$/, "")}/install-edge.sh`;
+    return `${stripTrailingSlashes(window.location.origin)}/install-edge.sh`;
   }
   return `${DEFAULT_CONSOLE_ORIGIN}/install-edge.sh`;
 }
@@ -44,7 +52,7 @@ export interface LinuxOneShotOptions {
 
 export function buildLinuxOneShotCommand(opts: LinuxOneShotOptions): string {
   const scriptUrl = opts.scriptUrl.trim() || `${DEFAULT_CONSOLE_ORIGIN}/install-edge.sh`;
-  const masterApiUrl = opts.masterApiUrl.trim().replace(/\/+$/, "");
+  const masterApiUrl = stripTrailingSlashes(opts.masterApiUrl.trim());
   const trimmedName = (opts.nodeName ?? "").trim();
   const nodeNameExpr = trimmedName
     ? shellSingleQuote(trimmedName)
@@ -114,7 +122,7 @@ export interface PaasEnvOptions {
  * Northflank (Runtime variables -> Env tab), Koyeb, or Render.
  */
 export function buildPaasEnvSnippet(opts: PaasEnvOptions): string {
-  const masterApiUrl = opts.masterApiUrl.trim().replace(/\/+$/, "");
+  const masterApiUrl = stripTrailingSlashes(opts.masterApiUrl.trim());
   const nodeName = (opts.nodeName ?? "").trim() || "edge-nf-eu-01";
   const region = (opts.region ?? "").trim() || "default";
   const slots = clampSlots(opts.maxSlots);

@@ -153,15 +153,14 @@ pub async fn run_daemon(listen: &str) -> Result<()> {
         let sock_path = listen.strip_prefix("unix://").unwrap_or(listen);
         let path_buf = PathBuf::from(sock_path);
         if let Some(parent) = path_buf.parent() {
-            std::fs::create_dir_all(parent)?;
+            tokio::fs::create_dir_all(parent).await?;
         }
-        if path_buf.exists() {
-            let _ = std::fs::remove_file(&path_buf);
-        }
+        let _ = tokio::fs::remove_file(&path_buf).await;
         let listener = tokio::net::UnixListener::bind(&path_buf)?;
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&path_buf, std::fs::Permissions::from_mode(0o600));
+            let _ =
+                tokio::fs::set_permissions(&path_buf, std::fs::Permissions::from_mode(0o600)).await;
         }
         println!("READY unix://{}", path_buf.display());
         let _ = std::io::stdout().flush();
@@ -184,7 +183,7 @@ pub async fn run_daemon(listen: &str) -> Result<()> {
             }
         }
         state.stop_all_jobs().await;
-        let _ = std::fs::remove_file(&path_buf);
+        let _ = tokio::fs::remove_file(&path_buf).await;
         return Ok(());
     }
 

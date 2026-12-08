@@ -25,6 +25,7 @@ import hmac
 import json
 import os
 import re
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -210,29 +211,67 @@ def _download_s3_object(
             out.write(chunk)
 
 
-def verify_sqlite_backup_file(path: Path) -> dict[str, Any]:
+_ALLOWED_BACKUP_SUFFIXES = frozenset({".db", ".sqlite", ".sqlite3", ".gz"})
+
+
+def _resolve_safe_backup_path(
+    raw_path: Path,
+    *,
+    allowed_roots: tuple[Path, ...],
+) -> Path:
+    """Validate and canonicalize a backup path before reading it."""
+    raw_text = str(raw_path)
+    if not raw_text.strip() or any(ch in raw_text for ch in ("\x00", "?", "#")):
+        raise RuntimeError(f"Unsafe backup file path: {raw_path!r}")
+
+    real_path = os.path.realpath(raw_text)
+    if not any(
+        real_path.startswith(
+            real_root if real_root.endswith(os.sep) else real_root + os.sep
+        )
+        for real_root in (os.path.realpath(str(root)) for root in allowed_roots)
+    ):
+        raise RuntimeError(f"Backup file path is outside allowed directories: {real_path}")
+
+    resolved = Path(real_path)
+    if not resolved.is_file():
+        raise RuntimeError(f"Backup file not found: {raw_path}")
+
+    if resolved.suffix.lower() not in _ALLOWED_BACKUP_SUFFIXES:
+        raise RuntimeError(f"Unsupported backup file extension: {resolved.suffix!r}")
+
+    return resolved
+
+
+def verify_sqlite_backup_file(
+    path: Path,
+    *,
+    allowed_roots: tuple[Path, ...],
+) -> dict[str, Any]:
     """Decompress (if .gz) and validate SQLite integrity, schema tables, and alembic revision."""
-    if not path.is_file():
-        raise RuntimeError(f"Backup file not found: {path}")
+    safe_path = _resolve_safe_backup_path(path, allowed_roots=allowed_roots)
 
     with tempfile.TemporaryDirectory(prefix="sk-dr-verify-") as tmp_dir:
+        # Always materialize into a fixed, untainted temp file so downstream
+        # file/SQLite URI operations never receive caller-controlled paths.
         db_file = Path(tmp_dir) / "restored.db"
-        if path.suffix.lower() == ".gz":
-            with gzip.open(path, "rb") as src, open(db_file, "wb") as dst:
+        if safe_path.suffix.lower() == ".gz":
+            with gzip.open(safe_path, "rb") as src, open(db_file, "wb") as dst:
                 while True:
                     chunk = src.read(256 * 1024)
                     if not chunk:
                         break
                     dst.write(chunk)
         else:
-            db_file = path
+            shutil.copyfile(safe_path, db_file)
 
         with open(db_file, "rb") as fh:
             magic = fh.read(16)
         if magic != b"SQLite format 3\x00":
             raise RuntimeError("Invalid SQLite 3 header magic after decompression")
 
-        conn = sqlite3.connect(f"file:{db_file}?mode=ro", uri=True, timeout=30.0)
+        db_uri = f"{db_file.resolve().as_uri()}?mode=ro"
+        conn = sqlite3.connect(db_uri, uri=True, timeout=30.0)
         try:
             integrity = [row[0] for row in conn.execute("PRAGMA integrity_check").fetchall()]
             if integrity != ["ok"]:
@@ -260,8 +299,8 @@ def verify_sqlite_backup_file(path: Path) -> dict[str, Any]:
 
             return {
                 "ok": True,
-                "source": str(path),
-                "compressed_bytes": path.stat().st_size,
+                "source": str(safe_path),
+                "compressed_bytes": safe_path.stat().st_size,
                 "restored_bytes": db_file.stat().st_size,
                 "integrity": "ok",
                 "alembic_version": str(alembic_rows[0]),
@@ -372,7 +411,7 @@ def run_self_test() -> dict[str, Any]:
         with open(raw_db, "rb") as src, gzip.open(gz_db, "wb", compresslevel=4) as dst:
             dst.write(src.read())
 
-        report = verify_sqlite_backup_file(gz_db)
+        report = verify_sqlite_backup_file(gz_db, allowed_roots=(Path(tmp),))
         assert report["ok"] is True
         assert report["alembic_version"] == "0031"
 
@@ -381,7 +420,7 @@ def run_self_test() -> dict[str, Any]:
             dst.write(b"not-a-valid-sqlite-database")
         caught = False
         try:
-            verify_sqlite_backup_file(corrupt_gz)
+            verify_sqlite_backup_file(corrupt_gz, allowed_roots=(Path(tmp),))
         except RuntimeError:
             caught = True
         if not caught:
@@ -407,7 +446,7 @@ def _verify_remote_provider(label: str, endpoint: str, bucket: str, ak: str, sk:
             f"{label}: newest backup {newest_key} is stale ({age.total_seconds() / 3600:.1f}h > {max_age_hours}h)"
         )
     with tempfile.TemporaryDirectory(prefix="sk-dr-dl-") as tmp:
-        dl_path = Path(tmp) / Path(newest_key).name
+        dl_path = Path(tmp) / "backup.db.gz"
         _download_s3_object(
             endpoint_url=endpoint,
             bucket=bucket,
@@ -417,7 +456,7 @@ def _verify_remote_provider(label: str, endpoint: str, bucket: str, ak: str, sk:
             secret_access_key=sk,
             region=region,
         )
-        res = verify_sqlite_backup_file(dl_path)
+        res = verify_sqlite_backup_file(dl_path, allowed_roots=(Path(tmp),))
         res["provider"] = label
         res["object_key"] = newest_key
         res["last_modified_utc"] = newest_ts.isoformat()
@@ -450,7 +489,13 @@ def main(argv: list[str] | None = None) -> int:
         if args.self_test:
             results.append({"mode": "self-test", **run_self_test()})
         if args.file:
-            results.append({"mode": "file", **verify_sqlite_backup_file(Path(args.file))})
+            allowed_local_roots = (Path.cwd().resolve(), Path(tempfile.gettempdir()).resolve())
+            results.append(
+                {
+                    "mode": "file",
+                    **verify_sqlite_backup_file(Path(args.file), allowed_roots=allowed_local_roots),
+                }
+            )
         if args.r2:
             acc = os.environ.get("R2_ACCOUNT_ID", "").strip()
             ep = os.environ.get("R2_ENDPOINT_URL", "").strip() or (

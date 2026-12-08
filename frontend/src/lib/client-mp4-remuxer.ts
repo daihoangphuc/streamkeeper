@@ -221,7 +221,7 @@ function writeU32(view: DataView, offset: number, val: number): void {
 }
 
 function writeI32(view: DataView, offset: number, val: number): void {
-  view.setInt32(offset, val | 0, false);
+  view.setInt32(offset, Math.trunc(val), false);
 }
 
 function writeU16(view: DataView, offset: number, val: number): void {

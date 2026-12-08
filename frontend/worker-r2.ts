@@ -251,9 +251,22 @@ function parseSingleByteRange(
   return { start, end };
 }
 
+function trimEdgeDotsAndUnderscores(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && (value.charCodeAt(start) === 46 || value.charCodeAt(start) === 95)) {
+    start += 1;
+  }
+  while (end > start && (value.charCodeAt(end - 1) === 46 || value.charCodeAt(end - 1) === 95)) {
+    end -= 1;
+  }
+  return start === 0 && end === value.length ? value : value.slice(start, end);
+}
+
 function safeDownloadFilename(cleanKey: string): string {
   const base = cleanKey.slice(cleanKey.lastIndexOf("/") + 1);
-  const cleaned = base.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^[._]+|[._]+$/g, "");
+  const sanitized = base.replace(/[^A-Za-z0-9._-]+/g, "_");
+  const cleaned = trimEdgeDotsAndUnderscores(sanitized);
   return cleaned ? cleaned.slice(0, 128) : "recording.mp4";
 }
 

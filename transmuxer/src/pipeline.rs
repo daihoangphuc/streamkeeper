@@ -242,6 +242,14 @@ async fn run_auto_input(
     )))
 }
 
+async fn sleep_or_stopped(dur: Duration, stop_rx: &mut watch::Receiver<bool>) -> bool {
+    tokio::select! {
+        biased;
+        _ = wait_stopped(stop_rx) => true,
+        _ = tokio::time::sleep(dur) => false,
+    }
+}
+
 async fn run_flv_input(
     client: &Client,
     url: &str,
@@ -258,26 +266,27 @@ async fn run_flv_input(
         }
 
         let req_fut = client.get(url).headers(headers.clone()).send();
-        let resp = tokio::select! {
+        let req_res = tokio::select! {
             biased;
-            _ = wait_stopped(stop_rx) => return Ok(()),
-            res = tokio::time::timeout(rw_timeout, req_fut) => {
-                match res {
-                    Ok(Ok(r)) => r,
-                    Ok(Err(e)) => {
-                        if attempt < MAX_FLV_RECONNECTS && segmenter.segments_written() > 0 {
-                            attempt += 1;
-                            tokio::select! {
-                                biased;
-                                _ = wait_stopped(stop_rx) => return Ok(()),
-                                _ = tokio::time::sleep(Duration::from_secs(u64::from(attempt))) => continue,
-                            }
-                        }
-                        return Err(TransmuxError::Http(e.to_string()));
+            _ = wait_stopped(stop_rx) => None,
+            res = tokio::time::timeout(rw_timeout, req_fut) => Some(res),
+        };
+        let Some(req_res) = req_res else {
+            return Ok(());
+        };
+        let resp = match req_res {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => {
+                if attempt < MAX_FLV_RECONNECTS && segmenter.segments_written() > 0 {
+                    attempt += 1;
+                    if sleep_or_stopped(Duration::from_secs(u64::from(attempt)), stop_rx).await {
+                        return Ok(());
                     }
-                    Err(_) => return Err(TransmuxError::Timeout),
+                    continue;
                 }
+                return Err(TransmuxError::Http(e.to_string()));
             }
+            Err(_) => return Err(TransmuxError::Timeout),
         };
 
         let status = resp.status();
@@ -314,11 +323,10 @@ async fn run_flv_input(
                 {
                     attempt += 1;
                     segmenter.mark_discontinuity()?;
-                    tokio::select! {
-                        biased;
-                        _ = wait_stopped(stop_rx) => return Ok(()),
-                        _ = tokio::time::sleep(Duration::from_secs(u64::from(attempt))) => continue,
+                    if sleep_or_stopped(Duration::from_secs(u64::from(attempt)), stop_rx).await {
+                        return Ok(());
                     }
+                    continue;
                 }
                 return Err(err);
             }

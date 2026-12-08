@@ -13,6 +13,7 @@ import contextlib
 import json
 import os
 import shutil
+import tempfile
 import uuid
 from typing import Any
 from weakref import WeakKeyDictionary
@@ -141,6 +142,7 @@ class TransmuxerDaemonClient:
         self._proc: asyncio.subprocess.Process | None = None
         self._endpoint_kind: str | None = None  # "unix" | "tcp"
         self._endpoint_addr: str | None = None
+        self._sock_dir: str | None = None
         self._sock_path: str | None = None
 
     @property
@@ -164,11 +166,14 @@ class TransmuxerDaemonClient:
             await self._cleanup_dead()
 
             if os.name != "nt":
-                sock_path = f"/tmp/.sk-transmuxer-{os.getpid()}-{uuid.uuid4().hex[:6]}.sock"
+                sock_dir = tempfile.mkdtemp(prefix="sk-transmuxer-")
+                sock_path = os.path.join(sock_dir, "daemon.sock")
                 listen_arg = f"unix://{sock_path}"
+                self._sock_dir = sock_dir
                 self._sock_path = sock_path
             else:
                 listen_arg = "127.0.0.1:0"
+                self._sock_dir = None
                 self._sock_path = None
 
             proc = await asyncio.create_subprocess_exec(
@@ -337,6 +342,10 @@ class TransmuxerDaemonClient:
             with contextlib.suppress(OSError):
                 os.unlink(self._sock_path)
             self._sock_path = None
+        if self._sock_dir:
+            with contextlib.suppress(OSError):
+                shutil.rmtree(self._sock_dir, ignore_errors=True)
+            self._sock_dir = None
 
     @staticmethod
     async def _kill_proc(proc: asyncio.subprocess.Process) -> None:

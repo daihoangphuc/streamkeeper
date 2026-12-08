@@ -151,7 +151,7 @@ jobs:
 
       - name: Sync backend dev environment
         working-directory: backend
-        run: uv sync --locked --extra dev --no-install-project
+        run: uv sync --locked --no-build --no-binary-package pyaes --extra dev --no-install-project
 
       - name: Run pytest, ruff, pip-audit & compose validation in parallel
         run: |

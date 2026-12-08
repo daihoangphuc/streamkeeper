@@ -21,7 +21,7 @@ GHCR_IMAGE="${GHCR_IMAGE:-daihoangphuc/streamkeeper/streamkeeper-edge-worker}"
 GHCR_TAG="${GHCR_TAG:-latest}"
 REL_BASE="${EDGE_WORKER_RELEASE_BASE:-https://github.com/daihoangphuc/streamkeeper/releases/download/edge-worker-latest}"
 
-if [ -z "$MASTER_API_URL" ]; then
+if [[ -z "$MASTER_API_URL" ]]; then
   echo "ERROR: MASTER_API_URL is required (e.g. https://origin.streamkeeper.dpdns.org)" >&2
   exit 1
 fi
@@ -32,11 +32,11 @@ case "$MASTER_API_URL" in
     exit 1
     ;;
 esac
-if [ -z "$WORKER_AUTH_TOKEN" ]; then
+if [[ -z "$WORKER_AUTH_TOKEN" ]]; then
   echo "ERROR: WORKER_AUTH_TOKEN is required. Provision a node on the StreamKeeper Dashboard first." >&2
   exit 1
 fi
-if [ -z "$NODE_NAME" ]; then
+if [[ -z "$NODE_NAME" ]]; then
   HOST_TAG="$(hostname 2>/dev/null | tr -cd 'A-Za-z0-9-' | cut -c1-20)"
   NODE_NAME="edge-${HOST_TAG:-linux}-$(date +%H%M%S)"
 fi
@@ -47,13 +47,13 @@ fetch_to() {
   local dest="$2"
   if command -v curl >/dev/null 2>&1; then
     local auth_args=()
-    if [ -n "${GH_TOKEN:-}" ] && [[ "$url" == https://github.com/* || "$url" == https://api.github.com/* ]]; then
+    if [[ -n "${GH_TOKEN:-}" ]] && [[ "$url" == https://github.com/* || "$url" == https://api.github.com/* ]]; then
       auth_args=(-H "Authorization: Bearer $GH_TOKEN")
     fi
     curl -fsSL --retry 3 --retry-delay 2 ${auth_args[@]+"${auth_args[@]}"} -o "$dest" "$url"
   elif command -v wget >/dev/null 2>&1; then
     local auth_args=()
-    if [ -n "${GH_TOKEN:-}" ] && [[ "$url" == https://github.com/* || "$url" == https://api.github.com/* ]]; then
+    if [[ -n "${GH_TOKEN:-}" ]] && [[ "$url" == https://github.com/* || "$url" == https://api.github.com/* ]]; then
       auth_args=(--header="Authorization: Bearer $GH_TOKEN")
     fi
     wget -q ${auth_args[@]+"${auth_args[@]}"} -O "$dest" "$url"
@@ -81,7 +81,7 @@ verify_sha256() {
     echo "WARN: No sha256 verifier found; skipping checksum verification." >&2
     return 0
   fi
-  if [ "$actual" != "$expected" ]; then
+  if [[ "$actual" != "$expected" ]]; then
     echo "ERROR: SHA-256 mismatch for $file_path (expected $expected, got $actual)" >&2
     return 1
   fi
@@ -175,9 +175,9 @@ sys.exit(f"ERROR: streamkeeper-edge-worker binary not found in ghcr.io/{repo}:{t
 }
 
 # --- 3. Detect persistent base dir, architecture & proot environment ---
-if [ -n "${INSTALL_DIR:-}" ]; then
+if [[ -n "${INSTALL_DIR:-}" ]]; then
   BASE="$INSTALL_DIR"
-elif [ -d /home/container ] && [ -w /home/container ]; then
+elif [[ -d /home/container && -w /home/container ]]; then
   BASE="/home/container/streamkeeper"
 else
   BASE="${HOME:-/tmp}/streamkeeper"
@@ -202,8 +202,8 @@ case "$(uname -m)" in
 esac
 
 TRACER_PID="$(awk '/^TracerPid:/{print $2}' /proc/self/status 2>/dev/null || echo 0)"
-if [ -z "${MAX_CONCURRENT_SLOTS:-}" ]; then
-  if [ "${TRACER_PID:-0}" -gt 0 ]; then
+if [[ -z "${MAX_CONCURRENT_SLOTS:-}" ]]; then
+  if [[ "${TRACER_PID:-0}" -gt 0 ]]; then
     MAX_CONCURRENT_SLOTS=4
   else
     MAX_CONCURRENT_SLOTS=6
@@ -213,7 +213,7 @@ fi
 mkdir -p "$BASE/bin" "$SCRATCH_DIR" "$BASE/logs"
 TMP_CLEANUP=""
 cleanup_tmp() {
-  [ -n "$TMP_CLEANUP" ] && rm -f "$TMP_CLEANUP" 2>/dev/null || true
+  [[ -n "$TMP_CLEANUP" ]] && rm -f "$TMP_CLEANUP" 2>/dev/null || true
 }
 trap cleanup_tmp EXIT
 
@@ -224,10 +224,10 @@ echo "    Arch / Mode : $SK_ARCH (proot TracerPid=${TRACER_PID:-0})"
 echo "    Node / Slots: $NODE_NAME ($NODE_REGION, max_slots=$MAX_CONCURRENT_SLOTS)"
 
 # --- 4. Gracefully stop any previous worker instance ---
-if [ -f "$BASE/run.pid" ]; then
+if [[ -f "$BASE/run.pid" ]]; then
   OLD_PID="$(cat "$BASE/run.pid" 2>/dev/null || true)"
-  if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
-    if [ ! -r "/proc/$OLD_PID/cmdline" ] || tr '\0' ' ' < "/proc/$OLD_PID/cmdline" 2>/dev/null | grep -q "run.sh"; then
+  if [[ -n "$OLD_PID" ]] && kill -0 "$OLD_PID" 2>/dev/null; then
+    if [[ ! -r "/proc/$OLD_PID/cmdline" ]] || tr '\0' ' ' < "/proc/$OLD_PID/cmdline" 2>/dev/null | grep -q "run.sh"; then
       echo "==> Stopping previous edge worker supervisor (PID $OLD_PID)..."
       kill -TERM "$OLD_PID" 2>/dev/null || true
       for _ in $(seq 1 20); do
@@ -239,7 +239,7 @@ if [ -f "$BASE/run.pid" ]; then
 fi
 
 # --- 5. Install static FFmpeg + FFprobe (skip if already present) ---
-if [ ! -x "$BASE/bin/ffmpeg" ] || [ ! -x "$BASE/bin/ffprobe" ]; then
+if [[ ! -x "$BASE/bin/ffmpeg" || ! -x "$BASE/bin/ffprobe" ]]; then
   FF_ARCHIVE="$BASE/ffmpeg.tar.xz"
   TMP_CLEANUP="$FF_ARCHIVE"
   echo "==> Downloading static FFmpeg/FFprobe ($FF_ARCH)..."
@@ -275,13 +275,13 @@ fi
 BIN_NEW="$BASE/bin/streamkeeper-edge-worker.new"
 TMP_CLEANUP="$BIN_NEW"
 
-if [ -n "${EDGE_WORKER_RELEASE_BASE:-}" ] || [ -n "${GH_TOKEN:-}" ]; then
+if [[ -n "${EDGE_WORKER_RELEASE_BASE:-}" || -n "${GH_TOKEN:-}" ]]; then
   echo "==> Downloading streamkeeper-edge-worker ($SK_ARCH) from GitHub Releases..."
   BIN_SHA="$BASE/bin/streamkeeper-edge-worker.sha256"
   fetch_to "$REL_BASE/streamkeeper-edge-worker-$SK_ARCH" "$BIN_NEW"
   fetch_to "$REL_BASE/streamkeeper-edge-worker-$SK_ARCH.sha256" "$BIN_SHA"
   EXPECTED_SHA="$(awk '{print $1; exit}' "$BIN_SHA")"
-  if [ -n "$EXPECTED_SHA" ]; then
+  if [[ -n "$EXPECTED_SHA" ]]; then
     verify_sha256 "$BIN_NEW" "$EXPECTED_SHA"
   fi
 else
@@ -480,18 +480,18 @@ exec "$(cd "$(dirname "$0")" && pwd)/sk-edge" stop
 STOPEOF
 chmod 755 "$BASE/stop.sh"
 
-if [ -n "${HOME:-}" ]; then
+if [[ -n "${HOME:-}" ]]; then
   mkdir -p "$HOME/.local/bin" 2>/dev/null || true
   ln -sf "$BASE/sk-edge" "$HOME/.local/bin/sk-edge" 2>/dev/null || true
   # On proot / Pterodactyl containers where /usr/local/bin isn't writable and
   # ~/.local/bin isn't on PATH, add $BASE to ~/.bashrc / ~/.profile idempotently.
   for rc in "$HOME/.bashrc" "$HOME/.profile"; do
-    if [ -w "$rc" ] && ! grep -Fq "$BASE" "$rc" 2>/dev/null; then
+    if [[ -w "$rc" ]] && ! grep -Fq "$BASE" "$rc" 2>/dev/null; then
       printf '\nexport PATH="%s:$PATH"\n' "$BASE" >> "$rc" 2>/dev/null || true
     fi
   done
 fi
-if [ -d /usr/local/bin ] && [ -w /usr/local/bin ]; then
+if [[ -d /usr/local/bin && -w /usr/local/bin ]]; then
   ln -sf "$BASE/sk-edge" /usr/local/bin/sk-edge 2>/dev/null || true
 fi
 
