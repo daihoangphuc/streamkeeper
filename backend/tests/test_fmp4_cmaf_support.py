@@ -587,3 +587,78 @@ async def test_shared_fmp4_deletion_protects_init_mp4_for_other_clips(monkeypatc
     assert f"{prefix}/seg_00001.m4s" not in deleted_exact
     assert f"{prefix}/seg_00002.m4s" not in deleted_exact
     assert f"{prefix}/clip_b.m3u8" not in deleted_exact
+
+
+@pytest.mark.asyncio
+async def test_nodes_register_and_heartbeat_sync_hls_container_from_master(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from apps.api.routers import nodes as nodes_mod
+    from packages.core.settings import get_settings
+    from packages.db.models import EdgeNodeToken
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    node_id = uuid.uuid4()
+    raw_token = f"tok-sync-{uuid.uuid4().hex}"
+    node_name = f"edge-sync-{uuid.uuid4().hex[:6]}"
+
+    async with session_scope() as db_session:
+        db_session.add(
+            WorkerNode(
+                id=node_id, node_name=node_name, region="default", max_slots=4, status="online"
+            )
+        )
+        await db_session.flush()
+        db_session.add(
+            EdgeNodeToken(
+                node_id=node_id,
+                token_hash=nodes_mod._hash_node_token(raw_token),
+                scopes=["heartbeat"],
+                expires_at=datetime.now(UTC) + timedelta(days=7),
+            )
+        )
+
+    real_settings = get_settings()
+    monkeypatch.setattr(real_settings, "hls_container", "fmp4")
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        r_reg = await client.post(
+            "/api/v1/nodes/register",
+            headers={"x-node-auth": raw_token},
+            json={"node_name": node_name, "region": "default", "max_slots": 4},
+        )
+        assert r_reg.status_code == 200, r_reg.text
+        assert r_reg.json()["hls_container"] == "fmp4"
+
+        r_hb = await client.post(
+            "/api/v1/nodes/heartbeat",
+            headers={"x-node-auth": raw_token},
+            json={
+                "node_name": node_name,
+                "cpu_usage_pct": 5.0,
+                "memory_usage_pct": 10.0,
+                "disk_free_gb": 20.0,
+                "active_slots": 0,
+                "active_session_ids": [],
+            },
+        )
+        assert r_hb.status_code == 200, r_hb.text
+        assert r_hb.json()["hls_container"] == "fmp4"
+
+        monkeypatch.setattr(real_settings, "hls_container", "ts")
+        r_hb_ts = await client.post(
+            "/api/v1/nodes/heartbeat",
+            headers={"x-node-auth": raw_token},
+            json={
+                "node_name": node_name,
+                "cpu_usage_pct": 5.0,
+                "memory_usage_pct": 10.0,
+                "disk_free_gb": 20.0,
+                "active_slots": 0,
+                "active_session_ids": [],
+            },
+        )
+        assert r_hb_ts.status_code == 200, r_hb_ts.text
+        assert r_hb_ts.json()["hls_container"] == "ts"

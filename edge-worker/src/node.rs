@@ -15,7 +15,10 @@ use crate::api_types::{
     ClaimJobRequest, ClaimJobResponse, ExportJobClaimRequest, ExportJobClaimResponse,
     NodeHeartbeatRequest, NodeHeartbeatResponse, NodeRegisterRequest, NodeRegisterResponse,
 };
-use crate::config::{is_loopback_url, is_safe_master_resolver_list, EdgeConfig, AGENT_VERSION};
+use crate::config::{
+    is_loopback_url, is_safe_master_resolver_list, normalize_hls_container, EdgeConfig,
+    AGENT_VERSION,
+};
 use crate::error::{EdgeError, Result};
 use crate::exporter::run_export_job;
 use crate::master_client::MasterClient;
@@ -48,6 +51,7 @@ pub struct EdgeWorkerNode {
     region: RwLock<String>,
     max_slots: AtomicUsize,
     resolver_url: RwLock<String>,
+    hls_container: RwLock<String>,
     active_ids: Arc<Mutex<HashSet<String>>>,
     job_handles: Mutex<Vec<JoinHandle<()>>>,
 }
@@ -78,6 +82,7 @@ impl EdgeWorkerNode {
         let region = config.node_region.clone();
         let max_slots = config.max_concurrent_slots;
         let resolver_url = config.resolver_url.clone();
+        let hls_container = config.hls_container.clone();
 
         Ok(Arc::new(Self {
             config,
@@ -88,6 +93,7 @@ impl EdgeWorkerNode {
             region: RwLock::new(region),
             max_slots: AtomicUsize::new(max_slots),
             resolver_url: RwLock::new(resolver_url),
+            hls_container: RwLock::new(hls_container),
             active_ids: Arc::new(Mutex::new(HashSet::new())),
             job_handles: Mutex::new(Vec::new()),
         }))
@@ -112,6 +118,44 @@ impl EdgeWorkerNode {
             .read()
             .map(|g| g.clone())
             .unwrap_or_default()
+    }
+
+    /// Current effective HLS container format (`"ts"` or `"fmp4"`), dynamically synced from Master
+    /// unless explicitly overridden locally via `HLS_CONTAINER`.
+    pub fn current_hls_container(&self) -> String {
+        self.hls_container
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| self.config.hls_container.clone())
+    }
+
+    fn sync_hls_container_from_master(&self, raw: Option<&str>, source: &'static str) {
+        if self.config.has_local_hls_container {
+            return;
+        }
+        let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+            return;
+        };
+        let normalized = normalize_hls_container(trimmed);
+        let prev = if let Ok(mut guard) = self.hls_container.write() {
+            if *guard != normalized {
+                let old = guard.clone();
+                *guard = normalized.clone();
+                Some(old)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(old) = prev {
+            info!(
+                old_container = %old,
+                new_container = %normalized,
+                source = source,
+                "sync_hls_container_from_master"
+            );
+        }
     }
 
     /// Snapshot currently active job identifiers (recording session IDs + `export-<id>`).
@@ -222,10 +266,15 @@ impl EdgeWorkerNode {
                                     }
                                 }
                             }
+                            self.sync_hls_container_from_master(
+                                reg_data.hls_container.as_deref(),
+                                "register",
+                            );
                             info!(
                                 node_name = %self.config.node_name,
                                 master = %self.config.master_api_url,
                                 resolver_enabled = !self.current_resolver_url().is_empty(),
+                                hls_container = %self.current_hls_container(),
                                 "edge_node_registered_success"
                             );
                             true
@@ -340,6 +389,7 @@ impl EdgeWorkerNode {
                             }
                         }
                     }
+                    self.sync_hls_container_from_master(hb.hls_container.as_deref(), "heartbeat");
                 }
                 true
             }
@@ -478,6 +528,7 @@ impl EdgeWorkerNode {
                                         let handle = tokio::spawn(async move {
                                             let _guard = guard;
                                             let resolver_url = node_ref.current_resolver_url();
+                                            let hls_container = node_ref.current_hls_container();
                                             let ctx = RecordingContext {
                                                 client: &node_ref.master,
                                                 public_client: &node_ref.public_client,
@@ -487,7 +538,7 @@ impl EdgeWorkerNode {
                                                 hls_segment_seconds: node_ref
                                                     .config
                                                     .hls_segment_seconds,
-                                                hls_container: &node_ref.config.hls_container,
+                                                hls_container: &hls_container,
                                                 recorder_engine: &node_ref.config.recorder_engine,
                                                 resolver_url: &resolver_url,
                                                 resolver_key: &node_ref.config.resolver_key,

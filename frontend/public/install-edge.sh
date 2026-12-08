@@ -312,6 +312,9 @@ echo "==> Verifying binaries..."
     printf 'ENABLE_DISTRIBUTED_EXPORT=%s\n' "$(sh_quote "$ENABLE_DISTRIBUTED_EXPORT")"
     printf 'LOG_FORMAT=%s\n' "$(sh_quote "$LOG_FORMAT")"
     printf 'RUST_LOG=%s\n' "$(sh_quote "$RUST_LOG")"
+    if [[ -n "${HLS_CONTAINER:-}" ]]; then
+      printf 'HLS_CONTAINER=%s\n' "$(sh_quote "$HLS_CONTAINER")"
+    fi
   } > "$BASE/.env"
 )
 

@@ -61,6 +61,7 @@ pub struct EdgeConfig {
     pub claim_poll_interval: Duration,
     pub hls_segment_seconds: u32,
     pub hls_container: String,
+    pub has_local_hls_container: bool,
     pub recorder_engine: String,
     pub resolver_url: String,
     pub resolver_key: String,
@@ -89,6 +90,7 @@ impl fmt::Debug for EdgeConfig {
             .field("claim_poll_interval", &self.claim_poll_interval)
             .field("hls_segment_seconds", &self.hls_segment_seconds)
             .field("hls_container", &self.hls_container)
+            .field("has_local_hls_container", &self.has_local_hls_container)
             .field("recorder_engine", &self.recorder_engine)
             .field("resolver_url", &self.resolver_url)
             .field(
@@ -163,11 +165,13 @@ impl EdgeConfig {
             .map(|v| v.clamp(2, 30) as u32)
             .unwrap_or(10);
 
-        let hls_container = lookup("HLS_CONTAINER")
-            .map(|v| match v.trim().to_ascii_lowercase().as_str() {
-                "fmp4" | "cmaf" | "m4s" => "fmp4".to_owned(),
-                _ => "ts".to_owned(),
-            })
+        let raw_hls_container = lookup("HLS_CONTAINER")
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty());
+        let has_local_hls_container = raw_hls_container.is_some();
+        let hls_container = raw_hls_container
+            .as_deref()
+            .map(normalize_hls_container)
             .unwrap_or_else(|| "ts".to_owned());
 
         let recorder_engine = lookup("RECORDER_ENGINE")
@@ -200,6 +204,7 @@ impl EdgeConfig {
             claim_poll_interval: Duration::from_secs_f64(claim_poll_secs),
             hls_segment_seconds,
             hls_container,
+            has_local_hls_container,
             recorder_engine,
             resolver_url,
             resolver_key,
@@ -207,6 +212,14 @@ impl EdgeConfig {
             enable_distributed_export,
             sweeper_interval: Duration::from_secs(RETAINED_SWEEPER_INTERVAL_SECS),
         }
+    }
+}
+
+/// Normalize a container format string (`"fmp4"` | `"cmaf"` | `"m4s"` -> `"fmp4"`, else `"ts"`).
+pub fn normalize_hls_container(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "fmp4" | "cmaf" | "m4s" => "fmp4".to_owned(),
+        _ => "ts".to_owned(),
     }
 }
 

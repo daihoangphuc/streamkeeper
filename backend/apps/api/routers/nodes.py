@@ -145,6 +145,11 @@ class AuthenticatedNode:
         self.scopes = scopes
 
 
+def _normalized_hls_container() -> str:
+    raw = (getattr(get_settings(), "hls_container", "ts") or "ts").strip().lower()
+    return "fmp4" if raw in ("fmp4", "cmaf", "m4s") else "ts"
+
+
 def _hash_node_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
@@ -349,6 +354,7 @@ async def register_node(
         "region": node.region,
         "heartbeat_interval_seconds": 10,
         "resolver_url": resolver_url,
+        "hls_container": _normalized_hls_container(),
     }
 
 
@@ -528,6 +534,7 @@ async def heartbeat_node(
         "max_slots": node.max_slots,
         "node_status": node.status,
         "resolver_url": resolver_url,
+        "hls_container": _normalized_hls_container(),
     }
 
 
