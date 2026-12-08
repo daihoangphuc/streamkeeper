@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -9,6 +10,7 @@ from sqlalchemy import select
 
 from apps.api.auth import hash_api_key
 from apps.api.main import app
+from packages.core.timeutil import as_utc, utc_now
 from packages.db.models import Base, EdgeNodeToken, Platform, RecordingSession, Target, User
 from packages.db.session import engine, session_scope
 
@@ -87,6 +89,61 @@ def test_node_tokens_are_scoped_revocable_and_uploads_validated(monkeypatch):
             assert len(rows) == 1
             assert rows[0].token_hash != token_a
     asyncio.run(token_hash_is_stored())
+
+
+def test_active_node_token_sliding_renewal_and_expiry_guards():
+    client = TestClient(app)
+    admin = {"Authorization": "Bearer test-key-123"}
+    node_name = f"tok-slide-{uuid.uuid4().hex[:6]}"
+    prov = client.post("/api/v1/nodes/provision", headers=admin, json={"node_name": node_name})
+    assert prov.status_code == 200
+    token = prov.json()["worker_token"]
+    node_id = uuid.UUID(prov.json()["node_id"])
+    headers = {"x-node-auth": token}
+
+    async def set_token_state(*, expires_delta: timedelta, clear_last_used: bool = True, revoke: bool = False):
+        async with session_scope() as db:
+            row = (await db.execute(select(EdgeNodeToken).where(EdgeNodeToken.node_id == node_id))).scalar_one()
+            now = utc_now()
+            row.expires_at = now + expires_delta
+            if clear_last_used:
+                row.last_used_at = None
+            row.revoked_at = now if revoke else None
+            await db.commit()
+            return as_utc(row.expires_at)
+
+    async def read_expiry():
+        async with session_scope() as db:
+            row = (await db.execute(select(EdgeNodeToken).where(EdgeNodeToken.node_id == node_id))).scalar_one()
+            return as_utc(row.expires_at)
+
+    # 1. Fresh token (>45d remaining) should NOT be extended prematurely on heartbeat.
+    fresh_exp = asyncio.run(set_token_state(expires_delta=timedelta(days=70)))
+    assert client.post("/api/v1/nodes/heartbeat", headers=headers, json={"node_name": node_name}).status_code == 200
+    assert asyncio.run(read_expiry()) == fresh_exp
+
+    # 2. Active token past halfway mark (<45d remaining) auto-renews to ~90 days on heartbeat.
+    asyncio.run(set_token_state(expires_delta=timedelta(days=20)))
+    assert client.post("/api/v1/nodes/heartbeat", headers=headers, json={"node_name": node_name}).status_code == 200
+    renewed_hb = asyncio.run(read_expiry())
+    assert renewed_hb is not None and (renewed_hb - utc_now()) > timedelta(days=88)
+
+    # 3. Near-expiry token also auto-renews when the edge worker restarts and calls /register.
+    asyncio.run(set_token_state(expires_delta=timedelta(days=10)))
+    reg = client.post("/api/v1/nodes/register", headers=headers, json={"node_name": node_name})
+    assert reg.status_code == 200
+    renewed_reg = asyncio.run(read_expiry())
+    assert renewed_reg is not None and (renewed_reg - utc_now()) > timedelta(days=88)
+
+    # 4. Already-expired token (>90d idle) is rejected with 401 and never renewed.
+    expired_at = asyncio.run(set_token_state(expires_delta=timedelta(minutes=-5)))
+    assert client.post("/api/v1/nodes/heartbeat", headers=headers, json={"node_name": node_name}).status_code == 401
+    assert asyncio.run(read_expiry()) == expired_at
+
+    # 5. Revoked token is rejected with 401 even if within expiry window and never renewed.
+    revoked_exp = asyncio.run(set_token_state(expires_delta=timedelta(days=10), revoke=True))
+    assert client.post("/api/v1/nodes/heartbeat", headers=headers, json={"node_name": node_name}).status_code == 401
+    assert asyncio.run(read_expiry()) == revoked_exp
 
 
 async def _add_pending_for_node(node_id: str) -> uuid.UUID:

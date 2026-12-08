@@ -273,8 +273,8 @@ export function NodeSetupModal({
                 </div>
                 <p className="text-[11px] text-muted-foreground">
                   {lang === "vi"
-                    ? "Mỗi node cần token riêng do Master cấp; token chỉ hiển thị một lần và hết hạn sau 90 ngày."
-                    : "Each node needs its own Master-issued token. It is shown once and expires after 90 days."}
+                    ? "Mỗi node cần token riêng do Master cấp; token chỉ hiển thị một lần, tự gia hạn 90 ngày khi node còn hoạt động và hết hạn sau 90 ngày ngưng hoạt động."
+                    : "Each node needs its own Master-issued token. Shown once; auto-renews for 90 days while active and expires after 90 days of inactivity."}
                 </p>
                 <Button
                   type="button"

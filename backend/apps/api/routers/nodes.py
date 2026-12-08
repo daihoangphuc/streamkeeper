@@ -81,6 +81,21 @@ _SEG_FILENAME_RE = re.compile(
 
 _NODE_RATE: dict[str, list[float]] = {}
 _NODE_SCOPES = ["heartbeat", "jobs", "progress", "upload", "export"]
+_NODE_TOKEN_TTL = timedelta(days=90)
+_NODE_TOKEN_RENEW_THRESHOLD = timedelta(days=45)
+
+
+def _maybe_slide_node_token_expiry(token_row: Any, now_utc: Any) -> bool:
+    """Slide an active, unrevoked node token's expiry forward once past its halfway mark.
+
+    Keeps unattended edge nodes alive indefinitely while continuously active,
+    while abandoned/idle tokens still expire after 90 days and revocations stay immediate.
+    """
+    expires_at = as_utc(token_row.expires_at)
+    if expires_at is not None and (expires_at - now_utc) < _NODE_TOKEN_RENEW_THRESHOLD:
+        token_row.expires_at = now_utc + _NODE_TOKEN_TTL
+        return True
+    return False
 
 __all__ = [
     "AuthenticatedNode",
@@ -188,6 +203,13 @@ async def require_node_auth(
         flush_after = float(get_settings().node_token_last_used_flush_seconds)
         if last_used is None or flush_after <= 0 or (now_utc - last_used).total_seconds() >= flush_after:
             token_row.last_used_at = now_utc
+            if _maybe_slide_node_token_expiry(token_row, now_utc):
+                log.info(
+                    "edge_node.token_auto_renewed",
+                    node_id=str(node.id),
+                    node_name=node.node_name,
+                    expires_at=token_row.expires_at.isoformat(),
+                )
             await db.commit()
     finally:
         await db.close()
@@ -287,6 +309,14 @@ async def register_node(
         node.status = "online"
     node.last_heartbeat_at = now
     node.updated_at = now
+    existing.last_used_at = now
+    if _maybe_slide_node_token_expiry(existing, now):
+        log.info(
+            "edge_node.token_auto_renewed",
+            node_id=str(node.id),
+            node_name=node.node_name,
+            expires_at=existing.expires_at.isoformat(),
+        )
     await db.commit()
     await db.refresh(node)
     log.info("node_registered", node_id=str(node.id), node_name=node.node_name, region=node.region)
@@ -322,12 +352,13 @@ async def provision_node(
     db.add(node)
     await db.flush()
     token = secrets.token_urlsafe(48)
+    expires_at = now + _NODE_TOKEN_TTL
     db.add(
         EdgeNodeToken(
             node_id=node.id,
             token_hash=_hash_node_token(token),
             scopes=_NODE_SCOPES,
-            expires_at=now + timedelta(days=90),
+            expires_at=expires_at,
         )
     )
     await db.commit()
@@ -336,7 +367,7 @@ async def provision_node(
         "node_id": str(node.id),
         "node_name": node.node_name,
         "worker_token": token,
-        "expires_at": (now + timedelta(days=90)).isoformat(),
+        "expires_at": expires_at.isoformat(),
     }
 
 
@@ -1274,17 +1305,18 @@ async def rotate_node_token(
         .values(revoked_at=now)
     )
     token = secrets.token_urlsafe(48)
+    expires_at = now + _NODE_TOKEN_TTL
     db.add(
         EdgeNodeToken(
             node_id=node_uuid,
             token_hash=_hash_node_token(token),
             scopes=_NODE_SCOPES,
-            expires_at=now + timedelta(days=90),
+            expires_at=expires_at,
         )
     )
     await db.commit()
     log.warning("edge_node.token_rotated", node_id=str(node_uuid))
-    return {"worker_token": token, "expires_at": (now + timedelta(days=90)).isoformat()}
+    return {"worker_token": token, "expires_at": expires_at.isoformat()}
 
 
 def _build_fallback_system_info(node: WorkerNode) -> dict[str, Any]:
