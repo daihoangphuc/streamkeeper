@@ -6,23 +6,27 @@
 
   **Never miss a broadcast.**
 
-  Multi-platform live-stream auto-recorder (TikTok-first) với dashboard realtime.
-  Tự động phát hiện target going live, ghi hình, xử lý file và lưu trữ lên
-  Telegram (chunked, deduplicated) hoặc đĩa local. Giao diện **English / Việt Nam**.
+  Hệ thống tự động phát hiện và ghi hình livestream đa nền tảng (**TikTok-first**) với **Native Rust Transmuxer**, **Distributed Rust Edge Workers**, **Cloudflare Edge BFF** (R2 / KV / Queues / Cron) và dashboard realtime song ngữ **Việt Nam / English**.
 
-  [![CI / Deploy](https://github.com/daihoangphuc/streamkeeper/actions/workflows/deploy.yml/badge.svg)](https://github.com/daihoangphuc/streamkeeper/actions/workflows/deploy.yml)
+  [![Build & Deploy VPS](https://github.com/daihoangphuc/streamkeeper/actions/workflows/deploy.yml/badge.svg)](https://github.com/daihoangphuc/streamkeeper/actions/workflows/deploy.yml)
+  [![Deploy FE Cloudflare](https://github.com/daihoangphuc/streamkeeper/actions/workflows/deploy-cloudflare.yml/badge.svg)](https://github.com/daihoangphuc/streamkeeper/actions/workflows/deploy-cloudflare.yml)
+  [![Rust Edge Worker](https://github.com/daihoangphuc/streamkeeper/actions/workflows/edge-worker.yml/badge.svg)](https://github.com/daihoangphuc/streamkeeper/actions/workflows/edge-worker.yml)
+  [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=daihoangphuc_streamkeeper&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=daihoangphuc_streamkeeper)
   [![Stars](https://img.shields.io/github/stars/daihoangphuc/streamkeeper?style=social)](https://github.com/daihoangphuc/streamkeeper/stargazers)
+
   ![Python](https://img.shields.io/badge/Python-3.13%2B-3776AB?logo=python&logoColor=white)
   ![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009485?logo=fastapi&logoColor=white)
   ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white)
-  ![Rust](https://img.shields.io/badge/Rust-Pingora-DEA584?logo=rust&logoColor=white)
+  ![Rust](https://img.shields.io/badge/Rust-Pingora%20%7C%20Transmuxer%20%7C%20Edge-DEA584?logo=rust&logoColor=white)
+  ![Cloudflare](https://img.shields.io/badge/Cloudflare-Workers%20%7C%20R2%20%7C%20KV%20%7C%20Queues-F38020?logo=cloudflare&logoColor=white)
   ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
-  ![i18n](https://img.shields.io/badge/i18n-EN%20%2F%20VI-blueviolet)
+  ![i18n](https://img.shields.io/badge/i18n-VI%20%2F%20EN-blueviolet)
 
   <p>
     <a href="#-quick-start">🚀 Quick Start</a> ·
     <a href="#-architecture">🏗️ Architecture</a> ·
-    <a href="#-deployment--vps">🚢 Deployment</a> ·
+    <a href="#-distributed-edge-nodes">🌐 Edge Nodes</a> ·
+    <a href="#-deployment--cicd">🚢 Deployment</a> ·
     <a href="#-documentation">📚 Docs</a>
   </p>
 
@@ -34,25 +38,24 @@
 
 | | Tính năng | Mô tả |
 | :---: | :--- | :--- |
-| 🎯 | **TikTok-first, dễ mở rộng** | Mỗi nền tảng là một adapter module + một dòng trong bảng `platforms` — thêm platform không đụng vào phần còn lại. |
-| 🔴 | **Phát hiện live & tự ghi hình** | Poller kiểm tra định kỳ, unified worker claim session, spawn và giám sát FFmpeg. Tự phục hồi session mồ côi sau restart. |
-| 🎞️ | **Post-processing pipeline** | HLS/FLV → finalize metadata, retention, backup, alerting và reconciliation — tất cả trong một tiến trình async. |
-| ☁️ | **Lưu trữ lai bền vững & Zero Vendor Lock-in** | Telegram cold storage (chunked, deduplicated) + **Cloudflare R2 Hot-Tier** (thumbnail, 2 segment HLS đầu, Direct-to-R2 export vượt giới hạn 100 MB Tunnel) + **S3-Compatible BYOS Archive** (Cloudflare R2 / Backblaze B2 / AWS S3 cá nhân, mã hoá Fernet & bảo vệ SSRF). |
-| 🛡️ | **Sao lưu 3-2-1, Litestream & DR Drill** | Tự động backup SQLite độc lập lên **R2 + Backblaze B2** (không bị chặn trần 18 MB), tự dọn rác DB theo TTL, hỗ trợ **Litestream 60s RPO** (`48 MB` RAM) và **GitHub Actions DR Drill** kiểm tra toàn vẹn mỗi tuần. |
-| ⚡ | **Zero-Server Client MP4 Remux & PWA** | Ghép HLS → Fragmented MP4 (`fMP4`) trực tiếp trên trình duyệt (0% CPU/RAM VPS, stream xuống đĩa qua File System Access API, tự fallback về FFmpeg server), đi kèm ứng dụng web cài đặt được (**Installable PWA**). |
-| 🔔 | **Thông báo chuẩn mở** | Tự động định dạng webhook cho **Discord** (Rich Embeds), **Slack** (Block Kit), **ntfy** (`ntfy.sh` / `?format=ntfy`) và HTTPS JSON kèm HMAC-SHA256 + nút **Gửi thử** 1 chạm. |
-| 📊 | **Dashboard realtime** | React 19 + TanStack Router/Query + Tailwind v4, SSE logs, chart overview. Trang **System** cho owner/admin: CPU/RAM/disk/DB/heartbeat, settings (secret bị mask), errors và live log stream. |
-| 🔐 | **Dual-Auth & Durable Edge State** | Google OIDC (RS256 JWKS qua Cloudflare Worker Edge BFF PKCE) song song API key `sk_...` (SHA-256), thu hồi phiên tức thời & banlist email tại Edge qua **Workers KV** (`SK_EDGE_STATE`) và Cron Uptime chống spam lưu bền vững (KV / R2 fallback). |
-| 🪶 | **Edge gateway siêu nhẹ** | Rust + Cloudflare Pingora, chạy non-root (UID 10001), phục vụ SPA nén sẵn, verify HMAC in-process, enforce rate/upload limit, proxy `/api` và SSE không buffer. Tối ưu cho **VPS 1 GB RAM**. |
-| 🌐 | **Song ngữ EN/VI** | Chọn theo `?lang=en` / `?lang=vi`, header `Accept-Language` hoặc biến `DEFAULT_LANGUAGE`. |
+| 🎯 | **TikTok-first, kiến trúc Adapter** | Mỗi nền tảng là một adapter module trong `backend/packages/adapters/` gắn với bảng `platforms` — mở rộng nền tảng mới không đụng vào core. Kèm **Discovery**, **Proxies & Anti-Bot** và captcha solver. |
+| 🦀 | **Native Rust Transmuxer (`transmuxer/`)** | Engine ghi hình FLV/HLS → MPEG-TS/HLS viết bằng **100% safe Rust** (`#![forbid(unsafe_code)]`), chạy daemon dùng chung tốn chỉ **~2–4 MiB RAM/luồng** (thay vì ~35–45 MiB/tiến trình FFmpeg). Bật qua `RECORDER_ENGINE=auto` (mặc định), tự fallback về FFmpeg khi gặp codec đặc thù. |
+| 🌐 | **Distributed Rust Edge Workers (`edge-worker/`)** | Binary agent độc lập `v2.0.0-rust` tích hợp sẵn `transmuxer/`, tốn **~4–15 MiB RAM**, giao tiếp qua Node API với scoped token (`x-node-auth`). Hỗ trợ triển khai 3 chế độ ngay trên `/nodes`: **Docker multi-arch**, **1-Shot Linux SSH (`install-edge.sh` + CLI `sk-edge`)**, và **PaaS** (Northflank / Railway / Render) kèm auto-redeploy đa tài khoản qua `ENV_NORTHFLANK`. |
+| ⚡ | **Cloudflare Edge Stack** | Frontend chạy trên **Cloudflare Workers Static Assets + Edge BFF** (`frontend/worker*.ts`): Google OAuth 2.0 PKCE + cookie `HttpOnly` AES-256-GCM, Turnstile, **R2 Edge Media** (serve thumbnail/storyboard/hot HLS segments $0 egress), **Workers KV** (`SK_EDGE_STATE` cho logout tức thời, banlist email & Cron Uptime), **Cloudflare Queues** (hứng webhook Polar.sh tự retry khi VPS restart) và **TikTok Edge Resolver** (`cloudflare/tiktok-resolver/`) 100k req/ngày miễn phí. |
+| ☁️ | **Lưu trữ lai & Zero Vendor Lock-in** | Telegram cold storage (chunked, deduplicated) + **Cloudflare R2 Hot-Tier** (thumbnail, storyboard, 2 segment đầu, Direct-to-R2 export vượt giới hạn 100 MB Tunnel) + **S3-Compatible BYOS Archive** (Cloudflare R2 / Backblaze B2 / AWS S3 cá nhân, mã hoá Fernet & bảo vệ SSRF). |
+| 🛡️ | **Sao lưu 3-2-1, Litestream & DR Drill** | Tự động backup SQLite lên **R2 + Backblaze B2** (không bị chặn trần 18 MB), tự dọn rác DB theo TTL, hỗ trợ overlay **Litestream 60s RPO** (`docker-compose.litestream.yml`) và workflow **Weekly SQLite Backup DR Drill** kiểm tra toàn vẹn tự động mỗi Chủ Nhật. |
+| 🎬 | **Zero-Server Client MP4 Remux, Storyboard & PWA** | Ghép HLS → Fragmented MP4 (`fMP4`) trực tiếp trên trình duyệt (0% CPU/RAM VPS, stream xuống đĩa qua File System Access API, tự fallback về FFmpeg server), tua nhanh xem trước bằng storyboard sprite và hỗ trợ **Installable PWA**. |
+| 💳 | **Multi-User & Polar.sh Billing** | Phân quyền `admin` / `user` với 2 giao diện riêng biệt (`PublicPageShell` cho khách/user thường & Admin console có sidebar), tích hợp **Polar.sh** có cờ rollout từng giai đoạn (`BILLING_MODE=hidden\|beta\|enabled`), gộp/khoá tài khoản và hoàn tiền từ `/dashboard`. |
+| 🔔 | **Thông báo chuẩn mở** | Tự động định dạng webhook cho **Discord** (Rich Embeds), **Slack** (Block Kit), **ntfy** (`ntfy.sh` / `?format=ntfy`) và HTTPS JSON kèm HMAC-SHA256 + nút gửi thử 1 chạm. |
+| 🪶 | **Pingora Edge Gateway (Rust)** | `gateway/` (service `caddy`, non-root UID 10001) verify chữ ký HMAC in-process, phục vụ `Range` 206 từ đĩa `tg_cache`, enforce rate/upload limit, proxy `/api` và SSE không buffer — tối ưu cho **VPS 2 vCPU / 1 GB RAM**. |
+| 📊 | **Dashboard Realtime & Song ngữ VI/EN** | React 19 + TanStack Router/Query + Tailwind v4, SSE live events, biểu đồ dung lượng lưu trữ, trang `/system` cho admin (CPU/RAM/disk/DB/heartbeat, settings mask secret, error log & live log stream). |
 
 ### How it works
 
-1. **Detect** — poller gọi `check_live` qua adapter của từng nền tảng.
-2. **Record** — worker claim session, FFmpeg kéo stream FLV/HLS về volume `scratch`.
-3. **Post-process** — finalize, cập nhật DB, áp retention/backup.
-4. **Store** — file được upload chunked lên Telegram (hoặc đĩa local tuỳ cấu hình).
-5. **Playback** — gateway xác thực chữ ký HMAC và stream trực tiếp từ cache `tg_cache`.
+1. **Detect** — Live poller gọi `check_live` qua adapter (ưu tiên **Cloudflare TikTok Edge Resolver** để không đốt IP VPS).
+2. **Claim & Record** — Unified worker trên Master hoặc **Distributed Rust Edge Worker** (`/nodes`) nhận session, kéo FLV/HLS qua **Native Rust Transmuxer** (tự fallback về FFmpeg khi cần) và cắt segment `.ts`.
+3. **Post-process & Store** — Finalize metadata, tạo thumbnail/storyboard, đẩy hot assets lên **Cloudflare R2**, lưu dài hạn lên **Telegram** (chunked, deduplicated) hoặc **S3 BYOS** của user.
+4. **Playback & Export** — Client xem HLS trực tiếp qua **R2 Edge Media** / **Pingora Gateway** (verify HMAC in-process) và ghép xuất MP4 ngay trên trình duyệt bằng **Client MP4 Remuxer** (hoặc server/distributed export).
 
 ---
 
@@ -60,88 +63,97 @@
 
 ```mermaid
 flowchart LR
-    Client["Dashboard / API client"] -->|"REST + Google OIDC / API key + SSE"| Gateway["Pingora Edge Gateway (Rust) + SPA"]
-    Gateway --> API["API (FastAPI)"]
+    Client["Browser / Installable PWA"] -->|"HTTPS + OAuth PKCE / API Key"| CF["Cloudflare Workers Edge (SPA · BFF · R2 · KV · Queues · Cron)"]
+    CF -->|"Signed /media/* hit"| R2[("Cloudflare R2 (Hot Assets & Backups)")]
+    CF -->|"Tunnel -> /api/* + SSE"| Gateway["Pingora Gateway (Rust: HMAC · Range 206 · Rate Limit)"]
+    Gateway --> API["FastAPI API (Python 3.13)"]
     API --> DB[("SQLite WAL")]
-    Poller["Live poller"] -->|"check_live"| Platform["Platform webcast API"]
+
+    Poller["Live Poller"] -->|"check_live"| Resolver["CF Worker: tiktok-resolver (Edge Cache + stream_urls)"]
+    Resolver --> Platform["Platform Webcast API"]
     Poller --> DB
-    DB -->|"session claim"| Worker["Unified worker"]
-    Worker -->|"spawn + supervise"| FF["FFmpeg"]
-    FF -->|"pull FLV / HLS"| Platform
-    Worker -->|"HLS segments"| Scratch[("scratch volume")]
-    Worker -->|"chunked upload"| TG["Telegram archive"]
-    Gateway -->|"HMAC verify + cache hit"| Cache[("tg_cache volume")]
-    TG -->|"cache miss"| API
-    Worker --> DB
+
+    DB -->|"claim session"| MasterW["Master Unified Worker"]
+    MasterW -->|"UDS / TCP"| Transmux["Rust Transmuxer Daemon (fallback: FFmpeg)"]
+    Transmux -->|"pull FLV/HLS"| Platform
+
+    EdgeNode["Distributed Rust Edge Workers (Docker · Linux SSH · Northflank)"] -->|"Node API (x-node-auth)"| Gateway
+    EdgeNode -->|"embedded Rust transmuxer"| Platform
+
+    MasterW -->|"chunked archive"| TG["Telegram / S3 BYOS"]
+    MasterW -->|"hot tier + 3-2-1 backup"| R2
+    MasterW -->|"secondary backup"| B2[("Backblaze B2")]
+    Gateway -->|"cache hit"| Cache[("tg_cache volume")]
 ```
 
 ```text
 streamkeeper/
-├── backend/     # FastAPI API + unified worker (Python 3.13)
-├── edge-worker/ # Standalone distributed Edge Worker binary (Rust)
-├── frontend/    # React 19 + Vite SPA (TanStack Router/Query, clean DAG 0-cycle)
-├── gateway/     # Cloudflare Pingora HTTP-only edge gateway (Rust)
-├── docker/      # SQLite Compose stack, Dockerfiles
-├── docs/        # RUNBOOK, DEPLOY_CHECKLIST & archive/ (historical audits)
-└── scripts/     # Ops scripts (healthcheck, measure, loadtest, swap, check_tg, rollback)
+├── backend/       # FastAPI REST API, live poller, unified worker, SQLite/Alembic (Python 3.13 + uv)
+├── transmuxer/    # Native Rust FLV/HLS -> MPEG-TS/HLS transmuxer crate & daemon (#![forbid(unsafe_code)])
+├── edge-worker/   # Standalone Rust Edge Worker agent v2.0.0-rust (embeds transmuxer/, Docker/SSH/PaaS)
+├── gateway/       # Cloudflare Pingora HTTP edge gateway (Rust, service `caddy` trong Compose)
+├── frontend/      # React 19 + Vite SPA + Cloudflare Worker Edge BFF (worker*.ts, wrangler.jsonc)
+├── cloudflare/    # Dedicated Cloudflare Workers (tiktok-resolver/ edge live & stream_urls resolver)
+├── docker/        # Multi-stage Dockerfiles, SQLite Compose overlays (prod, staging, litestream)
+├── docs/          # RUNBOOK, DEPLOY_CHECKLIST, CLOUDFLARE_EDGE_SETUP, SUSTAINABILITY_GUIDE & archive/
+├── scripts/       # Ops scripts (healthcheck, measure, loadtest, swap, check_tg, DR verify, CF setup)
+└── .github/       # 5 GitHub Actions workflows (VPS deploy, CF FE deploy, Edge Worker, DR drill, cleanup)
 ```
 
-- **`backend/`** — REST API stateless, live poller, recorder workers, post-processing. Xem [`backend/README.md`](backend/README.md).
-- **`edge-worker/`** — binary Edge Worker độc lập viết bằng 100% safe Rust (`streamkeeper-edge-worker`), chạy phân tán qua Node API. Xem [`edge-worker/README.md`](edge-worker/README.md).
-- **`frontend/`** — SPA giao tiếp same-origin qua Bearer API key (Pingora gateway ở production, Vite dev server ở local).
-- **`gateway/`** — service `caddy` trong Compose: SPA nén sẵn, HMAC media in-process, `Range` 206 từ disk, edge rate/upload limit, reverse-proxy `/api` + SSE.
-- **`docker/`** — multi-stage images cho backend và gateway+SPA, kèm SQLite compose stack.
-- **`scripts/`** — tiện ích vận hành VPS và đo hiệu năng.
+- **`backend/`** — REST API stateless, live poller, recorder/post-process workers, billing Polar.sh, S3 BYOS, Telegram/R2 storage. Xem [`backend/README.md`](backend/README.md).
+- **`transmuxer/`** — Thư viện + daemon Rust transmuxer siêu nhẹ (~2–4 MiB/luồng), dùng chung cho cả Master VPS lẫn Edge Worker.
+- **`edge-worker/`** — Binary Edge Worker độc lập (`streamkeeper-edge-worker`), chạy phân tán nhiều vùng địa lý, kèm mẫu auto-redeploy [`edge-worker/northflank.env.example`](edge-worker/northflank.env.example). Xem [`edge-worker/README.md`](edge-worker/README.md).
+- **`gateway/`** — Service `caddy` trong Compose: verify HMAC in-process, `Range` 206 từ `tg_cache`, edge rate/upload limit, proxy `/api` + SSE.
+- **`frontend/`** — React 19 SPA (clean DAG 0-cycle) + Cloudflare Worker Edge BFF (`worker.ts`, `worker-bff.ts`, `worker-r2.ts`, `worker-billing-queue.ts`, `worker-uptime.ts`) + installer 1 chạm [`frontend/public/install-edge.sh`](frontend/public/install-edge.sh). Xem [`frontend/README.md`](frontend/README.md).
+- **`cloudflare/tiktok-resolver/`** — Cloudflare Worker Free kiểm tra live và giải mã `stream_urls` TikTok tại Edge. Xem [`cloudflare/tiktok-resolver/README.md`](cloudflare/tiktok-resolver/README.md).
 
 ---
 
 ## 🚀 Quick Start
 
 > [!WARNING]
-> Các lệnh dưới đây dành cho **máy local (Docker Desktop)**. Trên VPS phải truyền **cả hai** file compose — xem mục [Deployment](#-deployment--vps).
+> Các lệnh dưới đây dành cho **máy local (Docker Desktop)**. Trên VPS production phải truyền **cả hai** file compose — xem mục [Deployment](#-deployment--cicd).
 
-**Yêu cầu:** Docker Desktop. Tạo `docker/.env` trước — stack SQLite sẽ không khởi động nếu thiếu:
+**Yêu cầu:** Docker Desktop. Tạo `docker/.env` (tham khảo [`docker/.env.example`](docker/.env.example)) trước khi chạy — stack SQLite sẽ không khởi động nếu thiếu:
 
 ```dotenv
-SECRET_KEY=<random-string>
+SECRET_KEY=<random-string-32-chars+>
 TELEGRAM_BOT_TOKEN=<from @BotFather>
 TELEGRAM_CHAT_ID=<your chat or channel id>
 ```
 
 > [!NOTE]
-> Recordings được upload lên Telegram, không lưu trên đĩa local. Stack SQLite hardcode `STORAGE_BACKEND=telegram`.
+> Stack SQLite mặc định dùng `STORAGE_BACKEND=telegram` (kèm tuỳ chọn R2 Hot-Tier / S3 BYOS) và `RECORDER_ENGINE=auto` (ưu tiên Native Rust Transmuxer, tự fallback về FFmpeg).
 
 ```bash
 docker compose -f docker/docker-compose.sqlite.yml up --build -d
 ```
 
-Lệnh này build backend + frontend/Pingora gateway, rồi khởi động API, unified worker, local Bot API server và Pingora gateway (service `caddy`, non-root UID 10001). File SQLite được tạo tự động bởi `sqlite-bootstrap`.
+Lệnh này build `backend` (kèm `streamkeeper-transmuxer`) và `frontend`/Pingora gateway, rồi khởi động `sqlite-bootstrap`, `api`, `worker`, `telegram-bot-api` và `caddy` (non-root UID 10001).
 
 Mở dashboard tại **http://localhost:8080**.
 
-Tạo user + API key lần đầu (chỉ một lần):
+Tạo user + API key lần đầu:
 
 ```bash
-docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.prod.yml exec api python -m apps.bootstrap create-user you@example.com
+docker compose -f docker/docker-compose.sqlite.yml exec api python -m apps.bootstrap create-user admin@example.com
 ```
 
 Thêm target đầu tiên:
 
 ```bash
-curl -X POST localhost:8080/api/v1/targets \
+curl -X POST http://localhost:8080/api/v1/targets \
   -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" \
   -d '{"platform":"tiktok","username":"someone"}'
 ```
 
-**System page** (`/system`, owner/admin): trạng thái server realtime (CPU/RAM/disk/DB/worker heartbeat), settings allowlisted với secret bị mask thành `******`, lỗi/cảnh báo gần đây (`/api/v1/system/errors`) và SSE log stream của tiến trình API. Worker logs xem qua `docker logs worker`.
-
-**Lệnh hữu ích:**
+**Lệnh Docker hữu ích:**
 
 ```bash
-docker compose -f docker/docker-compose.sqlite.yml logs -f                 # tail tất cả log
-docker compose -f docker/docker-compose.sqlite.yml logs -f worker          # chỉ worker
-docker compose -f docker/docker-compose.sqlite.yml down                   # dừng mọi thứ
-docker compose -f docker/docker-compose.sqlite.yml up -d --build api      # rebuild riêng API
+docker compose -f docker/docker-compose.sqlite.yml logs -f              # tail tất cả log
+docker compose -f docker/docker-compose.sqlite.yml logs -f worker       # chỉ worker
+docker compose -f docker/docker-compose.sqlite.yml down                 # dừng stack
+docker compose -f docker/docker-compose.sqlite.yml up -d --build api    # rebuild riêng API
 ```
 
 ---
@@ -155,171 +167,175 @@ cp backend/.env.example backend/.env
 cp frontend/.env.example frontend/.env
 ```
 
-### 2. Backend (Python 3.13+)
+### 2. Backend (Python 3.13+ & `uv`)
 
 ```bash
 cd backend
-
-python -m venv .venv
-# Windows (PowerShell):
-.\.venv\Scripts\Activate.ps1
-# Linux/macOS:
-# source .venv/bin/activate
-
-pip install -e '.[dev]'
+uv sync --locked --extra dev
 
 # Windows (PowerShell):
 $env:ENV = "development"
-$env:SECRET_KEY = "nhap-mot-key-ngau-nhien-bat-ky-vao-day"
+$env:SECRET_KEY = "nhap-mot-key-ngau-nhien-du-32-ky-tu"
 $env:DATABASE_URL = "sqlite+aiosqlite:///./streamkeeper.db"
 $env:STORAGE_BACKEND = "local"
 $env:REDIS_URL = ""
+
 # Linux/macOS (Bash):
 # export ENV="development"
-# export SECRET_KEY="nhap-mot-key-ngau-nhien-bat-ky-vao-day"
+# export SECRET_KEY="nhap-mot-key-ngau-nhien-du-32-ky-tu"
 # export DATABASE_URL="sqlite+aiosqlite:///./streamkeeper.db"
 # export STORAGE_BACKEND="local"
 # export REDIS_URL=""
 
-python -m apps.bootstrap init-sqlite
-python -m apps.bootstrap create-user admin@example.com   # lưu API Key được in ra
-uvicorn apps.api.main:app --reload --port 9000
+uv run python -m apps.bootstrap init-sqlite
+uv run python -m apps.bootstrap create-user admin@example.com   # lưu API Key in ra
+uv run uvicorn apps.api.main:app --reload --port 9000
 ```
 
-### 3. Frontend
+### 3. Frontend (Node.js 22+)
 
 ```bash
 cd frontend
-npm install
-npm run generate:api   # sinh API client từ openapi.json  (bắt buộc)
-npm run routes:gen     # sinh cấu trúc TanStack Router   (bắt buộc)
-npm run typecheck      # tuỳ chọn
-npm run dev
+npm ci
+npm run dev          # tự động sinh route tree qua @tanstack/router-plugin & proxy /api -> :9000
 ```
 
-> [!TIP]
-> Vite dev server mặc định proxy `/api` tới backend `http://localhost:9000` (cấu hình trong `vite.config.ts`).
+Các lệnh kiểm tra chất lượng frontend:
+
+```bash
+npm run typecheck    # tsc --noEmit
+npm run lint         # eslint .
+npm test             # 8 bộ regression test (i18n, player, BFF, R2, MP4 remux, a11y, edge installer)
+npm run build        # vite build
+npm run generate:api # sinh lại src/lib/api-schema.gen.ts khi openapi.json thay đổi
+```
+
+### 4. Rust crates (`transmuxer/`, `edge-worker/`, `gateway/`)
+
+```bash
+cargo test --manifest-path transmuxer/Cargo.toml --locked
+cargo test --manifest-path edge-worker/Cargo.toml --locked
+cargo test --manifest-path gateway/Cargo.toml --locked
+```
 
 ---
 
-## 🚢 Deployment / VPS
+## 🌐 Distributed Edge Nodes
 
-StreamKeeper dùng **GitHub Actions + GHCR + SSH/SCP** để deploy production, tối ưu cho **VPS 1 GB RAM**.
+Trang quản trị **`/nodes`** (Admin) cho phép cấp phát token (`WORKER_AUTH_TOKEN`), theo dõi CPU/RAM/Disk/slots realtime, xoay token/thu hồi node và cung cấp sẵn 3 cách triển khai **Rust Edge Worker (`v2.0.0-rust`)**:
 
-### Pipeline
+1. **Docker (VPS / Cloud / ARM64):** Kéo thẳng image multi-arch (`linux/amd64`, `linux/arm64`) từ GHCR:
+   `ghcr.io/daihoangphuc/streamkeeper/streamkeeper-edge-worker:latest` (tích hợp sẵn static FFmpeg 8.0.1, chạy non-root UID 10001).
+2. **Linux SSH / Container 1-Shot (`install-edge.sh`):** Không cần root, apt hay Docker — phù hợp VPS Linux, LXC, Pterodactyl/proot. Tự kéo static binary có xác thực SHA-256 từ GHCR OCI / GitHub Releases và cài sẵn CLI quản lý:
+   ```bash
+   sk-edge status | sk-edge logs | sk-edge restart | sk-edge stop
+   ```
+3. **PaaS (Northflank / Railway / Render):** Copy khối biến môi trường chuẩn từ tab **PaaS** trên `/nodes` (tối ưu `CLAIM_POLL_INTERVAL=12`, `RECORDER_ENGINE=auto`). Với **Northflank**, cấu hình thêm 1 GitHub Secret `ENV_NORTHFLANK` theo mẫu [`edge-worker/northflank.env.example`](edge-worker/northflank.env.example) để CI tự động redeploy hàng loạt nhiều tài khoản/service mỗi khi `edge-worker/` hoặc `transmuxer/` có bản mới.
 
-1. **Build ở CI** — trên push tới `main` (hoặc `workflow_dispatch`), chạy quality gate (`backend_quality`, `frontend_quality`, `gateway_quality`) rồi build 2 image:
-   - `streamkeeper-backend` — dùng chung cho `api`, `worker`, `sqlite-bootstrap`.
-   - `streamkeeper-caddy` — SPA tĩnh nén sẵn + Pingora gateway Rust.
+---
 
-   Image được tag `:latest` và `:<sha>`, push lên GHCR.
-2. **Deploy ở VPS** — workflow copy 2 file compose bằng `appleboy/scp-action` (không cần `git clone`), VPS pull image pre-built rồi chạy overlay Compose.
-3. **Không tốn tài nguyên VPS** — VPS **KHÔNG** build/biên dịch gì, tiết kiệm 100% CPU & RAM lúc deploy.
-4. **An toàn dữ liệu** — không xoá/ghi đè `sqlite_data`, `tg_bot_api_data`, `tg_cache`, `scratch`, `./media`; bootstrap chỉ cập nhật owner metadata để UID 10001 ghi được.
+## 🚢 Deployment & CI/CD
 
-### GitHub Secrets
+StreamKeeper tách riêng luồng triển khai **Backend/VPS**, **Frontend/Cloudflare Edge** và **Distributed Edge Worker**, tối ưu cho **VPS 2 vCPU / 1 GB RAM** (VPS không biên dịch code).
 
-Cấu hình tại **Settings → Secrets and variables → Actions**:
+### GitHub Actions Workflows & Quality Gate
 
-| Secret | Mô tả |
-| :--- | :--- |
-| `VPS_HOST` | IP hoặc domain của VPS |
-| `VPS_USER` | User SSH (vd. `root` / `ubuntu`) |
-| `VPS_KEY` | SSH private key |
-| `ENV_DOCKER` | Nội dung `docker/.env` — **bắt buộc** `SECRET_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`. Tuỳ chọn bền vững: `R2_*` (`R2_OFFLOAD_EARLY_SEGMENTS`, `R2_OFFLOAD_EXPORTS`, `R2_OFFLOAD_BACKUPS`), `B2_*` (Backblaze B2 3-2-1 backup), `DB_PRUNE_*`, `RETENTION_DAYS`, `IMAGE_REPO`, `IMAGE_TAG`. |
-| `R2_*` / `B2_*` *(tuỳ chọn)* | Secrets cho workflow hàng tuần [Weekly SQLite Backup DR Drill](.github/workflows/backup-dr-drill.yml) tự tải và kiểm chứng bản `.db.gz` mới nhất từ R2 / Backblaze B2 (kèm `UPTIME_TELEGRAM_BOT_TOKEN` / `UPTIME_TELEGRAM_CHAT_ID` để báo lỗi). |
-| `ENV_BACKEND` | Nội dung `backend/.env` (nếu có) |
-| `ENV_FRONTEND` | Nội dung `frontend/.env` (nếu có) |
+| Workflow | Trigger | Nhiệm vụ chính |
+| :--- | :--- | :--- |
+| [Build & Deploy to VPS](.github/workflows/deploy.yml) | Push `main` / PR / Manual | Chạy quality gate (`backend_quality`, `frontend_quality`, `gateway_quality`), build + Trivy scan 2 image GHCR (`streamkeeper-backend`, `streamkeeper-caddy`), deploy SSH/SCP lên VPS kèm auto-backup SQLite & auto-rollback nếu smoke test lỗi. |
+| [Deploy FE to Cloudflare Workers](.github/workflows/deploy-cloudflare.yml) | Push `main` (`frontend/**`) / Manual | Chạy dependency audit, lint, typecheck, `npm test`, build SPA và deploy `streamkeeper-console` (Static Assets + Edge BFF + R2/KV/Queues/Cron) lên Cloudflare Workers. |
+| [Build & Verify Rust Edge Worker](.github/workflows/edge-worker.yml) | Push `main` / PR (`edge-worker/**`, `transmuxer/**`) | Chạy `fmt`, `clippy -D warnings -D clippy::perf`, `cargo test`, `cargo audit`, build release binary `linux-amd64` + `linux-arm64` (GitHub Releases), push Docker image GHCR (Trivy scan) và tự redeploy Northflank qua `ENV_NORTHFLANK`. |
+| [Weekly SQLite Backup DR Drill](.github/workflows/backup-dr-drill.yml) | Chủ Nhật `03:17 UTC` / Manual | Tự chạy self-test và tải kiểm chứng toàn vẹn bản `.db.gz` mới nhất trên **Cloudflare R2** và **Backblaze B2**, cảnh báo Telegram nếu lỗi hoặc quá hạn. |
+| [Docker Image Cleanup (VPS)](.github/workflows/docker-cleanup.yml) | Hàng ngày `03:17 UTC` / Manual | Dọn image cũ trên VPS giữ lại tag đang chạy + `last-good` + `latest` để không đầy đĩa. |
+| **SonarQube Cloud** | Tự động trên `main` / PR | Quét Security & Reliability Quality Gate toàn repo theo [`sonar-project.properties`](sonar-project.properties). |
+
+### GitHub Secrets & Variables
+
+Cấu hình tại **Settings → Secrets and variables → Actions** (và Environments `production` / `staging` / `cloudflare`):
+
+| Tên | Phạm vi | Mô tả |
+| :--- | :--- | :--- |
+| `VPS_HOST`, `VPS_USER`, `VPS_KEY`, `VPS_SSH_FINGERPRINT` | Environment (`production`/`staging`) | Thông tin SSH & host fingerprint để deploy và dọn image trên VPS. |
+| `ENV_DOCKER` | Environment (`production`/`staging`) | Nội dung `docker/.env` (bắt buộc `SECRET_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`; tuỳ chọn `RECORDER_ENGINE`, `R2_*`, `B2_*`, `TIKTOK_WORKER_RESOLVER_*`, `POLAR_*`, `DB_PRUNE_*`, `RETENTION_DAYS`). |
+| `ENV_BACKEND`, `ENV_FRONTEND` | *(Tuỳ chọn)* | Override file `.env` riêng nếu cần. |
+| `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | Environment `cloudflare` | Deploy SPA + Edge BFF Worker `streamkeeper-console`. |
+| `CF_ORIGIN_URL`, `VITE_NODE_API_URL` *(Variables)* | Environment `cloudflare` | Origin HTTPS của VPS qua Cloudflare Tunnel (ví dụ `https://origin.example.com`) dùng cho Edge BFF proxy và cấu hình `MASTER_API_URL` trên `/nodes`. |
+| `ENV_NORTHFLANK` | Repository Secret *(tuỳ chọn)* | Danh sách nhiều dòng `project_id\|service1,service2\|api_token` để `edge-worker.yml` tự redeploy các node Northflank. |
+| `R2_*`, `B2_*`, `UPTIME_TELEGRAM_BOT_TOKEN`, `UPTIME_TELEGRAM_CHAT_ID` | Repository Secrets *(tuỳ chọn)* | Dùng cho workflow **Weekly SQLite Backup DR Drill** và cảnh báo sự cố. |
 
 > [!NOTE]
-> GHCR auth dùng sẵn `GITHUB_TOKEN` do GitHub cấp — không cần tạo secret riêng.
+> Xác thực GHCR dùng sẵn `GITHUB_TOKEN` của GitHub Actions — không cần tạo PAT riêng.
 
-### First admin trên VPS
-
-```bash
-cd ~/streamkeeper
-docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.prod.yml \
-  exec api python -m apps.bootstrap create-user admin@example.com
-```
-
-### Rollback
-
-Mỗi build trên GHCR có tag cố định theo commit SHA (`:${{ github.sha }}`). Pipeline tự backup SQLite sau khi dừng writer và tự khôi phục DB + tag cũ nếu smoke test thất bại.
-
-Rollback thủ công: **Actions** → **Build & Deploy to VPS** → **Run workflow** → chọn `environment` (`production` / `staging`) và điền commit SHA vào `rollback_tag`. Chi tiết xem [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
-
-### Port & domain
-
-Mặc định Pingora gateway (`caddy`) publish `127.0.0.1:8080:80` (hoặc `127.0.0.1:8088:80` trên staging) phía sau Cloudflare Tunnel hoặc Nginx/TLS terminator. **Không mở port `8081`** (`telegram-bot-api`) ra host. TLS được terminate ở edge, gateway chỉ nhận HTTP. Override mục `ports` trong `docker/docker-compose.sqlite.prod.yml` nếu cần đổi ánh xạ.
-
-### Vận hành trên VPS
+### Vận hành & Rollback trên VPS
 
 > [!IMPORTANT]
-> Luôn truyền **cả hai** file compose: file prod đổi tên project thành `streamkeeper`. Nếu chỉ truyền một file, Docker Compose sẽ tìm project `streamkeeper-sqlite` và báo `service "api" is not running`.
+> Trên VPS luôn truyền **cả hai** file compose vì file prod đổi project name thành `streamkeeper` (tránh báo `service "api" is not running`).
 
 ```bash
 cd ~/streamkeeper
 COMPOSE="docker compose -f docker/docker-compose.sqlite.yml -f docker/docker-compose.sqlite.prod.yml"
-$COMPOSE ps                                              # trạng thái container
+
+$COMPOSE ps                                                        # trạng thái container
 $COMPOSE logs -f worker | grep -E "finalize|upload_progress|locked"
-$COMPOSE exec api python -m apps.bootstrap create-user you@example.com
-$COMPOSE restart api worker                              # khởi động lại
+$COMPOSE exec api python -m apps.bootstrap create-user admin@example.com
+$COMPOSE exec api python -m apps.bootstrap list-users
+$COMPOSE exec api python -m apps.bootstrap restore-backup /path/to/backup.db.gz
+$COMPOSE restart api worker
 ```
 
-Biến `COMPOSE` chỉ tồn tại trong phiên SSH hiện tại — mở phiên mới phải khai báo lại.
+- **Litestream 60s RPO (tuỳ chọn):** gộp thêm `-f docker/docker-compose.litestream.yml` (cấu hình trong [`docker/litestream.yml`](docker/litestream.yml)).
+- **Port & TLS:** Pingora gateway (`caddy`) mặc định chỉ lắng nghe loopback `127.0.0.1:8080:80` (staging: `127.0.0.1:8088:80`) phía sau Cloudflare Tunnel hoặc reverse proxy TLS. Không mở port `8081` (`telegram-bot-api`) ra ngoài.
+- **Rollback thủ công:** **Actions** → **Build & Deploy to VPS** → **Run workflow** → chọn `environment` và nhập commit SHA vào `rollback_tag`. Chi tiết xem [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
 
-**Ops scripts:**
+**Ops scripts (`scripts/`):**
 
 ```bash
 bash scripts/healthcheck.sh                                          # sanity check one-shot
-API_KEY=sk_... BASE_URL=http://127.0.0.1:8080 bash scripts/loadtest.sh  # tải tăng dần, p50/p95/p99
-bash scripts/measure.sh before
-bash scripts/measure.sh after
-diff -u /tmp/sk-measure-before.txt /tmp/sk-measure-after.txt
-$COMPOSE exec -T api python - < scripts/check_tg.py                     # dung lượng đã đẩy lên Telegram
-sudo bash scripts/setup_vps_swap.sh                                    # zram + swap cho VPS 1GB
-python scripts/rehearse_rollback.py                                    # diễn tập rollback DB
-python scripts/verify_sqlite_backup.py --self-test                     # tự kiểm chứng script DR backup SQLite
-python scripts/cloudflare_setup.py --admin-emails you@example.com      # dry-run WAF, KV & R2 Lifecycle trên Cloudflare
+API_KEY=sk_... BASE_URL=http://127.0.0.1:8080 bash scripts/loadtest.sh
+bash scripts/measure.sh before && bash scripts/measure.sh after      # đo RAM/CPU/disk trước & sau
+$COMPOSE exec -T api python - < scripts/check_tg.py                  # thống kê dung lượng trên Telegram
+sudo bash scripts/setup_vps_swap.sh                                  # cấu hình zram + swap cho VPS 1GB
+python scripts/rehearse_rollback.py                                  # diễn tập rollback SQLite
+python scripts/verify_sqlite_backup.py --self-test                   # kiểm chứng DR backup SQLite
+python scripts/cloudflare_setup.py --admin-emails you@example.com    # dry-run WAF, KV & R2 Lifecycle
+python scripts/count_requests.py                                     # thống kê lượng request từ log
 ```
-
-### Dual-Auth & Edge nodes
-
-- **Dual-Auth** — Google OIDC (RS256 JWKS) song song API key `sk_...` hash SHA-256, kèm phân quyền `owner` / `admin`.
-- **Edge Worker độc lập** (`edge-worker/`) — binary Rust (`#![forbid(unsafe_code)]`) tách biệt hoàn toàn với DB/master settings, chỉ giao tiếp qua Node API với scoped token (`x-node-auth`).
 
 ---
 
 ## 📚 Documentation
 
-- [Sustainability Guide (3-2-1 Backup, Litestream, S3 BYOS, Edge & PWA)](docs/SUSTAINABILITY_GUIDE.md)
 - [Cloudflare Edge & Free-Tier Setup](docs/CLOUDFLARE_EDGE_SETUP.md)
+- [Sustainability Guide (3-2-1 Backup, Litestream, S3 BYOS, Edge & PWA)](docs/SUSTAINABILITY_GUIDE.md)
 - [Operations & Incident Runbook](docs/RUNBOOK.md)
 - [Deploy Checklist](docs/DEPLOY_CHECKLIST.md)
-- [Backend guide](backend/README.md)
-- [Frontend guide](frontend/README.md)
-- [Tài liệu tiếng Việt](backend/DOCUMENTATION_VI.md)
-- [Adapter guide](backend/ADAPTER_GUIDE.md)
-- [NOTICE / Third-party references](backend/NOTICE.md)
-- [Historical audits (archive)](docs/archive/)
+- [Rust Edge Worker Guide](edge-worker/README.md) · [Northflank Auto-Deploy Template](edge-worker/northflank.env.example)
+- [Cloudflare TikTok Edge Resolver](cloudflare/tiktok-resolver/README.md)
+- [Backend Guide](backend/README.md) · [API Documentation](backend/BACKEND_API_DOCUMENTATION.md) · [Operations](backend/OPERATIONS.md)
+- [Adapter Guide](backend/ADAPTER_GUIDE.md) · [Tài liệu tiếng Việt](backend/DOCUMENTATION_VI.md)
+- [Frontend Guide](frontend/README.md) · [Design System](frontend/DESIGN_SYSTEM.md)
+- [NOTICE / Third-party References](backend/NOTICE.md)
+- [Historical Audits (archive)](docs/archive/)
 
-Secrets trong `docker/.env` (và `.env` của `backend/`, `frontend/`) đều được **git-ignored** — secret không bao giờ được commit.
+Mọi file secret (`docker/.env`, `backend/.env`, `frontend/.env`) đều nằm trong `.gitignore` và không bao giờ được commit.
 
 ---
 
 ## 🤝 Contributing
 
 1. Fork repo và tạo branch (`feat/...`, `fix/...`).
-2. Cài dependencies rồi chạy quality gate trước khi mở PR:
-   `ruff check backend/`, `pytest -q`, `npm run typecheck && npm run lint && npm run test`, `cargo test`.
+2. Chạy đầy đủ quality gate trước khi mở PR:
+   - **Backend:** `uv run --directory backend ruff check .` và `uv run --directory backend pytest -q`
+   - **Frontend:** `cd frontend && npm run typecheck && npm run lint && npm test`
+   - **Rust:** `cargo clippy --locked --all-targets -- -D warnings -D clippy::perf` và `cargo test --locked` cho `transmuxer/`, `edge-worker/`, `gateway/`
 3. Giữ DAG frontend **0 import cycle** và tách component ra khỏi route file.
-4. Mô tả rõ thay đổi + kiểm thử trong PR. Workflow CI sẽ chạy quality gate, dependency audit và image scan trước khi deploy.
+4. Mô tả rõ thay đổi & kiểm chứng trong PR — CI và SonarQube Cloud sẽ tự chạy kiểm tra bảo mật, dependency audit và container scan.
 
 ---
 
 ## ⚠️ Disclaimer
 
-StreamKeeper là dự án **không chính thức**, không liên kết hay được bảo trợ bởi TikTok hoặc bất kỳ nền tảng nào khác. Người vận hành **tự chịu trách nhiệm** tuân thủ ToS của từng nền tảng và pháp luật hiện hành (bản quyền, quyền riêng tư, bảo vệ dữ liệu). Chỉ ghi hình nội dung bạn được phép ghi.
+StreamKeeper là dự án **không chính thức**, không liên kết hay được bảo trợ bởi TikTok hoặc bất kỳ nền tảng phát sóng nào khác. Người vận hành **tự chịu trách nhiệm** tuân thủ điều khoản dịch vụ (ToS) của từng nền tảng và pháp luật hiện hành (bản quyền, quyền riêng tư, bảo vệ dữ liệu). Chỉ ghi hình nội dung bạn được phép ghi.
 
 Chi tiết: [`backend/NOTICE.md`](backend/NOTICE.md). Repo hiện chưa có file `LICENSE` chính thức — liên hệ maintainer nếu cần làm rõ điều khoản sử dụng.
 
