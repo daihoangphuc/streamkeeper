@@ -108,6 +108,54 @@ async def test_r2_offload_streams_large_files_without_full_ram_buffer(tmp_path):
     assert received[0][1] == str(len(payload))
 
 
+@pytest.mark.asyncio
+async def test_r2_streaming_upload_uses_unsigned_payload_over_https(tmp_path):
+    """Avoid double-reading multi-MB files for SHA-256 over HTTPS on 2 vCPU VPS."""
+    large_file = tmp_path / "seg_00001.ts"
+    large_file.write_bytes(os.urandom(300 * 1024))
+    seen_sha_headers: list[str | None] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        await request.aread()
+        seen_sha_headers.append(request.headers.get("x-amz-content-sha256"))
+        return httpx.Response(200)
+
+    client = R2OffloadClient(
+        endpoint_url="https://acc12345678.r2.cloudflarestorage.com",
+        bucket="streamkeeper-assets",
+        access_key_id="AK_TEST",
+        secret_access_key="SK_TEST",
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        ok = await client.put_file(str(large_file), "hot/s1/seg_00001.ts", "video/mp2t", client=http)
+    assert ok is True
+    assert seen_sha_headers == ["UNSIGNED-PAYLOAD"]
+
+
+@pytest.mark.asyncio
+async def test_telegram_client_isolates_download_pool_and_compose_profiles_bot_api():
+    from packages.core.settings import Settings
+    from packages.storage.telegram_client import TelegramClient
+
+    cfg = Settings(
+        telegram_bot_token="123456:ABC-DEF",
+        telegram_chat_id="-1001234567890",
+        telegram_api_base="https://api.telegram.org",
+        secret_key="some_test_secret_key_that_is_long_enough_to_pass_validation",
+    )
+    tg = TelegramClient(cfg)
+    try:
+        assert tg._get_download_client() is tg._download_client
+        assert tg._download_client is not tg._client
+    finally:
+        await tg.close()
+    assert tg._client.is_closed
+    assert tg._download_client.is_closed
+
+    compose = (ROOT / "docker/docker-compose.sqlite.yml").read_text(encoding="utf-8")
+    assert 'profiles: ["local-bot-api"]' in compose
+
+
 def test_orjson_logging_middleware_header_cache_and_mask_fastpath():
     dumped = _json_dumps_fast({"event": "ok", "id": uuid7()})
     assert '"event":"ok"' in dumped

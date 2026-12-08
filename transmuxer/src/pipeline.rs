@@ -363,7 +363,7 @@ where
     Ok(())
 }
 
-fn dispatch_flv_event(ev: FlvEvent, segmenter: &mut HlsSegmenter) -> Result<()> {
+fn dispatch_flv_event(ev: FlvEvent<'_>, segmenter: &mut HlsSegmenter) -> Result<()> {
     match ev {
         FlvEvent::VideoConfig { codec } => segmenter.configure_video(codec),
         FlvEvent::AudioConfig => segmenter.configure_audio(),
@@ -373,8 +373,8 @@ fn dispatch_flv_event(ev: FlvEvent, segmenter: &mut HlsSegmenter) -> Result<()> 
             pts_90k,
             dts_90k,
             is_keyframe,
-        } => segmenter.push_video(codec, &annex_b, pts_90k, dts_90k, is_keyframe),
-        FlvEvent::AudioFrame { adts, pts_90k } => segmenter.push_audio(&adts, pts_90k),
+        } => segmenter.push_video(codec, annex_b, pts_90k, dts_90k, is_keyframe),
+        FlvEvent::AudioFrame { adts, pts_90k } => segmenter.push_audio(adts, pts_90k),
     }
 }
 

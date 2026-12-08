@@ -547,6 +547,10 @@ async def seek_hint(
         False,
         description="Hover pre-warm: pull only the hovered segment without look-ahead window",
     ),
+    ahead: bool = Query(
+        False,
+        description="Continuous playhead lookahead warm: non-cancelling background warm for upcoming segments",
+    ),
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
@@ -573,21 +577,33 @@ async def seek_hint(
         segment = resolved
     elif has_clip_range and (segment < int(seg_start) or segment > int(seg_end)):
         raise HTTPException(status_code=403, detail="segment out of recording range")
-    from apps.api.routers._telegram_media import warm_seek_cache
+    from apps.api.routers._telegram_media import warm_ahead_cache, warm_seek_cache
 
+    is_ahead = ahead is True
     is_hover = hover is True
-    warm_window = 0 if is_hover else 3
+    warm_window = 0 if (is_hover and not is_ahead) else 3
     if has_clip_range:
         warm_window = min(warm_window, max(0, int(seg_end) - int(segment)))
-    _spawn_background_task(
-        warm_seek_cache(
-            storage,
-            row.storage_key,
-            storage.settings,
-            segment,
-            window=warm_window,
+    if is_ahead:
+        _spawn_background_task(
+            warm_ahead_cache(
+                storage,
+                row.storage_key,
+                storage.settings,
+                segment,
+                window=warm_window,
+            )
         )
-    )
+    else:
+        _spawn_background_task(
+            warm_seek_cache(
+                storage,
+                row.storage_key,
+                storage.settings,
+                segment,
+                window=warm_window,
+            )
+        )
     return Response(status_code=202)
 
 

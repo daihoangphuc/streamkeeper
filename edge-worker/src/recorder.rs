@@ -1214,12 +1214,22 @@ pub async fn run_recording_job(
                 break;
             }
 
+            // Pace live uploads to at most 2 segments per 4s tick and check cancellation
+            // between uploads so slow VPS/Telegram responses never starve stop signals,
+            // progress heartbeats, or the no-data watchdog (any backlog drains next tick
+            // and during finalization).
+            const MAX_LIVE_UPLOADS_PER_TICK: usize = 2;
+            let mut uploaded_this_tick = 0usize;
             for seg in &disk_segs {
-                if state.session_terminated {
+                if state.session_terminated
+                    || cancel.is_cancelled()
+                    || uploaded_this_tick >= MAX_LIVE_UPLOADS_PER_TICK
+                {
                     break;
                 }
                 if !state.uploaded_segments.contains(seg) {
                     state.upload_segment(ctx, &session_id, &sdir, seg).await;
+                    uploaded_this_tick += 1;
                 }
             }
             if state.session_terminated {

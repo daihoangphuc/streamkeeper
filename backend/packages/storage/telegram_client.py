@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import os
 import random
 import zlib
@@ -14,6 +15,7 @@ from packages.core.logging import _mask_string, get_logger
 from packages.core.settings import Settings
 
 log = get_logger(__name__)
+_HTTP2_AVAILABLE = importlib.util.find_spec("h2") is not None
 
 # Shared retry schedule for bot API calls (read-only in every caller).
 _RETRY_BACKOFF = (1, 2, 5, 10, 30)
@@ -128,13 +130,30 @@ class TelegramClient:
         self._max_retries = settings.telegram_max_retries
         self._request_timeout = settings.telegram_request_timeout
 
+        use_http2 = _HTTP2_AVAILABLE and self._api_base.lower().startswith("https://")
         limits = httpx.Limits(
             max_connections=32,
             max_keepalive_connections=16,
             keepalive_expiry=30.0,
         )
         timeout = httpx.Timeout(self._request_timeout, connect=15.0, pool=15.0)
-        self._client = httpx.AsyncClient(timeout=timeout, limits=limits)
+        self._client = httpx.AsyncClient(timeout=timeout, limits=limits, http2=use_http2)
+        self._default_client = self._client
+        self._default_client_request = self._client.request
+        self._default_client_stream = self._client.stream
+        # Isolate interactive playback reads (getFile + segment stream) from heavy
+        # multi-MB sendDocument uploads so live recording bursts never evict playback
+        # keep-alive TLS connections or exhaust pool slots.
+        download_limits = httpx.Limits(
+            max_connections=24,
+            max_keepalive_connections=12,
+            keepalive_expiry=45.0,
+        )
+        self._download_client = httpx.AsyncClient(
+            timeout=httpx.Timeout(min(float(self._request_timeout), 25.0), connect=5.0, pool=5.0),
+            limits=download_limits,
+            http2=use_http2,
+        )
         self._get_file_timeout = httpx.Timeout(
             min(float(self._request_timeout), 12.0), connect=5.0, pool=5.0
         )
@@ -430,8 +449,20 @@ class TelegramClient:
                 method=method,
             )
 
+    def _get_download_client(self) -> httpx.AsyncClient:
+        """Return dedicated playback download pool unless a test swapped or mocked `self._client`."""
+        if (
+            self._client is self._default_client
+            and self._client.request == self._default_client_request
+            and self._client.stream == self._default_client_stream
+        ):
+            return self._download_client
+        return self._client
+
     async def close(self):
         await self._client.aclose()
+        if self._download_client is not self._client and not self._download_client.is_closed:
+            await self._download_client.aclose()
 
     async def _wait_for_rate_limit(self, is_heavy: bool, *, token_key: str | None = None):
         async with self._rate_limiter:
@@ -466,19 +497,21 @@ class TelegramClient:
         max_attempts: int | None = None,
         backoff: tuple[float, ...] = _RETRY_BACKOFF,
         max_retry_after: float = 60.0,
+        http_client: httpx.AsyncClient | None = None,
         **kwargs,
     ) -> httpx.Response:
         url = f"{self._api_base}{url_path}"
         attempts = 0
         limit_attempts = max(1, int(max_attempts if max_attempts is not None else self._max_retries))
         is_heavy = any(x in url_path for x in ("sendDocument", "sendPhoto"))
+        client = http_client if http_client is not None else self._client
 
         while True:
             attempts += 1
             await self._wait_for_rate_limit(is_heavy, token_key=rate_limit_key)
             masked_url = self._redact_url(url)
             try:
-                response = await self._client.request(method, url, **kwargs)
+                response = await client.request(method, url, **kwargs)
 
                 if response.status_code == 429:
                     retry_after = 1.0
@@ -800,6 +833,7 @@ class TelegramClient:
             max_attempts=2,
             backoff=(0.25, 0.75),
             max_retry_after=3.0,
+            http_client=self._get_download_client(),
             json={"file_id": file_id},
             timeout=self._get_file_timeout,
         )
@@ -937,11 +971,12 @@ class TelegramClient:
         attempts = [(tok, clean_path) for tok in token_candidates for clean_path in path_candidates]
 
         last_exc: Exception | None = None
+        dl_client = self._get_download_client()
         for idx, (tok, clean_path) in enumerate(attempts):
             url = f"{self._api_base}/file/bot{tok}/{clean_path}"
             masked_url = self._redact_url(url)
             try:
-                async with self._client.stream("GET", url, timeout=self._download_timeout) as r:
+                async with dl_client.stream("GET", url, timeout=self._download_timeout) as r:
                     if int(getattr(r, "status_code", 200) or 200) >= 400:
                         desc = ""
                         try:

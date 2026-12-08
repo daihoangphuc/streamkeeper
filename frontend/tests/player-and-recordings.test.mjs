@@ -197,6 +197,39 @@ await test("player and recordings regressions", async () => {
       bucket: 2,
     });
 
+    // 7b) Continuous playhead ahead-warm gate & micro-gap jumper
+    const aheadState0 = { lastBucket: -1, lastSentAt: 0 };
+    assert.deepEqual(prefs.shouldDispatchPlayheadAheadWarm(aheadState0, 31, 600, 1000), {
+      shouldSend: true,
+      bucket: 1,
+    });
+    const aheadState1 = { lastBucket: 1, lastSentAt: 1000 };
+    // Near end of recording is suppressed
+    assert.deepEqual(prefs.shouldDispatchPlayheadAheadWarm(aheadState1, 599, 600, 10_000), {
+      shouldSend: false,
+      bucket: 1,
+    });
+    // Cross-bucket within 4000ms minInterval is suppressed, allowed after 4000ms
+    assert.deepEqual(prefs.shouldDispatchPlayheadAheadWarm(aheadState1, 52, 600, 3500), {
+      shouldSend: false,
+      bucket: 2,
+    });
+    assert.deepEqual(prefs.shouldDispatchPlayheadAheadWarm(aheadState1, 52, 600, 5500), {
+      shouldSend: true,
+      bucket: 2,
+    });
+
+    // Micro-gap jump across a 0.35s discontinuity gap, ignored if comfortably buffered or gap too wide
+    const gappedRanges = [
+      { start: 0, end: 10.0 },
+      { start: 10.35, end: 20.0 },
+      { start: 30.0, end: 40.0 },
+    ];
+    assert.equal(prefs.findBufferedGapJumpTarget(gappedRanges, 5.0), null);
+    const jumpTarget = prefs.findBufferedGapJumpTarget(gappedRanges, 10.0);
+    assert.ok(jumpTarget !== null && Math.abs(jumpTarget - 10.39) < 1e-6);
+    assert.equal(prefs.findBufferedGapJumpTarget(gappedRanges, 20.0), null);
+
     // 8) Broadcast title resolution replaces raw UUID storage keys with friendly titles
     assert.equal(recDisplay.isUuidLikeLabel("b8cf22c7-2019-4b4b-b014-cfaf99f18fe7"), true);
     assert.equal(recDisplay.isUuidLikeLabel("luna.streams · 2026-07-20"), false);

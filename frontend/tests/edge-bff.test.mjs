@@ -92,7 +92,8 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
     assert.ok(sealed.startsWith("v2."), "sealed cookie uses v2 AAD-bound prefix");
     const unsealed = await bff.unsealJson(sealed, SECRET);
     assert.deepEqual(unsealed, { mode: "api_key", token: "sk_abc", exp: 9999999999 });
-    assert.equal(await bff.unsealJson(sealed.slice(0, -2) + "xx", SECRET), null);
+    const tamperedTail = (sealed.at(-2) === "A" ? "B" : "A") + (sealed.at(-1) === "A" ? "B" : "A");
+    assert.equal(await bff.unsealJson(sealed.slice(0, -2) + tamperedTail, SECRET), null);
     assert.equal(await bff.unsealJson(sealed, "wrong-secret-000000000000"), null);
 
     // 2) Graceful capability probe when BFF secret is unset
@@ -1238,8 +1239,90 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
           undefined,
           "oversized >16MB media must bypass Worker cache copy",
         );
+
+        // (d) Signed finished VOD .m3u8 (X-StreamKeeper-Vod: 1) caches at Edge; live .m3u8 stays uncached
+        const origCaches = globalThis.caches;
+        const origFetchForWorker = globalThis.fetch;
+        const vodManifestUrl = `https://streamkeeper.dpdns.org/media/s-vod/index.m3u8?exp=${Math.floor(Date.now() / 1000) + 3600}&sig=abc&p=1`;
+        const liveManifestUrl = `https://streamkeeper.dpdns.org/media/s-live/index.m3u8?exp=${Math.floor(Date.now() / 1000) + 3600}&sig=abc&p=1`;
+        let originVodHits = 0;
+        let originLiveHits = 0;
+        globalThis.caches = { default: fakeCache };
+        globalThis.fetch = async (target) => {
+          const href = String(target);
+          if (href.includes("/s-vod/index.m3u8")) {
+            originVodHits += 1;
+            return new Response("#EXTM3U\n#EXTINF:10.0,\nseg_00000.ts\n#EXT-X-ENDLIST\n", {
+              status: 200,
+              headers: {
+                "Content-Type": "application/vnd.apple.mpegurl",
+                "Cache-Control": "private, max-age=300",
+                "X-StreamKeeper-Vod": "1",
+              },
+            });
+          }
+          if (href.includes("/s-live/index.m3u8")) {
+            originLiveHits += 1;
+            return new Response("#EXTM3U\n#EXTINF:10.0,\nseg_00000.ts\n", {
+              status: 200,
+              headers: {
+                "Content-Type": "application/vnd.apple.mpegurl",
+                "Cache-Control": "no-store",
+              },
+            });
+          }
+          return new Response("not found", { status: 404 });
+        };
+        try {
+          const workerEnv = {
+            ASSETS: { fetch: async () => new Response("asset") },
+            ORIGIN_URL: "https://origin.streamkeeper.dpdns.org",
+          };
+          const vod1 = await workerMod.default.fetch(
+            new Request(vodManifestUrl),
+            workerEnv,
+            fakeCtx,
+          );
+          assert.equal(vod1.status, 200);
+          assert.equal(vod1.headers.get("x-streamkeeper-edge-cache"), "MISS");
+          assert.match(await vod1.text(), /#EXT-X-ENDLIST/);
+          await Promise.allSettled(waitPromises);
+
+          const vod2 = await workerMod.default.fetch(
+            new Request(vodManifestUrl),
+            workerEnv,
+            fakeCtx,
+          );
+          assert.equal(vod2.status, 200);
+          assert.equal(vod2.headers.get("x-streamkeeper-edge-cache"), "HIT");
+          assert.match(await vod2.text(), /#EXT-X-ENDLIST/);
+          assert.equal(originVodHits, 1, "second VOD .m3u8 request must hit Cloudflare Edge Cache");
+
+          const live1 = await workerMod.default.fetch(
+            new Request(liveManifestUrl),
+            workerEnv,
+            fakeCtx,
+          );
+          assert.equal(live1.status, 200);
+          await live1.text();
+          const live2 = await workerMod.default.fetch(
+            new Request(liveManifestUrl),
+            workerEnv,
+            fakeCtx,
+          );
+          assert.equal(live2.status, 200);
+          await live2.text();
+          assert.equal(
+            originLiveHits,
+            2,
+            "live .m3u8 without X-StreamKeeper-Vod must never be cached",
+          );
+        } finally {
+          globalThis.caches = origCaches;
+          globalThis.fetch = origFetchForWorker;
+        }
       } finally {
-        fs.rmSync(workerProbeFile, { force: true });
+        fs.rmSync(workerProbeFile, { force: true, maxRetries: 5, retryDelay: 50 });
       }
     }
 
@@ -1691,10 +1774,11 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
     }
   } finally {
     globalThis.fetch = origFetch;
-    fs.rmSync(probeFile, { force: true });
-    fs.rmSync(queueProbeFile, { force: true });
-    fs.rmSync(uptimeProbeFile, { force: true });
-    fs.rmSync(r2ProbeFile, { force: true });
+    const rmOpts = { force: true, maxRetries: 5, retryDelay: 50 };
+    fs.rmSync(probeFile, rmOpts);
+    fs.rmSync(queueProbeFile, rmOpts);
+    fs.rmSync(uptimeProbeFile, rmOpts);
+    fs.rmSync(r2ProbeFile, rmOpts);
   }
 
   console.log("edge BFF session, chunking, PKCE, CSRF & proxy regressions: OK");

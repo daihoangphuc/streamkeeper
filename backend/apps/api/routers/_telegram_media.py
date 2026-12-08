@@ -919,9 +919,9 @@ async def _prefetch_next(
         async def do_prefetch(target_key: str):
             partial_path: str | None = None
             bg_sem = _get_bg_media_semaphore()
-            await _wait_for_foreground_idle()
+            await _wait_for_active_seeks(prefix)
             async with bg_sem, _KeyLock(target_key):
-                await _wait_for_foreground_idle()
+                await _wait_for_active_seeks(prefix)
                 target_c_path = store.cache_path_for(target_key)
                 if await asyncio.to_thread(os.path.exists, target_c_path):
                     return
@@ -1255,7 +1255,7 @@ async def warm_seek_cache(
                             TelegramObject.state == "uploaded",
                         )
                         .order_by(TelegramObject.storage_key)
-                        .limit(window + 1)
+                        .limit((window + 1) * 2)
                     )
                 ).scalars().all()
 
@@ -1316,6 +1316,89 @@ async def warm_seek_cache(
 
     task = asyncio.create_task(_runner())
     _SEEK_WARM_TASKS[task_key] = task
+
+
+async def warm_ahead_cache(
+    store: TelegramStorage,
+    manifest_key: str,
+    settings: Settings,
+    target_segment: int,
+    window: int = 3,
+) -> None:
+    """Non-cancelling continuous playhead lookahead warm.
+
+    Eliminates the prefetch blindspot when Cloudflare R2, Cloudflare Edge Cache,
+    or Pingora `tg_cache` serves earlier segments directly (so FastAPI never sees
+    those segment requests and `_spawn_prefetch_next` cannot fire). Unlike
+    `warm_seek_cache`, this never cancels active opening/seek warm tasks and stays
+    strictly bounded by the 1-slot global background gate on a 2 vCPU / 1 GB VPS.
+    """
+    window = max(0, min(6, int(window)))
+    prefix = store.prefix_of(manifest_key)
+    start_idx = max(0, int(target_segment))
+    end_idx = start_idx + window
+
+    async def _runner() -> None:
+        try:
+            async with session_scope() as session:
+                seg_start = f"{prefix}/seg_{start_idx:05d}"
+                seg_end = f"{prefix}/seg_{end_idx:05d}z"
+                objects = (
+                    await session.execute(
+                        select(TelegramObject)
+                        .where(
+                            TelegramObject.storage_key >= seg_start,
+                            TelegramObject.storage_key <= seg_end,
+                            storage_key_prefix_filter(TelegramObject.storage_key, f"{prefix}/seg_"),
+                            TelegramObject.state == "uploaded",
+                        )
+                        .order_by(TelegramObject.storage_key)
+                        .limit((window + 1) * 2)
+                    )
+                ).scalars().all()
+
+            if not objects:
+                return
+
+            to_warm = []
+            for obj in objects:
+                c_path = store.cache_path_for(obj.storage_key)
+                if not await asyncio.to_thread(os.path.exists, c_path):
+                    to_warm.append(obj)
+
+            if not to_warm:
+                return
+
+            bg_sem = _get_bg_media_semaphore()
+            for obj in to_warm:
+                await _wait_for_active_seeks(prefix)
+                async with bg_sem:
+                    await _wait_for_active_seeks(prefix)
+                    try:
+                        await _download_key_to_cache(
+                            store, obj.storage_key, settings, prefetched_obj=obj
+                        )
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:  # noqa: BLE001
+                        log.debug(
+                            "playback.ahead_warm_one_failed",
+                            key=obj.storage_key,
+                            error=_mask_string(str(exc)),
+                        )
+            log.debug(
+                "playback.ahead_warm_done",
+                prefix=prefix,
+                target=start_idx,
+                warmed=len(to_warm),
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            log.debug("playback.ahead_warm_failed", prefix=prefix, error=_mask_string(str(exc)))
+
+    task = asyncio.create_task(_runner())
+    _track_prefetch_task(prefix, task)
 
 
 async def warm_export_cache(
@@ -1962,17 +2045,24 @@ async def serve_media_telegram(
         body = await _load_clean_manifest_body(store, key, settings)
         # ENDLIST có sẵn = manifest đã là VOD chốt, không thể còn phiên nào đang
         # live nữa -> bỏ hẳn DB check. Chỉ tra DB khi ENDLIST còn thiếu.
-        if "#EXT-X-ENDLIST" not in body and not await _session_still_recording(key):
+        is_vod = "#EXT-X-ENDLIST" in body
+        if not is_vod and not await _session_still_recording(key):
             body = _ensure_vod(body)
+            is_vod = True
         if seg_range:
             body = filter_hls_manifest_by_range(body, seg_range)
         rewritten = _rewrite_manifest(
             body, exp, sig, seg_range=seg_range, manifest_name=manifest_name
         )
+        manifest_headers = (
+            {"Cache-Control": "no-store", "X-StreamKeeper-Vod": "1"}
+            if is_vod
+            else {"Cache-Control": "no-store"}
+        )
         return Response(
             content=rewritten,
             media_type=media_type,
-            headers={"Cache-Control": "no-store"},
+            headers=manifest_headers,
         )
 
     if ext == ".ts":
@@ -1997,7 +2087,10 @@ async def serve_media_telegram(
             _spawn_prefetch_next(key, store, settings, seg_range=seg_range)
 
         headers = _build_media_headers(key, dl, "local-cache")
-        return _GuardedFileResponse(cache_path, headers=headers, media_type=media_type)
+        # Serving an already-materialized local disk segment uses zero Telegram
+        # bandwidth; return plain FileResponse so background look-ahead warming
+        # overlaps cleanly with the WAN transfer to the browser.
+        return FileResponse(cache_path, headers=headers, media_type=media_type)
 
     async with session_scope() as session:
         stmt = select(TelegramObject).where(TelegramObject.storage_key == key)

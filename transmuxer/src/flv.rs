@@ -21,21 +21,23 @@ const H264_AUD: [u8; 6] = [0x00, 0x00, 0x00, 0x01, 0x09, 0xF0];
 const HEVC_AUD: [u8; 7] = [0x00, 0x00, 0x00, 0x01, 0x46, 0x01, 0x50];
 
 /// Parsed media event emitted by [`FlvDemuxer`].
+/// Borrows frame slices directly from reusable demuxer scratch buffers for zero
+/// per-frame heap allocations on the live recording hot path.
 #[derive(Debug)]
-pub enum FlvEvent {
+pub enum FlvEvent<'a> {
     VideoConfig {
         codec: VideoCodec,
     },
     AudioConfig,
     VideoFrame {
         codec: VideoCodec,
-        annex_b: Vec<u8>,
+        annex_b: &'a [u8],
         pts_90k: i64,
         dts_90k: i64,
         is_keyframe: bool,
     },
     AudioFrame {
-        adts: Vec<u8>,
+        adts: &'a [u8],
         pts_90k: i64,
     },
 }
@@ -128,8 +130,9 @@ pub struct FlvDemuxer {
     // 32-bit FLV millisecond timestamp unwrap state
     last_raw_ts_ms: Option<u32>,
     ts_wrap_offset_ms: i64,
-    // Scratch buffer reused across frames to minimize heap churn
+    // Scratch buffers reused across frames to eliminate per-frame heap allocations
     frame_scratch: Vec<u8>,
+    adts_scratch: Vec<u8>,
 }
 
 impl Default for FlvDemuxer {
@@ -153,6 +156,7 @@ impl FlvDemuxer {
             last_raw_ts_ms: None,
             ts_wrap_offset_ms: 0,
             frame_scratch: Vec::with_capacity(32 * 1024),
+            adts_scratch: Vec::with_capacity(2 * 1024),
         }
     }
 
@@ -169,7 +173,7 @@ impl FlvDemuxer {
     /// Feed a chunk of network bytes and invoke `on_event` for every parsed FLV tag.
     pub fn push_bytes<F>(&mut self, chunk: &[u8], mut on_event: F) -> Result<()>
     where
-        F: FnMut(FlvEvent) -> Result<()>,
+        F: FnMut(FlvEvent<'_>) -> Result<()>,
     {
         self.buf.extend_from_slice(chunk);
 
@@ -259,7 +263,7 @@ impl FlvDemuxer {
         i64::from(raw_ts_ms) + self.ts_wrap_offset_ms
     }
 
-    fn handle_audio_tag(&mut self, data: &[u8], dts_ms: i64) -> Result<Option<FlvEvent>> {
+    fn handle_audio_tag(&mut self, data: &[u8], dts_ms: i64) -> Result<Option<FlvEvent<'_>>> {
         if data.is_empty() {
             return Ok(None);
         }
@@ -288,11 +292,11 @@ impl FlvDemuxer {
                     // Wait until AudioSpecificConfig arrives.
                     return Ok(None);
                 };
-                let mut adts = Vec::with_capacity(7 + raw_aac.len());
-                cfg.write_adts_header(&mut adts, raw_aac.len())?;
-                adts.extend_from_slice(raw_aac);
+                self.adts_scratch.clear();
+                cfg.write_adts_header(&mut self.adts_scratch, raw_aac.len())?;
+                self.adts_scratch.extend_from_slice(raw_aac);
                 Ok(Some(FlvEvent::AudioFrame {
-                    adts,
+                    adts: &self.adts_scratch,
                     pts_90k: dts_ms * 90,
                 }))
             }
@@ -300,7 +304,7 @@ impl FlvDemuxer {
         }
     }
 
-    fn handle_video_tag(&mut self, data: &[u8], dts_ms: i64) -> Result<Option<FlvEvent>> {
+    fn handle_video_tag(&mut self, data: &[u8], dts_ms: i64) -> Result<Option<FlvEvent<'_>>> {
         if data.is_empty() {
             return Ok(None);
         }
@@ -362,7 +366,7 @@ impl FlvDemuxer {
         }
     }
 
-    fn handle_enhanced_video_tag(&mut self, data: &[u8], dts_ms: i64) -> Result<Option<FlvEvent>> {
+    fn handle_enhanced_video_tag(&mut self, data: &[u8], dts_ms: i64) -> Result<Option<FlvEvent<'_>>> {
         if data.len() < 5 {
             return Ok(None);
         }
@@ -511,7 +515,7 @@ impl FlvDemuxer {
         dts_ms: i64,
         cts_ms: i64,
         is_keyframe_hdr: bool,
-    ) -> Result<Option<FlvEvent>> {
+    ) -> Result<Option<FlvEvent<'_>>> {
         let len_size = self.nal_length_size;
         let mut pos = 0usize;
         let mut nal_slices: Vec<&[u8]> = Vec::with_capacity(8);
@@ -585,7 +589,7 @@ impl FlvDemuxer {
 
         Ok(Some(FlvEvent::VideoFrame {
             codec: VideoCodec::H264,
-            annex_b: self.frame_scratch.clone(),
+            annex_b: &self.frame_scratch,
             pts_90k,
             dts_90k,
             is_keyframe,
@@ -598,7 +602,7 @@ impl FlvDemuxer {
         dts_ms: i64,
         cts_ms: i64,
         is_keyframe_hdr: bool,
-    ) -> Result<Option<FlvEvent>> {
+    ) -> Result<Option<FlvEvent<'_>>> {
         let len_size = self.nal_length_size;
         let mut pos = 0usize;
         let mut nal_slices: Vec<&[u8]> = Vec::with_capacity(8);
@@ -686,7 +690,7 @@ impl FlvDemuxer {
 
         Ok(Some(FlvEvent::VideoFrame {
             codec: VideoCodec::Hevc,
-            annex_b: self.frame_scratch.clone(),
+            annex_b: &self.frame_scratch,
             pts_90k,
             dts_90k,
             is_keyframe,
@@ -737,6 +741,47 @@ mod tests {
         out
     }
 
+    #[derive(Debug)]
+    enum OwnedFlvEvent {
+        VideoConfig,
+        AudioConfig,
+        VideoFrame {
+            codec: VideoCodec,
+            annex_b: Vec<u8>,
+            pts_90k: i64,
+            dts_90k: i64,
+            is_keyframe: bool,
+        },
+        AudioFrame {
+            adts: Vec<u8>,
+            pts_90k: i64,
+        },
+    }
+
+    fn into_owned(ev: FlvEvent<'_>) -> OwnedFlvEvent {
+        match ev {
+            FlvEvent::VideoConfig { .. } => OwnedFlvEvent::VideoConfig,
+            FlvEvent::AudioConfig => OwnedFlvEvent::AudioConfig,
+            FlvEvent::VideoFrame {
+                codec,
+                annex_b,
+                pts_90k,
+                dts_90k,
+                is_keyframe,
+            } => OwnedFlvEvent::VideoFrame {
+                codec,
+                annex_b: annex_b.to_vec(),
+                pts_90k,
+                dts_90k,
+                is_keyframe,
+            },
+            FlvEvent::AudioFrame { adts, pts_90k } => OwnedFlvEvent::AudioFrame {
+                adts: adts.to_vec(),
+                pts_90k,
+            },
+        }
+    }
+
     #[test]
     fn demuxer_parses_avc_and_aac_across_fragmented_chunks() {
         let mut stream = Vec::new();
@@ -769,7 +814,7 @@ mod tests {
         for chunk in stream.chunks(7) {
             demux
                 .push_bytes(chunk, |ev| {
-                    events.push(ev);
+                    events.push(into_owned(ev));
                     Ok(())
                 })
                 .expect("push chunk");
@@ -777,7 +822,7 @@ mod tests {
 
         assert_eq!(events.len(), 4);
         match &events[2] {
-            FlvEvent::VideoFrame {
+            OwnedFlvEvent::VideoFrame {
                 codec,
                 annex_b,
                 pts_90k,
@@ -796,7 +841,7 @@ mod tests {
             other => panic!("expected VideoFrame, got {other:?}"),
         }
         match &events[3] {
-            FlvEvent::AudioFrame { adts, pts_90k } => {
+            OwnedFlvEvent::AudioFrame { adts, pts_90k } => {
                 assert_eq!(*pts_90k, 100 * 90);
                 assert_eq!(adts.len(), 7 + 4);
                 assert_eq!(adts[0], 0xFF);
@@ -848,13 +893,13 @@ mod tests {
         let mut d1 = FlvDemuxer::new();
         let mut ev1 = Vec::new();
         d1.push_bytes(&legacy, |e| {
-            ev1.push(e);
+            ev1.push(into_owned(e));
             Ok(())
         })
         .expect("legacy hevc");
         assert_eq!(ev1.len(), 2);
         match &ev1[1] {
-            FlvEvent::VideoFrame {
+            OwnedFlvEvent::VideoFrame {
                 codec,
                 annex_b,
                 pts_90k,
@@ -889,13 +934,13 @@ mod tests {
         let mut d2 = FlvDemuxer::new();
         let mut ev2 = Vec::new();
         d2.push_bytes(&enhanced, |e| {
-            ev2.push(e);
+            ev2.push(into_owned(e));
             Ok(())
         })
         .expect("enhanced hevc");
         assert_eq!(ev2.len(), 2);
         match &ev2[1] {
-            FlvEvent::VideoFrame {
+            OwnedFlvEvent::VideoFrame {
                 codec,
                 pts_90k,
                 dts_90k,

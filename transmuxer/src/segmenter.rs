@@ -1,9 +1,10 @@
 //! Keyframe-aligned HLS segmenter with atomic `.ts.tmp` -> `seg_NNNNN.ts`
 //! rotation and `append_list` `index.m3u8` updates matching StreamKeeper's contract.
 
+use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::error::Result;
 use crate::mpegts::{MpegTsMuxer, VideoCodec, INITIAL_PTS_OFFSET_90K};
@@ -55,9 +56,125 @@ struct OpenSegment {
     discontinuity_before: bool,
 }
 
+struct PlaylistState {
+    path: PathBuf,
+    header_lines: Vec<String>,
+    body_buf: String,
+    last_body_was_discontinuity: bool,
+    seen_any_segment: bool,
+    target_duration: u32,
+}
+
+impl PlaylistState {
+    fn load(path: PathBuf, min_target_duration: u32) -> Result<Self> {
+        let mut header_lines = Vec::new();
+        let mut body_buf = String::with_capacity(1024);
+        let mut seen_any_segment = false;
+        let mut last_body_was_discontinuity = false;
+        let mut target_duration = min_target_duration.max(1);
+
+        if path.exists() {
+            let existing = fs::read_to_string(&path)?;
+            for raw in existing.lines() {
+                let line = raw.trim();
+                if line.is_empty() || line == "#EXT-X-ENDLIST" {
+                    continue;
+                }
+                if let Some(rest) = line.strip_prefix("#EXT-X-TARGETDURATION:") {
+                    if let Ok(parsed) = rest.trim().parse::<u32>() {
+                        target_duration = target_duration.max(parsed);
+                    }
+                    continue;
+                }
+                if !seen_any_segment
+                    && (line == "#EXTM3U"
+                        || line.starts_with("#EXT-X-VERSION:")
+                        || line.starts_with("#EXT-X-MEDIA-SEQUENCE:")
+                        || line == "#EXT-X-INDEPENDENT-SEGMENTS"
+                        || line.starts_with("#EXT-X-PLAYLIST-TYPE:"))
+                {
+                    if !line.starts_with("#EXT-X-PLAYLIST-TYPE:") {
+                        header_lines.push(line.to_owned());
+                    }
+                    continue;
+                }
+                seen_any_segment = true;
+                last_body_was_discontinuity = line == "#EXT-X-DISCONTINUITY";
+                body_buf.push_str(line);
+                body_buf.push('\n');
+            }
+        }
+
+        Ok(Self {
+            path,
+            header_lines,
+            body_buf,
+            last_body_was_discontinuity,
+            seen_any_segment,
+            target_duration,
+        })
+    }
+
+    /// Atomically append a segment entry to `index.m3u8` without re-reading or
+    /// re-parsing the existing playlist from disk on every rotation.
+    fn append_entry(&mut self, seg_name: &str, duration_sec: f64, discontinuity: bool) -> Result<()> {
+        let seg_target = duration_sec.ceil().max(1.0) as u32;
+        self.target_duration = self.target_duration.max(seg_target);
+
+        if discontinuity && self.seen_any_segment && !self.last_body_was_discontinuity {
+            self.body_buf.push_str("#EXT-X-DISCONTINUITY\n");
+        }
+        let _ = writeln!(self.body_buf, "#EXTINF:{duration_sec:.6},");
+        self.body_buf.push_str(seg_name);
+        self.body_buf.push('\n');
+        self.seen_any_segment = true;
+        self.last_body_was_discontinuity = false;
+
+        let mut header = String::with_capacity(256);
+        if self.header_lines.is_empty() {
+            header.push_str("#EXTM3U\n");
+            header.push_str("#EXT-X-VERSION:3\n");
+            let _ = writeln!(header, "#EXT-X-TARGETDURATION:{}", self.target_duration);
+            header.push_str("#EXT-X-MEDIA-SEQUENCE:0\n");
+            header.push_str("#EXT-X-INDEPENDENT-SEGMENTS\n");
+        } else {
+            let mut wrote_td = false;
+            let mut has_indep = false;
+            for h in &self.header_lines {
+                if h == "#EXT-X-INDEPENDENT-SEGMENTS" {
+                    has_indep = true;
+                }
+                header.push_str(h);
+                header.push('\n');
+                if h.starts_with("#EXT-X-VERSION:") && !wrote_td {
+                    let _ = writeln!(header, "#EXT-X-TARGETDURATION:{}", self.target_duration);
+                    wrote_td = true;
+                }
+            }
+            if !wrote_td {
+                let _ = writeln!(header, "#EXT-X-TARGETDURATION:{}", self.target_duration);
+            }
+            if !has_indep {
+                header.push_str("#EXT-X-INDEPENDENT-SEGMENTS\n");
+            }
+        }
+
+        let tmp_playlist = self.path.with_extension("m3u8.tmp");
+        {
+            let mut f = File::create(&tmp_playlist)?;
+            f.write_all(header.as_bytes())?;
+            f.write_all(self.body_buf.as_bytes())?;
+            f.flush()?;
+        }
+        fs::rename(&tmp_playlist, &self.path)?;
+        Ok(())
+    }
+}
+
 pub struct HlsSegmenter {
     cfg: SegmenterConfig,
     muxer: MpegTsMuxer,
+    playlist: PlaylistState,
     next_index: u32,
     pending_discontinuity: bool,
     segments_written: u32,
@@ -76,9 +193,14 @@ impl HlsSegmenter {
         fs::create_dir_all(&cfg.out_dir)?;
         let start = cfg.start_number;
         let discont = cfg.discontinuity_on_first;
+        let playlist = PlaylistState::load(
+            cfg.out_dir.join(PLAYLIST_NAME),
+            cfg.segment_seconds.ceil() as u32,
+        )?;
         Ok(Self {
             cfg,
             muxer: MpegTsMuxer::new(),
+            playlist,
             next_index: start,
             pending_discontinuity: discont,
             segments_written: 0,
@@ -328,118 +450,16 @@ impl HlsSegmenter {
         }
 
         fs::rename(&seg.tmp_path, &seg.final_path)?;
-        append_playlist_entry(
-            &self.cfg.out_dir.join(PLAYLIST_NAME),
+        self.playlist.append_entry(
             &seg.final_name,
             duration_sec,
             seg.discontinuity_before,
-            self.cfg.segment_seconds.ceil() as u32,
         )?;
 
         self.next_index = seg.index + 1;
         self.segments_written += 1;
         Ok(())
     }
-}
-
-/// Atomically append a segment entry to `index.m3u8` using `append_list+omit_endlist`
-/// semantics (never truncates earlier segments, never emits `#EXT-X-ENDLIST`).
-fn append_playlist_entry(
-    playlist_path: &Path,
-    seg_name: &str,
-    duration_sec: f64,
-    discontinuity: bool,
-    min_target_duration: u32,
-) -> Result<()> {
-    let seg_target = duration_sec.ceil().max(1.0) as u32;
-    let mut target_duration = min_target_duration.max(seg_target);
-
-    let mut header_lines: Vec<String> = Vec::new();
-    let mut body_lines: Vec<String> = Vec::new();
-    let mut seen_any_segment = false;
-
-    if playlist_path.exists() {
-        let existing = fs::read_to_string(playlist_path)?;
-        for raw in existing.lines() {
-            let line = raw.trim();
-            if line.is_empty() || line == "#EXT-X-ENDLIST" {
-                continue;
-            }
-            if let Some(rest) = line.strip_prefix("#EXT-X-TARGETDURATION:") {
-                if let Ok(parsed) = rest.trim().parse::<u32>() {
-                    target_duration = target_duration.max(parsed);
-                }
-                continue;
-            }
-            if !seen_any_segment
-                && (line == "#EXTM3U"
-                    || line.starts_with("#EXT-X-VERSION:")
-                    || line.starts_with("#EXT-X-MEDIA-SEQUENCE:")
-                    || line == "#EXT-X-INDEPENDENT-SEGMENTS"
-                    || line.starts_with("#EXT-X-PLAYLIST-TYPE:"))
-            {
-                if !line.starts_with("#EXT-X-PLAYLIST-TYPE:") {
-                    header_lines.push(line.to_owned());
-                }
-                continue;
-            }
-            seen_any_segment = true;
-            body_lines.push(line.to_owned());
-        }
-    }
-
-    let mut out = String::with_capacity(512 + body_lines.len() * 32);
-    if header_lines.is_empty() {
-        out.push_str("#EXTM3U\n");
-        out.push_str("#EXT-X-VERSION:3\n");
-        out.push_str(&format!("#EXT-X-TARGETDURATION:{target_duration}\n"));
-        out.push_str("#EXT-X-MEDIA-SEQUENCE:0\n");
-        out.push_str("#EXT-X-INDEPENDENT-SEGMENTS\n");
-    } else {
-        let mut wrote_td = false;
-        let mut has_indep = false;
-        for h in &header_lines {
-            if h == "#EXT-X-INDEPENDENT-SEGMENTS" {
-                has_indep = true;
-            }
-            out.push_str(h);
-            out.push('\n');
-            if h.starts_with("#EXT-X-VERSION:") && !wrote_td {
-                out.push_str(&format!("#EXT-X-TARGETDURATION:{target_duration}\n"));
-                wrote_td = true;
-            }
-        }
-        if !wrote_td {
-            out.push_str(&format!("#EXT-X-TARGETDURATION:{target_duration}\n"));
-        }
-        if !has_indep {
-            out.push_str("#EXT-X-INDEPENDENT-SEGMENTS\n");
-        }
-    }
-
-    for line in &body_lines {
-        out.push_str(line);
-        out.push('\n');
-    }
-
-    if discontinuity && seen_any_segment {
-        // Avoid duplicate consecutive discontinuity tags
-        if body_lines.last().map(String::as_str) != Some("#EXT-X-DISCONTINUITY") {
-            out.push_str("#EXT-X-DISCONTINUITY\n");
-        }
-    }
-    out.push_str(&format!("#EXTINF:{duration_sec:.6},\n"));
-    out.push_str(seg_name);
-    out.push('\n');
-
-    let tmp_playlist = playlist_path.with_extension("m3u8.tmp");
-    {
-        let mut f = File::create(&tmp_playlist)?;
-        f.write_all(out.as_bytes())?;
-        f.flush()?;
-    }
-    fs::rename(&tmp_playlist, playlist_path)?;
-    Ok(())
 }
 
 #[cfg(test)]

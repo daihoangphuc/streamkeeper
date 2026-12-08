@@ -258,7 +258,7 @@ pub async fn run_hls_input(
                         segmenter.mark_discontinuity()?;
                     }
 
-                    let got_bytes = pull_ts_segment(
+                    let got_bytes = pull_ts_segment_with_retry(
                         client,
                         &seg.url,
                         headers,
@@ -295,7 +295,16 @@ pub async fn run_hls_input(
     Ok(())
 }
 
-async fn pull_ts_segment(
+const MAX_SEG_TRANSIENT_RETRIES: u8 = 2;
+
+fn is_retryable_segment_status(status: reqwest::StatusCode) -> bool {
+    status.is_server_error() || status.as_u16() == 429 || status.as_u16() == 408
+}
+
+/// Retry transient single-segment HTTP 5xx/429/timeout failures before any bytes
+/// have been emitted so brief CDN hiccups do not abort the live pull and inject
+/// an unnecessary `#EXT-X-DISCONTINUITY`.
+async fn pull_ts_segment_with_retry(
     client: &Client,
     seg_url: &str,
     headers: &HeaderMap,
@@ -304,6 +313,38 @@ async fn pull_ts_segment(
     segmenter: &mut HlsSegmenter,
     stop_rx: &mut watch::Receiver<bool>,
 ) -> Result<bool> {
+    for attempt in 0..=MAX_SEG_TRANSIENT_RETRIES {
+        match pull_ts_segment(
+            client, seg_url, headers, rw_timeout, demuxer, segmenter, stop_rx,
+        )
+        .await
+        {
+            Ok(got_bytes) => return Ok(got_bytes),
+            Err((_err, got_bytes, retryable))
+                if !got_bytes && retryable && attempt < MAX_SEG_TRANSIENT_RETRIES && !*stop_rx.borrow() =>
+            {
+                let delay = Duration::from_millis(300 * u64::from(attempt + 1));
+                tokio::select! {
+                    biased;
+                    _ = wait_stopped(stop_rx) => return Ok(false),
+                    _ = tokio::time::sleep(delay) => {}
+                }
+            }
+            Err((err, _, _)) => return Err(err),
+        }
+    }
+    Ok(false)
+}
+
+async fn pull_ts_segment(
+    client: &Client,
+    seg_url: &str,
+    headers: &HeaderMap,
+    rw_timeout: Duration,
+    demuxer: &mut TsDemuxer,
+    segmenter: &mut HlsSegmenter,
+    stop_rx: &mut watch::Receiver<bool>,
+) -> std::result::Result<bool, (TransmuxError, bool, bool)> {
     let req_fut = client.get(seg_url).headers(headers.clone()).send();
     let resp = tokio::select! {
         biased;
@@ -311,16 +352,18 @@ async fn pull_ts_segment(
         res = tokio::time::timeout(rw_timeout, req_fut) => {
             match res {
                 Ok(Ok(r)) => r,
-                Ok(Err(e)) => return Err(TransmuxError::Http(e.to_string())),
-                Err(_) => return Err(TransmuxError::Timeout),
+                Ok(Err(e)) => return Err((TransmuxError::Http(e.to_string()), false, true)),
+                Err(_) => return Err((TransmuxError::Timeout, false, true)),
             }
         }
     };
     if !resp.status().is_success() {
-        return Err(TransmuxError::Http(format!(
-            "HLS segment HTTP {}",
-            resp.status()
-        )));
+        let status = resp.status();
+        return Err((
+            TransmuxError::Http(format!("HLS segment HTTP {status}")),
+            false,
+            is_retryable_segment_status(status),
+        ));
     }
 
     let mut got_bytes = false;
@@ -331,23 +374,27 @@ async fn pull_ts_segment(
         next = tokio::time::timeout(rw_timeout, stream.next()) => {
             match next {
                 Ok(v) => v,
-                Err(_) => return Err(TransmuxError::Timeout),
+                Err(_) => return Err((TransmuxError::Timeout, got_bytes, !got_bytes)),
             }
         }
     } {
-        let chunk = item.map_err(|e| TransmuxError::Http(e.to_string()))?;
+        let chunk = item.map_err(|e| (TransmuxError::Http(e.to_string()), got_bytes, !got_bytes))?;
         if chunk.is_empty() {
             continue;
         }
         got_bytes = true;
-        demuxer.push_bytes(&chunk, |ev| dispatch_ts_event(ev, segmenter))?;
+        demuxer
+            .push_bytes(&chunk, |ev| dispatch_ts_event(ev, segmenter))
+            .map_err(|e| (e, got_bytes, false))?;
     }
 
-    demuxer.flush_segment(|ev| dispatch_ts_event(ev, segmenter))?;
+    demuxer
+        .flush_segment(|ev| dispatch_ts_event(ev, segmenter))
+        .map_err(|e| (e, got_bytes, false))?;
     Ok(got_bytes)
 }
 
-fn dispatch_ts_event(ev: TsEvent, segmenter: &mut HlsSegmenter) -> Result<()> {
+fn dispatch_ts_event(ev: TsEvent<'_>, segmenter: &mut HlsSegmenter) -> Result<()> {
     match ev {
         TsEvent::VideoFrame {
             codec,
@@ -355,8 +402,8 @@ fn dispatch_ts_event(ev: TsEvent, segmenter: &mut HlsSegmenter) -> Result<()> {
             pts_90k,
             dts_90k,
             is_keyframe,
-        } => segmenter.push_video(codec, &annex_b, pts_90k, dts_90k, is_keyframe),
-        TsEvent::AudioFrame { adts, pts_90k } => segmenter.push_audio(&adts, pts_90k),
+        } => segmenter.push_video(codec, annex_b, pts_90k, dts_90k, is_keyframe),
+        TsEvent::AudioFrame { adts, pts_90k } => segmenter.push_audio(adts, pts_90k),
     }
 }
 

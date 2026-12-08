@@ -51,19 +51,35 @@ impl VideoCodec {
     }
 }
 
-/// ISO/IEC 13818-1 CRC-32/MPEG-2 (poly `0x04C11DB7`, init `0xFFFFFFFF`, no reflection, no final XOR).
-#[must_use]
-pub fn crc32_mpeg2(data: &[u8]) -> u32 {
-    let mut crc: u32 = 0xFFFF_FFFF;
-    for &byte in data {
-        crc ^= u32::from(byte) << 24;
-        for _ in 0..8 {
+/// Compile-time 256-entry lookup table for ISO/IEC 13818-1 CRC-32/MPEG-2
+/// (poly `0x04C11DB7`, init `0xFFFFFFFF`, no reflection, no final XOR).
+const CRC32_MPEG2_TABLE: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        let mut crc = (i as u32) << 24;
+        let mut bit = 0;
+        while bit < 8 {
             if (crc & 0x8000_0000) != 0 {
                 crc = (crc << 1) ^ 0x04C1_1DB7;
             } else {
                 crc <<= 1;
             }
+            bit += 1;
         }
+        table[i] = crc;
+        i += 1;
+    }
+    table
+};
+
+/// ISO/IEC 13818-1 CRC-32/MPEG-2 (poly `0x04C11DB7`, init `0xFFFFFFFF`, no reflection, no final XOR).
+#[must_use]
+pub fn crc32_mpeg2(data: &[u8]) -> u32 {
+    let mut crc: u32 = 0xFFFF_FFFF;
+    for &byte in data {
+        let idx = (((crc >> 24) as u8) ^ byte) as usize;
+        crc = (crc << 8) ^ CRC32_MPEG2_TABLE[idx];
     }
     crc
 }

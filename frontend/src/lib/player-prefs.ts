@@ -441,3 +441,63 @@ export function shouldDispatchHoverWarm(
   }
   return { shouldSend: true, bucket };
 }
+
+export function shouldDispatchPlayheadAheadWarm(
+  state: HoverWarmGateState,
+  frontierSec: number,
+  durationSec: number,
+  nowMs: number,
+  opts?: {
+    bucketSec?: number;
+    minIntervalMs?: number;
+    sameBucketCooldownMs?: number;
+  },
+): { shouldSend: boolean; bucket: number } {
+  if (!Number.isFinite(frontierSec) || frontierSec <= 0 || !Number.isFinite(nowMs)) {
+    return { shouldSend: false, bucket: state.lastBucket };
+  }
+  if (Number.isFinite(durationSec) && durationSec > 0 && frontierSec >= durationSec - 2) {
+    return { shouldSend: false, bucket: state.lastBucket };
+  }
+  return shouldDispatchHoverWarm(state, frontierSec, nowMs, {
+    bucketSec: opts?.bucketSec ?? 20,
+    minIntervalMs: opts?.minIntervalMs ?? 4_000,
+    sameBucketCooldownMs: opts?.sameBucketCooldownMs ?? 30_000,
+  });
+}
+
+export function findBufferedGapJumpTarget(
+  ranges: ReadonlyArray<BufferedTimeRange>,
+  currentTime: number,
+  opts?: {
+    minGapSec?: number;
+    maxGapSec?: number;
+    leadInSec?: number;
+  },
+): number | null {
+  if (!Number.isFinite(currentTime) || currentTime < 0 || !ranges.length) return null;
+  const minGap = opts?.minGapSec ?? 0.05;
+  const maxGap = opts?.maxGapSec ?? 1.5;
+  const leadIn = opts?.leadInSec ?? 0.04;
+
+  // If currentTime is already comfortably inside a buffered range (> 0.15s runway),
+  // no discontinuity gap jump is needed.
+  for (const r of ranges) {
+    if (!Number.isFinite(r.start) || !Number.isFinite(r.end) || r.end <= r.start) continue;
+    if (currentTime >= r.start && currentTime + 0.15 < r.end) {
+      return null;
+    }
+  }
+
+  let bestStart: number | null = null;
+  for (const r of ranges) {
+    if (!Number.isFinite(r.start) || !Number.isFinite(r.end) || r.end <= r.start) continue;
+    const gap = r.start - currentTime;
+    if (gap >= minGap && gap <= maxGap && r.end - r.start > leadIn + 0.05) {
+      if (bestStart === null || r.start < bestStart) {
+        bestStart = r.start;
+      }
+    }
+  }
+  return bestStart !== null ? bestStart + leadIn : null;
+}

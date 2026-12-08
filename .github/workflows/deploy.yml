@@ -691,6 +691,15 @@ jobs:
               echo "Litestream 60s RPO overlay enabled for production."
             fi
 
+            USE_LOCAL_BOT_API=0
+            if grep -Eq '^TELEGRAM_API_BASE=https?://telegram-bot-api' docker/.env backend/.env 2>/dev/null \
+               || grep -Eq '^COMPOSE_PROFILES=.*local-bot-api' docker/.env 2>/dev/null; then
+              COMPOSE="${COMPOSE} --profile local-bot-api"
+              EXTRA_SERVICES="${EXTRA_SERVICES:+$EXTRA_SERVICES }telegram-bot-api"
+              USE_LOCAL_BOT_API=1
+              echo "Local Telegram Bot API profile enabled."
+            fi
+
             # Fail fast nếu compose file lỗi thay vì fail giữa chừng
             $COMPOSE config -q
 
@@ -749,9 +758,12 @@ jobs:
                 return 1
               fi
 
-              if ! $COMPOSE up -d --no-build --no-deps --remove-orphans --wait --wait-timeout 300 worker telegram-bot-api caddy ${EXTRA_SERVICES}; then
+              if ! $COMPOSE up -d --no-build --no-deps --remove-orphans --wait --wait-timeout 300 worker caddy ${EXTRA_SERVICES}; then
                 echo "ERROR: remaining compose services failed to start or become healthy."
                 return 1
+              fi
+              if [ "$USE_LOCAL_BOT_API" -eq 0 ]; then
+                $COMPOSE rm -sf telegram-bot-api >/dev/null 2>&1 || true
               fi
 
               # Verify no compose service entered a restart loop before declaring healthy
@@ -810,7 +822,7 @@ jobs:
                   fi
                 fi
                 if $COMPOSE up -d --no-build --no-deps --wait --wait-timeout 300 api; then
-                  $COMPOSE up -d --no-build --no-deps --remove-orphans --wait --wait-timeout 300 worker telegram-bot-api caddy ${EXTRA_SERVICES} || true
+                  $COMPOSE up -d --no-build --no-deps --remove-orphans --wait --wait-timeout 300 worker caddy ${EXTRA_SERVICES} || true
                 else
                   echo "ERROR: API did not become healthy after rollback."
                 fi

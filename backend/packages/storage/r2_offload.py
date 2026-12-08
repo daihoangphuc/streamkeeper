@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import importlib.util
 import os
 import re
 import weakref
@@ -257,6 +258,7 @@ def sign_aws_sigv4_presigned_url(
 
 _STREAM_CHUNK_BYTES = 64 * 1024
 _STREAM_UPLOAD_THRESHOLD_BYTES = 256 * 1024
+_HTTP2_AVAILABLE = importlib.util.find_spec("h2") is not None
 _SHARED_HTTP_CLIENTS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = (
     weakref.WeakKeyDictionary()
 )
@@ -270,6 +272,7 @@ def _get_shared_http_client() -> httpx.AsyncClient:
         client = httpx.AsyncClient(
             timeout=httpx.Timeout(60.0, connect=15.0, pool=15.0),
             follow_redirects=False,
+            http2=_HTTP2_AVAILABLE,
             limits=httpx.Limits(
                 max_connections=16,
                 max_keepalive_connections=8,
@@ -413,8 +416,13 @@ class R2OffloadClient:
             payload: bytes | AsyncIterator[bytes] = data
             extra_headers: dict[str, str] = {}
         else:
-            # Constant O(1) RAM streaming upload for multi-MB HLS segments & SQLite backups.
-            file_size, sha256_hex = await asyncio.to_thread(_file_size_and_sha256, local_path)
+            # Constant O(1) RAM single-pass streaming upload for multi-MB HLS segments
+            # & SQLite backups. Over HTTPS, S3/R2/B2 accept UNSIGNED-PAYLOAD so we skip
+            # the redundant full-file SHA-256 disk read + CPU pass on 2 vCPU VPS.
+            if self.endpoint_url.lower().startswith("https://"):
+                sha256_hex = "UNSIGNED-PAYLOAD"
+            else:
+                file_size, sha256_hex = await asyncio.to_thread(_file_size_and_sha256, local_path)
             payload = _iter_file_chunks(local_path)
             extra_headers = {"Content-Length": str(file_size)}
 

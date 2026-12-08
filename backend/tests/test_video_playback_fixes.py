@@ -1990,3 +1990,105 @@ async def test_deep_seek_cancels_opening_warm_and_stops_retry_on_client_disconne
         await storage.client.close()
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_vod_manifest_sets_edge_cache_header_while_live_stays_no_store(tmp_path, monkeypatch):
+    """Finished VOD manifests advertise X-StreamKeeper-Vod: 1 for CF Edge caching; live stays no-store."""
+    from apps.api.routers import _telegram_media as module
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    storage = TelegramStorage(_settings(str(tmp_path)))
+    await storage.ensure_bucket()
+
+    vod_key = "sess-vod-hdr/index.m3u8"
+    vod_path = storage.cache_path_for(vod_key)
+    os.makedirs(os.path.dirname(vod_path), exist_ok=True)
+    with open(vod_path, "w", encoding="utf-8") as fh:
+        fh.write("#EXTM3U\n#EXTINF:10.0,\nseg_00000.ts\n#EXT-X-ENDLIST\n")
+
+    live_key = "sess-live-hdr/index.m3u8"
+    live_path = storage.cache_path_for(live_key)
+    os.makedirs(os.path.dirname(live_path), exist_ok=True)
+    with open(live_path, "w", encoding="utf-8") as fh:
+        fh.write("#EXTM3U\n#EXTINF:10.0,\nseg_00000.ts\n")
+
+    async def fake_still_recording(_key: str) -> bool:
+        return True
+
+    monkeypatch.setattr(module, "_session_still_recording", fake_still_recording)
+    try:
+        vod_res = await serve_media_telegram(storage, vod_key, "999", "sig", dl=0, p=1)
+        assert vod_res.headers.get("X-StreamKeeper-Vod") == "1"
+        assert vod_res.headers.get("Cache-Control") == "no-store"
+
+        live_res = await serve_media_telegram(storage, live_key, "999", "sig", dl=0, p=1)
+        assert live_res.headers.get("X-StreamKeeper-Vod") is None
+        assert live_res.headers.get("Cache-Control") == "no-store"
+    finally:
+        await storage.client.close()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+
+
+@pytest.mark.asyncio
+async def test_warm_ahead_cache_does_not_cancel_opening_playback_warm(tmp_path):
+    """Continuous playhead lookahead warms upcoming segments without cancelling opening warm."""
+    from apps.api.routers import _telegram_media as module
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    settings = _settings(str(tmp_path))
+    storage = TelegramStorage(settings)
+    await storage.ensure_bucket()
+    prefix = "sess-ahead-warm"
+    payload = b"A" * 188
+
+    for idx in (6, 7):
+        await _seed_object(
+            storage_key=f"{prefix}/seg_{idx:05d}.ts",
+            file_id=f"fid_ahead_{idx}",
+            state="uploaded",
+            size_bytes=len(payload),
+            content_type="video/mp2t",
+            file_path_cache=f"/nonexistent/documents/ahead_{idx}.ts",
+            file_path_expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        )
+
+    async def fake_stream(_file_path: str, chunk_size: int = 65536):
+        yield payload
+
+    storage.client.stream_file = fake_stream
+
+    opening_cancelled = False
+
+    async def dummy_opening():
+        nonlocal opening_cancelled
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            opening_cancelled = True
+            raise
+
+    opening_task = asyncio.create_task(dummy_opening())
+    module._PLAYBACK_WARM_TASKS[prefix] = opening_task
+    try:
+        await module.warm_ahead_cache(storage, f"{prefix}/index.m3u8", settings, 6, window=1)
+        pending = list(module._PREFETCH_TASKS_BY_PREFIX.get(prefix, ()))
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+
+        assert opening_cancelled is False
+        assert not opening_task.done()
+        assert os.path.exists(storage.cache_path_for(f"{prefix}/seg_00006.ts"))
+        assert os.path.exists(storage.cache_path_for(f"{prefix}/seg_00007.ts"))
+    finally:
+        module._PLAYBACK_WARM_TASKS.pop(prefix, None)
+        opening_task.cancel()
+        await asyncio.gather(opening_task, return_exceptions=True)
+        await storage.client.close()
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)

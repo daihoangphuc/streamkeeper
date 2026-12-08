@@ -17,16 +17,16 @@ const HEVC_AUD: [u8; 7] = [0x00, 0x00, 0x00, 0x01, 0x46, 0x01, 0x50];
 const MAX_PES_ASSEMBLY_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug)]
-pub enum TsEvent {
+pub enum TsEvent<'a> {
     VideoFrame {
         codec: VideoCodec,
-        annex_b: Vec<u8>,
+        annex_b: &'a [u8],
         pts_90k: i64,
         dts_90k: i64,
         is_keyframe: bool,
     },
     AudioFrame {
-        adts: Vec<u8>,
+        adts: &'a [u8],
         pts_90k: i64,
     },
 }
@@ -81,6 +81,8 @@ pub struct TsDemuxer {
     vps: Vec<Vec<u8>>,
     sps: Vec<Vec<u8>>,
     pps: Vec<Vec<u8>>,
+    // Reusable scratch buffer for Annex-B normalization (eliminates per-frame allocs)
+    annex_b_scratch: Vec<u8>,
 }
 
 impl Default for TsDemuxer {
@@ -108,6 +110,7 @@ impl TsDemuxer {
             vps: Vec::new(),
             sps: Vec::new(),
             pps: Vec::new(),
+            annex_b_scratch: Vec::with_capacity(32 * 1024),
         }
     }
 
@@ -132,7 +135,7 @@ impl TsDemuxer {
     /// Push raw bytes from an HLS `.ts` segment.
     pub fn push_bytes<F>(&mut self, chunk: &[u8], mut on_event: F) -> Result<()>
     where
-        F: FnMut(TsEvent) -> Result<()>,
+        F: FnMut(TsEvent<'_>) -> Result<()>,
     {
         self.buf.extend_from_slice(chunk);
 
@@ -152,7 +155,9 @@ impl TsDemuxer {
                 break;
             }
 
-            let pkt = self.buf.split_to(TS_PACKET_SIZE);
+            let mut pkt = [0u8; TS_PACKET_SIZE];
+            pkt.copy_from_slice(&self.buf[..TS_PACKET_SIZE]);
+            self.buf.advance(TS_PACKET_SIZE);
             self.process_packet(&pkt, &mut on_event)?;
         }
         Ok(())
@@ -161,7 +166,7 @@ impl TsDemuxer {
     /// Flush any buffered video/audio PES at the end of a `.ts` segment.
     pub fn flush_segment<F>(&mut self, mut on_event: F) -> Result<()>
     where
-        F: FnMut(TsEvent) -> Result<()>,
+        F: FnMut(TsEvent<'_>) -> Result<()>,
     {
         self.flush_video_pes(&mut on_event)?;
         self.flush_audio_pes(&mut on_event)?;
@@ -171,7 +176,7 @@ impl TsDemuxer {
 
     fn process_packet<F>(&mut self, pkt: &[u8], on_event: &mut F) -> Result<()>
     where
-        F: FnMut(TsEvent) -> Result<()>,
+        F: FnMut(TsEvent<'_>) -> Result<()>,
     {
         let pusi = (pkt[1] & 0x40) != 0;
         let pid = ((u16::from(pkt[1] & 0x1F)) << 8) | u16::from(pkt[2]);
@@ -286,110 +291,136 @@ impl TsDemuxer {
 
     fn flush_video_pes<F>(&mut self, on_event: &mut F) -> Result<()>
     where
-        F: FnMut(TsEvent) -> Result<()>,
+        F: FnMut(TsEvent<'_>) -> Result<()>,
     {
         if self.video_pes.is_empty() {
             return Ok(());
         }
-        let pes = std::mem::take(&mut self.video_pes);
-        let Some(codec) = self.video_codec else {
-            return Ok(());
-        };
-        let Some(parsed) = parse_pes(&pes) else {
-            return Ok(());
-        };
-        if parsed.payload.is_empty() {
-            return Ok(());
-        }
+        // Temporarily detach `video_pes` to satisfy the borrow checker while keeping
+        // its heap allocation alive across frames (restored below before returning).
+        let mut pes = std::mem::take(&mut self.video_pes);
+        let result = (|| -> Result<()> {
+            let Some(codec) = self.video_codec else {
+                return Ok(());
+            };
+            let Some(parsed) = parse_pes(&pes) else {
+                return Ok(());
+            };
+            if parsed.payload.is_empty() {
+                return Ok(());
+            }
 
-        // Exact TikTok HLS missing-PTS repair:
-        // Touch a packet ONLY when PTS is absent (`None`), deriving it from
-        // `prev_video_out_pts + est_video_dur_90k` so B-frame PTS != DTS ordering
-        // on all valid packets stays 100% intact.
-        let (pts_90k, dts_90k) = match (parsed.pts_33, parsed.dts_33) {
-            (Some(raw_pts), Some(raw_dts)) => {
-                let dts = self.ts_unwrapper.unwrap(raw_dts);
-                let pts = self.ts_unwrapper.unwrap(raw_pts);
-                if let Some(prev_dts) = self.prev_video_out_dts {
-                    let delta = dts - prev_dts;
-                    if (1000..=18_000).contains(&delta) {
-                        self.est_video_dur_90k = delta;
+            // Exact TikTok HLS missing-PTS repair:
+            // Touch a packet ONLY when PTS is absent (`None`), deriving it from
+            // `prev_video_out_pts + est_video_dur_90k` so B-frame PTS != DTS ordering
+            // on all valid packets stays 100% intact.
+            let (pts_90k, dts_90k) = match (parsed.pts_33, parsed.dts_33) {
+                (Some(raw_pts), Some(raw_dts)) => {
+                    let dts = self.ts_unwrapper.unwrap(raw_dts);
+                    let pts = self.ts_unwrapper.unwrap(raw_pts);
+                    if let Some(prev_dts) = self.prev_video_out_dts {
+                        let delta = dts - prev_dts;
+                        if (1000..=18_000).contains(&delta) {
+                            self.est_video_dur_90k = delta;
+                        }
                     }
+                    (pts, dts)
                 }
-                (pts, dts)
-            }
-            (Some(raw_pts), None) => {
-                let pts = self.ts_unwrapper.unwrap(raw_pts);
-                if let Some(prev_pts) = self.prev_video_out_pts {
-                    let delta = pts - prev_pts;
-                    if (1000..=18_000).contains(&delta) {
-                        self.est_video_dur_90k = delta;
+                (Some(raw_pts), None) => {
+                    let pts = self.ts_unwrapper.unwrap(raw_pts);
+                    if let Some(prev_pts) = self.prev_video_out_pts {
+                        let delta = pts - prev_pts;
+                        if (1000..=18_000).contains(&delta) {
+                            self.est_video_dur_90k = delta;
+                        }
                     }
+                    (pts, pts)
                 }
-                (pts, pts)
-            }
-            (None, _) => {
-                let Some(prev_pts) = self.prev_video_out_pts else {
-                    // Cannot synthesize before any anchor timestamp exists.
-                    return Ok(());
-                };
-                let prev_dts = self.prev_video_out_dts.unwrap_or(prev_pts);
-                let repaired_pts = prev_pts + self.est_video_dur_90k;
-                let repaired_dts = (prev_dts + self.est_video_dur_90k).min(repaired_pts);
-                (repaired_pts, repaired_dts)
-            }
-        };
+                (None, _) => {
+                    let Some(prev_pts) = self.prev_video_out_pts else {
+                        // Cannot synthesize before any anchor timestamp exists.
+                        return Ok(());
+                    };
+                    let prev_dts = self.prev_video_out_dts.unwrap_or(prev_pts);
+                    let repaired_pts = prev_pts + self.est_video_dur_90k;
+                    let repaired_dts = (prev_dts + self.est_video_dur_90k).min(repaired_pts);
+                    (repaired_pts, repaired_dts)
+                }
+            };
 
-        self.prev_video_out_pts = Some(pts_90k);
-        self.prev_video_out_dts = Some(dts_90k);
+            self.prev_video_out_pts = Some(pts_90k);
+            self.prev_video_out_dts = Some(dts_90k);
 
-        let (annex_b, is_keyframe) = self.normalize_annex_b(codec, parsed.payload);
-        if annex_b.is_empty() {
-            return Ok(());
+            let (use_scratch, is_keyframe) = self.normalize_annex_b(codec, parsed.payload);
+            let annex_b: &[u8] = if use_scratch {
+                &self.annex_b_scratch
+            } else {
+                parsed.payload
+            };
+            if annex_b.is_empty() {
+                return Ok(());
+            }
+
+            on_event(TsEvent::VideoFrame {
+                codec,
+                annex_b,
+                pts_90k,
+                dts_90k,
+                is_keyframe,
+            })
+        })();
+
+        pes.clear();
+        if pes.capacity() <= 512 * 1024 {
+            self.video_pes = pes;
         }
-
-        on_event(TsEvent::VideoFrame {
-            codec,
-            annex_b,
-            pts_90k,
-            dts_90k,
-            is_keyframe,
-        })
+        result
     }
 
     fn flush_audio_pes<F>(&mut self, on_event: &mut F) -> Result<()>
     where
-        F: FnMut(TsEvent) -> Result<()>,
+        F: FnMut(TsEvent<'_>) -> Result<()>,
     {
         if self.audio_pes.is_empty() {
             return Ok(());
         }
-        let pes = std::mem::take(&mut self.audio_pes);
-        let Some(parsed) = parse_pes(&pes) else {
-            return Ok(());
-        };
-        if parsed.payload.is_empty() {
-            return Ok(());
-        }
-        let pts_90k = match parsed.pts_33 {
-            Some(raw_pts) => self.ts_unwrapper.unwrap(raw_pts),
-            None => match self.prev_audio_pts {
-                Some(prev) => prev + 1920, // ~21.3ms (1024 samples @ 48kHz)
-                None => return Ok(()),
-            },
-        };
-        self.prev_audio_pts = Some(pts_90k);
+        let mut pes = std::mem::take(&mut self.audio_pes);
+        let result = (|| -> Result<()> {
+            let Some(parsed) = parse_pes(&pes) else {
+                return Ok(());
+            };
+            if parsed.payload.is_empty() {
+                return Ok(());
+            }
+            let pts_90k = match parsed.pts_33 {
+                Some(raw_pts) => self.ts_unwrapper.unwrap(raw_pts),
+                None => match self.prev_audio_pts {
+                    Some(prev) => prev + 1920, // ~21.3ms (1024 samples @ 48kHz)
+                    None => return Ok(()),
+                },
+            };
+            self.prev_audio_pts = Some(pts_90k);
 
-        on_event(TsEvent::AudioFrame {
-            adts: parsed.payload.to_vec(),
-            pts_90k,
-        })
+            on_event(TsEvent::AudioFrame {
+                adts: parsed.payload,
+                pts_90k,
+            })
+        })();
+
+        pes.clear();
+        if pes.capacity() <= 128 * 1024 {
+            self.audio_pes = pes;
+        }
+        result
     }
 
-    fn normalize_annex_b(&mut self, codec: VideoCodec, payload: &[u8]) -> (Vec<u8>, bool) {
+    /// Normalize Annex-B NALUs into `self.annex_b_scratch` only when AUD or
+    /// keyframe parameter sets need injection; returns `(use_scratch, is_keyframe)`.
+    fn normalize_annex_b(&mut self, codec: VideoCodec, payload: &[u8]) -> (bool, bool) {
         let nals = split_annex_b_nals(payload);
         if nals.is_empty() {
-            return (Vec::new(), false);
+            self.annex_b_scratch.clear();
+            return (true, false);
         }
         let mut has_aud = false;
         let mut has_vps = false;
@@ -457,41 +488,41 @@ impl TsDemuxer {
             };
 
         if has_aud && !need_params {
-            return (payload.to_vec(), is_keyframe);
+            return (false, is_keyframe);
         }
 
-        let mut out = Vec::with_capacity(payload.len() + 128);
+        self.annex_b_scratch.clear();
         if !has_aud {
             match codec {
-                VideoCodec::H264 => out.extend_from_slice(&H264_AUD),
-                VideoCodec::Hevc => out.extend_from_slice(&HEVC_AUD),
+                VideoCodec::H264 => self.annex_b_scratch.extend_from_slice(&H264_AUD),
+                VideoCodec::Hevc => self.annex_b_scratch.extend_from_slice(&HEVC_AUD),
             }
         }
         if is_keyframe {
             if matches!(codec, VideoCodec::Hevc) && !has_vps {
                 for v in &self.vps {
-                    out.extend_from_slice(&ANNEX_B_START_CODE);
-                    out.extend_from_slice(v);
+                    self.annex_b_scratch.extend_from_slice(&ANNEX_B_START_CODE);
+                    self.annex_b_scratch.extend_from_slice(v);
                 }
             }
             if !has_sps {
                 for s in &self.sps {
-                    out.extend_from_slice(&ANNEX_B_START_CODE);
-                    out.extend_from_slice(s);
+                    self.annex_b_scratch.extend_from_slice(&ANNEX_B_START_CODE);
+                    self.annex_b_scratch.extend_from_slice(s);
                 }
             }
             if !has_pps {
                 for p in &self.pps {
-                    out.extend_from_slice(&ANNEX_B_START_CODE);
-                    out.extend_from_slice(p);
+                    self.annex_b_scratch.extend_from_slice(&ANNEX_B_START_CODE);
+                    self.annex_b_scratch.extend_from_slice(p);
                 }
             }
         }
         for nal in nals {
-            out.extend_from_slice(&ANNEX_B_START_CODE);
-            out.extend_from_slice(nal);
+            self.annex_b_scratch.extend_from_slice(&ANNEX_B_START_CODE);
+            self.annex_b_scratch.extend_from_slice(nal);
         }
-        (out, is_keyframe)
+        (true, is_keyframe)
     }
 }
 
@@ -628,34 +659,44 @@ mod tests {
             .expect("frame 2");
 
         let mut demux = TsDemuxer::new();
-        let mut frames = Vec::new();
+        let mut frames: Vec<(i64, i64, bool)> = Vec::new();
         demux
             .push_bytes(&ts_bytes, |ev| {
-                frames.push(ev);
+                if let TsEvent::VideoFrame {
+                    pts_90k,
+                    dts_90k,
+                    is_keyframe,
+                    ..
+                } = ev
+                {
+                    frames.push((pts_90k, dts_90k, is_keyframe));
+                }
                 Ok(())
             })
             .expect("push");
         demux
             .flush_segment(|ev| {
-                frames.push(ev);
+                if let TsEvent::VideoFrame {
+                    pts_90k,
+                    dts_90k,
+                    is_keyframe,
+                    ..
+                } = ev
+                {
+                    frames.push((pts_90k, dts_90k, is_keyframe));
+                }
                 Ok(())
             })
             .expect("flush");
 
         assert_eq!(frames.len(), 3);
-        match (&frames[0], &frames[1], &frames[2]) {
-            (
-                TsEvent::VideoFrame { pts_90k: p0, dts_90k: d0, is_keyframe: k0, .. },
-                TsEvent::VideoFrame { pts_90k: p1, dts_90k: d1, .. },
-                TsEvent::VideoFrame { pts_90k: p2, dts_90k: d2, .. },
-            ) => {
-                assert!(*k0);
-                assert_eq!((*p0, *d0), (132_000, 126_000)); // B-frame PTS != DTS preserved!
-                assert_eq!(*p1, 135_000); // Repaired: 132000 + 3000
-                assert_eq!(*d1, 129_000); // Repaired DTS: 126000 + 3000
-                assert_eq!((*p2, *d2), (138_000, 132_000)); // B-frame PTS != DTS preserved!
-            }
-            _ => panic!("expected 3 VideoFrames"),
-        }
+        let (p0, d0, k0) = frames[0];
+        let (p1, d1, _) = frames[1];
+        let (p2, d2, _) = frames[2];
+        assert!(k0);
+        assert_eq!((p0, d0), (132_000, 126_000)); // B-frame PTS != DTS preserved!
+        assert_eq!(p1, 135_000); // Repaired: 132000 + 3000
+        assert_eq!(d1, 129_000); // Repaired DTS: 126000 + 3000
+        assert_eq!((p2, d2), (138_000, 132_000)); // B-frame PTS != DTS preserved!
     }
 }

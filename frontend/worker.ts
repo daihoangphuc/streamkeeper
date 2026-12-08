@@ -300,20 +300,26 @@ export default {
     const { origin } = resolved;
 
     const mediaEdgeTtl = remainingSignedTtlSeconds(url);
-    const isImmutableVodManifest =
+    const isSignedManifest =
+      request.method === "GET" &&
       url.pathname.toLowerCase().endsWith(".m3u8") &&
+      !request.headers.has("range") &&
+      mediaEdgeTtl > 0;
+    const isImmutableVodManifest =
+      isSignedManifest &&
       (url.searchParams.get("vod") === "1" || url.searchParams.get("vod") === "true");
     const cacheableImmutableMedia =
       request.method === "GET" &&
       (IMMUTABLE_MEDIA_PATH.test(url.pathname) || isImmutableVodManifest) &&
       !request.headers.has("range") &&
       mediaEdgeTtl > 0;
+    const edgeCacheLookupEligible = cacheableImmutableMedia || isSignedManifest;
 
     const edgeCache =
       typeof caches !== "undefined"
         ? (caches as unknown as { default?: Cache }).default
         : undefined;
-    const cacheKey = cacheableImmutableMedia
+    const cacheKey = edgeCacheLookupEligible
       ? new Request(url.toString(), { method: "GET" })
       : null;
 
@@ -321,10 +327,11 @@ export default {
       try {
         const cached = await edgeCache.match(cacheKey);
         if (cached) {
+          const cachedTtl = isSignedManifest ? Math.min(mediaEdgeTtl, 3600) : mediaEdgeTtl;
           return new Response(cached.body, {
             status: cached.status,
             statusText: cached.statusText,
-            headers: buildBrowserMediaHeaders(cached.headers, mediaEdgeTtl, "HIT"),
+            headers: buildBrowserMediaHeaders(cached.headers, cachedTtl, "HIT"),
           });
         }
       } catch {
@@ -395,8 +402,16 @@ export default {
       // Tra thang upstream Response (zero-copy streaming cho SSE va HLS Range 206,
       // giu nguyen status/headers va toi uu CPU time 10ms cua goi Free).
       const upstream = await fetch(target, init);
-      if (cacheableImmutableMedia && upstream.status === 200 && edgeCache && cacheKey) {
-        return streamWithCancelAwareEdgeCache(upstream, cacheKey, mediaEdgeTtl, edgeCache, ctx);
+      const isOriginVodManifest =
+        isSignedManifest && upstream.headers.get("x-streamkeeper-vod") === "1";
+      const shouldStoreInEdgeCache =
+        (cacheableImmutableMedia || isOriginVodManifest) &&
+        upstream.status === 200 &&
+        edgeCache &&
+        cacheKey;
+      if (shouldStoreInEdgeCache) {
+        const storeTtl = isOriginVodManifest ? Math.min(mediaEdgeTtl, 3600) : mediaEdgeTtl;
+        return streamWithCancelAwareEdgeCache(upstream, cacheKey, storeTtl, edgeCache, ctx);
       }
 
       if (proxyAuth.setCookies.length > 0 || !upstream.headers.has("x-content-type-options")) {
