@@ -10,14 +10,15 @@ use sysinfo::System;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
+use uuid::Uuid;
 
 use crate::api_types::{
     ClaimJobRequest, ClaimJobResponse, ExportJobClaimRequest, ExportJobClaimResponse,
     NodeHeartbeatRequest, NodeHeartbeatResponse, NodeRegisterRequest, NodeRegisterResponse,
 };
 use crate::config::{
-    is_loopback_url, is_safe_master_resolver_list, normalize_hls_container, EdgeConfig,
-    AGENT_VERSION,
+    is_loopback_url, is_safe_master_resolver_list, jittered_poll_duration, normalize_hls_container,
+    EdgeConfig, AGENT_VERSION,
 };
 use crate::error::{EdgeError, Result};
 use crate::exporter::run_export_job;
@@ -52,6 +53,8 @@ pub struct EdgeWorkerNode {
     max_slots: AtomicUsize,
     resolver_url: RwLock<String>,
     hls_container: RwLock<String>,
+    claim_poll_interval: RwLock<Duration>,
+    jitter_state: Mutex<u64>,
     active_ids: Arc<Mutex<HashSet<String>>>,
     job_handles: Mutex<Vec<JoinHandle<()>>>,
 }
@@ -83,6 +86,8 @@ impl EdgeWorkerNode {
         let max_slots = config.max_concurrent_slots;
         let resolver_url = config.resolver_url.clone();
         let hls_container = config.hls_container.clone();
+        let claim_poll_interval = config.claim_poll_interval;
+        let jitter_seed = (Uuid::new_v4().as_u128() as u64) | 1;
 
         Ok(Arc::new(Self {
             config,
@@ -94,6 +99,8 @@ impl EdgeWorkerNode {
             max_slots: AtomicUsize::new(max_slots),
             resolver_url: RwLock::new(resolver_url),
             hls_container: RwLock::new(hls_container),
+            claim_poll_interval: RwLock::new(claim_poll_interval),
+            jitter_state: Mutex::new(jitter_seed),
             active_ids: Arc::new(Mutex::new(HashSet::new())),
             job_handles: Mutex::new(Vec::new()),
         }))
@@ -127,6 +134,60 @@ impl EdgeWorkerNode {
             .read()
             .map(|g| g.clone())
             .unwrap_or_else(|_| self.config.hls_container.clone())
+    }
+
+    /// Current effective claim-poll base interval, dynamically synced from Master
+    /// unless explicitly overridden locally via a numeric `CLAIM_POLL_INTERVAL`.
+    pub fn current_claim_poll_interval(&self) -> Duration {
+        self.claim_poll_interval
+            .read()
+            .map(|g| *g)
+            .unwrap_or(self.config.claim_poll_interval)
+    }
+
+    fn next_jitter_unit(&self) -> f64 {
+        let Ok(mut guard) = self.jitter_state.lock() else {
+            return 0.5;
+        };
+        let mut x = *guard;
+        if x == 0 {
+            x = 0x9E37_79B9_7F4A_7C15;
+        }
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        *guard = x;
+        let mixed = x.wrapping_mul(0x2545_F491_4F6C_DD1D);
+        ((mixed >> 11) as f64) / ((1_u64 << 53) as f64)
+    }
+
+    fn sync_claim_poll_interval_from_master(&self, raw: Option<f64>, source: &'static str) {
+        if self.config.has_local_claim_poll_interval {
+            return;
+        }
+        let Some(secs) = raw.filter(|v| v.is_finite() && *v > 0.0) else {
+            return;
+        };
+        let clamped = Duration::from_secs_f64(secs.clamp(0.1, 60.0));
+        let prev = if let Ok(mut guard) = self.claim_poll_interval.write() {
+            if (guard.as_secs_f64() - clamped.as_secs_f64()).abs() > 0.01 {
+                let old = *guard;
+                *guard = clamped;
+                Some(old)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(old) = prev {
+            info!(
+                old_secs = old.as_secs_f64(),
+                new_secs = clamped.as_secs_f64(),
+                source = source,
+                "sync_claim_poll_interval_from_master"
+            );
+        }
     }
 
     fn sync_hls_container_from_master(&self, raw: Option<&str>, source: &'static str) {
@@ -270,11 +331,16 @@ impl EdgeWorkerNode {
                                 reg_data.hls_container.as_deref(),
                                 "register",
                             );
+                            self.sync_claim_poll_interval_from_master(
+                                reg_data.claim_poll_interval_seconds,
+                                "register",
+                            );
                             info!(
                                 node_name = %self.config.node_name,
                                 master = %self.config.master_api_url,
                                 resolver_enabled = !self.current_resolver_url().is_empty(),
                                 hls_container = %self.current_hls_container(),
+                                claim_poll_secs = self.current_claim_poll_interval().as_secs_f64(),
                                 "edge_node_registered_success"
                             );
                             true
@@ -390,6 +456,10 @@ impl EdgeWorkerNode {
                         }
                     }
                     self.sync_hls_container_from_master(hb.hls_container.as_deref(), "heartbeat");
+                    self.sync_claim_poll_interval_from_master(
+                        hb.claim_poll_interval_seconds,
+                        "heartbeat",
+                    );
                 }
                 true
             }
@@ -566,9 +636,11 @@ impl EdgeWorkerNode {
                 }
             }
 
+            let sleep_dur =
+                jittered_poll_duration(self.current_claim_poll_interval(), self.next_jitter_unit());
             tokio::select! {
                 () = loop_cancel.cancelled() => break,
-                () = tokio::time::sleep(self.config.claim_poll_interval) => {}
+                () = tokio::time::sleep(sleep_dur) => {}
             }
         }
     }

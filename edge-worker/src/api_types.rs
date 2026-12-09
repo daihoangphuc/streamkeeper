@@ -73,6 +73,8 @@ pub struct NodeRegisterResponse {
     #[serde(default)]
     pub hls_container: Option<String>,
     #[serde(default)]
+    pub claim_poll_interval_seconds: Option<f64>,
+    #[serde(default)]
     pub worker_token: Option<String>,
 }
 
@@ -89,6 +91,10 @@ impl fmt::Debug for NodeRegisterResponse {
             )
             .field("resolver_url", &self.resolver_url)
             .field("hls_container", &self.hls_container)
+            .field(
+                "claim_poll_interval_seconds",
+                &self.claim_poll_interval_seconds,
+            )
             .field(
                 "worker_token",
                 &self.worker_token.as_ref().map(|_| "[REDACTED]"),
@@ -125,6 +131,8 @@ pub struct NodeHeartbeatResponse {
     pub resolver_url: Option<String>,
     #[serde(default)]
     pub hls_container: Option<String>,
+    #[serde(default)]
+    pub claim_poll_interval_seconds: Option<f64>,
 }
 
 /// `POST /api/v1/nodes/claim-job` request payload.

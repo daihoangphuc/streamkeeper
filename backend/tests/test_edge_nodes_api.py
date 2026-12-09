@@ -772,3 +772,80 @@ def test_read_transmuxer_stream_meta_fallback(tmp_path):
     win_meta = _read_local_scratch_stream_meta(sid, _DummySettings())
     assert win_meta == {"resolution": "720x1280", "video_codec": "hevc", "audio_codec": "aac"}
 
+
+def test_recommended_claim_poll_interval_staggers_paas_behind_vps():
+    client = NodeAuthTestClient(app)
+    suffix = uuid.uuid4().hex[:6]
+
+    # 1) Regular VPS/SSH node always receives 1.5s priority polling
+    vps_name = f"edge-vps-{suffix}"
+    reg_vps = client.post(
+        "/api/v1/nodes/register",
+        json={
+            "node_name": vps_name,
+            "hostname": f"vps-{suffix}.example.com",
+            "region": "sg",
+            "max_slots": 10,
+            "version": "2.0.0-rust",
+        },
+    )
+    assert reg_vps.status_code == 200
+    assert reg_vps.json()["claim_poll_interval_seconds"] == 1.5
+
+    hb_vps = client.post(
+        "/api/v1/nodes/heartbeat",
+        json={
+            "node_name": vps_name,
+            "cpu_usage_pct": 1.0,
+            "memory_usage_pct": 5.0,
+            "disk_free_gb": 50.0,
+            "active_slots": 0,
+        },
+    )
+    assert hb_vps.status_code == 200
+    assert hb_vps.json()["claim_poll_interval_seconds"] == 1.5
+
+    # 2) Two PaaS nodes (by name / Northflank hostname) stagger strictly behind VPS (+3s step)
+    nf1_name = f"edge-nf-{suffix}-a"
+    nf2_name = f"edge-paas-{suffix}-b"
+    reg_nf1 = client.post(
+        "/api/v1/nodes/register",
+        json={
+            "node_name": nf1_name,
+            "hostname": f"northflank-node-{suffix}-1",
+            "region": "default",
+            "max_slots": 6,
+            "version": "2.0.0-rust",
+        },
+    )
+    reg_nf2 = client.post(
+        "/api/v1/nodes/register",
+        json={
+            "node_name": nf2_name,
+            "hostname": f"northflank-node-{suffix}-2",
+            "region": "default",
+            "max_slots": 6,
+            "version": "2.0.0-rust",
+        },
+    )
+    assert reg_nf1.status_code == 200
+    assert reg_nf2.status_code == 200
+    poll_1 = reg_nf1.json()["claim_poll_interval_seconds"]
+    poll_2 = reg_nf2.json()["claim_poll_interval_seconds"]
+    assert poll_1 >= 12.0
+    assert poll_2 == min(30.0, poll_1 + 3.0)
+
+    hb_nf2 = client.post(
+        "/api/v1/nodes/heartbeat",
+        json={
+            "node_name": nf2_name,
+            "cpu_usage_pct": 2.0,
+            "memory_usage_pct": 10.0,
+            "disk_free_gb": 4.5,
+            "active_slots": 0,
+        },
+    )
+    assert hb_nf2.status_code == 200
+    assert hb_nf2.json()["claim_poll_interval_seconds"] == poll_2
+
+

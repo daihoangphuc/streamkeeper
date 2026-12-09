@@ -59,6 +59,7 @@ pub struct EdgeConfig {
     pub scratch_dir: PathBuf,
     pub heartbeat_interval: Duration,
     pub claim_poll_interval: Duration,
+    pub has_local_claim_poll_interval: bool,
     pub hls_segment_seconds: u32,
     pub hls_container: String,
     pub has_local_hls_container: bool,
@@ -88,6 +89,10 @@ impl fmt::Debug for EdgeConfig {
             .field("scratch_dir", &self.scratch_dir)
             .field("heartbeat_interval", &self.heartbeat_interval)
             .field("claim_poll_interval", &self.claim_poll_interval)
+            .field(
+                "has_local_claim_poll_interval",
+                &self.has_local_claim_poll_interval,
+            )
             .field("hls_segment_seconds", &self.hls_segment_seconds)
             .field("hls_container", &self.hls_container)
             .field("has_local_hls_container", &self.has_local_hls_container)
@@ -154,11 +159,16 @@ impl EdgeConfig {
             .filter(|&n| n > 0)
             .unwrap_or(10);
 
-        let claim_poll_secs = lookup("CLAIM_POLL_INTERVAL")
-            .and_then(|v| v.trim().parse::<f64>().ok())
+        let raw_claim_poll = lookup("CLAIM_POLL_INTERVAL")
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty() && !v.eq_ignore_ascii_case("auto"));
+        let parsed_claim_poll = raw_claim_poll
+            .as_deref()
+            .and_then(|v| v.parse::<f64>().ok())
             .filter(|v| v.is_finite() && *v > 0.0)
-            .map(|v| v.clamp(0.1, 60.0))
-            .unwrap_or(1.5);
+            .map(|v| v.clamp(0.1, 60.0));
+        let has_local_claim_poll_interval = parsed_claim_poll.is_some();
+        let claim_poll_secs = parsed_claim_poll.unwrap_or(1.5);
 
         let hls_segment_seconds = lookup("HLS_SEGMENT_SECONDS")
             .and_then(|v| v.trim().parse::<i64>().ok())
@@ -202,6 +212,7 @@ impl EdgeConfig {
             scratch_dir,
             heartbeat_interval: Duration::from_secs(heartbeat_secs),
             claim_poll_interval: Duration::from_secs_f64(claim_poll_secs),
+            has_local_claim_poll_interval,
             hls_segment_seconds,
             hls_container,
             has_local_hls_container,
@@ -221,6 +232,20 @@ pub fn normalize_hls_container(raw: &str) -> String {
         "fmp4" | "cmaf" | "m4s" => "fmp4".to_owned(),
         _ => "ts".to_owned(),
     }
+}
+
+/// Apply bounded ±15% jitter to a claim-poll interval using a `[0.0, 1.0]` sample.
+///
+/// Prevents synchronized herd polling when multiple PaaS containers restart together.
+pub fn jittered_poll_duration(base: Duration, unit_sample: f64) -> Duration {
+    let sample = if unit_sample.is_finite() {
+        unit_sample.clamp(0.0, 1.0)
+    } else {
+        0.5
+    };
+    let factor = 0.85 + 0.30 * sample;
+    let secs = (base.as_secs_f64() * factor).clamp(0.1, 60.0);
+    Duration::from_secs_f64(secs)
 }
 
 /// Calculate safe concurrent recording slots based on effective RAM (cgroup v2 or host) to avoid OOM.
@@ -454,6 +479,7 @@ mod tests {
         assert_eq!(cfg.max_concurrent_slots, 6);
         assert_eq!(cfg.heartbeat_interval, Duration::from_secs(15));
         assert_eq!(cfg.claim_poll_interval, Duration::from_secs_f64(2.5));
+        assert!(cfg.has_local_claim_poll_interval);
         assert_eq!(cfg.hls_segment_seconds, 30);
         assert!(cfg.has_local_resolver_url);
         assert!(cfg.enable_distributed_export);
@@ -471,7 +497,28 @@ mod tests {
         assert_eq!(cfg.hls_segment_seconds, 2);
         assert_eq!(cfg.heartbeat_interval, Duration::from_secs(10));
         assert_eq!(cfg.claim_poll_interval, Duration::from_secs_f64(1.5));
+        assert!(!cfg.has_local_claim_poll_interval);
         assert!(!cfg.enable_distributed_export);
         assert!(!cfg.has_local_resolver_url);
+    }
+
+    #[test]
+    fn config_auto_claim_poll_allows_master_sync_and_jitter_bounds() {
+        let mut map = HashMap::new();
+        map.insert("CLAIM_POLL_INTERVAL", "auto".to_owned());
+        let cfg = EdgeConfig::from_lookup(|k| map.get(k).cloned());
+        assert!(!cfg.has_local_claim_poll_interval);
+        assert_eq!(cfg.claim_poll_interval, Duration::from_secs_f64(1.5));
+
+        let base = Duration::from_secs(12);
+        let low = jittered_poll_duration(base, 0.0).as_secs_f64();
+        let mid = jittered_poll_duration(base, 0.5).as_secs_f64();
+        let high = jittered_poll_duration(base, 1.0).as_secs_f64();
+        let nan_fallback = jittered_poll_duration(base, f64::NAN).as_secs_f64();
+        assert!((low - 10.2).abs() < 1e-6);
+        assert!((mid - 12.0).abs() < 1e-6);
+        assert!((high - 13.8).abs() < 1e-6);
+        assert!((nan_fallback - 12.0).abs() < 1e-6);
+        assert!(jittered_poll_duration(Duration::from_secs(60), 1.0) <= Duration::from_secs(60));
     }
 }

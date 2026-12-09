@@ -489,6 +489,8 @@ export function NodeSettingsTab({
   dockerCmd,
   linuxOneShotCmd,
   linuxOneShotDisplayCmd,
+  paasEnvCmd,
+  paasEnvDisplayCmd,
   copiedKey,
   onCopy,
 }: {
@@ -506,6 +508,8 @@ export function NodeSettingsTab({
   dockerCmd: string;
   linuxOneShotCmd: string;
   linuxOneShotDisplayCmd: string;
+  paasEnvCmd?: string;
+  paasEnvDisplayCmd?: string;
   copiedKey: string | null;
   onCopy: (text: string, key: string) => void;
 }) {
@@ -696,6 +700,36 @@ export function NodeSettingsTab({
           {linuxOneShotDisplayCmd}
         </pre>
       </div>
+
+      {paasEnvCmd ? (
+        <div className="terminal p-4 text-success">
+          <div className="mb-2 flex items-center justify-between border-b border-border pb-2 data-label">
+            <span className="flex items-center gap-1.5">
+              <Terminal className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+              {isVi
+                ? "Bộ biến Runtime Variables chuẩn PaaS (Northflank / Koyeb / Render)"
+                : "Unified PaaS Runtime Variables (Northflank / Koyeb / Render)"}
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              onClick={() => onCopy(paasEnvCmd, "paas-env-cmd")}
+              className="text-primary hover:underline font-semibold"
+            >
+              {copiedKey === "paas-env-cmd" ? (
+                <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              {isVi ? "Sao chép Env" : "Copy Env"}
+            </Button>
+          </div>
+          <pre className="text-[11px] leading-relaxed select-all whitespace-pre-wrap">
+            {paasEnvDisplayCmd ?? paasEnvCmd}
+          </pre>
+        </div>
+      ) : null}
     </div>
   );
 }

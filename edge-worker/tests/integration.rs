@@ -53,6 +53,7 @@ fn make_test_config(master_url: String, scratch_dir: std::path::PathBuf) -> Edge
         scratch_dir,
         heartbeat_interval: Duration::from_millis(80),
         claim_poll_interval: Duration::from_millis(60),
+        has_local_claim_poll_interval: false,
         hls_segment_seconds: 10,
         hls_container: "ts".to_owned(),
         has_local_hls_container: false,
@@ -114,7 +115,8 @@ async fn handle_register(
             "heartbeat_interval_seconds": 10,
             "worker_token": "rotated-token-456",
             "resolver_url": "https://resolver-from-master.example",
-            "hls_container": "fmp4"
+            "hls_container": "fmp4",
+            "claim_poll_interval_seconds": 15.0
         })),
     )
 }
@@ -139,7 +141,8 @@ async fn handle_heartbeat(
             "max_slots": 12,
             "node_status": "online",
             "resolver_url": "https://resolver-updated.example",
-            "hls_container": "ts"
+            "hls_container": "ts",
+            "claim_poll_interval_seconds": 18.0
         })),
     )
 }
@@ -270,12 +273,13 @@ async fn test_register_and_heartbeat_dynamic_sync_and_token_rotation() {
         state.last_register_version.lock().expect("lock").as_deref(),
         Some(AGENT_VERSION)
     );
-    // Synced resolver_url, hls_container, and rotated worker_token from /register
+    // Synced resolver_url, hls_container, claim_poll_interval, and rotated worker_token from /register
     assert_eq!(
         node.current_resolver_url(),
         "https://resolver-from-master.example"
     );
     assert_eq!(node.current_hls_container(), "fmp4");
+    assert_eq!(node.current_claim_poll_interval(), Duration::from_secs(15));
 
     assert!(node.send_heartbeat_once(false).await);
     // Heartbeat must use the rotated token!
@@ -283,29 +287,40 @@ async fn test_register_and_heartbeat_dynamic_sync_and_token_rotation() {
         state.last_heartbeat_auth.lock().expect("lock").as_deref(),
         Some("rotated-token-456")
     );
-    // Dynamic sync of max_slots, resolver_url, and hls_container from /heartbeat
+    // Dynamic sync of max_slots, resolver_url, hls_container, and claim_poll_interval from /heartbeat
     assert_eq!(node.current_max_slots(), 12);
     assert_eq!(
         node.current_resolver_url(),
         "https://resolver-updated.example"
     );
     assert_eq!(node.current_hls_container(), "ts");
+    assert_eq!(node.current_claim_poll_interval(), Duration::from_secs(18));
 
-    // Local TIKTOK_WORKER_RESOLVER_URL and HLS_CONTAINER overrides MUST NOT be overwritten by Master
+    // Local TIKTOK_WORKER_RESOLVER_URL, HLS_CONTAINER, and CLAIM_POLL_INTERVAL overrides MUST NOT be overwritten
     let mut local_cfg = make_test_config(base_url, tmp.path().join("local-override"));
     local_cfg.resolver_url = "https://my-local-resolver.example".to_owned();
     local_cfg.has_local_resolver_url = true;
     local_cfg.hls_container = "ts".to_owned();
     local_cfg.has_local_hls_container = true;
+    local_cfg.claim_poll_interval = Duration::from_secs(12);
+    local_cfg.has_local_claim_poll_interval = true;
     let local_node = EdgeWorkerNode::new(local_cfg).expect("init local node");
     assert!(local_node.register().await);
     assert_eq!(local_node.current_hls_container(), "ts");
+    assert_eq!(
+        local_node.current_claim_poll_interval(),
+        Duration::from_secs(12)
+    );
     assert!(local_node.send_heartbeat_once(false).await);
     assert_eq!(
         local_node.current_resolver_url(),
         "https://my-local-resolver.example"
     );
     assert_eq!(local_node.current_hls_container(), "ts");
+    assert_eq!(
+        local_node.current_claim_poll_interval(),
+        Duration::from_secs(12)
+    );
 }
 
 #[tokio::test]

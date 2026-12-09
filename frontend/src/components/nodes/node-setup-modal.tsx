@@ -14,6 +14,8 @@ import {
   buildPaasEnvSnippet,
   getEdgeInstallScriptUrl,
   maskWorkerToken,
+  suggestPaasDefaults,
+  type FleetNodeIdentity,
 } from "@/lib/node-deploy-commands";
 
 type SetupPlatformTab = "docker" | "linux" | "hf" | "colab" | "koyeb";
@@ -22,6 +24,7 @@ export function NodeSetupModal({
   open,
   onClose,
   lang,
+  existingNodes = [],
   workerAuthToken,
   setWorkerAuthToken,
   issuedNodeName,
@@ -38,6 +41,7 @@ export function NodeSetupModal({
   open: boolean;
   onClose: () => void;
   lang: string;
+  existingNodes?: ReadonlyArray<FleetNodeIdentity>;
   workerAuthToken: string;
   setWorkerAuthToken: (v: string) => void;
   issuedNodeName: string;
@@ -56,7 +60,9 @@ export function NodeSetupModal({
   const [draftNodeName, setDraftNodeName] = useState(customNodeName);
   const [draftRegion, setDraftRegion] = useState(customNodeRegion);
   const [draftMaxSlots, setDraftMaxSlots] = useState(String(customMaxSlots));
+  const [draftPollInterval, setDraftPollInterval] = useState("");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const userEditedSlotsRef = useRef(false);
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -64,6 +70,8 @@ export function NodeSetupModal({
     setDraftNodeName(customNodeName);
     setDraftRegion(customNodeRegion);
     setDraftMaxSlots(String(customMaxSlots));
+    setDraftPollInterval("");
+    userEditedSlotsRef.current = false;
   }, [open, customNodeName, customNodeRegion, customMaxSlots]);
 
   useEffect(() => {
@@ -120,16 +128,30 @@ export function NodeSetupModal({
   const colabSlots =
     Number.isFinite(parsedSlots) && parsedSlots > 0 ? Math.min(100, parsedSlots) : 20;
 
-  const paasNodeName = resolvedNodeName || "edge-nf-eu-01";
+  const paasSuggestion = suggestPaasDefaults(
+    existingNodes,
+    trimmedToken && issuedNodeName ? issuedNodeName : undefined,
+  );
+  const paasNodeName = resolvedNodeName || paasSuggestion.suggestedNodeName;
   const paasSlots =
-    Number.isFinite(parsedSlots) && parsedSlots > 0 ? Math.min(100, parsedSlots) : 6;
+    Number.isFinite(parsedSlots) && parsedSlots > 0
+      ? Math.min(100, parsedSlots)
+      : paasSuggestion.recommendedMaxSlots;
+  const parsedPollInterval = Number.parseFloat(draftPollInterval);
+  const isCustomPollInterval =
+    draftPollInterval.trim() !== "" && Number.isFinite(parsedPollInterval) && parsedPollInterval > 0;
+  const effectivePaasPollInterval = isCustomPollInterval
+    ? Math.round(Math.min(60, Math.max(0.5, parsedPollInterval)) * 10) / 10
+    : paasSuggestion.claimPollInterval;
+
   const paasEnvCopy = buildPaasEnvSnippet({
     masterApiUrl: nodeApiOrigin,
     nodeName: paasNodeName,
     region: dockerRegionArg,
     maxSlots: paasSlots,
     workerAuthToken: trimmedToken,
-    claimPollInterval: 12,
+    claimPollInterval: effectivePaasPollInterval,
+    includeTokenPlaceholder: true,
     maskToken: false,
   });
   const paasEnvDisplay = buildPaasEnvSnippet({
@@ -138,7 +160,8 @@ export function NodeSetupModal({
     region: dockerRegionArg,
     maxSlots: paasSlots,
     workerAuthToken: trimmedToken,
-    claimPollInterval: 12,
+    claimPollInterval: effectivePaasPollInterval,
+    includeTokenPlaceholder: true,
     maskToken: !showPlainToken,
   });
   const northflankAutoDeployTemplate = buildNorthflankAutoDeploySnippet();
@@ -209,7 +232,17 @@ export function NodeSetupModal({
 
         <Tabs
           value={setupTab}
-          onValueChange={(v) => setSetupTab(v as SetupPlatformTab)}
+          onValueChange={(v) => {
+            const nextTab = v as SetupPlatformTab;
+            setSetupTab(nextTab);
+            if (!userEditedSlotsRef.current && !provisionedOnce) {
+              if (nextTab === "koyeb") {
+                setDraftMaxSlots(String(paasSuggestion.recommendedMaxSlots));
+              } else if (nextTab === "docker") {
+                setDraftMaxSlots(String(customMaxSlots));
+              }
+            }
+          }}
           className="mt-4 flex min-h-0 flex-1 flex-col"
         >
           <TabsList
@@ -280,11 +313,14 @@ export function NodeSetupModal({
                   type="button"
                   size="sm"
                   onClick={() => {
-                    setCustomNodeName(draftNodeName);
+                    const effectiveName =
+                      draftNodeName.trim() ||
+                      (setupTab === "koyeb" ? paasSuggestion.suggestedNodeName : "");
+                    setCustomNodeName(effectiveName);
                     setCustomNodeRegion(draftRegion);
                     setCustomMaxSlots(safeSlots);
                     onIssueToken({
-                      nodeName: draftNodeName,
+                      nodeName: effectiveName,
                       region: draftRegion,
                       maxSlots: safeSlots,
                     });
@@ -332,9 +368,11 @@ export function NodeSetupModal({
                     autoComplete="off"
                     spellCheck={false}
                     placeholder={
-                      setupTab === "linux"
-                        ? "edge-us-la-01"
-                        : "edge-vps-$(hostname)-$(date +%H%M%S)"
+                      setupTab === "koyeb"
+                        ? paasSuggestion.suggestedNodeName
+                        : setupTab === "linux"
+                          ? "edge-us-la-01"
+                          : "edge-vps-$(hostname)-$(date +%H%M%S)"
                     }
                     value={draftNodeName}
                     onChange={(e) => setDraftNodeName(e.target.value)}
@@ -375,11 +413,23 @@ export function NodeSetupModal({
                     min={1}
                     max={100}
                     value={draftMaxSlots}
-                    onChange={(e) => setDraftMaxSlots(e.target.value)}
+                    onChange={(e) => {
+                      userEditedSlotsRef.current = true;
+                      setDraftMaxSlots(e.target.value);
+                    }}
                     onBlur={() => setDraftMaxSlots(String(safeSlots))}
                     className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground placeholder:text-muted-foreground/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   />
                 </div>
+                <p className="text-[11px] text-muted-foreground sm:col-span-3">
+                  {trimmedToken && issuedNodeName
+                    ? lang === "vi"
+                      ? `Token hiện tại gắn cố định với node "${issuedNodeName}" — mọi lệnh và bộ .env bên dưới đã tự đồng bộ sẵn sàng để sao chép.`
+                      : `Active token is bound to "${issuedNodeName}" — all commands and .env blocks below are synced and ready to copy.`
+                    : lang === "vi"
+                      ? "Nhập Tên Node / Khu vực / Số luồng trước rồi bấm \"Tạo node và cấp token riêng\" — cả 4 giá trị sẽ tự điền đồng bộ vào khối lệnh / .env bên dưới."
+                      : 'Enter Node Name / Region / Max Slots first, then click "Create node and issue token" — all 4 fields sync live into every snippet below.'}
+                </p>
               </div>
             </div>
 
@@ -745,39 +795,100 @@ export function NodeSetupModal({
                 </ul>
               </div>
 
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary/5 px-3 py-2.5 text-[11px]">
+                <div className="space-y-0.5 text-muted-foreground">
+                  <div className="font-semibold text-foreground">
+                    {lang === "vi"
+                      ? `⏱️ Tự động giãn nhịp CLAIM_POLL_INTERVAL: ${effectivePaasPollInterval}s`
+                      : `⏱️ Auto-staggered CLAIM_POLL_INTERVAL: ${effectivePaasPollInterval}s`}
+                  </div>
+                  <div>
+                    {isCustomPollInterval
+                      ? lang === "vi"
+                        ? "Đang dùng giá trị chỉnh tay. Master + Rust worker vẫn tự thêm jitter ±15% để các node không tranh luồng."
+                        : "Using manual override. Rust worker still applies ±15% jitter to prevent herd polling."
+                      : lang === "vi"
+                        ? `Cụm hiện có ${paasSuggestion.paasCount} PaaS node → tự động điền ${paasSuggestion.claimPollInterval}s (VPS/SSH 1.5s luôn nhận trước, tiết kiệm Egress).`
+                        : `Detected ${paasSuggestion.paasCount} existing PaaS node(s) → auto-selected ${paasSuggestion.claimPollInterval}s so VPS/SSH nodes (1.5s) claim first.`}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <label htmlFor="setup-paas-poll" className="sr-only">
+                    CLAIM_POLL_INTERVAL
+                  </label>
+                  <input
+                    id="setup-paas-poll"
+                    name="claim_poll_interval"
+                    type="number"
+                    inputMode="decimal"
+                    step="0.5"
+                    min={0.5}
+                    max={60}
+                    placeholder={String(paasSuggestion.claimPollInterval)}
+                    value={draftPollInterval}
+                    onChange={(e) => setDraftPollInterval(e.target.value)}
+                    className="w-16 rounded-md border border-border bg-background px-2 py-1 font-mono text-xs tabular-nums text-foreground placeholder:text-muted-foreground/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  />
+                  {isCustomPollInterval ? (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => setDraftPollInterval("")}
+                    >
+                      {lang === "vi" ? "Tự động" : "Auto"}
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+
               <div className="terminal p-4 text-success">
                 <div className="data-label flex items-center justify-between pb-2">
                   <span>
                     2.{" "}
                     {lang === "vi"
-                      ? "Runtime Variables (dán thẳng vào tab Env của Northflank)"
-                      : "Runtime Variables (paste directly into Northflank Env tab)"}
+                      ? "Runtime Variables chuẩn PaaS (dán thẳng vào tab Env của Northflank / Koyeb)"
+                      : "Unified PaaS Runtime Variables (paste directly into Northflank / Koyeb Env tab)"}
                   </span>
                   <Button
                     type="button"
                     variant="ghost"
                     size="xs"
-                    onClick={() =>
+                    onClick={() => {
+                      if (!trimmedToken) {
+                        toast.warning(
+                          lang === "vi"
+                            ? "Bạn chưa cấp WORKER_AUTH_TOKEN — hãy bấm \"Tạo node và cấp token riêng\" ở trên trước khi dán lên PaaS."
+                            : 'WORKER_AUTH_TOKEN not issued yet — click "Create node and issue token" above before pasting to PaaS.',
+                        );
+                      }
                       copySnippet(
                         "paas-env",
                         paasEnvCopy,
                         lang === "vi"
-                          ? "Đã sao chép bộ Runtime Variables!"
-                          : "Copied Runtime Variables!",
-                      )
-                    }
+                          ? "Đã sao chép bộ Runtime Variables chuẩn!"
+                          : "Copied unified Runtime Variables!",
+                      );
+                    }}
                     className="font-semibold text-primary hover:underline"
                   >
                     {renderCopyIcon("paas-env")} {lang === "vi" ? "Sao chép Env" : "Copy Env"}
                   </Button>
                 </div>
+                {!trimmedToken ? (
+                  <p className="mb-2 rounded border border-warn/40 bg-warn/10 px-2.5 py-1.5 text-[11px] font-medium text-warn">
+                    {lang === "vi"
+                      ? "⚠️ Hãy bấm nút \"Tạo node và cấp token riêng\" ở trên để tự điền WORKER_AUTH_TOKEN thật trước khi sao chép."
+                      : '⚠️ Click "Create node and issue token" above first so WORKER_AUTH_TOKEN is filled in automatically.'}
+                  </p>
+                ) : null}
                 <pre className="select-all whitespace-pre-wrap text-[11px] leading-relaxed">
                   {paasEnvDisplay}
                 </pre>
                 <p className="mt-2 text-[10px] text-muted-foreground">
                   {lang === "vi"
-                    ? "💡 Mẹo: Đặt CLAIM_POLL_INTERVAL=12 cho node 1 và 15 cho node 2 để VPS/SSH (1.5s) luôn nhận luồng trước, tránh tốn băng thông Egress."
-                    : "💡 Tip: Set CLAIM_POLL_INTERVAL=12 on node 1 and 15 on node 2 so VPS/SSH nodes (1.5s) claim first and preserve PaaS egress."}
+                    ? "💡 Bộ chuẩn 10 dòng dùng chung cho mọi PaaS Docker: SCRATCH_DIR đã cố định sẵn trong image (/tmp/streamkeeper-edge, không dán đường dẫn /home/container của Enzonic) và HLS_CONTAINER tự đồng bộ từ Master."
+                    : "💡 Unified 10-line PaaS Docker format: SCRATCH_DIR is preconfigured in the image (/tmp/streamkeeper-edge) and HLS_CONTAINER syncs automatically from Master."}
                 </p>
               </div>
 

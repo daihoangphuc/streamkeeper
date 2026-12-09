@@ -264,6 +264,7 @@ function NodesPage() {
               open={showSetupModal}
               onClose={() => setShowSetupModal(false)}
               lang={lang}
+              existingNodes={nodes}
               workerAuthToken={provisioning.workerAuthToken}
               setWorkerAuthToken={provisioning.setWorkerAuthToken}
               issuedNodeName={provisioning.issuedNodeName}
@@ -283,6 +284,7 @@ function NodesPage() {
             <NodeDetailModal
               nodeId={selectedDetailNode.id}
               initialNode={selectedDetailNode}
+              existingNodes={nodes}
               isOpen
               onClose={() => setSelectedDetailNode(null)}
               workerAuthToken={provisioning.workerAuthToken}

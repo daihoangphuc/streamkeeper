@@ -150,6 +150,67 @@ def _normalized_hls_container() -> str:
     return "fmp4" if raw in ("fmp4", "cmaf", "m4s") else "ts"
 
 
+_PAAS_NODE_RE = re.compile(
+    r"(?:northflank|koyeb|render|railway|fly\.io|^edge-(?:nf|koyeb|render|paas)(?:-|$)|-nf-)",
+    re.IGNORECASE,
+)
+_PAAS_PROVIDER_RE = re.compile(r"(?:northflank|koyeb|render|railway)", re.IGNORECASE)
+_PAAS_BASE_CLAIM_POLL_SECONDS = 12.0
+_PAAS_STEP_CLAIM_POLL_SECONDS = 3.0
+_PAAS_MAX_CLAIM_POLL_SECONDS = 30.0
+_VPS_DEFAULT_CLAIM_POLL_SECONDS = 1.5
+
+
+def _is_paas_worker_node(
+    node_name: str | None,
+    hostname: str | None,
+    system_info: dict[str, Any] | None,
+) -> bool:
+    name = (node_name or "").strip()
+    host = (hostname or "").strip()
+    provider = ""
+    if isinstance(system_info, dict):
+        os_info = system_info.get("os")
+        if isinstance(os_info, dict):
+            provider = str(os_info.get("cloud_provider") or "").strip()
+    return bool(
+        _PAAS_NODE_RE.search(name)
+        or _PAAS_NODE_RE.search(host)
+        or _PAAS_PROVIDER_RE.search(provider)
+    )
+
+
+async def _recommended_claim_poll_seconds(db: AsyncSession, node: WorkerNode) -> float:
+    """Compute staggered claim poll interval: 1.5s for VPS/SSH, 12/15/18..30s for PaaS nodes."""
+    if not _is_paas_worker_node(node.node_name, node.hostname, node.system_info):
+        return _VPS_DEFAULT_CLAIM_POLL_SECONDS
+    rows = (
+        await db.execute(
+            select(
+                WorkerNode.id,
+                WorkerNode.node_name,
+                WorkerNode.hostname,
+                WorkerNode.created_at,
+                WorkerNode.system_info,
+            )
+        )
+    ).all()
+    paas_rows = [
+        r for r in rows if _is_paas_worker_node(r.node_name, r.hostname, r.system_info)
+    ]
+    paas_rows.sort(
+        key=lambda r: (
+            as_utc(r.created_at).isoformat() if r.created_at else "",
+            (r.node_name or "").lower(),
+        )
+    )
+    rank = next((idx for idx, r in enumerate(paas_rows) if r.id == node.id), len(paas_rows))
+    return min(
+        _PAAS_MAX_CLAIM_POLL_SECONDS,
+        _PAAS_BASE_CLAIM_POLL_SECONDS + rank * _PAAS_STEP_CLAIM_POLL_SECONDS,
+    )
+
+
 def _hash_node_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
@@ -347,6 +408,7 @@ async def register_node(
     await db.refresh(node)
     log.info("node_registered", node_id=str(node.id), node_name=node.node_name, region=node.region)
     resolver_url = (get_settings().tiktok_worker_resolver_url or "").strip()
+    recommended_poll = await _recommended_claim_poll_seconds(db, node)
     return {
         "status": "ok",
         "node_id": str(node.id),
@@ -355,6 +417,7 @@ async def register_node(
         "heartbeat_interval_seconds": 10,
         "resolver_url": resolver_url,
         "hls_container": _normalized_hls_container(),
+        "claim_poll_interval_seconds": recommended_poll,
     }
 
 
@@ -528,6 +591,7 @@ async def heartbeat_node(
             now,
         )
     resolver_url = (get_settings().tiktok_worker_resolver_url or "").strip()
+    recommended_poll = await _recommended_claim_poll_seconds(db, node)
     return {
         "status": "ok",
         "ack_at": now.isoformat(),
@@ -535,6 +599,7 @@ async def heartbeat_node(
         "node_status": node.status,
         "resolver_url": resolver_url,
         "hls_container": _normalized_hls_container(),
+        "claim_poll_interval_seconds": recommended_poll,
     }
 
 

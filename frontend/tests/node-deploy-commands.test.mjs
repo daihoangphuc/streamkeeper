@@ -109,9 +109,55 @@ await test("node-deploy-commands builders quote safely and mask tokens", async (
     assert.match(paasCopy, /^MAX_CONCURRENT_SLOTS=6$/m);
     assert.match(paasCopy, new RegExp(`^WORKER_AUTH_TOKEN=${token}$`, "m"));
     assert.match(paasCopy, /^CLAIM_POLL_INTERVAL=12$/m);
+    assert.match(paasCopy, /^HEARTBEAT_INTERVAL=10$/m);
     assert.match(paasCopy, /^RECORDER_ENGINE=auto$/m);
     assert.match(paasCopy, /^ENABLE_DISTRIBUTED_EXPORT=false$/m);
     assert.match(paasCopy, /^RUST_LOG=info$/m);
+    assert.equal(
+      paasCopy.includes("SCRATCH_DIR="),
+      false,
+      "PaaS Docker env must not override container SCRATCH_DIR",
+    );
+
+    const paasPlaceholder = mod.buildPaasEnvSnippet({
+      masterApiUrl: "https://origin.streamkeeper.dpdns.org",
+      nodeName: "edge-nf-03",
+      region: "default",
+      maxSlots: 6,
+      workerAuthToken: "",
+      claimPollInterval: 18,
+      includeTokenPlaceholder: true,
+    });
+    assert.match(paasPlaceholder, /^WORKER_AUTH_TOKEN=<ISSUE_TOKEN_ABOVE>$/m);
+    assert.match(paasPlaceholder, /^CLAIM_POLL_INTERVAL=18$/m);
+
+    // Auto-stagger & fleet PaaS detection
+    const fleet = [
+      { node_name: "edge-enzonic-us-01", hostname: "bfb92b18-99c5", created_at: "2026-12-01T00:00:00Z" },
+      { node_name: "edge-nf-01", hostname: "northflank-node-abc", created_at: "2026-12-02T00:00:00Z" },
+      { node_name: "edge-4550daf0", hostname: "northflank-node-2-xyz", created_at: "2026-12-03T00:00:00Z" },
+    ];
+    assert.equal(mod.isPaasWorkerNode(fleet[0]), false);
+    assert.equal(mod.isPaasWorkerNode(fleet[1]), true);
+    assert.equal(mod.isPaasWorkerNode(fleet[2]), true);
+
+    const sug = mod.suggestPaasDefaults(fleet);
+    assert.equal(sug.paasCount, 2);
+    assert.equal(sug.claimPollInterval, 18);
+    assert.equal(sug.suggestedNodeName, "edge-nf-02");
+    assert.equal(sug.recommendedMaxSlots, 6);
+
+    // Excluding a freshly issued PaaS node keeps its poll interval stable
+    const sugAfterIssue = mod.suggestPaasDefaults(
+      [...fleet, { node_name: "edge-nf-02", hostname: null, created_at: "2026-12-04T00:00:00Z" }],
+      "edge-nf-02",
+    );
+    assert.equal(sugAfterIssue.paasCount, 2);
+    assert.equal(sugAfterIssue.claimPollInterval, 18);
+
+    assert.equal(mod.computeExistingNodePollInterval(fleet, fleet[0]), 1.5);
+    assert.equal(mod.computeExistingNodePollInterval(fleet, fleet[1]), 12);
+    assert.equal(mod.computeExistingNodePollInterval(fleet, fleet[2]), 15);
 
     const paasMasked = mod.buildPaasEnvSnippet({
       masterApiUrl: "https://origin.streamkeeper.dpdns.org",
@@ -217,6 +263,11 @@ await test("install-edge.sh static asset & modal integration regressions", () =>
   );
   assert.match(
     setupModalSrc,
+    /suggestPaasDefaults\(/,
+    "NodeSetupModal must auto-stagger PaaS CLAIM_POLL_INTERVAL from existing fleet nodes",
+  );
+  assert.match(
+    setupModalSrc,
     /buildNorthflankAutoDeploySnippet\(/,
     "NodeSetupModal must expose ENV_NORTHFLANK auto-redeploy template in PaaS tab",
   );
@@ -253,6 +304,11 @@ await test("install-edge.sh static asset & modal integration regressions", () =>
     detailTabsSrc,
     /linuxOneShotCmd/,
     "NodeSettingsTab must expose 1-shot Linux SSH command alongside Docker command",
+  );
+  assert.match(
+    detailTabsSrc,
+    /paasEnvCmd/,
+    "NodeSettingsTab must expose unified PaaS Runtime Variables block",
   );
 
   console.log("node-deploy-commands & install-edge.sh regressions: OK");

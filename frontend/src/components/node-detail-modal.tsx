@@ -16,7 +16,13 @@ import { describeApiError, getNodeApiOrigin } from "@/lib/api-client";
 import type { WorkerNodeDetailWithInfo, WorkerNodeWithInfo } from "@/lib/api-types";
 import { fmtAgo } from "@/lib/format";
 import { useLang } from "@/lib/i18n";
-import { buildLinuxOneShotCommand, getEdgeInstallScriptUrl } from "@/lib/node-deploy-commands";
+import {
+  buildLinuxOneShotCommand,
+  buildPaasEnvSnippet,
+  computeExistingNodePollInterval,
+  getEdgeInstallScriptUrl,
+  type FleetNodeIdentity,
+} from "@/lib/node-deploy-commands";
 import { qk } from "@/lib/queries";
 import { nodesRepository } from "@/lib/repositories/nodes";
 
@@ -26,6 +32,7 @@ type WorkerNodeDetail = WorkerNodeDetailWithInfo;
 interface NodeDetailModalProps {
   nodeId: string | null;
   initialNode?: WorkerNode | null;
+  existingNodes?: ReadonlyArray<FleetNodeIdentity>;
   isOpen: boolean;
   onClose: () => void;
   workerAuthToken?: string;
@@ -34,6 +41,7 @@ interface NodeDetailModalProps {
 export function NodeDetailModal({
   nodeId,
   initialNode,
+  existingNodes = [],
   isOpen,
   onClose,
   workerAuthToken = "",
@@ -178,6 +186,28 @@ docker run -d --name streamkeeper-edge \\
     region: node.region,
     maxSlots: node.max_slots,
     workerAuthToken,
+    maskToken: true,
+  });
+
+  const existingPollInterval = computeExistingNodePollInterval(existingNodes, node);
+  const paasEnvCmd = buildPaasEnvSnippet({
+    masterApiUrl: nodeApiOrigin,
+    nodeName: node.node_name,
+    region: node.region,
+    maxSlots: node.max_slots,
+    workerAuthToken,
+    claimPollInterval: existingPollInterval,
+    includeTokenPlaceholder: true,
+    maskToken: false,
+  });
+  const paasEnvDisplayCmd = buildPaasEnvSnippet({
+    masterApiUrl: nodeApiOrigin,
+    nodeName: node.node_name,
+    region: node.region,
+    maxSlots: node.max_slots,
+    workerAuthToken,
+    claimPollInterval: existingPollInterval,
+    includeTokenPlaceholder: true,
     maskToken: true,
   });
 
@@ -344,6 +374,8 @@ docker run -d --name streamkeeper-edge \\
                 dockerCmd={dockerCmd}
                 linuxOneShotCmd={linuxOneShotCmd}
                 linuxOneShotDisplayCmd={linuxOneShotDisplayCmd}
+                paasEnvCmd={paasEnvCmd}
+                paasEnvDisplayCmd={paasEnvDisplayCmd}
                 copiedKey={copiedKey}
                 onCopy={handleCopy}
               />
