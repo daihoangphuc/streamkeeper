@@ -292,7 +292,6 @@ function NodesPage() {
             <NodeDetailModal
               nodeId={selectedDetailNode.id}
               initialNode={selectedDetailNode}
-              existingNodes={nodes}
               isOpen
               onClose={() => setSelectedDetailNode(null)}
               workerAuthToken={provisioning.workerAuthToken}

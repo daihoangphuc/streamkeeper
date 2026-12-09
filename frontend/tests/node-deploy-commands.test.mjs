@@ -119,6 +119,17 @@ await test("node-deploy-commands builders quote safely and mask tokens", async (
       "PaaS Docker env must not override container SCRATCH_DIR",
     );
 
+    const paasAuto = mod.buildPaasEnvSnippet({
+      masterApiUrl: "https://origin.streamkeeper.dpdns.org",
+      nodeName: "edge-nf-03",
+      region: "default",
+      maxSlots: 6,
+      workerAuthToken: "",
+      includeTokenPlaceholder: true,
+    });
+    assert.match(paasAuto, /^WORKER_AUTH_TOKEN=<ISSUE_TOKEN_ABOVE>$/m);
+    assert.match(paasAuto, /^CLAIM_POLL_INTERVAL=auto$/m);
+
     const paasPlaceholder = mod.buildPaasEnvSnippet({
       masterApiUrl: "https://origin.streamkeeper.dpdns.org",
       nodeName: "edge-nf-03",

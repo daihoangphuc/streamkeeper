@@ -19,9 +19,7 @@ import { useLang } from "@/lib/i18n";
 import {
   buildLinuxOneShotCommand,
   buildPaasEnvSnippet,
-  computeExistingNodePollInterval,
   getEdgeInstallScriptUrl,
-  type FleetNodeIdentity,
 } from "@/lib/node-deploy-commands";
 import { qk } from "@/lib/queries";
 import { nodesRepository } from "@/lib/repositories/nodes";
@@ -32,7 +30,6 @@ type WorkerNodeDetail = WorkerNodeDetailWithInfo;
 interface NodeDetailModalProps {
   nodeId: string | null;
   initialNode?: WorkerNode | null;
-  existingNodes?: ReadonlyArray<FleetNodeIdentity>;
   isOpen: boolean;
   onClose: () => void;
   workerAuthToken?: string;
@@ -41,7 +38,6 @@ interface NodeDetailModalProps {
 export function NodeDetailModal({
   nodeId,
   initialNode,
-  existingNodes = [],
   isOpen,
   onClose,
   workerAuthToken = "",
@@ -189,14 +185,13 @@ docker run -d --name streamkeeper-edge \\
     maskToken: true,
   });
 
-  const existingPollInterval = computeExistingNodePollInterval(existingNodes, node);
   const paasEnvCmd = buildPaasEnvSnippet({
     masterApiUrl: nodeApiOrigin,
     nodeName: node.node_name,
     region: node.region,
     maxSlots: node.max_slots,
     workerAuthToken,
-    claimPollInterval: existingPollInterval,
+    claimPollInterval: "auto",
     includeTokenPlaceholder: true,
     maskToken: false,
   });
@@ -206,7 +201,7 @@ docker run -d --name streamkeeper-edge \\
     region: node.region,
     maxSlots: node.max_slots,
     workerAuthToken,
-    claimPollInterval: existingPollInterval,
+    claimPollInterval: "auto",
     includeTokenPlaceholder: true,
     maskToken: true,
   });

@@ -142,9 +142,9 @@ export function NodeSetupModal({
     draftPollInterval.trim() !== "" &&
     Number.isFinite(parsedPollInterval) &&
     parsedPollInterval > 0;
-  const effectivePaasPollInterval = isCustomPollInterval
+  const effectivePaasPollInterval: number | "auto" = isCustomPollInterval
     ? Math.round(Math.min(60, Math.max(0.5, parsedPollInterval)) * 10) / 10
-    : paasSuggestion.claimPollInterval;
+    : "auto";
 
   const paasEnvCopy = buildPaasEnvSnippet({
     masterApiUrl: nodeApiOrigin,
@@ -800,18 +800,22 @@ export function NodeSetupModal({
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary/5 px-3 py-2.5 text-[11px]">
                 <div className="space-y-0.5 text-muted-foreground">
                   <div className="font-semibold text-foreground">
-                    {lang === "vi"
-                      ? `⏱️ Tự động giãn nhịp CLAIM_POLL_INTERVAL: ${effectivePaasPollInterval}s`
-                      : `⏱️ Auto-staggered CLAIM_POLL_INTERVAL: ${effectivePaasPollInterval}s`}
+                    {isCustomPollInterval
+                      ? lang === "vi"
+                        ? `⏱️ CLAIM_POLL_INTERVAL cố định: ${effectivePaasPollInterval}s`
+                        : `⏱️ Fixed CLAIM_POLL_INTERVAL: ${effectivePaasPollInterval}s`
+                      : lang === "vi"
+                        ? `⏱️ Tự động điều phối từ Master: auto (dự kiến ${paasSuggestion.claimPollInterval}s)`
+                        : `⏱️ Master-managed polling: auto (expected ${paasSuggestion.claimPollInterval}s)`}
                   </div>
                   <div>
                     {isCustomPollInterval
                       ? lang === "vi"
-                        ? "Đang dùng giá trị chỉnh tay. Master + Rust worker vẫn tự thêm jitter ±15% để các node không tranh luồng."
-                        : "Using manual override. Rust worker still applies ±15% jitter to prevent herd polling."
+                        ? "Đang ép cứng giá trị thủ công (Rust worker vẫn tự thêm jitter ±15%). Bấm Tự động để giao Master điều phối."
+                        : "Manual override active (Rust worker still applies ±15% jitter). Click Auto to let Master manage polling."
                       : lang === "vi"
-                        ? `Cụm hiện có ${paasSuggestion.paasCount} PaaS node → tự động điền ${paasSuggestion.claimPollInterval}s (VPS/SSH 1.5s luôn nhận trước, tiết kiệm Egress).`
-                        : `Detected ${paasSuggestion.paasCount} existing PaaS node(s) → auto-selected ${paasSuggestion.claimPollInterval}s so VPS/SSH nodes (1.5s) claim first.`}
+                        ? `Cụm đang có ${paasSuggestion.paasCount} PaaS node → Master tự gán ${paasSuggestion.claimPollInterval}s (VPS/SSH 1.5s luôn nhận trước) và tự co giãn khi thêm/xóa node.`
+                        : `Detected ${paasSuggestion.paasCount} existing PaaS node(s) → Master will assign ${paasSuggestion.claimPollInterval}s (VPS/SSH 1.5s claims first) and rebalance automatically.`}
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -826,7 +830,7 @@ export function NodeSetupModal({
                     step="0.5"
                     min={0.5}
                     max={60}
-                    placeholder={String(paasSuggestion.claimPollInterval)}
+                    placeholder="auto"
                     value={draftPollInterval}
                     onChange={(e) => setDraftPollInterval(e.target.value)}
                     className="w-16 rounded-md border border-border bg-background px-2 py-1 font-mono text-xs tabular-nums text-foreground placeholder:text-muted-foreground/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"

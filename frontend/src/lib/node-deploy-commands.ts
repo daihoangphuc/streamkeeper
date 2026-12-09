@@ -229,7 +229,7 @@ export interface PaasEnvOptions {
   region?: string;
   maxSlots: number;
   workerAuthToken?: string;
-  claimPollInterval?: number;
+  claimPollInterval?: number | "auto";
   heartbeatInterval?: number;
   includeTokenPlaceholder?: boolean;
   maskToken?: boolean;
@@ -239,20 +239,22 @@ export interface PaasEnvOptions {
  * Build a unified 10-line `KEY=VALUE` block suitable for pasting directly into
  * Northflank (Runtime variables -> Env tab), Koyeb, or Render.
  *
- * Intentionally omits `SCRATCH_DIR` (official Docker image locks `/tmp/streamkeeper-edge`
- * for non-root UID 10001) and `HLS_CONTAINER` (auto-synced from Master).
+ * Defaults to `CLAIM_POLL_INTERVAL=auto` so Master dynamically staggers PaaS
+ * nodes behind VPS/SSH nodes on `/register` & `/heartbeat` (and Rust applies
+ * ±15% jitter). Intentionally omits `SCRATCH_DIR` (official Docker image locks
+ * `/tmp/streamkeeper-edge` for non-root UID 10001) and `HLS_CONTAINER` (auto-synced).
  */
 export function buildPaasEnvSnippet(opts: PaasEnvOptions): string {
   const masterApiUrl = stripTrailingSlashes(opts.masterApiUrl.trim());
   const nodeName = (opts.nodeName ?? "").trim() || "edge-nf-01";
   const region = (opts.region ?? "").trim() || "default";
   const slots = clampSlots(opts.maxSlots);
-  const pollInterval =
-    opts.claimPollInterval !== undefined &&
-    Number.isFinite(opts.claimPollInterval) &&
-    opts.claimPollInterval > 0
-      ? Math.round(Math.min(60, Math.max(0.5, opts.claimPollInterval)) * 10) / 10
-      : PAAS_BASE_CLAIM_POLL_INTERVAL;
+  const pollValue =
+    opts.claimPollInterval === undefined || opts.claimPollInterval === "auto"
+      ? "auto"
+      : Number.isFinite(opts.claimPollInterval) && opts.claimPollInterval > 0
+        ? String(Math.round(Math.min(60, Math.max(0.5, opts.claimPollInterval)) * 10) / 10)
+        : "auto";
   const heartbeatInterval =
     opts.heartbeatInterval !== undefined &&
     Number.isFinite(opts.heartbeatInterval) &&
@@ -274,7 +276,7 @@ export function buildPaasEnvSnippet(opts: PaasEnvOptions): string {
     lines.push("WORKER_AUTH_TOKEN=<ISSUE_TOKEN_ABOVE>");
   }
   lines.push(
-    `CLAIM_POLL_INTERVAL=${pollInterval}`,
+    `CLAIM_POLL_INTERVAL=${pollValue}`,
     `HEARTBEAT_INTERVAL=${heartbeatInterval}`,
     "RECORDER_ENGINE=auto",
     "ENABLE_DISTRIBUTED_EXPORT=false",
