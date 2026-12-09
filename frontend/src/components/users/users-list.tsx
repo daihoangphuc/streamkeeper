@@ -349,15 +349,8 @@ export function UsersList({
           {/* Mobile card view */}
           <div className="divide-y divide-border md:hidden">
             {users.map((u) => {
-              const {
-                isSelf,
-                canEdit,
-                canInspect,
-                canDelete,
-                editTitle,
-                mergeTitle,
-                deleteTitle,
-              } = getPermissions(u);
+              const { isSelf, canEdit, canInspect, canDelete, editTitle, mergeTitle, deleteTitle } =
+                getPermissions(u);
 
               return (
                 <div key={u.id} className="space-y-3 p-4">
@@ -626,7 +619,10 @@ export function UsersList({
                             }
                           >
                             <span className="inline-flex items-center gap-1 font-medium text-foreground group-hover:text-primary">
-                              <Radio className="h-3 w-3 text-muted-foreground group-hover:text-primary" aria-hidden="true" />
+                              <Radio
+                                className="h-3 w-3 text-muted-foreground group-hover:text-primary"
+                                aria-hidden="true"
+                              />
                               {u.targets_count} /{" "}
                               {u.is_unlimited || (u.plan_tier === "unlimited" && !u.is_plan_expired)
                                 ? "∞"

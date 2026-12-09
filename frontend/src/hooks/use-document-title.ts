@@ -92,8 +92,7 @@ export function useDocumentTitle(options?: { isAdmin?: boolean }) {
   useEffect(() => {
     const [pathname = "/", searchStr = "", fallbackTitle = DEFAULT_TITLE] =
       routeTitleInfo.split("\0");
-    const nextTitle =
-      localizeRouteTitle(pathname, searchStr, lang, isAdmin) ?? fallbackTitle;
+    const nextTitle = localizeRouteTitle(pathname, searchStr, lang, isAdmin) ?? fallbackTitle;
     if (document.title !== nextTitle) {
       document.title = nextTitle;
     }

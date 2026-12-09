@@ -1,6 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { ArrowLeft, Download, Eye, FileVideo, Loader2, Lock, ShieldCheck, Trash2, User as UserIcon } from "lucide-react";
+import {
+  ArrowLeft,
+  Download,
+  Eye,
+  FileVideo,
+  Loader2,
+  Lock,
+  ShieldCheck,
+  Trash2,
+  User as UserIcon,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { lazyToast as toast } from "@/lib/lazy-toast";
 
@@ -707,7 +717,9 @@ function RecordingDetail() {
       <Topbar
         title={tr("page.recording.title")}
         subtitle={
-          showAdminUi ? `${recording.format} · ${recording.storage_tier} · ${recording.id}` : undefined
+          showAdminUi
+            ? `${recording.format} · ${recording.storage_tier} · ${recording.id}`
+            : undefined
         }
       />
 

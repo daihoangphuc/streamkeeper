@@ -17,7 +17,8 @@ export const ADMIN_ONLY_PREFIXES = [
 ] as const;
 
 export function isAdminOnlyPath(pathname: string): boolean {
-  const normalized = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
+  const normalized =
+    pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
   return ADMIN_ONLY_PREFIXES.some(
     (prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`),
   );

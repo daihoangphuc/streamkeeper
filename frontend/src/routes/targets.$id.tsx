@@ -1,6 +1,16 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { ArrowLeft, Eye, Loader2, Pause, Play, ShieldCheck, Square, Trash2, User as UserIcon } from "lucide-react";
+import {
+  ArrowLeft,
+  Eye,
+  Loader2,
+  Pause,
+  Play,
+  ShieldCheck,
+  Square,
+  Trash2,
+  User as UserIcon,
+} from "lucide-react";
 import { Topbar } from "@/components/app-shell";
 import { LiveBadge, PlatformDot, StatusPill } from "@/components/badges";
 import { lazyToast as toast } from "@/lib/lazy-toast";
@@ -402,7 +412,9 @@ function TargetDetailPage() {
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-lg font-semibold">
-                  {showAdminUi ? `@${target.username}` : target.display_name || `@${target.username}`}
+                  {showAdminUi
+                    ? `@${target.username}`
+                    : target.display_name || `@${target.username}`}
                 </span>
                 <PlatformDot platform={target.platform} />
                 <LiveBadge live={liveOverride} friendly={!showAdminUi} />

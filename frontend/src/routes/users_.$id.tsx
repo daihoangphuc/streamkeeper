@@ -73,7 +73,10 @@ export const Route = createFileRoute("/users_/$id")({
     return out;
   },
   head: () => ({
-    meta: [{ title: "Không gian người dùng — StreamKeeper" }, { name: "robots", content: "noindex" }],
+    meta: [
+      { title: "Không gian người dùng — StreamKeeper" },
+      { name: "robots", content: "noindex" },
+    ],
   }),
   component: UserWorkspaceGuard,
 });
@@ -81,7 +84,12 @@ export const Route = createFileRoute("/users_/$id")({
 const ALL_TARGET = "__all__";
 const REC_PAGE_SIZE = 24;
 
-function formatPlanLabel(tier: string, isExpired: boolean, trialDays: number | null | undefined, vi: boolean): string {
+function formatPlanLabel(
+  tier: string,
+  isExpired: boolean,
+  trialDays: number | null | undefined,
+  vi: boolean,
+): string {
   if (isExpired || tier === "expired") return vi ? "Đã hết hạn" : "Expired";
   if (tier === "unlimited") return "Unlimited";
   if (tier === "studio") return "Studio";
@@ -102,9 +110,7 @@ function UserWorkspacePage() {
   const [activeTab, setActiveTab] = useState<"targets" | "recordings">(
     initialSearch.tab ?? "targets",
   );
-  const [userPreviewMode, setUserPreviewMode] = useState<boolean>(
-    initialSearch.preview === "user",
-  );
+  const [userPreviewMode, setUserPreviewMode] = useState<boolean>(initialSearch.preview === "user");
   const [targetQuery, setTargetQuery] = useState("");
   const [targetStatus, setTargetStatus] = useState<string>("all");
 
@@ -324,7 +330,10 @@ function UserWorkspacePage() {
               </p>
             </div>
           </div>
-          <Badge variant="outline" className="w-fit shrink-0 border-warn/40 bg-background text-warn">
+          <Badge
+            variant="outline"
+            className="w-fit shrink-0 border-warn/40 bg-background text-warn"
+          >
             {userPreviewMode
               ? vi
                 ? "Xem trước UI User"
@@ -371,13 +380,7 @@ function UserWorkspacePage() {
                 {inspectedUser.targets_count} /{" "}
                 {inspectedUser.is_unlimited ? "∞" : inspectedUser.max_targets}{" "}
                 {vi ? "kênh" : "channels"} · MP4{" "}
-                {inspectedUser.can_export_mp4
-                  ? vi
-                    ? "mở"
-                    : "on"
-                  : vi
-                    ? "khoá"
-                    : "locked"}
+                {inspectedUser.can_export_mp4 ? (vi ? "mở" : "on") : vi ? "khoá" : "locked"}
               </div>
             </div>
 
@@ -422,7 +425,10 @@ function UserWorkspacePage() {
 
         {/* Tab switcher */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
-          <div className="inline-flex rounded-lg border border-border bg-surface p-1" role="tablist">
+          <div
+            className="inline-flex rounded-lg border border-border bg-surface p-1"
+            role="tablist"
+          >
             <button
               type="button"
               role="tab"
@@ -781,7 +787,10 @@ function UserWorkspacePage() {
                         </div>
                         <span className="pointer-events-none absolute inset-0 grid place-items-center bg-black/20 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
                           <span className="flex h-10 w-10 items-center justify-center rounded-full bg-black/70 text-white shadow-lg ring-1 ring-white/25 backdrop-blur-sm">
-                            <Play className="h-4 w-4 translate-x-0.5 fill-current" aria-hidden="true" />
+                            <Play
+                              className="h-4 w-4 translate-x-0.5 fill-current"
+                              aria-hidden="true"
+                            />
                           </span>
                         </span>
                         {showTechColumns ? (

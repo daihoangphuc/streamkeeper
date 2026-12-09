@@ -486,20 +486,14 @@ await test("design system, a11y and modularity regressions", async () => {
     "routes/__root.tsx must use isAdminOnlyPath to redirect non-admin users early",
   );
 
-  const docTitleSrc = fs.readFileSync(
-    path.resolve(srcDir, "hooks/use-document-title.ts"),
-    "utf8",
-  );
+  const docTitleSrc = fs.readFileSync(path.resolve(srcDir, "hooks/use-document-title.ts"), "utf8");
   assert.match(
     docTitleSrc,
     /isAdminOnlyPath/,
     "use-document-title.ts must hide admin page titles from non-admin users",
   );
 
-  const adminGuardSrc = fs.readFileSync(
-    path.resolve(srcDir, "components/admin-guard.tsx"),
-    "utf8",
-  );
+  const adminGuardSrc = fs.readFileSync(path.resolve(srcDir, "components/admin-guard.tsx"), "utf8");
   assert.doesNotMatch(
     adminGuardSrc,
     /auth\.verifyingAdmin/,
@@ -550,10 +544,7 @@ await test("design system, a11y and modularity regressions", async () => {
     "use-hls-player.ts must never display developer npm install hints in UI errors",
   );
 
-  const thumbSrc = fs.readFileSync(
-    path.resolve(srcDir, "components/recording-thumb.tsx"),
-    "utf8",
-  );
+  const thumbSrc = fs.readFileSync(path.resolve(srcDir, "components/recording-thumb.tsx"), "utf8");
   assert.match(
     thumbSrc,
     /Boolean\(thumbnailUrl\s*\|\|\s*thumbnailKey\)/,
@@ -600,10 +591,7 @@ await test("design system, a11y and modularity regressions", async () => {
     "routes/recordings.$id.tsx must hide Delete button while inspecting another user",
   );
 
-  const targetDetailSrc = fs.readFileSync(
-    path.resolve(srcDir, "routes/targets.$id.tsx"),
-    "utf8",
-  );
+  const targetDetailSrc = fs.readFileSync(path.resolve(srcDir, "routes/targets.$id.tsx"), "utf8");
   assert.match(
     targetDetailSrc,
     /inspectUserId\s*\?\s*undefined\s*:/,
