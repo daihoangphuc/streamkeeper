@@ -271,3 +271,21 @@ async def test_discovery_search_syncs_avatar_to_existing_target() -> None:
         assert updated.avatar_url == avatar
         assert updated.display_name == display
 
+
+@pytest.mark.asyncio
+async def test_tiktok_client_close_tolerates_closed_event_loop() -> None:
+    """Closing a TikTokClient cached across test event loops must not raise RuntimeError."""
+    from packages.adapters.tiktok.client import TikTokClient
+
+    tc = TikTokClient()
+    stale_client = MagicMock()
+    stale_client.is_closed = False
+    stale_client.aclose = AsyncMock(side_effect=RuntimeError("Event loop is closed"))
+    tc._clients[(None, False)] = stale_client
+    tc._resolver_client_instance = stale_client
+
+    await tc.close()
+    assert tc._clients == {}
+    assert tc._resolver_client_instance is None
+
+

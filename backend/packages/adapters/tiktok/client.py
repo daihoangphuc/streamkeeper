@@ -168,15 +168,20 @@ class TikTokClient:
         for task in list(self._retire_tasks):
             task.cancel()
         self._retire_tasks.clear()
-        for client in list(self._clients.values()) + list(self._retired_clients):
-            if not client.is_closed:
-                await client.aclose()
+        clients = list(self._clients.values()) + list(self._retired_clients)
         self._clients.clear()
         self._retired_clients.clear()
-        if self._resolver_client_instance is not None:
-            if not self._resolver_client_instance.is_closed:
-                await self._resolver_client_instance.aclose()
-            self._resolver_client_instance = None
+        resolver_client = self._resolver_client_instance
+        self._resolver_client_instance = None
+        if resolver_client is not None:
+            clients.append(resolver_client)
+        for client in clients:
+            if not client.is_closed:
+                try:
+                    await client.aclose()
+                except RuntimeError as exc:
+                    if "Event loop is closed" not in str(exc):
+                        raise
 
     async def __aenter__(self) -> TikTokClient:
         return self

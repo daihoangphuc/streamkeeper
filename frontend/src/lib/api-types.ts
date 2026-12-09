@@ -78,18 +78,23 @@ export type NodeAuthSecretOut = {
 export interface NodeSystemCpu {
   model?: string;
   cores?: number;
+  quota_cores?: number | null;
   logical_cores?: number;
   threads?: number;
   architecture?: string;
   arch?: string;
   cpu_percent?: number;
+  source?: string;
 }
 
 export interface NodeSystemMemory {
   total_gb?: number;
   used_gb?: number;
   available_gb?: number;
+  total_mb?: number;
+  used_mb?: number;
   percent?: number;
+  source?: string;
   swap_total_gb?: number;
   swap_used_gb?: number;
   swap_free_gb?: number;
@@ -118,6 +123,7 @@ export interface NodeSystemRuntime {
   node_agent_version?: string;
   uptime_seconds?: number;
   uptime_human?: string;
+  uptime_scope?: string;
 }
 
 export interface NodeSystemGeo {

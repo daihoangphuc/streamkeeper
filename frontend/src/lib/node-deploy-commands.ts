@@ -215,9 +215,7 @@ export function computeExistingNodePollInterval(
       if (ca !== cb) return ca < cb ? -1 : 1;
       return (a.node_name ?? "").localeCompare(b.node_name ?? "");
     });
-  const rank = paasNodes.findIndex(
-    (n) => (n.node_name ?? "").trim().toLowerCase() === targetName,
-  );
+  const rank = paasNodes.findIndex((n) => (n.node_name ?? "").trim().toLowerCase() === targetName);
   const idx = rank >= 0 ? rank : paasNodes.length;
   return Math.min(
     PAAS_MAX_CLAIM_POLL_INTERVAL,

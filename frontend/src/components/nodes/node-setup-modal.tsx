@@ -139,7 +139,9 @@ export function NodeSetupModal({
       : paasSuggestion.recommendedMaxSlots;
   const parsedPollInterval = Number.parseFloat(draftPollInterval);
   const isCustomPollInterval =
-    draftPollInterval.trim() !== "" && Number.isFinite(parsedPollInterval) && parsedPollInterval > 0;
+    draftPollInterval.trim() !== "" &&
+    Number.isFinite(parsedPollInterval) &&
+    parsedPollInterval > 0;
   const effectivePaasPollInterval = isCustomPollInterval
     ? Math.round(Math.min(60, Math.max(0.5, parsedPollInterval)) * 10) / 10
     : paasSuggestion.claimPollInterval;
@@ -427,7 +429,7 @@ export function NodeSetupModal({
                       ? `Token hiện tại gắn cố định với node "${issuedNodeName}" — mọi lệnh và bộ .env bên dưới đã tự đồng bộ sẵn sàng để sao chép.`
                       : `Active token is bound to "${issuedNodeName}" — all commands and .env blocks below are synced and ready to copy.`
                     : lang === "vi"
-                      ? "Nhập Tên Node / Khu vực / Số luồng trước rồi bấm \"Tạo node và cấp token riêng\" — cả 4 giá trị sẽ tự điền đồng bộ vào khối lệnh / .env bên dưới."
+                      ? 'Nhập Tên Node / Khu vực / Số luồng trước rồi bấm "Tạo node và cấp token riêng" — cả 4 giá trị sẽ tự điền đồng bộ vào khối lệnh / .env bên dưới.'
                       : 'Enter Node Name / Region / Max Slots first, then click "Create node and issue token" — all 4 fields sync live into every snippet below.'}
                 </p>
               </div>
@@ -858,7 +860,7 @@ export function NodeSetupModal({
                       if (!trimmedToken) {
                         toast.warning(
                           lang === "vi"
-                            ? "Bạn chưa cấp WORKER_AUTH_TOKEN — hãy bấm \"Tạo node và cấp token riêng\" ở trên trước khi dán lên PaaS."
+                            ? 'Bạn chưa cấp WORKER_AUTH_TOKEN — hãy bấm "Tạo node và cấp token riêng" ở trên trước khi dán lên PaaS.'
                             : 'WORKER_AUTH_TOKEN not issued yet — click "Create node and issue token" above before pasting to PaaS.',
                         );
                       }
@@ -878,7 +880,7 @@ export function NodeSetupModal({
                 {!trimmedToken ? (
                   <p className="mb-2 rounded border border-warn/40 bg-warn/10 px-2.5 py-1.5 text-[11px] font-medium text-warn">
                     {lang === "vi"
-                      ? "⚠️ Hãy bấm nút \"Tạo node và cấp token riêng\" ở trên để tự điền WORKER_AUTH_TOKEN thật trước khi sao chép."
+                      ? '⚠️ Hãy bấm nút "Tạo node và cấp token riêng" ở trên để tự điền WORKER_AUTH_TOKEN thật trước khi sao chép.'
                       : '⚠️ Click "Create node and issue token" above first so WORKER_AUTH_TOKEN is filled in automatically.'}
                   </p>
                 ) : null}

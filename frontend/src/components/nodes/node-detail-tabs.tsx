@@ -40,6 +40,30 @@ export function NodeSystemTab({
 
   const cpuPct = cpu?.cpu_percent ?? node.cpu_usage_pct ?? 0;
   const memPct = mem?.percent ?? node.memory_usage_pct ?? 0;
+  const cpuQuotaCores = cpu?.quota_cores;
+  const cpuAllocationLabel =
+    typeof cpuQuotaCores === "number" && cpuQuotaCores > 0 && cpuQuotaCores < 1
+      ? `${Number(cpuQuotaCores.toFixed(2))} vCPU`
+      : cpu?.cores != null
+        ? `${cpu.cores} Cores`
+        : "--";
+  const memUsedLabel =
+    typeof mem?.used_mb === "number" && Number.isFinite(mem.used_mb)
+      ? mem.used_mb >= 1024
+        ? `${(mem.used_mb / 1024).toFixed(2)} GB`
+        : `${Math.round(mem.used_mb)} MB`
+      : mem?.used_gb != null
+        ? `${mem.used_gb} GB`
+        : "—";
+  const formatSourceLabel = (src?: string) => {
+    if (src === "cgroup_v2") return "cgroup v2";
+    if (src === "cgroup_v1") return "cgroup v1";
+    if (src === "process") return "process";
+    if (src === "host") return "host";
+    return null;
+  };
+  const cpuSourceLabel = formatSourceLabel(cpu?.source);
+  const memSourceLabel = formatSourceLabel(mem?.source);
   const diskFreeGb = disk?.free_gb ?? node.disk_free_gb ?? 0;
   const diskTotalGb = disk?.total_gb ?? null;
   const diskUsedGb =
@@ -119,14 +143,19 @@ export function NodeSystemTab({
             </div>
             <div className="flex items-center justify-between text-[11px]">
               <span className="text-muted-foreground">{isVi ? "Số nhân (Cores):" : "Cores:"}</span>
-              <strong className="text-foreground font-mono">
-                {cpu?.cores != null ? `${cpu.cores} Cores` : "--"}
-              </strong>
+              <strong className="text-foreground font-mono">{cpuAllocationLabel}</strong>
             </div>
             <div className="flex items-center justify-between text-[11px]">
               <span className="text-muted-foreground">{isVi ? "Kiến trúc:" : "Architecture:"}</span>
-              <span className="font-mono text-[10px] bg-accent px-1.5 py-0.5 rounded font-bold uppercase text-foreground">
-                {cpu?.architecture || cpu?.arch || "--"}
+              <span className="flex items-center gap-1">
+                {cpuSourceLabel ? (
+                  <span className="font-mono text-[10px] bg-primary/10 px-1.5 py-0.5 rounded text-primary">
+                    {cpuSourceLabel}
+                  </span>
+                ) : null}
+                <span className="font-mono text-[10px] bg-accent px-1.5 py-0.5 rounded font-bold uppercase text-foreground">
+                  {cpu?.architecture || cpu?.arch || "--"}
+                </span>
               </span>
             </div>
           </div>
@@ -160,6 +189,17 @@ export function NodeSystemTab({
           </div>
 
           <div className="space-y-1.5 pt-1 border-t border-border/60 text-xs">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-muted-foreground">{isVi ? "Đang sử dụng:" : "Used:"}</span>
+              <strong className="text-foreground font-mono tabular-nums">
+                {memUsedLabel}
+                {memSourceLabel ? (
+                  <span className="ml-1 font-normal text-[10px] text-primary">
+                    ({memSourceLabel})
+                  </span>
+                ) : null}
+              </strong>
+            </div>
             <div className="flex items-center justify-between text-[11px]">
               <span className="text-muted-foreground">{isVi ? "Tổng RAM:" : "Total RAM:"}</span>
               <strong className="text-foreground font-mono tabular-nums">
@@ -299,7 +339,13 @@ export function NodeSystemTab({
             </div>
             <div className="flex items-center justify-between py-1">
               <span className="text-muted-foreground">
-                {isVi ? "Thời gian máy chủ chạy (Uptime):" : "Server Uptime:"}
+                {runtime?.uptime_scope === "worker"
+                  ? isVi
+                    ? "Thời gian chạy Worker:"
+                    : "Worker Uptime:"
+                  : isVi
+                    ? "Thời gian máy chủ chạy (Uptime):"
+                    : "Server Uptime:"}
               </span>
               <strong className="text-primary font-mono font-bold">
                 {runtime?.uptime_human || fmtUptime(runtime?.uptime_seconds, isVi)}

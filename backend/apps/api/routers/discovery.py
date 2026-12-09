@@ -98,9 +98,10 @@ async def get_adapter(session: AsyncSession, platform_row: Platform):
 async def close_registry() -> None:
     """Called from the FastAPI lifespan so httpx pools are not leaked."""
     global _registry
-    if _registry is not None:
-        await _registry.close()
-        _registry = None
+    reg = _registry
+    _registry = None
+    if reg is not None:
+        await reg.close()
 
 
 # --- tiny TTL cache -------------------------------------------------------

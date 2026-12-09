@@ -121,7 +121,15 @@ function NodesPage() {
       online.length > 0
         ? (online.reduce((acc, n) => acc + (n.cpu_usage_pct ?? 0), 0) / online.length).toFixed(1)
         : "0";
-    const regions = new Set(nodes.map((n) => n.region)).size;
+    const activeGeoSet = new Set(
+      online
+        .map((n) => (n.system_info?.geo?.country_code || n.region || "").trim().toUpperCase())
+        .filter((code) => code && code !== "DEFAULT" && code !== "GLOBAL"),
+    );
+    const regions =
+      activeGeoSet.size > 0
+        ? activeGeoSet.size
+        : new Set(online.map((n) => (n.region || "default").trim().toLowerCase())).size;
     return {
       onlineNodes: online,
       totalSlots: total,

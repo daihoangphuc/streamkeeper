@@ -80,6 +80,21 @@ export const NodeCard = memo(function NodeCard({
   const cpuPct = node.cpu_usage_pct ?? 0;
   const memPct = node.memory_usage_pct ?? 0;
   const diskPct = node.system_info?.disk?.percent;
+  const cpuQuotaCores = node.system_info?.cpu?.quota_cores;
+  const cpuCoresLabel =
+    typeof cpuQuotaCores === "number" && cpuQuotaCores > 0 && cpuQuotaCores < 1
+      ? `${Number(cpuQuotaCores.toFixed(2))} vCPU`
+      : `${node.system_info?.cpu?.cores || 2}C`;
+  const memUsedMb = node.system_info?.memory?.used_mb;
+  const memUsedGb = node.system_info?.memory?.used_gb;
+  const memUsedLabel =
+    typeof memUsedMb === "number" && Number.isFinite(memUsedMb)
+      ? memUsedMb >= 1024
+        ? `${(memUsedMb / 1024).toFixed(2)} GB`
+        : `${Math.round(memUsedMb)} MB`
+      : typeof memUsedGb === "number" && memUsedGb > 0
+        ? `${memUsedGb} GB`
+        : null;
 
   return (
     <div className="panel flex flex-col justify-between p-4 transition-colors hover:border-primary/40 sm:p-5">
@@ -132,7 +147,7 @@ export const NodeCard = memo(function NodeCard({
                         .replace(" Processor", "")
                         .replace("64-Core", "")
                         .trim()}{" "}
-                      ({node.system_info.cpu.cores || 2}C)
+                      ({cpuCoresLabel})
                     </span>
                   </span>
                 ) : null}
@@ -169,7 +184,18 @@ export const NodeCard = memo(function NodeCard({
                   </span>
                 ) : null}
                 {node.system_info.runtime?.uptime_human ? (
-                  <span className="inline-flex items-center gap-1 rounded border border-primary/20 bg-primary/10 px-2 py-0.5 font-bold text-primary">
+                  <span
+                    className="inline-flex items-center gap-1 rounded border border-primary/20 bg-primary/10 px-2 py-0.5 font-bold text-primary"
+                    title={
+                      node.system_info.runtime.uptime_scope === "worker"
+                        ? lang === "vi"
+                          ? "Thời gian chạy của Edge Worker / Container"
+                          : "Edge Worker / Container uptime"
+                        : lang === "vi"
+                          ? "Thời gian chạy của máy chủ (Host uptime)"
+                          : "Host uptime"
+                    }
+                  >
                     <Clock className="h-2.5 w-2.5" aria-hidden="true" />
                     {node.system_info.runtime.uptime_human}
                   </span>
@@ -280,7 +306,12 @@ export const NodeCard = memo(function NodeCard({
           <div>
             <div className="flex items-center justify-between text-xs text-muted-foreground">
               <span>RAM</span>
-              <span className="font-mono tabular-nums">{memPct.toFixed(1)}%</span>
+              <span className="font-mono tabular-nums">
+                {memPct.toFixed(1)}%
+                {memUsedLabel ? (
+                  <span className="ml-1 text-[10px] text-muted-foreground">({memUsedLabel})</span>
+                ) : null}
+              </span>
             </div>
             <div
               role="progressbar"

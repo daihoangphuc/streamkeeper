@@ -133,9 +133,21 @@ await test("node-deploy-commands builders quote safely and mask tokens", async (
 
     // Auto-stagger & fleet PaaS detection
     const fleet = [
-      { node_name: "edge-enzonic-us-01", hostname: "bfb92b18-99c5", created_at: "2026-12-01T00:00:00Z" },
-      { node_name: "edge-nf-01", hostname: "northflank-node-abc", created_at: "2026-12-02T00:00:00Z" },
-      { node_name: "edge-4550daf0", hostname: "northflank-node-2-xyz", created_at: "2026-12-03T00:00:00Z" },
+      {
+        node_name: "edge-enzonic-us-01",
+        hostname: "bfb92b18-99c5",
+        created_at: "2026-12-01T00:00:00Z",
+      },
+      {
+        node_name: "edge-nf-01",
+        hostname: "northflank-node-abc",
+        created_at: "2026-12-02T00:00:00Z",
+      },
+      {
+        node_name: "edge-4550daf0",
+        hostname: "northflank-node-2-xyz",
+        created_at: "2026-12-03T00:00:00Z",
+      },
     ];
     assert.equal(mod.isPaasWorkerNode(fleet[0]), false);
     assert.equal(mod.isPaasWorkerNode(fleet[1]), true);
@@ -309,6 +321,38 @@ await test("install-edge.sh static asset & modal integration regressions", () =>
     detailTabsSrc,
     /paasEnvCmd/,
     "NodeSettingsTab must expose unified PaaS Runtime Variables block",
+  );
+
+  const regionBadgeSrc = fs.readFileSync(
+    path.resolve(root, "src/components/nodes/region-badge.ts"),
+    "utf8",
+  );
+  assert.match(
+    regionBadgeSrc,
+    /r === "nl"[\s\S]*NETHERLANDS/,
+    "region-badge.ts must map NL to Netherlands flag",
+  );
+
+  const nodesRouteSrc = fs.readFileSync(path.resolve(root, "src/routes/nodes.tsx"), "utf8");
+  assert.match(
+    nodesRouteSrc,
+    /activeGeoSet[\s\S]*system_info\?\.geo\?\.country_code/,
+    "routes/nodes.tsx Active Regions KPI must count online nodes by Geo-IP country_code",
+  );
+
+  const nodeCardSrc = fs.readFileSync(
+    path.resolve(root, "src/components/nodes/node-card.tsx"),
+    "utf8",
+  );
+  assert.match(
+    nodeCardSrc,
+    /quota_cores[\s\S]*vCPU/,
+    "NodeCard must render fractional vCPU quotas accurately instead of rounding to 1C",
+  );
+  assert.match(
+    nodeCardSrc,
+    /used_mb[\s\S]*MB/,
+    "NodeCard must show actual used RAM in MB alongside percentage",
   );
 
   console.log("node-deploy-commands & install-edge.sh regressions: OK");
