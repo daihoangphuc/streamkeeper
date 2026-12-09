@@ -14,6 +14,7 @@ import {
 } from "@/lib/bff-auth";
 import { useLang, useT } from "@/lib/i18n";
 import { purgeGlobalQueryCache } from "@/lib/queries";
+import { readUiBootHint } from "@/lib/ui-boot-hint";
 import { useBillingVisibility } from "@/lib/use-billing-visibility";
 
 export const Route = createFileRoute("/login")({
@@ -23,8 +24,8 @@ export const Route = createFileRoute("/login")({
   component: Login,
 });
 
-function sanitizeRedirect(raw: string | null): string {
-  if (!raw) return "/dashboard";
+function sanitizeRedirect(raw: string | null, fallback = "/targets"): string {
+  if (!raw) return fallback;
   const trimmed = raw.trim();
   if (
     !trimmed.startsWith("/") ||
@@ -33,7 +34,7 @@ function sanitizeRedirect(raw: string | null): string {
     trimmed === "/login" ||
     trimmed.startsWith("/login?")
   ) {
-    return "/dashboard";
+    return fallback;
   }
   return trimmed;
 }
@@ -80,7 +81,8 @@ function Login() {
   const allowBreakGlassApiKey = params.get("apikey") === "1";
   const reason = params?.get("reason");
   const callbackError = formatCallbackError(params?.get("error") ?? null, vi);
-  const redirect = sanitizeRedirect(params?.get("redirect") ?? null);
+  const defaultRedirect = readUiBootHint()?.isAdmin ? "/dashboard" : "/targets";
+  const redirect = sanitizeRedirect(params?.get("redirect") ?? null, defaultRedirect);
 
   useEffect(() => {
     void initBffSession();
@@ -227,9 +229,7 @@ function Login() {
               {showGoogleButton ? (
                 <div className="flex items-center justify-center gap-2 pt-1 data-label">
                   <span className="h-px flex-1 bg-border/60" />
-                  {vi
-                    ? "Khôi phục quản trị khẩn cấp (API Key)"
-                    : "Emergency admin recovery (API Key)"}
+                  {vi ? "Đăng nhập bằng khóa truy cập" : "Sign in with access key"}
                   <span className="h-px flex-1 bg-border/60" />
                 </div>
               ) : null}

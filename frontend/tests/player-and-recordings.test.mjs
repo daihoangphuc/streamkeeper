@@ -353,7 +353,8 @@ await test("player and recordings regressions", async () => {
     });
     assert.equal(cfExtracted.rayId, "a652c423f805a990");
     assert.ok(cfExtracted.detail && !cfExtracted.detail.includes("<html"));
-    assert.match(cfExtracted.detail, /Cloudflare WAF/);
+    assert.doesNotMatch(cfExtracted.detail, /Cloudflare/i);
+    assert.match(cfExtracted.detail, /tường lửa bảo mật/);
 
     const genericHtml = "<!DOCTYPE html><html><body><h1>502 Bad Gateway</h1></body></html>";
     assert.deepEqual(

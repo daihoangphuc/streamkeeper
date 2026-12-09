@@ -131,12 +131,12 @@ export function extractDetail(
         const status = options?.status;
         const detail =
           status === 403
-            ? "Yêu cầu bị tường lửa Cloudflare WAF chặn."
+            ? "Yêu cầu bị tường lửa bảo mật tạm chặn."
             : status === 429
-              ? "Cloudflare đang tạm giới hạn tần suất yêu cầu, vui lòng thử lại sau."
+              ? "Hệ thống đang tạm giới hạn tần suất yêu cầu, vui lòng thử lại sau."
               : status && status >= 500
-                ? "Cloudflare không thể kết nối tới máy chủ gốc."
-                : "Yêu cầu bị lớp bảo vệ Cloudflare từ chối.";
+                ? "Hệ thống tạm thời gián đoạn kết nối, vui lòng thử lại sau."
+                : "Yêu cầu bị lớp bảo vệ bảo mật từ chối.";
         return rayId ? { detail, rayId } : { detail };
       }
       return {};

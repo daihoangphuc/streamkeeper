@@ -2,7 +2,7 @@
   "id": "/",
   "name": "StreamKeeper",
   "short_name": "StreamKeeper",
-  "description": "Self-hosted broadcast recording console for automatic livestream archival.",
+  "description": "Automated 24/7 livestream recording and cloud archiving.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

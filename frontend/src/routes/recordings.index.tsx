@@ -362,9 +362,14 @@ function RecordingsPage() {
           : undefined,
       );
     } else {
-      toast.error(`${failures.length}/${ids.length} yêu cầu xoá thất bại`, {
-        description: failures.slice(0, 3).join(" · "),
-      });
+      toast.error(
+        vi
+          ? `${failures.length}/${ids.length} yêu cầu xoá thất bại`
+          : `${failures.length}/${ids.length} delete requests failed`,
+        {
+          description: failures.slice(0, 3).join(" · "),
+        },
+      );
     }
     state.refetch();
   }

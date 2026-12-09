@@ -13,7 +13,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth import (
     ensure_writer,
-    get_current_user,
     get_current_user_allow_suspended,
     invalidate_api_key_cache,
     is_admin_user,
@@ -21,6 +20,8 @@ from apps.api.auth import (
     is_owner_privileged,
     require_role,
 )
+from apps.api.middleware import extract_client_ip
+from apps.api.oidc import record_audit_log
 from apps.api.schemas import UtcDatetime
 from apps.api.target_service import detach_target, enforce_user_target_cap
 from packages.core.logging import get_logger
@@ -130,15 +131,22 @@ async def get_current_user_profile(
         ).scalar_one()
         or 0
     )
+    caller_is_admin = is_admin_user(user)
+    billing_enabled = is_billing_enabled_for_user(user, settings)
+    effective_billing_mode = (
+        settings.normalized_billing_mode
+        if caller_is_admin
+        else ("enabled" if billing_enabled else "hidden")
+    )
     return UserProfileOut(
         id=str(user.id),
         email=user.email,
         name=user.name,
         picture=user.picture,
         role=user.role,
-        is_admin=is_admin_user(user),
-        is_env_admin=is_configured_super_admin(user),
-        auth_subject=user.auth_subject,
+        is_admin=caller_is_admin,
+        is_env_admin=is_configured_super_admin(user) if caller_is_admin else False,
+        auth_subject=user.auth_subject if caller_is_admin else None,
         auth_type=auth_type,
         plan_tier=entitlements.plan_tier,
         configured_plan_tier=entitlements.configured_plan_tier,
@@ -151,8 +159,8 @@ async def get_current_user_profile(
         max_targets=entitlements.max_targets,
         targets_used=targets_used,
         can_export_mp4=entitlements.can_export_mp4,
-        billing_enabled=is_billing_enabled_for_user(user, settings),
-        billing_mode=settings.normalized_billing_mode,
+        billing_enabled=billing_enabled,
+        billing_mode=effective_billing_mode,
         free_trial_enforced=bool(getattr(settings, "free_trial_enforced", True)),
         is_suspended=bool(getattr(user, "is_suspended", False)) and not is_configured_super_admin(user),
         suspended_reason=getattr(user, "suspended_reason", None),
@@ -305,7 +313,7 @@ def _build_s3_storage_out(u: User) -> UserS3StorageOut:
 
 @router.get("/me/storage/s3", response_model=UserS3StorageOut)
 async def get_s3_storage_settings(
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_role(["admin", "owner"])),
     db: AsyncSession = Depends(get_session),
 ) -> UserS3StorageOut:
     db_user = await db.get(User, user.id)
@@ -317,7 +325,7 @@ async def get_s3_storage_settings(
 @router.put("/me/storage/s3", response_model=UserS3StorageOut)
 async def update_s3_storage_settings(
     payload: UserS3StorageUpdateIn,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_role(["admin", "owner"])),
     db: AsyncSession = Depends(get_session),
 ) -> UserS3StorageOut:
     ensure_writer(user)
@@ -379,7 +387,7 @@ async def update_s3_storage_settings(
 @router.post("/me/storage/s3/test", response_model=dict[str, Any])
 async def test_s3_storage_connection_endpoint(
     payload: UserS3StorageUpdateIn | None = None,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_role(["admin", "owner"])),
     db: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     ensure_writer(user)
@@ -539,6 +547,17 @@ class UserUpdateIn(BaseModel):
     plan_expires_at: UtcDatetime | None = None
     is_suspended: bool | None = None
     suspended_reason: str | None = None
+
+
+class UserWorkspaceInspectOut(BaseModel):
+    """Read-only workspace summary for Admin support & compliance inspection."""
+
+    user: UserAdminOut
+    live_targets_count: int = 0
+    active_targets_count: int = 0
+    paused_targets_count: int = 0
+    total_recording_bytes: int = 0
+    total_recording_seconds: int = 0
 
 
 class UserMergeIn(BaseModel):
@@ -930,6 +949,130 @@ async def create_user(
 
     log.info("admin.user_created", user_id=str(new_user.id), email=new_user.email, role=new_user.role, creator=current_user.email)
     return _to_user_admin_out(new_user)
+
+
+@router.get("/{user_id}/workspace", response_model=UserWorkspaceInspectOut)
+async def inspect_user_workspace(
+    user_id: str,
+    request: Request,
+    current_user: User = Depends(require_role(["admin", "owner"])),
+    db: AsyncSession = Depends(get_session),
+) -> UserWorkspaceInspectOut:
+    """Xem tổng quan không gian (kênh, bản ghi, dung lượng) của một người dùng ở chế độ chỉ đọc + ghi AuditLog."""
+    uid = _parse_user_uuid(user_id)
+    targets_sub, recs_sub = _user_counts_subqueries(uid)
+    row = (
+        await db.execute(
+            select(User, targets_sub.label("targets_count"), recs_sub.label("recordings_count")).where(
+                User.id == uid
+            )
+        )
+    ).first()
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Người dùng không tồn tại.")
+    target_user: User = row[0]
+    if (
+        (target_user.role == "owner" or is_configured_super_admin(target_user))
+        and target_user.id != current_user.id
+        and not is_owner_privileged(current_user)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Chỉ owner mới có quyền xem không gian của tài khoản owner khác.",
+        )
+
+    target_rows = (
+        await db.execute(
+            select(UserTarget.status, Target.is_live)
+            .join(Target, Target.id == UserTarget.target_id)
+            .where(UserTarget.user_id == uid, Target.status != "archived")
+        )
+    ).all()
+    active_targets_count = sum(1 for st, _live in target_rows if st == "active")
+    paused_targets_count = sum(1 for st, _live in target_rows if st == "paused")
+    live_targets_count = sum(1 for _st, live in target_rows if bool(live))
+
+    has_user_rec = (
+        select(literal(1))
+        .select_from(UserRecording)
+        .where(UserRecording.recording_file_id == RecordingFile.id)
+        .correlate(RecordingFile)
+        .exists()
+    )
+    user_watches_target = (
+        select(literal(1))
+        .select_from(UserTarget)
+        .where(UserTarget.target_id == Target.id, UserTarget.user_id == uid)
+        .correlate(Target)
+        .exists()
+    )
+    rec_ids_sub = (
+        select(RecordingFile.id)
+        .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+        .join(Target, Target.id == RecordingSession.target_id)
+        .outerjoin(
+            UserRecording,
+            (UserRecording.recording_file_id == RecordingFile.id) & (UserRecording.user_id == uid),
+        )
+        .where(
+            RecordingFile.state != "deleted",
+            RecordingFile.file_size_bytes > 0,
+            or_(
+                UserRecording.user_id.isnot(None),
+                RecordingFile.owner_user_id == uid,
+                (RecordingFile.owner_user_id.is_(None) & ~has_user_rec & user_watches_target),
+            ),
+        )
+        .distinct()
+        .subquery()
+    )
+    rec_agg = (
+        await db.execute(
+            select(
+                func.coalesce(func.sum(RecordingFile.file_size_bytes), 0),
+                func.coalesce(func.sum(RecordingFile.duration_seconds), 0),
+            ).where(RecordingFile.id.in_(select(rec_ids_sub.c.id)))
+        )
+    ).one()
+    total_bytes = int(rec_agg[0] or 0)
+    total_seconds = int(rec_agg[1] or 0)
+
+    order_stats = await _load_user_order_stats(db, [uid])
+    paid_c, ref_c, ab_c = order_stats.get(uid, (0, 0, 0))
+    user_out = _to_user_admin_out(
+        target_user,
+        row[1],
+        row[2],
+        paid_orders_count=paid_c,
+        refunded_orders_count=ref_c,
+        abandoned_24h_count=ab_c,
+    )
+
+    if target_user.id != current_user.id:
+        await record_audit_log(
+            session=db,
+            user_id=current_user.id,
+            action="admin.inspect_user_workspace",
+            resource_type="user",
+            resource_id=str(target_user.id),
+            ip_address=extract_client_ip(request),
+            payload_json={
+                "target_email": target_user.email,
+                "operator_email": current_user.email,
+                "targets_count": user_out.targets_count,
+                "recordings_count": user_out.recordings_count,
+            },
+        )
+        await db.commit()
+
+    return UserWorkspaceInspectOut(
+        user=user_out,
+        live_targets_count=live_targets_count,
+        active_targets_count=active_targets_count,
+        paused_targets_count=paused_targets_count,
+        total_recording_bytes=total_bytes,
+        total_recording_seconds=total_seconds,
+    )
 
 
 @router.get("/{user_id}", response_model=UserAdminOut)

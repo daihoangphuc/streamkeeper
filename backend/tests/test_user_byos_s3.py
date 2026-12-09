@@ -25,7 +25,7 @@ from packages.db.session import SessionFactory, engine
 from packages.storage import s3_byos
 
 
-async def _ensure_schema_and_user(email: str, raw_api_key: str) -> uuid.UUID:
+async def _ensure_schema_and_user(email: str, raw_api_key: str, *, role: str = "admin") -> uuid.UUID:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     key_hash = hashlib.sha256(raw_api_key.encode("utf-8")).hexdigest()
@@ -33,12 +33,13 @@ async def _ensure_schema_and_user(email: str, raw_api_key: str) -> uuid.UUID:
         existing = (await db.execute(select(User).where(User.email == email))).scalar_one_or_none()
         if existing is not None:
             existing.api_key_hash = key_hash
+            existing.role = role
             await db.commit()
             return existing.id
         u = User(
             email=email,
             name="S3 Test User",
-            role="member",
+            role=role,
             api_key_hash=key_hash,
             plan_tier="pro",
         )
@@ -66,6 +67,14 @@ async def test_s3_byos_api_crud_encryption_and_ssrf(monkeypatch):
     monkeypatch.setattr(s3_byos, "is_safe_url", _fake_is_safe)
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        # 0. Regular members must receive 403 on S3 BYOS management endpoints
+        member_key = f"sk_test_s3_member_{uuid.uuid4().hex}"
+        await _ensure_schema_and_user(f"s3-member-{uuid.uuid4().hex[:8]}@example.com", member_key, role="member")
+        member_headers = {"Authorization": f"Bearer {member_key}"}
+        assert (await client.get("/api/v1/users/me/storage/s3", headers=member_headers)).status_code == 403
+        assert (await client.put("/api/v1/users/me/storage/s3", headers=member_headers, json={"clear": True})).status_code == 403
+        assert (await client.post("/api/v1/users/me/storage/s3/test", headers=member_headers, json={})).status_code == 403
+
         # 1. Initially unconfigured
         r0 = await client.get("/api/v1/users/me/storage/s3", headers=headers)
         assert r0.status_code == 200

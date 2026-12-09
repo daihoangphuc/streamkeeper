@@ -61,6 +61,7 @@ export function useHlsPlayer({
   storyboardUrl,
   title,
   artist,
+  isAdmin = false,
   onDurationResolved,
   revealControls,
   showSeekFeedback,
@@ -78,6 +79,7 @@ export function useHlsPlayer({
   | "storyboardUrl"
   | "title"
   | "artist"
+  | "isAdmin"
   | "onDurationResolved"
 > & {
   revealControls: () => void;
@@ -96,6 +98,10 @@ export function useHlsPlayer({
       mountedRef.current = false;
     };
   }, []);
+  const isAdminRef = useRef(isAdmin);
+  useEffect(() => {
+    isAdminRef.current = isAdmin;
+  }, [isAdmin]);
   const controlsShownRef = useRef(controlsShown);
   const externalControlsShownRefHolder = useRef(externalControlsShownRef);
   useEffect(() => {
@@ -862,7 +868,11 @@ export function useHlsPlayer({
               video.src = source.url;
               return;
             }
-            setError("Trình duyệt này không hỗ trợ phát HLS.");
+            setError(
+              isAdminRef.current
+                ? "Trình duyệt này không hỗ trợ phát HLS."
+                : "Trình duyệt của bạn không hỗ trợ định dạng phát video này.",
+            );
             return;
           }
           let fragLoadingSince = 0;
@@ -1139,7 +1149,9 @@ export function useHlsPlayer({
                       .catch(() => {
                         if (destroyed || !mountedRef.current) return;
                         failPlayback(
-                          `Không tải được video (403, ${data.details ?? "network error"}). Link phát hết hạn hoặc segment không còn khả dụng. Bấm Thử lại để tiếp tục tại vị trí hiện tại.`,
+                          isAdminRef.current
+                            ? `Không tải được video (403, ${data.details ?? "network error"}). Link phát hết hạn hoặc segment không còn khả dụng. Bấm Thử lại để tiếp tục tại vị trí hiện tại.`
+                            : "Liên kết phát đã hết hạn hoặc video tạm thời không khả dụng. Bấm Thử lại để tiếp tục tại vị trí hiện tại.",
                         );
                       });
                     return;
@@ -1152,7 +1164,9 @@ export function useHlsPlayer({
                       ? "Máy chủ media đang lỗi tạm thời."
                       : "Link phát hết hạn hoặc segment không còn khả dụng.";
                   failPlayback(
-                    `Không tải được video (${status || "Network"}, ${data.details ?? "network error"}). ${reason} Bấm Thử lại để tiếp tục tại vị trí hiện tại.`,
+                    isAdminRef.current
+                      ? `Không tải được video (${status || "Network"}, ${data.details ?? "network error"}). ${reason} Bấm Thử lại để tiếp tục tại vị trí hiện tại.`
+                      : "Không tải được video lúc này. Bấm Thử lại để tiếp tục tại vị trí hiện tại.",
                     data.frag &&
                       Number.isFinite(data.frag.start) &&
                       Number.isFinite(data.frag.duration)
@@ -1177,13 +1191,17 @@ export function useHlsPlayer({
                 } else {
                   resumeAfterRecoveryRef.current = resumeAfterRecoveryRef.current || !video.paused;
                   failPlayback(
-                    `Lỗi giải mã video (${data.details ?? "media error"}): đã thử phục hồi ${mediaErrors} lần. Bấm Thử lại để tiếp tục tại vị trí hiện tại.`,
+                    isAdminRef.current
+                      ? `Lỗi giải mã video (${data.details ?? "media error"}): đã thử phục hồi ${mediaErrors} lần. Bấm Thử lại để tiếp tục tại vị trí hiện tại.`
+                      : "Video gặp sự cố phát lại tạm thời. Bấm Thử lại để tiếp tục tại vị trí hiện tại.",
                   );
                 }
               } else {
                 resumeAfterRecoveryRef.current = resumeAfterRecoveryRef.current || !video.paused;
                 failPlayback(
-                  `Lỗi phát HLS: ${data.details ?? "unknown"}. Bấm Thử lại để tiếp tục tại vị trí hiện tại.`,
+                  isAdminRef.current
+                    ? `Lỗi phát HLS: ${data.details ?? "unknown"}. Bấm Thử lại để tiếp tục tại vị trí hiện tại.`
+                    : "Không thể tiếp tục phát video lúc này. Bấm Thử lại để tiếp tục tại vị trí hiện tại.",
                 );
               }
             });
@@ -1302,7 +1320,13 @@ export function useHlsPlayer({
             }
           }, 1000);
         } catch {
-          if (!destroyed) setError("Khong nap duoc hls.js (chay `npm install` sau khi cap nhat).");
+          if (!destroyed) {
+            setError(
+              isAdminRef.current
+                ? "Không nạp được module trình phát video (hls.js)."
+                : "Không thể khởi tạo trình phát video. Vui lòng tải lại trang.",
+            );
+          }
         }
       })();
     }
@@ -1524,7 +1548,11 @@ export function useHlsPlayer({
           if (!mountedRef.current) return;
           const url = (pb as { url?: string })?.url;
           if (!url) {
-            setError("Backend không trả về URL phát.");
+            setError(
+              isAdminRef.current
+                ? "Backend không trả về URL phát."
+                : "Không thể tải nguồn phát video lúc này. Vui lòng thử lại.",
+            );
             return;
           }
           hasLoadedSourceRef.current = true;

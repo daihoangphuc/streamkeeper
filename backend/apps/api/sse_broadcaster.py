@@ -548,6 +548,11 @@ class SSEBroadcaster:
             log.warning("sse.deleting_snapshot_failed", user_id=str(user_id), err=snap_errors["deleting"])
             deleting_rows = []
 
+        user_is_admin = (
+            user_id in shared.admin_user_ids
+            if shared is not None
+            else scope == "all"
+        )
         state_key = (user_id, scope)
         state = self._user_state.setdefault(
             state_key,
@@ -638,7 +643,11 @@ class SSEBroadcaster:
                                 "type": "session.failed",
                                 "session_id": str(sid),
                                 "target_id": str(tid),
-                                "error": sanitize_public_error_text(err) or "",
+                                "error": (
+                                    (sanitize_public_error_text(err) or "")
+                                    if user_is_admin
+                                    else ""
+                                ),
                             }
                         )
 
@@ -694,7 +703,13 @@ class SSEBroadcaster:
                         "percent": 100.0 if final_st == "deleted" else 0.0,
                         "state": final_st,
                         "error": (
-                            sanitize_public_error_text(err_msg) if final_st == "active" else None
+                            (
+                                sanitize_public_error_text(err_msg)
+                                if user_is_admin
+                                else ("Deletion failed" if err_msg else None)
+                            )
+                            if final_st == "active"
+                            else None
                         ),
                     }
                 )
@@ -726,7 +741,11 @@ class SSEBroadcaster:
                         "phase": job.phase,
                         "percent": job.percent,
                         "queue_position": qpos,
-                        "error": sanitize_public_error_text(job.error),
+                        "error": (
+                            sanitize_public_error_text(job.error)
+                            if user_is_admin or not job.error or job.error == "cancelled"
+                            else "Export failed"
+                        ),
                     }
                 )
 

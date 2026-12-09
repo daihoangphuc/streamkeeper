@@ -48,6 +48,8 @@ export const recordingsRepository = {
       q?: string;
       date_from?: string;
       date_to?: string;
+      scope?: "mine" | "all";
+      user_id?: string;
     } = {},
   ): Promise<RecordingOut[]> {
     return (await recordingsRepository.listPage(query)).rows;
@@ -58,6 +60,8 @@ export const recordingsRepository = {
       q?: string;
       date_from?: string;
       date_to?: string;
+      scope?: "mine" | "all";
+      user_id?: string;
     } = {},
   ): Promise<{ rows: RecordingOut[]; hasMore: boolean }> {
     const limit = query.limit ?? 50;
@@ -70,6 +74,8 @@ export const recordingsRepository = {
         q: query.q?.trim() || undefined,
         date_from: query.date_from || undefined,
         date_to: query.date_to || undefined,
+        scope: query.scope || undefined,
+        user_id: query.user_id || undefined,
       },
     });
     const result = res.data;

@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth import ensure_writer, get_current_user, is_admin_user
+from apps.api.auth import ensure_writer, is_admin_user, require_role
 from apps.api.middleware import extract_client_ip
 from apps.api.oidc import record_audit_log
 from apps.api.schemas import UtcDatetime
@@ -49,7 +49,7 @@ def _slugify(text: str) -> str:
 
 @router.get("", response_model=list[OrgOut])
 async def list_user_organizations(
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_role(["admin", "owner"])),
     db: AsyncSession = Depends(get_session),
 ) -> list[OrgOut]:
     stmt = (
@@ -76,7 +76,7 @@ async def list_user_organizations(
 async def create_organization(
     payload: OrgCreateIn,
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_role(["admin", "owner"])),
     db: AsyncSession = Depends(get_session),
 ) -> OrgOut:
     ensure_writer(user)
@@ -126,7 +126,7 @@ async def create_organization(
 @router.get("/{org_id}/members", response_model=list[OrgMemberOut])
 async def list_org_members(
     org_id: uuid.UUID,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_role(["admin", "owner"])),
     db: AsyncSession = Depends(get_session),
 ) -> list[OrgMemberOut]:
     org_uuid = org_id

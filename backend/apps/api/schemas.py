@@ -167,19 +167,19 @@ class SessionOut(BaseModel):
     created_at: UtcDatetime
 
     @classmethod
-    def from_model(cls, s) -> "SessionOut":
+    def from_model(cls, s, *, include_internal: bool = True) -> "SessionOut":
         return cls(
             id=s.id,
             target_id=s.target_id,
             status=s.status,
-            room_external_id=s.room_external_id,
+            room_external_id=s.room_external_id if include_internal else None,
             title=getattr(s, "title", None),
-            worker_id=s.worker_id,
+            worker_id=s.worker_id if include_internal else None,
             started_at=s.started_at,
             ended_at=s.ended_at,
-            heartbeat_at=s.heartbeat_at,
+            heartbeat_at=s.heartbeat_at if include_internal else None,
             quality=s.quality,
-            error_message=sanitize_public_error_text(s.error_message),
+            error_message=sanitize_public_error_text(s.error_message) if include_internal else None,
             created_at=s.created_at,
         )
 
@@ -214,16 +214,24 @@ class RecordingOut(BaseModel):
         title: str | None = None,
         target_id: UUID | None = None,
         session_started_at=None,
+        *,
+        include_internal: bool = True,
     ) -> "RecordingOut":
         from packages.core.settings import get_settings
+        raw_delete_error = getattr(f, "delete_error", None)
+        delete_error = (
+            sanitize_public_error_text(raw_delete_error)
+            if include_internal
+            else ("Deletion failed" if raw_delete_error else None)
+        )
         return cls(
             id=f.id,
             session_id=f.session_id,
             target_id=target_id,
             session_started_at=session_started_at,
-            storage_key=f.storage_key,
+            storage_key=f.storage_key if include_internal else "",
             title=title,
-            thumbnail_key=f.thumbnail_key,
+            thumbnail_key=f.thumbnail_key if include_internal else None,
             thumbnail_url=thumbnail_url,
             file_size_bytes=f.file_size_bytes,
             duration_seconds=f.duration_seconds,
@@ -235,7 +243,7 @@ class RecordingOut(BaseModel):
             state=getattr(f, "state", "active"),
             delete_progress_done=getattr(f, "delete_progress_done", 0),
             delete_progress_total=getattr(f, "delete_progress_total", 0),
-            delete_error=sanitize_public_error_text(getattr(f, "delete_error", None)),
+            delete_error=delete_error,
             created_at=f.created_at,
         )
 
@@ -246,6 +254,8 @@ class RecordingOut(BaseModel):
         title: str | None = None,
         target_id: UUID | None = None,
         session_started_at=None,
+        *,
+        include_internal: bool = True,
     ) -> "RecordingOut":
         from packages.storage import get_storage
         thumb_url = None
@@ -260,6 +270,7 @@ class RecordingOut(BaseModel):
             title=title,
             target_id=target_id,
             session_started_at=session_started_at,
+            include_internal=include_internal,
         )
 
 

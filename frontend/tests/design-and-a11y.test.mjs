@@ -463,5 +463,152 @@ await test("design system, a11y and modularity regressions", async () => {
     "routes/__root.tsx #main-content must be relative + overflow-y-auto + overscroll-y-contain",
   );
 
+  // Gói 1 — Pre-launch anti-probing & clean user UI contracts
+  const adminRoutesSrc = fs.readFileSync(path.resolve(srcDir, "lib/admin-routes.ts"), "utf8");
+  for (const prefix of [
+    "/dashboard",
+    "/nodes",
+    "/proxies",
+    "/webhooks",
+    "/users",
+    "/guide",
+    "/system",
+    "/settings",
+  ]) {
+    assert.ok(
+      adminRoutesSrc.includes(`"${prefix}"`),
+      `lib/admin-routes.ts must register admin-only prefix ${prefix}`,
+    );
+  }
+  assert.match(
+    rootSrc,
+    /isAdminOnlyPath/,
+    "routes/__root.tsx must use isAdminOnlyPath to redirect non-admin users early",
+  );
+
+  const docTitleSrc = fs.readFileSync(
+    path.resolve(srcDir, "hooks/use-document-title.ts"),
+    "utf8",
+  );
+  assert.match(
+    docTitleSrc,
+    /isAdminOnlyPath/,
+    "use-document-title.ts must hide admin page titles from non-admin users",
+  );
+
+  const adminGuardSrc = fs.readFileSync(
+    path.resolve(srcDir, "components/admin-guard.tsx"),
+    "utf8",
+  );
+  assert.doesNotMatch(
+    adminGuardSrc,
+    /auth\.verifyingAdmin/,
+    "admin-guard.tsx must use neutral loading copy instead of leaking admin role checks",
+  );
+
+  const sitemapSrc = fs.readFileSync(path.resolve(root, "public/sitemap.xml"), "utf8");
+  for (const hiddenPath of [
+    "/webhooks",
+    "/settings",
+    "/users",
+    "/nodes",
+    "/dashboard",
+    "/targets",
+    "/recordings",
+    "/discovery",
+  ]) {
+    assert.equal(
+      sitemapSrc.includes(hiddenPath),
+      false,
+      `public/sitemap.xml must not expose private/admin path ${hiddenPath}`,
+    );
+  }
+
+  const robotsSrc = fs.readFileSync(path.resolve(root, "public/robots.txt"), "utf8");
+  for (const disallow of ["/dashboard", "/nodes", "/users", "/system", "/settings", "/api/"]) {
+    assert.ok(
+      robotsSrc.includes(`Disallow: ${disallow}`),
+      `public/robots.txt must disallow ${disallow}`,
+    );
+  }
+
+  const pricingSrc = fs.readFileSync(path.resolve(srcDir, "routes/pricing.tsx"), "utf8");
+  assert.doesNotMatch(
+    pricingSrc,
+    /Cloudflare Queues/i,
+    "routes/pricing.tsx FAQ must not leak internal infrastructure names",
+  );
+  assert.match(
+    pricingSrc,
+    /isAdminAccount\s*\?[\s\S]*POLAR_ACCESS_TOKEN/,
+    "routes/pricing.tsx must hide POLAR_* env var guidance behind isAdminAccount",
+  );
+
+  assert.doesNotMatch(
+    hlsPlayerSrc,
+    /npm install/,
+    "use-hls-player.ts must never display developer npm install hints in UI errors",
+  );
+
+  const thumbSrc = fs.readFileSync(
+    path.resolve(srcDir, "components/recording-thumb.tsx"),
+    "utf8",
+  );
+  assert.match(
+    thumbSrc,
+    /Boolean\(thumbnailUrl\s*\|\|\s*thumbnailKey\)/,
+    "recording-thumb.tsx must load presigned thumbnailUrl even when backend scrubs thumbnail_key for non-admin",
+  );
+  assert.doesNotMatch(
+    thumbSrc,
+    /thumbnail_key\s*=\s*null/,
+    "recording-thumb.tsx must not display raw database field names in tooltips",
+  );
+
+  const loginSrc = fs.readFileSync(path.resolve(srcDir, "routes/login.tsx"), "utf8");
+  assert.doesNotMatch(
+    loginSrc,
+    /Khôi phục quản trị khẩn cấp/,
+    "routes/login.tsx must use neutral access-key login copy instead of exposing emergency admin recovery text",
+  );
+
+  // Gói 2 — Admin User Inspector (Read-Only + Preview User UI) contracts
+  const userInspectSrc = fs.readFileSync(path.resolve(srcDir, "routes/users_.$id.tsx"), "utf8");
+  assert.match(
+    userInspectSrc,
+    /<AdminGuard>/,
+    "routes/users_.$id.tsx must wrap content in AdminGuard",
+  );
+  assert.match(
+    userInspectSrc,
+    /preview\??:\s*"user"/,
+    "routes/users_.$id.tsx must support Preview User UI toggle",
+  );
+  assert.doesNotMatch(
+    userInspectSrc,
+    /recordingsRepository\.remove|targetsRepository\.remove/,
+    "routes/users_.$id.tsx must stay strictly read-only with zero delete mutations",
+  );
+
+  const recordingDetailSrc = fs.readFileSync(
+    path.resolve(srcDir, "routes/recordings.$id.tsx"),
+    "utf8",
+  );
+  assert.match(
+    recordingDetailSrc,
+    /!inspectUserId\s*\?[\s\S]*tr\("common\.delete"\)/,
+    "routes/recordings.$id.tsx must hide Delete button while inspecting another user",
+  );
+
+  const targetDetailSrc = fs.readFileSync(
+    path.resolve(srcDir, "routes/targets.$id.tsx"),
+    "utf8",
+  );
+  assert.match(
+    targetDetailSrc,
+    /inspectUserId\s*\?\s*undefined\s*:/,
+    "routes/targets.$id.tsx must hide Pause/Stop/Delete action bar while inspecting another user",
+  );
+
   console.log("design system, a11y & modularity regressions: OK");
 });

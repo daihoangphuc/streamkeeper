@@ -523,7 +523,7 @@ function PricingPage() {
             },
             {
               q: "Gói sẽ được kích hoạt trong bao lâu sau khi thanh toán?",
-              a: "Ngay lập tức. Hệ thống tiếp nhận webhook xác thực chữ ký từ Polar qua hàng đợi Cloudflare Queues nên kể cả lúc máy chủ đang nâng cấp, gói của bạn vẫn tự động kích hoạt mà không bị thất lạc đơn hàng.",
+              a: "Ngay lập tức. Hệ thống xác nhận giao dịch tự động ngay sau khi Polar hoàn tất thanh toán và kích hoạt đầy đủ quyền lợi trên tài khoản của bạn mà không cần chờ duyệt thủ công.",
             },
             {
               q: "Tại sao gói Studio giới hạn 35 kênh thay vì không giới hạn?",
@@ -541,7 +541,7 @@ function PricingPage() {
             },
             {
               q: "How fast is my plan activated after checkout?",
-              a: "Instantly. Signed Polar webhooks are buffered reliably via Cloudflare Queues and verified atomically, ensuring zero dropped upgrades even during backend deploys.",
+              a: "Instantly. Payments confirmed by Polar are verified automatically and activate your upgraded plan entitlements right away without manual approval.",
             },
             {
               q: "Why does Studio cap at 35 channels instead of Unlimited?",
@@ -1079,14 +1079,18 @@ function PricingPage() {
             </div>
           </div>
 
-          {!polarConfigured ? (
+          {!polarConfigured && (!isAdminPreview || isAdminAccount) ? (
             <div
               role="status"
               className="rounded-lg border border-warn/35 bg-warn/10 px-4 py-3 text-xs text-warn"
             >
-              {vi
-                ? "Cổng thanh toán Polar.sh đang chờ quản trị viên hoàn tất cấu hình mã sản phẩm (POLAR_ACCESS_TOKEN & POLAR_PRODUCT_*)."
-                : "Polar.sh checkout is awaiting administrator product configuration (POLAR_ACCESS_TOKEN & POLAR_PRODUCT_*)."}
+              {isAdminAccount
+                ? vi
+                  ? "Cổng thanh toán Polar.sh đang chờ quản trị viên hoàn tất cấu hình mã sản phẩm (POLAR_ACCESS_TOKEN & POLAR_PRODUCT_*)."
+                  : "Polar.sh checkout is awaiting administrator product configuration (POLAR_ACCESS_TOKEN & POLAR_PRODUCT_*)."
+                : vi
+                  ? "Cổng thanh toán nâng cấp đang tạm bảo trì. Vui lòng quay lại sau ít phút."
+                  : "Upgrade checkout is temporarily unavailable. Please check back shortly."}
             </div>
           ) : null}
         </section>

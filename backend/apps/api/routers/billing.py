@@ -40,7 +40,6 @@ from packages.billing import (
     get_payment_provider,
     get_polar_product_id,
     is_polar_configured,
-    list_payment_providers,
     resolve_plan_from_polar_product,
 )
 from packages.core.logging import get_logger
@@ -803,27 +802,25 @@ async def get_billing_plans() -> BillingPlansOut:
     """Public plan catalog with global USD pricing (Polar.sh) and capped Studio tier."""
     settings = get_settings()
     billing_mode = settings.normalized_billing_mode
+    public_enabled = billing_mode == "enabled"
+    public_mode = "enabled" if public_enabled else "hidden"
     trial_enforced = bool(getattr(settings, "free_trial_enforced", True))
     free_limit = resolve_free_max_targets(settings)
     free_can_export = resolve_free_can_export_mp4(None, settings)
     polar_ready = is_polar_configured(settings)
-    vietqr_ready = bool(
-        (settings.billing_bank_bin or "").strip()
-        and (settings.billing_bank_account or "").strip()
-    )
     return BillingPlansOut(
-        billing_mode=billing_mode,
-        billing_enabled=(billing_mode == "enabled"),
+        billing_mode=public_mode,
+        billing_enabled=public_enabled,
         currency="USD",
         primary_provider="polar",
         trial_days=FREE_TRIAL_DAYS if trial_enforced else 0,
-        polar_configured=polar_ready,
-        polar_sandbox=bool(settings.polar_sandbox),
-        vietqr_configured=vietqr_ready,
+        polar_configured=polar_ready if public_enabled else False,
+        polar_sandbox=False,
+        vietqr_configured=False,
         order_ttl_seconds=max(_resolved_order_ttl_seconds(settings), _POLAR_ORDER_MIN_TTL_SECONDS),
-        supported_providers=list_payment_providers(),
-        bank_name=(settings.billing_bank_name or "").strip() or None,
-        bank_account_masked=_mask_account(settings.billing_bank_account),
+        supported_providers=["polar"] if (public_enabled and polar_ready) else [],
+        bank_name=None,
+        bank_account_masked=None,
         plans=[
             BillingPlanOut(
                 id=PLAN_FREE,

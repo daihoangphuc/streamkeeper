@@ -1,31 +1,39 @@
 import { Loader2, UploadCloud, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fmtBytes } from "@/lib/format";
+import { useLang } from "@/lib/i18n";
+import { useCurrentUser } from "@/lib/use-current-user";
 import type { DeleteProgress, UploadProgress } from "@/hooks/use-live-events";
 
-function fmtEta(seconds: number | null): string {
+function fmtEta(seconds: number | null, vi: boolean): string {
   if (seconds == null) return "—";
-  if (seconds <= 0) return "xong";
+  if (seconds <= 0) return vi ? "xong" : "done";
   if (seconds < 60) return `${seconds}s`;
   const m = Math.floor(seconds / 60);
   const s = seconds % 60;
   return `${m}m${s.toString().padStart(2, "0")}s`;
 }
 
-const PHASE_LABEL: Record<string, string> = {
+const PHASE_LABEL_VI: Record<string, string> = {
   finalizing: "Đang hoàn tất phiên",
   uploading: "Đang lưu trữ đám mây",
-  thumbnail: "Đang tạo thumbnail",
-  playlist: "Đang xuất bản phát sóng",
+  thumbnail: "Đang tạo ảnh xem trước",
+  playlist: "Đang hoàn tất video",
   done: "Đã lưu xong",
-  failed: "Upload thất bại",
+  failed: "Lưu trữ thất bại",
+};
+
+const PHASE_LABEL_EN: Record<string, string> = {
+  finalizing: "Finalizing recording",
+  uploading: "Saving to cloud storage",
+  thumbnail: "Generating preview",
+  playlist: "Finalizing playback",
+  done: "Saved",
+  failed: "Save failed",
 };
 
 /**
- * Thanh tiến trình upload sau khi bấm Stop.
- *
- * Backend vẫn luôn phát `session.upload_progress` qua SSE; phía FE trước đây
- * ném frame này vào feed hoạt động rồi thôi, nên màn hình "đứng im".
+ * Thanh tiến trình lưu trữ sau khi buổi live kết thúc hoặc dừng ghi.
  */
 export function UploadProgressBar({
   progress,
@@ -36,9 +44,12 @@ export function UploadProgressBar({
   className?: string;
   compact?: boolean;
 }) {
+  const vi = useLang() === "vi";
+  const { isAdmin } = useCurrentUser();
   const failed = progress.phase === "failed";
   const done = progress.phase === "done" || progress.percent >= 100;
-  const label = PHASE_LABEL[progress.phase] ?? progress.phase;
+  const labels = vi ? PHASE_LABEL_VI : PHASE_LABEL_EN;
+  const label = labels[progress.phase] ?? (vi ? "Đang xử lý" : "Processing");
   const pct = Math.min(100, Math.max(2, progress.percent ?? 0));
 
   return (
@@ -56,11 +67,11 @@ export function UploadProgressBar({
         )}
         <span className={cn(failed && "text-destructive")}>{label}</span>
         <span className="tabular-nums">{(progress.percent ?? 0).toFixed(0)}%</span>
-        {!compact ? (
+        {!compact && isAdmin ? (
           <>
             {progress.total > 0 ? (
               <span className="tabular-nums">
-                {progress.done}/{progress.total} phần
+                {progress.done}/{progress.total} {vi ? "phần" : "parts"}
               </span>
             ) : null}
             {progress.bytes_total > 0 ? (
@@ -69,7 +80,7 @@ export function UploadProgressBar({
               </span>
             ) : null}
             {!done && !failed ? (
-              <span className="tabular-nums">ETA {fmtEta(progress.eta_seconds)}</span>
+              <span className="tabular-nums">ETA {fmtEta(progress.eta_seconds, vi)}</span>
             ) : null}
           </>
         ) : null}
@@ -102,13 +113,23 @@ export function DeleteProgressBar({
   progress: Pick<DeleteProgress, "percent" | "done" | "total" | "state" | "error">;
   className?: string;
 }) {
+  const vi = useLang() === "vi";
+  const { isAdmin } = useCurrentUser();
   const failed = progress.state === "active" && !!progress.error;
   const pct = Math.min(100, Math.max(2, progress.percent ?? 0));
   const statusText = failed
-    ? `Xoá thất bại: ${progress.error}`
+    ? isAdmin
+      ? `${vi ? "Xoá thất bại" : "Delete failed"}: ${progress.error}`
+      : vi
+        ? "Xoá thất bại, vui lòng thử lại"
+        : "Delete failed, please try again"
     : progress.state === "deleted"
-      ? "Đã xoá xong"
-      : "Đang xoá bản ghi";
+      ? vi
+        ? "Đã xoá xong"
+        : "Deleted"
+      : vi
+        ? "Đang xoá bản ghi"
+        : "Deleting recording";
 
   return (
     <div className={cn("w-full", className)} aria-live="polite">
@@ -122,7 +143,7 @@ export function DeleteProgressBar({
         )}
         <span className={cn(failed && "text-destructive")}>{statusText}</span>
         <span className="tabular-nums">{(progress.percent ?? 0).toFixed(0)}%</span>
-        {progress.total > 0 ? (
+        {isAdmin && progress.total > 0 ? (
           <span className="tabular-nums">
             {progress.done}/{progress.total}
           </span>

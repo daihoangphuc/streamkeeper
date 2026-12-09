@@ -1,9 +1,10 @@
 import { useRouterState } from "@tanstack/react-router";
 import { useEffect } from "react";
 
+import { isAdminOnlyPath } from "@/lib/admin-routes";
 import { useLang, type Lang } from "@/lib/i18n";
 
-const DEFAULT_TITLE = "StreamKeeper — broadcast recording console";
+const DEFAULT_TITLE = "StreamKeeper — Ghi hình livestream tự động 24/7";
 
 function resolveTitleFromMatches(
   matches: ReadonlyArray<{ meta?: ReadonlyArray<Record<string, unknown> | undefined> }>,
@@ -21,10 +22,18 @@ function resolveTitleFromMatches(
   return DEFAULT_TITLE;
 }
 
-function localizePublicRouteTitle(pathname: string, searchStr: string, lang: Lang): string | null {
+function localizeRouteTitle(
+  pathname: string,
+  searchStr: string,
+  lang: Lang,
+  isAdmin: boolean,
+): string | null {
   const vi = lang === "vi";
   const normalized =
     pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
+  if (!isAdmin && isAdminOnlyPath(normalized)) {
+    return "StreamKeeper";
+  }
   if (normalized === "/") {
     return vi
       ? "StreamKeeper — Ghi hình livestream tự động 24/7"
@@ -46,14 +55,32 @@ function localizePublicRouteTitle(pathname: string, searchStr: string, lang: Lan
     }
     return vi ? "Đăng nhập — StreamKeeper" : "Sign in — StreamKeeper";
   }
+  if (normalized === "/discovery") {
+    return vi ? "Khám phá — StreamKeeper" : "Discovery — StreamKeeper";
+  }
+  if (normalized === "/targets") {
+    if (isAdmin) return "Targets — StreamKeeper";
+    return vi ? "Kênh theo dõi — StreamKeeper" : "Channels — StreamKeeper";
+  }
+  if (normalized.startsWith("/targets/")) {
+    if (isAdmin) return "Target — StreamKeeper";
+    return vi ? "Chi tiết kênh — StreamKeeper" : "Channel — StreamKeeper";
+  }
+  if (normalized === "/recordings") {
+    return vi ? "Bản ghi — StreamKeeper" : "Recordings — StreamKeeper";
+  }
+  if (normalized.startsWith("/recordings/")) {
+    return vi ? "Xem bản ghi — StreamKeeper" : "Recording — StreamKeeper";
+  }
   return null;
 }
 
 /**
- * Syncs `document.title` in SPA mode from the active route's `head().meta`
- * and keeps public/auth route titles aligned with the active UI language.
+ * Syncs `document.title` in SPA mode from the active route's `head().meta`,
+ * localizes public/user workspace titles, and suppresses Admin titles for regular users.
  */
-export function useDocumentTitle() {
+export function useDocumentTitle(options?: { isAdmin?: boolean }) {
+  const isAdmin = Boolean(options?.isAdmin);
   const lang = useLang();
   const routeTitleInfo = useRouterState({
     select: (s) =>
@@ -65,9 +92,10 @@ export function useDocumentTitle() {
   useEffect(() => {
     const [pathname = "/", searchStr = "", fallbackTitle = DEFAULT_TITLE] =
       routeTitleInfo.split("\0");
-    const nextTitle = localizePublicRouteTitle(pathname, searchStr, lang) ?? fallbackTitle;
+    const nextTitle =
+      localizeRouteTitle(pathname, searchStr, lang, isAdmin) ?? fallbackTitle;
     if (document.title !== nextTitle) {
       document.title = nextTitle;
     }
-  }, [lang, routeTitleInfo]);
+  }, [isAdmin, lang, routeTitleInfo]);
 }

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import exists, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.api.auth import get_current_user, is_owner_privileged
+from apps.api.auth import get_current_user, is_admin_user, is_owner_privileged
 from apps.api.schemas import SessionOut
 from packages.core.i18n import t
 from packages.core.timeutil import as_utc
@@ -169,7 +169,8 @@ async def list_sessions_batch(
         sessions_list = await _filter_shared_history(
             session, user, [(r[0], r[1]) for r in raw_rows]
         )
-    return [SessionOut.from_model(r) for r in sessions_list]
+    include_internal = is_admin_user(user)
+    return [SessionOut.from_model(r, include_internal=include_internal) for r in sessions_list]
 
 
 @router.get("/{session_id}", response_model=SessionOut)
@@ -181,7 +182,7 @@ async def get_session_detail(
     user: User = Depends(get_current_user),
 ):
     scope_val = scope if isinstance(scope, str) else "mine"
-    if scope_val == "all" and is_owner_privileged(user):
+    if scope_val == "all" and is_admin_user(user):
         row = (
             await session.execute(
                 select(RecordingSession)
@@ -191,7 +192,7 @@ async def get_session_detail(
         ).scalar_one_or_none()
         if row is None:
             raise HTTPException(status_code=404, detail=t("error.session_not_found", request.state.lang))
-        return SessionOut.from_model(row)
+        return SessionOut.from_model(row, include_internal=is_admin_user(user))
 
     if is_owner_privileged(user):
         has_any_watcher = exists(
@@ -229,4 +230,4 @@ async def get_session_detail(
     filtered = await _filter_shared_history(session, user, [(pair[0], pair[1])])
     if not filtered:
         raise HTTPException(status_code=404, detail=t("error.session_not_found", request.state.lang))
-    return SessionOut.from_model(filtered[0])
+    return SessionOut.from_model(filtered[0], include_internal=is_admin_user(user))

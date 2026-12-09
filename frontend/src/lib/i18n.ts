@@ -233,7 +233,7 @@ const vi = {
   "recordings.deselect": "Bỏ chọn",
   "recordings.emptyPage": "Chưa có bản ghi nào ở trang này.",
   "recordings.emptyFiltered": "Không có bản ghi nào khớp bộ lọc hiện tại.",
-  "recordings.targetUnknown": "target không xác định",
+  "recordings.targetUnknown": "Kênh không xác định",
   "recordings.fromDate": "từ ngày",
   "recordings.toDate": "đến ngày",
   "recordings.perPage": "mỗi trang",

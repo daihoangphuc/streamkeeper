@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Film } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useLang } from "@/lib/i18n";
 import { recordingsRepository } from "@/lib/repositories/recordings";
 import { apiUrl } from "@/lib/api-client";
 
@@ -12,7 +13,7 @@ export function RecordingThumb({
   thumbnailKey,
   thumbnailUrl,
   className,
-  label = "no thumbnail",
+  label,
   eager = false,
   highPriority = false,
 }: {
@@ -24,13 +25,15 @@ export function RecordingThumb({
   eager?: boolean;
   highPriority?: boolean;
 }) {
+  const vi = useLang() === "vi";
+  const resolvedLabel = label !== undefined ? label : vi ? "Chưa có ảnh xem trước" : "No preview";
   const initialSrc = thumbnailUrl ? apiUrl(thumbnailUrl) : null;
   const imgRef = useRef<HTMLImageElement | null>(null);
   const [src, setSrc] = useState<string | null>(initialSrc);
   const [isLoaded, setIsLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
 
-  const canLoad = !!thumbnailKey;
+  const canLoad = Boolean(thumbnailUrl || thumbnailKey);
 
   useEffect(() => {
     const img = imgRef.current;
@@ -104,17 +107,25 @@ export function RecordingThumb({
         <div
           className="flex h-full w-full flex-col items-center justify-center gap-1 text-muted-foreground"
           title={
-            thumbnailKey
+            canLoad
               ? failed
-                ? "không tải được thumbnail"
-                : "đang tải thumbnail…"
-              : "thumbnail_key = null"
+                ? vi
+                  ? "Không tải được ảnh xem trước"
+                  : "Failed to load preview"
+                : vi
+                  ? "Đang tải ảnh xem trước…"
+                  : "Loading preview…"
+              : vi
+                ? "Chưa có ảnh xem trước"
+                : "No preview available"
           }
         >
           <Film className="h-4 w-4 opacity-60" aria-hidden="true" />
-          <span className="font-mono text-[10px] text-muted-foreground">
-            {thumbnailKey ? (failed ? label : "loading…") : label}
-          </span>
+          {resolvedLabel ? (
+            <span className="font-mono text-[10px] text-muted-foreground">
+              {canLoad ? (failed ? resolvedLabel : vi ? "Đang tải…" : "Loading…") : resolvedLabel}
+            </span>
+          ) : null}
         </div>
       ) : null}
     </div>

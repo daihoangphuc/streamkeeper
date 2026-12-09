@@ -33,7 +33,8 @@ export { getGlobalQueryClient, invalidateLiveQueries, purgeGlobalQueryCache, set
 export const qk = {
   currentUser: () => ["current-user-profile"] as const,
   targets: () => ["targets"] as const,
-  target: (id: string) => ["target", id] as const,
+  target: (id: string, userId?: string) =>
+    userId ? (["target", id, userId] as const) : (["target", id] as const),
   targetSessions: (id: string, limit: number | undefined) =>
     ["target-sessions", id, limit ?? null] as const,
   platforms: () => ["platforms"] as const,
@@ -64,6 +65,10 @@ export const qk = {
           params.plan ?? "all",
         ] as const)
       : (["admin-users-list"] as const),
+  userWorkspace: (userId: string) => ["admin-user-workspace", userId] as const,
+  userTargets: (userId: string) => ["admin-user-targets", userId] as const,
+  userRecordingsPage: (userId: string, query: Record<string, unknown>) =>
+    ["admin-user-recordings-page", userId, query] as const,
   proxies: () => ["proxy-pool"] as const,
   captchaStatus: () => ["captcha-status"] as const,
   systemStatus: () => ["system", "status"] as const,

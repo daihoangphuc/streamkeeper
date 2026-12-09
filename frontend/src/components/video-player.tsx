@@ -51,6 +51,7 @@ export function RecordingPlayer({
     storyboardUrl,
     title,
     artist,
+    isAdmin,
     onDurationResolved,
     revealControls: stableReveal,
     showSeekFeedback: stableFeedback,

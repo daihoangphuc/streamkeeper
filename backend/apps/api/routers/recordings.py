@@ -19,6 +19,7 @@ from apps.api.auth import (
     get_current_user,
     is_admin_user,
     is_configured_super_admin,
+    is_owner_privileged,
 )
 from apps.api.export_engine import (
     _ACTIVE_BACKGROUND_TASKS,
@@ -285,7 +286,89 @@ def _owned_stmt(user: User, *, scope: str = "mine"):
     )
 
 
-async def _owned_recording(session: AsyncSession, user: User, recording_id: UUID, lang: str) -> RecordingFile:
+def _inspected_user_recordings_stmt(target_user_id: UUID):
+    """Exact read-only recording scope visible to a specific inspected user."""
+    has_user_rec = (
+        select(literal(1))
+        .select_from(UserRecording)
+        .where(UserRecording.recording_file_id == RecordingFile.id)
+        .correlate(RecordingFile)
+        .exists()
+    )
+    user_watches_target = (
+        select(literal(1))
+        .select_from(UserTarget)
+        .where(
+            UserTarget.target_id == Target.id,
+            UserTarget.user_id == target_user_id,
+        )
+        .correlate(Target)
+        .exists()
+    )
+    return (
+        select(RecordingFile)
+        .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+        .join(Target, Target.id == RecordingSession.target_id)
+        .outerjoin(
+            UserRecording,
+            (UserRecording.recording_file_id == RecordingFile.id)
+            & (UserRecording.user_id == target_user_id),
+        )
+        .where(
+            RecordingFile.state != "deleted",
+            or_(
+                UserRecording.user_id.isnot(None),
+                RecordingFile.owner_user_id == target_user_id,
+                (
+                    RecordingFile.owner_user_id.is_(None)
+                    & ~has_user_rec
+                    & user_watches_target
+                ),
+            ),
+        )
+    )
+
+
+async def _owned_recording(
+    session: AsyncSession,
+    user: User,
+    recording_id: UUID,
+    lang: str,
+    *,
+    allow_admin_inspect: bool = False,
+) -> RecordingFile:
+    if allow_admin_inspect and is_admin_user(user):
+        row = (
+            await session.execute(
+                select(RecordingFile)
+                .join(RecordingSession, RecordingSession.id == RecordingFile.session_id)
+                .join(Target, Target.id == RecordingSession.target_id)
+                .where(RecordingFile.id == recording_id, RecordingFile.state != "deleted")
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            raise HTTPException(status_code=404, detail=t("error.recording_not_found", lang))
+        if not is_owner_privileged(user):
+            # Non-owner admin cannot inspect recordings exclusively held by another owner account.
+            holder_users = (
+                await session.execute(
+                    select(User)
+                    .join(UserRecording, UserRecording.user_id == User.id)
+                    .where(UserRecording.recording_file_id == recording_id)
+                )
+            ).scalars().all()
+            if holder_users and all(
+                (h.role == "owner" or is_configured_super_admin(h)) and h.id != user.id
+                for h in holder_users
+            ):
+                raise HTTPException(status_code=404, detail=t("error.recording_not_found", lang))
+            if not holder_users and row.owner_user_id is not None and row.owner_user_id != user.id:
+                owner_u = await session.get(User, row.owner_user_id)
+                if owner_u is not None and (
+                    owner_u.role == "owner" or is_configured_super_admin(owner_u)
+                ):
+                    raise HTTPException(status_code=404, detail=t("error.recording_not_found", lang))
+        return row
     stmt_scope = "all" if is_configured_super_admin(user) else "mine"
     row = (
         await session.execute(_owned_stmt(user, scope=stmt_scope).where(RecordingFile.id == recording_id))
@@ -306,6 +389,7 @@ async def list_recordings(
     date_from: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     date_to: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     scope: str = Query("mine", pattern="^(mine|all)$"),
+    user_id: UUID | None = Query(None),
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
@@ -315,8 +399,28 @@ async def list_recordings(
     l_val = limit if isinstance(limit, int) else 50
     o_val = offset if isinstance(offset, int) else 0
     scope_val = scope if isinstance(scope, str) else "mine"
+    inspect_uid = user_id if isinstance(user_id, UUID) else None
 
-    stmt = _owned_stmt(user, scope=scope_val).where(RecordingFile.file_size_bytes > 0)
+    if inspect_uid is not None:
+        if not is_admin_user(user):
+            raise HTTPException(status_code=403, detail="Forbidden: insufficient role")
+        inspected_user = await session.get(User, inspect_uid)
+        if inspected_user is None:
+            raise HTTPException(status_code=404, detail="Người dùng không tồn tại.")
+        if (
+            (inspected_user.role == "owner" or is_configured_super_admin(inspected_user))
+            and inspected_user.id != user.id
+            and not is_owner_privileged(user)
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Chỉ owner mới có quyền xem không gian của tài khoản owner khác.",
+            )
+        stmt = _inspected_user_recordings_stmt(inspected_user.id).where(
+            RecordingFile.file_size_bytes > 0
+        )
+    else:
+        stmt = _owned_stmt(user, scope=scope_val).where(RecordingFile.file_size_bytes > 0)
     if target_id is not None:
         stmt = stmt.where(Target.id == target_id)
     if q_str:
@@ -402,6 +506,7 @@ async def list_recordings(
             )
         ).all()
     }
+    include_internal = is_admin_user(user)
     return await asyncio.gather(
         *(
             RecordingOut.from_model_async(
@@ -409,6 +514,7 @@ async def list_recordings(
                 title=(meta := session_meta.get(f.session_id, (None, None, None)))[0],
                 target_id=meta[1],
                 session_started_at=meta[2],
+                include_internal=include_internal,
             )
             for f in rows
         )
@@ -422,7 +528,9 @@ async def get_recording(
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
-    row = await _owned_recording(session, user, recording_id, request.state.lang)
+    row = await _owned_recording(
+        session, user, recording_id, request.state.lang, allow_admin_inspect=True
+    )
     s_row = (
         await session.execute(
             select(
@@ -438,6 +546,7 @@ async def get_recording(
         title=s_title,
         target_id=s_target_id,
         session_started_at=s_started_at,
+        include_internal=is_admin_user(user),
     )
 
 
@@ -451,7 +560,9 @@ async def playback_recording(
     user: User = Depends(get_current_user),
 ):
     ensure_not_suspended(user, request.state.lang)
-    row = await _owned_recording(session, user, recording_id, request.state.lang)
+    row = await _owned_recording(
+        session, user, recording_id, request.state.lang, allow_admin_inspect=True
+    )
     storage = get_storage()
     if row.format == "hls":
         if not hasattr(storage, "presign_prefix"):
@@ -555,7 +666,9 @@ async def seek_hint(
     user: User = Depends(get_current_user),
 ):
     ensure_not_suspended(user, request.state.lang)
-    row = await _owned_recording(session, user, recording_id, request.state.lang)
+    row = await _owned_recording(
+        session, user, recording_id, request.state.lang, allow_admin_inspect=True
+    )
     storage = get_storage()
     if row.format != "hls" or not getattr(storage, "cache_dir", None):
         return Response(status_code=204)
@@ -651,7 +764,9 @@ async def download_recording(
 ):
     ensure_not_suspended(user, request.state.lang)
     _ensure_export_allowed(user, request.state.lang)
-    row = await _owned_recording(session, user, recording_id, request.state.lang)
+    row = await _owned_recording(
+        session, user, recording_id, request.state.lang, allow_admin_inspect=True
+    )
     if row.format == "hls":
         raise HTTPException(
             status_code=409,
@@ -672,7 +787,9 @@ async def thumbnail_recording(
     user: User = Depends(get_current_user),
 ):
     ensure_not_suspended(user, request.state.lang)
-    row = await _owned_recording(session, user, recording_id, request.state.lang)
+    row = await _owned_recording(
+        session, user, recording_id, request.state.lang, allow_admin_inspect=True
+    )
     if not row.thumbnail_key:
         raise HTTPException(
             status_code=404, detail=t("error.thumbnail_not_found", request.state.lang)
@@ -752,7 +869,9 @@ async def create_export_job(
     ensure_writer(user)
     ensure_not_suspended(user, request.state.lang)
     _ensure_export_allowed(user, request.state.lang)
-    row = await _owned_recording(session, user, recording_id, request.state.lang)
+    row = await _owned_recording(
+        session, user, recording_id, request.state.lang, allow_admin_inspect=True
+    )
     if row.format != "hls":
         raise HTTPException(status_code=400, detail="only HLS recordings need export")
 
@@ -824,6 +943,12 @@ async def get_export_job(
             sig = _export_sign(job.job_id, exp)
             download_url = f"/api/v1/recordings/{job.recording_id}/export-download?job_id={job.job_id}&exp={exp}&sig={sig}"
 
+    raw_err = sanitize_public_error_text(job.error)
+    safe_err = (
+        raw_err
+        if is_admin_user(user) or not raw_err or raw_err == "cancelled"
+        else "Export failed"
+    )
     return {
         "job_id": job.job_id,
         "state": job.state,
@@ -834,7 +959,7 @@ async def get_export_job(
         "download_total": job.download_total,
         "out_time_seconds": job.out_time_seconds,
         "duration_seconds": job.duration_seconds,
-        "error": sanitize_public_error_text(job.error),
+        "error": safe_err,
         "download_url": download_url,
     }
 
@@ -869,7 +994,9 @@ async def storyboard_vtt(
     from apps.api.routers._telegram_media import _load_clean_manifest_body
 
     ensure_not_suspended(user, request.state.lang)
-    row = await _owned_recording(session, user, recording_id, request.state.lang)
+    row = await _owned_recording(
+        session, user, recording_id, request.state.lang, allow_admin_inspect=True
+    )
     if row.format != "hls":
         raise HTTPException(status_code=400, detail="only HLS recordings have a storyboard")
     storage = get_storage()

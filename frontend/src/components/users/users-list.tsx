@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "@tanstack/react-router";
 import {
   Ban,
   Calendar,
@@ -6,6 +7,7 @@ import {
   Clock,
   Database,
   Edit2,
+  Eye,
   GitMerge,
   KeyRound,
   Radio,
@@ -272,6 +274,7 @@ export function UsersList({
     const isSelf = isSelfUser(u);
     const isProtectedTarget = Boolean((u.role === "owner" || u.is_env_admin) && !canManageOwners);
     const canEdit = isSelf || !isProtectedTarget;
+    const canInspect = isSelf || !isProtectedTarget;
     const canDelete = !isSelf && !u.is_env_admin && !isProtectedTarget;
 
     const editTitle = !canEdit
@@ -300,7 +303,7 @@ export function UsersList({
         ? `Gộp dữ liệu và xóa ${u.email}`
         : `Merge data and delete ${u.email}`;
 
-    return { isSelf, canEdit, canDelete, editTitle, mergeTitle, deleteTitle };
+    return { isSelf, canEdit, canInspect, canDelete, editTitle, mergeTitle, deleteTitle };
   };
 
   return (
@@ -346,8 +349,15 @@ export function UsersList({
           {/* Mobile card view */}
           <div className="divide-y divide-border md:hidden">
             {users.map((u) => {
-              const { isSelf, canEdit, canDelete, editTitle, mergeTitle, deleteTitle } =
-                getPermissions(u);
+              const {
+                isSelf,
+                canEdit,
+                canInspect,
+                canDelete,
+                editTitle,
+                mergeTitle,
+                deleteTitle,
+              } = getPermissions(u);
 
               return (
                 <div key={u.id} className="space-y-3 p-4">
@@ -374,6 +384,31 @@ export function UsersList({
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
+                      {canInspect ? (
+                        <Button
+                          asChild
+                          size="iconSm"
+                          variant="ghost"
+                          className="text-primary hover:bg-primary/10 hover:text-primary"
+                        >
+                          <Link
+                            to="/users/$id"
+                            params={{ id: u.id }}
+                            title={
+                              lang === "vi"
+                                ? `Xem kênh & bản ghi của ${u.email} (Chỉ đọc)`
+                                : `Inspect channels & recordings of ${u.email} (Read-only)`
+                            }
+                            aria-label={
+                              lang === "vi"
+                                ? `Xem không gian của ${u.email}`
+                                : `Inspect workspace of ${u.email}`
+                            }
+                          >
+                            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                          </Link>
+                        </Button>
+                      ) : null}
                       <Button
                         type="button"
                         size="iconSm"
@@ -449,11 +484,27 @@ export function UsersList({
                         {lang === "vi" ? "Targets & Bản ghi" : "Targets & Recs"}
                       </div>
                       <div className="mt-0.5 font-medium text-foreground">
-                        {u.targets_count} /{" "}
-                        {u.is_unlimited || (u.plan_tier === "unlimited" && !u.is_plan_expired)
-                          ? "∞"
-                          : u.max_targets}{" "}
-                        targets · {u.recordings_count} {lang === "vi" ? "bản ghi" : "recs"}
+                        {canInspect ? (
+                          <Link
+                            to="/users/$id"
+                            params={{ id: u.id }}
+                            className="hover:text-primary hover:underline"
+                          >
+                            {u.targets_count} /{" "}
+                            {u.is_unlimited || (u.plan_tier === "unlimited" && !u.is_plan_expired)
+                              ? "∞"
+                              : u.max_targets}{" "}
+                            targets · {u.recordings_count} {lang === "vi" ? "bản ghi" : "recs"}
+                          </Link>
+                        ) : (
+                          <>
+                            {u.targets_count} /{" "}
+                            {u.is_unlimited || (u.plan_tier === "unlimited" && !u.is_plan_expired)
+                              ? "∞"
+                              : u.max_targets}{" "}
+                            targets · {u.recordings_count} {lang === "vi" ? "bản ghi" : "recs"}
+                          </>
+                        )}
                       </div>
                     </div>
                     <div>
@@ -506,8 +557,15 @@ export function UsersList({
               </thead>
               <tbody className="divide-y divide-border tabular-nums">
                 {users.map((u) => {
-                  const { isSelf, canEdit, canDelete, editTitle, mergeTitle, deleteTitle } =
-                    getPermissions(u);
+                  const {
+                    isSelf,
+                    canEdit,
+                    canInspect,
+                    canDelete,
+                    editTitle,
+                    mergeTitle,
+                    deleteTitle,
+                  } = getPermissions(u);
 
                   return (
                     <tr key={u.id} className="transition-colors hover:bg-muted/30">
@@ -556,19 +614,44 @@ export function UsersList({
                       </td>
 
                       <td className="px-4 py-3">
-                        <div className="space-y-0.5 text-xs">
-                          <span className="inline-flex items-center gap-1 font-medium text-foreground">
-                            <Radio className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
-                            {u.targets_count} /{" "}
-                            {u.is_unlimited || (u.plan_tier === "unlimited" && !u.is_plan_expired)
-                              ? "∞"
-                              : u.max_targets}{" "}
-                            targets
-                          </span>
-                          <span className="block text-[11px] text-muted-foreground">
-                            {u.recordings_count} {lang === "vi" ? "bản ghi" : "recordings"}
-                          </span>
-                        </div>
+                        {canInspect ? (
+                          <Link
+                            to="/users/$id"
+                            params={{ id: u.id }}
+                            className="group inline-block space-y-0.5 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            title={
+                              lang === "vi"
+                                ? `Xem kênh & bản ghi của ${u.email} (Chỉ đọc)`
+                                : `Inspect channels & recordings of ${u.email} (Read-only)`
+                            }
+                          >
+                            <span className="inline-flex items-center gap-1 font-medium text-foreground group-hover:text-primary">
+                              <Radio className="h-3 w-3 text-muted-foreground group-hover:text-primary" aria-hidden="true" />
+                              {u.targets_count} /{" "}
+                              {u.is_unlimited || (u.plan_tier === "unlimited" && !u.is_plan_expired)
+                                ? "∞"
+                                : u.max_targets}{" "}
+                              targets
+                            </span>
+                            <span className="block text-[11px] text-muted-foreground group-hover:text-foreground">
+                              {u.recordings_count} {lang === "vi" ? "bản ghi" : "recordings"}
+                            </span>
+                          </Link>
+                        ) : (
+                          <div className="space-y-0.5 text-xs">
+                            <span className="inline-flex items-center gap-1 font-medium text-foreground">
+                              <Radio className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
+                              {u.targets_count} /{" "}
+                              {u.is_unlimited || (u.plan_tier === "unlimited" && !u.is_plan_expired)
+                                ? "∞"
+                                : u.max_targets}{" "}
+                              targets
+                            </span>
+                            <span className="block text-[11px] text-muted-foreground">
+                              {u.recordings_count} {lang === "vi" ? "bản ghi" : "recordings"}
+                            </span>
+                          </div>
+                        )}
                       </td>
 
                       <td className="px-4 py-3 font-mono text-xs text-muted-foreground">
@@ -591,6 +674,32 @@ export function UsersList({
 
                       <td className="px-4 py-3 text-right">
                         <div className="flex items-center justify-end gap-1.5">
+                          {canInspect ? (
+                            <Button
+                              asChild
+                              size="sm"
+                              variant="ghost"
+                              className="h-8 px-2.5 text-primary hover:bg-primary/10 hover:text-primary"
+                            >
+                              <Link
+                                to="/users/$id"
+                                params={{ id: u.id }}
+                                title={
+                                  lang === "vi"
+                                    ? `Xem kênh & bản ghi của ${u.email} (Chỉ đọc)`
+                                    : `Inspect channels & recordings of ${u.email} (Read-only)`
+                                }
+                                aria-label={
+                                  lang === "vi"
+                                    ? `Xem không gian của ${u.email}`
+                                    : `Inspect workspace of ${u.email}`
+                                }
+                              >
+                                <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span className="sr-only">Inspect</span>
+                              </Link>
+                            </Button>
+                          ) : null}
                           <Button
                             type="button"
                             size="sm"

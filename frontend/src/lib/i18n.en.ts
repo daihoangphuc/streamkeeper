@@ -125,7 +125,7 @@ export default {
   "recordings.deselect": "Deselect",
   "recordings.emptyPage": "No recordings on this page yet.",
   "recordings.emptyFiltered": "No recordings match the current filters.",
-  "recordings.targetUnknown": "unknown target",
+  "recordings.targetUnknown": "Unknown channel",
   "recordings.fromDate": "from date",
   "recordings.toDate": "to date",
   "recordings.perPage": "per page",

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { ArrowLeft, Download, FileVideo, Loader2, Lock, Trash2 } from "lucide-react";
+import { ArrowLeft, Download, Eye, FileVideo, Loader2, Lock, ShieldCheck, Trash2, User as UserIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { lazyToast as toast } from "@/lib/lazy-toast";
 
@@ -34,7 +34,26 @@ import { targetsRepository } from "@/lib/repositories/targets";
 import { useBillingVisibility } from "@/lib/use-billing-visibility";
 import { useCurrentUser } from "@/lib/use-current-user";
 
+type RecordingDetailSearch = {
+  inspectUser?: string;
+  inspectEmail?: string;
+  preview?: "user";
+};
+
 export const Route = createFileRoute("/recordings/$id")({
+  validateSearch: (search: Record<string, unknown>): RecordingDetailSearch => {
+    const out: RecordingDetailSearch = {};
+    if (typeof search.inspectUser === "string" && search.inspectUser.trim()) {
+      out.inspectUser = search.inspectUser.trim();
+    }
+    if (typeof search.inspectEmail === "string" && search.inspectEmail.trim()) {
+      out.inspectEmail = search.inspectEmail.trim();
+    }
+    if (search.preview === "user") {
+      out.preview = "user";
+    }
+    return out;
+  },
   head: () => ({
     meta: [{ title: "Recording — StreamKeeper" }, { name: "robots", content: "noindex" }],
   }),
@@ -72,7 +91,13 @@ function RecordingDetail() {
   const { canExportMp4, isAdmin, isPlanExpired } = useCurrentUser();
   const { billingVisible } = useBillingVisibility();
   const { id } = Route.useParams();
+  const routeSearch = Route.useSearch();
+  const routeNavigate = Route.useNavigate();
   const navigate = useNavigate();
+  const inspectUserId = isAdmin ? (routeSearch.inspectUser ?? null) : null;
+  const inspectEmail = isAdmin ? (routeSearch.inspectEmail ?? null) : null;
+  const isUserPreview = Boolean(inspectUserId && routeSearch.preview === "user");
+  const showAdminUi = isAdmin && !isUserPreview;
 
   useEffect(() => {
     preloadHlsModule();
@@ -149,9 +174,14 @@ function RecordingDetail() {
 
   const sessionId = recording?.session_id ?? null;
   const sessionQuery = useQuery<SessionOut | null>({
-    queryKey: ["session-detail", sessionId],
-    queryFn: () => (sessionId ? sessionsRepository.get(sessionId).catch(() => null) : null),
-    enabled: Boolean(sessionId && (isAdmin || !recording?.target_id)),
+    queryKey: ["session-detail", sessionId, inspectUserId ? "all" : "mine"],
+    queryFn: () =>
+      sessionId
+        ? sessionsRepository
+            .get(sessionId, inspectUserId ? { scope: "all" } : undefined)
+            .catch(() => null)
+        : null,
+    enabled: Boolean(sessionId && (showAdminUi || !recording?.target_id)),
     staleTime: 60_000,
     refetchOnWindowFocus: false,
   });
@@ -159,10 +189,15 @@ function RecordingDetail() {
 
   const targetId = recording?.target_id ?? session?.target_id ?? null;
   const targetQuery = useQuery<TargetOut | null>({
-    queryKey: qk.target(targetId ?? ""),
-    queryFn: () => (targetId ? targetsRepository.get(targetId).catch(() => null) : null),
+    queryKey: qk.target(targetId ?? "", inspectUserId ?? undefined),
+    queryFn: () =>
+      targetId
+        ? targetsRepository
+            .get(targetId, inspectUserId ? { userId: inspectUserId } : undefined)
+            .catch(() => null)
+        : null,
     initialData: () => {
-      if (!targetId) return undefined;
+      if (!targetId || inspectUserId) return undefined;
       return getGlobalQueryClient()
         ?.getQueryData<TargetOut[]>(qk.targets())
         ?.find((t) => t.id === targetId);
@@ -672,18 +707,78 @@ function RecordingDetail() {
       <Topbar
         title={tr("page.recording.title")}
         subtitle={
-          isAdmin ? `${recording.format} · ${recording.storage_tier} · ${recording.id}` : undefined
+          showAdminUi ? `${recording.format} · ${recording.storage_tier} · ${recording.id}` : undefined
         }
       />
 
       <div className="page-container">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <Link
-            to="/recordings"
-            className="touch-44 inline-flex min-h-[44px] items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground lg:min-h-7"
+        {inspectUserId ? (
+          <section
+            role="status"
+            className="panel flex flex-wrap items-center justify-between gap-3 border-warn/40 bg-warn/10 px-4 py-3 text-xs"
           >
-            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> {tr("page.recording.all")}
-          </Link>
+            <div className="flex items-center gap-2 text-foreground">
+              <Eye className="h-4 w-4 shrink-0 text-warn" aria-hidden="true" />
+              <span>
+                {vi
+                  ? `Đang xem bản ghi thuộc tài khoản ${inspectEmail || inspectUserId} (Chế độ chỉ đọc — nút xoá đã ẩn).`
+                  : `Inspecting recording for ${inspectEmail || inspectUserId} (Read-only mode — delete hidden).`}
+              </span>
+            </div>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={() =>
+                void routeNavigate({
+                  search: {
+                    inspectUser: inspectUserId,
+                    ...(inspectEmail ? { inspectEmail } : {}),
+                    ...(isUserPreview ? {} : { preview: "user" }),
+                  },
+                  replace: true,
+                })
+              }
+            >
+              {isUserPreview ? (
+                <>
+                  <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                  {vi ? "Góc nhìn Quản trị" : "Admin view"}
+                </>
+              ) : (
+                <>
+                  <UserIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                  {vi ? "Xem trước UI User" : "Preview User UI"}
+                </>
+              )}
+            </Button>
+          </section>
+        ) : null}
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {inspectUserId ? (
+            <Link
+              to="/users/$id"
+              params={{ id: inspectUserId }}
+              search={{
+                tab: "recordings",
+                ...(isUserPreview ? { preview: "user" } : {}),
+              }}
+              className="touch-44 inline-flex min-h-[44px] items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground lg:min-h-7"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />{" "}
+              {vi
+                ? `Quay lại không gian của ${inspectEmail || "người dùng"}`
+                : `Back to ${inspectEmail || "user"}'s workspace`}
+            </Link>
+          ) : (
+            <Link
+              to="/recordings"
+              className="touch-44 inline-flex min-h-[44px] items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground lg:min-h-7"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> {tr("page.recording.all")}
+            </Link>
+          )}
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             {segmented ? (
               <Button
@@ -762,21 +857,23 @@ function RecordingDetail() {
                 ) : null}
               </Button>
             )}
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              className="touch-44 border-destructive/40 text-destructive hover:bg-destructive/10"
-              onClick={() => setConfirmOpen(true)}
-              disabled={busy !== null}
-            >
-              {busy === "delete" ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              ) : (
-                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-              )}
-              <span>{tr("common.delete")}</span>
-            </Button>
+            {!inspectUserId ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                className="touch-44 border-destructive/40 text-destructive hover:bg-destructive/10"
+                onClick={() => setConfirmOpen(true)}
+                disabled={busy !== null}
+              >
+                {busy === "delete" ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>{tr("common.delete")}</span>
+              </Button>
+            ) : null}
           </div>
         </div>
 
@@ -796,7 +893,7 @@ function RecordingDetail() {
           <ExportJobPanel
             job={exportJob}
             durationMs={exportDurationMs}
-            isAdmin={isAdmin}
+            isAdmin={showAdminUi}
             onCancel={cancelExport}
             onDownloadAgain={() => {
               downloadedJobRef.current = null;
@@ -830,7 +927,7 @@ function RecordingDetail() {
               />
             </div>
             <div className="mt-1 font-mono text-[11px] tabular-nums text-muted-foreground">
-              {isAdmin ? (
+              {showAdminUi ? (
                 <>
                   {recording.delete_progress_done}/{recording.delete_progress_total}
                   {recording.delete_error ? ` · ${recording.delete_error}` : ""}
@@ -844,7 +941,7 @@ function RecordingDetail() {
 
         <div
           className={
-            isAdmin
+            showAdminUi
               ? "sk-fade-in grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]"
               : "sk-fade-in mx-auto w-full max-w-5xl"
           }
@@ -858,7 +955,7 @@ function RecordingDetail() {
               storyboardUrl={segmented ? recordingsRepository.urls.storyboard(recording.id) : null}
               title={displayTitle}
               artist={target ? target.display_name || `@${target.username}` : undefined}
-              isAdmin={isAdmin}
+              isAdmin={showAdminUi}
               onDurationResolved={(dur) => {
                 if (Number.isFinite(dur) && dur > 0) {
                   setResolvedDurationById({ id, value: Math.round(dur) });
@@ -876,7 +973,7 @@ function RecordingDetail() {
                   <span>{fmtDuration(displayDurationSeconds)}</span>
                   <span aria-hidden="true">·</span>
                   <span>{fmtBytes(recording.file_size_bytes)}</span>
-                  {!isAdmin && recording.resolution ? (
+                  {!showAdminUi && recording.resolution ? (
                     <>
                       <span aria-hidden="true">·</span>
                       <span>{recording.resolution}</span>
@@ -888,6 +985,15 @@ function RecordingDetail() {
                 <Link
                   to="/targets/$id"
                   params={{ id: target.id }}
+                  search={
+                    (inspectUserId
+                      ? {
+                          inspectUser: inspectUserId,
+                          ...(inspectEmail ? { inspectEmail } : {}),
+                          ...(isUserPreview ? { preview: "user" } : {}),
+                        }
+                      : undefined) as never
+                  }
                   className="flex min-w-0 items-center gap-3 border-t border-border/70 pt-4 hover:text-primary"
                 >
                   <TargetAvatar
@@ -908,7 +1014,7 @@ function RecordingDetail() {
                   </div>
                 </Link>
               ) : null}
-              {isAdmin ? (
+              {showAdminUi ? (
                 <details className="border-t border-border/70 pt-3">
                   <summary className="cursor-pointer data-label hover:text-foreground">
                     storage_key
@@ -919,7 +1025,7 @@ function RecordingDetail() {
             </div>
           </section>
 
-          {isAdmin ? (
+          {showAdminUi ? (
             <RecordingMetadataSidebar
               recording={recording}
               displayDurationSeconds={displayDurationSeconds}

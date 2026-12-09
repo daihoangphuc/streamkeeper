@@ -15,6 +15,8 @@ from apps.api.auth import (
     ensure_writer,
     get_current_user,
     is_admin_user,
+    is_configured_super_admin,
+    is_owner_privileged,
 )
 from apps.api.schemas import (
     SessionOut,
@@ -143,11 +145,17 @@ def _quota_exceeded_detail(
     *,
     active_only: bool,
     billing_enabled: bool,
+    lang: str = "en",
 ) -> str:
-    kind = "active targets" if active_only else "targets"
+    if lang == "vi":
+        kind_vi = "kênh đang theo dõi" if active_only else "kênh theo dõi"
+        if not billing_enabled:
+            return f"Đã đạt giới hạn {quota_limit} {kind_vi}. Hãy xoá bớt kênh để thêm mới."
+        return f"Đã đạt giới hạn {quota_limit} {kind_vi} của gói hiện tại. Hãy xoá bớt kênh hoặc nâng cấp gói để thêm mới."
+    kind = "active channels" if active_only else "channels"
     if not billing_enabled:
-        return f"Target quota exceeded (max {quota_limit} {kind} per user)"
-    return f"Target quota exceeded ({entitlements.plan_tier} plan: max {quota_limit} {kind} per user)"
+        return f"Channel quota exceeded (max {quota_limit} {kind} per user)"
+    return f"Channel quota exceeded ({entitlements.plan_tier} plan: max {quota_limit} {kind} per user)"
 
 
 def _ensure_free_byos_configured(user: User, entitlements, settings, lang: str) -> None:
@@ -261,6 +269,7 @@ async def create_targets_bulk(
                             quota_limit,
                             active_only=False,
                             billing_enabled=billing_enabled,
+                            lang=lang,
                         ),
                     )
             active_count = int(
@@ -281,6 +290,7 @@ async def create_targets_bulk(
                         quota_limit,
                         active_only=True,
                         billing_enabled=billing_enabled,
+                        lang=lang,
                     ),
                 )
 
@@ -407,6 +417,7 @@ async def create_target(
                             quota_limit,
                             active_only=False,
                             billing_enabled=billing_enabled,
+                            lang=lang,
                         ),
                     )
             link = UserTarget(
@@ -446,6 +457,7 @@ async def create_target(
                                 entitlements.max_targets,
                                 active_only=True,
                                 billing_enabled=billing_enabled,
+                                lang=lang,
                             ),
                         )
             link.status = "active"
@@ -522,9 +534,32 @@ async def list_targets(
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
     scope: str = Query("mine", pattern="^(mine|all)$"),
+    user_id: UUID | None = Query(None),
 ):
     scope_val = scope if isinstance(scope, str) else "mine"
-    if is_admin_user(user):
+    inspect_uid = user_id if isinstance(user_id, UUID) else None
+    if inspect_uid is not None:
+        if not is_admin_user(user):
+            raise HTTPException(status_code=403, detail="Forbidden: insufficient role")
+        inspected_user = await session.get(User, inspect_uid)
+        if inspected_user is None:
+            raise HTTPException(status_code=404, detail="Người dùng không tồn tại.")
+        if (
+            (inspected_user.role == "owner" or is_configured_super_admin(inspected_user))
+            and inspected_user.id != user.id
+            and not is_owner_privileged(user)
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Chỉ owner mới có quyền xem không gian của tài khoản owner khác.",
+            )
+        stmt = (
+            select(Target, UserTarget)
+            .join(UserTarget, UserTarget.target_id == Target.id)
+            .where(UserTarget.user_id == inspected_user.id, Target.status != "archived")
+            .order_by(Target.created_at)
+        )
+    elif is_admin_user(user):
         if scope_val == "all":
             stmt = (
                 select(Target, UserTarget)
@@ -582,10 +617,38 @@ async def list_targets(
 async def get_target(
     target_id: UUID,
     request: Request,
+    user_id: UUID | None = Query(None),
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
-    target, user_target = await _owned_target(session, user, target_id, request.state.lang)
+    inspect_uid = user_id if isinstance(user_id, UUID) else None
+    if inspect_uid is not None:
+        if not is_admin_user(user):
+            raise HTTPException(status_code=403, detail="Forbidden: insufficient role")
+        inspected_user = await session.get(User, inspect_uid)
+        if inspected_user is None:
+            raise HTTPException(status_code=404, detail="Người dùng không tồn tại.")
+        if (
+            (inspected_user.role == "owner" or is_configured_super_admin(inspected_user))
+            and inspected_user.id != user.id
+            and not is_owner_privileged(user)
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Chỉ owner mới có quyền xem không gian của tài khoản owner khác.",
+            )
+        row = (
+            await session.execute(
+                select(Target, UserTarget)
+                .join(UserTarget, UserTarget.target_id == Target.id)
+                .where(Target.id == target_id, UserTarget.user_id == inspected_user.id)
+            )
+        ).first()
+        if row is None:
+            raise HTTPException(status_code=404, detail=t("error.target_not_found", request.state.lang))
+        target, user_target = row[0], row[1]
+    else:
+        target, user_target = await _owned_target(session, user, target_id, request.state.lang)
     is_live = await is_target_live(session, target)
     return TargetOut.from_model(target, target.platform.code, is_live, user_target=user_target)
 
@@ -658,6 +721,7 @@ async def update_target(
                                     entitlements.max_targets,
                                     active_only=True,
                                     billing_enabled=billing_enabled,
+                                    lang=lang,
                                 ),
                             )
                     user_target.status = "active"
@@ -891,7 +955,8 @@ async def list_target_sessions(
     rows = (
         await session.execute(stmt.order_by(RecordingSession.created_at.desc()))
     ).scalars().all()
-    return [SessionOut.from_model(s) for s in rows]
+    include_internal = is_admin_user(user)
+    return [SessionOut.from_model(s, include_internal=include_internal) for s in rows]
 
 
 @router.post("/{target_id}/stop", response_model=TargetStopOut)

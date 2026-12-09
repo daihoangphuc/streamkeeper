@@ -100,7 +100,7 @@ function PrivacyPolicy() {
               ],
               bullets: [
                 billingVisible
-                  ? "Xác thực danh tính, duy trì phiên đăng nhập an toàn và áp dụng đúng quyền lợi theo gói dịch vụ (Free, Pro, Unlimited)."
+                  ? "Xác thực danh tính, duy trì phiên đăng nhập an toàn và áp dụng đúng quyền lợi theo gói dịch vụ (Free Trial, Pro, Studio)."
                   : "Xác thực danh tính, duy trì phiên đăng nhập an toàn và áp dụng đúng hạn mức sử dụng của tài khoản.",
                 "Thực thi tác vụ tự động phát hiện trạng thái trực tuyến, ghi hình, lưu trữ, xem lại trực tuyến và xuất tệp MP4 cho các kênh bạn đã thêm.",
                 ...(billingVisible
@@ -120,6 +120,7 @@ function PrivacyPolicy() {
                 "Khi bạn đăng nhập qua Google, phiên làm việc được bảo vệ bằng cơ chế mã hoá cookie an toàn phía máy chủ.",
                 "Trình duyệt không lưu mật khẩu hay thông tin xác thực nhạy cảm trong bộ nhớ cục bộ, giúp giảm thiểu tối đa nguy cơ rò rỉ tài khoản.",
                 "Mọi kênh theo dõi và bản ghi đều gắn chặt theo từng tài khoản riêng biệt. Các liên kết phát lại video đều có thời hạn bảo vệ để tránh chia sẻ trái phép ra ngoài.",
+                "Quản trị viên hệ thống chỉ truy cập dữ liệu kênh hoặc bản ghi ở chế độ chỉ đọc khi cần hỗ trợ xử lý sự cố kỹ thuật hoặc thực thi yêu cầu gỡ bỏ bản quyền (DMCA), và mọi lượt truy cập đều được ghi nhận nhật ký kiểm soát.",
               ],
             },
             {
@@ -208,7 +209,7 @@ function PrivacyPolicy() {
               ],
               bullets: [
                 billingVisible
-                  ? "Authenticate sessions securely and apply your subscription limits (Free, Pro, Unlimited)."
+                  ? "Authenticate sessions securely and apply your subscription limits (Free Trial, Pro, Studio)."
                   : "Authenticate sessions securely and apply your account usage quotas.",
                 "Monitor broadcast status, record live streams, provide online playback, and generate MP4 downloads for your configured channels.",
                 ...(billingVisible
@@ -228,6 +229,7 @@ function PrivacyPolicy() {
                 "When you sign in with Google, your session is protected using encrypted server-managed secure cookies.",
                 "No passwords or sensitive credentials are stored in browser local storage, minimizing account exposure.",
                 "Monitored channels and saved recordings are strictly scoped to your account, and video playback links automatically expire to prevent unauthorized sharing.",
+                "Platform administrators only inspect workspace channels or recordings in read-only mode when providing technical support or enforcing valid DMCA/compliance requests, with every access logged for audit accountability.",
               ],
             },
             {

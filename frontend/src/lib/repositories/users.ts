@@ -75,6 +75,15 @@ export interface UserMergeOut {
   moved_orders: number;
 }
 
+export interface UserWorkspaceInspectOut {
+  user: UserAdminItem;
+  live_targets_count: number;
+  active_targets_count: number;
+  paused_targets_count: number;
+  total_recording_bytes: number;
+  total_recording_seconds: number;
+}
+
 export interface UserS3StorageOut {
   configured: boolean;
   endpoint_url: string | null;
@@ -125,6 +134,10 @@ export const usersRepository = {
 
   async detail(id: string): Promise<UserAdminItem> {
     return (await api.get<UserAdminItem>(`/api/v1/users/${id}`)).data;
+  },
+
+  async inspectWorkspace(id: string): Promise<UserWorkspaceInspectOut> {
+    return (await api.get<UserWorkspaceInspectOut>(`/api/v1/users/${id}/workspace`)).data;
   },
 
   async create(payload: UserCreateIn): Promise<UserAdminItem> {

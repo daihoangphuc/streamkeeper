@@ -5,8 +5,12 @@ import { api } from "@/lib/api-client";
  * Sessions repository.
  */
 export const sessionsRepository = {
-  async get(id: string): Promise<SessionOut> {
-    return (await api.get<SessionOut>(`/api/v1/sessions/${id}`)).data;
+  async get(id: string, options?: { scope?: "mine" | "all" }): Promise<SessionOut> {
+    return (
+      await api.get<SessionOut>(`/api/v1/sessions/${id}`, {
+        query: options?.scope ? { scope: options.scope } : undefined,
+      })
+    ).data;
   },
 
   async getMany(ids: string[]): Promise<SessionOut[]> {

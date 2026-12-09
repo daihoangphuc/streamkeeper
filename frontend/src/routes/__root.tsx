@@ -18,6 +18,7 @@ import {
 import { PublicPageShell } from "@/components/public-page-shell";
 import { Button } from "@/components/ui/button";
 import { useDocumentTitle } from "@/hooks/use-document-title";
+import { isAdminOnlyPath } from "@/lib/admin-routes";
 import { stripTrailingSlashes } from "@/lib/api-client";
 import { hasAnyAuthCredential } from "@/lib/auth-token";
 import { useBffSelector } from "@/lib/bff-auth";
@@ -139,7 +140,6 @@ function isPublicPath(pathname: string): boolean {
  */
 function RootContent() {
   const tr = useT();
-  useDocumentTitle();
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => normalizePathname(s.location.pathname) });
   const resolvedPathname = useRouterState({
@@ -170,6 +170,7 @@ function RootContent() {
   });
   const roleKnown =
     Boolean(currentUser.data) || Boolean(bootHint?.authenticated) || currentUser.isError;
+  useDocumentTitle({ isAdmin: currentUser.isAdmin });
 
   useEffect(() => {
     if (!bffChecked || isPublicRoute) return;
@@ -182,24 +183,19 @@ function RootContent() {
     }
   }, [bffChecked, hasAuth, isPublicRoute, pathname, navigate]);
 
-  // Regular users use the horizontal PublicPageShell and must not stay on Admin /dashboard.
+  const isBlockedAdminRoute = !currentUser.isAdmin && isAdminOnlyPath(pathname);
+
+  // Regular users use the horizontal PublicPageShell and are immediately redirected
+  // off every Admin-only path before any Admin route chunk or guard message renders.
   useEffect(() => {
-    if (
-      (authReady || Boolean(bootHint?.authenticated)) &&
-      roleKnown &&
-      !currentUser.isAdmin &&
-      pathname === "/dashboard"
-    ) {
+    if ((authReady || Boolean(bootHint?.authenticated)) && roleKnown && isBlockedAdminRoute) {
       void navigate({ to: "/targets", replace: true });
     }
-  }, [authReady, bootHint?.authenticated, roleKnown, currentUser.isAdmin, pathname, navigate]);
+  }, [authReady, bootHint?.authenticated, roleKnown, isBlockedAdminRoute, navigate]);
 
   const unauthedConfirmed = bffChecked && !hasAuth;
   const readyToRenderWorkspace =
-    !unauthedConfirmed &&
-    optimisticAuthed &&
-    roleKnown &&
-    !(!currentUser.isAdmin && pathname === "/dashboard");
+    !unauthedConfirmed && optimisticAuthed && roleKnown && !isBlockedAdminRoute;
   const usePublicShell =
     resolvedPathname !== "/login" &&
     (isPublicResolvedRoute || (readyToRenderWorkspace && !currentUser.isAdmin));
@@ -307,7 +303,7 @@ function RootContent() {
       ) : usePublicShell ? (
         <PublicPageShell workspace={!isPublicResolvedRoute}>
           <Suspense fallback={<PublicContentSkeleton />}>
-            <Outlet />
+            {isBlockedAdminRoute ? <PublicContentSkeleton /> : <Outlet />}
           </Suspense>
         </PublicPageShell>
       ) : !readyToRenderWorkspace ? (

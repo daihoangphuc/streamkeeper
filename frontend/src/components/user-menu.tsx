@@ -274,13 +274,24 @@ export function UserAccountMenu({ className }: { className?: string }) {
               {
                 to: "/pricing",
                 icon: Crown,
-                label: vi ? "Bảng giá & Nâng cấp" : "Pricing & Upgrade",
+                label:
+                  (planTier === "pro" || planTier === "studio") && !isPlanExpired
+                    ? vi
+                      ? "Quản lý gói & Hóa đơn"
+                      : "Plan & Billing"
+                    : vi
+                      ? "Bảng giá & Nâng cấp"
+                      : "Pricing & Upgrade",
                 badge:
                   planTier === "free" || planTier === "expired" || isPlanExpired
                     ? vi
                       ? "Nâng cấp"
                       : "Upgrade"
-                    : null,
+                    : planTier === "studio"
+                      ? "STUDIO"
+                      : planTier === "pro"
+                        ? "PRO"
+                        : null,
               },
             ]
           : []),
