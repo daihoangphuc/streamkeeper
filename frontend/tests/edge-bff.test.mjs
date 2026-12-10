@@ -11,34 +11,36 @@ import ts from "typescript";
 await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions", async () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const root = path.resolve(here, "..");
+  const probeDir = path.resolve(root, "node_modules/.cache/sk-test-probes");
+  fs.mkdirSync(probeDir, { recursive: true });
   const srcPath = path.resolve(root, "worker-bff.ts");
   const source = fs.readFileSync(srcPath, "utf8");
   const js = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
   }).outputText;
 
-  const probeFile = path.resolve(root, "__worker_bff_probe.mjs");
+  const probeFile = path.resolve(probeDir, "__worker_bff_probe.mjs");
   fs.writeFileSync(probeFile, js);
 
   const queueSrcPath = path.resolve(root, "worker-billing-queue.ts");
   const queueJs = ts.transpileModule(fs.readFileSync(queueSrcPath, "utf8"), {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  const queueProbeFile = path.resolve(root, "__worker_billing_queue_probe.mjs");
+  const queueProbeFile = path.resolve(probeDir, "__worker_billing_queue_probe.mjs");
   fs.writeFileSync(queueProbeFile, queueJs);
 
   const uptimeSrcPath = path.resolve(root, "worker-uptime.ts");
   const uptimeJs = ts.transpileModule(fs.readFileSync(uptimeSrcPath, "utf8"), {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  const uptimeProbeFile = path.resolve(root, "__worker_uptime_probe.mjs");
+  const uptimeProbeFile = path.resolve(probeDir, "__worker_uptime_probe.mjs");
   fs.writeFileSync(uptimeProbeFile, uptimeJs);
 
   const r2SrcPath = path.resolve(root, "worker-r2.ts");
   const r2Js = ts.transpileModule(fs.readFileSync(r2SrcPath, "utf8"), {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  const r2ProbeFile = path.resolve(root, "__worker_r2_probe.mjs");
+  const r2ProbeFile = path.resolve(probeDir, "__worker_r2_probe.mjs");
   fs.writeFileSync(r2ProbeFile, r2Js);
 
   function getSetCookies(res) {
@@ -1095,7 +1097,7 @@ await test("edge BFF, Turnstile, Web Analytics, Cron uptime and R2 regressions",
       const workerJs = ts.transpileModule(workerSrc, {
         compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
       }).outputText;
-      const workerProbeFile = path.resolve(root, "__worker_main_probe.mjs");
+      const workerProbeFile = path.resolve(probeDir, "__worker_main_probe.mjs");
       fs.writeFileSync(workerProbeFile, workerJs);
       try {
         const workerMod = await import(pathToFileURL(workerProbeFile).href);

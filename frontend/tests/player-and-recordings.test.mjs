@@ -11,6 +11,8 @@ import ts from "typescript";
 await test("player and recordings regressions", async () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const root = path.resolve(here, "..");
+  const probeDir = path.resolve(root, "node_modules/.cache/sk-test-probes");
+  fs.mkdirSync(probeDir, { recursive: true });
 
   function transpileProbe(relTsPath, probeRelPath) {
     const srcPath = path.resolve(root, relTsPath);
@@ -18,7 +20,7 @@ await test("player and recordings regressions", async () => {
     const js = ts.transpileModule(source, {
       compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
     }).outputText;
-    const probeFile = path.resolve(root, probeRelPath);
+    const probeFile = path.resolve(probeDir, path.basename(probeRelPath));
     fs.writeFileSync(probeFile, js);
     return probeFile;
   }

@@ -17,7 +17,9 @@ await test("hls track mode regressions", async () => {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
   }).outputText;
 
-  const probeFile = path.resolve(root, "src/lib/__hls_track_mode_probe.mjs");
+  const probeDir = path.resolve(root, "node_modules/.cache/sk-test-probes");
+  fs.mkdirSync(probeDir, { recursive: true });
+  const probeFile = path.resolve(probeDir, "__hls_track_mode_probe.mjs");
   fs.writeFileSync(probeFile, js);
 
   try {

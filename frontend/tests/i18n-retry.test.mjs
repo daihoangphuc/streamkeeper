@@ -13,6 +13,7 @@ import ts from "typescript";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
 const libDir = path.resolve(root, "src/lib");
+const probeDir = path.resolve(root, "node_modules/.cache/sk-test-probes");
 
 function transpileToFile(srcPath, outPath, transformSource) {
   let source = fs.readFileSync(srcPath, "utf8");
@@ -82,27 +83,29 @@ await test("i18n lazy chunk retry, locale detection, and 12-language parity", as
   };
 
   try {
-    // Transpile Layer-0 dependencies next to src/lib so bare `react` resolves via node_modules.
+    // Transpile probes inside node_modules/.cache so bare `react` resolves cleanly
+    // while keeping frontend/src untouched for concurrent `eslint .` / `tsc` in CI.
+    fs.mkdirSync(probeDir, { recursive: true });
     const configProbe = registerProbe(
       transpileToFile(
         path.resolve(libDir, "i18n-config.ts"),
-        path.resolve(libDir, "__i18n_config_probe.mjs"),
+        path.resolve(probeDir, "__i18n_config_probe.mjs"),
       ),
     );
     const apiErrorProbe = registerProbe(
       transpileToFile(
         path.resolve(libDir, "api-error.ts"),
-        path.resolve(libDir, "__i18n_api_error_probe.mjs"),
+        path.resolve(probeDir, "__i18n_api_error_probe.mjs"),
       ),
     );
     const enCoreProbe = registerProbe(
       transpileToFile(
         path.resolve(libDir, "i18n/core/en.ts"),
-        path.resolve(libDir, "__i18n_core_en_probe.mjs"),
+        path.resolve(probeDir, "__i18n_core_en_probe.mjs"),
       ),
     );
 
-    const stubLoadersFile = registerProbe(path.resolve(libDir, "__i18n_core_loaders_probe.mjs"));
+    const stubLoadersFile = registerProbe(path.resolve(probeDir, "__i18n_core_loaders_probe.mjs"));
     fs.writeFileSync(
       stubLoadersFile,
       `export const CORE_LOADERS = {
@@ -116,7 +119,7 @@ await test("i18n lazy chunk retry, locale detection, and 12-language parity", as
     const i18nProbe = registerProbe(
       transpileToFile(
         path.resolve(libDir, "i18n.ts"),
-        path.resolve(libDir, "__i18n_engine_probe.mjs"),
+        path.resolve(probeDir, "__i18n_engine_probe.mjs"),
         (src) =>
           src
             .replace('"@/lib/api-error"', '"./__i18n_api_error_probe.mjs"')

@@ -10,6 +10,8 @@ import ts from "typescript";
 await test("overview chart and system log filter regressions", async () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const root = path.resolve(here, "..");
+  const probeDir = path.resolve(root, "node_modules/.cache/sk-test-probes");
+  fs.mkdirSync(probeDir, { recursive: true });
 
   // ---------------------------------------------------------------------------
   // 1) The chart only decorates buckets built by the backend. It must preserve
@@ -26,7 +28,7 @@ await test("overview chart and system log filter regressions", async () => {
   const js = ts.transpileModule(slice + "\nglobalThis.__probe = { buildDayBuckets };", {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  const probeFile = path.resolve(here, "../src/components/overview/__trend_probe.mjs");
+  const probeFile = path.resolve(probeDir, "__trend_probe.mjs");
   fs.writeFileSync(probeFile, js);
 
   try {
@@ -101,7 +103,7 @@ await test("overview chart and system log filter regressions", async () => {
   const logJs = ts.transpileModule(logSlice + "\nglobalThis.__logProbe = { filterLogEvents };", {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  const logProbeFile = path.resolve(here, "../src/routes/__log_filter_probe.mjs");
+  const logProbeFile = path.resolve(probeDir, "__log_filter_probe.mjs");
   fs.writeFileSync(logProbeFile, logJs);
   try {
     await import(pathToFileURL(logProbeFile).href);
@@ -148,7 +150,7 @@ await test("overview chart and system log filter regressions", async () => {
     `const getApiBaseUrl = () => "http://api";\n${urlSlice}\nglobalThis.__urlProbe = { buildUrl };`,
     { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } },
   ).outputText;
-  const urlProbeFile = path.resolve(here, "../src/lib/__url_probe.mjs");
+  const urlProbeFile = path.resolve(probeDir, "__url_probe.mjs");
   fs.writeFileSync(urlProbeFile, urlJs);
   try {
     await import(pathToFileURL(urlProbeFile).href);

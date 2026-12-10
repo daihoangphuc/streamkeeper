@@ -17,7 +17,9 @@ await test("node-deploy-commands builders quote safely and mask tokens", async (
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
   }).outputText;
 
-  const outFile = path.resolve(root, "src/lib/__node_deploy_commands_probe.mjs");
+  const probeDir = path.resolve(root, "node_modules/.cache/sk-test-probes");
+  fs.mkdirSync(probeDir, { recursive: true });
+  const outFile = path.resolve(probeDir, "__node_deploy_commands_probe.mjs");
   fs.writeFileSync(outFile, js);
   try {
     const mod = await import(pathToFileURL(outFile).href);

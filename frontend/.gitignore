@@ -10,6 +10,7 @@ dist
 .tanstack/**
 *.tsbuildinfo
 *.local
+**/__*_probe.mjs
 
 # Editor directories and files
 .vscode/*
