@@ -416,35 +416,40 @@ async fn real_flv_and_hls_transmux_validates_cleanly_with_ffprobe() {
     let vod_path = fmp4_out.join("vod.m3u8");
     std::fs::write(&vod_path, &vod_m3u8).expect("write vod");
     let exported_mp4 = tmp.path().join("exported_from_fmp4.mp4");
-    let export_out = Command::new(&ffmpeg)
-        .args([
-            "-y",
-            "-nostdin",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-allowed_extensions",
-            "ts,m3u8,m4s,mp4",
-            "-protocol_whitelist",
-            "file,crypto",
-            "-i",
-        ])
-        .arg(&vod_path)
-        .args([
-            "-c:v",
-            "copy",
-            "-c:a",
-            "copy",
-            "-bsf:a",
-            "aac_adtstoasc",
-            "-movflags",
-            "+faststart",
-            "-f",
-            "mp4",
-        ])
-        .arg(&exported_mp4)
-        .output()
-        .expect("ffmpeg export fmp4");
+    let exported_mp4_for_task = exported_mp4.clone();
+    let export_out = tokio::task::spawn_blocking(move || {
+        Command::new(&ffmpeg)
+            .args([
+                "-y",
+                "-nostdin",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-allowed_extensions",
+                "ts,m3u8,m4s,mp4",
+                "-protocol_whitelist",
+                "file,crypto",
+                "-i",
+            ])
+            .arg(&vod_path)
+            .args([
+                "-c:v",
+                "copy",
+                "-c:a",
+                "copy",
+                "-bsf:a",
+                "aac_adtstoasc",
+                "-movflags",
+                "+faststart",
+                "-f",
+                "mp4",
+            ])
+            .arg(&exported_mp4_for_task)
+            .output()
+    })
+    .await
+    .expect("join ffmpeg export")
+    .expect("ffmpeg export fmp4");
     assert!(
         export_out.status.success(),
         "ffmpeg export from fMP4 failed: {}",
